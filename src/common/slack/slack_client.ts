@@ -740,8 +740,14 @@ export function createFetchSlackUpdateSender(
           ts: typeof responseBody.ts === 'string' ? responseBody.ts : ts,
         };
       } catch (err) {
+        // Network-level failures (e.g. ECONNRESET on a stale keep-alive socket) are transient,
+        // and chat.update is idempotent, so retry them the same as retryable HTTP statuses.
         const message = err instanceof Error ? err.message : String(err);
         lastError = message;
+        if (attempt < SLACK_UPDATE_MAX_ATTEMPTS) {
+          error(`Slack chat.update failed: ${message}; retrying once`);
+          continue;
+        }
         error(`Slack chat.update failed: ${message}`);
         return { ok: false, error: message };
       }

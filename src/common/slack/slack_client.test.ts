@@ -1345,6 +1345,50 @@ describe('common/slack/slack_client', () => {
       });
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
+
+    test('retries once when fetch throws a network error', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new Error('ECONNRESET: The socket connection was closed unexpectedly.')
+        )
+        .mockResolvedValueOnce(
+          buildFetchResponse({
+            ok: true,
+            status: 200,
+            jsonBody: { ok: true, channel: 'C123', ts: '1710000000.000100' },
+          })
+        ) as unknown as typeof fetch;
+      const sender = createFetchSlackUpdateSender('xoxb-token', fetchImpl);
+
+      const result = await sender({
+        token: 'xoxb-token',
+        channel: 'C123',
+        ts: '1710000000.000100',
+        payload,
+      });
+
+      expect(result).toEqual({ ok: true, channel: 'C123', ts: '1710000000.000100' });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    test('returns the second error when fetch throws twice', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('ECONNRESET: first'))
+        .mockRejectedValueOnce(new Error('ECONNRESET: second')) as unknown as typeof fetch;
+      const sender = createFetchSlackUpdateSender('xoxb-token', fetchImpl);
+
+      const result = await sender({
+        token: 'xoxb-token',
+        channel: 'C123',
+        ts: '1710000000.000100',
+        payload,
+      });
+
+      expect(result).toEqual({ ok: false, error: 'ECONNRESET: second' });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('createFetchSlackPinSender', () => {
