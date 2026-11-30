@@ -235,4 +235,24 @@ describe('review guide chat button', () => {
       initialPrompt: 'Rebase plan 12',
     });
   });
+
+  test('uses a custom label and builds the first message from the request', async () => {
+    const chatId = '22222222-2222-4222-8222-222222222222';
+    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
+    render(SessionChatButton, {
+      props: {
+        target: { projectId: '7', projectChat: true, trunk: true },
+        label: 'Ask agent...',
+        dialogTitle: 'Ask about #12',
+        buildInitialPrompt: (request: string | undefined) => `Issue #12. ${request ?? 'none'}`,
+      },
+    });
+    await page.getByRole('button', { name: 'Ask agent...' }).click();
+    await expect.element(page.getByRole('heading', { name: 'Ask about #12' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Initial prompt' }).fill('Close it');
+    await page.getByRole('button', { name: /Claude Code/ }).click();
+    expect(startProjectChat).toHaveBeenCalledWith(
+      expect.objectContaining({ trunk: true, initialPrompt: 'Issue #12. Close it' })
+    );
+  });
 });

@@ -60,6 +60,39 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'featured')).toBe(true);
   });
 
+  test('saves a triageBot setting with undefined optional fields', async () => {
+    await expect(
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'triageBot',
+        value: {
+          sources: { tim: true, github: true, linear: false },
+          guidance: undefined,
+          refreshIntervalHours: null,
+          linearTeamKeys: [],
+        },
+        baseRevision: 0,
+      })
+    ).resolves.toBeUndefined();
+
+    expect(getProjectSetting(currentDb, projectId, 'triageBot')).toEqual({
+      sources: { tim: true, github: true, linear: false },
+      refreshIntervalHours: null,
+      linearTeamKeys: [],
+    });
+  });
+
+  test('rejects an invalid triageBot setting', async () => {
+    await expect(
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'triageBot',
+        value: { sources: { tim: 'yes' } },
+        baseRevision: 0,
+      })
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   test('stores the local runner node with an enabled automatic queue', async () => {
     currentConfig = { sync: { nodeId: 'node-a' } } as TimConfig;
     await invokeCommand(updateProjectSetting, {

@@ -25,12 +25,24 @@
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     variant = 'ghost',
     buttonClass = '',
+    label = undefined,
+    dialogTitle = undefined,
+    buildInitialPrompt = undefined,
   }: {
     target: ChatTarget;
     returnTo?: string;
     chatExecutorOptions?: ChatExecutorOption[];
     variant?: ButtonVariant;
     buttonClass?: string;
+    /** Button text. The default depends on the target. */
+    label?: string;
+    /** Dialog title. The default depends on the target. */
+    dialogTitle?: string;
+    /**
+     * Builds the first message from what the user typed, for example to add context about
+     * the item that the chat is about.
+     */
+    buildInitialPrompt?: (request: string | undefined) => string;
   } = $props();
 
   let subject = $derived(
@@ -43,7 +55,8 @@
         : 'PR'
   );
   let buttonLabel = $derived(
-    subject === 'project' ? 'New project chat' : subject === 'trunk' ? 'Trunk chat' : 'Chat'
+    label ??
+      (subject === 'project' ? 'New project chat' : subject === 'trunk' ? 'Trunk chat' : 'Chat')
   );
   const sessions = useSessionManager();
   const windows = useSessionWindows();
@@ -88,6 +101,9 @@
     const optionKey = chatOptionKey(option);
     startingChat = optionKey;
     error = null;
+    if (buildInitialPrompt) {
+      initialPrompt = buildInitialPrompt(initialPrompt);
+    }
     try {
       const launchTarget = target;
       const result =
@@ -149,7 +165,7 @@
         chatDialogOpen = true;
       }}
       disabled={!!startingChat}
-      aria-label={subject === 'trunk' ? 'Start trunk chat' : `Chat with ${subject}`}
+      aria-label={label ?? (subject === 'trunk' ? 'Start trunk chat' : `Chat with ${subject}`)}
       >{buttonLabel}</Button
     >
     {#if pending}
@@ -162,7 +178,7 @@
     open={chatDialogOpen}
     options={chatExecutorOptions}
     startingKey={startingChat}
-    title={subject === 'trunk' ? 'Start Trunk Chat' : undefined}
+    title={dialogTitle ?? (subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
     onOpenChange={(open) => (chatDialogOpen = open)}
     onselect={start}
   />

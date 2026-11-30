@@ -65,6 +65,7 @@ describe('TabNav', () => {
       'sessions',
       'active',
       'shepherd',
+      'triage',
       'plans',
       'prs',
       'activity',

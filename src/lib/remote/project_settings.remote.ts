@@ -6,6 +6,7 @@ import { getServerContext } from '$lib/server/init.js';
 import { PROJECT_COLOR_PALETTE } from '$lib/stores/project.svelte.js';
 import { branchPrefixSchema } from '$tim/branch_prefix.js';
 import { autoRunSettingSchema } from '$tim/auto_run/settings.js';
+import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import { getProjectById } from '$tim/db/project.js';
 import { deleteProjectSettingOperation, setProjectSettingOperation } from '$tim/sync/operations.js';
@@ -22,6 +23,7 @@ const settingValueSchemas: Record<string, z.ZodType> = {
   color: z.enum(PROJECT_COLOR_PALETTE),
   branchPrefix: branchPrefixSchema,
   autoRun: autoRunSettingSchema,
+  triageBot: triageBotSettingSchema,
 };
 
 const updateSettingSchema = z.object({
@@ -87,7 +89,9 @@ function validateProjectSettingUpdate(
 
   return {
     setting,
-    value: result.data,
+    // Sync operations accept only plain JSON values. A parsed object can still have keys with
+    // `undefined` values (remote commands keep them), so convert it to plain JSON here.
+    value: JSON.parse(JSON.stringify(result.data)) as unknown,
     baseRevision,
     clear: false,
   };

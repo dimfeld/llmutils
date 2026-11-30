@@ -262,6 +262,17 @@ The Shepherd tab (`src/routes/projects/[projectId]/shepherd/`) lists the user's 
 - `PrDetail.svelte` has a **Watch** / **Stop Watching** button for the user's own open PRs, a **Watched** badge, and a "N behind base" badge when `behind_by` is set.
 - **Shepherd bot**: `ShepherdBotPanel.svelte` shows on numeric project pages. It reads `getShepherdBotStatus` (polled every 10 seconds) and toggles the bot with `setShepherdBotRunning`. `PrShepherdSummary.botEnabled` drives the **Bot** badge and the **Add to Bot** / **Remove from Bot** row buttons (`addPrStackToShepherdBot`, `removePrStackFromShepherdBot`). In a stack, the stack header has **Remove Stack from Bot** and the rows only offer **Add to Bot (from root)**. See [PR Shepherd Bot](database.md#pr-shepherd-bot) for the server side.
 
+## Triage
+
+The Triage tab (`src/routes/projects/[projectId]/triage/`, numeric projects only) shows the triage bot's ranked recommendations. See [Triage Bot](database.md#triage-bot) for the server side.
+
+- **Data**: `getTriageBotOverview` (`src/lib/remote/triage_bot.remote.ts`) returns the setting and its revision, the active and latest runs, the candidates, and the ignored items. The page polls it every 10 seconds. **Find Work** calls `runTriageBot`.
+- **Settings**: `TriageSettingsPanel.svelte` saves the `triageBot` project setting with `updateProjectSetting`, which validates it with `triageBotSettingSchema`.
+- **Ignore**: `ignoreTriageItem` / `unignoreTriageItem`. A browser `prompt()` asks for an optional note.
+- **Defer**: `deferTriageItem` / `undeferTriageItem`. A browser `prompt()` asks for an optional note. The server copies the candidate's details to the deferred row. The overview's `deferred` list shows in an open `<details>` section below the recommendations, with the same `itemRow` snippet as the candidates, so the same actions are available.
+- **Start work**: `TriageStartDialog.svelte` loads `getTriageItemDetail`, lets the user change the title and content, add context, and choose Regular or Simple. It calls `prepareTriageItemWork`, then `startGenerate` or `startAgent` from `plan_actions.remote.ts` (so the usual launch lock and active-session checks apply). Then the dialog closes and the user stays on the Triage page.
+- **Ask agent**: each item has a `SessionChatButton` with a trunk-chat target. Its `buildInitialPrompt` prop calls `buildTriageItemChatPrompt` (`src/lib/utils/triage_item_chat.ts`), which puts the item context and tool hints before the user's request. There is no separate data model: the request is an ordinary trunk chat session.
+
 ## Inbox
 
 ### Push-Based Inbox Updates via SSE
@@ -346,7 +357,7 @@ Pure display and state helpers are extracted to `src/routes/projects/[projectId]
 
 Tab descriptors are defined once in `src/lib/utils/tab_navigation.ts` as `BASE_TABS` and `PROJECT_TABS` (base tabs plus Settings). Both `TabNav.svelte` and the keyboard shortcut layer import from this single source of truth. **To add a tab, add a `{ label, slug }` entry to `BASE_TABS`** — rendering order, `Ctrl+1..N` shortcuts, and `Ctrl+Shift+N` project-switch preservation all derive from it automatically.
 
-The current order is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Plans (Ctrl+4), Pull Requests (Ctrl+5), Activity (Ctrl+6), Inbox (Ctrl+7), Settings (Ctrl+8, numeric projects only). Ctrl+9 does nothing.
+The current order for a numeric project is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Triage (Ctrl+4), Plans (Ctrl+5), Pull Requests (Ctrl+6), Activity (Ctrl+7), Inbox (Ctrl+8), Settings (Ctrl+9). All Projects has no Triage or Settings tab, so there Plans is Ctrl+4 through Inbox at Ctrl+7, and Ctrl+8 and Ctrl+9 do nothing.
 
 `handleGlobalShortcuts` forwards **all** of Ctrl+1..9 to the tab callback (`TAB_DIGIT_MAX = 9`) and lets `resolveTabSlugForIndex()` decide validity — it returns `undefined` for an out-of-range index and for Settings on the all-projects pseudo-project. A digit cap in the key handler is a second, easy-to-forget copy of the tab count: the cap used to be 5, which silently made the Settings tab unreachable by keyboard once the list grew past five entries.
 
@@ -773,11 +784,12 @@ The root layout (`+layout.svelte`) registers a `<svelte:window onkeydown>` handl
 | **Ctrl+1**                     | Navigate to Sessions tab                   | Always active, even in text inputs                                                     |
 | **Ctrl+2**                     | Navigate to Active Work tab                | Always active                                                                          |
 | **Ctrl+3**                     | Navigate to Shepherd tab                   | Always active                                                                          |
-| **Ctrl+4**                     | Navigate to Plans tab                      | Always active                                                                          |
-| **Ctrl+5**                     | Navigate to Pull Requests tab              | Always active                                                                          |
-| **Ctrl+6**                     | Navigate to Activity tab                   | Always active                                                                          |
-| **Ctrl+7**                     | Navigate to Inbox tab                      | Always active                                                                          |
-| **Ctrl+8**                     | Navigate to Settings tab                   | Numeric projects only; does nothing on All Projects                                    |
+| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)  | Plans tab on All Projects                                                              |
+| **Ctrl+5**                     | Navigate to Plans tab (numeric projects)   | Pull Requests tab on All Projects                                                      |
+| **Ctrl+6**                     | Navigate to Pull Requests tab              | Activity tab on All Projects                                                           |
+| **Ctrl+7**                     | Navigate to Activity tab                   | Inbox tab on All Projects                                                              |
+| **Ctrl+8**                     | Navigate to Inbox tab                      | Numeric projects only; does nothing on All Projects                                    |
+| **Ctrl+9**                     | Navigate to Settings tab                   | Numeric projects only; does nothing on All Projects                                    |
 
 Tab navigation uses `goto()` with `projectUrl()` to build the correct route for the current project context.
 

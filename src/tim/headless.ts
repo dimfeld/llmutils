@@ -58,6 +58,7 @@ export type HeadlessCommand =
   | 'ci-fix'
   | 'pr-rebase'
   | 'shepherd-bot'
+  | 'triage-bot'
   | 'shell';
 
 interface RunWithHeadlessOptions<T> {
@@ -183,7 +184,8 @@ function shouldRecordJob(command: HeadlessCommand): boolean {
     command === 'run-prompt' ||
     command === 'shell' ||
     command === 'review-guide-comment' ||
-    command === 'shepherd-bot'
+    command === 'shepherd-bot' ||
+    command === 'triage-bot'
   ) {
     return false;
   }

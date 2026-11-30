@@ -1698,6 +1698,86 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 66,
+    // Issue triage bot. All local-only (no sync), like the shepherd bot tables.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'project')) {
+        return;
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS triage_bot_run (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          status TEXT NOT NULL
+            CHECK(status IN ('running', 'completed', 'failed', 'interrupted')),
+          reason TEXT,
+          pid INTEGER,
+          started_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          heartbeat_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          finished_at TEXT,
+          summary TEXT,
+          error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_triage_bot_run_project
+          ON triage_bot_run(project_id, started_at);
+
+        CREATE TABLE IF NOT EXISTS triage_candidate (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          run_id INTEGER REFERENCES triage_bot_run(id) ON DELETE SET NULL,
+          source TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          url TEXT,
+          title TEXT NOT NULL,
+          rank INTEGER NOT NULL,
+          reason TEXT,
+          details TEXT,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          UNIQUE(project_id, source, item_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_triage_candidate_project
+          ON triage_candidate(project_id, rank);
+
+        CREATE TABLE IF NOT EXISTS triage_ignored_item (
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          source TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          url TEXT,
+          title TEXT,
+          note TEXT,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          PRIMARY KEY (project_id, source, item_key)
+        );
+      `);
+    },
+  },
+  {
+    version: 67,
+    // Deferred triage items: the user wants to come back to them later. Local-only, like
+    // the other triage tables.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'project')) {
+        return;
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS triage_deferred_item (
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          source TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          url TEXT,
+          title TEXT NOT NULL,
+          reason TEXT,
+          details TEXT,
+          note TEXT,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          PRIMARY KEY (project_id, source, item_key)
+        );
+      `);
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

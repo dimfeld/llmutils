@@ -1902,6 +1902,31 @@ shepherdBotCommand
     );
   });
 
+const triageBotCommand = program
+  .command('triage-bot')
+  .description('Issue triage bot commands (normally started by the web server)');
+
+triageBotCommand
+  .command('run <runId>')
+  .description('Run one triage bot pass that ranks open issues and plans')
+  .action(async (runId, _options, command) => {
+    const { handleTriageBotRunCommand } = await import('./commands/triage_bot.js');
+    await handleTriageBotRunCommand(runId, command.parent.parent.opts()).catch(handleCommandError);
+  });
+
+triageBotCommand
+  .command('prompt')
+  .description(
+    'Print the prompt that a triage bot run would use now (debug; fetches items, starts no agent)'
+  )
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (options, command) => {
+    const { handleTriageBotPromptCommand } = await import('./commands/triage_bot.js');
+    await handleTriageBotPromptCommand(options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
 const prCommand = program.command('pr').description('GitHub PR commands');
 
 prCommand

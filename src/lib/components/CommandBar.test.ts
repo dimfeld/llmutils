@@ -79,6 +79,7 @@ describe('command_bar_utils', () => {
       'plans',
       'shepherd',
       'import',
+      'triage',
       'settings',
     ]);
   });
@@ -94,6 +95,7 @@ describe('command_bar_utils', () => {
   test('omits project-scoped navigation items when projectId is all', () => {
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('settings');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('import');
+    expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('triage');
   });
 
   test('detects clipboard values that look like import identifiers', () => {

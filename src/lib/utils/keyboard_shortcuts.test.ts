@@ -381,7 +381,7 @@ describe('handleGlobalShortcuts', () => {
   });
 
   describe('integration with tab_navigation', () => {
-    test('Ctrl+4 reaches the Plans tab end-to-end via resolveTabSlugForIndex', () => {
+    test('Ctrl+4 reaches the Triage tab end-to-end via resolveTabSlugForIndex', () => {
       let resolvedSlug: string | undefined;
       const event = makeKeyEvent('Digit4', { ctrlKey: true });
       handleGlobalShortcuts(event, {
@@ -390,13 +390,13 @@ describe('handleGlobalShortcuts', () => {
           return !!resolvedSlug;
         },
       });
-      expect(resolvedSlug).toBe('plans');
+      expect(resolvedSlug).toBe('triage');
       expect(event.preventDefault).toHaveBeenCalledOnce();
     });
 
-    test('Ctrl+7 reaches the Inbox tab end-to-end via resolveTabSlugForIndex', () => {
+    test('Ctrl+8 reaches the Inbox tab end-to-end via resolveTabSlugForIndex', () => {
       let resolvedSlug: string | undefined;
-      const event = makeKeyEvent('Digit7', { ctrlKey: true });
+      const event = makeKeyEvent('Digit8', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
           resolvedSlug = resolveTabSlugForIndex('1', tabIndex);
@@ -407,9 +407,9 @@ describe('handleGlobalShortcuts', () => {
       expect(event.preventDefault).toHaveBeenCalledOnce();
     });
 
-    test('Ctrl+8 resolves to settings for a numeric project', () => {
+    test('Ctrl+9 resolves to settings for a numeric project', () => {
       let resolvedSlug: string | undefined;
-      const event = makeKeyEvent('Digit8', { ctrlKey: true });
+      const event = makeKeyEvent('Digit9', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
           resolvedSlug = resolveTabSlugForIndex('1', tabIndex);
@@ -433,12 +433,25 @@ describe('handleGlobalShortcuts', () => {
       expect(event.preventDefault).not.toHaveBeenCalled();
     });
 
-    test('Ctrl+9 does nothing (out of range for all contexts)', () => {
+    test('Ctrl+4 reaches the Plans tab in the all-projects context (no triage tab)', () => {
+      let resolvedSlug: string | undefined = 'unset';
+      const event = makeKeyEvent('Digit4', { ctrlKey: true });
+      handleGlobalShortcuts(event, {
+        navigateTab(tabIndex) {
+          resolvedSlug = resolveTabSlugForIndex('all', tabIndex);
+          return !!resolvedSlug;
+        },
+      });
+      expect(resolvedSlug).toBe('plans');
+      expect(event.preventDefault).toHaveBeenCalled();
+    });
+
+    test('Ctrl+9 does nothing in the all-projects context', () => {
       let resolvedSlug: string | undefined = 'unset';
       const event = makeKeyEvent('Digit9', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
-          resolvedSlug = resolveTabSlugForIndex('1', tabIndex);
+          resolvedSlug = resolveTabSlugForIndex('all', tabIndex);
           return !!resolvedSlug;
         },
       });

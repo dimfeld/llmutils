@@ -5,6 +5,7 @@ import type { WebSocketServerHandle } from './ws_server.js';
 import type { AutoRunScheduler } from './auto_run.js';
 import type { PrShepherdMonitor } from './pr_shepherd.js';
 import type { ShepherdBotRunner } from './shepherd_bot.js';
+import type { TriageBotRunner } from './triage_bot.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -30,6 +31,7 @@ interface SessionContextState {
   autoRunScheduler: AutoRunScheduler | null;
   prShepherdMonitor: PrShepherdMonitor | null;
   shepherdBotRunner: ShepherdBotRunner | null;
+  triageBotRunner: TriageBotRunner | null;
   syncService: SyncServiceHandle | null;
   initPromise: Promise<SessionManager> | null;
 }
@@ -51,6 +53,7 @@ function getState(): SessionContextState {
     autoRunScheduler: null,
     prShepherdMonitor: null,
     shepherdBotRunner: null,
+    triageBotRunner: null,
     syncService: null,
     initPromise: null,
   };
@@ -80,6 +83,14 @@ export function getShepherdBotRunner(): ShepherdBotRunner | null {
 
 export function setShepherdBotRunner(runner: ShepherdBotRunner | null): void {
   getState().shepherdBotRunner = runner;
+}
+
+export function getTriageBotRunner(): TriageBotRunner | null {
+  return getState().triageBotRunner ?? null;
+}
+
+export function setTriageBotRunner(runner: TriageBotRunner | null): void {
+  getState().triageBotRunner = runner;
 }
 
 export function getSessionManager(): SessionManager {

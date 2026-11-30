@@ -14,8 +14,22 @@ export const BASE_TABS: readonly TabDescriptor[] = [
 ] as const;
 
 const SETTINGS_TAB: TabDescriptor = { label: 'Settings', slug: 'settings' };
+/** Numeric projects only. It goes between Shepherd and Plans. */
+const TRIAGE_TAB: TabDescriptor = { label: 'Triage', slug: 'triage' };
 
-export const PROJECT_TABS: readonly TabDescriptor[] = [...BASE_TABS, SETTINGS_TAB];
+function withTriageAfterShepherd(tabs: readonly TabDescriptor[]): TabDescriptor[] {
+  const index = tabs.findIndex((tab) => tab.slug === 'shepherd');
+  return [...tabs.slice(0, index + 1), TRIAGE_TAB, ...tabs.slice(index + 1)];
+}
+
+/**
+ * The tabs of a numeric project. Because Triage is only here, the Ctrl+N shortcuts after
+ * Shepherd are one higher than in the all-projects context.
+ */
+export const PROJECT_TABS: readonly TabDescriptor[] = [
+  ...withTriageAfterShepherd(BASE_TABS),
+  SETTINGS_TAB,
+];
 
 export const baseTabSlugs = BASE_TABS.map((t) => t.slug);
 export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
@@ -28,7 +42,7 @@ export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
 export function resolveTabSlugForIndex(projectId: string, tabIndex: number): string | undefined {
   const tabSlugs = projectId === 'all' ? baseTabSlugs : projectTabSlugs;
   const slug = tabSlugs[tabIndex - 1];
-  if (slug && !(projectId === 'all' && slug === 'settings')) {
+  if (slug && !(projectId === 'all' && (slug === 'settings' || slug === 'triage'))) {
     return slug;
   }
   return undefined;

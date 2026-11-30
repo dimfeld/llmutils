@@ -113,6 +113,29 @@ The shepherd bot is an LLM agent that watches stacks of your PRs and starts fix 
 
 The web server starts each bot run as `tim shepherd-bot run <runId>`. You do not usually run this command yourself.
 
+### Triage bot
+
+The triage bot helps you find the next piece of work. Open the **Triage** tab of a project (Ctrl+4) and select **Find Work**. The bot reads the open items from the sources that you turned on, and shows a ranked list of recommendations with a short reason for each.
+
+- **Sources.** Select **Settings** on the Triage page to choose tim plans, GitHub issues, and Linear issues. The default is tim plans only. Tim plans must be `pending`, not an epic, and have all dependencies complete. For GitHub (the project's repository) and Linear, the bot fetches only the open issues that are assigned to you, and the open issues that you created and that nobody is assigned to. Issues of other people are not included. Linear issues come from all teams, or only from the team keys that you set. The GitHub user is `githubUsername` from the config, or else the owner of the GitHub token. Issues that are already linked to a plan are not shown again.
+- **Ranking.** By default the bot prefers the newest items that are assigned to you, and items that are clear enough to start. Write project-specific guidance in the settings, such as "prefer bugs in the API" or "ignore the docs label". Your guidance has precedence over the default rules.
+- **Ignore.** Select **Ignore** to hide an item from the bot. This does not change the issue or plan. You can add a note about why, and the bot uses the notes to learn what you do not want. The ignored items are listed at the bottom of the page, where you can select **Unignore**.
+- **Defer.** Select **Defer** to keep an item for later. The bot does not recommend it again, but the item stays in the **Deferred** section at the bottom of the page across bot runs. There you can start it, ask the agent about it, open it, ignore it, or select **Undefer** to give it back to the bot. A deferred item goes away only when you start work on it, ignore it, or undefer it. Bot runs do not remove deferred items.
+- **Starting work.** Select **Start...** on an item. The dialog shows the title and the content that becomes the plan details. You can change both, and add more context. Then choose **Regular** (run `generate` first) or **Simple** (start the agent directly). tim imports the issue as a plan (a tim plan is used as it is), applies your changes, and starts `generate` or `agent`. A plan that already has tasks always starts the agent.
+- **Ask agent.** Select **Ask agent...** on an item and type what you want changed, such as "close this as a duplicate of #9" or "set the priority to low". This starts a trunk chat session. Its first message tells the agent which plan or issue the request is about and which tools change it (`tim set` for plans, `gh issue` for GitHub, the Linear tools or API for Linear). The session page opens, so you can see what the agent does, approve its commands, and reply. The item stays in the list until the next bot run.
+- **Refresh interval.** The bot runs only when you select **Find Work**, unless you set a refresh interval in hours in the settings.
+- **Executor.** The bot uses Claude Code with `sonnet` by default. Change this in the config:
+
+  ```yaml
+  triageBot:
+    executor: claude-code # or codex-cli
+    model: sonnet
+  ```
+
+The web server starts each run as `tim triage-bot run <runId>`. You do not usually run this command yourself.
+
+To see the prompt that a run would use now, run `tim triage-bot prompt` in the repository, or `tim triage-bot prompt --project <id>`. This fetches the items from the enabled sources, but does not start an agent or change anything. The prompt goes to stdout, and the item counts and source errors go to stderr.
+
 ### Project chats
 
 Session windows hide lifecycle command output and tool calls by default. Use the wrench button to open the message visibility pop-up and change either option. Tim agent tool calls and results always stay visible.

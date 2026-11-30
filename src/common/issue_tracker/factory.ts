@@ -68,7 +68,11 @@ async function getLinearApiKeyFromProject(projectId: number): Promise<string | u
   return workspaceEnv?.LINEAR_API_KEY?.trim() || undefined;
 }
 
-async function getLinearApiKey(projectId?: number): Promise<string | undefined> {
+/**
+ * The Linear API key for a project: the `LINEAR_API_KEY` in the `.env` file of the project's
+ * primary workspace, or else the process environment.
+ */
+export async function getLinearApiKey(projectId?: number): Promise<string | undefined> {
   if (projectId === undefined) {
     return getLinearApiKeyFromProcessEnv();
   }

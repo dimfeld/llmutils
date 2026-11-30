@@ -248,6 +248,26 @@
       },
       "additionalProperties": false
     },
+    "triageBot": {
+      "description": "Issue triage bot settings",
+      "type": "object",
+      "properties": {
+        "executor": {
+          "description": "Executor for triage bot runs (default claude-code)",
+          "type": "string",
+          "enum": [
+            "codex-cli",
+            "claude-code"
+          ]
+        },
+        "model": {
+          "description": "Model for triage bot runs (default sonnet)",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "experimental": {
       "description": "Experimental features",
       "type": "object",

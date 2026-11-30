@@ -657,6 +657,18 @@ export const timConfigSchema = z
       .strict()
       .optional()
       .describe('PR shepherd bot settings'),
+    /** Issue triage bot settings. Per-project choices are in the `triageBot` project setting. */
+    triageBot: z
+      .object({
+        executor: z
+          .enum(['codex-cli', 'claude-code'])
+          .optional()
+          .describe('Executor for triage bot runs (default claude-code)'),
+        model: z.string().min(1).optional().describe('Model for triage bot runs (default sonnet)'),
+      })
+      .strict()
+      .optional()
+      .describe('Issue triage bot settings'),
     /** Experimental features that are disabled unless explicitly enabled. */
     experimental: z
       .object({

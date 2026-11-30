@@ -540,6 +540,25 @@ The shepherd bot is an LLM agent that starts fix sessions for watched PR stacks 
 
 **User operations**: `setShepherdBotRunningForProject()` adds a `bot_started` trigger when the bot starts. `addStackPathToShepherdBot()` enables the PR and its ancestors (`getStackPathToPr()`), stores their baseline snapshots, and adds a `prs_added` trigger. `removeStackFromShepherdBot()` disables every PR in the stack.
 
+### Triage Bot
+
+The triage bot ranks open work items (tim plans, GitHub issues, Linear issues) for a project (migration v66). Its tables are local-only and have no sync support. Its per-project settings are in the synced `project_setting` table under the `triageBot` key (`triageBotSettingSchema` in `src/tim/triage_bot/settings.ts`: `sources`, `guidance`, `refreshIntervalHours`, `linearTeamKeys`). The executor and model are in the `triageBot` config section.
+
+**Tables** (`src/tim/db/triage_bot.ts`):
+
+- `triage_bot_run`: one row for each run, like `shepherd_bot_run`, plus `reason` (`manual` or `interval`).
+- `triage_candidate`: the ranked list from the last completed run of each project. A completed run replaces the whole list. `(source, item_key)` identifies an item: the plan UUID for `tim`, the issue number for `github`, and the identifier (such as `ENG-12`) for `linear`. `details` is display JSON.
+- `triage_ignored_item`: items that the user told the bot to ignore, with an optional `note`. This does not change the issue or plan. `listTriageCandidates()` leaves out ignored items, and the item collection leaves them out of the prompt.
+- `triage_deferred_item`: items that the user wants to come back to later (migration v67). Each row keeps a copy of the candidate's `url`, `title`, `reason`, and `details`, so the page can show it after later runs replace the candidates. Deferred items are left out of the candidates and the prompt like ignored items. `deferTriageItem()` removes an ignore of the item, and `ignoreTriageItem()` removes a deferral, so an item is never both. `prepareTriageWork()` removes the deferral when the user starts work on the item. Bot runs never remove deferred items, because an item that a run does not fetch can still be open (for example, outside the query limit).
+
+**Bot run** (`tim triage-bot run <runId>`, `src/tim/commands/triage_bot.ts`): `collectTriageItems()` (`src/tim/triage_bot/sources.ts`) loads the items of each enabled source, at most 100 for each source, assigned-to-the-user first and then newest first. For GitHub and Linear it runs two queries each (`buildGitHubTriageQueries()`, `buildLinearTriageFilters()`): open issues assigned to the user, and open issues that the user created and that have no assignee. It leaves out ignored items and issues whose URL is already in a plan's `issue` list. A failed source does not stop the others; its error goes into the prompt and the run summary. When no items exist, no agent runs. Else the command runs the executor in bare mode with `buildTriageBotPrompt()`, which includes the project guidance, the ignored items with their notes, and the previous recommendations. The model returns `{ summary, recommendations: [{ id: "source:key", reason }] }`. `applyTriageBotOutput()` drops unknown and repeated IDs, keeps at most 15, and replaces the candidates and completes the run in one `IMMEDIATE` transaction that is retried on `SQLITE_BUSY`.
+
+`prepareTriageBotPrompt()` collects the items and builds the prompt for both the run and the debug command `tim triage-bot prompt [--project <id>]`, which prints the prompt and changes nothing.
+
+**Runner** (`TriageBotRunner` in `src/lib/server/triage_bot.ts`, started from `hooks.server.ts`): every 60 seconds it marks runs as `interrupted` like the shepherd bot runner (no heartbeat for 3 minutes, process gone, or older than 20 minutes), and starts a run for each project whose `refreshIntervalHours` has passed since its last run.
+
+**Starting work**: `getTriageItemDetail()` fetches the issue (with `fetchIssueForImport()` and a tracker override, so one project can use both GitHub and Linear) or reads the plan. `prepareTriageWork()` imports an issue with `createPlansFromIssue()` (mode `single`, all comments, `simple` from the user's choice), or uses the tim plan as it is. It then writes the user's title, content, and additional context with `updatePlanMetadataFromWeb()`, which goes through the sync write router. It removes the item from the candidate list and returns `nextStep`: `agent` for simple mode or a plan with tasks, else `generate`. The web page then calls `startGenerate` or `startAgent`.
+
 ### Project Settings
 
 Per-project key-value settings stored in the database (migration v16). Used by the web UI for project-level configuration that doesn't belong in YAML config files.

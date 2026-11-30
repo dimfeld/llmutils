@@ -56,13 +56,16 @@ export const ALL_NAV_ITEMS: NavItem[] = [
   { label: 'Plans', slug: 'plans', keywords: 'plans list browse' },
   { label: 'Shepherd', slug: 'shepherd', keywords: 'shepherd watched prs merge ci' },
   { label: 'Import', slug: 'import', keywords: 'import issue issues tracker clipboard paste' },
+  { label: 'Triage', slug: 'triage', keywords: 'triage find work next linear' },
   { label: 'Settings', slug: 'settings', keywords: 'settings configuration' },
 ];
 
 export function getNavigationItems(projectId: string, searchQuery: string): NavItem[] {
   let items = ALL_NAV_ITEMS;
   if (projectId === 'all') {
-    items = items.filter((item) => item.slug !== 'settings' && item.slug !== 'import');
+    items = items.filter(
+      (item) => item.slug !== 'settings' && item.slug !== 'import' && item.slug !== 'triage'
+    );
   }
 
   const q = searchQuery.trim().toLowerCase();

@@ -21,8 +21,18 @@ describe('tab_navigation', () => {
     ]);
   });
 
-  test('PROJECT_TABS appends Settings after the base tabs', () => {
-    expect(PROJECT_TABS).toEqual([...BASE_TABS, { label: 'Settings', slug: 'settings' }]);
+  test('PROJECT_TABS puts Triage between Shepherd and Plans, and appends Settings', () => {
+    expect(PROJECT_TABS.map((t) => t.slug)).toEqual([
+      'sessions',
+      'active',
+      'shepherd',
+      'triage',
+      'plans',
+      'prs',
+      'activity',
+      'inbox',
+      'settings',
+    ]);
   });
 
   test('baseTabSlugs is derived from BASE_TABS', () => {
@@ -39,28 +49,36 @@ describe('tab_navigation', () => {
       expect(resolveTabSlugForIndex('all', 3)).toBe('shepherd');
     });
 
-    test('Ctrl+4 resolves to plans for a specific project', () => {
-      expect(resolveTabSlugForIndex('1', 4)).toBe('plans');
+    test('Ctrl+4 resolves to triage for a specific project', () => {
+      expect(resolveTabSlugForIndex('1', 4)).toBe('triage');
+    });
+
+    test('Ctrl+5 resolves to plans for a specific project', () => {
+      expect(resolveTabSlugForIndex('1', 5)).toBe('plans');
     });
 
     test('Ctrl+4 resolves to plans for the all-projects context', () => {
       expect(resolveTabSlugForIndex('all', 4)).toBe('plans');
     });
 
-    test('Ctrl+7 resolves to the Inbox tab', () => {
-      expect(resolveTabSlugForIndex('1', 7)).toBe('inbox');
+    test('Ctrl+7 resolves to the Inbox tab in the all-projects context', () => {
+      expect(resolveTabSlugForIndex('all', 7)).toBe('inbox');
     });
 
-    test('Ctrl+8 resolves to settings for a specific project', () => {
-      expect(resolveTabSlugForIndex('1', 8)).toBe('settings');
+    test('Ctrl+8 resolves to the Inbox tab for a specific project', () => {
+      expect(resolveTabSlugForIndex('1', 8)).toBe('inbox');
     });
 
     test('Ctrl+8 is out of range for the all-projects context (no settings tab)', () => {
       expect(resolveTabSlugForIndex('all', 8)).toBeUndefined();
     });
 
-    test('Ctrl+9 is out of range even for a specific project', () => {
-      expect(resolveTabSlugForIndex('1', 9)).toBeUndefined();
+    test('Ctrl+9 resolves to settings for a specific project', () => {
+      expect(resolveTabSlugForIndex('1', 9)).toBe('settings');
+    });
+
+    test('Ctrl+9 is out of range for the all-projects context', () => {
+      expect(resolveTabSlugForIndex('all', 9)).toBeUndefined();
     });
 
     test('index 0 is out of range', () => {

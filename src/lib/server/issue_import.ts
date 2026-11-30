@@ -269,10 +269,16 @@ export async function fetchIssueForImport(
   identifier: string,
   mode: IssueImportMode,
   gitRoot: string,
-  projectId?: number
+  projectId?: number,
+  options: { trackerType?: 'github' | 'linear' } = {}
 ): Promise<{ issueData: IssueWithComments; tracker: IssueTrackerStatus }> {
-  const config = await loadEffectiveConfig(undefined, { cwd: gitRoot });
-  const trackerType = config.issueTracker ?? 'github';
+  const loadedConfig = await loadEffectiveConfig(undefined, { cwd: gitRoot });
+  const trackerType = options.trackerType ?? loadedConfig.issueTracker ?? 'github';
+  // getIssueTracker() picks the tracker from the config, so make the config agree.
+  const config =
+    loadedConfig.issueTracker === trackerType
+      ? loadedConfig
+      : { ...loadedConfig, issueTracker: trackerType };
   const trackerStatus = await getIssueTrackerStatusFromType(trackerType, projectId);
   if (!trackerStatus.available) {
     throw new Error(`${trackerStatus.displayName} issue tracker is not configured`);

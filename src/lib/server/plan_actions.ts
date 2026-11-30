@@ -515,6 +515,19 @@ export async function spawnShepherdBotRunProcess(
   );
 }
 
+export async function spawnTriageBotRunProcess(
+  runId: number,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    `triage bot run ${runId}`,
+    null,
+    ['triage-bot', 'run', String(runId)],
+    cwd,
+    { TIM_HIDE_PLAN_DETAILS: '1' }
+  );
+}
+
 export async function spawnAutoreviewProcess(
   planId: number,
   cwd: string

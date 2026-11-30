@@ -13,12 +13,14 @@ import { getServerContext } from '$lib/server/init.js';
 import { AutoRunScheduler } from '$lib/server/auto_run.js';
 import { PrShepherdMonitor } from '$lib/server/pr_shepherd.js';
 import { ShepherdBotRunner } from '$lib/server/shepherd_bot.js';
+import { TriageBotRunner } from '$lib/server/triage_bot.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
   getAutoRunScheduler,
   getPrShepherdMonitor,
   getShepherdBotRunner,
+  getTriageBotRunner,
   getSessionDiscoveryClient,
   getSessionInitPromise,
   getSessionManager,
@@ -31,6 +33,7 @@ import {
   setAutoRunScheduler,
   setPrShepherdMonitor,
   setShepherdBotRunner,
+  setTriageBotRunner,
   setSessionInitPromise,
   setSessionManager,
   setSlackNotifier,
@@ -90,6 +93,7 @@ function registerCurrentShutdownHandlers(): void {
     getAutoRunScheduler()?.stop();
     getPrShepherdMonitor()?.stop();
     getShepherdBotRunner()?.stop();
+    getTriageBotRunner()?.stop();
     getDailyDigestScheduler()?.stop();
     getSlackNotifier()?.stop();
     getWebhookPoller()?.stop();
@@ -140,6 +144,14 @@ function ensureShepherdBotRunner(db: Database, config: TimConfig): boolean {
   return true;
 }
 
+function ensureTriageBotRunner(db: Database): boolean {
+  if (getTriageBotRunner()) return false;
+  const runner = new TriageBotRunner(db);
+  runner.start();
+  setTriageBotRunner(runner);
+  return true;
+}
+
 export const init: ServerInit = async () => {
   const existingPromise = getSessionInitPromise();
   if (existingPromise) {
@@ -148,6 +160,7 @@ export const init: ServerInit = async () => {
     ensureAutoRunScheduler(db, config);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
+    ensureTriageBotRunner(db);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -208,6 +221,7 @@ export const init: ServerInit = async () => {
     ensureAutoRunScheduler(db, config);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
+    ensureTriageBotRunner(db);
     const shouldRunSync = shouldRunSyncService(config);
     const shouldRunSlack = shouldStartSlackNotifier(config);
     const shouldRunDigest = shouldStartDailyDigest(db, config);
@@ -251,6 +265,7 @@ export const init: ServerInit = async () => {
     autoRunScheduler: false,
     prShepherdMonitor: false,
     shepherdBotRunner: false,
+    triageBotRunner: false,
     syncService: false,
   };
 
@@ -259,6 +274,7 @@ export const init: ServerInit = async () => {
     createdResources.autoRunScheduler = ensureAutoRunScheduler(db, config);
     createdResources.prShepherdMonitor = ensurePrShepherdMonitor(db);
     createdResources.shepherdBotRunner = ensureShepherdBotRunner(db, config);
+    createdResources.triageBotRunner = ensureTriageBotRunner(db);
     const sessionManager = existingServer
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
@@ -343,6 +359,10 @@ export const init: ServerInit = async () => {
     if (createdResources.shepherdBotRunner) {
       getShepherdBotRunner()?.stop();
       setShepherdBotRunner(null);
+    }
+    if (createdResources.triageBotRunner) {
+      getTriageBotRunner()?.stop();
+      setTriageBotRunner(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();
