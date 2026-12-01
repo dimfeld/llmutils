@@ -690,7 +690,9 @@ export async function runDailyDigestForWorkspace(
           workspace: workspaceName,
           channel: projectDigest.channel,
           repoFullName: projectDigest.repoFullName,
-          digestDate,
+          // An update keeps the date of the message it edited. Storing an older message
+          // under today's date would stop the next scheduled run from posting a new one.
+          digestDate: existingMessage?.digest_date ?? digestDate,
           slackChannel: result.channel,
           slackTs: result.ts,
         });

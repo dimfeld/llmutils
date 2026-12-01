@@ -581,6 +581,43 @@ describe('lib/server/daily_digest', () => {
     );
   });
 
+  test('update-only refresh of an earlier-day message does not stop the next scheduled post', async () => {
+    setupProject('octocat', 'repo-a', { channel: '#reviews' });
+    insertPr('octocat', 'repo-a', 1, { title: 'Repo A approved', reviewDecision: 'APPROVED' });
+
+    const postSender = makeFakeSenderWithCoordinates();
+    await runDailyDigestForWorkspace(db, buildConfig(), 'work', {
+      sender: postSender.sender,
+      nowMs: NOW_MS - 24 * 60 * 60 * 1000,
+    });
+    expect(postSender.sent).toHaveLength(1);
+
+    // A webhook updates yesterday's message on the next day, before the scheduled run.
+    const updateSender = makeFakeUpdateSender();
+    await updateDailyDigestMessagesForPrUrls(
+      db,
+      buildConfig(),
+      ['https://github.com/octocat/repo-a/pull/1'],
+      {
+        sender: postSender.sender,
+        updateSender: updateSender.sender,
+        nowMs: NOW_MS,
+      }
+    );
+    expect(updateSender.updated).toHaveLength(1);
+    expect(postSender.sent).toHaveLength(1);
+
+    const scheduledUpdateSender = makeFakeUpdateSender();
+    await runDailyDigestForWorkspace(db, buildConfig(), 'work', {
+      sender: postSender.sender,
+      updateSender: scheduledUpdateSender.sender,
+      nowMs: NOW_MS,
+    });
+
+    expect(postSender.sent).toHaveLength(2);
+    expect(scheduledUpdateSender.updated).toHaveLength(0);
+  });
+
   test('update-only digest refresh does not post when no stored message exists', async () => {
     setupProject('octocat', 'repo-a', { channel: '#reviews' });
     insertPr('octocat', 'repo-a', 1, { title: 'Repo A approved', reviewDecision: 'APPROVED' });
