@@ -778,6 +778,85 @@ defaultExecutor: ${DEFAULT_EXECUTOR}
       }
     });
 
+    test('loadEffectiveConfig merges chat prompts by name across global, repo, and local config', async () => {
+      const originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
+      delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+
+      try {
+        const globalConfigPath = path.join(fakeHomeDir, '.config', 'tim', 'config.yml');
+        await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+        await fs.writeFile(
+          globalConfigPath,
+          yaml.stringify({
+            chatPrompts: [
+              { name: 'Review', prompt: 'global review' },
+              { name: 'Explain', prompt: 'global explain' },
+            ],
+          }),
+          'utf-8'
+        );
+        await fs.writeFile(
+          path.join(configDir, 'tim.yml'),
+          yaml.stringify({
+            chatPrompts: [
+              { name: 'Review', prompt: 'repo review' },
+              { name: 'Deploy', prompt: 'repo deploy' },
+            ],
+          }),
+          'utf-8'
+        );
+        await fs.writeFile(
+          path.join(configDir, 'tim.local.yml'),
+          yaml.stringify({ chatPrompts: [{ name: 'Explain', prompt: 'local explain' }] }),
+          'utf-8'
+        );
+
+        const config = await loadEffectiveConfig();
+
+        expect(config.chatPrompts).toEqual([
+          { name: 'Review', prompt: 'repo review' },
+          { name: 'Explain', prompt: 'local explain' },
+          { name: 'Deploy', prompt: 'repo deploy' },
+        ]);
+      } finally {
+        if (originalEnv === undefined) {
+          delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+        } else {
+          process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;
+        }
+      }
+    });
+
+    test('loadEffectiveConfig keeps global chat prompts when the repo has none', async () => {
+      const originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
+      delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+
+      try {
+        const globalConfigPath = path.join(fakeHomeDir, '.config', 'tim', 'config.yml');
+        await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+        await fs.writeFile(
+          globalConfigPath,
+          yaml.stringify({ chatPrompts: [{ name: 'Review', prompt: 'global review' }] }),
+          'utf-8'
+        );
+        await fs.writeFile(
+          path.join(configDir, 'tim.yml'),
+          yaml.stringify({ artifactRetentionDays: 3 }),
+          'utf-8'
+        );
+
+        const config = await loadEffectiveConfig();
+
+        expect(config.chatPrompts).toEqual([{ name: 'Review', prompt: 'global review' }]);
+      } finally {
+        if (originalEnv === undefined) {
+          delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+        } else {
+          process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;
+        }
+      }
+    });
+
     test('loadEffectiveConfig preserves repo-only inbox configuration', async () => {
       const originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
       process.env.TIM_LOAD_GLOBAL_CONFIG = '0';

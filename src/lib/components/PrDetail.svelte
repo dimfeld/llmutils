@@ -54,7 +54,7 @@
   import PrMergedBadge from './PrMergedBadge.svelte';
   import ReviewerPicker from './ReviewerPicker.svelte';
   import { toLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
-  import type { ChatExecutorOption } from '$tim/configSchema.js';
+  import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
 
   const sessionManager = useSessionManager();
@@ -66,6 +66,7 @@
     tokenConfigured = false,
     allPrs = [],
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatPrompts = [],
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
   }: {
     pr: EnrichedProjectPr;
@@ -74,6 +75,7 @@
     tokenConfigured?: boolean;
     allPrs?: EnrichedProjectPr[];
     chatExecutorOptions?: ChatExecutorOption[];
+    chatPrompts?: ChatPrompt[];
     prFixExecutorOptions?: ChatExecutorOption[];
   } = $props();
 
@@ -730,6 +732,7 @@
         <SessionChatButton
           target={{ projectId, prNumber: pr.status.pr_number }}
           {chatExecutorOptions}
+          {chatPrompts}
           buttonClass="rounded-md text-xs font-medium text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
         />
         <button

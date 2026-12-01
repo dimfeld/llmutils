@@ -117,6 +117,17 @@ export function mergeInboxConfig(
   return mergedConfig;
 }
 
+function mergeChatPrompts(
+  mainPrompts: TimConfig['chatPrompts'],
+  localPrompts: NonNullable<TimConfig['chatPrompts']>
+): NonNullable<TimConfig['chatPrompts']> {
+  const byName = new Map<string, NonNullable<TimConfig['chatPrompts']>[number]>();
+  for (const prompt of [...(mainPrompts ?? []), ...localPrompts]) {
+    byName.set(prompt.name, prompt);
+  }
+  return [...byName.values()];
+}
+
 /**
  * Deeply merges two TimConfig objects, with localConfig overriding mainConfig.
  * Handles special cases like arrays and nested objects appropriately.
@@ -260,6 +271,12 @@ function mergeConfigs(mainConfig: TimConfig, localConfig: TimConfig): TimConfig 
   mergeConfigKey('updateDocs');
   mergeConfigKey('workspaceCreation');
   mergeConfigKey('workspaceCleanup');
+
+  // Handle chatPrompts: keep all prompts, and let a later prompt replace one with the same name
+  // at its original position.
+  if (localConfig.chatPrompts !== undefined) {
+    merged.chatPrompts = mergeChatPrompts(mainConfig.chatPrompts, localConfig.chatPrompts);
+  }
 
   // Handle inbox.prs: preserve scalar overrides and concatenate ignored usernames.
   if (localConfig.inbox !== undefined) {

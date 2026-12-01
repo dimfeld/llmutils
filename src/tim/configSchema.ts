@@ -593,6 +593,16 @@ const chatExecutorOptionsSchema = z
     }
   });
 
+/** A named prompt that the web Chat dialog can copy into its initial prompt field. */
+export const chatPromptSchema = z
+  .object({
+    name: z.string().trim().min(1).describe('Name shown in the Chat dialog'),
+    prompt: z.string().min(1).describe('Text to put in the initial prompt field'),
+  })
+  .strict();
+
+const chatPromptsSchema = z.array(chatPromptSchema);
+
 /**
  * Main configuration schema for tim.
  */
@@ -688,6 +698,13 @@ export const timConfigSchema = z
     chat: chatExecutorOptionsSchema
       .optional()
       .describe('Executor and model choices for web chat sessions'),
+    /**
+     * Prompts shown in the web Chat dialog. The global, repository, and local configs merge,
+     * and a later config replaces a prompt with the same name.
+     */
+    chatPrompts: chatPromptsSchema
+      .optional()
+      .describe('Named prompts that the web Chat dialog can put in the initial prompt field'),
     /** Issue tracking service to use for import commands and issue-related operations. Defaults to 'github'. */
     issueTracker: z
       .enum(['github', 'linear'])
@@ -1461,6 +1478,7 @@ export type PrStackingConfig = z.output<typeof prStackingSchema>;
 export type MediaHostConfig = z.output<typeof mediaHostSchema>;
 export type TimEnvironmentConfig = z.output<typeof timEnvironmentConfigSchema>;
 export type ChatExecutorOption = z.output<typeof chatExecutorOptionSchema>;
+export type ChatPrompt = z.output<typeof chatPromptSchema>;
 export type PostApplyCommand = z.output<typeof postApplyCommandSchema>;
 export type LifecycleCommand = z.infer<typeof lifecycleCommandSchema>;
 export type NotificationCommand = z.output<typeof notificationCommandSchema>;

@@ -6,6 +6,7 @@ import {
   getPlanDetailRouteData,
   loadMediaHostConfiguredForProject,
   loadChatExecutorOptionsForProject,
+  loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
   loadProofConfiguredForProject,
   toPlanDetailView,
@@ -36,6 +37,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
     db,
     result.planDetail.projectId
   );
+  const chatPrompts = await loadChatPromptsForProject(db, result.planDetail.projectId);
   const prFixExecutorOptions = await loadPrFixExecutorOptionsForProject(
     db,
     result.planDetail.projectId
@@ -50,6 +52,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
     proofConfigured,
     mediaHostConfigured,
     chatExecutorOptions,
+    chatPrompts,
     prFixExecutorOptions,
     autoRunEnabled: autoRunSetting?.enabled === true && autoRunSetting.maxConcurrent !== null,
   };

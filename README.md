@@ -1057,6 +1057,20 @@ chat:
     model: gpt-6-luna:high
 ```
 
+Add `chatPrompts` to show saved prompts on the left side of the Chat dialog. When you click a
+prompt, its text replaces the text in the initial prompt field, so that you can edit it before
+you start the session. You can set `chatPrompts` in the global config and in the project config.
+tim merges the lists. When two prompts have the same name, the project prompt replaces the
+global prompt.
+
+```yaml
+chatPrompts:
+  - name: Review changes
+    prompt: Review the changes on this branch and tell me about bugs.
+  - name: Explain
+    prompt: Explain how this code works.
+```
+
 The `simplify` block controls the optional code-simplification pass that runs after an agent finishes implementation and before final review. `simplify.mode` accepts `after-completion` (default) or `never`; `simplify.model` and `simplify.executor` (`claude-code` or `codex-cli`) override the executor used for the pass; `simplify.include` and `simplify.exclude` add free-form scoping guidance. The standalone `tim simplify <planId>` command always runs regardless of `simplify.mode`.
 
 ```yaml

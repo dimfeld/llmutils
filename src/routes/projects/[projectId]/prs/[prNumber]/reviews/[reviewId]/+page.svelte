@@ -27,6 +27,7 @@
   chatTarget={{ projectId, prNumber: Number(prNumber) }}
   chatReturnTo={`${page.url.pathname}${page.url.search}${page.url.hash}`}
   chatExecutorOptions={data.chatExecutorOptions}
+  chatPrompts={data.chatPrompts}
   reviewFiles={data.reviewFiles}
   viewedItems={data.viewedItems}
 />

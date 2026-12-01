@@ -236,6 +236,52 @@ describe('review guide chat button', () => {
     });
   });
 
+  test('fills the initial prompt from a saved prompt and lets the user edit it', async () => {
+    const chatId = '33333333-3333-4333-8333-333333333333';
+    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
+    render(SessionChatButton, {
+      props: {
+        target: { projectId: '7', projectChat: true, trunk: true },
+        chatPrompts: [
+          { name: 'Review changes', prompt: 'Review the latest changes.' },
+          { name: 'Explain', prompt: 'Explain this code.' },
+        ],
+      },
+    });
+    await page.getByRole('button', { name: 'Start trunk chat' }).click();
+    const promptList = page.getByRole('navigation', { name: 'Saved prompts' });
+    const promptField = page.getByRole('textbox', { name: 'Initial prompt' });
+
+    await promptList.getByRole('button', { name: 'Review changes' }).click();
+    await expect.element(promptField).toHaveValue('Review the latest changes.');
+    await expect
+      .element(promptList.getByRole('button', { name: 'Review changes' }))
+      .toHaveAttribute('aria-pressed', 'true');
+
+    await promptList.getByRole('button', { name: 'Explain' }).click();
+    await expect.element(promptField).toHaveValue('Explain this code.');
+    await expect
+      .element(promptList.getByRole('button', { name: 'Review changes' }))
+      .toHaveAttribute('aria-pressed', 'false');
+
+    await promptField.click();
+    await userEvent.keyboard('{End} Focus on the parser.');
+    await page.getByRole('button', { name: /Claude Code/ }).click();
+    expect(startProjectChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trunk: true,
+        initialPrompt: 'Explain this code. Focus on the parser.',
+      })
+    );
+  });
+
+  test('does not show the prompt list when no prompts are configured', async () => {
+    render(SessionChatButton, { props: { target: { planUuid: 'plan-uuid' } } });
+    await page.getByRole('button', { name: 'Chat with plan' }).click();
+    await expect.element(page.getByRole('textbox', { name: 'Initial prompt' })).toBeVisible();
+    expect(page.getByRole('navigation', { name: 'Saved prompts' }).elements()).toHaveLength(0);
+  });
+
   test('uses a custom label and builds the first message from the request', async () => {
     const chatId = '22222222-2222-4222-8222-222222222222';
     vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });

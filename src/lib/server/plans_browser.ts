@@ -19,7 +19,7 @@ import { isProofConfigured } from '$lib/utils/proof_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
 import type { DashboardPlan } from '$lib/utils/dashboard_attention.js';
 import { hasPlanPrData } from '$lib/utils/plan_pr_presence.js';
-import type { ChatExecutorOption } from '$tim/configSchema.js';
+import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
 import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
 
 export { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
@@ -119,6 +119,27 @@ export async function loadChatExecutorOptionsForProject(
   projectId: number
 ): Promise<ChatExecutorOption[]> {
   return loadExecutorOptionsForProject(db, projectId, 'Chat', (config) => config.chat);
+}
+
+/** Loads the named prompts that the Chat dialog shows. Returns an empty list on errors. */
+export async function loadChatPromptsForProject(
+  db: Database,
+  projectId: number
+): Promise<ChatPrompt[]> {
+  const cwd = getPreferredProjectGitRoot(db, projectId);
+  if (!cwd) {
+    return [];
+  }
+
+  try {
+    const config = await loadEffectiveConfig(undefined, { cwd });
+    return config.chatPrompts ?? [];
+  } catch (err) {
+    console.warn(
+      `Failed to load tim config for project ${projectId} when loading chat prompts: ${err as Error}`
+    );
+    return [];
+  }
 }
 
 export async function loadPrFixExecutorOptionsForProject(

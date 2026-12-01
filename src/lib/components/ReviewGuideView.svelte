@@ -77,7 +77,7 @@
   import { normalizeGutterRange } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/new_issue_modal_utils.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import SessionChatButton, { type ChatTarget } from '$lib/components/SessionChatButton.svelte';
-  import type { ChatExecutorOption } from '$tim/configSchema.js';
+  import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import {
     highlightAnnotationNode,
     type AnnotationHighlightHandle,
@@ -113,6 +113,7 @@
     chatTarget?: ChatTarget;
     chatReturnTo?: string;
     chatExecutorOptions?: ChatExecutorOption[];
+    chatPrompts?: ChatPrompt[];
     reviewFiles?: ReviewFileRow[];
     viewedItems?: ReviewViewedItemRow[];
   }
@@ -135,6 +136,7 @@
     chatTarget = undefined,
     chatReturnTo = undefined,
     chatExecutorOptions = undefined,
+    chatPrompts = [],
     reviewFiles = [],
     viewedItems = [],
   }: Props = $props();
@@ -1478,6 +1480,7 @@
           target={chatTarget}
           returnTo={chatReturnTo}
           {chatExecutorOptions}
+          {chatPrompts}
           variant="outline"
           buttonClass="rounded-md text-xs font-medium text-foreground"
         />

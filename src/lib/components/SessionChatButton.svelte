@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import type { ChatExecutorOption } from '$tim/configSchema.js';
+  import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { startChat } from '$lib/remote/plan_actions.remote.js';
   import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
   import { startProjectChat } from '$lib/remote/project_chat_actions.remote.js';
@@ -23,6 +23,7 @@
     target,
     returnTo = undefined,
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatPrompts = [],
     variant = 'ghost',
     buttonClass = '',
     label = undefined,
@@ -32,6 +33,8 @@
     target: ChatTarget;
     returnTo?: string;
     chatExecutorOptions?: ChatExecutorOption[];
+    /** Named prompts that the dialog can copy into its initial prompt field. */
+    chatPrompts?: ChatPrompt[];
     variant?: ButtonVariant;
     buttonClass?: string;
     /** Button text. The default depends on the target. */
@@ -177,6 +180,7 @@
   <ChatOptionsDialog
     open={chatDialogOpen}
     options={chatExecutorOptions}
+    prompts={chatPrompts}
     startingKey={startingChat}
     title={dialogTitle ?? (subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
     onOpenChange={(open) => (chatDialogOpen = open)}

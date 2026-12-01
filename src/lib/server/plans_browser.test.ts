@@ -17,6 +17,7 @@ import {
   getPlanDetailRouteData,
   getPlansPageData,
   loadChatExecutorOptionsForProject,
+  loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
   loadProofConfiguredForProject,
   toPlanDetailView,
@@ -314,6 +315,27 @@ describe('lib/server/plans_browser', () => {
     await expect(loadChatExecutorOptionsForProject(db, projectId)).resolves.toEqual([
       { executor: 'codex-cli', model: 'gpt-6-luna:high' },
     ]);
+  });
+
+  test('loadChatPromptsForProject reads chatPrompts from the project git root', async () => {
+    vi.mocked(loadEffectiveConfig).mockImplementation(async (_overridePath, options) => {
+      if (options?.cwd === '/tmp/repo-plans-browser-1') {
+        return { chatPrompts: [{ name: 'Review', prompt: 'Review the latest changes.' }] } as any;
+      }
+      return {} as any;
+    });
+
+    await expect(loadChatPromptsForProject(db, projectId)).resolves.toEqual([
+      { name: 'Review', prompt: 'Review the latest changes.' },
+    ]);
+  });
+
+  test('loadChatPromptsForProject returns an empty list without config or on errors', async () => {
+    vi.mocked(loadEffectiveConfig).mockResolvedValue({} as any);
+    await expect(loadChatPromptsForProject(db, projectId)).resolves.toEqual([]);
+
+    vi.mocked(loadEffectiveConfig).mockRejectedValue(new Error('bad config'));
+    await expect(loadChatPromptsForProject(db, projectId)).resolves.toEqual([]);
   });
 
   test('loadPrFixExecutorOptionsForProject reads prFix.options from the project git root', async () => {

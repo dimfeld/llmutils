@@ -10,6 +10,7 @@ const testContext = vi.hoisted(() => ({
   loadProofConfiguredForProject: vi.fn(),
   loadMediaHostConfiguredForProject: vi.fn(),
   loadChatExecutorOptionsForProject: vi.fn(),
+  loadChatPromptsForProject: vi.fn(),
   loadPrFixExecutorOptionsForProject: vi.fn(),
 }));
 
@@ -26,6 +27,7 @@ vi.mock('$lib/server/plans_browser.js', () => ({
   loadProofConfiguredForProject: testContext.loadProofConfiguredForProject,
   loadMediaHostConfiguredForProject: testContext.loadMediaHostConfiguredForProject,
   loadChatExecutorOptionsForProject: testContext.loadChatExecutorOptionsForProject,
+  loadChatPromptsForProject: testContext.loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject: testContext.loadPrFixExecutorOptionsForProject,
 }));
 
@@ -45,6 +47,10 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
     testContext.loadChatExecutorOptionsForProject.mockReset();
     testContext.loadChatExecutorOptionsForProject.mockResolvedValue([
       { executor: 'claude-code', model: 'claude-opus-4.6' },
+    ]);
+    testContext.loadChatPromptsForProject.mockReset();
+    testContext.loadChatPromptsForProject.mockResolvedValue([
+      { name: 'Review', prompt: 'Review it.' },
     ]);
     testContext.loadPrFixExecutorOptionsForProject.mockReset();
     testContext.loadPrFixExecutorOptionsForProject.mockResolvedValue([
@@ -80,12 +86,14 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
       proofConfigured: true,
       mediaHostConfigured: true,
       chatExecutorOptions: [{ executor: 'claude-code', model: 'claude-opus-4.6' }],
+      chatPrompts: [{ name: 'Review', prompt: 'Review it.' }],
       prFixExecutorOptions: [{ executor: 'codex-cli', model: 'gpt-5-codex' }],
     });
 
     expect(testContext.loadProofConfiguredForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadMediaHostConfiguredForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadChatExecutorOptionsForProject).toHaveBeenCalledWith(db, projectId);
+    expect(testContext.loadChatPromptsForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadPrFixExecutorOptionsForProject).toHaveBeenCalledWith(db, projectId);
   });
 
@@ -98,12 +106,14 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
       proofConfigured: false,
       mediaHostConfigured: false,
       chatExecutorOptions: undefined,
+      chatPrompts: undefined,
       prFixExecutorOptions: undefined,
     });
 
     expect(testContext.loadProofConfiguredForProject).not.toHaveBeenCalled();
     expect(testContext.loadMediaHostConfiguredForProject).not.toHaveBeenCalled();
     expect(testContext.loadChatExecutorOptionsForProject).not.toHaveBeenCalled();
+    expect(testContext.loadChatPromptsForProject).not.toHaveBeenCalled();
     expect(testContext.loadPrFixExecutorOptionsForProject).not.toHaveBeenCalled();
   });
 });

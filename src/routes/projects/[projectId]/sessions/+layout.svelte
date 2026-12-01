@@ -47,10 +47,12 @@
       <SessionChatButton
         target={{ projectId, projectChat: true }}
         chatExecutorOptions={data.chatExecutorOptions}
+        chatPrompts={data.chatPrompts}
       />
       <SessionChatButton
         target={{ projectId, projectChat: true, trunk: true }}
         chatExecutorOptions={data.chatExecutorOptions}
+        chatPrompts={data.chatPrompts}
       />
     {/if}
   </div>

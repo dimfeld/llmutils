@@ -24,6 +24,7 @@
   proofConfigured={data.proofConfigured}
   mediaHostConfigured={data.mediaHostConfigured}
   chatExecutorOptions={data.chatExecutorOptions}
+  chatPrompts={data.chatPrompts}
   prFixExecutorOptions={data.prFixExecutorOptions}
   autoRunEnabled={data.autoRunEnabled}
 />

@@ -214,6 +214,7 @@
           <SessionChatButton
             target={{ projectId: data.projectId, projectChat: true, trunk: true }}
             chatExecutorOptions={data.chatExecutorOptions}
+            chatPrompts={data.chatPrompts}
             variant="outline"
             buttonClass="h-auto px-2 py-1 text-xs"
             label="Ask agent..."

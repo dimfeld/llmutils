@@ -42,6 +42,7 @@
     username={prData.username}
     tokenConfigured={prData.tokenConfigured}
     chatExecutorOptions={data.chatExecutorOptions}
+    chatPrompts={data.chatPrompts}
     prFixExecutorOptions={data.prFixExecutorOptions}
   />
 {:else}

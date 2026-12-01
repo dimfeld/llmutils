@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { ChatExecutorOption } from '$tim/configSchema.js';
+  import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { ClaudeCodeExecutorName } from '$tim/executors/schemas.js';
   import { chatExecutorLabel, chatOptionKey } from '$lib/utils/chat_executor_options.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
@@ -10,6 +10,7 @@
   let {
     open,
     options,
+    prompts = [],
     startingKey,
     onOpenChange,
     onselect,
@@ -17,6 +18,8 @@
   }: {
     open: boolean;
     options: ChatExecutorOption[];
+    /** Named prompts shown on the left. Choosing one replaces the initial prompt text. */
+    prompts?: ChatPrompt[];
     /** Key of the option that is starting, from chatOptionKey, or false when idle. */
     startingKey: string | false;
     onOpenChange: (open: boolean) => void;
@@ -36,6 +39,10 @@
       });
     }
   });
+
+  function choosePrompt(prompt: ChatPrompt): void {
+    initialPrompt = prompt.prompt;
+  }
 
   function select(option: ChatExecutorOption): void {
     onselect(option, initialPrompt.trim() || undefined);
@@ -96,7 +103,7 @@
 >
   <Dialog.Content
     bind:ref={contentRef}
-    class="gap-3 sm:max-w-md"
+    class={['gap-3', prompts.length > 0 ? 'sm:max-w-3xl' : 'sm:max-w-md']}
     onkeydown={handleKeydown}
     onOpenAutoFocus={(event) => {
       // Keep focus off the prompt field so that the number shortcuts work right away.
@@ -110,63 +117,99 @@
         Choose a model. Press its number to start quickly, or Alt+number from the prompt field.
       </Dialog.Description>
     </Dialog.Header>
-    <Textarea
-      bind:value={initialPrompt}
-      aria-label="Initial prompt"
-      placeholder="Initial prompt (optional)"
-      disabled={!!startingKey}
-      class="max-h-48 text-sm"
-    />
-    <div class="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
-      {#each groups as group (group.executor)}
-        <section class="flex flex-col gap-1" aria-label={chatExecutorLabel(group.executor)}>
+    <div class="flex min-h-0 flex-col gap-3 sm:flex-row">
+      {#if prompts.length > 0}
+        <nav
+          aria-label="Saved prompts"
+          class="flex max-h-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-border sm:max-h-[60vh] sm:w-48 sm:border-r sm:pr-3"
+        >
           <h3
-            class="flex items-center gap-2 px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
+            class="px-1 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
           >
-            <span class={['size-1.5 rounded-full', executorDotClass(group.executor)]}></span>
-            {chatExecutorLabel(group.executor)}
+            Prompts
           </h3>
-          <div class="overflow-hidden rounded-lg border border-border">
-            {#each group.entries as { option, shortcut } (chatOptionKey(option))}
-              {@const isStarting = startingKey === chatOptionKey(option)}
-              <button
-                type="button"
-                onclick={() => select(option)}
-                disabled={!!startingKey}
-                aria-label={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
-                class={[
-                  'group flex w-full items-center gap-3 px-3 py-2 text-left transition-colors',
-                  'not-first:border-t not-first:border-border',
-                  'hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
-                  'disabled:cursor-not-allowed',
-                  isStarting ? 'bg-accent' : 'disabled:opacity-50',
-                ]}
+          {#each prompts as prompt (prompt.name)}
+            {@const active = initialPrompt === prompt.prompt}
+            <button
+              type="button"
+              onclick={() => choosePrompt(prompt)}
+              disabled={!!startingKey}
+              title={prompt.prompt}
+              aria-pressed={active}
+              class={[
+                'truncate rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                'hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
+                'disabled:cursor-not-allowed disabled:opacity-50',
+                active ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
+              ]}
+            >
+              {prompt.name}
+            </button>
+          {/each}
+        </nav>
+      {/if}
+      <div class="flex min-w-0 flex-1 flex-col gap-3">
+        <Textarea
+          bind:value={initialPrompt}
+          aria-label="Initial prompt"
+          placeholder="Initial prompt (optional)"
+          disabled={!!startingKey}
+          class="max-h-48 text-sm"
+        />
+        <div class="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
+          {#each groups as group (group.executor)}
+            <section class="flex flex-col gap-1" aria-label={chatExecutorLabel(group.executor)}>
+              <h3
+                class="flex items-center gap-2 px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
               >
-                <span
-                  class={[
-                    'min-w-0 flex-1 truncate text-sm',
-                    option.model ? 'font-medium text-foreground' : 'text-muted-foreground italic',
-                  ]}
-                >
-                  {option.model ?? 'Default model'}
-                </span>
-                {#if isStarting}
-                  <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Loader2Icon class="size-3.5 animate-spin" />
-                    Starting…
-                  </span>
-                {:else if shortcut <= 9}
-                  <kbd
-                    class="flex size-5 items-center justify-center rounded border border-border bg-muted font-mono text-[11px] text-muted-foreground group-hover:bg-background"
+                <span class={['size-1.5 rounded-full', executorDotClass(group.executor)]}></span>
+                {chatExecutorLabel(group.executor)}
+              </h3>
+              <div class="overflow-hidden rounded-lg border border-border">
+                {#each group.entries as { option, shortcut } (chatOptionKey(option))}
+                  {@const isStarting = startingKey === chatOptionKey(option)}
+                  <button
+                    type="button"
+                    onclick={() => select(option)}
+                    disabled={!!startingKey}
+                    aria-label={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
+                    class={[
+                      'group flex w-full items-center gap-3 px-3 py-2 text-left transition-colors',
+                      'not-first:border-t not-first:border-border',
+                      'hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
+                      'disabled:cursor-not-allowed',
+                      isStarting ? 'bg-accent' : 'disabled:opacity-50',
+                    ]}
                   >
-                    {shortcut}
-                  </kbd>
-                {/if}
-              </button>
-            {/each}
-          </div>
-        </section>
-      {/each}
+                    <span
+                      class={[
+                        'min-w-0 flex-1 truncate text-sm',
+                        option.model
+                          ? 'font-medium text-foreground'
+                          : 'text-muted-foreground italic',
+                      ]}
+                    >
+                      {option.model ?? 'Default model'}
+                    </span>
+                    {#if isStarting}
+                      <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Loader2Icon class="size-3.5 animate-spin" />
+                        Starting…
+                      </span>
+                    {:else if shortcut <= 9}
+                      <kbd
+                        class="flex size-5 items-center justify-center rounded border border-border bg-muted font-mono text-[11px] text-muted-foreground group-hover:bg-background"
+                      >
+                        {shortcut}
+                      </kbd>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </section>
+          {/each}
+        </div>
+      </div>
     </div>
   </Dialog.Content>
 </Dialog.Root>

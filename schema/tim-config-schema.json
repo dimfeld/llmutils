@@ -366,6 +366,30 @@
         "additionalProperties": false
       }
     },
+    "chatPrompts": {
+      "description": "Named prompts that the web Chat dialog can put in the initial prompt field",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name shown in the Chat dialog"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to put in the initial prompt field"
+          }
+        },
+        "required": [
+          "name",
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
+    },
     "issueTracker": {
       "description": "Issue tracking service to use for import commands and issue-related operations",
       "type": "string",

@@ -6,7 +6,7 @@
   import { toast } from 'svelte-sonner';
 
   import type { PlanDetailView } from '$lib/server/db_queries.js';
-  import type { ChatExecutorOption } from '$tim/configSchema.js';
+  import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import {
     DEFAULT_CHAT_EXECUTOR_OPTIONS,
     chatOptionKey,
@@ -73,6 +73,7 @@
     proofConfigured = false,
     mediaHostConfigured = false,
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatPrompts = [],
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     autoRunEnabled = false,
   }: {
@@ -84,6 +85,7 @@
     proofConfigured?: boolean;
     mediaHostConfigured?: boolean;
     chatExecutorOptions?: ChatExecutorOption[];
+    chatPrompts?: ChatPrompt[];
     prFixExecutorOptions?: ChatExecutorOption[];
     autoRunEnabled?: boolean;
   } = $props();
@@ -2051,6 +2053,7 @@
 <ChatOptionsDialog
   open={chatDialogOpen}
   options={chatExecutorOptions}
+  prompts={chatPrompts}
   startingKey={startingChat}
   onOpenChange={(open) => (chatDialogOpen = open)}
   onselect={handleChat}
