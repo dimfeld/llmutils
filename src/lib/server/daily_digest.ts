@@ -66,6 +66,13 @@ export interface RunDailyDigestOptions {
   updateExistingOnly?: boolean;
   repoFullNames?: ReadonlySet<string>;
   pinUpdatedExisting?: boolean;
+  /** Skip the GitHub PR refresh before the run. Use when the caller already refreshed. */
+  skipPrRefresh?: boolean;
+  /**
+   * Include repos with empty digests, so that an existing message can be cleared.
+   * An empty digest never creates a new message. Always on with `updateExistingOnly`.
+   */
+  includeEmpty?: boolean;
 }
 
 export interface StartDailyDigestSchedulerOptions {
@@ -518,7 +525,7 @@ export async function runDailyDigestForWorkspace(
 
   const nowMs = options.nowMs ?? Date.now();
   const failedRefreshRepoFullNames = new Set<string>();
-  if (options.updateExistingOnly !== true) {
+  if (options.updateExistingOnly !== true && options.skipPrRefresh !== true) {
     for (const project of listProjects(db)) {
       const setting = parseSlackProjectSetting(
         getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY)
@@ -557,7 +564,7 @@ export async function runDailyDigestForWorkspace(
 
   const collected = collectDailyDigestsForWorkspace(db, config, workspaceName, {
     nowMs,
-    includeEmpty: options.updateExistingOnly === true,
+    includeEmpty: options.updateExistingOnly === true || options.includeEmpty === true,
     onProjectError: (repositoryId: string, error: unknown): void => {
       console.error(
         `[daily_digest] Failed to process daily PR digest for project ${repositoryId}`,
@@ -670,6 +677,11 @@ export async function runDailyDigestForWorkspace(
         console.warn(
           `[daily_digest] Failed to ${operation} daily PR digest for ${projectDigest.repoFullName}: ${result.error ?? 'unknown Slack error'}`
         );
+        continue;
+      }
+
+      if (!existingMessage && !result.ts) {
+        // postDailyDigestMessage skips an empty digest and returns no message.
         continue;
       }
 

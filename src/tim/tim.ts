@@ -1508,8 +1508,10 @@ slackDigestCommand
 
 slackDigestCommand
   .command('update')
-  .description("Update the current project's latest daily PR digest message")
-  .option('--dry-run', 'Show whether the latest stored digest message would be updated')
+  .description(
+    "Update today's daily PR digest message for the current project, or post a new one if none exists"
+  )
+  .option('--dry-run', "Show whether today's digest message would be updated or a new one posted")
   .option('--pin', 'Pin the updated digest message and unpin the previous digest message')
   .option('--refresh', 'Refresh cached open PRs from GitHub before updating the digest')
   .option('--refresh-concurrency <count>', 'Number of PRs to refresh at once (default: 2)')

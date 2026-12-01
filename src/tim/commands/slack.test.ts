@@ -51,7 +51,10 @@ import {
   type UpsertPrStatusInput,
   getPrStatusByUrl,
 } from '../db/pr_status.js';
-import { upsertSlackDailyDigestMessage } from '../db/slack_daily_digest_message.js';
+import {
+  getSameDaySlackDailyDigestMessage,
+  upsertSlackDailyDigestMessage,
+} from '../db/slack_daily_digest_message.js';
 import { getUserMapping, upsertUserMapping } from '../db/slack_user_map.js';
 import {
   handleSlackDisableCommand,
@@ -874,7 +877,13 @@ describe('tim slack CLI handlers', () => {
         return { ok: true, channel: args.channel, ts: args.ts };
       };
 
-      await handleSlackDigestUpdateCommand({ refresh: true }, fakeCommand, sender);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-01-01T12:00:00.000Z'));
+      try {
+        await handleSlackDigestUpdateCommand({ refresh: true }, fakeCommand, sender);
+      } finally {
+        vi.useRealTimers();
+      }
 
       expect(refreshPrStatus).toHaveBeenCalledWith(db, prUrl, { refreshDigestMetadata: true });
       expect(refreshPrStatus).toHaveBeenCalledTimes(1);
@@ -929,7 +938,7 @@ describe('tim slack CLI handlers', () => {
       expect(vi.mocked(log)).not.toHaveBeenCalledWith(`Refreshed 1 open PR for ${OWNER}/${REPO}.`);
     });
 
-    test('dry run reports the latest stored message for the current repo', async () => {
+    test("dry run reports today's stored message for the current repo", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
@@ -944,7 +953,7 @@ describe('tim slack CLI handlers', () => {
         workspace: WORKSPACE_NAME,
         channel: '#reviews',
         repoFullName: `${OWNER}/${REPO}`,
-        digestDate: '2026-01-01',
+        digestDate: '2026-01-02',
         slackChannel: 'C123',
         slackTs: '1710000000.000100',
       });
@@ -975,9 +984,9 @@ describe('tim slack CLI handlers', () => {
       expect(output).toContain('Slack daily PR digest update dry run');
       expect(output).toContain(`Repository: ${OWNER}/${REPO}`);
       expect(output).toContain(
-        'Stored message: digestDate=2026-01-01, channel=C123, ts=1710000000.000100'
+        'Stored message: digestDate=2026-01-02, channel=C123, ts=1710000000.000100'
       );
-      expect(output).toContain('Would update the latest stored digest message.');
+      expect(output).toContain("Would update today's digest message.");
       expect(output).toContain('Dry run digest PR');
       expect(output).toContain('Slack update payload:');
       expect(output).toContain(`Daily PR digest for ${OWNER}/${REPO}: 1 approved`);
@@ -1007,7 +1016,42 @@ describe('tim slack CLI handlers', () => {
         .mocked(log)
         .mock.calls.map((call) => String(call[0]))
         .join('\n');
-      expect(output).toContain('No stored digest message found');
+      expect(output).toContain('No digest message found for today');
+    });
+
+    test('dry run reports a new post when only an earlier-day message exists', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
+      const db = getDatabase();
+      const project = getOrCreateProject(db, REPOSITORY_ID);
+      setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
+        enabled: true,
+        dailyDigest: true,
+        workspace: WORKSPACE_NAME,
+        channel: '#reviews',
+      });
+      upsertSlackDailyDigestMessage(db, {
+        workspace: WORKSPACE_NAME,
+        channel: '#reviews',
+        repoFullName: `${OWNER}/${REPO}`,
+        digestDate: '2026-01-01',
+        slackChannel: 'C123',
+        slackTs: '1710000000.000100',
+      });
+
+      try {
+        await handleSlackDigestUpdateCommand({ dryRun: true }, fakeCommand);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const { log } = await import('../../logging.js');
+      const output = vi
+        .mocked(log)
+        .mock.calls.map((call) => String(call[0]))
+        .join('\n');
+      expect(output).toContain('No digest message found for today');
+      expect(output).not.toContain('Stored message:');
     });
 
     test('treats dryRun on the command object as a dry run', async () => {
@@ -1058,7 +1102,7 @@ describe('tim slack CLI handlers', () => {
       );
     });
 
-    test('non-dry run updates the latest stored message', async () => {
+    test("non-dry run updates today's stored message", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
@@ -1073,7 +1117,7 @@ describe('tim slack CLI handlers', () => {
         workspace: WORKSPACE_NAME,
         channel: '#reviews',
         repoFullName: `${OWNER}/${REPO}`,
-        digestDate: '2026-01-01',
+        digestDate: '2026-01-02',
         slackChannel: 'C123',
         slackTs: '1710000000.000100',
       });
@@ -1183,6 +1227,133 @@ describe('tim slack CLI handlers', () => {
       expect(unpins).toEqual([
         { token: 'xoxb-test-token', channel: 'C123', ts: '1710000000.000099' },
       ]);
+    });
+
+    test('non-dry run posts and pins a new message when only an earlier-day message exists', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
+      const db = getDatabase();
+      const project = getOrCreateProject(db, REPOSITORY_ID);
+      setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
+        enabled: true,
+        dailyDigest: true,
+        workspace: WORKSPACE_NAME,
+        channel: '#reviews',
+      });
+      upsertSlackDailyDigestMessage(db, {
+        workspace: WORKSPACE_NAME,
+        channel: '#reviews',
+        repoFullName: `${OWNER}/${REPO}`,
+        digestDate: '2026-01-01',
+        slackChannel: 'C123',
+        slackTs: '1710000000.000099',
+      });
+      upsertPrStatus(db, {
+        prUrl: `https://github.com/${OWNER}/${REPO}/pull/4`,
+        owner: OWNER,
+        repo: REPO,
+        prNumber: 4,
+        author: 'erin',
+        title: 'New day digest PR',
+        state: 'open',
+        draft: false,
+        reviewDecision: 'APPROVED',
+        lastFetchedAt: '2026-01-01T00:00:00.000Z',
+      });
+
+      const updates: SlackUpdateSenderArgs[] = [];
+      const posts: SlackPostSenderArgs[] = [];
+      const pins: SlackPinSenderArgs[] = [];
+      const unpins: SlackPinSenderArgs[] = [];
+      const fakeUpdateSender = async (args: SlackUpdateSenderArgs): Promise<SlackPostResult> => {
+        updates.push(args);
+        return { ok: true, channel: args.channel, ts: args.ts };
+      };
+      const fakePostSender = async (args: SlackPostSenderArgs): Promise<SlackPostResult> => {
+        posts.push(args);
+        return { ok: true, channel: 'C123', ts: '1710000000.000200' };
+      };
+      const fakePinSender = async (args: SlackPinSenderArgs): Promise<SlackPostResult> => {
+        pins.push(args);
+        return { ok: true };
+      };
+      const fakeUnpinSender = async (args: SlackPinSenderArgs): Promise<SlackPostResult> => {
+        unpins.push(args);
+        return { ok: true };
+      };
+
+      try {
+        await handleSlackDigestUpdateCommand(
+          { dryRun: false },
+          fakeCommand,
+          fakeUpdateSender,
+          fakePinSender,
+          fakeUnpinSender,
+          fakePostSender
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(updates).toHaveLength(0);
+      expect(posts).toHaveLength(1);
+      expect(posts[0].payload.channel).toBe('#reviews');
+      expect(JSON.stringify(posts[0].payload.blocks)).toContain('New day digest PR');
+      expect(pins).toEqual([
+        { token: 'xoxb-test-token', channel: 'C123', ts: '1710000000.000200' },
+      ]);
+      expect(unpins).toEqual([
+        { token: 'xoxb-test-token', channel: 'C123', ts: '1710000000.000099' },
+      ]);
+      expect(
+        getSameDaySlackDailyDigestMessage(
+          db,
+          WORKSPACE_NAME,
+          '#reviews',
+          `${OWNER}/${REPO}`,
+          '2026-01-02'
+        )?.slack_ts
+      ).toBe('1710000000.000200');
+    });
+
+    test('non-dry run does not post an empty digest when no message exists for today', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
+      const db = getDatabase();
+      const project = getOrCreateProject(db, REPOSITORY_ID);
+      setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
+        enabled: true,
+        dailyDigest: true,
+        workspace: WORKSPACE_NAME,
+        channel: '#reviews',
+      });
+
+      const posts: SlackPostSenderArgs[] = [];
+      const pins: SlackPinSenderArgs[] = [];
+      const fakePostSender = async (args: SlackPostSenderArgs): Promise<SlackPostResult> => {
+        posts.push(args);
+        return { ok: true, channel: 'C123', ts: '1710000000.000200' };
+      };
+      const fakePinSender = async (args: SlackPinSenderArgs): Promise<SlackPostResult> => {
+        pins.push(args);
+        return { ok: true };
+      };
+
+      try {
+        await handleSlackDigestUpdateCommand(
+          { dryRun: false },
+          fakeCommand,
+          undefined,
+          fakePinSender,
+          undefined,
+          fakePostSender
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(posts).toHaveLength(0);
+      expect(pins).toHaveLength(0);
     });
   });
 

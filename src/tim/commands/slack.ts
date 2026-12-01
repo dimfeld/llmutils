@@ -24,6 +24,7 @@ import {
   collectDailyDigestsForWorkspace,
   collectProjectDigest,
   getEligibleDailyDigestWorkspaces,
+  getWorkspaceDigestDate,
   runAllDailyDigests,
   runDailyDigestForWorkspace,
   refreshProjectDigestPrs,
@@ -39,7 +40,7 @@ import {
   countClosedPrReviewRequestsPendingNotification,
   markClosedPrReviewRequestsNotified,
 } from '../db/pr_review_request_notifications.js';
-import { getLatestSlackDailyDigestMessage } from '../db/slack_daily_digest_message.js';
+import { getSameDaySlackDailyDigestMessage } from '../db/slack_daily_digest_message.js';
 import {
   deleteUserMapping,
   listUserMappings,
@@ -655,7 +656,8 @@ export async function handleSlackDigestUpdateCommand(
   command: RootCommandLike | undefined,
   updateSender?: SlackUpdateSender,
   pinSender?: SlackPinSender,
-  unpinSender?: SlackPinSender
+  unpinSender?: SlackPinSender,
+  sender?: SlackPostSender
 ): Promise<void> {
   const config = await loadConfigForCommand(command);
   const db = getDatabase();
@@ -673,11 +675,19 @@ export async function handleSlackDigestUpdateCommand(
 
   const repoFullName = `${ownerRepo.owner}/${ownerRepo.repo}`;
   const nowMs = Date.now();
-  const existingMessage = getLatestSlackDailyDigestMessage(db, workspace, channel, repoFullName);
+  // Use the same rule as the scheduled run: update today's message, or post a new one.
+  const digestDate = getWorkspaceDigestDate(config, workspace, nowMs);
+  const existingMessage = getSameDaySlackDailyDigestMessage(
+    db,
+    workspace,
+    channel,
+    repoFullName,
+    digestDate
+  );
 
   const shouldPin = hasPinOption(options, command);
   const shouldRefresh = options.refresh === true || command?.opts?.().refresh === true;
-  if (shouldRefresh && existingMessage) {
+  if (shouldRefresh) {
     const concurrencyOption = options.refreshConcurrency ?? command?.opts?.().refreshConcurrency;
     const concurrency = concurrencyOption === undefined ? 2 : Number(concurrencyOption);
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
@@ -701,17 +711,23 @@ export async function handleSlackDigestUpdateCommand(
   if (hasDryRunOption(options, command)) {
     log(chalk.bold('Slack daily PR digest update dry run'));
     log(`Repository: ${repoFullName}`);
-    log(`Lookup: workspace=${workspace}, channel=${channel}, repo=${repoFullName}`);
+    log(
+      `Lookup: workspace=${workspace}, channel=${channel}, repo=${repoFullName}, digestDate=${digestDate}`
+    );
     if (existingMessage) {
       log(
         `Stored message: digestDate=${existingMessage.digest_date}, channel=${existingMessage.slack_channel}, ts=${existingMessage.slack_ts}`
       );
-      log('Would update the latest stored digest message.');
+      log("Would update today's digest message.");
       if (shouldPin) {
-        log('Would pin the latest stored digest message and unpin the previous digest message.');
+        log("Would pin today's digest message and unpin the previous digest message.");
       }
     } else {
-      log(chalk.yellow('No stored digest message found; nothing would be updated.'));
+      log(
+        chalk.yellow(
+          'No digest message found for today; would post a new message, pin it, and unpin the previous digest message. An empty digest is not posted.'
+        )
+      );
     }
 
     const projectDigest = collectDailyDigestsForWorkspace(db, config, workspace, {
@@ -728,23 +744,27 @@ export async function handleSlackDigestUpdateCommand(
     return;
   }
 
-  if (!existingMessage) {
-    log(chalk.yellow('No stored digest message found; nothing updated.'));
-    return;
+  if (existingMessage) {
+    log(
+      `Matched today's message: channel=${existingMessage.slack_channel}, ts=${existingMessage.slack_ts}`
+    );
+  } else {
+    log('No digest message found for today; posting a new message.');
   }
-
-  log(
-    `Matched stored message: channel=${existingMessage.slack_channel}, ts=${existingMessage.slack_ts}`
-  );
   await runDailyDigestForWorkspace(db, config, workspace, {
+    sender,
     updateSender,
-    updateExistingOnly: true,
+    nowMs,
+    skipPrRefresh: true,
+    includeEmpty: true,
     repoFullNames: new Set([repoFullName]),
     pinUpdatedExisting: shouldPin,
     pinSender,
     unpinSender,
   });
-  log(chalk.green(`Updated Slack daily PR digest for ${repoFullName}.`));
+  log(
+    chalk.green(`${existingMessage ? 'Updated' : 'Ran'} Slack daily PR digest for ${repoFullName}.`)
+  );
 }
 
 export async function handleSlackTestCommand(
