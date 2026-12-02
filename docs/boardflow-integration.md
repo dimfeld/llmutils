@@ -84,13 +84,28 @@ The triage bot has a separate source switch for each tracker, so you can turn on
 
 ### Agent runs
 
-When `tim agent` starts, tim moves each linked Boardflow issue that is in `triage` or `open` to `in_progress`. Issues in other statuses do not change.
+When `tim agent` starts, tim moves each linked Boardflow issue that is in `triage` or `open` to `in_progress`. Issues in other statuses do not change. For a child plan, tim also moves the issue of the nearest ancestor plan that is linked to a Boardflow issue, because child plans do not get issues of their own.
 
 ### Branches and pull requests
 
 The branch name for a plan that is linked to a Boardflow issue ends with the lowercase key, such as `123-fix-login-bf-12`. Boardflow's GitHub integration links a PR to the issue when the branch name ends with the key. It then moves the issue to `in_review` when the PR opens and to `ready_to_release` when it merges.
 
-`tim pr create` tells the agent to put `Fixes BF-12` in the PR body, which also links the PR as a closing PR.
+`tim pr create` tells the agent to put `Closes BF-12` in the PR body, which also links the PR as a closing PR.
+
+### Plans split from a Boardflow issue
+
+When `tim generate` splits a Boardflow-linked plan, the child plans do not get Boardflow issues. tim tracks their progress on the parent's issue (the issue of the nearest linked ancestor):
+
+- **Agent start.** The first child that starts moves the issue from `triage` or `open` to `in_progress`.
+- **Related PRs.** The PR of a child plan is related to the issue. The PR body has `Related to BF-12` and no closing keyword. A related PR does not change the issue status.
+- **The final PR closes the issue.** The PR of the final child has `Closes BF-12`. A child is final when all of the other leaf plans under the linked ancestor are finished (`needs_review`, `reviewed`, `review_deferred`, `done`), `cancelled` or `deferred`, or already have a PR. So the last PR that tim creates closes the issue. Boardflow then moves the issue to `in_review` when that PR opens and to `ready_to_release` when it merges.
+- **Hand-set links.** After tim creates or updates the PR, it also sets the link with `PUT /issues/BF-12/pull-requests` (`related` or `closing`). A hand-set link wins over the text in the PR body, so a wrong keyword from the agent does not close the issue too early.
+- **Only one closing PR.** Before tim selects `closing` for a child's PR, it reads the PRs of the issue. When another PR that is not closed already closes the issue, the new link is `related`. This applies when you update the PR of an earlier child after the final child has a PR.
+
+Limits:
+
+- If the closing PR merges before a related PR, the issue moves to `ready_to_release` before all work is merged.
+- If you add a new child plan after the closing PR exists, that PR still closes the issue. Change the link in Boardflow if necessary.
 
 When `tim` splits a PR into a stack, the lower branches do not get the issue key. Only the top PR closes the issue.
 
@@ -139,7 +154,7 @@ Boardflow does not have these features, so tim does not support them for Boardfl
 - Linked documents during `tim generate`
 - File uploads, so `tim pr upload-artifacts` does not post artifact comments on Boardflow issues
 
-When `tim generate` splits a Boardflow-linked plan into child plans, it does not create Boardflow issues for them. The child plans exist only in tim.
+When `tim generate` splits a Boardflow-linked plan into child plans, it does not create Boardflow issues for them. The child plans exist only in tim, and their PRs link to the parent's issue (see [Plans split from a Boardflow issue](#plans-split-from-a-boardflow-issue)).
 
 ## Code
 
@@ -147,5 +162,6 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 - `src/common/boardflow/credentials.ts`: finds the credentials
 - `src/common/boardflow/api.ts`: the REST client
 - `src/common/issue_tracker/boardflow.ts`: the `IssueTrackerClient` implementation
+- `src/tim/boardflow_plan_links.ts`: the PR links and the final-plan rule for child plans
 - `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`
 - `src/lib/server/boardflow_inbox.ts`: the inbox runner

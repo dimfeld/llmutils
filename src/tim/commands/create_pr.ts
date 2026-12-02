@@ -1,5 +1,13 @@
 import { syncPlanPrLinks } from '../../common/github/pr_status_service.js';
-import { parseBoardflowUrl } from '../../common/boardflow/identifiers.js';
+import { BoardflowApi } from '../../common/boardflow/api.js';
+import { getBoardflowCredentials } from '../../common/boardflow/credentials.js';
+import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
+import {
+  applyExistingClosingPullRequests,
+  getBoardflowPlanIssues,
+  resolveBoardflowPrLinks,
+  type BoardflowPrLink,
+} from '../boardflow_plan_links.js';
 import {
   ensureJjPublishedCommitsHaveDescriptions,
   getMergeBase,
@@ -13,6 +21,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
+import { getProject } from '../db/project.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
@@ -53,6 +62,11 @@ export interface PrCreationPromptOptions {
     titlePrefix?: string;
   };
   siblingPlans?: PlanScopeSummary[];
+  /**
+   * Boardflow issues that the PR links to. When this is not set, a Boardflow `issueRef`
+   * gives one closing link.
+   */
+  boardflowLinks?: BoardflowPrLink[];
 }
 
 export interface PlanScopeSummary {
@@ -129,12 +143,18 @@ function appendPlanContext(prompt: string[], options: PrCreationPromptOptions): 
   }
   if (issueRef) {
     planContext.push(`Issue reference: ${issueRef}`);
-    const boardflowIssue = parseBoardflowUrl(issueRef);
-    if (boardflowIssue && !boardflowIssue.identifier.startsWith('t_')) {
-      planContext.push(
-        `This is a Boardflow issue. Put \`Fixes ${boardflowIssue.identifier}\` in the PR body, so that Boardflow links the PR to the issue.`
-      );
-    }
+  }
+  const boardflowLinks =
+    options.boardflowLinks ??
+    (issueRef ? getBoardflowPlanIssues({ issue: [issueRef] }) : []).map(
+      (issue): BoardflowPrLink => ({ ...issue, relation: 'closing', source: 'plan' })
+    );
+  for (const link of boardflowLinks) {
+    planContext.push(
+      link.relation === 'closing'
+        ? `This PR completes Boardflow issue ${link.identifier}. Put \`Closes ${link.identifier}\` in the PR body, so that Boardflow links the PR as the closing PR of the issue.`
+        : `This PR is one part of Boardflow issue ${link.identifier}, which other plans also work on. Put \`Related to ${link.identifier}\` in the PR body. Do not put a closing keyword (such as Closes, Fixes, or Resolves) before ${link.identifier}, because this PR does not complete the issue.`
+    );
   }
   if (planDetails) {
     planContext.push(`Plan details:\n${planDetails}`);
@@ -407,38 +427,118 @@ export async function resolveEffectivePrBase(
   return resolveEffectivePlanBase({ plan, baseDir, config });
 }
 
-async function collectSiblingPlanScope(
-  plan: PlanSchema,
+/** All plans of the repository, by plan ID. Empty when they cannot be loaded. */
+async function loadRepositoryPlans(
   baseDir: string,
   repoPath?: string
-): Promise<PlanScopeSummary[]> {
-  if (!plan.id || !plan.parent) {
-    return [];
-  }
-
+): Promise<Map<number, PlanSchema>> {
   try {
     const { gitRoot, repositoryId } = await getRepositoryIdentity({ cwd: baseDir });
     const searchDir = getLegacyAwareSearchDir(gitRoot, repoPath ?? baseDir);
-    const { plans } = loadPlansFromDb(searchDir, repositoryId);
-
-    return Array.from(plans.values())
-      .filter(
-        (candidate): candidate is PlanSchema & { id: number } =>
-          typeof candidate.id === 'number' &&
-          candidate.id !== plan.id &&
-          candidate.parent === plan.parent
-      )
-      .toSorted((a, b) => (a.id ?? 0) - (b.id ?? 0))
-      .map((candidate) => ({
-        id: candidate.id,
-        title: candidate.title || `Plan ${candidate.id}`,
-        status: candidate.status,
-        goal: candidate.goal,
-      }));
+    return loadPlansFromDb(searchDir, repositoryId).plans;
   } catch (err) {
-    warn(`Could not load sibling plan scope for PR prompt: ${err as Error}`);
+    warn(`Could not load the plans of the repository for the PR prompt: ${err as Error}`);
+    return new Map();
+  }
+}
+
+export function collectSiblingPlanScope(
+  plan: PlanSchema,
+  plans: ReadonlyMap<number, PlanSchema>
+): PlanScopeSummary[] {
+  if (!plan.id || !plan.parent) {
     return [];
   }
+  return Array.from(plans.values())
+    .filter(
+      (candidate): candidate is PlanSchema & { id: number } =>
+        typeof candidate.id === 'number' &&
+        candidate.id !== plan.id &&
+        candidate.parent === plan.parent
+    )
+    .toSorted((a, b) => (a.id ?? 0) - (b.id ?? 0))
+    .map((candidate) => ({
+      id: candidate.id,
+      title: candidate.title || `Plan ${candidate.id}`,
+      status: candidate.status,
+      goal: candidate.goal,
+    }));
+}
+
+/**
+ * Set the Boardflow links of a PR by hand, so that they do not depend on the text that the
+ * agent wrote in the PR body. Failures only log a warning.
+ */
+export async function linkPrToBoardflowIssues(
+  prUrl: string,
+  links: readonly BoardflowPrLink[],
+  options: { config: TimConfig; baseDir: string; createApi?: () => Promise<BoardflowApi | null> }
+): Promise<void> {
+  if (links.length === 0 || !projectUsesIssueTracker(options.config, 'boardflow')) {
+    return;
+  }
+  try {
+    const api = options.createApi
+      ? await options.createApi()
+      : await createBoardflowApiForRepo(options.baseDir);
+    if (!api) {
+      warn('Boardflow is not configured, so tim did not link the PR to the Boardflow issue.');
+      return;
+    }
+    for (const link of links) {
+      try {
+        await api.setIssuePullRequest(link.identifier, prUrl, link.relation);
+        log(`Linked the PR to Boardflow issue ${link.identifier} as ${link.relation}.`);
+      } catch (err) {
+        warn(`Could not link the PR to Boardflow issue ${link.identifier}: ${err as Error}`);
+      }
+    }
+  } catch (err) {
+    warn(`Could not link the PR to Boardflow issues: ${err as Error}`);
+  }
+}
+
+/**
+ * The Boardflow links of the plan's PR. A closing link to an ancestor's issue becomes related
+ * when another PR already closes that issue.
+ */
+async function resolveBoardflowLinksForPr(
+  plan: PlanSchema,
+  plansById: ReadonlyMap<number, PlanSchema>,
+  baseDir: string,
+  createApi: () => Promise<BoardflowApi | null> = () => createBoardflowApiForRepo(baseDir)
+): Promise<BoardflowPrLink[]> {
+  const links = resolveBoardflowPrLinks(plan, plansById);
+  if (!links.some((link) => link.source === 'ancestor' && link.relation === 'closing')) {
+    return links;
+  }
+  try {
+    const api = await createApi();
+    if (!api) {
+      return links;
+    }
+    return await Promise.all(
+      links.map(async (link) =>
+        link.source === 'ancestor' && link.relation === 'closing'
+          ? applyExistingClosingPullRequests(
+              link,
+              await api.getIssuePullRequests(link.identifier),
+              plan.pullRequest ?? []
+            )
+          : link
+      )
+    );
+  } catch (err) {
+    warn(`Could not read the PRs of the Boardflow issue: ${err as Error}`);
+    return links;
+  }
+}
+
+async function createBoardflowApiForRepo(baseDir: string): Promise<BoardflowApi | null> {
+  const { repositoryId } = await getRepositoryIdentity({ cwd: baseDir });
+  const projectId = getProject(getDatabase(), repositoryId)?.id;
+  const credentials = await getBoardflowCredentials(projectId);
+  return credentials ? new BoardflowApi(credentials) : null;
 }
 
 /**
@@ -497,7 +597,7 @@ async function runPrCreationExecutor(
   planPath: string | null,
   options: AutoCreatePrOptions,
   squashBeforePublish: boolean
-): Promise<void> {
+): Promise<BoardflowPrLink[]> {
   const usingJj = await getUsingJj(options.baseDir);
   if (usingJj) {
     await ensureJjPublishedCommitsHaveDescriptions(options.baseDir);
@@ -545,7 +645,11 @@ async function runPrCreationExecutor(
       label: `materialize plans related to ${planId}`,
     });
   }
-  const siblingPlans = await collectSiblingPlanScope(plan, options.baseDir, options.repoPath);
+  const plansById = await loadRepositoryPlans(options.baseDir, options.repoPath);
+  const siblingPlans = collectSiblingPlanScope(plan, plansById);
+  const boardflowLinks = projectUsesIssueTracker(options.config, 'boardflow')
+    ? await resolveBoardflowLinksForPr(plan, plansById, options.baseDir)
+    : undefined;
   const prPrompt = buildPrCreationPrompt({
     vcsType: usingJj ? 'jj' : 'git',
     baseBranch,
@@ -556,6 +660,7 @@ async function runPrCreationExecutor(
     issueRef,
     prCreationConfig: options.config.prCreation,
     siblingPlans,
+    boardflowLinks,
   });
 
   const smallTaskExecutor = resolveSmallTaskExecutor(options.config, {
@@ -605,6 +710,7 @@ async function runPrCreationExecutor(
     planFilePath: planPath ?? '',
     executionMode: 'bare',
   });
+  return boardflowLinks ?? [];
 }
 
 /**
@@ -635,8 +741,18 @@ export async function createOrUpdatePrForPlan(
     warn(`Could not check for an existing PR, so the branch is not squashed: ${err as Error}`);
   }
 
-  await runPrCreationExecutor(plan, planPath, options, squashBeforePublish);
-  return detectAndStorePrUrl(plan.id, plan.uuid, planPath, plan.branch, options.baseDir);
+  const boardflowLinks = await runPrCreationExecutor(plan, planPath, options, squashBeforePublish);
+  const prUrl = await detectAndStorePrUrl(
+    plan.id,
+    plan.uuid,
+    planPath,
+    plan.branch,
+    options.baseDir
+  );
+  if (prUrl) {
+    await linkPrToBoardflowIssues(prUrl, boardflowLinks, options);
+  }
+  return prUrl;
 }
 
 /**
@@ -666,8 +782,18 @@ export async function autoCreatePrForPlan(
   }
 
   // No PR exists, so squash the branch and create one
-  await runPrCreationExecutor(plan, planPath, options, true);
-  return detectAndStorePrUrl(plan.id, plan.uuid, planPath, plan.branch, options.baseDir);
+  const boardflowLinks = await runPrCreationExecutor(plan, planPath, options, true);
+  const prUrl = await detectAndStorePrUrl(
+    plan.id,
+    plan.uuid,
+    planPath,
+    plan.branch,
+    options.baseDir
+  );
+  if (prUrl) {
+    await linkPrToBoardflowIssues(prUrl, boardflowLinks, options);
+  }
+  return prUrl;
 }
 
 export async function handleCreatePrCommand(

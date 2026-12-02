@@ -9,8 +9,36 @@ import {
   type IssueTrackerType,
 } from '../../../common/issue_tracker/types.js';
 import { log, warn } from '../../../logging.js';
+import { getDatabase } from '../../db/database.js';
+import { getProjectById } from '../../db/project.js';
+import { loadPlansFromDb } from '../../plans_db.js';
 import type { TimConfig } from '../../configSchema.js';
 import type { PlanSchema } from '../../planSchema.js';
+import { findBoardflowAncestorIssue } from '../../boardflow_plan_links.js';
+
+/**
+ * The plans of the project, when the plan has a parent and the project uses Boardflow, so that
+ * the agent start can find the Boardflow issue of an ancestor. Undefined otherwise or on error.
+ */
+export function loadPlansForBoardflowAncestor(
+  config: TimConfig,
+  projectId: number | undefined,
+  planData: Pick<PlanSchema, 'parent'>
+): Map<number, PlanSchema> | undefined {
+  if (projectId === undefined || planData.parent === undefined) {
+    return undefined;
+  }
+  if (!projectUsesIssueTracker(config, 'boardflow')) {
+    return undefined;
+  }
+  try {
+    const project = getProjectById(getDatabase(), projectId);
+    return project ? loadPlansFromDb('', project.repository_id).plans : undefined;
+  } catch (err) {
+    warn(`Could not load the parent plans to find a Boardflow issue: ${err as Error}`);
+    return undefined;
+  }
+}
 
 /** Trackers that have workflow states, so an agent run can move their issues. */
 const TRACKERS_WITH_STATES: IssueTrackerType[] = ['linear', 'boardflow'];
@@ -19,13 +47,23 @@ const TRACKERS_WITH_STATES: IssueTrackerType[] = ['linear', 'boardflow'];
  * When an agent run starts, move the plan's linked issues that are waiting to be started
  * into an in-progress state. Each issue goes to its own tracker, so a project can use Linear
  * and Boardflow together. Only trackers that the project uses are changed.
+ *
+ * Child plans of a Boardflow-linked plan have no Boardflow issues of their own. When
+ * `plansById` is given, the Boardflow issue of the nearest linked ancestor also moves.
  */
 export async function moveIssuesToInProgressForAgentRun(
   planData: PlanSchema,
   config: TimConfig,
-  projectId?: number
+  projectId?: number,
+  options: { plansById?: ReadonlyMap<number, PlanSchema> } = {}
 ): Promise<void> {
-  const issueRefs = [...new Set(planData.issue ?? [])];
+  const ancestorIssue =
+    options.plansById && projectUsesIssueTracker(config, 'boardflow')
+      ? findBoardflowAncestorIssue(planData, options.plansById)
+      : null;
+  const issueRefs = [
+    ...new Set([...(planData.issue ?? []), ...(ancestorIssue ? [ancestorIssue.url] : [])]),
+  ];
   if (issueRefs.length === 0) {
     return;
   }

@@ -96,6 +96,14 @@ export interface BoardflowThreadDetail extends BoardflowThreadSummary {
   relationships: BoardflowRelationship[];
 }
 
+/** A GitHub pull request that is linked to a Boardflow issue. */
+export interface BoardflowIssuePullRequest {
+  url: string;
+  state: 'unknown' | 'draft' | 'open' | 'merged' | 'closed';
+  relation: 'closing' | 'related';
+  source: 'auto' | 'manual';
+}
+
 export interface BoardflowProject {
   id: string;
   name: string;
@@ -282,6 +290,30 @@ export class BoardflowApi {
       messages: messages.sort((a, b) => a.position - b.position),
       messages_truncated: false,
     };
+  }
+
+  /** The pull requests that are linked to an issue. */
+  async getIssuePullRequests(issue: string): Promise<BoardflowIssuePullRequest[]> {
+    const detail = await this.request<{ pull_requests?: BoardflowIssuePullRequest[] }>(
+      'GET',
+      `/issues/${encodeURIComponent(issue)}`
+    );
+    return detail.pull_requests ?? [];
+  }
+
+  /**
+   * Link a GitHub pull request to an issue by hand. A hand-set link wins over the references
+   * that Boardflow finds in the PR. A closing link changes the issue status like a closing
+   * reference does: `in_review` when the PR is open, `ready_to_release` when it is merged.
+   */
+  async setIssuePullRequest(
+    issue: string,
+    pullRequestUrl: string,
+    relation: 'closing' | 'related' | 'none'
+  ): Promise<void> {
+    await this.request('PUT', `/issues/${encodeURIComponent(issue)}/pull-requests`, {
+      body: { url: pullRequestUrl, relation },
+    });
   }
 
   /**

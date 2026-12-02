@@ -206,7 +206,7 @@ requireBranchPrefix: true
 githubUsername: your-github-username
 ```
 
-Use environment variables for secrets. For Linear imports, set `LINEAR_API_KEY` in the shell or in the project workspace environment. For user-authenticated GitHub operations (issue import, PR status refreshes, review thread replies/resolution), set `GITHUB_TOKEN` or have an authenticated `gh` GitHub CLI installed. For Boardflow, set `issueTracker: boardflow` and run `board setup`, or set `BOARD_URL`, `BOARD_CLIENT_ID` and `BOARD_CLIENT_SECRET`. To use Boardflow and Linear together, keep one as `issueTracker` and list the other in `additionalIssueTrackers`. Then URLs go to the tracker that owns them, and `BF-12` keys go to Boardflow. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md).
+Use environment variables for secrets. For Linear imports, set `LINEAR_API_KEY` in the shell or in the project workspace environment. For user-authenticated GitHub operations (issue import, PR status refreshes, review thread replies/resolution), set `GITHUB_TOKEN` or have an authenticated `gh` GitHub CLI installed. For Boardflow, set `issueTracker: boardflow` and run `board setup`, or set `BOARD_URL`, `BOARD_CLIENT_ID` and `BOARD_CLIENT_SECRET`. To use Boardflow and Linear together, keep one as `issueTracker` and list the other in `additionalIssueTrackers`. Then URLs go to the tracker that owns them, and `BF-12` keys go to Boardflow. Child plans of a Boardflow-linked plan track progress on the parent's issue: the first child that starts moves it to `in_progress`, each child PR is related to it, and the PR of the final child closes it. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md).
 
 ```bash
 export LINEAR_API_KEY="lin_api_..."

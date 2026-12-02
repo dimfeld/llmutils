@@ -123,6 +123,46 @@ describe('moveIssuesToInProgressForAgentRun', () => {
     expect(log).toHaveBeenCalledWith('Moved Boardflow issue BF-12 from open to in_progress.');
   });
 
+  test('moves the Boardflow issue of the nearest linked ancestor for a child plan', async () => {
+    const transitionIssueToInProgressIfReady = vi.fn(async () => ({
+      identifier: 'BF-12',
+      fromState: 'open',
+      toState: 'in_progress',
+      changed: true,
+    }));
+    vi.mocked(getIssueTracker).mockResolvedValue(
+      makeTracker({
+        parseIssueIdentifier: parseBoardflowIssueIdentifier,
+        transitionIssueToInProgressIfReady,
+      })
+    );
+    const plansById = new Map<number, PlanSchema>([
+      [1, { ...basePlan, id: 1, issue: ['https://board.deviceflow.com/issues/BF-12'] }],
+      [2, { ...basePlan, id: 2, parent: 1 }],
+      [3, { ...basePlan, id: 3, parent: 2 }],
+    ]);
+
+    await moveIssuesToInProgressForAgentRun(
+      plansById.get(3)!,
+      { issueTracker: 'linear', additionalIssueTrackers: ['boardflow'] } as any,
+      undefined,
+      { plansById }
+    );
+    expect(transitionIssueToInProgressIfReady).toHaveBeenCalledWith(
+      'https://board.deviceflow.com/issues/BF-12'
+    );
+
+    // A project that does not use Boardflow does not look at ancestors.
+    transitionIssueToInProgressIfReady.mockClear();
+    await moveIssuesToInProgressForAgentRun(
+      plansById.get(3)!,
+      { issueTracker: 'linear' } as any,
+      undefined,
+      { plansById }
+    );
+    expect(transitionIssueToInProgressIfReady).not.toHaveBeenCalled();
+  });
+
   test('moves Linear and Boardflow issues of one plan through their own trackers', async () => {
     const linearTransition = vi.fn(async () => ({
       identifier: 'DF-5',
