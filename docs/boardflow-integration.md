@@ -98,6 +98,39 @@ When `tim` splits a PR into a stack, the lower branches do not get the issue key
 
 Select **Boardflow issues** in the triage settings. The bot fetches the open Boardflow issues (`triage`, `open`, `in_progress`, `in_review`, `blocked`) that are assigned to you, and the unassigned open issues that you created. The **Ask agent** action tells the agent to use the `board` CLI.
 
+### Inbox
+
+The web server can poll your Boardflow inbox and show it on the **Inbox** tab. Boardflow keeps one inbox for each person, so one tim project handles the whole inbox. Set it in the global config:
+
+```yaml
+boardflowInbox:
+  project: github.com__owner__repo # a repository ID or a numeric project ID
+  pollIntervalSeconds: 120 # optional
+  prepare: true # optional: draft replies in the background
+  executor: codex-cli # optional: codex-cli or claude-code
+  model: gpt-6-luna:high # optional
+  autoStartChatForMentions: false # optional
+  chatExecutor: claude-code # optional
+```
+
+tim reads the credentials as described in [Setup](#setup), with the `.env` file of the handling project's primary workspace first.
+
+How it works:
+
+1. Every poll reads the open items (`GET /inbox?state=unacknowledged`) and stores them in the local tim DB (`boardflow_inbox_thread` and `boardflow_inbox_item`). Items are grouped by thread. Project updates without a thread get an entry of their own. Events that you caused are skipped.
+2. Each thread gets a kind from its open items. A mention or a reply makes it a **conversation**. An assignment or a status change of an issue makes it an **issue**. Other items are **updates**.
+3. For each conversation with new items, the runner starts `tim boardflow-inbox prepare <id>` in the primary workspace. One preparation runs at a time. The command marks the items as read in Boardflow (not acknowledged), fetches the trunk branch, and runs an agent. The agent reads the code of `origin/<trunk>` with `git grep` and `git show`, so the working copy does not change. It returns a summary, the question for you, a draft reply, and notes about what it found. It does not post to Boardflow. New items in the thread start a new preparation.
+4. The Inbox tab shows a dot while there are items that you did not see. Opening the Inbox page marks them as seen.
+
+Boardflow is the source of truth:
+
+- **Send reply** posts the text (`POST /threads/{id}/messages` with an `Idempotency-Key`), then acknowledges the open items of the thread. The reply shows your agent attribution, such as "Dan / Coding Agent".
+- **Dismiss** acknowledges the open items without a reply.
+- When you acknowledge items in Boardflow or with the `board` CLI, the next poll removes them from tim. A preparation that is running for a thread that you handled is stopped.
+- **Discuss...** starts an interactive trunk chat. Its first message has the thread link, the summary, and the draft, and tells the agent to post only after you approve the text. With `autoStartChatForMentions: true`, tim starts this chat by itself when the preparation of a direct mention is ready. **Open chat** then goes to that session.
+
+Code: `src/lib/server/boardflow_inbox.ts` (runner and actions), `src/tim/db/boardflow_inbox.ts` (tables), `src/tim/commands/boardflow_inbox.ts` (preparation), `src/tim/boardflow_inbox/prompt.ts`, and `src/lib/components/BoardflowInboxSection.svelte`.
+
 ## Not supported
 
 Boardflow does not have these features, so tim does not support them for Boardflow:
@@ -115,3 +148,4 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 - `src/common/boardflow/api.ts`: the REST client
 - `src/common/issue_tracker/boardflow.ts`: the `IssueTrackerClient` implementation
 - `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`
+- `src/lib/server/boardflow_inbox.ts`: the inbox runner

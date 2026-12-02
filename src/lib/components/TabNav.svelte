@@ -6,7 +6,8 @@
   let {
     projectId,
     showSessionsAttentionDot = false,
-  }: { projectId: string; showSessionsAttentionDot?: boolean } = $props();
+    showInboxDot = false,
+  }: { projectId: string; showSessionsAttentionDot?: boolean; showInboxDot?: boolean } = $props();
 
   let tabs = $derived(projectId !== 'all' ? PROJECT_TABS : BASE_TABS);
 
@@ -31,7 +32,7 @@
     >
       <span class="relative inline-flex items-start">
         {tab.label}
-        {#if tab.slug === 'sessions' && showSessionsAttentionDot}
+        {#if (tab.slug === 'sessions' && showSessionsAttentionDot) || (tab.slug === 'inbox' && showInboxDot)}
           <span class="absolute -top-1 -right-2 h-2 w-2 rounded-full bg-blue-400" aria-hidden="true"
           ></span>
         {/if}

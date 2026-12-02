@@ -268,6 +268,65 @@
       },
       "additionalProperties": false
     },
+    "boardflowInbox": {
+      "description": "Boardflow inbox settings",
+      "type": "object",
+      "properties": {
+        "project": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ],
+          "description": "The tim project that handles the Boardflow inbox: a project ID or a repository ID (such as github.com__owner__repo)"
+        },
+        "pollIntervalSeconds": {
+          "description": "Seconds between inbox polls (default 120)",
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 3600
+        },
+        "prepare": {
+          "description": "Start a background agent that reads each new conversation and drafts a reply (default true)",
+          "type": "boolean"
+        },
+        "executor": {
+          "description": "Executor for the background preparation (default codex-cli)",
+          "type": "string",
+          "enum": [
+            "codex-cli",
+            "claude-code"
+          ]
+        },
+        "model": {
+          "description": "Model for the background preparation",
+          "type": "string",
+          "minLength": 1
+        },
+        "autoStartChatForMentions": {
+          "description": "Start an interactive trunk chat when the preparation of a direct mention finishes (default false)",
+          "type": "boolean"
+        },
+        "chatExecutor": {
+          "description": "Executor for chats that the inbox starts (default claude-code)",
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex-cli"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
     "experimental": {
       "description": "Experimental features",
       "type": "object",

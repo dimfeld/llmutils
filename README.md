@@ -134,6 +134,22 @@ The triage bot helps you find the next piece of work. Open the **Triage** tab of
 
 The web server starts each run as `tim triage-bot run <runId>`. You do not usually run this command yourself.
 
+### Boardflow inbox
+
+The web server can watch your Boardflow inbox (mentions, replies, assignments, and status changes) and show it on the **Inbox** tab. One tim project handles the whole inbox. Set it in the global config (`~/.config/tim/config.yml`):
+
+```yaml
+boardflowInbox:
+  project: github.com__owner__repo # or the numeric project ID
+```
+
+- **Polling.** The server reads the open (not acknowledged) items every 2 minutes and groups them by thread. The Inbox tab shows a dot when there are items that you did not see. Open the Inbox tab of all projects or of the handling project to see them.
+- **Preparation.** For each new conversation (a mention or a reply), a background agent reads the thread and the code on the trunk branch, and writes a summary, the question for you, and a draft reply. It does not post anything. Issue assignments and status changes do not get a preparation automatically, because the triage bot handles issues. Select **Prepare a draft reply** to ask for one.
+- **Actions.** Edit the draft and select **Send reply** to post it and acknowledge the thread's items in Boardflow. Select **Discuss...** to start an interactive trunk chat that has the thread and the draft. Select **Dismiss** to acknowledge the items without a reply, or **Open in Boardflow** to reply there. When you handle a thread in Boardflow, it leaves the tim inbox at the next poll.
+- **Settings.** `pollIntervalSeconds` (default 120), `prepare` (default `true`), `executor` and `model` for the preparation (default `codex-cli` with the shepherd bot model), `autoStartChatForMentions` (default `false`; starts a trunk chat when the preparation of a direct mention is ready), and `chatExecutor` (default `claude-code`).
+
+The web server starts each preparation as `tim boardflow-inbox prepare <id>` in the primary workspace of the project. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md#inbox).
+
 To see the prompt that a run would use now, run `tim triage-bot prompt` in the repository, or `tim triage-bot prompt --project <id>`. This fetches the items from the enabled sources, but does not start an agent or change anything. The prompt goes to stdout, and the item counts and source errors go to stderr.
 
 ### Project chats
@@ -1016,6 +1032,7 @@ Important config areas:
 - `issueTracker` - the default issue tracker: `github` (default), `linear`, or `boardflow`
 - `additionalIssueTrackers` - other trackers that the project also uses, such as `[boardflow]`. URLs go to the tracker that owns them, and keys go to a tracker by prefix
 - `boardflow.issuePrefix` - the prefix of Boardflow issue keys (default `BF`)
+- `boardflowInbox` - global config: the tim project that handles the Boardflow inbox, and the inbox settings
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs

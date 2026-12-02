@@ -59,6 +59,7 @@ export type HeadlessCommand =
   | 'pr-rebase'
   | 'shepherd-bot'
   | 'triage-bot'
+  | 'boardflow-inbox'
   | 'shell';
 
 interface RunWithHeadlessOptions<T> {
@@ -185,7 +186,8 @@ function shouldRecordJob(command: HeadlessCommand): boolean {
     command === 'shell' ||
     command === 'review-guide-comment' ||
     command === 'shepherd-bot' ||
-    command === 'triage-bot'
+    command === 'triage-bot' ||
+    command === 'boardflow-inbox'
   ) {
     return false;
   }

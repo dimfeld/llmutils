@@ -57,6 +57,8 @@ export interface BoardflowThreadSummary {
   id: string;
   title: string;
   url: string;
+  /** Present in current Boardflow versions. */
+  category?: BoardflowThreadCategory;
   author: BoardflowActorRef;
   project: { id: string; name: string; status: string } | null;
   labels: Array<{ id: string; name: string; color: string | null }>;
@@ -110,6 +112,60 @@ interface ListResponse<T> {
   next_cursor: string | null;
 }
 
+export type BoardflowInboxReason =
+  | 'mention'
+  | 'assignment'
+  | 'subscribed_reply'
+  | 'status_change'
+  | 'subscribed_update';
+
+export type BoardflowThreadCategory =
+  | 'discussion'
+  | 'question'
+  | 'lesson'
+  | 'decision'
+  | 'announcement'
+  | 'proposal';
+
+export interface BoardflowActivityEvent {
+  id: string;
+  type: string;
+  actor: BoardflowActorRef;
+  thread_id: string | null;
+  message_id: string | null;
+  project_id: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+/** One item of the caller's inbox (`GET /inbox`). */
+export interface BoardflowInboxItem {
+  id: string;
+  reason: BoardflowInboxReason;
+  created_at: string;
+  read_at: string | null;
+  acknowledged_at: string | null;
+  event: BoardflowActivityEvent;
+  thread: {
+    id: string;
+    title: string;
+    url: string;
+    category: BoardflowThreadCategory;
+    state: 'open' | 'closed';
+    issue: { identifier: string; status: BoardflowIssueStatus } | null;
+  } | null;
+  project: { id: string; name: string; url: string } | null;
+  /** Short text of the related message or update. */
+  excerpt: string | null;
+  url: string;
+}
+
+export interface BoardflowInboxPage {
+  items: BoardflowInboxItem[];
+  /** False when the list stopped at `maxItems` and more items exist. */
+  complete: boolean;
+}
+
 export class BoardflowApiError extends Error {
   constructor(
     message: string,
@@ -134,7 +190,11 @@ export class BoardflowApi {
   async request<T>(
     method: string,
     apiPath: string,
-    options: { query?: Record<string, QueryValue>; body?: unknown } = {}
+    options: {
+      query?: Record<string, QueryValue>;
+      body?: unknown;
+      headers?: Record<string, string>;
+    } = {}
   ): Promise<T> {
     const payload = await this.send(method, apiPath, options);
     return payload.data as T;
@@ -164,10 +224,93 @@ export class BoardflowApi {
     return this.request<BoardflowMe>('GET', '/me');
   }
 
+  /**
+   * The inbox items of the person that the credentials represent. Reading does not change
+   * the read or acknowledged state of the items.
+   */
+  async listInbox(
+    query: { state?: 'unacknowledged' | 'unread' | 'acknowledged' | 'all' } = {},
+    options: { maxItems?: number } = {}
+  ): Promise<BoardflowInboxPage> {
+    const maxItems = options.maxItems ?? 500;
+    const items: BoardflowInboxItem[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await this.send('GET', '/inbox', {
+        query: { state: query.state, limit: 200, cursor },
+      })) as ListResponse<BoardflowInboxItem>;
+      items.push(...page.data);
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor && items.length < maxItems);
+    return { items: items.slice(0, maxItems), complete: !cursor && items.length <= maxItems };
+  }
+
+  /** Mark inbox items as read. This does not acknowledge them. */
+  async markInboxItemsRead(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      await this.request('PATCH', `/inbox/${encodeURIComponent(id)}`, { body: { read: true } });
+    }
+  }
+
+  /** Acknowledge inbox items. This also marks them as read. */
+  async acknowledgeInboxItems(ids: readonly string[]): Promise<number> {
+    let acknowledged = 0;
+    for (let start = 0; start < ids.length; start += 500) {
+      const result = await this.request<{ acknowledged: number }>('POST', '/inbox/acknowledge', {
+        body: { ids: ids.slice(start, start + 500) },
+      });
+      acknowledged += result.acknowledged ?? 0;
+    }
+    return acknowledged;
+  }
+
+  /** A thread with all of its messages, oldest first. */
+  async getThreadWithAllMessages(threadId: string): Promise<BoardflowThreadDetail> {
+    const thread = await this.request<BoardflowThreadDetail>(
+      'GET',
+      `/threads/${encodeURIComponent(threadId)}`
+    );
+    if (!thread.messages_truncated) {
+      return thread;
+    }
+    const messages = await this.list<BoardflowMessage>(
+      `/threads/${encodeURIComponent(thread.id)}/messages`,
+      { limit: 500 }
+    );
+    return {
+      ...thread,
+      messages: messages.sort((a, b) => a.position - b.position),
+      messages_truncated: false,
+    };
+  }
+
+  /**
+   * Post a reply to a thread. A retry with the same idempotency key returns the first
+   * message and does not post a second one.
+   */
+  async postMessage(
+    threadId: string,
+    body: string,
+    options: { idempotencyKey: string; replyToId?: string }
+  ): Promise<BoardflowMessage> {
+    return this.request<BoardflowMessage>(
+      'POST',
+      `/threads/${encodeURIComponent(threadId)}/messages`,
+      {
+        body: { body, ...(options.replyToId ? { reply_to_id: options.replyToId } : {}) },
+        headers: { 'Idempotency-Key': options.idempotencyKey },
+      }
+    );
+  }
+
   private async send(
     method: string,
     apiPath: string,
-    options: { query?: Record<string, QueryValue>; body?: unknown }
+    options: {
+      query?: Record<string, QueryValue>;
+      body?: unknown;
+      headers?: Record<string, string>;
+    }
   ): Promise<any> {
     const url = new URL(`${this.credentials.baseUrl}/api/v1${apiPath}`);
     for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -185,6 +328,7 @@ export class BoardflowApi {
     }
     if (this.credentials.devIdentity) headers['x-dev-identity'] = this.credentials.devIdentity;
     if (options.body !== undefined) headers['content-type'] = 'application/json';
+    Object.assign(headers, options.headers);
 
     const response = await fetch(url, {
       method,

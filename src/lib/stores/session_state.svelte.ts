@@ -54,6 +54,7 @@ function toSessionClientEvent<TEventName extends SessionClientEventName>(
 const ONE_OFF_SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'shepherd-bot',
   'triage-bot',
+  'boardflow-inbox',
   'review-guide',
   'review-guide-comment',
 ]);

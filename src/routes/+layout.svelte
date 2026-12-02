@@ -22,6 +22,7 @@
   import { registerDismissedSessionCleanup } from '$lib/stores/ui_state_cleanup.js';
   import CommandBar from '$lib/components/CommandBar.svelte';
   import InboxIndicator from '$lib/components/InboxIndicator.svelte';
+  import { getBoardflowInboxDot } from '$lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '$lib/components/RateLimitIndicator.svelte';
   import SyncIndicator from '$lib/components/SyncIndicator.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
@@ -71,6 +72,20 @@
 
     return false;
   });
+
+  // A dot on the Inbox tab when the Boardflow inbox has items that the user did not see.
+  let boardflowDotQuery = $derived(
+    getBoardflowInboxDot({
+      projectId: projectId && /^(\d+|all)$/.test(projectId) ? projectId : 'all',
+    })
+  );
+  let showInboxDot = $derived(boardflowDotQuery.current?.hasNew ?? false);
+
+  function refreshBoardflowDot(): void {
+    boardflowDotQuery.refresh().catch(() => {
+      // Keep the last value. The next refresh tries again.
+    });
+  }
 
   $effect(() => {
     if (sessionManager.needsAttention) {
@@ -159,8 +174,16 @@
     }
 
     sessionManager.connect();
+    const unsubscribeInbox = sessionManager.onEvent((eventName) => {
+      if (eventName === 'inbox:updated') {
+        refreshBoardflowDot();
+      }
+    });
+    const boardflowDotInterval = setInterval(refreshBoardflowDot, 60_000);
     const cleanupNotifications = initSessionNotifications(sessionManager, (url) => goto(url));
     return () => {
+      unsubscribeInbox();
+      clearInterval(boardflowDotInterval);
       removeControllerChangeListener?.();
       removeEventListener();
       cleanupNotifications();
@@ -191,7 +214,7 @@
       <div
         class="order-last -mx-3 w-[calc(100%+1.5rem)] [scrollbar-width:none] overflow-x-auto px-3 md:order-none md:mx-0 md:ml-auto md:w-auto md:px-0"
       >
-        <TabNav {projectId} {showSessionsAttentionDot} />
+        <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
       </div>
       <div class="ml-auto flex items-center gap-2 md:ml-0">
         <Tooltip.Root>

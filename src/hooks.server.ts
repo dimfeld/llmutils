@@ -14,6 +14,7 @@ import { AutoRunScheduler } from '$lib/server/auto_run.js';
 import { PrShepherdMonitor } from '$lib/server/pr_shepherd.js';
 import { ShepherdBotRunner } from '$lib/server/shepherd_bot.js';
 import { TriageBotRunner } from '$lib/server/triage_bot.js';
+import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
@@ -21,6 +22,7 @@ import {
   getPrShepherdMonitor,
   getShepherdBotRunner,
   getTriageBotRunner,
+  getBoardflowInboxRunner,
   getSessionDiscoveryClient,
   getSessionInitPromise,
   getSessionManager,
@@ -34,6 +36,7 @@ import {
   setPrShepherdMonitor,
   setShepherdBotRunner,
   setTriageBotRunner,
+  setBoardflowInboxRunner,
   setSessionInitPromise,
   setSessionManager,
   setSlackNotifier,
@@ -94,6 +97,7 @@ function registerCurrentShutdownHandlers(): void {
     getPrShepherdMonitor()?.stop();
     getShepherdBotRunner()?.stop();
     getTriageBotRunner()?.stop();
+    getBoardflowInboxRunner()?.stop();
     getDailyDigestScheduler()?.stop();
     getSlackNotifier()?.stop();
     getWebhookPoller()?.stop();
@@ -152,6 +156,23 @@ function ensureTriageBotRunner(db: Database): boolean {
   return true;
 }
 
+function ensureBoardflowInboxRunner(db: Database, config: TimConfig): boolean {
+  if (getBoardflowInboxRunner()) return false;
+  const runner = new BoardflowInboxRunner(db, {
+    config,
+    onChange: (projectIds) => {
+      try {
+        getSessionManager().emitInboxUpdate(projectIds);
+      } catch {
+        // The session manager may not be initialized yet.
+      }
+    },
+  });
+  runner.start();
+  setBoardflowInboxRunner(runner);
+  return true;
+}
+
 export const init: ServerInit = async () => {
   const existingPromise = getSessionInitPromise();
   if (existingPromise) {
@@ -161,6 +182,7 @@ export const init: ServerInit = async () => {
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
     ensureTriageBotRunner(db);
+    ensureBoardflowInboxRunner(db, config);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -222,6 +244,7 @@ export const init: ServerInit = async () => {
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
     ensureTriageBotRunner(db);
+    ensureBoardflowInboxRunner(db, config);
     const shouldRunSync = shouldRunSyncService(config);
     const shouldRunSlack = shouldStartSlackNotifier(config);
     const shouldRunDigest = shouldStartDailyDigest(db, config);
@@ -266,6 +289,7 @@ export const init: ServerInit = async () => {
     prShepherdMonitor: false,
     shepherdBotRunner: false,
     triageBotRunner: false,
+    boardflowInboxRunner: false,
     syncService: false,
   };
 
@@ -275,6 +299,7 @@ export const init: ServerInit = async () => {
     createdResources.prShepherdMonitor = ensurePrShepherdMonitor(db);
     createdResources.shepherdBotRunner = ensureShepherdBotRunner(db, config);
     createdResources.triageBotRunner = ensureTriageBotRunner(db);
+    createdResources.boardflowInboxRunner = ensureBoardflowInboxRunner(db, config);
     const sessionManager = existingServer
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
@@ -363,6 +388,10 @@ export const init: ServerInit = async () => {
     if (createdResources.triageBotRunner) {
       getTriageBotRunner()?.stop();
       setTriageBotRunner(null);
+    }
+    if (createdResources.boardflowInboxRunner) {
+      getBoardflowInboxRunner()?.stop();
+      setBoardflowInboxRunner(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

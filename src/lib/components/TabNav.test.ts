@@ -14,7 +14,22 @@ vi.mock('$lib/stores/project.svelte.js', () => ({
 
 import TabNav from './TabNav.svelte';
 
+function dotCountForTab(body: string, slug: string): number {
+  const start = body.indexOf(`href="/projects/1/${slug}"`);
+  const end = body.indexOf('</a>', start);
+  return (body.slice(start, end).match(/rounded-full bg-blue-400/g) ?? []).length;
+}
+
 describe('TabNav', () => {
+  test('shows a dot on the Inbox tab only when showInboxDot is set', () => {
+    const withDot = render(TabNav, { props: { projectId: '1', showInboxDot: true } }).body;
+    expect(dotCountForTab(withDot, 'inbox')).toBe(1);
+    expect(dotCountForTab(withDot, 'sessions')).toBe(0);
+
+    const withoutDot = render(TabNav, { props: { projectId: '1' } }).body;
+    expect(dotCountForTab(withoutDot, 'inbox')).toBe(0);
+  });
+
   test('renders the settings tab for project-specific navigation', () => {
     const { body } = render(TabNav, {
       props: {

@@ -1931,6 +1931,20 @@ triageBotCommand
     );
   });
 
+const boardflowInboxCommand = program
+  .command('boardflow-inbox')
+  .description('Boardflow inbox commands (normally started by the web server)');
+
+boardflowInboxCommand
+  .command('prepare <threadId>')
+  .description('Read a Boardflow inbox thread, research the repository, and draft a reply')
+  .action(async (threadId, _options, command) => {
+    const { handleBoardflowInboxPrepareCommand } = await import('./commands/boardflow_inbox.js');
+    await handleBoardflowInboxPrepareCommand(threadId, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
 const prCommand = program.command('pr').description('GitHub PR commands');
 
 prCommand

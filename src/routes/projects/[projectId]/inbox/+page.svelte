@@ -29,6 +29,7 @@
     formatAbsoluteTime,
   } from './inbox_page_state.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import BoardflowInboxSection from '$lib/components/BoardflowInboxSection.svelte';
 
   const sessionManager = useSessionManager();
 
@@ -238,6 +239,8 @@
         {/if}
       </div>
     </div>
+
+    <BoardflowInboxSection {projectId} />
 
     {#if showLoading}
       <div class="rounded-lg border border-dashed border-border px-6 py-10 text-center">

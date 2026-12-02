@@ -1,0 +1,195 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+import { SvelteMap } from 'svelte/reactivity';
+
+import type {
+  BoardflowInboxResponse,
+  BoardflowInboxThreadView,
+} from '$lib/remote/boardflow_inbox.remote.js';
+
+const mocks = vi.hoisted(() => ({
+  query: {
+    current: null as unknown,
+    refresh: vi.fn(async (): Promise<void> => undefined),
+  },
+  getBoardflowInbox: vi.fn(),
+  markBoardflowInboxSeen: vi.fn(async (): Promise<void> => undefined),
+  dismissBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
+  prepareBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
+  refreshBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
+  sendBoardflowInboxReply: vi.fn(async (): Promise<{ url: string }> => ({ url: 'u' })),
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
+
+vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
+  getBoardflowInbox: mocks.getBoardflowInbox,
+  markBoardflowInboxSeen: mocks.markBoardflowInboxSeen,
+  dismissBoardflowInboxThread: mocks.dismissBoardflowInboxThread,
+  prepareBoardflowInboxThread: mocks.prepareBoardflowInboxThread,
+  refreshBoardflowInbox: mocks.refreshBoardflowInbox,
+  sendBoardflowInboxReply: mocks.sendBoardflowInboxReply,
+}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
+vi.mock('$lib/remote/project_chat_actions.remote.js', () => ({ startProjectChat: vi.fn() }));
+vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+  useSessionWindows: () => ({ open: vi.fn() }),
+}));
+vi.mock('$lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => sessions,
+}));
+vi.mock('svelte-sonner', () => ({ toast: mocks.toast }));
+
+const sessions = {
+  sessions: new SvelteMap<string, unknown>(),
+  sessionsByPlanUuid: new SvelteMap<string, unknown[]>(),
+  sessionsByPrUrl: new SvelteMap<string, unknown[]>(),
+  onEvent: vi.fn(() => () => {}),
+};
+
+import BoardflowInboxSection from './BoardflowInboxSection.svelte';
+
+function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): BoardflowInboxThreadView {
+  return {
+    id: 1,
+    title: 'How do retries work?',
+    url: 'https://board.example.com/threads/t_q1',
+    threadId: 't_q1',
+    kind: 'conversation',
+    category: 'question',
+    issueIdentifier: null,
+    issueStatus: null,
+    boardProjectName: 'Platform',
+    prepStatus: 'ready',
+    prepError: null,
+    summary: 'Alice asks whether the client retries.',
+    question: 'Do we retry on 503?',
+    draftReply: 'Yes, three times.',
+    contextNotes: 'src/http/retry.ts',
+    needsReply: true,
+    chatId: null,
+    replySentAt: null,
+    replyUrl: null,
+    lastEventAt: new Date().toISOString(),
+    unseen: true,
+    items: [
+      {
+        id: 10,
+        reason: 'mention',
+        actorLabel: 'Alice',
+        excerpt: '@me do we retry?',
+        url: 'https://board.example.com/threads/t_q1#m_1',
+        createdAt: new Date().toISOString(),
+        unseen: true,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeResponse(overrides: Partial<BoardflowInboxResponse> = {}): BoardflowInboxResponse {
+  return {
+    configured: true,
+    handlingProjectId: 7,
+    visible: true,
+    lastPollAt: new Date().toISOString(),
+    lastError: null,
+    threads: [makeThread()],
+    unseenCount: 1,
+    ...overrides,
+  };
+}
+
+let unmount: (() => void) | null = null;
+
+function renderSection(response: BoardflowInboxResponse): void {
+  mocks.query.current = response;
+  mocks.getBoardflowInbox.mockReturnValue(mocks.query);
+  unmount = render(BoardflowInboxSection, { props: { projectId: '7' } }).unmount;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+afterEach(() => {
+  unmount?.();
+  unmount = null;
+});
+
+describe('BoardflowInboxSection', () => {
+  test('renders nothing when the inbox is not visible here', async () => {
+    renderSection(makeResponse({ visible: false, threads: [] }));
+    await expect.element(page.getByRole('heading', { name: 'Boardflow' })).not.toBeInTheDocument();
+  });
+
+  test('shows the prepared thread and marks the items as seen', async () => {
+    renderSection(makeResponse());
+    await expect.element(page.getByRole('heading', { name: 'Boardflow' })).toBeVisible();
+    await expect.element(page.getByText('Alice mentioned you', { exact: false })).toBeVisible();
+    await expect.element(page.getByText('Do we retry on 503?')).toBeVisible();
+    await expect
+      .element(page.getByRole('link', { name: 'Open in Boardflow' }))
+      .toHaveAttribute('href', 'https://board.example.com/threads/t_q1');
+    await expect
+      .element(page.getByRole('textbox', { name: 'Reply' }))
+      .toHaveValue('Yes, three times.');
+    expect(mocks.markBoardflowInboxSeen).toHaveBeenCalled();
+  });
+
+  test('sends the edited reply', async () => {
+    renderSection(makeResponse());
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await textbox.fill('Yes, with backoff.');
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    expect(mocks.sendBoardflowInboxReply).toHaveBeenCalledWith({
+      threadId: 1,
+      body: 'Yes, with backoff.',
+    });
+  });
+
+  test('dismisses a thread and asks for a preparation of an issue', async () => {
+    renderSection(
+      makeResponse({
+        threads: [
+          makeThread({
+            kind: 'issue',
+            issueIdentifier: 'BF-4',
+            issueStatus: 'open',
+            prepStatus: 'none',
+            summary: null,
+            question: null,
+            draftReply: null,
+            contextNotes: null,
+          }),
+        ],
+      })
+    );
+    await page.getByRole('button', { name: 'Prepare a draft reply' }).click();
+    expect(mocks.prepareBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
+    await page.getByRole('button', { name: 'Dismiss' }).click();
+    expect(mocks.dismissBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
+  });
+
+  test('shows a poll error and a failed preparation', async () => {
+    renderSection(
+      makeResponse({
+        lastError: 'Boardflow rejected the credentials',
+        threads: [
+          makeThread({
+            prepStatus: 'failed',
+            prepError: 'agent crashed',
+            summary: null,
+            draftReply: null,
+          }),
+        ],
+      })
+    );
+    await expect.element(page.getByRole('alert')).toHaveTextContent(/rejected the credentials/);
+    await expect.element(page.getByText(/agent crashed/)).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+});

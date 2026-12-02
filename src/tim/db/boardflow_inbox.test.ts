@@ -1,0 +1,255 @@
+import { beforeEach, describe, expect, test } from 'vitest';
+import type { Database } from 'bun:sqlite';
+
+import {
+  cancelBoardflowInboxPreparation,
+  claimNextBoardflowInboxPreparation,
+  classifyBoardflowInboxThread,
+  completeBoardflowInboxPreparation,
+  countUnseenBoardflowInboxItems,
+  failBoardflowInboxPreparation,
+  getBoardflowInboxThread,
+  listBoardflowInboxThreadsNeedingChat,
+  listOpenBoardflowInboxThreads,
+  markBoardflowInboxItemsSeen,
+  markBoardflowInboxThreadAcknowledged,
+  queueBoardflowInboxPreparations,
+  requestBoardflowInboxPreparation,
+  setBoardflowInboxThreadChatId,
+  syncBoardflowInboxItems,
+} from './boardflow_inbox.js';
+import { makeInboxItem } from './boardflow_inbox_test_fixtures.js';
+import { openDatabase } from './database.js';
+import { getOrCreateProject } from './project.js';
+
+describe('classifyBoardflowInboxThread', () => {
+  test('mentions and replies are conversations, issue events are issues', () => {
+    expect(classifyBoardflowInboxThread(['mention'], true)).toBe('conversation');
+    expect(classifyBoardflowInboxThread(['subscribed_reply', 'status_change'], true)).toBe(
+      'conversation'
+    );
+    expect(classifyBoardflowInboxThread(['assignment', 'status_change'], true)).toBe('issue');
+    expect(classifyBoardflowInboxThread(['assignment'], false)).toBe('conversation');
+    expect(classifyBoardflowInboxThread(['subscribed_update'], false)).toBe('update');
+  });
+});
+
+describe('Boardflow inbox DB', () => {
+  let db: Database;
+  let projectId: number;
+
+  beforeEach(() => {
+    db = openDatabase(':memory:');
+    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+  });
+
+  test('groups items by thread and skips events of the user', () => {
+    const result = syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1'),
+        makeInboxItem('in_2', { reason: 'subscribed_reply', createdAt: '2026-12-01T11:00:00Z' }),
+        makeInboxItem('in_3', { actorPersonId: 'u_me' }),
+        makeInboxItem('in_4', {
+          threadId: 't_issue',
+          reason: 'assignment',
+          issue: { identifier: 'BF-4', status: 'open' },
+          createdAt: '2026-12-01T09:00:00Z',
+        }),
+        makeInboxItem('in_5', {
+          threadId: null,
+          reason: 'subscribed_update',
+          createdAt: '2026-12-01T08:00:00Z',
+        }),
+      ],
+      { complete: true, selfPersonId: 'u_me' }
+    );
+    expect(result).toEqual({ newItems: 4, acknowledgedItems: 0, changed: true });
+
+    const threads = listOpenBoardflowInboxThreads(db, projectId);
+    expect(threads.map((t) => [t.thread.thread_key, t.thread.kind, t.items.length])).toEqual([
+      ['t_q1', 'conversation', 2],
+      ['t_issue', 'issue', 1],
+      ['item:in_5', 'update', 1],
+    ]);
+    expect(threads[1].thread.issue_identifier).toBe('BF-4');
+    expect(threads[2].thread.title).toBe('Platform');
+
+    // A second sync with the same items changes nothing.
+    expect(
+      syncBoardflowInboxItems(
+        db,
+        projectId,
+        [makeInboxItem('in_1'), makeInboxItem('in_2', { reason: 'subscribed_reply' })],
+        { complete: false, selfPersonId: 'u_me' }
+      ).changed
+    ).toBe(false);
+  });
+
+  test('a complete list acknowledges local items that Boardflow no longer lists', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1'), makeInboxItem('in_2')], {
+      complete: true,
+    });
+    // An incomplete list does not acknowledge anything.
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: false });
+    expect(listOpenBoardflowInboxThreads(db, projectId)[0].items).toHaveLength(2);
+
+    const result = syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], {
+      complete: true,
+    });
+    expect(result.acknowledgedItems).toBe(1);
+    expect(
+      listOpenBoardflowInboxThreads(db, projectId)[0].items.map((i) => i.board_item_id)
+    ).toEqual(['in_1']);
+
+    syncBoardflowInboxItems(db, projectId, [], { complete: true });
+    expect(listOpenBoardflowInboxThreads(db, projectId)).toEqual([]);
+
+    // An item that Boardflow lists as open again comes back.
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_2')], { complete: true });
+    expect(
+      listOpenBoardflowInboxThreads(db, projectId)[0].items.map((i) => i.board_item_id)
+    ).toEqual(['in_2']);
+  });
+
+  test('tracks unseen items for the inbox dot', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);
+    expect(countUnseenBoardflowInboxItems(db)).toBe(1);
+
+    expect(markBoardflowInboxItemsSeen(db, projectId)).toBe(1);
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(0);
+
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1'), makeInboxItem('in_2')], {
+      complete: true,
+    });
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);
+
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    expect(markBoardflowInboxThreadAcknowledged(db, thread.id)).toEqual(['in_1', 'in_2']);
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(0);
+    expect(listOpenBoardflowInboxThreads(db, projectId)).toEqual([]);
+  });
+
+  test('queues, claims, and completes preparations of conversations only', () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', { createdAt: '2026-12-01T09:00:00Z' }),
+        makeInboxItem('in_2', { threadId: 't_q2', createdAt: '2026-12-01T08:00:00Z' }),
+        makeInboxItem('in_3', {
+          threadId: 't_issue',
+          reason: 'status_change',
+          issue: { identifier: 'BF-4', status: 'open' },
+        }),
+      ],
+      { complete: true }
+    );
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(2);
+    // Already pending threads are not queued again.
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(0);
+
+    // The thread with the oldest open item goes first, and only one runs at a time.
+    const first = claimNextBoardflowInboxPreparation(db, projectId);
+    expect(first?.thread_key).toBe('t_q2');
+    expect(first?.prep_status).toBe('running');
+    expect(claimNextBoardflowInboxPreparation(db, projectId)).toBeNull();
+
+    expect(
+      completeBoardflowInboxPreparation(db, first!.id, {
+        summary: 'Alice asks about retries.',
+        question: 'Should we retry?',
+        draftReply: 'Yes, three times.',
+        contextNotes: null,
+        needsReply: true,
+      })
+    ).toBe(true);
+    const done = getBoardflowInboxThread(db, first!.id)!;
+    expect(done.prep_status).toBe('ready');
+    expect(done.prepared_item_id).toBe(done.prep_item_id);
+    expect(done.draft_reply).toBe('Yes, three times.');
+
+    // A finished preparation cannot be completed again.
+    expect(
+      completeBoardflowInboxPreparation(db, first!.id, {
+        summary: 'x',
+        question: null,
+        draftReply: null,
+        contextNotes: null,
+        needsReply: false,
+      })
+    ).toBe(false);
+
+    // A new item in the prepared thread queues it again.
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1'),
+        makeInboxItem('in_2', { threadId: 't_q2' }),
+        makeInboxItem('in_9', { threadId: 't_q2', reason: 'subscribed_reply' }),
+      ],
+      { complete: false }
+    );
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(1);
+  });
+
+  test('failed and cancelled preparations do not run again until asked or new items arrive', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    queueBoardflowInboxPreparations(db, projectId);
+    const thread = claimNextBoardflowInboxPreparation(db, projectId)!;
+    expect(failBoardflowInboxPreparation(db, thread.id, 'agent crashed')).toBe(true);
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_error).toBe('agent crashed');
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(0);
+
+    expect(requestBoardflowInboxPreparation(db, thread.id)).toBe(true);
+    const again = claimNextBoardflowInboxPreparation(db, projectId)!;
+    expect(again.id).toBe(thread.id);
+    expect(again.prep_error).toBeNull();
+    // A running preparation cannot be requested again.
+    expect(requestBoardflowInboxPreparation(db, thread.id)).toBe(false);
+
+    expect(cancelBoardflowInboxPreparation(db, thread.id)).toBe(true);
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_status).toBe('none');
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(0);
+  });
+
+  test('a pending thread whose items were all handled is not claimed', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    queueBoardflowInboxPreparations(db, projectId);
+    syncBoardflowInboxItems(db, projectId, [], { complete: true });
+    expect(claimNextBoardflowInboxPreparation(db, projectId)).toBeNull();
+    const thread = db.prepare('SELECT prep_status FROM boardflow_inbox_thread').get();
+    expect(thread).toEqual({ prep_status: 'none' });
+  });
+
+  test('lists prepared direct mentions that need a chat', () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1'),
+        makeInboxItem('in_2', { threadId: 't_q2', reason: 'subscribed_reply' }),
+      ],
+      { complete: true }
+    );
+    queueBoardflowInboxPreparations(db, projectId);
+    for (let i = 0; i < 2; i += 1) {
+      const thread = claimNextBoardflowInboxPreparation(db, projectId)!;
+      completeBoardflowInboxPreparation(db, thread.id, {
+        summary: 's',
+        question: 'q',
+        draftReply: 'd',
+        contextNotes: null,
+        needsReply: true,
+      });
+    }
+    const needing = listBoardflowInboxThreadsNeedingChat(db, projectId);
+    expect(needing.map((t) => t.thread_key)).toEqual(['t_q1']);
+
+    setBoardflowInboxThreadChatId(db, needing[0].id, 'chat-1');
+    expect(listBoardflowInboxThreadsNeedingChat(db, projectId)).toEqual([]);
+  });
+});

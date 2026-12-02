@@ -61,10 +61,30 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   startPrCiFix: mocks.startPrCiFix,
   startPrRebase: mocks.startPrRebase,
   startCiFix: mocks.startCiFix,
+  startPrChat: vi.fn(),
+}));
+
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('$lib/remote/project_chat_actions.remote.js', () => ({ startProjectChat: vi.fn() }));
+vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+  useSessionWindows: () => ({ open: vi.fn() }),
 }));
 
 vi.mock('$lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => mocks.sessionManager,
+}));
+
+// The Boardflow section is not configured in these tests, so it renders nothing.
+vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
+  getBoardflowInbox: () => ({
+    current: { visible: false, threads: [] },
+    refresh: async (): Promise<void> => undefined,
+  }),
+  markBoardflowInboxSeen: async (): Promise<void> => undefined,
+  dismissBoardflowInboxThread: async (): Promise<void> => undefined,
+  prepareBoardflowInboxThread: async (): Promise<void> => undefined,
+  refreshBoardflowInbox: async (): Promise<void> => undefined,
+  sendBoardflowInboxReply: async (): Promise<{ url: string }> => ({ url: '' }),
 }));
 
 vi.mock('svelte-sonner', () => ({

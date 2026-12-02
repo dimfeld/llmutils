@@ -1778,6 +1778,71 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 68,
+    // Boardflow inbox. Local-only (no sync): each node polls Boardflow itself.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'project')) {
+        return;
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS boardflow_inbox_thread (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          thread_key TEXT NOT NULL,
+          thread_id TEXT,
+          title TEXT NOT NULL,
+          url TEXT NOT NULL,
+          category TEXT,
+          issue_identifier TEXT,
+          issue_status TEXT,
+          board_project_name TEXT,
+          kind TEXT NOT NULL CHECK(kind IN ('conversation', 'issue', 'update')),
+          prep_status TEXT NOT NULL DEFAULT 'none'
+            CHECK(prep_status IN ('none', 'pending', 'running', 'ready', 'failed')),
+          prep_pid INTEGER,
+          prep_started_at TEXT,
+          prep_heartbeat_at TEXT,
+          prep_item_id INTEGER,
+          prepared_item_id INTEGER,
+          prep_error TEXT,
+          summary TEXT,
+          question TEXT,
+          draft_reply TEXT,
+          context_notes TEXT,
+          needs_reply INTEGER,
+          chat_id TEXT,
+          reply_sent_at TEXT,
+          reply_url TEXT,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          UNIQUE(project_id, thread_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS boardflow_inbox_item (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+          thread_row_id INTEGER NOT NULL REFERENCES boardflow_inbox_thread(id) ON DELETE CASCADE,
+          board_item_id TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          event_type TEXT,
+          actor_label TEXT,
+          message_id TEXT,
+          excerpt TEXT,
+          url TEXT NOT NULL,
+          board_created_at TEXT NOT NULL,
+          board_read_at TEXT,
+          seen_at TEXT,
+          acknowledged_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          UNIQUE(project_id, board_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_boardflow_inbox_item_thread
+          ON boardflow_inbox_item(thread_row_id, acknowledged_at);
+      `);
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

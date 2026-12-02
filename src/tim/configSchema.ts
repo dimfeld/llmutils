@@ -679,6 +679,50 @@ export const timConfigSchema = z
       .strict()
       .optional()
       .describe('Issue triage bot settings'),
+    /**
+     * Boardflow inbox. The web server polls the Boardflow inbox of the user and shows the
+     * items in the Inbox tab. Set it in the global config, because one tim project handles
+     * the whole inbox.
+     */
+    boardflowInbox: z
+      .object({
+        project: z
+          .union([z.number().int().positive(), z.string().min(1)])
+          .describe(
+            'The tim project that handles the Boardflow inbox: a project ID or a repository ID (such as github.com__owner__repo)'
+          ),
+        pollIntervalSeconds: z
+          .number()
+          .int()
+          .min(30)
+          .max(3600)
+          .optional()
+          .describe('Seconds between inbox polls (default 120)'),
+        prepare: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start a background agent that reads each new conversation and drafts a reply (default true)'
+          ),
+        executor: z
+          .enum(['codex-cli', 'claude-code'])
+          .optional()
+          .describe('Executor for the background preparation (default codex-cli)'),
+        model: z.string().min(1).optional().describe('Model for the background preparation'),
+        autoStartChatForMentions: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start an interactive trunk chat when the preparation of a direct mention finishes (default false)'
+          ),
+        chatExecutor: z
+          .enum(['claude-code', 'codex-cli'])
+          .optional()
+          .describe('Executor for chats that the inbox starts (default claude-code)'),
+      })
+      .strict()
+      .optional()
+      .describe('Boardflow inbox settings'),
     /** Experimental features that are disabled unless explicitly enabled. */
     experimental: z
       .object({

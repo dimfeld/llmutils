@@ -528,6 +528,19 @@ export async function spawnTriageBotRunProcess(
   );
 }
 
+export async function spawnBoardflowInboxPrepareProcess(
+  threadRowId: number,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    `Boardflow inbox preparation ${threadRowId}`,
+    null,
+    ['boardflow-inbox', 'prepare', String(threadRowId)],
+    cwd,
+    { TIM_HIDE_PLAN_DETAILS: '1' }
+  );
+}
+
 export async function spawnAutoreviewProcess(
   planId: number,
   cwd: string

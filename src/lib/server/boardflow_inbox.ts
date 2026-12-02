@@ -1,0 +1,475 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Database } from 'bun:sqlite';
+
+import { BoardflowApi } from '$common/boardflow/api.js';
+import { getBoardflowCredentials } from '$common/boardflow/credentials.js';
+import type { TimConfig } from '$tim/configSchema.js';
+import {
+  cancelBoardflowInboxPreparation,
+  claimNextBoardflowInboxPreparation,
+  countOpenBoardflowInboxItems,
+  failBoardflowInboxPreparation,
+  getBoardflowInboxThread,
+  listBoardflowInboxItemsForThread,
+  listBoardflowInboxThreadsNeedingChat,
+  listRunningBoardflowInboxPreparations,
+  markBoardflowInboxThreadAcknowledged,
+  queueBoardflowInboxPreparations,
+  recordBoardflowInboxReply,
+  setBoardflowInboxThreadChatId,
+  syncBoardflowInboxItems,
+  type BoardflowInboxThreadRow,
+} from '$tim/db/boardflow_inbox.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import {
+  resolveBoardflowInboxProjectId,
+  resolveBoardflowInboxSettings,
+  type BoardflowInboxSettings,
+} from '$tim/boardflow_inbox/settings.js';
+import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.js';
+
+import {
+  spawnBoardflowInboxPrepareProcess,
+  spawnProjectChatProcess,
+  type SpawnTargetProcessResult,
+} from './plan_actions.js';
+
+const TICK_INTERVAL_MS = 15_000;
+const INITIAL_DELAY_MS = 20_000;
+/** The prepare command writes a heartbeat every 30 seconds. */
+const STALE_HEARTBEAT_MS = 3 * 60 * 1000;
+/** A preparation that takes longer than this is stopped. */
+const MAX_PREPARATION_MS = 20 * 60 * 1000;
+
+export type BoardflowApiFactory = (projectId: number) => Promise<BoardflowApi | null>;
+
+async function defaultCreateApi(projectId: number): Promise<BoardflowApi | null> {
+  const credentials = await getBoardflowCredentials(projectId);
+  return credentials ? new BoardflowApi(credentials) : null;
+}
+
+/** The project that handles the inbox and its settings, or null when it is not configured. */
+export function resolveBoardflowInboxTarget(
+  db: Database,
+  config: Pick<TimConfig, 'boardflowInbox'>
+): { projectId: number; settings: BoardflowInboxSettings } | null {
+  const settings = resolveBoardflowInboxSettings(config);
+  if (!settings) {
+    return null;
+  }
+  const projectId = resolveBoardflowInboxProjectId(db, settings.project);
+  return projectId === null ? null : { projectId, settings };
+}
+
+export interface BoardflowInboxRunnerStatus {
+  configured: boolean;
+  projectId: number | null;
+  lastPollAt: string | null;
+  lastError: string | null;
+}
+
+export interface BoardflowInboxRunnerOptions {
+  config: Pick<TimConfig, 'boardflowInbox'>;
+  createApi?: BoardflowApiFactory;
+  spawnPrepare?: (threadRowId: number, cwd: string) => Promise<SpawnTargetProcessResult>;
+  startChat?: (
+    chatId: string,
+    cwd: string,
+    executor: string,
+    initialPrompt: string
+  ) => Promise<SpawnTargetProcessResult>;
+  /** Tell the web clients that the inbox changed. */
+  onChange?: (projectIds: number[]) => void;
+  isProcessAlive?: (pid: number) => boolean;
+  killProcess?: (pid: number) => void;
+  now?: () => Date;
+  intervalMs?: number;
+  initialDelayMs?: number;
+}
+
+function defaultIsProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function defaultKillProcess(pid: number): void {
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // The process is already gone.
+  }
+}
+
+/**
+ * Polls the Boardflow inbox of the user into the tim DB, starts background preparations for
+ * new conversations, and starts chats for direct mentions when the setting is on. All of its
+ * durable state is in the DB.
+ */
+export class BoardflowInboxRunner {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private running = false;
+  private stopped = false;
+  private lastPollAt: Date | null = null;
+  private lastError: string | null = null;
+  private pollRequested = true;
+  private selfPersonId: { baseUrl: string; id: string | null } | null = null;
+
+  constructor(
+    private readonly db: Database,
+    private readonly options: BoardflowInboxRunnerOptions
+  ) {}
+
+  start(): void {
+    this.stopped = false;
+    this.schedule(this.options.initialDelayMs ?? INITIAL_DELAY_MS);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  /** Poll Boardflow and run a tick soon, for example after the user pressed Refresh. */
+  kick(): void {
+    this.pollRequested = true;
+    if (this.stopped) {
+      return;
+    }
+    if (this.timer) {
+      clearTimeout(this.timer);
+    }
+    this.schedule(0);
+  }
+
+  getStatus(): BoardflowInboxRunnerStatus {
+    const target = resolveBoardflowInboxTarget(this.db, this.options.config);
+    return {
+      configured: target !== null,
+      projectId: target?.projectId ?? null,
+      lastPollAt: this.lastPollAt?.toISOString() ?? null,
+      lastError: this.lastError,
+    };
+  }
+
+  private now(): Date {
+    return this.options.now?.() ?? new Date();
+  }
+
+  private schedule(delayMs: number): void {
+    if (this.stopped) {
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.tick().finally(() => this.schedule(this.options.intervalMs ?? TICK_INTERVAL_MS));
+    }, delayMs);
+    this.timer.unref?.();
+  }
+
+  async tick(): Promise<void> {
+    if (this.running) {
+      return;
+    }
+    this.running = true;
+    try {
+      const target = resolveBoardflowInboxTarget(this.db, this.options.config);
+      if (!target) {
+        return;
+      }
+      const changed = new Set<number>();
+      if (this.reconcilePreparations()) {
+        changed.add(target.projectId);
+      }
+      const pollDue =
+        this.pollRequested ||
+        !this.lastPollAt ||
+        this.now().getTime() - this.lastPollAt.getTime() >= target.settings.pollIntervalMs;
+      if (pollDue && (await this.poll(target.projectId))) {
+        changed.add(target.projectId);
+      }
+      if (target.settings.prepare) {
+        queueBoardflowInboxPreparations(this.db, target.projectId);
+      }
+      // Also start preparations that the user asked for when automatic preparation is off.
+      if (await this.startNextPreparation(target.projectId)) {
+        changed.add(target.projectId);
+      }
+      if (target.settings.autoStartChatForMentions) {
+        if (await this.startChatsForMentions(target.projectId, target.settings)) {
+          changed.add(target.projectId);
+        }
+      }
+      if (changed.size > 0) {
+        this.options.onChange?.([...changed]);
+      }
+    } catch (err) {
+      console.warn('[boardflow_inbox] Tick failed', err);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Fetch the open inbox items. Returns true when the stored inbox changed. */
+  async poll(projectId: number): Promise<boolean> {
+    this.pollRequested = false;
+    this.lastPollAt = this.now();
+    try {
+      const api = await (this.options.createApi ?? defaultCreateApi)(projectId);
+      if (!api) {
+        this.lastError = 'Boardflow is not configured. Set BOARD_URL or run `board setup`.';
+        return false;
+      }
+      const selfPersonId = await this.getSelfPersonId(api);
+      const page = await api.listInbox({ state: 'unacknowledged' });
+      const result = syncBoardflowInboxItems(this.db, projectId, page.items, {
+        complete: page.complete,
+        selfPersonId,
+      });
+      this.lastError = null;
+      return result.changed;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : String(err);
+      console.warn('[boardflow_inbox] Poll failed', err);
+      return false;
+    }
+  }
+
+  private async getSelfPersonId(api: BoardflowApi): Promise<string | null> {
+    if (this.selfPersonId?.baseUrl === api.baseUrl) {
+      return this.selfPersonId.id;
+    }
+    const me = await api.me();
+    const id = me.person?.id ?? me.actor.person?.id ?? null;
+    this.selfPersonId = { baseUrl: api.baseUrl, id };
+    return id;
+  }
+
+  /**
+   * Mark preparations whose process died as failed, and stop preparations of threads that
+   * were handled in the meantime. Returns true when something changed.
+   */
+  reconcilePreparations(): boolean {
+    const now = this.now();
+    const isAlive = this.options.isProcessAlive ?? defaultIsProcessAlive;
+    const kill = this.options.killProcess ?? defaultKillProcess;
+    const staleBefore = new Date(now.getTime() - STALE_HEARTBEAT_MS).toISOString();
+    const tooOldBefore = new Date(now.getTime() - MAX_PREPARATION_MS).toISOString();
+    let changed = false;
+
+    for (const thread of listRunningBoardflowInboxPreparations(this.db)) {
+      if (countOpenBoardflowInboxItems(this.db, thread.id) === 0) {
+        if (thread.prep_pid !== null) {
+          kill(thread.prep_pid);
+        }
+        changed = cancelBoardflowInboxPreparation(this.db, thread.id) || changed;
+        continue;
+      }
+      let reason: string | null = null;
+      if ((thread.prep_started_at ?? '') < tooOldBefore) {
+        if (thread.prep_pid !== null) {
+          kill(thread.prep_pid);
+        }
+        reason = 'The preparation took too long and was stopped';
+      } else if ((thread.prep_heartbeat_at ?? '') < staleBefore) {
+        reason = 'The preparation stopped sending heartbeats';
+      } else if (thread.prep_pid !== null && !isAlive(thread.prep_pid)) {
+        reason = 'The preparation process exited without finishing';
+      }
+      if (reason) {
+        console.warn(`[boardflow_inbox] Preparation of thread ${thread.id} failed: ${reason}`);
+        changed = failBoardflowInboxPreparation(this.db, thread.id, reason) || changed;
+      }
+    }
+    return changed;
+  }
+
+  /** Start the next pending preparation. One runs at a time. Returns true when one started. */
+  async startNextPreparation(projectId: number): Promise<boolean> {
+    const thread = claimNextBoardflowInboxPreparation(this.db, projectId);
+    if (!thread) {
+      return false;
+    }
+    const cwd = getPrimaryWorkspacePath(this.db, projectId);
+    if (!cwd) {
+      failBoardflowInboxPreparation(
+        this.db,
+        thread.id,
+        'The project that handles the Boardflow inbox has no primary workspace'
+      );
+      return true;
+    }
+    const spawn = this.options.spawnPrepare ?? spawnBoardflowInboxPrepareProcess;
+    try {
+      const result = await spawn(thread.id, cwd);
+      if (!result.success) {
+        failBoardflowInboxPreparation(this.db, thread.id, result.error);
+      }
+    } catch (err) {
+      failBoardflowInboxPreparation(
+        this.db,
+        thread.id,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    return true;
+  }
+
+  private async startChatsForMentions(
+    projectId: number,
+    settings: BoardflowInboxSettings
+  ): Promise<boolean> {
+    const threads = listBoardflowInboxThreadsNeedingChat(this.db, projectId);
+    if (threads.length === 0) {
+      return false;
+    }
+    const cwd = getPrimaryWorkspacePath(this.db, projectId);
+    if (!cwd) {
+      return false;
+    }
+    let started = false;
+    for (const thread of threads) {
+      try {
+        await startBoardflowInboxChat(this.db, thread, cwd, settings.chatExecutor, {
+          startChat: this.options.startChat,
+        });
+        started = true;
+      } catch (err) {
+        console.warn(`[boardflow_inbox] Could not start a chat for thread ${thread.id}`, err);
+        // Do not try again on every tick. The user can start a chat from the inbox.
+        setBoardflowInboxThreadChatId(this.db, thread.id, 'failed');
+      }
+    }
+    return started;
+  }
+}
+
+async function defaultStartChat(
+  chatId: string,
+  cwd: string,
+  executor: string,
+  initialPrompt: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnProjectChatProcess(chatId, cwd, executor, undefined, {
+    trunk: true,
+    initialPrompt,
+  });
+}
+
+export function boardflowInboxChatThread(
+  thread: BoardflowInboxThreadRow
+): Parameters<typeof buildBoardflowInboxChatPrompt>[0] {
+  return {
+    title: thread.title,
+    url: thread.url,
+    threadId: thread.thread_id,
+    issueIdentifier: thread.issue_identifier,
+    summary: thread.summary,
+    question: thread.question,
+    draftReply: thread.draft_reply,
+    contextNotes: thread.context_notes,
+  };
+}
+
+/** Start an interactive trunk chat about a thread and record its chat ID. */
+export async function startBoardflowInboxChat(
+  db: Database,
+  thread: BoardflowInboxThreadRow,
+  cwd: string,
+  executor: string,
+  options: { startChat?: BoardflowInboxRunnerOptions['startChat'] } = {}
+): Promise<string> {
+  const chatId = randomUUID();
+  const prompt = buildBoardflowInboxChatPrompt(boardflowInboxChatThread(thread), undefined);
+  const result = await (options.startChat ?? defaultStartChat)(chatId, cwd, executor, prompt);
+  if (!result.success) {
+    throw new Error(result.error);
+  }
+  setBoardflowInboxThreadChatId(db, thread.id, chatId);
+  return chatId;
+}
+
+// ---------------------------------------------------------------------------
+// User actions
+
+function requireThread(db: Database, threadRowId: number): BoardflowInboxThreadRow {
+  const thread = getBoardflowInboxThread(db, threadRowId);
+  if (!thread) {
+    throw new Error('Boardflow inbox thread not found');
+  }
+  return thread;
+}
+
+async function requireApi(
+  projectId: number,
+  createApi: BoardflowApiFactory = defaultCreateApi
+): Promise<BoardflowApi> {
+  const api = await createApi(projectId);
+  if (!api) {
+    throw new Error('Boardflow is not configured. Set BOARD_URL or run `board setup`.');
+  }
+  return api;
+}
+
+/**
+ * Acknowledge the open items of a thread in Boardflow, then locally. Boardflow first, so
+ * that a failure leaves the thread in the inbox.
+ */
+export async function dismissBoardflowInboxThread(
+  db: Database,
+  threadRowId: number,
+  options: { createApi?: BoardflowApiFactory } = {}
+): Promise<{ projectId: number; acknowledged: number }> {
+  const thread = requireThread(db, threadRowId);
+  const ids = listBoardflowInboxItemsForThread(db, threadRowId, { openOnly: true }).map(
+    (item) => item.board_item_id
+  );
+  if (ids.length > 0) {
+    const api = await requireApi(thread.project_id, options.createApi);
+    await api.acknowledgeInboxItems(ids);
+  }
+  markBoardflowInboxThreadAcknowledged(db, threadRowId, ids);
+  return { projectId: thread.project_id, acknowledged: ids.length };
+}
+
+/** The idempotency key of a reply, so that a retry of the same text does not post twice. */
+export function boardflowReplyIdempotencyKey(threadRowId: number, body: string): string {
+  const hash = createHash('sha256').update(body).digest('hex').slice(0, 32);
+  return `tim-inbox-${threadRowId}-${hash}`;
+}
+
+/** Post a reply to the thread, then acknowledge its open items. */
+export async function sendBoardflowInboxReply(
+  db: Database,
+  threadRowId: number,
+  body: string,
+  options: { createApi?: BoardflowApiFactory } = {}
+): Promise<{ projectId: number; url: string }> {
+  const text = body.trim();
+  if (!text) {
+    throw new Error('The reply must not be empty');
+  }
+  const thread = requireThread(db, threadRowId);
+  if (!thread.thread_id) {
+    throw new Error('This inbox entry is not a thread, so it cannot take a reply');
+  }
+  const api = await requireApi(thread.project_id, options.createApi);
+  const ids = listBoardflowInboxItemsForThread(db, threadRowId, { openOnly: true }).map(
+    (item) => item.board_item_id
+  );
+  const message = await api.postMessage(thread.thread_id, text, {
+    idempotencyKey: boardflowReplyIdempotencyKey(threadRowId, text),
+  });
+  recordBoardflowInboxReply(db, threadRowId, message.url);
+  if (ids.length > 0) {
+    await api.acknowledgeInboxItems(ids);
+  }
+  markBoardflowInboxThreadAcknowledged(db, threadRowId, ids);
+  return { projectId: thread.project_id, url: message.url };
+}
