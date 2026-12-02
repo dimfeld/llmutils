@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
   import * as Tooltip from '$lib/components/ui/tooltip/index.js';
+  import EyeIcon from '@lucide/svelte/icons/eye';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
@@ -27,6 +28,7 @@
   });
 
   let allProjectsTab = $derived(currentTab === 'settings' ? 'sessions' : currentTab);
+  let manageProjectsSelected = $derived(selectedProjectId === 'all' && currentTab === 'settings');
   let orderedProjects = $derived(getSidebarOrderedProjects(projects));
   let featuredProjects = $derived(orderedProjects.filter((p) => p.featured));
   let unfeaturedProjects = $derived(orderedProjects.filter((p) => !p.featured));
@@ -109,5 +111,23 @@
         {/each}
       {/if}
     </nav>
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props: triggerProps })}
+          <a
+            {...triggerProps}
+            href={projectUrl('all', 'settings')}
+            class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground {manageProjectsSelected
+              ? 'bg-muted text-foreground'
+              : ''}"
+            aria-label="Show and hide projects"
+            aria-current={manageProjectsSelected ? 'page' : undefined}
+          >
+            <EyeIcon class="h-4 w-4" />
+          </a>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content side="right" sideOffset={8}>Show and hide projects</Tooltip.Content>
+    </Tooltip.Root>
   </aside>
 </Tooltip.Provider>

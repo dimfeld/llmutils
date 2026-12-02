@@ -216,6 +216,47 @@ describe('project settings remote actions', () => {
     });
   });
 
+  test('sets and clears the sidebarVisibility setting', async () => {
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'sidebarVisibility',
+      value: 'hide',
+      baseRevision: 0,
+    });
+    expect(getProjectSetting(currentDb, projectId, 'sidebarVisibility')).toBe('hide');
+
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'sidebarVisibility',
+      value: 'show',
+      baseRevision: 1,
+    });
+    expect(getProjectSetting(currentDb, projectId, 'sidebarVisibility')).toBe('show');
+
+    // Automatic is stored as no setting at all.
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'sidebarVisibility',
+      value: '',
+      baseRevision: 2,
+    });
+    expect(getProjectSetting(currentDb, projectId, 'sidebarVisibility')).toBeNull();
+  });
+
+  test('rejects unknown sidebarVisibility values', async () => {
+    for (const value of ['auto', 'maybe', true]) {
+      await expect(
+        invokeCommand(updateProjectSetting, {
+          projectId,
+          setting: 'sidebarVisibility',
+          value,
+          baseRevision: 0,
+        })
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(getProjectSetting(currentDb, projectId, 'sidebarVisibility')).toBeNull();
+  });
+
   test('successfully sets an abbreviation setting', async () => {
     await expect(
       invokeCommand(updateProjectSetting, {

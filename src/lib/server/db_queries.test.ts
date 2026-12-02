@@ -453,6 +453,7 @@ describe('lib/server/db_queries', () => {
     const projects = getProjectsWithMetadata(db);
     for (const project of projects) {
       expect(project.featured).toBe(true);
+      expect(project.sidebarVisibility).toBe('auto');
     }
   });
 
@@ -465,6 +466,20 @@ describe('lib/server/db_queries', () => {
 
     expect(primary?.featured).toBe(false);
     expect(secondary?.featured).toBe(true);
+  });
+
+  test('getProjectsWithMetadata reads sidebarVisibility and treats other values as auto', () => {
+    setProjectSetting(db, projectId, 'sidebarVisibility', 'hide');
+    setProjectSetting(db, otherProjectId, 'sidebarVisibility', 'bogus');
+
+    const projects = getProjectsWithMetadata(db);
+    expect(projects.find((p) => p.id === projectId)?.sidebarVisibility).toBe('hide');
+    expect(projects.find((p) => p.id === otherProjectId)?.sidebarVisibility).toBe('auto');
+
+    setProjectSetting(db, otherProjectId, 'sidebarVisibility', 'show');
+    expect(
+      getProjectsWithMetadata(db).find((p) => p.id === otherProjectId)?.sidebarVisibility
+    ).toBe('show');
   });
 
   test('getProjectsWithMetadata includes abbreviation and color settings when present', () => {

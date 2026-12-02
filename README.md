@@ -400,6 +400,8 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 - **Plans** - searchable plan browser and plan detail pages
 - **Settings** - per-project settings such as branch prefix, project color, and sidebar visibility
 
+By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (`/projects/all/settings`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
+
 The web UI discovers running agent processes through session files in `~/.cache/tim/sessions/` and connects to each process over its embedded local WebSocket server. It also uses SSE to update the browser as sessions and PR status change.
 
 To rename a session, click the pencil icon next to its name in Session Detail. Press Enter to save or Escape to cancel. Save an empty name to go back to the default name. The running `tim` process keeps the name, so the name stays when the web server restarts. The session list, floating windows, and command bar show the new name.

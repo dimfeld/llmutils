@@ -115,8 +115,32 @@ describe('ProjectSidebar', () => {
       },
     });
 
-    expect(body).toContain('href="/projects/all/sessions"');
-    expect(body).not.toContain('href="/projects/all/settings"');
+    expect(body).toMatch(/href="\/projects\/all\/sessions"[^>]*aria-label="All Projects"/);
+    expect(body).not.toMatch(/href="\/projects\/all\/settings"[^>]*aria-label="All Projects"/);
+  });
+
+  test('links to the show and hide projects page and marks it current there', () => {
+    pageState.url = new URL('http://localhost/projects/1/plans');
+    const onProject = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: '1',
+        currentUsername: 'alice',
+      },
+    }).body;
+    expect(onProject).toMatch(
+      /href="\/projects\/all\/settings"[^>]*aria-label="Show and hide projects">/
+    );
+
+    pageState.url = new URL('http://localhost/projects/all/settings');
+    const onManagePage = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: 'all',
+        currentUsername: 'alice',
+      },
+    }).body;
+    expect(onManagePage).toMatch(/aria-label="Show and hide projects" aria-current="page"/);
   });
 
   test('collapsed avatar uses display name (owner-stripped) for self-owned repos', () => {

@@ -29,13 +29,31 @@ export function projectUrl(projectId: number | string, tab: string): string {
 }
 
 /**
+ * Whether a project shows in the sidebar. `show` and `hide` are manual choices from the
+ * `sidebarVisibility` project setting; `auto` shows projects that have at least one plan.
+ */
+export function isProjectShownInSidebar(
+  project: Pick<ProjectWithMetadata, 'sidebarVisibility' | 'planCount'>
+): boolean {
+  switch (project.sidebarVisibility) {
+    case 'show':
+      return true;
+    case 'hide':
+      return false;
+    default:
+      return project.planCount > 0;
+  }
+}
+
+/**
  * Returns projects in sidebar display order: featured first, then unfeatured,
- * both filtered to only include projects with at least one plan.
+ * both filtered by `isProjectShownInSidebar()`.
  * Matches the ordering used by ProjectSidebar.
  */
 export function getSidebarOrderedProjects(projects: ProjectWithMetadata[]): ProjectWithMetadata[] {
-  const featured = projects.filter((p) => p.featured && p.planCount > 0);
-  const unfeatured = projects.filter((p) => !p.featured && p.planCount > 0);
+  const shown = projects.filter(isProjectShownInSidebar);
+  const featured = shown.filter((p) => p.featured);
+  const unfeatured = shown.filter((p) => !p.featured);
   return [...featured, ...unfeatured];
 }
 

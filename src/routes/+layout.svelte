@@ -117,7 +117,7 @@
         commandBarOpen = true;
       },
       navigateProject(projectIndex: number) {
-        // Mirror ProjectSidebar: only projects with plans, featured first then unfeatured
+        // Mirror ProjectSidebar: only projects shown in the sidebar, featured first then unfeatured
         // Settings tab isn't valid for other projects, fall back to sessions
         const currentTab = page.url.pathname.split('/')[3] ?? 'sessions';
         const tab = resolvePreservedTabForProjectSwitch(currentTab);

@@ -369,11 +369,12 @@ Task completion counts are fetched via a remote query in `src/lib/remote/plan_ta
 
 ## Project Settings
 
-The Settings tab (`/projects/[projectId]/settings`) allows configuring per-project settings stored in the database. The tab is hidden for the `all` pseudo-project since settings are per-project.
+The Settings tab (`/projects/[projectId]/settings`) allows configuring per-project settings stored in the database. The tab is hidden for the `all` pseudo-project since settings are per-project. `/projects/all/settings` is instead the **Show and Hide Projects** page (`ProjectVisibilityManager.svelte`), which lists every project with its `sidebarVisibility` control. The eye button at the bottom of `ProjectSidebar` links to it. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
 
 ### Route Structure
 
-- `+page.server.ts`: Loads current settings via `getProjectSettings()`. Redirects to `/projects/all/sessions` if projectId is `all`.
+- `+page.server.ts`: Loads current settings via `getProjectSettingsWithMetadata()` and returns `allProjects: false`. When projectId is `all`, it returns `allProjects: true` and the `sidebarVisibility` revision for each project (`sidebarVisibilityRevisions`); the project list comes from the root layout data.
+- `+page.svelte`: Renders `ProjectVisibilityManager` when `allProjects` is true. Each change there saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
 - `+page.svelte`: Form with toggle controls for each known setting. Tracks dirty state and submits changed settings via the `updateProjectSetting` remote command.
 
 ### Remote Command
@@ -382,6 +383,7 @@ The Settings tab (`/projects/[projectId]/settings`) allows configuring per-proje
 
 ### Available Settings
 
+- **Show in Sidebar** (`sidebarVisibility`: `'show' | 'hide'`, no setting means automatic): Controls whether the project shows in the sidebar. Automatic shows it when it has at least one plan. To return to automatic, send an empty string, which clears the setting. `SidebarVisibilityControl.svelte` is the three-way control that both settings pages use.
 - **Featured** (boolean, default `true`): Controls whether the project appears in the main sidebar list or is grouped in a collapsed "Other Projects" section at the bottom. The `ProjectSidebar` component splits projects into featured and non-featured groups using `$derived`. The "Other Projects" section auto-opens when the selected project is non-featured.
 - **Abbreviation** (string, max 4 chars): Custom abbreviation for the project avatar in collapsed sidebar mode. Overrides the auto-generated abbreviation from `getProjectAbbreviation()`. Setting to empty string clears the override.
 - **Color** (enum from `PROJECT_COLOR_PALETTE`): Custom avatar background color for collapsed sidebar mode. Overrides the auto-generated color from `getProjectColor()`. Setting to empty string clears the override.
@@ -390,7 +392,7 @@ The Settings tab (`/projects/[projectId]/settings`) allows configuring per-proje
 
 ### Sidebar Integration
 
-`getProjectsWithMetadata()` in `db_queries.ts` loads the `featured`, `abbreviation`, and `color` settings for each project, adding them as fields on `ProjectWithMetadata` (`featured: boolean` defaults to `true`; `abbreviation?: string` and `color?: string` are optional). The sidebar's "All Projects" link falls back to the `sessions` tab when the current tab is `settings`, since the `all` pseudo-project has no settings route.
+`getProjectsWithMetadata()` in `db_queries.ts` loads the `featured`, `abbreviation`, `color`, and `sidebarVisibility` settings for each project, adding them as fields on `ProjectWithMetadata` (`featured: boolean` defaults to `true`; `sidebarVisibility` is `'auto' | 'show' | 'hide'` and defaults to `'auto'`; `abbreviation?: string` and `color?: string` are optional). `getSidebarOrderedProjects()` in `src/lib/stores/project.svelte.ts` keeps only the projects for which `isProjectShownInSidebar()` is true, featured first. The sidebar and the Ctrl+Shift+number project shortcuts both use it, so they stay in the same order. The sidebar's "All Projects" link falls back to the `sessions` tab when the current tab is `settings`, since the `all` pseudo-project has no settings route.
 
 ### Collapsible Sidebar
 

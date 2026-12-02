@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
+import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
 import {
+  getSidebarOrderedProjects,
+  isProjectShownInSidebar,
   getProjectAbbreviation,
   getContrastTextColor,
   getProjectColor,
@@ -8,6 +11,35 @@ import {
   projectAvatarName,
   projectDisplayName,
 } from './project.svelte.js';
+
+describe('sidebar visibility', () => {
+  function project(
+    id: number,
+    planCount: number,
+    sidebarVisibility: ProjectWithMetadata['sidebarVisibility'],
+    featured = true
+  ): ProjectWithMetadata {
+    return { id, planCount, sidebarVisibility, featured } as ProjectWithMetadata;
+  }
+
+  test('auto shows only projects with plans; show and hide override the plan count', () => {
+    expect(isProjectShownInSidebar(project(1, 2, 'auto'))).toBe(true);
+    expect(isProjectShownInSidebar(project(1, 0, 'auto'))).toBe(false);
+    expect(isProjectShownInSidebar(project(1, 0, 'show'))).toBe(true);
+    expect(isProjectShownInSidebar(project(1, 5, 'hide'))).toBe(false);
+  });
+
+  test('orders shown projects featured first and drops hidden ones', () => {
+    const projects = [
+      project(1, 3, 'auto', false),
+      project(2, 0, 'auto'),
+      project(3, 0, 'show'),
+      project(4, 4, 'hide'),
+      project(5, 1, 'auto'),
+    ];
+    expect(getSidebarOrderedProjects(projects).map((p) => p.id)).toEqual([3, 5, 1]);
+  });
+});
 
 describe('projectDisplayName', () => {
   test('uses the last two repository_id segments', () => {

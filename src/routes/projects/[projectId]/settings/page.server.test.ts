@@ -43,10 +43,16 @@ describe('projects/[projectId]/settings/+page.server', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('redirects to the all-project sessions page when projectId is all', async () => {
-    await expect(load({ params: { projectId: 'all' } } as never)).rejects.toMatchObject({
-      status: 302,
-      location: '/projects/all/sessions',
+  test('loads sidebarVisibility revisions for the all-projects page', async () => {
+    setProjectSetting(currentDb, projectId, 'sidebarVisibility', 'hide');
+    setProjectSetting(currentDb, projectId, 'sidebarVisibility', 'show');
+    setProjectSetting(currentDb, projectId, 'featured', false);
+
+    await expect(load({ params: { projectId: 'all' } } as never)).resolves.toEqual({
+      allProjects: true,
+      settings: {},
+      settingMetadata: {},
+      sidebarVisibilityRevisions: { [String(projectId)]: 2 },
     });
   });
 
@@ -58,6 +64,8 @@ describe('projects/[projectId]/settings/+page.server', () => {
         params: { projectId: String(projectId) },
       } as never)
     ).resolves.toEqual({
+      allProjects: false,
+      sidebarVisibilityRevisions: {},
       settings: {
         featured: false,
       },

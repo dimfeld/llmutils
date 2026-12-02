@@ -19,6 +19,8 @@ import {
 
 const settingValueSchemas: Record<string, z.ZodType> = {
   featured: z.boolean(),
+  // 'auto' is not stored: send an empty string to clear the setting instead.
+  sidebarVisibility: z.enum(['show', 'hide']),
   abbreviation: z.string().max(4),
   color: z.enum(PROJECT_COLOR_PALETTE),
   branchPrefix: branchPrefixSchema,

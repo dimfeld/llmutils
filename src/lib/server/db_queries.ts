@@ -70,11 +70,19 @@ export interface ProjectPlanStatusCounts {
   deferred: number;
 }
 
+/**
+ * When a project shows in the sidebar. `auto` shows it only when it has at least one plan.
+ * `show` and `hide` are stored in the `sidebarVisibility` project setting; `auto` is the
+ * absence of that setting.
+ */
+export type ProjectSidebarVisibility = 'auto' | 'show' | 'hide';
+
 export interface ProjectWithMetadata extends Project {
   planCount: number;
   activePlanCount: number;
   statusCounts: ProjectPlanStatusCounts;
   featured: boolean;
+  sidebarVisibility: ProjectSidebarVisibility;
   abbreviation?: string;
   color?: string;
 }
@@ -902,7 +910,7 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
 
   const settingRows = db
     .prepare(
-      "SELECT project_id, setting, value FROM project_setting WHERE setting IN ('featured', 'abbreviation', 'color')"
+      "SELECT project_id, setting, value FROM project_setting WHERE setting IN ('featured', 'abbreviation', 'color', 'sidebarVisibility')"
     )
     .all() as Array<{ project_id: number; setting: string; value: string }>;
   const settingsByProject = new Map<number, Map<string, string>>();
@@ -937,6 +945,9 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
     const featuredRaw = settings?.get('featured');
     const abbreviationRaw = settings?.get('abbreviation');
     const colorRaw = settings?.get('color');
+    const sidebarVisibilityRaw = settings?.get('sidebarVisibility');
+    const sidebarVisibilityValue =
+      sidebarVisibilityRaw != null ? (JSON.parse(sidebarVisibilityRaw) as unknown) : null;
 
     return {
       ...project,
@@ -950,6 +961,10 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
         statusCounts.reviewed,
       statusCounts,
       featured: featuredRaw != null ? JSON.parse(featuredRaw) === true : true,
+      sidebarVisibility:
+        sidebarVisibilityValue === 'show' || sidebarVisibilityValue === 'hide'
+          ? sidebarVisibilityValue
+          : 'auto',
       abbreviation: abbreviationRaw != null ? (JSON.parse(abbreviationRaw) as string) : undefined,
       color: colorRaw != null ? (JSON.parse(colorRaw) as string) : undefined,
     };
