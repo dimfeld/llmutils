@@ -46,6 +46,8 @@ export interface CodexStepOptions {
    * after the turn in which the agent calls the tool completes.
    */
   endSessionTool?: boolean;
+  /** Offer the `ShowImage` dynamic tool. */
+  showImageTool?: boolean;
 }
 
 /**

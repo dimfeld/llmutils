@@ -45,6 +45,8 @@ import {
   mergeCodexDynamicToolProviders,
 } from './end_session_dynamic_tool.js';
 import { END_SESSION_TOOL_NAME } from '../shared/end_session_tool.js';
+import { showImage, SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
+import { createShowImageToolProvider } from './show_image_dynamic_tool.js';
 
 class SessionEndedError extends Error {
   constructor() {
@@ -216,12 +218,28 @@ async function executeCodexStepViaAppServerInternal(
         closeAfterTurnRequested = true;
       })
     : undefined;
+  const showImageToolProvider =
+    options?.showImageTool === true
+      ? createShowImageToolProvider((args) => showImage(args))
+      : undefined;
+  const runnerOwnedToolProviders = [endSessionToolProvider, showImageToolProvider].filter(
+    (provider): provider is NonNullable<typeof provider> => provider !== undefined
+  );
+  const runnerOwnedToolNames = [
+    ...(endSessionToolProvider ? [END_SESSION_TOOL_NAME] : []),
+    ...(showImageToolProvider ? [SHOW_IMAGE_TOOL_NAME] : []),
+  ];
+  const allToolProviders: CodexDynamicToolProvider[] = [
+    ...(callerDynamicToolProvider ? [callerDynamicToolProvider] : []),
+    ...runnerOwnedToolProviders,
+  ];
   // The dynamic tool provider that is currently installed. The compatibility fallback can
-  // remove a runner-owned provider; a caller provider is never removed.
-  let dynamicToolProvider: CodexDynamicToolProvider | undefined =
-    callerDynamicToolProvider && endSessionToolProvider
-      ? mergeCodexDynamicToolProviders([callerDynamicToolProvider, endSessionToolProvider])
-      : (callerDynamicToolProvider ?? endSessionToolProvider);
+  // remove runner-owned providers; a caller provider is never removed.
+  const initialDynamicToolProvider: CodexDynamicToolProvider | undefined =
+    allToolProviders.length > 1
+      ? mergeCodexDynamicToolProviders(allToolProviders)
+      : allToolProviders[0];
+  let dynamicToolProvider: CodexDynamicToolProvider | undefined = initialDynamicToolProvider;
   const singleTurnSteeringEnabled =
     appServerMode === 'single-turn-with-steering' &&
     (hasInteractiveInputSource || rootInputRequested);
@@ -509,13 +527,14 @@ async function executeCodexStepViaAppServerInternal(
       if (
         !(err instanceof CodexDynamicToolsCompatibilityError) ||
         callerDynamicToolProvider ||
-        !endSessionToolProvider ||
-        dynamicToolProvider !== endSessionToolProvider
+        runnerOwnedToolProviders.length === 0 ||
+        dynamicToolProvider === undefined ||
+        dynamicToolProvider !== initialDynamicToolProvider
       ) {
         return false;
       }
       warn(
-        `Codex app-server does not support experimental dynamic tools; continuing without the ${END_SESSION_TOOL_NAME} tool.`
+        `Codex app-server does not support experimental dynamic tools; continuing without the ${runnerOwnedToolNames.join(' and ')} tool${runnerOwnedToolNames.length === 1 ? '' : 's'}.`
       );
       debugLog('Codex dynamic tools compatibility failure:', err);
       dynamicToolProvider = undefined;

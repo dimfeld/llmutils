@@ -386,6 +386,7 @@ export async function handleChatCommand(
           {
             ...sharedExecutorOptions,
             baseDir: currentBaseDir,
+            showImageTool: true,
             timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
               workspaceConfig,
               currentBaseDir,

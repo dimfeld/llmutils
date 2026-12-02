@@ -57,6 +57,7 @@ const IMPORTANT_RAW_TYPES = new Set([
   'execution_summary',
   'review_result',
   'failure_report',
+  'show_image',
 ]);
 const PRUNED_MESSAGE_RAW_TYPE = 'session_history_pruned';
 

@@ -13,6 +13,7 @@ import {
 } from './claude_mcp_protocol.js';
 import type { AgentManager } from '../../agent_messaging/agent_manager.js';
 import { END_SESSION_TOOL_NAME, END_SESSION_TOOL_RESULT_TEXT } from '../shared/end_session_tool.js';
+import { SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
 import type { AgentId, AgentName } from '../../agent_messaging/agent_names.js';
 
 type TestSocket = {
@@ -930,6 +931,122 @@ describe('Claude MCP parent session-tool router', () => {
     });
     expect(endSessionHandler).toHaveBeenCalledOnce();
     client.socket.destroy();
+  });
+});
+
+describe('Claude MCP parent ShowImage router', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  });
+
+  async function readChildManifest(tempDir: string): Promise<unknown> {
+    const config = JSON.parse(await fs.readFile(`${tempDir}/mcp-config.json`, 'utf8')) as {
+      mcpServers: Record<string, { args: string[] }>;
+    };
+    const manifest = config.mcpServers[CLAUDE_MCP_SERVER_NAME]?.args[3];
+    return manifest === undefined ? undefined : JSON.parse(manifest);
+  }
+
+  test('routes valid ShowImage requests to the trusted handler and rejects bad arguments', async () => {
+    const showImageHandler = vi.fn(async (args: { path: string }) => `shown ${args.path}`);
+    const result = await setupPermissionsMcp({
+      allowedTools: [],
+      interactiveApprovalEnabled: false,
+      showImageHandler,
+    });
+    cleanups.push(result.cleanup);
+
+    const manifest = await readChildManifest(result.tempDir);
+    expect(manifest).toMatchObject({ showImageToolEnabled: true });
+    expect(manifest).not.toHaveProperty('endSessionToolEnabled');
+
+    const client = await connectAndSend(pathFor(result), [
+      {
+        type: 'session_tool_request',
+        requestId: 'img-1',
+        tool_name: SHOW_IMAGE_TOOL_NAME,
+        input: { path: '/tmp/shot.png', caption: 'Login page' },
+      },
+      {
+        type: 'session_tool_request',
+        requestId: 'img-invalid',
+        tool_name: SHOW_IMAGE_TOOL_NAME,
+        input: { path: '/tmp/shot.png', extra: true },
+      },
+      {
+        type: 'session_tool_request',
+        requestId: 'end-unconfigured',
+        tool_name: END_SESSION_TOOL_NAME,
+        input: { reason: 'done' },
+      },
+    ]);
+    const responseById = new Map(
+      (await client.responses).map((response) => [response.requestId, response])
+    );
+
+    expect(responseById.get('img-1')).toEqual({
+      type: 'session_tool_response',
+      requestId: 'img-1',
+      success: true,
+      result: 'shown /tmp/shot.png',
+    });
+    expect(responseById.get('img-invalid')).toMatchObject({ success: false });
+    // Installing ShowImage alone does not enable EndTimSession.
+    expect(responseById.get('end-unconfigured')).toMatchObject({ success: false });
+    expect(showImageHandler).toHaveBeenCalledOnce();
+    expect(showImageHandler).toHaveBeenCalledWith({
+      path: '/tmp/shot.png',
+      caption: 'Login page',
+    });
+    client.socket.destroy();
+  });
+
+  test('returns handler errors and the unconfigured case as correlated errors', async () => {
+    const withHandler = await setupPermissionsMcp({
+      allowedTools: [],
+      interactiveApprovalEnabled: false,
+      showImageHandler: async () => {
+        throw new Error('The image file does not exist: /tmp/missing.png');
+      },
+    });
+    cleanups.push(withHandler.cleanup);
+    const withoutHandler = await setupPermissionsMcp({
+      allowedTools: [],
+      interactiveApprovalEnabled: false,
+      endSessionHandler: vi.fn(),
+    });
+    cleanups.push(withoutHandler.cleanup);
+
+    const failing = await connectAndSend(pathFor(withHandler), [
+      {
+        type: 'session_tool_request',
+        requestId: 'img-missing',
+        tool_name: SHOW_IMAGE_TOOL_NAME,
+        input: { path: '/tmp/missing.png' },
+      },
+    ]);
+    expect((await failing.responses)[0]).toEqual({
+      type: 'session_tool_response',
+      requestId: 'img-missing',
+      success: false,
+      error: 'The image file does not exist: /tmp/missing.png',
+    });
+    failing.socket.destroy();
+
+    const unconfigured = await connectAndSend(pathFor(withoutHandler), [
+      {
+        type: 'session_tool_request',
+        requestId: 'img-unconfigured',
+        tool_name: SHOW_IMAGE_TOOL_NAME,
+        input: { path: '/tmp/shot.png' },
+      },
+    ]);
+    const [response] = await unconfigured.responses;
+    expect(response).toMatchObject({ requestId: 'img-unconfigured', success: false });
+    expect(response?.error).toContain(SHOW_IMAGE_TOOL_NAME);
+    unconfigured.socket.destroy();
   });
 });
 

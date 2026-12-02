@@ -235,6 +235,17 @@ describe('console_formatter', () => {
       'Found ready plan'
     );
     expect(format({ type: 'workspace_info', timestamp, path: '/tmp/ws' })).toContain('/tmp/ws');
+    expect(
+      format({
+        type: 'show_image',
+        timestamp,
+        imageId: '0f8fad5b-d9cb-469f-a165-70867728950e.png',
+        sourcePath: '/tmp/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 10,
+        caption: 'Login page',
+      })
+    ).toMatch(/Image:.*\/tmp\/shot\.png[\s\S]*Login page/);
   });
 
   it('formats failed execution summaries with failure completion line', () => {

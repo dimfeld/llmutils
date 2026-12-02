@@ -513,6 +513,19 @@ describe('runProofGeneration', () => {
     );
   });
 
+  test('gives the proof executor the ShowImage tool', async () => {
+    const { executor } = makeFakeExecutor();
+    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+
+    await runProofGeneration(makeOptions());
+
+    expect(vi.mocked(buildExecutorAndLog)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ showImageTool: true }),
+      expect.anything()
+    );
+  });
+
   test('falls back to DEFAULT_EXECUTOR when no executor configured', async () => {
     const { executor } = makeFakeExecutor();
     vi.mocked(buildExecutorAndLog).mockReturnValue(executor);

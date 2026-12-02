@@ -34,6 +34,16 @@ describe('message_formatting', () => {
       ],
       [{ type: 'plan_discovery', planId: 253, title: 'Structured messages' }, 'lifecycle'],
       [{ type: 'workspace_info', path: '/tmp/ws' }, 'lifecycle'],
+      [
+        {
+          type: 'show_image',
+          imageId: '0f8fad5b-d9cb-469f-a165-70867728950e.png',
+          sourcePath: '/tmp/shot.png',
+          mimeType: 'image/png',
+          sizeBytes: 10,
+        },
+        'llmOutput',
+      ],
       [{ type: 'execution_summary', summary: baseExecutionSummary() }, 'lifecycle'],
       [{ type: 'llm_thinking', text: 'thinking' }, 'llmOutput'],
       [{ type: 'llm_response', text: 'response' }, 'llmOutput'],

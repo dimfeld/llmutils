@@ -392,6 +392,7 @@ export async function runClaudeSubprocess(
         interactiveApprovalEnabled: false,
         agentToolsEnabled: false,
         endSessionToolEnabled: false,
+        showImageToolEnabled: false,
         internalMcpNeeded: false,
         agentToolIds: [],
       },

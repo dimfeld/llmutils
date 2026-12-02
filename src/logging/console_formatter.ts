@@ -324,6 +324,8 @@ export function formatStructuredMessage(message: StructuredMessage): string {
         return chalk.green(`Found ready plan: ${message.planId} - ${message.title}`);
       case 'workspace_info':
         return `${chalk.cyan('Workspace:')} ${message.path}${message.planFile ? `\nPlan: ${message.planFile}` : ''}`;
+      case 'show_image':
+        return `${chalk.cyan('Image:')} ${message.sourcePath}${message.caption ? `\n${message.caption}` : ''}`;
       default: {
         const _exhaustive: never = message;
         return '';

@@ -2139,6 +2139,45 @@ describe('executeCodexStepViaAppServer', () => {
       await expect(result).resolves.toBe('final agent message');
     });
 
+    test('installs ShowImage in a single-turn run without EndTimSession', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      harness.connection.turnStart.mockImplementationOnce(async () => {
+        harness.connectionHandlers.onNotification?.('turn/completed', {
+          turn: { status: 'completed' },
+        });
+        return { turnId: 'turn-1' };
+      });
+
+      await harness.executeCodexStepViaAppServer(
+        'prompt',
+        '/repo',
+        {},
+        { appServerMode: 'single-turn', endSessionTool: true, showImageTool: true }
+      );
+      expect(endSessionDefinitionNames(harness)).toEqual(['ShowImage']);
+    });
+
+    test('installs EndTimSession and ShowImage together and drops both on compatibility errors', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      harness.connection.threadStart
+        .mockRejectedValueOnce(new Error('unknown field dynamicTools'))
+        .mockResolvedValueOnce({ threadId: 'thread-1' });
+
+      const { result } = await startHeadlessChat(harness, { showImageTool: true });
+
+      expect(endSessionDefinitionNames(harness)).toEqual(['EndTimSession', 'ShowImage']);
+      expect(harness.connection.threadStart.mock.calls[1]?.[0]).not.toHaveProperty('dynamicTools');
+      expect(harness.warnMock).toHaveBeenCalledWith(
+        expect.stringContaining('EndTimSession and ShowImage tools')
+      );
+
+      const endHandler = harness.loggerAdapter?.setEndSessionHandler?.mock.calls[0]?.[0] as
+        | (() => void)
+        | undefined;
+      endHandler?.();
+      await expect(result).resolves.toBe('final agent message');
+    });
+
     test('falls back to no dynamic tools when thread/start rejects only the session tool', async () => {
       const harness = await createHarness({ loggerAdapterKind: 'headless' });
       harness.connection.threadStart

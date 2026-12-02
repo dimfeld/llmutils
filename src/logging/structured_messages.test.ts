@@ -82,6 +82,14 @@ describe('structured_messages', () => {
       { type: 'prompt_cancelled', timestamp, requestId: 'test-id' },
       { type: 'plan_discovery', timestamp, planId: 1, title: 'Plan' },
       { type: 'workspace_info', timestamp, path: '/tmp/ws' },
+      {
+        type: 'show_image',
+        timestamp,
+        imageId: '0f8fad5b-d9cb-469f-a165-70867728950e.png',
+        sourcePath: '/tmp/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 10,
+      },
     ];
 
     expect(new Set(messages.map((message) => message.type))).toEqual(

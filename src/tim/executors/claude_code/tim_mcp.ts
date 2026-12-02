@@ -27,6 +27,11 @@ import {
   endSessionToolArgumentsSchema,
 } from '../shared/end_session_tool.js';
 import {
+  SHOW_IMAGE_TOOL_DESCRIPTION,
+  SHOW_IMAGE_TOOL_NAME,
+  showImageToolArgumentsSchema,
+} from '../shared/show_image_tool.js';
+import {
   AGENT_TOOL_DESCRIPTIONS,
   finishAgentArgumentsSchema,
   listAgentsArgumentsSchema,
@@ -53,6 +58,8 @@ export interface ClaudeMcpServerOptions {
   readonly agentToolNames?: readonly string[];
   /** Whether the `EndTimSession` session-control tool should be advertised. */
   readonly endSessionToolEnabled?: boolean;
+  /** Whether the `ShowImage` tool should be advertised. */
+  readonly showImageToolEnabled?: boolean;
 }
 
 export interface ClaudeMcpServerHandle {
@@ -334,6 +341,10 @@ async function requestEndSessionFromParent(input: unknown): Promise<SessionToolR
   return requestParent({ type: 'session_tool_request', tool_name: END_SESSION_TOOL_NAME, input });
 }
 
+async function requestShowImageFromParent(input: unknown): Promise<SessionToolResponse> {
+  return requestParent({ type: 'session_tool_request', tool_name: SHOW_IMAGE_TOOL_NAME, input });
+}
+
 function modelVisibleSessionToolResult(response: SessionToolResponse): {
   content: [{ type: 'text'; text: string }];
   isError?: boolean;
@@ -514,6 +525,36 @@ export function createClaudeMcpServer(options: ClaudeMcpServerOptions = {}): Cla
     toolExecutors.set(END_SESSION_TOOL_NAME, executeEndSession);
   }
 
+  if (options.showImageToolEnabled === true) {
+    const executeShowImage = async (
+      input: unknown
+    ): Promise<{ content: [{ type: 'text'; text: string }]; isError?: boolean }> => {
+      try {
+        return modelVisibleSessionToolResult(await requestShowImageFromParent(input));
+      } catch (error) {
+        writeLog('Show image request failed:', error);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Show image request failed: ${error instanceof Error ? error.message : String(error)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    };
+    server.addTool({
+      name: SHOW_IMAGE_TOOL_NAME,
+      description: SHOW_IMAGE_TOOL_DESCRIPTION,
+      parameters: showImageToolArgumentsSchema,
+      execute: executeShowImage,
+    });
+    toolNames.push(SHOW_IMAGE_TOOL_NAME);
+    toolDescriptions.set(SHOW_IMAGE_TOOL_NAME, SHOW_IMAGE_TOOL_DESCRIPTION);
+    toolExecutors.set(SHOW_IMAGE_TOOL_NAME, executeShowImage);
+  }
+
   return {
     server,
     toolNames: Object.freeze(toolNames),
@@ -542,6 +583,7 @@ function parseServerOptions(value: string | undefined): ClaudeMcpServerOptions {
           : record.interactiveApprovalEnabled === true,
       agentToolNames,
       endSessionToolEnabled: record.endSessionToolEnabled === true,
+      showImageToolEnabled: record.showImageToolEnabled === true,
     };
   } catch {
     return {};

@@ -389,6 +389,14 @@ function isValidStructuredMessagePayload(message: unknown): message is Structure
       return typeof structured.planId === 'number' && typeof structured.title === 'string';
     case 'workspace_info':
       return typeof structured.path === 'string';
+    case 'show_image':
+      return (
+        typeof structured.imageId === 'string' &&
+        typeof structured.sourcePath === 'string' &&
+        typeof structured.mimeType === 'string' &&
+        typeof structured.sizeBytes === 'number' &&
+        (structured.caption == null || typeof structured.caption === 'string')
+      );
     default: {
       const _exhaustive: never = structuredType;
       return false;

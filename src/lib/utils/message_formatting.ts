@@ -7,6 +7,11 @@ import type {
 const MAX_CACHED_TIMESTAMPS = 20_000;
 const formattedTimestamps = new Map<string, string>();
 
+/** URL of an image that an agent showed with the `ShowImage` tool. */
+export function getSessionImageUrl(imageId: string): string {
+  return `/api/session-images/${encodeURIComponent(imageId)}`;
+}
+
 /**
  * Format a message timestamp into the string shown next to each message. The transcript
  * view formats every message on each update, so cache the results.
@@ -215,6 +220,8 @@ export function getDisplayCategory(message: StructuredMessagePayload): DisplayCa
       return message.verdict === 'NEEDS_FIXES' ? 'error' : 'lifecycle';
     case 'user_terminal_input':
       return 'userInput';
+    case 'show_image':
+      return 'llmOutput';
     default:
       return 'log';
   }
@@ -520,6 +527,13 @@ export function formatStructuredMessage(
         ]
           .filter(Boolean)
           .join(' | '),
+      };
+    case 'show_image':
+      return {
+        type: 'text',
+        text: message.caption
+          ? `Image: ${message.sourcePath}\n${message.caption}`
+          : `Image: ${message.sourcePath}`,
       };
     default:
       return {

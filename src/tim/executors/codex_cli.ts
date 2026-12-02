@@ -77,6 +77,7 @@ export class CodexCliExecutor implements Executor {
           terminalInput: this.sharedOptions.terminalInput,
           timEnvironment: this.sharedOptions.timEnvironment,
           endSessionTool: this.sharedOptions.endSessionTool,
+          showImageTool: this.sharedOptions.showImageTool,
           reasoningLevel:
             planInfo.executionMode === 'planning'
               ? (parsedModel.reasoningLevel ??

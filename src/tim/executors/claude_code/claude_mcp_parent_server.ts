@@ -19,6 +19,11 @@ import {
   endSessionToolArgumentsSchema,
   type EndSessionToolHandler,
 } from '../shared/end_session_tool.js';
+import {
+  SHOW_IMAGE_TOOL_NAME,
+  showImageToolArgumentsSchema,
+  type ShowImageToolHandler,
+} from '../shared/show_image_tool.js';
 
 const MAX_CLAUDE_MCP_JSON_SIZE = 1024 * 1024;
 
@@ -34,6 +39,8 @@ export interface ClaudeMcpParentServerOptions {
   readonly permissionPromptCoordinator?: ClaudePermissionPromptCoordinator;
   /** Trusted handler for `EndTimSession`. Without it, session tool requests fail. */
   readonly endSessionHandler?: EndSessionToolHandler;
+  /** Trusted handler for `ShowImage`. Without it, `ShowImage` requests fail. */
+  readonly showImageHandler?: ShowImageToolHandler;
   readonly handlePermissionRequest: (
     rawMessage: unknown,
     socket: net.Socket,
@@ -153,7 +160,10 @@ function handleOversizedFrame(prefix: string, socket: net.Socket): void {
 async function handleSessionToolRequest(
   rawMessage: unknown,
   socket: net.Socket,
-  endSessionHandler: EndSessionToolHandler | undefined
+  handlers: {
+    endSessionHandler: EndSessionToolHandler | undefined;
+    showImageHandler: ShowImageToolHandler | undefined;
+  }
 ): Promise<void> {
   const requestId = getRequestId(rawMessage);
   if (requestId === undefined) {
@@ -167,6 +177,17 @@ async function handleSessionToolRequest(
     return;
   }
 
+  if (parsed.data.tool_name === SHOW_IMAGE_TOOL_NAME) {
+    await handleShowImageToolRequest(
+      parsed.data.input,
+      requestId,
+      socket,
+      handlers.showImageHandler
+    );
+    return;
+  }
+
+  const endSessionHandler = handlers.endSessionHandler;
   if (endSessionHandler === undefined) {
     writeSessionToolError(
       socket,
@@ -193,6 +214,42 @@ async function handleSessionToolRequest(
     requestId,
     success: true,
     result: END_SESSION_TOOL_RESULT_TEXT,
+  });
+}
+
+async function handleShowImageToolRequest(
+  input: unknown,
+  requestId: string,
+  socket: net.Socket,
+  showImageHandler: ShowImageToolHandler | undefined
+): Promise<void> {
+  if (showImageHandler === undefined) {
+    writeSessionToolError(
+      socket,
+      requestId,
+      `Session tool ${SHOW_IMAGE_TOOL_NAME} is not available for this session`
+    );
+    return;
+  }
+
+  const validatedInput = showImageToolArgumentsSchema.safeParse(input);
+  if (!validatedInput.success) {
+    writeSessionToolError(socket, requestId, `Arguments for ${SHOW_IMAGE_TOOL_NAME} are invalid`);
+    return;
+  }
+
+  let result: string;
+  try {
+    result = await showImageHandler(validatedInput.data);
+  } catch (error) {
+    writeSessionToolError(socket, requestId, error);
+    return;
+  }
+  writeClaudeMcpSocketMessage(socket, {
+    type: 'session_tool_response',
+    requestId,
+    success: true,
+    result,
   });
 }
 
@@ -308,7 +365,10 @@ async function handleClaudeMcpLine(
   }
 
   if (rawMessage.type === 'session_tool_request') {
-    await handleSessionToolRequest(rawMessage, socket, options.endSessionHandler);
+    await handleSessionToolRequest(rawMessage, socket, {
+      endSessionHandler: options.endSessionHandler,
+      showImageHandler: options.showImageHandler,
+    });
   }
 }
 

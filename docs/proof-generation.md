@@ -14,6 +14,8 @@ A single LLM executor session is the orchestrator. The runner does **not** drive
 6. Runs the configured executor end-to-end. The executor has full Bash, Write, and Read access — it decides which features to demonstrate, drives whatever tooling makes sense, writes media files into the artifacts directory, copies in any scripts used to generate seed data for the proof run, and finishes by writing a `report.md` summarizing what it did.
 7. Walks the artifacts directory and attaches every file as a plan artifact, marking each with a `tim-proof:{runId}` message. Files exceeding the 100 MB artifact size cap are skipped with a warning logged to stderr.
 
+The proof executor also has the `ShowImage` tool. The prompt tells it to show important screenshots with that tool, so they appear in the session transcript in the web UI while the run is still in progress. This is in addition to writing the files into the artifacts directory.
+
 If the executor errors mid-session, whatever files it has already written are still attached on a best-effort basis and the failure is surfaced to the caller.
 
 ## Configuration

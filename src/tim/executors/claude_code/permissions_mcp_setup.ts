@@ -36,6 +36,7 @@ import {
   type ClaudePermissionPromptCoordinator,
 } from './claude_mcp_protocol.js';
 import type { EndSessionToolHandler } from '../shared/end_session_tool.js';
+import type { ShowImageToolHandler } from '../shared/show_image_tool.js';
 import { isClaudePermissionPromptCancelledError } from './claude_permission_prompt_coordinator.js';
 import type { AgentIdentity } from '../../agent_messaging/agent_manager_types.js';
 import { isRecord } from '../../../common/type_guards.js';
@@ -82,6 +83,8 @@ export interface PermissionsMcpOptions {
   mcpConfigFile?: string;
   /** Trusted handler that installs the `EndTimSession` tool when set. */
   endSessionHandler?: EndSessionToolHandler;
+  /** Trusted handler that installs the `ShowImage` tool when set. */
+  showImageHandler?: ShowImageToolHandler;
 }
 
 function validateAgentIdentity(identity: AgentIdentity): void {
@@ -783,6 +786,7 @@ export async function setupPermissionsMcp(
     permissionPromptCoordinator: options.permissionPromptCoordinator,
     mcpConfigFile: options.mcpConfigFile,
     endSessionHandler: options.endSessionHandler,
+    showImageHandler: options.showImageHandler,
     handlePermissionRequest: (rawMessage, socket, requester) =>
       handlePermissionLine(rawMessage, socket, allowedToolsMap, requester, {
         defaultResponse: options.defaultResponse,

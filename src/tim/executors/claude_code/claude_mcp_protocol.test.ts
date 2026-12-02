@@ -24,6 +24,7 @@ import {
   END_SESSION_TOOL_NAME,
   END_SESSION_TOOL_RESULT_TEXT,
 } from '../shared/end_session_tool.js';
+import { SHOW_IMAGE_TOOL_DESCRIPTION, SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
 
 describe('Claude tim MCP child server', () => {
   afterEach(() => {
@@ -597,6 +598,60 @@ describe('Claude tim MCP child server', () => {
 
       await expect(execute!({ reason: '' })).resolves.toMatchObject({ isError: true });
       expect(reasons).toEqual(['Work is pushed']);
+    } finally {
+      socket.destroy();
+      await closeClaudeMcpParentServer(resources);
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('advertises ShowImage only when the manifest enables it', () => {
+    expect(
+      createClaudeMcpServer({ interactiveApprovalEnabled: false, showImageToolEnabled: false })
+        .toolNames
+    ).toEqual([]);
+    const enabled = createClaudeMcpServer({
+      interactiveApprovalEnabled: false,
+      endSessionToolEnabled: true,
+      showImageToolEnabled: true,
+    });
+    expect(enabled.toolNames).toEqual([END_SESSION_TOOL_NAME, SHOW_IMAGE_TOOL_NAME]);
+    expect(enabled.toolDescriptions.get(SHOW_IMAGE_TOOL_NAME)).toBe(SHOW_IMAGE_TOOL_DESCRIPTION);
+  });
+
+  test('round-trips ShowImage through the real parent router', async () => {
+    const child = createClaudeMcpServer({
+      interactiveApprovalEnabled: false,
+      showImageToolEnabled: true,
+    });
+    const execute = child.toolExecutors.get(SHOW_IMAGE_TOOL_NAME);
+    expect(execute).toBeDefined();
+
+    const paths: string[] = [];
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-show-image-test-'));
+    const resources = await createClaudeMcpParentServer(path.join(tempDir, 'parent.sock'), {
+      allowedToolsMap: new Map(),
+      interactiveApprovalEnabled: false,
+      showImageHandler: async ({ path: imagePath }) => {
+        if (imagePath.endsWith('missing.png')) throw new Error('The image file does not exist');
+        paths.push(imagePath);
+        return `shown ${imagePath}`;
+      },
+      handlePermissionRequest: async () => {},
+    });
+    const socket = net.createConnection(path.join(tempDir, 'parent.sock'));
+    try {
+      await onceConnected(socket);
+      setParentSocket(socket);
+
+      await expect(execute!({ path: '/tmp/a.png' })).resolves.toEqual({
+        content: [{ type: 'text', text: 'shown /tmp/a.png' }],
+      });
+      await expect(execute!({ path: '/tmp/missing.png' })).resolves.toEqual({
+        content: [{ type: 'text', text: 'The image file does not exist' }],
+        isError: true,
+      });
+      expect(paths).toEqual(['/tmp/a.png']);
     } finally {
       socket.destroy();
       await closeClaudeMcpParentServer(resources);

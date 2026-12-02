@@ -286,6 +286,18 @@ export interface WorkspaceInfoMessage extends StructuredMessageBase {
   planFile?: string;
 }
 
+/** An image that the agent shows to the user with the `ShowImage` tool. */
+export interface ShowImageMessage extends StructuredMessageBase {
+  type: 'show_image';
+  /** ID of the copy in the session image cache (`<uuid>.<ext>`). */
+  imageId: string;
+  /** Absolute path of the original file that the agent gave. */
+  sourcePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string;
+}
+
 export type StructuredMessage =
   | AgentSessionStartMessage
   | AgentSessionEndMessage
@@ -316,7 +328,8 @@ export type StructuredMessage =
   | PromptAnsweredMessage
   | PromptCancelledMessage
   | PlanDiscoveryMessage
-  | WorkspaceInfoMessage;
+  | WorkspaceInfoMessage
+  | ShowImageMessage;
 
 export const structuredMessageTypeList = [
   'agent_session_start',
@@ -349,4 +362,5 @@ export const structuredMessageTypeList = [
   'prompt_cancelled',
   'plan_discovery',
   'workspace_info',
+  'show_image',
 ] as const satisfies readonly StructuredMessage['type'][];

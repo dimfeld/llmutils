@@ -8,6 +8,7 @@ import type {
   ClaudePermissionPromptCoordinator,
 } from './claude_mcp_protocol.js';
 import type { EndSessionToolHandler } from '../shared/end_session_tool.js';
+import type { ShowImageToolHandler } from '../shared/show_image_tool.js';
 import {
   assertClaudeMcpServerNameAvailable,
   mergeClaudeMcpConfig,
@@ -30,6 +31,8 @@ export interface ClaudeMcpBridgeSetupOptions {
   readonly mcpConfigFile?: string;
   /** Trusted handler that installs the `EndTimSession` tool when set. */
   readonly endSessionHandler?: EndSessionToolHandler;
+  /** Trusted handler that installs the `ShowImage` tool when set. */
+  readonly showImageHandler?: ShowImageToolHandler;
   readonly handlePermissionRequest: (
     rawMessage: unknown,
     socket: net.Socket,
@@ -119,16 +122,19 @@ export async function setupClaudeMcpBridge(
       agentToolContext: options.agentToolContext,
       permissionPromptCoordinator: options.permissionPromptCoordinator,
       endSessionHandler: options.endSessionHandler,
+      showImageHandler: options.showImageHandler,
       handlePermissionRequest: options.handlePermissionRequest,
     });
 
     const timMcpPath = await resolvePermissionsMcpPath();
     const childArgs = [timMcpPath, socketPath, logFile];
     const endSessionToolEnabled = options.endSessionHandler !== undefined;
+    const showImageToolEnabled = options.showImageHandler !== undefined;
     if (
       options.agentToolContext !== undefined ||
       options.interactiveApprovalEnabled === false ||
-      endSessionToolEnabled
+      endSessionToolEnabled ||
+      showImageToolEnabled
     ) {
       childArgs.push(
         JSON.stringify({
@@ -137,6 +143,7 @@ export async function setupClaudeMcpBridge(
             ? [...options.agentToolContext.allowedTools]
             : [],
           ...(endSessionToolEnabled ? { endSessionToolEnabled: true } : {}),
+          ...(showImageToolEnabled ? { showImageToolEnabled: true } : {}),
         })
       );
     }

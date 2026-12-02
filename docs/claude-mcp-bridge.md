@@ -12,6 +12,11 @@ Claude process it launches. That server carries three independent capabilities:
   top-level session end its own session after its current turn. The contract
   (name, description, argument schema, result text) is in
   `src/tim/executors/shared/end_session_tool.ts` and is shared with Codex.
+- **Image display** (`ShowImage`), which lets the agent show an image file to the
+  user in the web UI. The contract and the default handler are in
+  `src/tim/executors/shared/show_image_tool.ts` and are shared with Codex
+  (`codex_cli/show_image_dynamic_tool.ts`). `tim chat` and `tim proof` enable it
+  with `ExecutorCommonOptions.showImageTool`.
 
 The bridge is transport only. It does not define naming, capacity, delivery, or
 lifecycle policy; those belong to [agent-messaging.md](agent-messaging.md) and
@@ -53,6 +58,8 @@ resolves them with `resolveClaudeMcpCapabilities()`:
 - `agentToolsEnabled` = an explicit trusted `agentToolContext` was supplied.
 - `endSessionToolEnabled` = a trusted `endSessionHandler` was supplied. The main
   executor supplies it only when `ExecutorCommonOptions.endSessionTool` is true.
+- `showImageToolEnabled` = a trusted `showImageHandler` was supplied. The main
+  executor supplies it only when `ExecutorCommonOptions.showImageTool` is true.
 - `internalMcpNeeded` = any capability.
 
 That gives these states (session control can be added to any of them):
@@ -92,6 +99,24 @@ its `result`. The session then closes through the normal result path (see
 [executor-stdin-conventions.md](executor-stdin-conventions.md)). The effect is
 the same as the web UI "End session" button, but it waits for the turn to end.
 `runClaudeSubprocess()` and persistent agents never install this tool.
+
+### Image display (`ShowImage`)
+
+`ShowImage` uses the same `session_tool_request` frame as `EndTimSession`, with
+`tool_name: 'ShowImage'`, and the manifest field `showImageToolEnabled: true`.
+The parent validates the arguments again with `showImageToolArgumentsSchema`
+and calls `showImageHandler`. The default handler (`showImage()`) copies the
+file into the session image cache with `storeSessionImage()` from
+`src/common/session_images.ts` and sends a `show_image` structured message.
+The handler returns the result text, or throws; a thrown message goes back to
+the agent as a tool error. Each tool is routed only to its own handler, so
+installing one session tool does not enable the other.
+
+The image copy is the source of truth for the web UI. It is named
+`<uuid>.<ext>` and lives in `~/.cache/tim/session-images/` (under
+`XDG_CACHE_HOME` when set). Each store prunes copies older than two days.
+Validation (absolute path, regular file, supported extension, 25 MiB limit)
+runs before the cache directory is touched.
 
 ## Trusted context and role scoping
 
@@ -141,7 +166,7 @@ bridge temp directory. Both directions use discriminated unions
 - `permission_request` / `permission_response`
 - `agent_tool_request` / `agent_tool_response` (`success: true` with `result`,
   or `success: false` with `error`)
-- `session_tool_request` (`tool_name: 'EndTimSession'`, `input`) /
+- `session_tool_request` (`tool_name: 'EndTimSession' | 'ShowImage'`, `input`) /
   `session_tool_response` (`success: true` with the `result` text, or
   `success: false` with `error`)
 
@@ -191,7 +216,8 @@ added to the global default Claude allow list. If `disallowedTools` names any
 required agent tool, `validateAgentToolDisallowConflict()` throws before any
 resource is allocated, rather than advertising a tool the CLI would block.
 When session control is enabled, `mcp__tim__EndTimSession` is appended to the
-allowed tools in the same way.
+allowed tools in the same way, and so is `mcp__tim__ShowImage` when image display
+is enabled.
 
 Setup failure is treated differently by capability: when an `agentToolContext`
 (or a user MCP config) is present, `runClaudeSubprocess()` rethrows so the

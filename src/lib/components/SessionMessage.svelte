@@ -14,6 +14,7 @@
     TOOL_USE_TRUNCATE_LINE_LIMIT,
   } from './session_message_truncation.js';
   import ExecutionSummaryDisplay from './ExecutionSummaryDisplay.svelte';
+  import SessionImageDisplay from './SessionImageDisplay.svelte';
   import ReviewResultDisplay from './ReviewResultDisplay.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
 
@@ -137,6 +138,8 @@
     <ReviewResultDisplay message={message.body.message} />
   {:else if message.body.type === 'structured' && message.body.message.type === 'execution_summary'}
     <ExecutionSummaryDisplay message={message.body.message} />
+  {:else if message.body.type === 'structured' && message.body.message.type === 'show_image'}
+    <SessionImageDisplay message={message.body.message} />
   {:else if timAgentToolPresentation}
     <div class="mt-1 rounded border border-cyan-900/70 bg-gray-900/40 px-2 py-1.5">
       <div class="mb-1 text-xs font-semibold text-cyan-300">{timAgentToolPresentation.title}</div>

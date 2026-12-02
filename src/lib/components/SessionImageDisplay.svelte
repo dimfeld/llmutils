@@ -1,0 +1,39 @@
+<script lang="ts">
+  import type { StructuredMessagePayload } from '$lib/types/session.js';
+  import { getSessionImageUrl } from '$lib/utils/message_formatting.js';
+  import MarkdownContent from './MarkdownContent.svelte';
+
+  let {
+    message,
+  }: {
+    message: Extract<StructuredMessagePayload, { type: 'show_image' }>;
+  } = $props();
+
+  let failed = $state(false);
+  let imageUrl = $derived(getSessionImageUrl(message.imageId));
+  let fileName = $derived(message.sourcePath.split('/').at(-1) ?? message.sourcePath);
+</script>
+
+<figure class="mt-1 inline-block max-w-full align-top">
+  {#if message.caption}
+    <figcaption class="mb-1">
+      <MarkdownContent content={message.caption} openExternalLinksInNewTab />
+    </figcaption>
+  {/if}
+  {#if failed}
+    <div class="rounded border border-gray-700 px-2 py-1 text-xs text-gray-400">
+      The image is no longer available: {message.sourcePath}
+    </div>
+  {:else}
+    <a href={imageUrl} target="_blank" rel="noopener" title="Open the full-size image">
+      <img
+        src={imageUrl}
+        alt={message.caption ?? fileName}
+        loading="lazy"
+        class="max-h-[32rem] max-w-full rounded border border-gray-700 bg-gray-900 object-contain"
+        onerror={() => (failed = true)}
+      />
+    </a>
+  {/if}
+  <div class="mt-0.5 text-xs text-gray-500" title={message.sourcePath}>{fileName}</div>
+</figure>

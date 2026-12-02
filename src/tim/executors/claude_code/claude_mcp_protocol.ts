@@ -20,6 +20,7 @@ import type {
 } from '../../agent_messaging/agent_manager_types.js';
 import type { AgentManager } from '../../agent_messaging/agent_manager.js';
 import { END_SESSION_TOOL_NAME } from '../shared/end_session_tool.js';
+import { SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
 
 export const CLAUDE_MCP_SERVER_NAME = 'tim';
 export const CLAUDE_APPROVAL_TOOL_NAME = 'approval_prompt';
@@ -44,6 +45,9 @@ export function getClaudeAgentMcpToolId(toolName: ClaudeAgentToolName): string {
 
 /** Full Claude tool id for the session-control `EndTimSession` tool. */
 export const CLAUDE_END_SESSION_MCP_TOOL_ID = `mcp__${CLAUDE_MCP_SERVER_NAME}__${END_SESSION_TOOL_NAME}`;
+
+/** Full Claude tool id for the `ShowImage` tool. */
+export const CLAUDE_SHOW_IMAGE_MCP_TOOL_ID = `mcp__${CLAUDE_MCP_SERVER_NAME}__${SHOW_IMAGE_TOOL_NAME}`;
 
 export const claudeRequestIdSchema = z.string().min(1).max(200);
 const unknownObjectSchema = z.object({}).passthrough();
@@ -76,7 +80,7 @@ export const sessionToolRequestSchema = z
   .object({
     type: z.literal('session_tool_request'),
     requestId: claudeRequestIdSchema,
-    tool_name: z.literal(END_SESSION_TOOL_NAME),
+    tool_name: z.enum([END_SESSION_TOOL_NAME, SHOW_IMAGE_TOOL_NAME]),
     input: z.unknown(),
   })
   .strict();

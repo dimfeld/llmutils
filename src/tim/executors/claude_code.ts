@@ -42,6 +42,7 @@ import {
 } from './claude_code/claude_mcp_launch.js';
 import { executeWithTerminalInput } from './claude_code/terminal_input_lifecycle.ts';
 import type { EndSessionToolHandler } from './shared/end_session_tool.ts';
+import { showImage, type ShowImageToolHandler } from './shared/show_image_tool.ts';
 import { createOrderedClaudeCleanup } from './claude_code/claude_execution_cleanup.js';
 import { loadClaudeProjectPermissionSettings } from './claude_code/project_permission_settings.js';
 import {
@@ -679,6 +680,8 @@ export class ClaudeCodeExecutor implements Executor {
             terminalInputResult?.requestEndAfterCurrentTurn();
           }
         : undefined;
+    const showImageHandler: ShowImageToolHandler | undefined =
+      this.sharedOptions.showImageTool === true ? (args) => showImage(args) : undefined;
     const mcpLaunch: ClaudeMcpLaunchResult = await prepareClaudeMcpLaunch({
       cwd: gitRoot,
       allowedTools: baseAllowedTools,
@@ -692,6 +695,7 @@ export class ClaudeCodeExecutor implements Executor {
       agentToolContext,
       permissionPromptCoordinator: this.sharedOptions.claudePermissionPromptCoordinator,
       endSessionHandler,
+      showImageHandler,
     });
     interactiveApprovalEnabled = mcpLaunch.capabilities.interactiveApprovalEnabled;
     const tempMcpConfigDir = mcpLaunch.tempDir;

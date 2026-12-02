@@ -37,6 +37,11 @@ export interface ExecutorCommonOptions {
    */
   endSessionTool?: boolean;
   /**
+   * When true, give the agent the `ShowImage` tool (see `shared/show_image_tool.ts`), so that it
+   * can show image files to the user in the tim web UI.
+   */
+  showImageTool?: boolean;
+  /**
    * When true, executors should run in the streamlined implement → review flow.
    */
   simpleMode?: boolean;
