@@ -25,6 +25,7 @@ describe('import page', () => {
         data: {
           displayName: 'Example Project',
           trackerType: 'linear',
+          trackerTypes: ['linear'],
           supportsHierarchical: true,
           numericProjectId: 1,
           initialIdentifier: '',
@@ -45,6 +46,7 @@ describe('import page', () => {
         data: {
           displayName: 'Example Project',
           trackerType: 'linear',
+          trackerTypes: ['linear'],
           supportsHierarchical: true,
           numericProjectId: 1,
           initialIdentifier: 'TEAM-123',
@@ -64,6 +66,7 @@ describe('import page', () => {
         data: {
           displayName: 'Example Project',
           trackerType: 'linear',
+          trackerTypes: ['linear'],
           supportsHierarchical: true,
           numericProjectId: 1,
           initialIdentifier: '',

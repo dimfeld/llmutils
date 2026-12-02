@@ -1,5 +1,6 @@
 // Utilities for processing issues from various issue trackers into tim data structures
 
+import { parseBoardflowUrl } from '../common/boardflow/identifiers.js';
 import { checkbox } from '@inquirer/prompts';
 import type { PlanSchema, PlanWithLegacyMetadata } from './planSchema.js';
 import type {
@@ -36,6 +37,8 @@ export interface ParsedIssueInput {
  * - Linear URL: https://linear.app/workspace/issue/DF-1245
  * - GitHub number: 123
  * - GitHub URL: https://github.com/owner/repo/issues/123
+ * - Boardflow URL: https://board.deviceflow.com/issues/BF-12 or .../threads/t_abc
+ *   (a bare Boardflow key such as BF-12 has the same form as a Linear key)
  *
  * Branch name patterns (identifier embedded in branch):
  * - Linear-style: feature-df-1245 → extracts DF-1245
@@ -81,6 +84,16 @@ export function parseIssueInput(input: string): ParsedIssueInput | null {
   if (githubUrlMatch) {
     return {
       identifier: githubUrlMatch[1],
+      isBranchName: false,
+      originalInput: trimmedInput,
+    };
+  }
+
+  // Check for Boardflow URL: https://board.deviceflow.com/issues/BF-12 or /threads/t_abc
+  const boardflowUrl = parseBoardflowUrl(trimmedInput);
+  if (boardflowUrl) {
+    return {
+      identifier: boardflowUrl.identifier,
       isBranchName: false,
       originalInput: trimmedInput,
     };

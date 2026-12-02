@@ -11,8 +11,17 @@ import {
   getIssueTracker,
 } from '$common/issue_tracker/factory.js';
 import { createLinearClient } from '$common/linear.js';
+import {
+  getDefaultIssueTrackerType,
+  getProjectIssueTrackerTypes,
+  resolveIssueTrackerTypeForSpec,
+} from '$common/issue_tracker/routing.js';
 import { readDotEnvFromDirectory } from '$common/env.js';
-import type { IssueWithComments } from '$common/issue_tracker/types.js';
+import {
+  ISSUE_TRACKER_DISPLAY_NAMES,
+  type IssueTrackerType,
+  type IssueWithComments,
+} from '$common/issue_tracker/types.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { getRepositoryIdentity } from '$tim/assignments/workspace_identifier.js';
 import {
@@ -47,7 +56,10 @@ export interface CreatePlansFromIssueOptions {
 
 export interface IssueTrackerStatus {
   available: boolean;
-  trackerType: 'github' | 'linear';
+  /** The default tracker, or the tracker that fetched an issue. */
+  trackerType: IssueTrackerType;
+  /** All trackers that the project uses and that have credentials. The default is first. */
+  trackerTypes: IssueTrackerType[];
   displayName: string;
   supportsHierarchical: boolean;
 }
@@ -60,8 +72,8 @@ export interface ImportBasePlanCandidate {
   updatedAt?: string;
 }
 
-function getTrackerDisplayName(trackerType: 'github' | 'linear'): string {
-  return trackerType === 'linear' ? 'Linear' : 'GitHub';
+function getTrackerDisplayName(trackerType: IssueTrackerType): string {
+  return ISSUE_TRACKER_DISPLAY_NAMES[trackerType];
 }
 
 function normalizeSelectionIndexes(indexes: number[], maxIndex: number): number[] {
@@ -248,7 +260,7 @@ async function getPreferredProjectLinearApiKey(projectId?: number): Promise<stri
 }
 
 async function getIssueTrackerForImport(
-  trackerType: 'github' | 'linear',
+  trackerType: IssueTrackerType,
   config: Awaited<ReturnType<typeof loadEffectiveConfig>>,
   projectId?: number
 ) {
@@ -270,10 +282,12 @@ export async function fetchIssueForImport(
   mode: IssueImportMode,
   gitRoot: string,
   projectId?: number,
-  options: { trackerType?: 'github' | 'linear' } = {}
+  options: { trackerType?: IssueTrackerType } = {}
 ): Promise<{ issueData: IssueWithComments; tracker: IssueTrackerStatus }> {
   const loadedConfig = await loadEffectiveConfig(undefined, { cwd: gitRoot });
-  const trackerType = options.trackerType ?? loadedConfig.issueTracker ?? 'github';
+  // In a project with more than one tracker, the identifier picks the tracker.
+  const trackerType =
+    options.trackerType ?? resolveIssueTrackerTypeForSpec(identifier, loadedConfig);
   // getIssueTracker() picks the tracker from the config, so make the config agree.
   const config =
     loadedConfig.issueTracker === trackerType
@@ -736,27 +750,30 @@ export async function createPlansFromIssue(
 }
 
 async function getIssueTrackerStatusFromType(
-  trackerType: 'github' | 'linear',
+  trackerType: IssueTrackerType,
   projectId?: number
 ): Promise<IssueTrackerStatus> {
-  if (trackerType === 'linear' && (await getPreferredProjectLinearApiKey(projectId))) {
-    return {
-      available: true,
-      trackerType,
-      displayName: getTrackerDisplayName(trackerType),
-      supportsHierarchical: true,
-    };
-  }
-
-  const availableTrackers = projectId
-    ? await getAvailableTrackersForProject(projectId)
-    : getAvailableTrackers();
+  const available = await isTrackerAvailableForProject(trackerType, projectId);
   return {
-    available: availableTrackers[trackerType],
+    available,
     trackerType,
+    trackerTypes: available ? [trackerType] : [],
     displayName: getTrackerDisplayName(trackerType),
     supportsHierarchical: trackerType === 'linear',
   };
+}
+
+async function isTrackerAvailableForProject(
+  trackerType: IssueTrackerType,
+  projectId?: number
+): Promise<boolean> {
+  if (trackerType === 'linear' && (await getPreferredProjectLinearApiKey(projectId))) {
+    return true;
+  }
+  const availableTrackers = projectId
+    ? await getAvailableTrackersForProject(projectId)
+    : getAvailableTrackers();
+  return availableTrackers[trackerType];
 }
 
 export async function getIssueTrackerStatus(
@@ -768,11 +785,29 @@ export async function getIssueTrackerStatus(
     return {
       available: false,
       trackerType: 'github',
+      trackerTypes: [],
       displayName: getTrackerDisplayName('github'),
       supportsHierarchical: false,
     };
   }
   const config = await loadEffectiveConfig(undefined, { cwd: gitRoot });
-  const trackerType = config.issueTracker ?? 'github';
-  return getIssueTrackerStatusFromType(trackerType, projectId);
+  const defaultTracker = getDefaultIssueTrackerType(config);
+
+  // A project can use more than one tracker. Import works when any of them has credentials.
+  const trackerTypes: IssueTrackerType[] = [];
+  for (const trackerType of getProjectIssueTrackerTypes(config)) {
+    if (await isTrackerAvailableForProject(trackerType, projectId)) {
+      trackerTypes.push(trackerType);
+    }
+  }
+
+  return {
+    available: trackerTypes.length > 0,
+    trackerType: trackerTypes[0] ?? defaultTracker,
+    trackerTypes,
+    displayName: (trackerTypes.length > 0 ? trackerTypes : [defaultTracker])
+      .map(getTrackerDisplayName)
+      .join(' or '),
+    supportsHierarchical: trackerTypes.includes('linear'),
+  };
 }

@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { projectUsesIssueTracker } from '$common/issue_tracker/routing.js';
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
@@ -604,11 +605,11 @@ async function isProjectUsingLinearIssueTracker(projectId: number): Promise<bool
   const { db, config } = await getServerContext();
   const preferredGitRoot = getPreferredProjectGitRoot(db, projectId);
   if (!preferredGitRoot) {
-    return config.issueTracker === 'linear';
+    return projectUsesIssueTracker(config, 'linear');
   }
 
   const projectConfig = await loadEffectiveConfig(undefined, { cwd: preferredGitRoot });
-  return projectConfig.issueTracker === 'linear';
+  return projectUsesIssueTracker(projectConfig, 'linear');
 }
 
 export const getProjectPrs = query(projectIdSchema, async ({ projectId }) =>

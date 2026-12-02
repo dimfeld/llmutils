@@ -16,6 +16,9 @@ describe('Issue Tracker Factory', () => {
     // Clear any API keys
     delete process.env.GITHUB_TOKEN;
     delete process.env.LINEAR_API_KEY;
+    delete process.env.BOARD_URL;
+    // Never read the real board CLI env file during tests.
+    process.env.BOARD_ENV_FILE = '/nonexistent/tim-test/boardflow-env';
     clearGitHubTokenCache();
   });
 
@@ -32,7 +35,7 @@ describe('Issue Tracker Factory', () => {
       expect(available.github).toBe(false);
       expect(available.linear).toBe(false);
       expect(available.available).toEqual([]);
-      expect(available.unavailable).toEqual(['github', 'linear']);
+      expect(available.unavailable).toEqual(['github', 'linear', 'boardflow']);
     });
 
     test('should return only GitHub when GITHUB_TOKEN is set', () => {
@@ -43,7 +46,7 @@ describe('Issue Tracker Factory', () => {
       expect(available.github).toBe(true);
       expect(available.linear).toBe(false);
       expect(available.available).toEqual(['github']);
-      expect(available.unavailable).toEqual(['linear']);
+      expect(available.unavailable).toEqual(['linear', 'boardflow']);
     });
 
     test('should return only Linear when LINEAR_API_KEY is set', () => {
@@ -54,7 +57,7 @@ describe('Issue Tracker Factory', () => {
       expect(available.github).toBe(false);
       expect(available.linear).toBe(true);
       expect(available.available).toEqual(['linear']);
-      expect(available.unavailable).toEqual(['github']);
+      expect(available.unavailable).toEqual(['github', 'boardflow']);
     });
 
     test('should return both trackers when both API keys are set', () => {
@@ -66,7 +69,7 @@ describe('Issue Tracker Factory', () => {
       expect(available.github).toBe(true);
       expect(available.linear).toBe(true);
       expect(available.available).toEqual(['github', 'linear']);
-      expect(available.unavailable).toEqual([]);
+      expect(available.unavailable).toEqual(['boardflow']);
     });
 
     test('should handle empty string API keys as unavailable', () => {
@@ -78,7 +81,7 @@ describe('Issue Tracker Factory', () => {
       expect(available.github).toBe(false);
       expect(available.linear).toBe(false);
       expect(available.available).toEqual([]);
-      expect(available.unavailable).toEqual(['github', 'linear']);
+      expect(available.unavailable).toEqual(['github', 'linear', 'boardflow']);
     });
   });
 
@@ -301,14 +304,14 @@ describe('Issue Tracker Factory', () => {
       expect(Array.isArray(result.unavailable)).toBe(true);
 
       // available and unavailable should be complementary
-      expect(result.available.length + result.unavailable.length).toBe(2);
+      expect(result.available.length + result.unavailable.length).toBe(3);
 
       // Check that arrays contain only valid tracker names
       result.available.forEach((tracker) => {
-        expect(['github', 'linear']).toContain(tracker);
+        expect(['github', 'linear', 'boardflow']).toContain(tracker);
       });
       result.unavailable.forEach((tracker) => {
-        expect(['github', 'linear']).toContain(tracker);
+        expect(['github', 'linear', 'boardflow']).toContain(tracker);
       });
 
       // No duplicates

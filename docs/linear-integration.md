@@ -42,6 +42,9 @@ Create or update your tim configuration file at `.tim/config/tim.yml`:
 # Set Linear as your issue tracker
 issueTracker: 'linear'
 
+# Optional: also use Boardflow (see docs/boardflow-integration.md)
+# additionalIssueTrackers: ['boardflow']
+
 # Optional: Configure other tim settings
 paths:
   docs:

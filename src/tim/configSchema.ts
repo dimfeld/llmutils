@@ -707,9 +707,33 @@ export const timConfigSchema = z
       .describe('Named prompts that the web Chat dialog can put in the initial prompt field'),
     /** Issue tracking service to use for import commands and issue-related operations. Defaults to 'github'. */
     issueTracker: z
-      .enum(['github', 'linear'])
+      .enum(['github', 'linear', 'boardflow'])
       .optional()
       .describe('Issue tracking service to use for import commands and issue-related operations'),
+    /**
+     * Other issue trackers that this project also uses. `issueTracker` stays the default.
+     * URLs always go to the tracker that owns them, and bare keys go to a tracker by prefix.
+     */
+    additionalIssueTrackers: z
+      .array(z.enum(['github', 'linear', 'boardflow']))
+      .optional()
+      .describe(
+        'Other issue trackers that this project also uses. issueTracker stays the default tracker.'
+      ),
+    /** Boardflow settings. */
+    boardflow: z
+      .object({
+        issuePrefix: z
+          .string()
+          .regex(
+            /^[A-Za-z][A-Za-z0-9]*$/,
+            'The issue prefix must be letters and digits, such as BF'
+          )
+          .optional()
+          .describe('The prefix of Boardflow issue keys. Default: BF'),
+      })
+      .optional()
+      .describe('Boardflow issue tracker settings'),
     /** An array of commands to run after changes are successfully applied by the agent. */
     postApplyCommands: z.array(postApplyCommandSchema).optional(),
     /** Notification hook configuration for agent/review completion. */

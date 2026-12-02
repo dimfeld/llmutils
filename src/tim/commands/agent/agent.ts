@@ -59,7 +59,7 @@ import { buildDescriptionFromPlan } from '../../display_utils.js';
 import { executeBatchMode } from './batch_mode.js';
 import { runPlanDevelopmentMode } from './development_mode.js';
 import { sendFailureReport, timestamp } from './agent_helpers.js';
-import { moveLinearIssuesToInProgressForAgentRun } from './linear_issue_state.js';
+import { moveIssuesToInProgressForAgentRun } from './issue_state.js';
 import { markParentInProgress } from './parent_plans.js';
 import { SummaryCollector } from '../../summary/collector.js';
 import { writeOrDisplaySummary } from '../../summary/display.js';
@@ -604,7 +604,7 @@ export async function timAgent(
     }
 
     if (!isShuttingDown()) {
-      await moveLinearIssuesToInProgressForAgentRun(planData, config, projectIdForIssueTracker);
+      await moveIssuesToInProgressForAgentRun(planData, config, projectIdForIssueTracker);
     }
 
     // Update workspace description from plan data (if running in a tracked workspace)

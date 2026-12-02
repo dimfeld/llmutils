@@ -6,6 +6,7 @@ import { checkbox } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { log } from '../../../logging.js';
 import { getIssueTracker } from '../../../common/issue_tracker/factory.js';
+import { configForIssueSpec } from '../../../common/issue_tracker/routing.js';
 import type {
   IssueWithComments,
   IssueTrackerClient,
@@ -832,12 +833,12 @@ function resolveHierarchicalImportMode(
   if (!issueTracker.fetchIssueWithChildren) {
     if (withSubissues) {
       log(
-        'Warning: --with-subissues flag is only supported for Linear issue tracker. Importing without subissues.'
+        'Warning: --with-subissues flag is only supported for issue trackers with subissues (Linear). Importing without subissues.'
       );
     }
     if (withMergedSubissues) {
       log(
-        'Warning: --with-merged-subissues flag is only supported for Linear issue tracker. Importing without subissues.'
+        'Warning: --with-merged-subissues flag is only supported for issue trackers with subissues (Linear). Importing without subissues.'
       );
     }
     return 'none';
@@ -915,7 +916,10 @@ export async function handleImportCommand(
   }
 
   // Get the issue tracker client
-  const issueTracker = await getIssueTracker(config);
+  // In a project with more than one tracker, the issue reference picks the tracker.
+  const issueTracker = await getIssueTracker(
+    issueSpecifier ? configForIssueSpec(issueSpecifier, config) : config
+  );
   const hierarchicalImportMode = resolveHierarchicalImportMode(options, issueTracker);
 
   // Handle clipboard mode

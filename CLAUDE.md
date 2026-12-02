@@ -47,6 +47,7 @@ Read the relevant doc before working in these areas:
 - **Batch tasks** → `docs/batch-tasks-feature.md`
 - **Next-ready plan logic** → `docs/next-ready-feature.md`
 - **Linear integration** → `docs/linear-integration.md`
+- **Boardflow integration** (issue tracker for the Deviceflow board, REST client, credentials) → `docs/boardflow-integration.md`
 - **Slack integration** → `docs/slack-integration.md`
 - **GitHub diffs** → `docs/github-diffs.md`
 - **CI check classification, Actions logs, and `tim pr fix-ci`** → `docs/ci-check-logs.md`

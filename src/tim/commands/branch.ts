@@ -4,6 +4,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { slugify } from '../id_utils.js';
 import { parseLinearIssueIdentifier } from '../../common/linear.js';
 import { parseGitHubIssueIdentifier } from '../../common/github/issues.js';
+import { parseBoardflowUrl } from '../../common/boardflow/identifiers.js';
 import { getDatabase } from '../db/database.js';
 import { getProjectSetting } from '../db/project_settings.js';
 import { resolveProjectContext } from '../plan_materialize.js';
@@ -109,6 +110,20 @@ interface BranchIssueReference {
 }
 
 function parseBranchIssueReference(rawIssue: string): BranchIssueReference | undefined {
+  // Boardflow links a PR to an issue when the branch name ends with the issue key, such as
+  // `123-fix-login-bf-12`. Only `/issues/<KEY>` URLs carry the key; `/threads/` URLs do not.
+  const boardflowUrl = parseBoardflowUrl(rawIssue);
+  if (boardflowUrl) {
+    if (boardflowUrl.identifier.startsWith('t_')) {
+      return undefined;
+    }
+    const identifier = boardflowUrl.identifier.toLowerCase();
+    return {
+      branchIssueId: identifier,
+      identity: `boardflow:${new URL(boardflowUrl.origin).host}:${identifier}`,
+    };
+  }
+
   const linearParsedIssue = parseLinearIssueIdentifier(rawIssue);
   if (linearParsedIssue) {
     const identifier = linearParsedIssue.identifier.toLowerCase();

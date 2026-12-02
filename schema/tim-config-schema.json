@@ -395,8 +395,32 @@
       "type": "string",
       "enum": [
         "github",
-        "linear"
+        "linear",
+        "boardflow"
       ]
+    },
+    "additionalIssueTrackers": {
+      "description": "Other issue trackers that this project also uses. issueTracker stays the default tracker.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "github",
+          "linear",
+          "boardflow"
+        ]
+      }
+    },
+    "boardflow": {
+      "description": "Boardflow issue tracker settings",
+      "type": "object",
+      "properties": {
+        "issuePrefix": {
+          "description": "The prefix of Boardflow issue keys. Default: BF",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+        }
+      }
     },
     "postApplyCommands": {
       "type": "array",

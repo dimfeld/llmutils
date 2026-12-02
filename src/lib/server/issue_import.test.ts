@@ -247,6 +247,7 @@ describe('issue_import server helpers', () => {
       expect(result.tracker).toEqual({
         available: true,
         trackerType: 'github',
+        trackerTypes: ['github'],
         displayName: 'GitHub',
         supportsHierarchical: true,
       });
@@ -367,6 +368,37 @@ describe('issue_import server helpers', () => {
         expect.objectContaining({ issueTracker: 'linear' }),
         expect.anything()
       );
+    });
+  });
+
+  describe('fetchIssueForImport with more than one tracker', () => {
+    test('sends a Boardflow key to Boardflow when Linear is the default tracker', async () => {
+      vi.mocked(loadEffectiveConfig).mockResolvedValue({
+        issueTracker: 'linear',
+        additionalIssueTrackers: ['boardflow'],
+      } as never);
+      vi.mocked(getAvailableTrackers).mockReturnValue({
+        github: false,
+        linear: true,
+        boardflow: true,
+        available: ['linear', 'boardflow'],
+        unavailable: ['github'],
+      });
+      vi.mocked(tracker.fetchIssue).mockResolvedValue(makeIssue('BF-12', 'Boardflow issue'));
+      vi.mocked(parseIssueInput).mockReturnValue({
+        identifier: 'BF-12',
+        isBranchName: false,
+        originalInput: 'BF-12',
+      });
+
+      const result = await fetchIssueForImport('BF-12', 'single', '/tmp/repo');
+
+      expect(getIssueTracker).toHaveBeenCalledWith(
+        expect.objectContaining({ issueTracker: 'boardflow' }),
+        expect.anything()
+      );
+      expect(createLinearClient).not.toHaveBeenCalled();
+      expect(result.tracker.trackerType).toBe('boardflow');
     });
   });
 
@@ -1879,6 +1911,7 @@ describe('issue_import server helpers', () => {
       expect(status).toEqual({
         available: true,
         trackerType: 'linear',
+        trackerTypes: ['linear'],
         displayName: 'Linear',
         supportsHierarchical: true,
       });
@@ -1905,6 +1938,7 @@ describe('issue_import server helpers', () => {
       expect(status).toEqual({
         available: true,
         trackerType: 'linear',
+        trackerTypes: ['linear'],
         displayName: 'Linear',
         supportsHierarchical: true,
       });
@@ -1930,6 +1964,7 @@ describe('issue_import server helpers', () => {
       expect(status).toEqual({
         available: true,
         trackerType: 'linear',
+        trackerTypes: ['linear'],
         displayName: 'Linear',
         supportsHierarchical: true,
       });
@@ -1949,8 +1984,33 @@ describe('issue_import server helpers', () => {
       expect(status).toEqual({
         available: false,
         trackerType: 'github',
+        trackerTypes: [],
         displayName: 'GitHub',
         supportsHierarchical: false,
+      });
+    });
+
+    test('lists every project tracker that has credentials', async () => {
+      vi.mocked(loadEffectiveConfig).mockResolvedValue({
+        issueTracker: 'linear',
+        additionalIssueTrackers: ['boardflow', 'github'],
+      } as never);
+      vi.mocked(getAvailableTrackers).mockReturnValue({
+        github: false,
+        linear: true,
+        boardflow: true,
+        available: ['linear', 'boardflow'],
+        unavailable: ['github'],
+      });
+
+      const status = await getIssueTrackerStatus('/tmp/repo');
+
+      expect(status).toEqual({
+        available: true,
+        trackerType: 'linear',
+        trackerTypes: ['linear', 'boardflow'],
+        displayName: 'Linear or Boardflow',
+        supportsHierarchical: true,
       });
     });
   });

@@ -48,6 +48,7 @@ import { claimPlan } from '../assignments/claim_plan.js';
 import { logClaimOutcome } from '../assignments/claim_logging.js';
 import { getRepositoryIdentity, getUserIdentity } from '../assignments/workspace_identifier.js';
 import { getIssueTracker } from '../../common/issue_tracker/factory.js';
+import { configForIssueSpec } from '../../common/issue_tracker/routing.js';
 import { importSingleIssue } from './import/import.js';
 import { parseIssueInput, type ParsedIssueInput } from '../issue_utils.js';
 import { spawnAndLogOutput } from '../../common/process.js';
@@ -1187,7 +1188,9 @@ export async function handleWorkspaceAddCommand(
       log(`Importing issue ${issueInfo.identifier} into workspace...`);
 
       // Get issue tracker and import the issue
-      const issueTracker = await getIssueTracker(effectiveConfig);
+      const issueTracker = await getIssueTracker(
+        configForIssueSpec(issueInfo.originalInput, effectiveConfig)
+      );
       const repository = await getRepositoryIdentity({ cwd: workspace.path });
       const { plans: allPlans } = loadPlansFromDb(
         getLegacyAwareSearchDir(workspace.path),

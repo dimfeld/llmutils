@@ -1,6 +1,7 @@
 import { parseLinearIssueIdentifier } from '../../common/linear.js';
 import type { IssueDocument } from '../../common/issue_tracker/types.js';
 import { getIssueTracker } from '../../common/issue_tracker/factory.js';
+import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
 import { promptCheckbox } from '../../common/input.js';
 import { warn } from '../../logging.js';
 import type { TimConfig } from '../configSchema.js';
@@ -23,17 +24,21 @@ export async function collectIssueDocuments(
     return undefined;
   }
 
-  // Only Linear-configured projects fetch issue documents. A plan can carry a
-  // Linear-looking URL even when the configured tracker is GitHub; in that case
-  // skip entirely so behavior is unchanged and we never resolve a GitHub tracker
+  // Only projects that use Linear fetch issue documents. A plan can carry a
+  // Linear-looking URL even when the project does not use Linear; in that case
+  // skip entirely so behavior is unchanged and we never resolve another tracker
   // (which could throw and surface a misleading "Linear documents" warning).
-  if ((options.config.issueTracker ?? 'github') !== 'linear') {
+  if (!projectUsesIssueTracker(options.config, 'linear')) {
     return undefined;
   }
 
   let tracker: Awaited<ReturnType<typeof getIssueTracker>>;
   try {
-    tracker = await getIssueTracker(options.config, { projectId: options.projectId });
+    // Linear may be an additional tracker, so ask for it by name.
+    tracker = await getIssueTracker(
+      { ...options.config, issueTracker: 'linear' },
+      { projectId: options.projectId }
+    );
   } catch (err) {
     warn(`Unable to fetch Linear documents for linked issues: ${formatErrorMessage(err)}`);
     return undefined;

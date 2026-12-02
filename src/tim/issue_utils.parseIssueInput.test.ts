@@ -125,6 +125,24 @@ describe('parseIssueInput', () => {
     });
   });
 
+  describe('Boardflow URLs', () => {
+    test('parses an issue URL', () => {
+      expect(parseIssueInput('https://board.deviceflow.com/issues/bf-12')).toEqual({
+        identifier: 'BF-12',
+        isBranchName: false,
+        originalInput: 'https://board.deviceflow.com/issues/bf-12',
+      });
+    });
+
+    test('parses a thread URL', () => {
+      expect(parseIssueInput('https://board.deviceflow.com/threads/t_abc123def456')).toEqual({
+        identifier: 't_abc123def456',
+        isBranchName: false,
+        originalInput: 'https://board.deviceflow.com/threads/t_abc123def456',
+      });
+    });
+  });
+
   describe('edge cases', () => {
     test('trims whitespace', () => {
       const result = parseIssueInput('  DF-1245  ');

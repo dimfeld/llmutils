@@ -1,4 +1,5 @@
 import { syncPlanPrLinks } from '../../common/github/pr_status_service.js';
+import { parseBoardflowUrl } from '../../common/boardflow/identifiers.js';
 import {
   ensureJjPublishedCommitsHaveDescriptions,
   getMergeBase,
@@ -128,6 +129,12 @@ function appendPlanContext(prompt: string[], options: PrCreationPromptOptions): 
   }
   if (issueRef) {
     planContext.push(`Issue reference: ${issueRef}`);
+    const boardflowIssue = parseBoardflowUrl(issueRef);
+    if (boardflowIssue && !boardflowIssue.identifier.startsWith('t_')) {
+      planContext.push(
+        `This is a Boardflow issue. Put \`Fixes ${boardflowIssue.identifier}\` in the PR body, so that Boardflow links the PR to the issue.`
+      );
+    }
   }
   if (planDetails) {
     planContext.push(`Plan details:\n${planDetails}`);

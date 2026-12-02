@@ -1,6 +1,7 @@
 // Command handler for 'tim generate'
 // Generates a plan using an interactive executor (Claude Code or Codex app-server)
 
+import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
 import chalk from 'chalk';
 import * as path from 'node:path';
 import { commitAll } from '../../common/process.js';
@@ -293,14 +294,11 @@ export async function handleGenerateCommand(
           config.terminalInput !== false;
 
         let issueDocPaths: string[] | undefined;
-        // Only Linear-configured projects fetch issue documents. Gate the whole
+        // Only projects that use Linear fetch issue documents. Gate the whole
         // block (including project-context resolution) so a GitHub-configured plan
         // that merely contains a Linear-looking URL skips the step entirely with no
         // side effects or misleading warnings.
-        if (
-          (config.issueTracker ?? 'github') === 'linear' &&
-          hasLinearIssueReferences(parsedPlan)
-        ) {
+        if (projectUsesIssueTracker(config, 'linear') && hasLinearIssueReferences(parsedPlan)) {
           let projectIdForIssueDocs: number | undefined;
           try {
             projectIdForIssueDocs = (await resolveProjectContext(currentBaseDir)).projectId;

@@ -108,6 +108,12 @@ describe('command_bar_utils', () => {
     expect(detectImportIdentifierFromClipboard('https://linear.app/team/issue/TEAM-7')).toBe(
       'https://linear.app/team/issue/TEAM-7'
     );
+    expect(detectImportIdentifierFromClipboard('https://board.deviceflow.com/issues/BF-12')).toBe(
+      'https://board.deviceflow.com/issues/BF-12'
+    );
+    expect(
+      detectImportIdentifierFromClipboard('https://board.deviceflow.com/threads/t_abc123def456')
+    ).toBe('https://board.deviceflow.com/threads/t_abc123def456');
     expect(detectImportIdentifierFromClipboard('not an identifier')).toBeNull();
   });
 

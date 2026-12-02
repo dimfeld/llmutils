@@ -23,6 +23,12 @@ for (const key of KEYS_TO_UNSET) {
   }
 }
 
+// Never use real Boardflow credentials, from the environment or from the board CLI env file.
+for (const key of ['BOARD_URL', 'BOARD_CLIENT_ID', 'BOARD_CLIENT_SECRET', 'BOARD_DEV_IDENTITY']) {
+  delete process.env[key];
+}
+process.env.BOARD_ENV_FILE = path.join(os.tmpdir(), 'tim-test-nonexistent-boardflow-env');
+
 setGhFallbackDisabled(true);
 process.env.TIM_DATABASE_FILENAME = 'tim.test.db';
 process.env.TIM_NOTIFY_SUPPRESS = '1';

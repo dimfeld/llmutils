@@ -7,6 +7,13 @@ import { resolveGitHubToken } from '../../common/github/token.js';
 import { getLinearApiKey } from '../../common/issue_tracker/factory.js';
 import { getLinearClient } from '../../common/linear_client.js';
 import {
+  BOARDFLOW_OPEN_STATUSES,
+  BoardflowApi,
+  type BoardflowThreadSummary,
+} from '../../common/boardflow/api.js';
+import { getBoardflowCredentials } from '../../common/boardflow/credentials.js';
+import { boardflowIssueUrl } from '../../common/boardflow/identifiers.js';
+import {
   getPlanDependenciesByProject,
   getPlanTasksByProject,
   getPlansByProject,
@@ -63,6 +70,7 @@ export interface CollectedTriageItems {
 export interface TriageSourceFetchers {
   github?: (projectId: number) => Promise<TriageItem[]>;
   linear?: (projectId: number, setting: TriageBotSetting) => Promise<TriageItem[]>;
+  boardflow?: (projectId: number) => Promise<TriageItem[]>;
 }
 
 function preview(text: string | null | undefined): string {
@@ -390,6 +398,74 @@ export async function fetchLinearTriageItems(
   return [...byKey.values()].map(linearIssueToTriageItem);
 }
 
+export function boardflowIssueToTriageItem(
+  thread: BoardflowThreadSummary,
+  baseUrl: string,
+  myPersonId: string | null
+): TriageItem {
+  const issue = thread.issue!;
+  return {
+    source: 'boardflow',
+    key: issue.identifier,
+    label: issue.identifier,
+    url: boardflowIssueUrl(baseUrl, issue.identifier),
+    title: thread.title,
+    // List responses do not include the description.
+    bodyPreview: '',
+    labels: thread.labels.map((label) => label.name),
+    assignees: issue.assignee ? [issue.assignee.display_name] : [],
+    assignedToMe: myPersonId !== null && issue.assignee?.id === myPersonId,
+    author: thread.author.person?.display_name ?? thread.author.display_name,
+    createdAt: issue.created_at,
+    updatedAt: issue.updated_at,
+    priority: issue.priority !== 'none' ? issue.priority : null,
+    extra: {
+      project: thread.project?.name ?? null,
+      status: issue.status,
+      category: issue.category,
+    },
+  };
+}
+
+/**
+ * Open Boardflow issues assigned to the user, plus unassigned issues that the user created.
+ * This is the same rule as for Linear. Boardflow cannot filter by author, so the unassigned
+ * issues are filtered here.
+ */
+export async function fetchBoardflowTriageItems(projectId: number): Promise<TriageItem[]> {
+  const credentials = await getBoardflowCredentials(projectId);
+  if (!credentials) {
+    throw new Error('Boardflow is not configured. Set BOARD_URL or run `board setup`.');
+  }
+  const api = new BoardflowApi(credentials);
+  const me = await api.me();
+  const myPersonId = me.person?.id ?? me.actor.person?.id ?? null;
+
+  const query = (assignee: string, maxItems: number): Promise<BoardflowThreadSummary[]> =>
+    api.list<BoardflowThreadSummary>(
+      '/issues',
+      { status: BOARDFLOW_OPEN_STATUSES, assignee, sort: 'created', limit: 200 },
+      { maxItems }
+    );
+
+  const [assigned, unassigned] = await Promise.all([
+    query('me', MAX_TRIAGE_ITEMS_PER_SOURCE),
+    // Most unassigned issues are other people's, so read more of them before the filter.
+    myPersonId ? query('none', 1000) : Promise.resolve([]),
+  ]);
+  const createdUnassigned = unassigned.filter((thread) => thread.author.person?.id === myPersonId);
+
+  const byKey = new Map<string, BoardflowThreadSummary>();
+  for (const thread of [...assigned, ...createdUnassigned]) {
+    if (thread.issue && !byKey.has(thread.issue.identifier)) {
+      byKey.set(thread.issue.identifier, thread);
+    }
+  }
+  return [...byKey.values()].map((thread) =>
+    boardflowIssueToTriageItem(thread, credentials.baseUrl, myPersonId)
+  );
+}
+
 /** Items assigned to the user first, then the newest first. */
 export function compareTriageItems(a: TriageItem, b: TriageItem): number {
   if (a.assignedToMe !== b.assignedToMe) {
@@ -438,6 +514,7 @@ export async function collectTriageItems(
     fetchers.github ??
     ((id: number) => fetchGitHubTriageItems(id, db, { githubUsername: options.githubUsername }));
   const fetchLinear = fetchers.linear ?? fetchLinearTriageItems;
+  const fetchBoardflow = fetchers.boardflow ?? fetchBoardflowTriageItems;
   const remote: Array<Promise<void>> = [];
   if (setting.sources.github) {
     remote.push(
@@ -459,6 +536,19 @@ export async function collectTriageItems(
         (err: unknown) => {
           errors.push({
             source: 'linear',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      )
+    );
+  }
+  if (setting.sources.boardflow) {
+    remote.push(
+      fetchBoardflow(projectId).then(
+        (result) => add('boardflow', result),
+        (err: unknown) => {
+          errors.push({
+            source: 'boardflow',
             message: err instanceof Error ? err.message : String(err),
           });
         }

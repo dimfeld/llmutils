@@ -21,6 +21,7 @@
   let tim = $state(untrack(() => setting.sources.tim));
   let github = $state(untrack(() => setting.sources.github));
   let linear = $state(untrack(() => setting.sources.linear));
+  let boardflow = $state(untrack(() => setting.sources.boardflow ?? false));
   let guidance = $state(untrack(() => setting.guidance ?? ''));
   let interval = $state(untrack(() => setting.refreshIntervalHours?.toString() ?? ''));
   let teamKeys = $state(untrack(() => (setting.linearTeamKeys ?? []).join(', ')));
@@ -40,7 +41,7 @@
     // Leave out empty optional fields. A key with an `undefined` value is not valid JSON for sync.
     const trimmedGuidance = guidance.trim();
     const value: TriageBotSetting = {
-      sources: { tim, github, linear },
+      sources: { tim, github, linear, boardflow },
       ...(trimmedGuidance ? { guidance: trimmedGuidance } : {}),
       refreshIntervalHours: hours,
       linearTeamKeys: teamKeys
@@ -80,6 +81,9 @@
     >
     <label class="flex items-center gap-1"
       ><input type="checkbox" bind:checked={linear} /> Linear issues</label
+    >
+    <label class="flex items-center gap-1"
+      ><input type="checkbox" bind:checked={boardflow} /> Boardflow issues</label
     >
   </fieldset>
 

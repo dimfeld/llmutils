@@ -16,11 +16,11 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
  *   ignored and deferred.
  *
  * An item is identified by `(source, item_key)`. The key is the plan UUID for tim plans, the
- * issue number for GitHub issues, and the issue identifier (such as `ENG-123`) for Linear.
+ * issue number for GitHub issues, and the issue identifier (such as `ENG-123`) for Linear and Boardflow.
  */
 
 export type TriageBotRunStatus = 'running' | 'completed' | 'failed' | 'interrupted';
-export type TriageItemSource = 'tim' | 'github' | 'linear';
+export type TriageItemSource = 'tim' | 'github' | 'linear' | 'boardflow';
 
 export interface TriageBotRunRow {
   id: number;

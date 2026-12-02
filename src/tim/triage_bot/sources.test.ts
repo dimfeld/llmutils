@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { Database } from 'bun:sqlite';
 
 import { openDatabase } from '../db/database.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
 import { deferTriageItem, ignoreTriageItem } from '../db/triage_bot.js';
-import { DEFAULT_TRIAGE_BOT_SETTING, type TriageBotSetting } from './settings.js';
+import {
+  DEFAULT_TRIAGE_BOT_SETTING,
+  parseTriageBotSetting,
+  type TriageBotSetting,
+} from './settings.js';
 import {
   collectTimPlanItems,
   collectTriageItems,
@@ -14,13 +18,15 @@ import {
   buildLinearTriageFilters,
   githubIssueToTriageItem,
   linearIssueToTriageItem,
+  boardflowIssueToTriageItem,
+  fetchBoardflowTriageItems,
   type TriageItem,
 } from './sources.js';
 
 const UUID = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 function issueItem(
-  source: 'github' | 'linear',
+  source: 'github' | 'linear' | 'boardflow',
   key: string,
   overrides: Partial<TriageItem> = {}
 ): TriageItem {
@@ -183,6 +189,28 @@ describe('collectTriageItems', () => {
     expect(result.items.map((item) => item.key)).toEqual(['ENG-2']);
   });
 
+  test('collects Boardflow issues and leaves out imported ones', async () => {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: UUID(1),
+      planId: 1,
+      title: 'Imported',
+      status: 'in_progress',
+      issue: ['https://example.com/boardflow/BF-1'],
+    });
+
+    const result = await collectTriageItems(
+      db,
+      projectId,
+      { sources: { tim: false, github: false, linear: false, boardflow: true } },
+      {
+        boardflow: async () => [issueItem('boardflow', 'BF-1'), issueItem('boardflow', 'BF-2')],
+      }
+    );
+
+    expect(result.items.map((item) => `${item.source}:${item.key}`)).toEqual(['boardflow:BF-2']);
+    expect(result.counts).toEqual({ boardflow: 2 });
+  });
+
   test('does not call disabled sources', async () => {
     let called = false;
     const result = await collectTriageItems(db, projectId, DEFAULT_TRIAGE_BOT_SETTING, {
@@ -281,6 +309,25 @@ describe('item mapping and order', () => {
     expect(item.extra.team).toBe('ENG');
   });
 
+  test('maps a Boardflow issue', () => {
+    const item = boardflowIssueToTriageItem(
+      boardflowThread({ identifier: 'BF-7', assignee: 'u_me', author: 'u_other' }),
+      'https://board.example.com',
+      'u_me'
+    );
+    expect(item).toMatchObject({
+      source: 'boardflow',
+      key: 'BF-7',
+      url: 'https://board.example.com/issues/BF-7',
+      assignedToMe: true,
+      assignees: ['Person u_me'],
+      author: 'Person u_other',
+      priority: 'high',
+      labels: ['bug'],
+    });
+    expect(item.extra).toMatchObject({ project: 'Auth', status: 'open' });
+  });
+
   test('sorts items assigned to the user first, then the newest first', () => {
     const items = [
       issueItem('github', 'old', { createdAt: '2025-01-01T00:00:00Z' }),
@@ -292,5 +339,106 @@ describe('item mapping and order', () => {
       'new',
       'old',
     ]);
+  });
+});
+
+function boardflowThread(options: {
+  identifier: string;
+  assignee: string | null;
+  author: string;
+}): any {
+  const person = (id: string) => ({ id, display_name: `Person ${id}`, handle: id });
+  return {
+    id: `t_${options.identifier}`,
+    title: `Issue ${options.identifier}`,
+    url: 'ignored',
+    author: {
+      id: `a_${options.author}`,
+      type: 'person',
+      display_name: `Person ${options.author}`,
+      person: person(options.author),
+      label: `Person ${options.author}`,
+    },
+    project: { id: 'p_1', name: 'Auth', status: 'active' },
+    labels: [{ id: 'l_1', name: 'bug', color: null }],
+    issue: {
+      number: Number(options.identifier.split('-')[1]),
+      identifier: options.identifier,
+      status: 'open',
+      priority: 'high',
+      category: 'bug',
+      assignee: options.assignee ? person(options.assignee) : null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+    },
+    created_at: '2026-01-01T00:00:00Z',
+    last_activity_at: '2026-01-02T00:00:00Z',
+    version: 1,
+  };
+}
+
+describe('fetchBoardflowTriageItems', () => {
+  let server: ReturnType<typeof Bun.serve>;
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === '/api/v1/me') {
+          return Response.json({
+            data: {
+              actor: { id: 'a_me', type: 'agent', display_name: 'Me', person: null, label: 'Me' },
+              person: { id: 'u_me', display_name: 'Me', handle: 'me' },
+            },
+          });
+        }
+        if (url.pathname === '/api/v1/issues') {
+          const assignee = url.searchParams.get('assignee');
+          const data =
+            assignee === 'me'
+              ? [boardflowThread({ identifier: 'BF-1', assignee: 'u_me', author: 'u_other' })]
+              : [
+                  boardflowThread({ identifier: 'BF-2', assignee: null, author: 'u_me' }),
+                  boardflowThread({ identifier: 'BF-3', assignee: null, author: 'u_other' }),
+                ];
+          return Response.json({ data, next_cursor: null });
+        }
+        return Response.json({ error: { message: 'not found' } }, { status: 404 });
+      },
+    });
+    for (const key of ['BOARD_URL', 'BOARD_ENV_FILE']) savedEnv[key] = process.env[key];
+    process.env.BOARD_URL = `http://localhost:${server.port}`;
+  });
+
+  afterEach(() => {
+    server.stop(true);
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  test('returns issues assigned to the user and the unassigned issues that the user created', async () => {
+    // The project has no primary workspace, so the credentials come from the process environment.
+    const items = await fetchBoardflowTriageItems(999_999);
+
+    expect(items.map((item) => [item.key, item.assignedToMe])).toEqual([
+      ['BF-1', true],
+      ['BF-2', false],
+    ]);
+  });
+});
+
+describe('parseTriageBotSetting', () => {
+  test('accepts settings that were saved before the Boardflow source existed', () => {
+    const setting = parseTriageBotSetting({
+      sources: { tim: true, github: true, linear: false },
+      guidance: 'Prefer bugs',
+    });
+    expect(setting.guidance).toBe('Prefer bugs');
+    expect(setting.sources.github).toBe(true);
+    expect(setting.sources.boardflow).toBeUndefined();
   });
 });

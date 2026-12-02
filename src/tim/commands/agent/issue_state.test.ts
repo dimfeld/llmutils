@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { moveLinearIssuesToInProgressForAgentRun } from './linear_issue_state.js';
+import { moveIssuesToInProgressForAgentRun } from './issue_state.js';
 import { getIssueTracker } from '../../../common/issue_tracker/factory.js';
 import { log, warn } from '../../../logging.js';
 import type { IssueTrackerClient } from '../../../common/issue_tracker/types.js';
 import type { PlanSchema } from '../../planSchema.js';
+import { parseBoardflowIssueIdentifier } from '../../../common/boardflow/identifiers.js';
 
 vi.mock('../../../common/issue_tracker/factory.js', () => ({
   getIssueTracker: vi.fn(),
@@ -14,7 +15,7 @@ vi.mock('../../../logging.js', () => ({
   warn: vi.fn(),
 }));
 
-describe('moveLinearIssuesToInProgressForAgentRun', () => {
+describe('moveIssuesToInProgressForAgentRun', () => {
   const basePlan: PlanSchema = {
     id: 123,
     title: 'Linear plan',
@@ -40,7 +41,7 @@ describe('moveLinearIssuesToInProgressForAgentRun', () => {
     });
     vi.mocked(getIssueTracker).mockResolvedValue(tracker);
 
-    await moveLinearIssuesToInProgressForAgentRun(
+    await moveIssuesToInProgressForAgentRun(
       {
         ...basePlan,
         issue: ['https://linear.app/acme/issue/TEAM-123/do-the-work', 'not-a-linear-issue'],
@@ -85,12 +86,9 @@ describe('moveLinearIssuesToInProgressForAgentRun', () => {
     });
     vi.mocked(getIssueTracker).mockResolvedValue(tracker);
 
-    await moveLinearIssuesToInProgressForAgentRun(
-      { ...basePlan, issue: ['TEAM-123', 'TEAM-456'] },
-      {
-        issueTracker: 'linear',
-      } as any
-    );
+    await moveIssuesToInProgressForAgentRun({ ...basePlan, issue: ['TEAM-123', 'TEAM-456'] }, {
+      issueTracker: 'linear',
+    } as any);
 
     expect(log).toHaveBeenCalledWith(
       'Moved parent Linear issue TEAM-100 from Backlog to In Progress.'
@@ -100,8 +98,87 @@ describe('moveLinearIssuesToInProgressForAgentRun', () => {
     );
   });
 
-  test('does nothing for non-Linear projects', async () => {
-    await moveLinearIssuesToInProgressForAgentRun(
+  test('moves Boardflow issues and names Boardflow in the log', async () => {
+    const transitionIssueToInProgressIfReady = vi.fn(async () => ({
+      identifier: 'BF-12',
+      fromState: 'open',
+      toState: 'in_progress',
+      changed: true,
+    }));
+    vi.mocked(getIssueTracker).mockResolvedValue(
+      makeTracker({
+        parseIssueIdentifier: parseBoardflowIssueIdentifier,
+        transitionIssueToInProgressIfReady,
+      })
+    );
+
+    await moveIssuesToInProgressForAgentRun(
+      { ...basePlan, issue: ['https://board.deviceflow.com/issues/BF-12'] },
+      { issueTracker: 'boardflow' } as any
+    );
+
+    expect(transitionIssueToInProgressIfReady).toHaveBeenCalledWith(
+      'https://board.deviceflow.com/issues/BF-12'
+    );
+    expect(log).toHaveBeenCalledWith('Moved Boardflow issue BF-12 from open to in_progress.');
+  });
+
+  test('moves Linear and Boardflow issues of one plan through their own trackers', async () => {
+    const linearTransition = vi.fn(async () => ({
+      identifier: 'DF-5',
+      fromState: 'Todo',
+      toState: 'In Progress',
+      changed: true,
+    }));
+    const boardflowTransition = vi.fn(async () => ({
+      identifier: 'BF-12',
+      fromState: 'open',
+      toState: 'in_progress',
+      changed: true,
+    }));
+    vi.mocked(getIssueTracker).mockImplementation(async (config) =>
+      config?.issueTracker === 'boardflow'
+        ? makeTracker({
+            parseIssueIdentifier: parseBoardflowIssueIdentifier,
+            transitionIssueToInProgressIfReady: boardflowTransition,
+          })
+        : makeTracker({
+            parseIssueIdentifier: (spec: string) => ({ identifier: spec }),
+            transitionIssueToInProgressIfReady: linearTransition,
+          })
+    );
+
+    await moveIssuesToInProgressForAgentRun(
+      {
+        ...basePlan,
+        issue: [
+          'https://linear.app/acme/issue/DF-5/slug',
+          'https://board.deviceflow.com/issues/BF-12',
+          'https://github.com/owner/repo/issues/9',
+        ],
+      },
+      { issueTracker: 'linear', additionalIssueTrackers: ['boardflow'] } as any
+    );
+
+    expect(linearTransition).toHaveBeenCalledWith('https://linear.app/acme/issue/DF-5/slug');
+    expect(boardflowTransition).toHaveBeenCalledWith('https://board.deviceflow.com/issues/BF-12');
+    // One client per tracker, and none for GitHub.
+    expect(getIssueTracker).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledWith('Moved Linear issue DF-5 from Todo to In Progress.');
+    expect(log).toHaveBeenCalledWith('Moved Boardflow issue BF-12 from open to in_progress.');
+  });
+
+  test('does not change issues of a tracker that the project does not use', async () => {
+    await moveIssuesToInProgressForAgentRun(
+      { ...basePlan, issue: ['https://board.deviceflow.com/issues/BF-12'] },
+      { issueTracker: 'linear' } as any
+    );
+
+    expect(getIssueTracker).not.toHaveBeenCalled();
+  });
+
+  test('does nothing for GitHub projects', async () => {
+    await moveIssuesToInProgressForAgentRun(
       { ...basePlan, issue: ['https://linear.app/acme/issue/TEAM-123/do-the-work'] },
       { issueTracker: 'github' } as any
     );
@@ -117,7 +194,7 @@ describe('moveLinearIssuesToInProgressForAgentRun', () => {
     });
     vi.mocked(getIssueTracker).mockResolvedValue(tracker);
 
-    await moveLinearIssuesToInProgressForAgentRun({ ...basePlan, issue: ['TEAM-123'] }, {
+    await moveIssuesToInProgressForAgentRun({ ...basePlan, issue: ['TEAM-123'] }, {
       issueTracker: 'linear',
     } as any);
 

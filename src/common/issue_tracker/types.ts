@@ -1,10 +1,12 @@
 /**
- * Generic issue tracker interfaces to support both GitHub and Linear
+ * Generic issue tracker interfaces to support GitHub, Linear and Boardflow
  *
  * These interfaces abstract away platform-specific details to provide
  * a common API for working with issues and comments from different
  * issue tracking services.
  */
+
+import type { BoardflowCredentials } from '../boardflow/credentials.ts';
 
 /**
  * User information for issues and comments
@@ -180,15 +182,29 @@ export interface ParsedIssueIdentifier {
 /**
  * Configuration for issue tracker instances
  */
+/** The issue trackers that tim supports. */
+export const ISSUE_TRACKER_TYPES = ['github', 'linear', 'boardflow'] as const;
+
+export type IssueTrackerType = (typeof ISSUE_TRACKER_TYPES)[number];
+
+/** The name of each tracker, for messages and the web interface. */
+export const ISSUE_TRACKER_DISPLAY_NAMES: Record<IssueTrackerType, string> = {
+  github: 'GitHub',
+  linear: 'Linear',
+  boardflow: 'Boardflow',
+};
+
 export interface IssueTrackerConfig {
   /** The type of issue tracker */
-  type: 'github' | 'linear';
+  type: IssueTrackerType;
   /** API key or token for authentication */
   apiKey?: string;
   /** Base URL for the API (optional, uses defaults if not provided) */
   baseUrl?: string;
   /** Additional configuration options */
   options?: Record<string, any>;
+  /** Boardflow API credentials (Boardflow only) */
+  boardflow?: BoardflowCredentials;
 }
 
 /**
@@ -273,7 +289,4 @@ export type IssueTrackerClientFactory = (config: IssueTrackerConfig) => IssueTra
 /**
  * Registry of available issue tracker client factories
  */
-export interface IssueTrackerRegistry {
-  github: IssueTrackerClientFactory;
-  linear: IssueTrackerClientFactory;
-}
+export type IssueTrackerRegistry = Record<IssueTrackerType, IssueTrackerClientFactory>;

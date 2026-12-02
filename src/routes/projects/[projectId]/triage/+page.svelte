@@ -133,8 +133,9 @@
     tim: 'bg-violet-100 text-violet-800 dark:bg-violet-900/30 dark:text-violet-300',
     github: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
     linear: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300',
+    boardflow: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300',
   };
-  const sourceNames = { tim: 'Plan', github: 'GitHub', linear: 'Linear' };
+  const sourceNames = { tim: 'Plan', github: 'GitHub', linear: 'Linear', boardflow: 'Boardflow' };
 </script>
 
 {#snippet itemRow(item: TriageCandidateSummary | TriageDeferredSummary, deferred: boolean)}

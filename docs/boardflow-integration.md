@@ -1,0 +1,117 @@
+# Boardflow Integration
+
+tim can use [Boardflow](https://board.deviceflow.com) as its issue tracker. Boardflow is the Deviceflow team's internal collaboration board. tim calls the Boardflow REST API (`<BOARD_URL>/api/v1`) directly. You do not need the `board` CLI, but tim reads the same credentials as the CLI.
+
+## Setup
+
+1. Register an agent in Boardflow: **Settings → Your agents**. Boardflow gives you a one-time setup code.
+2. Run `board setup <code> --url https://board.deviceflow.com`. This writes `BOARD_URL`, `BOARD_CLIENT_ID` and `BOARD_CLIENT_SECRET` to `~/.config/boardflow/env`.
+3. Set the tracker in `.tim/config/tim.yml`:
+
+   ```yaml
+   issueTracker: boardflow
+   ```
+
+   To use Boardflow together with Linear (or GitHub), keep one tracker as the default and add the other one. See [Using more than one tracker](#using-more-than-one-tracker).
+
+tim reads the credentials from the first of these sources that sets `BOARD_URL`:
+
+1. The `.env` file in the project's primary workspace (when tim knows the project)
+2. The process environment
+3. The file at `BOARD_ENV_FILE`, or `$XDG_CONFIG_HOME/boardflow/env` (default `~/.config/boardflow/env`)
+
+All settings come from the same source. tim does not mix values from two sources.
+
+| Variable              | Purpose                                                                 |
+| --------------------- | ----------------------------------------------------------------------- |
+| `BOARD_URL`           | Required. The Boardflow origin, such as `https://board.deviceflow.com`. |
+| `BOARD_CLIENT_ID`     | The Cloudflare Access service token ID.                                 |
+| `BOARD_CLIENT_SECRET` | The Cloudflare Access service token secret.                             |
+| `BOARD_DEV_IDENTITY`  | A development identity. It works only with a local development server.  |
+
+If Cloudflare Access rejects the token, the API answers with a redirect or a login page. tim then shows an error that tells you to check the credentials.
+
+## Issue references
+
+Boardflow issue keys have the form `BF-12`. The prefix is the same for all issues in one Boardflow deployment. tim accepts:
+
+- An issue key: `BF-12`
+- An issue number: `12` or `#12`
+- An issue URL: `https://board.deviceflow.com/issues/BF-12`
+- A thread URL: `https://board.deviceflow.com/threads/t_abc123def456`
+- A branch name that ends with an issue key: `123-fix-login-bf-12`
+
+A bare key such as `BF-12` has the same form as a Linear key. In a project that uses only Boardflow, all keys go to Boardflow. In a project that also uses Linear, tim uses the key prefix to select the tracker (see [Using more than one tracker](#using-more-than-one-tracker)).
+
+tim stores the issue as `<BOARD_URL>/issues/<KEY>` in the plan's `issue` list. This form carries the key, so branch names, workspace descriptions and the triage bot can use it.
+
+## Using more than one tracker
+
+A project can use Boardflow and Linear at the same time:
+
+```yaml
+issueTracker: linear # the default tracker
+additionalIssueTrackers:
+  - boardflow
+boardflow:
+  issuePrefix: BF # optional; the default is BF
+```
+
+tim selects the tracker for each issue reference:
+
+1. A URL goes to the tracker that owns it: Boardflow `/issues/` and `/threads/` URLs, `linear.app` URLs, and GitHub issue URLs.
+2. A key such as `BF-12`, or a branch name that ends with one, goes to Boardflow when the project uses Boardflow and the prefix is `boardflow.issuePrefix`. Another key, such as `DF-123`, goes to Linear when the project uses Linear.
+3. Other input, such as a bare number, goes to the default tracker.
+
+This applies to `tim import`, `tim workspace add --issue`, and the web **Import Issue** page. The web page is available when any of the project's trackers has credentials.
+
+A plan can link to issues in both trackers. When `tim agent` starts, tim moves each linked issue in its own tracker. tim changes only issues of trackers that the project uses.
+
+Linear-only features, such as Linear documents during `tim generate` and the Linear review links on pull requests, work when Linear is the default tracker or an additional tracker.
+
+The triage bot has a separate source switch for each tracker, so you can turn on Linear issues and Boardflow issues together.
+
+## Features
+
+### Import
+
+`tim import BF-12`, `tim workspace add --issue BF-12`, and the web **Import Issue** page create a plan from a Boardflow issue.
+
+- The first message of the thread is the issue description. The other messages are comments.
+- Issues that this issue is `blocked_by` become dependencies when they already have plans. This uses the same rules as Linear.
+- The Boardflow project name and description go into the plan's project information.
+- Boardflow has no sub-issues. The `--with-subissues` and `--with-merged-subissues` options import the single issue and show a warning.
+
+### Agent runs
+
+When `tim agent` starts, tim moves each linked Boardflow issue that is in `triage` or `open` to `in_progress`. Issues in other statuses do not change.
+
+### Branches and pull requests
+
+The branch name for a plan that is linked to a Boardflow issue ends with the lowercase key, such as `123-fix-login-bf-12`. Boardflow's GitHub integration links a PR to the issue when the branch name ends with the key. It then moves the issue to `in_review` when the PR opens and to `ready_to_release` when it merges.
+
+`tim pr create` tells the agent to put `Fixes BF-12` in the PR body, which also links the PR as a closing PR.
+
+When `tim` splits a PR into a stack, the lower branches do not get the issue key. Only the top PR closes the issue.
+
+### Triage bot
+
+Select **Boardflow issues** in the triage settings. The bot fetches the open Boardflow issues (`triage`, `open`, `in_progress`, `in_review`, `blocked`) that are assigned to you, and the unassigned open issues that you created. The **Ask agent** action tells the agent to use the `board` CLI.
+
+## Not supported
+
+Boardflow does not have these features, so tim does not support them for Boardflow:
+
+- Sub-issues and hierarchical import
+- Linked documents during `tim generate`
+- File uploads, so `tim pr upload-artifacts` does not post artifact comments on Boardflow issues
+
+When `tim generate` splits a Boardflow-linked plan into child plans, it does not create Boardflow issues for them. The child plans exist only in tim.
+
+## Code
+
+- `src/common/boardflow/identifiers.ts`: parses keys, URLs and branch names
+- `src/common/boardflow/credentials.ts`: finds the credentials
+- `src/common/boardflow/api.ts`: the REST client
+- `src/common/issue_tracker/boardflow.ts`: the `IssueTrackerClient` implementation
+- `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`

@@ -36,7 +36,7 @@ const projectTargetSchema = z.object({
 });
 
 const itemTargetSchema = projectTargetSchema.extend({
-  source: z.enum(['tim', 'github', 'linear']),
+  source: z.enum(['tim', 'github', 'linear', 'boardflow']),
   itemKey: z.string().min(1),
 });
 

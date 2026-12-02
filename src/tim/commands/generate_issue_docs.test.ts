@@ -260,6 +260,29 @@ describe('collectIssueDocuments', () => {
 
       expect(mockGetIssueTracker).toHaveBeenCalledWith(linearConfig, { projectId: 7 });
     });
+
+    test('fetches Linear documents when Linear is an additional tracker', async () => {
+      const doc = makeDoc({ id: 'doc-1', title: 'Doc' });
+      mockGetIssueTracker.mockResolvedValue(makeTrackerWithDocs(vi.fn().mockResolvedValue([doc])));
+      const mixedConfig = {
+        ...getDefaultConfig(),
+        issueTracker: 'boardflow' as const,
+        additionalIssueTrackers: ['linear' as const],
+      };
+
+      const paths = await collectIssueDocuments({
+        plan: { id: 42, title: 'Test', status: 'pending', tasks: [], issue: [LINEAR_ISSUE_URL] },
+        baseDir: tmpDir,
+        config: mixedConfig,
+        interactive: false,
+      });
+
+      expect(paths).toHaveLength(1);
+      expect(mockGetIssueTracker).toHaveBeenCalledWith(
+        { ...mixedConfig, issueTracker: 'linear' },
+        { projectId: undefined }
+      );
+    });
   });
 
   describe('deduplication', () => {

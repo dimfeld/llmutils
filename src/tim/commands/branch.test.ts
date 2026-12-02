@@ -76,6 +76,33 @@ describe('generateBranchNameFromPlan', () => {
     expect(name).toBe('123-implement-oauth-login-df-1471');
   });
 
+  test('adds Boardflow issue key to the end of the branch name', () => {
+    const name = generateBranchNameFromPlan({
+      id: 123,
+      title: 'Implement OAuth Login',
+      goal: 'Add OAuth login support',
+      status: 'pending',
+      issue: ['https://board.deviceflow.com/issues/BF-12'],
+      tasks: [],
+    });
+
+    // Boardflow links a PR to the issue when the branch name ends with the key.
+    expect(name).toBe('123-implement-oauth-login-bf-12');
+  });
+
+  test('ignores Boardflow thread URLs because they do not carry an issue key', () => {
+    const name = generateBranchNameFromPlan({
+      id: 123,
+      title: 'Implement OAuth Login',
+      goal: 'Add OAuth login support',
+      status: 'pending',
+      issue: ['https://board.deviceflow.com/threads/t_abc123def456'],
+      tasks: [],
+    });
+
+    expect(name).toBe('123-implement-oauth-login');
+  });
+
   test('adds GitHub issue id to branch name when present', () => {
     const name = generateBranchNameFromPlan({
       id: 123,

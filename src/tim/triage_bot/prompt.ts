@@ -139,6 +139,7 @@ const SOURCE_NAMES: Record<TriageItemSource, string> = {
   tim: 'tim plans',
   github: 'GitHub issues',
   linear: 'Linear issues',
+  boardflow: 'Boardflow issues',
 };
 
 function day(value: string | null): string {

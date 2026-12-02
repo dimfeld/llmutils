@@ -46,6 +46,9 @@ describe('Issue Tracker Factory Integration', () => {
     // Clear any API keys
     delete process.env.GITHUB_TOKEN;
     delete process.env.LINEAR_API_KEY;
+    delete process.env.BOARD_URL;
+    // Never read the real board CLI env file during tests.
+    process.env.BOARD_ENV_FILE = '/nonexistent/tim-test/boardflow-env';
     clearGitHubTokenCache();
     // Reset mocks
     vi.clearAllMocks();
@@ -164,6 +167,32 @@ describe('Issue Tracker Factory Integration', () => {
     test('should throw error when Linear is requested but not configured', async () => {
       await expect(getIssueTracker({ issueTracker: 'linear' })).rejects.toThrow(
         'linear issue tracker is not properly configured. Missing environment variable: LINEAR_API_KEY'
+      );
+    });
+
+    test('should create a Boardflow client when BOARD_URL is set', async () => {
+      process.env.BOARD_URL = 'https://board.example.com/';
+      process.env.BOARD_CLIENT_ID = 'cid';
+      process.env.BOARD_CLIENT_SECRET = 'secret';
+
+      const client = await getIssueTracker({ issueTracker: 'boardflow' });
+
+      expect(client.getDisplayName()).toBe('Boardflow');
+      expect(client.getConfig()).toMatchObject({
+        type: 'boardflow',
+        baseUrl: 'https://board.example.com',
+        boardflow: {
+          baseUrl: 'https://board.example.com',
+          clientId: 'cid',
+          clientSecret: 'secret',
+        },
+      });
+      expect(client.parseIssueIdentifier('BF-12')?.identifier).toBe('BF-12');
+    });
+
+    test('should throw error when Boardflow is requested but not configured', async () => {
+      await expect(getIssueTracker({ issueTracker: 'boardflow' })).rejects.toThrow(
+        /boardflow issue tracker is not properly configured\. Missing environment variable: BOARD_URL/
       );
     });
 

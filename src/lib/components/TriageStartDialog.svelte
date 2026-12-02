@@ -97,7 +97,12 @@
     }
   }
 
-  const sourceLabels = { tim: 'tim plan', github: 'GitHub issue', linear: 'Linear issue' };
+  const sourceLabels = {
+    tim: 'tim plan',
+    github: 'GitHub issue',
+    linear: 'Linear issue',
+    boardflow: 'Boardflow issue',
+  };
 </script>
 
 <Dialog.Root

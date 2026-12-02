@@ -141,9 +141,10 @@ export function formatTagsSummary(
  * For example: "https://github.com/owner/repo/issues/123" -> "#123"
  */
 export function extractIssueNumber(url: string): string | undefined {
-  // Match common issue URL patterns (GitHub, GitLab, Linear, etc.)
+  // Match common issue URL patterns (GitHub, GitLab, Linear, Boardflow, etc.)
   const patterns = [
     /\/issues\/(\d+)/, // GitHub, GitLab
+    /\/issues\/([A-Z][A-Z0-9]*-\d+)/i, // Boardflow (e.g., BF-12)
     /\/issue\/([A-Z]+-\d+)/i, // Linear (e.g., PROJ-123)
     /\/browse\/([A-Z]+-\d+)/i, // Jira (e.g., PROJ-123)
   ];

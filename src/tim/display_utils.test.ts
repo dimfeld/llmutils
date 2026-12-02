@@ -229,6 +229,11 @@ describe('extractIssueNumber', () => {
     expect(extractIssueNumber(url)).toBe('PROJ-789');
   });
 
+  test('extracts Boardflow issue key from URL', () => {
+    const url = 'https://board.deviceflow.com/issues/BF-12';
+    expect(extractIssueNumber(url)).toBe('BF-12');
+  });
+
   test('extracts Jira issue ID from URL', () => {
     const url = 'https://company.atlassian.net/browse/TEAM-123';
     expect(extractIssueNumber(url)).toBe('TEAM-123');

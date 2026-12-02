@@ -478,7 +478,7 @@ program
     "Stack this plan's branch on another plan's branch. Explicit --base-branch takes precedence when both are set."
   )
   .option('-s, --status <status>', `Set the initial status ${statusSchemaHelpText}`)
-  .option('-i, --issue <urls...>', 'Add GitHub issue URLs to the plan')
+  .option('-i, --issue <urls...>', 'Add issue URLs to the plan')
   .option('--doc <paths...>', 'Add documentation file paths to the plan')
   .option('--tag <tags...>', 'Add tags to the plan (repeatable)')
   .option('--assign <username>', 'Assign the plan to a user')
@@ -499,7 +499,9 @@ program
 
 program
   .command('import <url|issue_id>')
-  .description('Import GitHub or Linear issues and create corresponding local plan files')
+  .description(
+    'Import GitHub, Linear or Boardflow issues and create corresponding local plan files'
+  )
   .option('--with-subissues', 'Include subissues when importing (Linear only)')
   .option(
     '--with-merged-subissues',
@@ -1650,8 +1652,8 @@ program
     "Stack this plan's branch on another plan's branch. Explicit --base-branch takes precedence when both are set."
   )
   .option('--no-base-plan', 'Remove the basePlan association')
-  .option('-i, --issue <urls...>', 'Add GitHub issue URLs to the plan')
-  .option('--no-i, --no-issue <urls...>', 'Remove GitHub issue URLs from the plan')
+  .option('-i, --issue <urls...>', 'Add issue URLs to the plan')
+  .option('--no-i, --no-issue <urls...>', 'Remove issue URLs from the plan')
   .option('--doc <paths...>', 'Add documentation file paths to the plan')
   .option('--no-doc <paths...>', 'Remove documentation file paths from the plan')
   .option('--tag <tags...>', 'Add tags to the plan (repeatable)')

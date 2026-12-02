@@ -117,12 +117,12 @@ The web server starts each bot run as `tim shepherd-bot run <runId>`. You do not
 
 The triage bot helps you find the next piece of work. Open the **Triage** tab of a project (Ctrl+4) and select **Find Work**. The bot reads the open items from the sources that you turned on, and shows a ranked list of recommendations with a short reason for each.
 
-- **Sources.** Select **Settings** on the Triage page to choose tim plans, GitHub issues, and Linear issues. The default is tim plans only. Tim plans must be `pending`, not an epic, and have all dependencies complete. For GitHub (the project's repository) and Linear, the bot fetches only the open issues that are assigned to you, and the open issues that you created and that nobody is assigned to. Issues of other people are not included. Linear issues come from all teams, or only from the team keys that you set. The GitHub user is `githubUsername` from the config, or else the owner of the GitHub token. Issues that are already linked to a plan are not shown again.
+- **Sources.** Select **Settings** on the Triage page to choose tim plans, GitHub issues, Linear issues, and Boardflow issues. The default is tim plans only. Tim plans must be `pending`, not an epic, and have all dependencies complete. For GitHub (the project's repository), Linear, and Boardflow, the bot fetches only the open issues that are assigned to you, and the open issues that you created and that nobody is assigned to. Issues of other people are not included. Linear issues come from all teams, or only from the team keys that you set. The GitHub user is `githubUsername` from the config, or else the owner of the GitHub token. Issues that are already linked to a plan are not shown again.
 - **Ranking.** By default the bot prefers the newest items that are assigned to you, and items that are clear enough to start. Write project-specific guidance in the settings, such as "prefer bugs in the API" or "ignore the docs label". Your guidance has precedence over the default rules.
 - **Ignore.** Select **Ignore** to hide an item from the bot. This does not change the issue or plan. You can add a note about why, and the bot uses the notes to learn what you do not want. The ignored items are listed at the bottom of the page, where you can select **Unignore**.
 - **Defer.** Select **Defer** to keep an item for later. The bot does not recommend it again, but the item stays in the **Deferred** section at the bottom of the page across bot runs. There you can start it, ask the agent about it, open it, ignore it, or select **Undefer** to give it back to the bot. A deferred item goes away only when you start work on it, ignore it, or undefer it. Bot runs do not remove deferred items.
 - **Starting work.** Select **Start...** on an item. The dialog shows the title and the content that becomes the plan details. You can change both, and add more context. Then choose **Regular** (run `generate` first) or **Simple** (start the agent directly). tim imports the issue as a plan (a tim plan is used as it is), applies your changes, and starts `generate` or `agent`. A plan that already has tasks always starts the agent.
-- **Ask agent.** Select **Ask agent...** on an item and type what you want changed, such as "close this as a duplicate of #9" or "set the priority to low". This starts a trunk chat session. Its first message tells the agent which plan or issue the request is about and which tools change it (`tim set` for plans, `gh issue` for GitHub, the Linear tools or API for Linear). The session page opens, so you can see what the agent does, approve its commands, and reply. The item stays in the list until the next bot run.
+- **Ask agent.** Select **Ask agent...** on an item and type what you want changed, such as "close this as a duplicate of #9" or "set the priority to low". This starts a trunk chat session. Its first message tells the agent which plan or issue the request is about and which tools change it (`tim set` for plans, `gh issue` for GitHub, the Linear tools or API for Linear, the `board` CLI for Boardflow). The session page opens, so you can see what the agent does, approve its commands, and reply. The item stays in the list until the next bot run.
 - **Refresh interval.** The bot runs only when you select **Find Work**, unless you set a refresh interval in hours in the settings.
 - **Executor.** The bot uses Claude Code with `sonnet` by default. Change this in the config:
 
@@ -190,7 +190,7 @@ requireBranchPrefix: true
 githubUsername: your-github-username
 ```
 
-Use environment variables for secrets. For Linear imports, set `LINEAR_API_KEY` in the shell or in the project workspace environment. For user-authenticated GitHub operations (issue import, PR status refreshes, review thread replies/resolution), set `GITHUB_TOKEN` or have an authenticated `gh` GitHub CLI installed.
+Use environment variables for secrets. For Linear imports, set `LINEAR_API_KEY` in the shell or in the project workspace environment. For user-authenticated GitHub operations (issue import, PR status refreshes, review thread replies/resolution), set `GITHUB_TOKEN` or have an authenticated `gh` GitHub CLI installed. For Boardflow, set `issueTracker: boardflow` and run `board setup`, or set `BOARD_URL`, `BOARD_CLIENT_ID` and `BOARD_CLIENT_SECRET`. To use Boardflow and Linear together, keep one as `issueTracker` and list the other in `additionalIssueTrackers`. Then URLs go to the tracker that owns them, and `BF-12` keys go to Boardflow. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md).
 
 ```bash
 export LINEAR_API_KEY="lin_api_..."
@@ -434,7 +434,7 @@ The main workflow is:
 
 1. **Create or Import an issue**
 
-   Open the project, go to **Plans**, and either click **New Plan** to fill in a plan's title, goal, details, priority, status, tags, and parent/base/dependency relationships directly, or click **Import Issue** to pull one in from a tracker. For import, paste a Linear issue ID such as `TEAM-123`, a Linear URL, a GitHub issue URL, or another identifier supported by the configured tracker. Both actions are available only for a concrete project, not the **All Projects** view. To edit an existing plan's metadata later, open it and click the **Edit** button in the plan detail header — this reuses the same form to update those fields.
+   Open the project, go to **Plans**, and either click **New Plan** to fill in a plan's title, goal, details, priority, status, tags, and parent/base/dependency relationships directly, or click **Import Issue** to pull one in from a tracker. For import, paste a Linear issue ID such as `TEAM-123`, a Linear URL, a GitHub issue URL, a Boardflow issue URL, or another identifier supported by the configured tracker. Both actions are available only for a concrete project, not the **All Projects** view. To edit an existing plan's metadata later, open it and click the **Edit** button in the plan detail header — this reuses the same form to update those fields.
 
    You can also create a plan using `tim add` in the CLI.
 
@@ -1013,7 +1013,9 @@ tim show-config
 
 Important config areas:
 
-- `issueTracker` - `linear` or GitHub-backed import behavior
+- `issueTracker` - the default issue tracker: `github` (default), `linear`, or `boardflow`
+- `additionalIssueTrackers` - other trackers that the project also uses, such as `[boardflow]`. URLs go to the tracker that owns them, and keys go to a tracker by prefix
+- `boardflow.issuePrefix` - the prefix of Boardflow issue keys (default `BF`)
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs
@@ -1403,6 +1405,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 
 - [`docs/import_command.md`](docs/import_command.md) - CLI and web issue import behavior
 - [`docs/linear-integration.md`](docs/linear-integration.md) - Linear setup and supported issue formats
+- [`docs/boardflow-integration.md`](docs/boardflow-integration.md) - Boardflow setup, issue formats, and supported features
 - [`docs/slack-integration.md`](docs/slack-integration.md) - Slack review notification setup and CLI reference
 - [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md) - workspace assignment, locking, and sync behavior
 - [`docs/sync-between-nodes.md`](docs/sync-between-nodes.md) - setup guide for syncing plans between machines

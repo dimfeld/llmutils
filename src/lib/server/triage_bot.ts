@@ -259,11 +259,14 @@ function getProjectGitRoot(db: Database, projectId: number): string {
   return gitRoot;
 }
 
+/** Triage sources that are issue trackers. The source name is also the tracker type. */
+type IssueTriageSource = Exclude<TriageItemSource, 'tim'>;
+
 /** The issue identifier to fetch: the URL of the candidate or deferred item, else the key. */
 function issueIdentifier(
   db: Database,
   projectId: number,
-  source: 'github' | 'linear',
+  source: IssueTriageSource,
   itemKey: string
 ): string {
   return (
@@ -276,7 +279,7 @@ function issueIdentifier(
 async function fetchIssue(
   db: Database,
   projectId: number,
-  source: 'github' | 'linear',
+  source: IssueTriageSource,
   itemKey: string
 ): Promise<IssueWithComments> {
   const { issueData } = await fetchIssueForImport(

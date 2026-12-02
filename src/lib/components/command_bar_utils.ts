@@ -28,12 +28,24 @@ function isLinearIssueLikeUrl(value: string): boolean {
   return /^https:\/\/linear\.app\/[^/]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+(?:\/[^/]*)?$/i.test(value);
 }
 
+/** Boardflow issue URLs: `<origin>/issues/BF-12` or `<origin>/threads/t_...`. */
+function isBoardflowIssueLikeUrl(value: string): boolean {
+  return (
+    /^https?:\/\/[^/?#]+\/issues\/[A-Za-z][A-Za-z0-9]*-\d+\/?$/i.test(value) ||
+    /^https?:\/\/[^/?#]+\/threads\/t_[0-9a-z]+\/?$/.test(value)
+  );
+}
+
 function isImportIdentifierLike(value: string): boolean {
   if (!value || /\s/.test(value)) {
     return false;
   }
 
-  if (isGithubIssueLikeUrl(value) || isLinearIssueLikeUrl(value)) {
+  if (
+    isGithubIssueLikeUrl(value) ||
+    isLinearIssueLikeUrl(value) ||
+    isBoardflowIssueLikeUrl(value)
+  ) {
     return true;
   }
 
@@ -56,7 +68,7 @@ export const ALL_NAV_ITEMS: NavItem[] = [
   { label: 'Plans', slug: 'plans', keywords: 'plans list browse' },
   { label: 'Shepherd', slug: 'shepherd', keywords: 'shepherd watched prs merge ci' },
   { label: 'Import', slug: 'import', keywords: 'import issue issues tracker clipboard paste' },
-  { label: 'Triage', slug: 'triage', keywords: 'triage find work next linear' },
+  { label: 'Triage', slug: 'triage', keywords: 'triage find work next linear boardflow' },
   { label: 'Settings', slug: 'settings', keywords: 'settings configuration' },
 ];
 

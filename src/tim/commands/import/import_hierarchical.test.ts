@@ -519,7 +519,7 @@ describe('Hierarchical Linear Import', () => {
     await handleImportCommand('123', { withSubissues: true });
 
     expect(log).toHaveBeenCalledWith(
-      'Warning: --with-subissues flag is only supported for Linear issue tracker. Importing without subissues.'
+      'Warning: --with-subissues flag is only supported for issue trackers with subissues (Linear). Importing without subissues.'
     );
   });
 
@@ -537,7 +537,7 @@ describe('Hierarchical Linear Import', () => {
     await handleImportCommand('123', { withMergedSubissues: true });
 
     expect(log).toHaveBeenCalledWith(
-      'Warning: --with-merged-subissues flag is only supported for Linear issue tracker. Importing without subissues.'
+      'Warning: --with-merged-subissues flag is only supported for issue trackers with subissues (Linear). Importing without subissues.'
     );
   });
 

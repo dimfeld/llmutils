@@ -19,6 +19,19 @@
 
   let { data, params }: PageProps = $props();
 
+  const PLACEHOLDER_BY_TRACKER: Record<string, string> = {
+    linear: 'TEAM-123',
+    boardflow: 'BF-12',
+    github: '#123 or owner/repo#123',
+  };
+  // A project can use more than one tracker, so show an example for each one.
+  let importPlaceholder = $derived(
+    data.trackerTypes
+      .map((tracker) => PLACEHOLDER_BY_TRACKER[tracker])
+      .filter(Boolean)
+      .join(', ') || PLACEHOLDER_BY_TRACKER.github
+  );
+
   type ImportMode = 'single' | 'separate' | 'merged';
 
   function normalizeInitialIdentifier(value: string | null | undefined): string {
@@ -43,6 +56,7 @@
     tracker: {
       available: boolean;
       trackerType: string;
+      trackerTypes: string[];
       displayName: string;
       supportsHierarchical: boolean;
     };
@@ -217,7 +231,7 @@
                 bind:ref={identifierInput}
                 id="issue-identifier"
                 autofocus
-                placeholder={data.trackerType === 'linear' ? 'TEAM-123' : '#123 or owner/repo#123'}
+                placeholder={importPlaceholder}
                 bind:value={identifier}
                 onkeydown={(e: KeyboardEvent) => {
                   if (e.key === 'Enter' && identifier.trim()) handleFetch();

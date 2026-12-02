@@ -5,7 +5,7 @@ import type { TimConfig } from '../configSchema.js';
 /** Project setting key. The value is synced like the other project settings. */
 export const TRIAGE_BOT_SETTING_KEY = 'triageBot';
 
-export const TRIAGE_SOURCES = ['tim', 'github', 'linear'] as const;
+export const TRIAGE_SOURCES = ['tim', 'github', 'linear', 'boardflow'] as const;
 export type TriageSource = (typeof TRIAGE_SOURCES)[number];
 
 export const triageBotSettingSchema = z.object({
@@ -14,6 +14,8 @@ export const triageBotSettingSchema = z.object({
     tim: z.boolean(),
     github: z.boolean(),
     linear: z.boolean(),
+    /** Optional, so that settings saved before Boardflow support still parse. */
+    boardflow: z.boolean().optional(),
   }),
   /** Free-text guidance for the bot about which items to recommend. */
   guidance: z.string().max(10_000).optional(),
@@ -31,7 +33,7 @@ export const triageBotSettingSchema = z.object({
 export type TriageBotSetting = z.infer<typeof triageBotSettingSchema>;
 
 export const DEFAULT_TRIAGE_BOT_SETTING: TriageBotSetting = {
-  sources: { tim: true, github: false, linear: false },
+  sources: { tim: true, github: false, linear: false, boardflow: false },
 };
 
 /** Parse the stored project setting. A missing or invalid value gives the defaults. */
@@ -44,7 +46,7 @@ export function parseTriageBotSetting(value: unknown): TriageBotSetting {
 }
 
 export function enabledTriageSources(setting: TriageBotSetting): TriageSource[] {
-  return TRIAGE_SOURCES.filter((source) => setting.sources[source]);
+  return TRIAGE_SOURCES.filter((source) => setting.sources[source] === true);
 }
 
 export const DEFAULT_TRIAGE_BOT_EXECUTOR = 'claude-code';

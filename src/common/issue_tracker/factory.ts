@@ -8,6 +8,8 @@
 
 import { createGitHubClient } from './github.js';
 import { createLinearClient } from '../linear.js';
+import { createBoardflowClient } from './boardflow.js';
+import { boardflowCredentialsFromEnv, getBoardflowCredentials } from '../boardflow/credentials.js';
 import { readDotEnvFromDirectory } from '../env.js';
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { debugLog } from '../../logging.js';
@@ -15,7 +17,12 @@ import { resolveGitHubToken } from '../github/token.js';
 import { getDatabase } from '../../tim/db/database.js';
 import { getPrimaryWorkspacePath } from '../../tim/db/workspace.js';
 import type { TimConfig } from '../../tim/configSchema.js';
-import type { IssueTrackerClient, IssueTrackerConfig, IssueTrackerRegistry } from './types.js';
+import type {
+  IssueTrackerClient,
+  IssueTrackerConfig,
+  IssueTrackerRegistry,
+  IssueTrackerType,
+} from './types.js';
 
 /**
  * Registry of available issue tracker client factories
@@ -23,34 +30,33 @@ import type { IssueTrackerClient, IssueTrackerConfig, IssueTrackerRegistry } fro
 const issueTrackerRegistry: IssueTrackerRegistry = {
   github: createGitHubClient,
   linear: createLinearClient,
+  boardflow: createBoardflowClient,
 };
 
-interface TrackerAvailability {
-  github: boolean;
-  linear: boolean;
-  available: Array<'github' | 'linear'>;
-  unavailable: Array<'github' | 'linear'>;
-}
+/** The setting that a user must supply to use each tracker. */
+const TRACKER_CREDENTIAL_HINTS: Record<IssueTrackerType, string> = {
+  github: 'GITHUB_TOKEN',
+  linear: 'LINEAR_API_KEY',
+  boardflow: 'BOARD_URL (run `board setup` to configure Boardflow)',
+};
+
+type TrackerAvailability = Record<IssueTrackerType, boolean> & {
+  available: IssueTrackerType[];
+  unavailable: IssueTrackerType[];
+};
 
 function getTrackerAvailabilityFromKeys(
-  githubKey: boolean,
-  linearKey: boolean
+  keys: Record<IssueTrackerType, boolean>
 ): TrackerAvailability {
-  const available: Array<'github' | 'linear'> = [];
-  const unavailable: Array<'github' | 'linear'> = [];
+  const available: IssueTrackerType[] = [];
+  const unavailable: IssueTrackerType[] = [];
 
-  if (githubKey) available.push('github');
-  else unavailable.push('github');
+  for (const tracker of Object.keys(keys) as IssueTrackerType[]) {
+    if (keys[tracker]) available.push(tracker);
+    else unavailable.push(tracker);
+  }
 
-  if (linearKey) available.push('linear');
-  else unavailable.push('linear');
-
-  return {
-    github: githubKey,
-    linear: linearKey,
-    available,
-    unavailable,
-  };
+  return { ...keys, available, unavailable };
 }
 
 function getLinearApiKeyFromProcessEnv(): string | undefined {
@@ -84,22 +90,25 @@ export async function getLinearApiKey(projectId?: number): Promise<string | unde
 export async function getAvailableTrackersForProject(
   projectId?: number
 ): Promise<TrackerAvailability> {
-  const github = !!resolveGitHubToken();
-  const linear = !!(await getLinearApiKey(projectId));
-
-  return getTrackerAvailabilityFromKeys(github, linear);
+  return getTrackerAvailabilityFromKeys({
+    github: !!resolveGitHubToken(),
+    linear: !!(await getLinearApiKey(projectId)),
+    boardflow: !!(await getBoardflowCredentials(projectId)),
+  });
 }
 
 /**
- * Check which issue trackers are available based on configured API keys
+ * Check which issue trackers are available based on API keys in the process environment.
+ * This does not read the Boardflow env file; use `getAvailableTrackersForProject` for that.
  *
  * @returns Object indicating which trackers have API keys configured
  */
 export function getAvailableTrackers(): TrackerAvailability {
-  const github = !!resolveGitHubToken();
-  const linear = !!getLinearApiKeyFromProcessEnv();
-
-  return getTrackerAvailabilityFromKeys(github, linear);
+  return getTrackerAvailabilityFromKeys({
+    github: !!resolveGitHubToken(),
+    linear: !!getLinearApiKeyFromProcessEnv(),
+    boardflow: !!boardflowCredentialsFromEnv(process.env),
+  });
 }
 
 /**
@@ -127,11 +136,9 @@ export async function getIssueTracker(
   }
 
   // Validate that the required API key is present
-  const availableTrackers = options?.projectId
-    ? await getAvailableTrackersForProject(options.projectId)
-    : getAvailableTrackers();
+  const availableTrackers = await getAvailableTrackersForProject(options?.projectId);
   if (!availableTrackers[trackerType]) {
-    const envVarName = trackerType === 'github' ? 'GITHUB_TOKEN' : 'LINEAR_API_KEY';
+    const envVarName = TRACKER_CREDENTIAL_HINTS[trackerType];
     throw new Error(
       `${trackerType} issue tracker is not properly configured. ` +
         `Missing environment variable: ${envVarName}. ` +
@@ -139,17 +146,16 @@ export async function getIssueTracker(
     );
   }
 
-  // Get the appropriate API key
-  const apiKey =
-    trackerType === 'github'
-      ? (resolveGitHubToken() ?? undefined)
-      : await getLinearApiKey(options?.projectId);
-
-  // Create the tracker configuration
-  const trackerConfig: IssueTrackerConfig = {
-    type: trackerType,
-    apiKey,
-  };
+  // Create the tracker configuration with the appropriate credentials
+  const trackerConfig: IssueTrackerConfig = { type: trackerType };
+  if (trackerType === 'github') {
+    trackerConfig.apiKey = resolveGitHubToken() ?? undefined;
+  } else if (trackerType === 'linear') {
+    trackerConfig.apiKey = await getLinearApiKey(options?.projectId);
+  } else {
+    trackerConfig.boardflow = await getBoardflowCredentials(options?.projectId);
+    trackerConfig.baseUrl = trackerConfig.boardflow?.baseUrl;
+  }
 
   // Create and return the client
   const factory = issueTrackerRegistry[trackerType];
@@ -165,9 +171,9 @@ export async function getIssueTracker(
  * @param requestedTracker The tracker type that was requested
  * @returns A user-friendly error message with suggestions
  */
-export function getMissingTrackerError(requestedTracker: 'github' | 'linear'): string {
+export function getMissingTrackerError(requestedTracker: IssueTrackerType): string {
   const availableTrackers = getAvailableTrackers();
-  const envVarName = requestedTracker === 'github' ? 'GITHUB_TOKEN' : 'LINEAR_API_KEY';
+  const envVarName = TRACKER_CREDENTIAL_HINTS[requestedTracker];
 
   let message = `${requestedTracker} issue tracker is not properly configured.\n`;
   message += `Missing environment variable: ${envVarName}\n\n`;
@@ -179,7 +185,8 @@ export function getMissingTrackerError(requestedTracker: 'github' | 'linear'): s
   } else {
     message += `No issue trackers are currently configured.\n`;
     message += `To use GitHub: Set the GITHUB_TOKEN environment variable\n`;
-    message += `To use Linear: Set the LINEAR_API_KEY environment variable`;
+    message += `To use Linear: Set the LINEAR_API_KEY environment variable\n`;
+    message += `To use Boardflow: Set BOARD_URL, BOARD_CLIENT_ID and BOARD_CLIENT_SECRET, or run \`board setup\``;
   }
 
   return message;
@@ -191,7 +198,7 @@ export function getMissingTrackerError(requestedTracker: 'github' | 'linear'): s
  * @param tracker The tracker type to check
  * @returns true if the tracker is available and configured
  */
-export function isTrackerAvailable(tracker: 'github' | 'linear'): boolean {
+export function isTrackerAvailable(tracker: IssueTrackerType): boolean {
   const available = getAvailableTrackers();
   return available[tracker];
 }
@@ -201,11 +208,12 @@ export function isTrackerAvailable(tracker: 'github' | 'linear'): boolean {
  *
  * @returns The best available tracker, preferring GitHub if both are available
  */
-export function getDefaultTracker(): 'github' | 'linear' | null {
+export function getDefaultTracker(): IssueTrackerType | null {
   const available = getAvailableTrackers();
 
   if (available.github) return 'github';
   if (available.linear) return 'linear';
+  if (available.boardflow) return 'boardflow';
 
   return null;
 }

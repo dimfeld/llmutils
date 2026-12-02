@@ -42,6 +42,7 @@ export const load: PageServerLoad = async ({ parent, url }) => {
 
   return {
     trackerType: trackerStatus.trackerType,
+    trackerTypes: trackerStatus.trackerTypes,
     displayName: trackerStatus.displayName,
     supportsHierarchical: trackerStatus.supportsHierarchical,
     numericProjectId,
