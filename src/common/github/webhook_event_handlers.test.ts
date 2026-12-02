@@ -771,6 +771,45 @@ describe('common/github/webhook_event_handlers', () => {
     expect(detail?.reviews.map((review) => review.author)).toEqual(['reviewer-1']);
   });
 
+  test.each([
+    { name: 'closed then edited', order: ['closed', 'edited'] as const },
+    { name: 'edited then closed', order: ['edited', 'closed'] as const },
+  ])(
+    'handlePullRequestEvent keeps the merge when a stale edited event has the same updated_at ($name)',
+    ({ order }) => {
+      const updatedAt = '2026-11-20T00:51:29Z';
+      const mergedAt = '2026-11-20T00:51:29Z';
+      const payloads = {
+        closed: { action: 'closed', merged_at: mergedAt },
+        edited: { action: 'edited', merged_at: null },
+      } as const;
+
+      for (const key of order) {
+        handlePullRequestEvent(db, {
+          action: payloads[key].action,
+          repository: { full_name: 'example/repo' },
+          pull_request: {
+            number: 46,
+            title: 'Merged PR',
+            state: 'closed',
+            draft: false,
+            merged_at: payloads[key].merged_at,
+            user: { login: 'alice' },
+            head: { sha: 'sha-46', ref: 'feature/merged' },
+            base: { ref: 'main' },
+            labels: [],
+            requested_reviewers: [],
+            updated_at: updatedAt,
+          },
+        });
+      }
+
+      const detail = getPrStatusByUrl(db, 'https://github.com/example/repo/pull/46');
+      expect(detail?.status.state).toBe('merged');
+      expect(detail?.status.merged_at).toBe(mergedAt);
+    }
+  );
+
   test('handlePullRequestEvent clears stale checks and rollup when synchronize changes the head SHA', () => {
     upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/45',

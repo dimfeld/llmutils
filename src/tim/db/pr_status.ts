@@ -768,7 +768,9 @@ export function upsertPrStatusMetadata(
             pr_number = excluded.pr_number,
             author = excluded.author,
             title = excluded.title,
-            state = excluded.state,
+            -- A merge is final. A webhook payload can be a snapshot from before the merge
+            -- (for example an 'edited' event with the same updated_at), so keep the merge.
+            state = CASE WHEN pr_status.state = 'merged' THEN 'merged' ELSE excluded.state END,
             draft = excluded.draft,
             mergeable = COALESCE(excluded.mergeable, mergeable),
             head_sha = excluded.head_sha,
@@ -778,7 +780,7 @@ export function upsertPrStatusMetadata(
             requested_reviewers = excluded.requested_reviewers,
             review_decision = COALESCE(excluded.review_decision, review_decision),
             check_rollup_state = COALESCE(excluded.check_rollup_state, check_rollup_state),
-            merged_at = excluded.merged_at,
+            merged_at = COALESCE(excluded.merged_at, pr_status.merged_at),
             additions = COALESCE(excluded.additions, pr_status.additions),
             deletions = COALESCE(excluded.deletions, pr_status.deletions),
             changed_files = COALESCE(excluded.changed_files, pr_status.changed_files),
