@@ -21,6 +21,9 @@ import {
   type BoardflowInboxThreadRow,
 } from '$tim/db/boardflow_inbox.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import type { PlanRow } from '$tim/db/plan.js';
+import { parseIssueUrls } from '$tim/triage_bot/sources.js';
+import { parseBoardflowUrl } from '$common/boardflow/identifiers.js';
 import {
   resolveBoardflowInboxProjectId,
   resolveBoardflowInboxSettings,
@@ -33,6 +36,30 @@ import {
   spawnProjectChatProcess,
   type SpawnTargetProcessResult,
 } from './plan_actions.js';
+
+export interface BoardflowLinkedPlan {
+  planId: number;
+  uuid: string;
+  title: string | null;
+}
+
+/** The plans that link to Boardflow issues, by the upper-case issue key (`BF-12`). */
+export function getBoardflowLinkedPlans(
+  plans: ReadonlyArray<Pick<PlanRow, 'plan_id' | 'uuid' | 'title' | 'issue'>>
+): Map<string, BoardflowLinkedPlan> {
+  const linked = new Map<string, BoardflowLinkedPlan>();
+  for (const plan of plans) {
+    for (const url of parseIssueUrls(plan.issue)) {
+      const parsed = parseBoardflowUrl(url);
+      if (!parsed || parsed.identifier.startsWith('t_')) continue;
+      const key = parsed.identifier.toUpperCase();
+      if (!linked.has(key)) {
+        linked.set(key, { planId: plan.plan_id, uuid: plan.uuid, title: plan.title });
+      }
+    }
+  }
+  return linked;
+}
 
 const TICK_INTERVAL_MS = 15_000;
 const INITIAL_DELAY_MS = 20_000;

@@ -4,6 +4,8 @@ import * as z from 'zod';
 
 import {
   dismissBoardflowInboxThread as dismissThread,
+  getBoardflowLinkedPlans,
+  type BoardflowLinkedPlan,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
 } from '$lib/server/boardflow_inbox.js';
@@ -19,6 +21,7 @@ import {
   type BoardflowInboxThreadKind,
   type BoardflowInboxThreadWithItems,
 } from '$tim/db/boardflow_inbox.js';
+import { getPlansByProject } from '$tim/db/plan.js';
 
 export interface BoardflowInboxItemView {
   id: number;
@@ -54,6 +57,8 @@ export interface BoardflowInboxThreadView {
   lastEventAt: string;
   unseen: boolean;
   items: BoardflowInboxItemView[];
+  /** The plan of the handling project that links to the thread's issue, when there is one. */
+  linkedPlan: BoardflowLinkedPlan | null;
 }
 
 export interface BoardflowInboxResponse {
@@ -69,7 +74,10 @@ export interface BoardflowInboxResponse {
   unseenCount: number;
 }
 
-function toThreadView({ thread, items, lastEventAt }: BoardflowInboxThreadWithItems) {
+function toThreadView(
+  { thread, items, lastEventAt }: BoardflowInboxThreadWithItems,
+  linkedPlans: ReadonlyMap<string, BoardflowLinkedPlan>
+) {
   const itemViews: BoardflowInboxItemView[] = items.map((item) => ({
     id: item.id,
     reason: item.reason,
@@ -102,6 +110,9 @@ function toThreadView({ thread, items, lastEventAt }: BoardflowInboxThreadWithIt
     lastEventAt,
     unseen: itemViews.some((item) => item.unseen),
     items: itemViews,
+    linkedPlan: thread.issue_identifier
+      ? (linkedPlans.get(thread.issue_identifier.toUpperCase()) ?? null)
+      : null,
   } satisfies BoardflowInboxThreadView;
 }
 
@@ -130,13 +141,16 @@ export const getBoardflowInbox = query(
         unseenCount: 0,
       };
     }
+    const linkedPlans = getBoardflowLinkedPlans(getPlansByProject(db, target.projectId));
     return {
       configured: true,
       handlingProjectId: target.projectId,
       visible: true,
       lastPollAt: status?.lastPollAt ?? null,
       lastError: status?.lastError ?? null,
-      threads: listOpenBoardflowInboxThreads(db, target.projectId).map(toThreadView),
+      threads: listOpenBoardflowInboxThreads(db, target.projectId).map((thread) =>
+        toThreadView(thread, linkedPlans)
+      ),
       unseenCount: countUnseenBoardflowInboxItems(db, target.projectId),
     };
   }

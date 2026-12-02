@@ -18,6 +18,7 @@
   import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import SessionChatButton from './SessionChatButton.svelte';
+  import TriageStartDialog from './TriageStartDialog.svelte';
   import {
     BOARDFLOW_KIND_CLASSES,
     BOARDFLOW_KIND_LABELS,
@@ -39,6 +40,18 @@
   let drafts = new SvelteMap<number, string>();
   let busy = new SvelteSet<number>();
   let refreshing = $state(false);
+  /** The issue thread that the start dialog shows. */
+  let startThread = $state.raw<BoardflowInboxThreadView | null>(null);
+  let startItem = $derived(
+    startThread?.issueIdentifier
+      ? {
+          source: 'boardflow' as const,
+          itemKey: startThread.issueIdentifier,
+          title: startThread.title,
+          url: startThread.url,
+        }
+      : null
+  );
 
   $effect(() => {
     if (!data?.visible || data.unseenCount === 0) return;
@@ -252,6 +265,25 @@
                     Open chat
                   </a>
                 {/if}
+                {#if thread.linkedPlan && data.handlingProjectId}
+                  <a
+                    href="/projects/{data.handlingProjectId}/plans/{thread.linkedPlan.uuid}"
+                    class="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
+                    title={thread.linkedPlan.title ?? undefined}
+                  >
+                    Plan {thread.linkedPlan.planId}
+                  </a>
+                {:else if thread.issueIdentifier && data.handlingProjectId}
+                  <button
+                    type="button"
+                    class="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted disabled:opacity-50"
+                    disabled={isBusy}
+                    onclick={() => (startThread = thread)}
+                    title="Import the issue as a tim plan and start work on it"
+                  >
+                    Start...
+                  </button>
+                {/if}
                 {#if data.handlingProjectId}
                   <SessionChatButton
                     target={{
@@ -394,4 +426,16 @@
       </ul>
     {/if}
   </section>
+
+  {#if data.handlingProjectId}
+    <TriageStartDialog
+      projectId={data.handlingProjectId}
+      item={startItem}
+      onclose={() => (startThread = null)}
+      onstarted={() => {
+        startThread = null;
+        void inboxQuery.refresh().catch(() => {});
+      }}
+    />
+  {/if}
 {/if}

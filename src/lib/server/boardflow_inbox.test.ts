@@ -20,6 +20,7 @@ import {
   BoardflowInboxRunner,
   boardflowReplyIdempotencyKey,
   dismissBoardflowInboxThread,
+  getBoardflowLinkedPlans,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply,
 } from './boardflow_inbox.js';
@@ -345,5 +346,36 @@ describe('Boardflow inbox server', () => {
   test('idempotency keys differ for different text', () => {
     expect(boardflowReplyIdempotencyKey(1, 'a')).not.toBe(boardflowReplyIdempotencyKey(1, 'b'));
     expect(boardflowReplyIdempotencyKey(1, 'a')).toBe(boardflowReplyIdempotencyKey(1, 'a'));
+  });
+});
+
+describe('getBoardflowLinkedPlans', () => {
+  test('maps Boardflow issue keys to the first plan that links them', () => {
+    const linked = getBoardflowLinkedPlans([
+      {
+        plan_id: 1,
+        uuid: 'u1',
+        title: 'First',
+        issue: JSON.stringify([
+          'https://github.com/acme/repo/issues/3',
+          'https://board.example.com/issues/bf-12',
+        ]),
+      },
+      {
+        plan_id: 2,
+        uuid: 'u2',
+        title: 'Second',
+        issue: JSON.stringify(['https://board.example.com/issues/BF-12/']),
+      },
+      {
+        plan_id: 3,
+        uuid: 'u3',
+        title: null,
+        issue: JSON.stringify(['https://board.example.com/threads/t_abc123']),
+      },
+      { plan_id: 4, uuid: 'u4', title: 'No issue', issue: null },
+      { plan_id: 5, uuid: 'u5', title: 'Bad JSON', issue: 'not json' },
+    ]);
+    expect([...linked.entries()]).toEqual([['BF-12', { planId: 1, uuid: 'u1', title: 'First' }]]);
   });
 });

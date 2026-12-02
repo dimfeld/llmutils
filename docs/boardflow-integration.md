@@ -141,6 +141,7 @@ Boardflow is the source of truth:
 
 - **Send reply** posts the text (`POST /threads/{id}/messages` with an `Idempotency-Key`), then acknowledges the open items of the thread. The reply shows your agent attribution, such as "Dan / Coding Agent".
 - **Dismiss** acknowledges the open items without a reply.
+- **Start...** shows on a thread of a Boardflow issue that no plan of the handling project links to. It opens the same dialog as **Start...** on the Triage page: you can change the title and content, add context, and pick regular or simple mode. tim then imports the issue as a plan and starts generate or the agent. When a plan already links to the issue, the thread shows a **Plan N** link instead.
 - When you acknowledge items in Boardflow or with the `board` CLI, the next poll removes them from tim. A preparation that is running for a thread that you handled is stopped.
 - **Discuss...** starts an interactive trunk chat. Its first message has the thread link, the summary, and the draft, and tells the agent to post only after you approve the text. With `autoStartChatForMentions: true`, tim starts this chat by itself when the preparation of a direct mention is ready. **Open chat** then goes to that session.
 

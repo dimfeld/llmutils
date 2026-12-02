@@ -20,6 +20,20 @@ const mocks = vi.hoisted(() => ({
   refreshBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
   sendBoardflowInboxReply: vi.fn(async (): Promise<{ url: string }> => ({ url: 'u' })),
   toast: { error: vi.fn(), success: vi.fn() },
+  getTriageItemDetail: vi.fn(async () => ({
+    source: 'boardflow',
+    itemKey: 'BF-4',
+    title: 'Fix login',
+    url: 'https://board.example.com/issues/BF-4',
+    content: 'Login fails',
+    planId: null,
+    hasTasks: false,
+    simple: false,
+    comments: [],
+  })),
+  prepareTriageItemWork: vi.fn(async () => ({ planUuid: 'plan-1', nextStep: 'generate' })),
+  startGenerate: vi.fn(async () => ({})),
+  startAgent: vi.fn(async () => ({})),
 }));
 
 vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
@@ -31,7 +45,15 @@ vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   sendBoardflowInboxReply: mocks.sendBoardflowInboxReply,
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+  startChat: vi.fn(),
+  startAgent: mocks.startAgent,
+  startGenerate: mocks.startGenerate,
+}));
+vi.mock('$lib/remote/triage_bot.remote.js', () => ({
+  getTriageItemDetail: mocks.getTriageItemDetail,
+  prepareTriageItemWork: mocks.prepareTriageItemWork,
+}));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
 vi.mock('$lib/remote/project_chat_actions.remote.js', () => ({ startProjectChat: vi.fn() }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
@@ -74,6 +96,7 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     replyUrl: null,
     lastEventAt: new Date().toISOString(),
     unseen: true,
+    linkedPlan: null,
     items: [
       {
         id: 10,
@@ -191,5 +214,50 @@ describe('BoardflowInboxSection', () => {
     await expect.element(page.getByRole('alert')).toHaveTextContent(/rejected the credentials/);
     await expect.element(page.getByText(/agent crashed/)).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  test('starts work on an issue that no plan links to', async () => {
+    renderSection(
+      makeResponse({
+        threads: [makeThread({ kind: 'issue', issueIdentifier: 'BF-4', title: 'Fix login' })],
+      })
+    );
+    await page.getByRole('button', { name: 'Start...' }).click();
+    expect(mocks.getTriageItemDetail).toHaveBeenCalledWith({
+      projectId: 7,
+      source: 'boardflow',
+      itemKey: 'BF-4',
+    });
+    await page.getByRole('button', { name: /Import and start generate/ }).click();
+    await vi.waitFor(() =>
+      expect(mocks.startGenerate).toHaveBeenCalledWith({ planUuid: 'plan-1' })
+    );
+    expect(mocks.prepareTriageItemWork).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 7, source: 'boardflow', itemKey: 'BF-4', simple: false })
+    );
+  });
+
+  test('links to the plan instead of offering a start when a plan links the issue', async () => {
+    renderSection(
+      makeResponse({
+        threads: [
+          makeThread({
+            kind: 'issue',
+            issueIdentifier: 'BF-4',
+            linkedPlan: { planId: 42, uuid: 'plan-42', title: 'Fix login' },
+          }),
+        ],
+      })
+    );
+    await expect
+      .element(page.getByRole('link', { name: 'Plan 42' }))
+      .toHaveAttribute('href', '/projects/7/plans/plan-42');
+    await expect.element(page.getByRole('button', { name: 'Start...' })).not.toBeInTheDocument();
+  });
+
+  test('offers no start for a thread without an issue', async () => {
+    renderSection(makeResponse());
+    await expect.element(page.getByRole('heading', { name: 'Boardflow' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Start...' })).not.toBeInTheDocument();
   });
 });

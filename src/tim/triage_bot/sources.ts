@@ -80,7 +80,7 @@ function preview(text: string | null | undefined): string {
     : singleLine;
 }
 
-function parseIssueUrls(value: string | null): string[] {
+export function parseIssueUrls(value: string | null): string[] {
   if (!value) {
     return [];
   }
