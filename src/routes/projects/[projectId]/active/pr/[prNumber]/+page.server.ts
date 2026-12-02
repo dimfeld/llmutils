@@ -3,12 +3,13 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
+  parseRouteProjectId,
 } from '$lib/server/plans_browser.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
   const { db } = await getServerContext();
-  const projectId = Number(params.projectId);
+  const projectId = parseRouteProjectId(params.projectId);
   return {
     chatExecutorOptions: await loadChatExecutorOptionsForProject(db, projectId),
     chatPrompts: await loadChatPromptsForProject(db, projectId),

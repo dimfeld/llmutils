@@ -4,14 +4,16 @@ import { getReviewDetailData } from './review_data.server.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
+  parseRouteProjectId,
 } from '$lib/server/plans_browser.js';
 
 export const load: PageServerLoad = async ({ params }) => {
   const { db, config } = await getServerContext();
   const reviewDetail = await getReviewDetailData(db, params, config);
+  const projectId = parseRouteProjectId(params.projectId);
   return {
     ...reviewDetail,
-    chatExecutorOptions: await loadChatExecutorOptionsForProject(db, Number(params.projectId)),
-    chatPrompts: await loadChatPromptsForProject(db, Number(params.projectId)),
+    chatExecutorOptions: await loadChatExecutorOptionsForProject(db, projectId),
+    chatPrompts: await loadChatPromptsForProject(db, projectId),
   };
 };

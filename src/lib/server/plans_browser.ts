@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import { loadEffectiveConfig } from '$tim/configLoader.js';
+import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
 import { listProjects } from '$tim/db/project.js';
 import { getReviewsByPlanUuid, type ReviewWithIssueCounts } from '$tim/db/review.js';
@@ -90,21 +90,39 @@ export async function loadMediaHostConfiguredForProject(
   }
 }
 
+/** A route project id: a numeric project id, or 'all' for the all-projects view. */
+export type RouteProjectId = number | 'all';
+
+/** Converts a `[projectId]` route param to a RouteProjectId. */
+export function parseRouteProjectId(projectIdParam: string): RouteProjectId {
+  return projectIdParam === 'all' ? 'all' : Number(projectIdParam);
+}
+
+/**
+ * Loads the config for a route project. The all-projects view, and projects with no known git
+ * root, use the global config.
+ */
+async function loadConfigForRouteProject(
+  db: Database,
+  projectId: RouteProjectId
+): Promise<Awaited<ReturnType<typeof loadEffectiveConfig>>> {
+  const cwd = projectId === 'all' ? null : getPreferredProjectGitRoot(db, projectId);
+  if (!cwd) {
+    return loadGlobalConfigForNotifications();
+  }
+  return loadEffectiveConfig(undefined, { cwd });
+}
+
 async function loadExecutorOptionsForProject(
   db: Database,
-  projectId: number,
+  projectId: RouteProjectId,
   description: string,
   select: (
     config: Awaited<ReturnType<typeof loadEffectiveConfig>>
   ) => ChatExecutorOption[] | undefined
 ): Promise<ChatExecutorOption[]> {
-  const cwd = getPreferredProjectGitRoot(db, projectId);
-  if (!cwd) {
-    return DEFAULT_CHAT_EXECUTOR_OPTIONS;
-  }
-
   try {
-    const config = await loadEffectiveConfig(undefined, { cwd });
+    const config = await loadConfigForRouteProject(db, projectId);
     return select(config) ?? DEFAULT_CHAT_EXECUTOR_OPTIONS;
   } catch (err) {
     console.warn(
@@ -116,7 +134,7 @@ async function loadExecutorOptionsForProject(
 
 export async function loadChatExecutorOptionsForProject(
   db: Database,
-  projectId: number
+  projectId: RouteProjectId
 ): Promise<ChatExecutorOption[]> {
   return loadExecutorOptionsForProject(db, projectId, 'Chat', (config) => config.chat);
 }
@@ -124,15 +142,10 @@ export async function loadChatExecutorOptionsForProject(
 /** Loads the named prompts that the Chat dialog shows. Returns an empty list on errors. */
 export async function loadChatPromptsForProject(
   db: Database,
-  projectId: number
+  projectId: RouteProjectId
 ): Promise<ChatPrompt[]> {
-  const cwd = getPreferredProjectGitRoot(db, projectId);
-  if (!cwd) {
-    return [];
-  }
-
   try {
-    const config = await loadEffectiveConfig(undefined, { cwd });
+    const config = await loadConfigForRouteProject(db, projectId);
     return config.chatPrompts ?? [];
   } catch (err) {
     console.warn(
@@ -144,7 +157,7 @@ export async function loadChatPromptsForProject(
 
 export async function loadPrFixExecutorOptionsForProject(
   db: Database,
-  projectId: number
+  projectId: RouteProjectId
 ): Promise<ChatExecutorOption[]> {
   return loadExecutorOptionsForProject(db, projectId, 'PR fix', (config) => config.prFix?.options);
 }

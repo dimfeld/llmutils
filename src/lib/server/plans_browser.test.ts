@@ -10,7 +10,7 @@ import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { createReview } from '$tim/db/review.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
-import { loadEffectiveConfig } from '$tim/configLoader.js';
+import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import type { PlanDetail } from './db_queries.js';
 import {
   getDashboardData,
@@ -42,6 +42,7 @@ const DASHBOARD_PLAN_KEYS = [
 
 vi.mock('$tim/configLoader.js', () => ({
   loadEffectiveConfig: vi.fn(async () => ({})),
+  loadGlobalConfigForNotifications: vi.fn(async () => ({})),
 }));
 
 describe('lib/server/plans_browser', () => {
@@ -56,6 +57,12 @@ describe('lib/server/plans_browser', () => {
 
   beforeEach(() => {
     vi.mocked(loadEffectiveConfig).mockClear();
+    vi.mocked(loadGlobalConfigForNotifications).mockReset();
+    vi.mocked(loadGlobalConfigForNotifications).mockResolvedValue({
+      chat: [{ executor: 'claude-code', model: 'global-chat-model' }],
+      chatPrompts: [{ name: 'Global', prompt: 'Global prompt.' }],
+      prFix: { options: [{ executor: 'codex-cli', model: 'global-fix-model' }] },
+    } as any);
     const dbPath = path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`);
     db = openDatabase(dbPath);
 
@@ -347,6 +354,38 @@ describe('lib/server/plans_browser', () => {
     await expect(loadPrFixExecutorOptionsForProject(db, projectId)).resolves.toEqual([
       { executor: 'claude-code', model: 'opus' },
     ]);
+  });
+
+  test('chat and PR fix loaders use the global config for the all-projects view', async () => {
+    await expect(loadChatExecutorOptionsForProject(db, 'all')).resolves.toEqual([
+      { executor: 'claude-code', model: 'global-chat-model' },
+    ]);
+    await expect(loadChatPromptsForProject(db, 'all')).resolves.toEqual([
+      { name: 'Global', prompt: 'Global prompt.' },
+    ]);
+    await expect(loadPrFixExecutorOptionsForProject(db, 'all')).resolves.toEqual([
+      { executor: 'codex-cli', model: 'global-fix-model' },
+    ]);
+    expect(loadEffectiveConfig).not.toHaveBeenCalled();
+  });
+
+  test('chat loaders use the global config for a project without a git root', async () => {
+    const noRootProjectId = getOrCreateProject(db, 'repo-plans-browser-no-root').id;
+
+    await expect(loadChatExecutorOptionsForProject(db, noRootProjectId)).resolves.toEqual([
+      { executor: 'claude-code', model: 'global-chat-model' },
+    ]);
+    expect(loadEffectiveConfig).not.toHaveBeenCalled();
+  });
+
+  test('chat loaders fall back to defaults when the global config has no choices', async () => {
+    vi.mocked(loadGlobalConfigForNotifications).mockResolvedValue({} as any);
+
+    await expect(loadChatExecutorOptionsForProject(db, 'all')).resolves.toEqual([
+      { executor: 'claude-code' },
+      { executor: 'codex-cli' },
+    ]);
+    await expect(loadChatPromptsForProject(db, 'all')).resolves.toEqual([]);
   });
 
   test('loadPrFixExecutorOptionsForProject falls back to default choices', async () => {
