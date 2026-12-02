@@ -13,6 +13,10 @@ import {
 import { upsertPrStatus, type UpsertPrStatusInput } from '../../tim/db/pr_status.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import {
+  listPendingShepherdBotTriggers,
+  setShepherdBotRunning,
+} from '../../tim/db/shepherd_bot.js';
+import {
   autoEnrollReadyPrs,
   processPrShepherdAfterIngest,
   updatePrShepherdNotifications,
@@ -113,6 +117,50 @@ describe('lib/server/pr_shepherd', () => {
 
       expect(await autoEnrollReadyPrs(db, [readyForReview(1)], { resolveUsername })).toEqual([]);
       expect(getPrShepherd(db, id)?.removed_at).not.toBeNull();
+    });
+
+    test('adds the PR to the shepherd bot', async () => {
+      const id = addPr(1);
+      await autoEnrollReadyPrs(db, [readyForReview(1)], { resolveUsername });
+
+      const shepherd = getPrShepherd(db, id);
+      expect(shepherd?.bot_enabled_at).not.toBeNull();
+      expect(shepherd?.bot_snapshot, 'the baseline snapshot is stored').not.toBeNull();
+    });
+
+    test('adds the PRs below it in a stack to the bot, but not PRs the user removed', async () => {
+      const root = addPr(1, { headBranch: 'stack-1' });
+      const middle = addPr(2, { baseBranch: 'stack-1', headBranch: 'stack-2' });
+      const top = addPr(3, { baseBranch: 'stack-2', headBranch: 'stack-3' });
+      const above = addPr(4, { baseBranch: 'stack-3', headBranch: 'stack-4' });
+      enrollPrShepherd(db, middle, 'auto');
+      removePrShepherd(db, middle);
+      setShepherdBotRunning(db, projectId, true);
+
+      await autoEnrollReadyPrs(db, [readyForReview(3)], { resolveUsername });
+
+      const botEnabled = (id: number): boolean => getPrShepherd(db, id)?.bot_enabled_at != null;
+      expect([root, middle, top, above].map(botEnabled)).toEqual([true, false, true, false]);
+      expect(getPrShepherd(db, middle)?.removed_at, 'the removed PR stays removed').not.toBeNull();
+
+      const [trigger] = listPendingShepherdBotTriggers(db, projectId);
+      expect(trigger.kind).toBe('prs_added');
+      expect(JSON.parse(trigger.details!)).toEqual({ prNumbers: [1, 3] });
+    });
+
+    test('does not add a PR that the user removed to the bot', async () => {
+      const id = addPr(1);
+      enrollPrShepherd(db, id, 'auto');
+      removePrShepherd(db, id);
+
+      await autoEnrollReadyPrs(db, [readyForReview(1)], { resolveUsername });
+      expect(getPrShepherd(db, id)?.bot_enabled_at).toBeNull();
+    });
+
+    test('does not add PRs by other authors to the bot', async () => {
+      const id = addPr(1, { author: 'someone-else' });
+      await autoEnrollReadyPrs(db, [readyForReview(1)], { resolveUsername });
+      expect(getPrShepherd(db, id)).toBeNull();
     });
 
     test('skips PRs when the username cannot be resolved', async () => {

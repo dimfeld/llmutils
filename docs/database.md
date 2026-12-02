@@ -507,7 +507,7 @@ The PR shepherd watches the user's own open PRs until they merge (migration v58)
 
 **Server logic** (`src/lib/server/pr_shepherd.ts`):
 
-- `processPrShepherdAfterIngest()` runs from `ingestWebhookEventsWithInbox()`, so every ingest path does it. It auto-enrolls `prsReadyForReview` entries that the user authored, then calls `updatePrShepherdNotifications()` for the enrolled and updated PRs.
+- `processPrShepherdAfterIngest()` runs from `ingestWebhookEventsWithInbox()`, so every ingest path does it. It auto-enrolls `prsReadyForReview` entries that the user authored and adds them to the shepherd bot with `addStackPathToShepherdBot(..., { source: 'auto' })` (`src/tim/shepherd_bot/membership.ts`). The `auto` source skips PRs in the stack path that the user removed from the list. The `markPrReadyForReview` remote command calls `autoEnrollReadyPrs()` too, so the Tim button works without webhooks. Then it calls `updatePrShepherdNotifications()` for the enrolled and updated PRs.
 - `updatePrShepherdNotifications()` evaluates each PR with the pure `evaluatePrShepherd()` (`src/lib/utils/pr_shepherd.ts`, shared with the UI) after `withRequiredCheckRollupState()`. It compares the current flags (`conflicts`, `ready`) with `notified_flags` and writes a `pr_conflicts` or `pr_ready_to_merge` inbox item for each flag that became true. A flag that clears and later comes back notifies again.
 - `PrShepherdMonitor` is a fallback loop started from `hooks.server.ts`. In webhook mode it runs every 10 minutes and uses the cheap mergeable query; it does a full `refreshPrStatus()` only when that query shows a change. Without webhooks it does a full refresh every 2 minutes. It emits `pr:updated` for changed PRs.
 
@@ -517,7 +517,7 @@ The shepherd bot is an LLM agent that starts fix sessions for watched PR stacks 
 
 **Tables**:
 
-- `pr_shepherd.bot_enabled_at`: set while the bot watches the PR. Enabling the bot also does a manual shepherd enroll. `removePrShepherd()` clears it. `pr_shepherd.bot_snapshot` is the JSON `ShepherdBotPrSnapshot` that the trigger logic saw last.
+- `pr_shepherd.bot_enabled_at`: set while the bot watches the PR. Enabling the bot also enrolls the PR in the shepherd list (`manual` by default; an `auto` enable does not bring back a removed PR and then leaves the bot off). `removePrShepherd()` clears it. `pr_shepherd.bot_snapshot` is the JSON `ShepherdBotPrSnapshot` that the trigger logic saw last.
 - `shepherd_bot_project`: the start/stop flag (`running`) for each project.
 - `shepherd_bot_trigger`: the event queue. `kind` is `pr_changed`, `session_ended`, `recheck`, `bot_started`, or `prs_added`. `details` is kind-specific JSON. `due_at` is the earliest time the trigger can start a run. `run_id` is set when a run takes the trigger. `attempts` counts runs that took the trigger and did not complete.
 - `shepherd_bot_run`: one row for each bot run. `status` is `running`, `completed`, `failed`, or `interrupted`. The bot process writes `pid` and `heartbeat_at`.

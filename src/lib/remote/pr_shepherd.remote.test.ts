@@ -7,7 +7,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { clearGitHubTokenCache } from '$common/github/token.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
-import { upsertPrStatus } from '$tim/db/pr_status.js';
+import { getPrShepherd } from '$tim/db/pr_shepherd.js';
+import { getPrStatusByUrl, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 
 const { refreshPrStatus, setPullRequestDraftState, shepherdPrsRefresh } = vi.hoisted(() => ({
@@ -107,6 +108,19 @@ describe('markPrReadyForReview', () => {
       'https://github.com/example/repo/pull/1'
     );
     expect(shepherdPrsRefresh).toHaveBeenCalled();
+  });
+
+  test('adds the PR to the shepherd list and the shepherd bot', async () => {
+    addPr(1);
+    setPullRequestDraftState.mockResolvedValueOnce(true);
+
+    await markReady(1);
+
+    const id = getPrStatusByUrl(currentDb, 'https://github.com/example/repo/pull/1')!.status.id;
+    const shepherd = getPrShepherd(currentDb, id);
+    expect(shepherd?.source).toBe('auto');
+    expect(shepherd?.removed_at).toBeNull();
+    expect(shepherd?.bot_enabled_at).not.toBeNull();
   });
 
   test('succeeds and updates the list when only the status refresh fails', async () => {

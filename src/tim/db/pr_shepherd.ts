@@ -236,12 +236,16 @@ export function setPrShepherdNotifiedFlags(
  * Turn the shepherd bot on or off for a PR. Turning it on also adds the PR to the shepherd
  * list. `snapshot` is the baseline for the bot trigger logic, so that the bot is not woken
  * for the state that the PR already had when it was added.
+ *
+ * With `source: 'auto'`, a PR that the user removed from the shepherd list is not added
+ * again, and the bot stays off for it.
  */
 export function setPrShepherdBotEnabled(
   db: Database,
   prStatusId: number,
   enabled: boolean,
-  snapshot?: string | null
+  snapshot?: string | null,
+  source: PrShepherdSource = 'manual'
 ): void {
   if (!enabled) {
     db.prepare(
@@ -257,7 +261,9 @@ export function setPrShepherdBotEnabled(
   }
 
   db.transaction(() => {
-    enrollPrShepherd(db, prStatusId, 'manual');
+    if (!enrollPrShepherd(db, prStatusId, source)) {
+      return;
+    }
     db.prepare(
       `
         UPDATE pr_shepherd

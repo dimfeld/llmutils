@@ -18,7 +18,7 @@ import { normalizeGitHubUsername } from '$common/github/username.js';
 import { getServerContext } from '$lib/server/init.js';
 import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
 import { spawnPrRebaseForPrProcess } from '$lib/server/plan_actions.js';
-import { updatePrShepherdNotifications } from '$lib/server/pr_shepherd.js';
+import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '$lib/server/pr_shepherd.js';
 import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
 import { getSessionManager, getShepherdBotRunner } from '$lib/server/session_context.js';
 import {
@@ -164,7 +164,7 @@ export const updateShepherdedPrBranch = command(
 export const markPrReadyForReview = command(
   prTargetSchema,
   async ({ projectId, prNumber }): Promise<{ draft: false }> => {
-    const { db } = await getServerContext();
+    const { db, config } = await getServerContext();
     const pr = await loadOwnOpenPr(projectId, prNumber);
     if (!resolveGitHubToken()) {
       error(400, 'GITHUB_TOKEN not configured');
@@ -187,6 +187,29 @@ export const markPrReadyForReview = command(
         `[pr_shepherd] Failed to refresh ${pr.status.pr_url} after marking it ready`,
         err
       );
+    }
+
+    // Do the same as for a ready_for_review webhook event, so that this also works without
+    // webhooks. When the webhook event comes later, it finds the PR already added.
+    const enrolled = await autoEnrollReadyPrs(
+      db,
+      [
+        {
+          owner: pr.status.owner,
+          repo: pr.status.repo,
+          prNumber: pr.status.pr_number,
+          prUrl: pr.status.pr_url,
+          readyForReviewAt: new Date().toISOString(),
+        },
+      ],
+      { resolveUsername: () => getGitHubUsername({ githubUsername: config.githubUsername }) }
+    );
+    if (enrolled.length > 0) {
+      updatePrShepherdNotifications(db, {
+        prStatusIds: enrolled,
+        sessionManager: tryGetSessionManager(),
+      });
+      getShepherdBotRunner()?.kick();
     }
     notifyPrChanged(db, projectId, pr.status.pr_url);
     return { draft: false };

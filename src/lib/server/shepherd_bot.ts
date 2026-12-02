@@ -18,11 +18,7 @@ import { getGitHubUsername } from '$common/github/user.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { upsertInboxItem } from '$tim/db/inbox_item.js';
 import { reconcileDeadJobs } from '$tim/db/job.js';
-import {
-  getPrShepherd,
-  listBotEnabledShepherdPrs,
-  setPrShepherdBotEnabled,
-} from '$tim/db/pr_shepherd.js';
+import { getPrShepherd, listBotEnabledShepherdPrs } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl, type PrStatusDetail, type PrStatusRow } from '$tim/db/pr_status.js';
 import {
   countLaunchedShepherdBotActions,
@@ -45,9 +41,8 @@ import {
   type ShepherdBotTriggerRow,
 } from '$tim/db/shepherd_bot.js';
 import { resolveShepherdBotSettings } from '$tim/shepherd_bot/settings.js';
-import { findOpenStackForPr, getStackPathToPr } from '$tim/shepherd_bot/stack.js';
+import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import {
-  computeShepherdBotSnapshotForPr,
   enqueueShepherdBotSessionEnded,
   enqueueShepherdBotTriggerForJob,
   getProjectIdForPrStatus,
@@ -753,56 +748,8 @@ export function setShepherdBotRunningForProject(
   }
 }
 
-/**
- * Add the PRs from the root of the stack up to and including `prNumber` to the bot.
- * Returns the PR numbers that were added.
- */
-export function addStackPathToShepherdBot(
-  db: Database,
-  detail: PrStatusDetail,
-  now: Date = new Date()
-): number[] {
-  const stack = findOpenStackForPr(db, detail.status);
-  const path = stack.length > 0 ? getStackPathToPr(stack, detail.status.pr_number) : [];
-  const targets = path.length > 0 ? path : [detail];
-
-  const added: number[] = [];
-  for (const pr of targets) {
-    const shepherd = getPrShepherd(db, pr.status.id);
-    if (shepherd && shepherd.removed_at === null && shepherd.bot_enabled_at !== null) {
-      continue;
-    }
-    setPrShepherdBotEnabled(
-      db,
-      pr.status.id,
-      true,
-      computeShepherdBotSnapshotForPr(db, pr.status.pr_url)
-    );
-    added.push(pr.status.pr_number);
-  }
-
-  const projectId = getProjectIdForPrStatus(db, detail.status);
-  if (added.length > 0 && projectId !== null && isShepherdBotRunning(db, projectId)) {
-    insertShepherdBotTrigger(db, {
-      projectId,
-      kind: 'prs_added',
-      details: { prNumbers: added },
-      dueAt: now,
-    });
-  }
-  return added;
-}
-
-/** Remove every PR in the PR's open stack from the bot. Returns the PR numbers removed. */
-export function removeStackFromShepherdBot(db: Database, detail: PrStatusDetail): number[] {
-  const stack = findOpenStackForPr(db, detail.status);
-  const targets = stack.length > 0 ? stack.map((entry) => entry.pr) : [detail];
-  const removed: number[] = [];
-  for (const pr of targets) {
-    if (getPrShepherd(db, pr.status.id)?.bot_enabled_at != null) {
-      setPrShepherdBotEnabled(db, pr.status.id, false);
-      removed.push(pr.status.pr_number);
-    }
-  }
-  return removed;
-}
+export {
+  addStackPathToShepherdBot,
+  removeStackFromShepherdBot,
+  type AddStackPathToShepherdBotOptions,
+} from '$tim/shepherd_bot/membership.js';

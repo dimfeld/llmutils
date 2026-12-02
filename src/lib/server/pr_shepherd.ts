@@ -31,6 +31,7 @@ import {
 import { getPrimaryWorkspacePath } from './db_queries.js';
 import { getProjectIdsForPrUrls } from './pr_event_utils.js';
 import type { SessionManager } from './session_manager.js';
+import { addStackPathToShepherdBot } from '../../tim/shepherd_bot/membership.js';
 
 /** Fallback refresh interval when webhooks report most changes. */
 const WEBHOOK_MODE_INTERVAL_MS = 10 * 60 * 1000;
@@ -73,8 +74,9 @@ async function resolveUsernameForPr(db: Database, status: PrStatusRow): Promise<
 }
 
 /**
- * Add the user's own PRs that became ready for review to the shepherd list.
- * PRs that the user removed before are not added again.
+ * Add the user's own PRs that became ready for review to the shepherd list and to the
+ * shepherd bot. When a PR is in a stack, the PRs below it are added to the bot too.
+ * PRs that the user removed from the shepherd list before are not added again.
  *
  * Returns the IDs of the PRs that are active in the list after the call.
  */
@@ -104,6 +106,7 @@ export async function autoEnrollReadyPrs(
 
       if (enrollPrShepherd(db, detail.status.id, 'auto')) {
         enrolled.push(detail.status.id);
+        addStackPathToShepherdBot(db, detail, new Date(), { source: 'auto' });
       }
     } catch (err) {
       console.warn(`[pr_shepherd] Failed to auto-enroll ${pr.prUrl}`, err);
