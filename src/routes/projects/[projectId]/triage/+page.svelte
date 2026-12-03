@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
-  import FileTextIcon from '@lucide/svelte/icons/file-text';
   import SessionChatButton from '$lib/components/SessionChatButton.svelte';
   import TriageSettingsPanel from '$lib/components/TriageSettingsPanel.svelte';
   import TriageStartDialog from '$lib/components/TriageStartDialog.svelte';
@@ -213,25 +211,6 @@
         >
           Start...
         </button>
-        {#if planLink}
-          <a
-            href={planLink}
-            class="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-gray-100 dark:hover:bg-gray-800"
-          >
-            <FileTextIcon class="size-3" aria-hidden="true" />
-            Open plan
-          </a>
-        {:else if item.url}
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            class="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-gray-100 dark:hover:bg-gray-800"
-          >
-            <ExternalLinkIcon class="size-3" aria-hidden="true" />
-            Open in {sourceNames[item.source]}
-          </a>
-        {/if}
         {#if data.hasPrimaryWorkspace}
           <SessionChatButton
             target={{ projectId: data.projectId, projectChat: true, trunk: true }}
