@@ -17,10 +17,11 @@ export interface BoardflowInboxPromptContext {
   trunkRef: string;
   thread: BoardflowThreadDetail;
   /** The open inbox items of the thread: the reasons why the user must look at it. */
-  items: readonly Pick<
+  items: readonly (Pick<
     BoardflowInboxItemRow,
     'reason' | 'actor_label' | 'excerpt' | 'board_created_at' | 'message_id'
-  >[];
+  > &
+    Partial<Pick<BoardflowInboxItemRow, 'detail'>>)[];
   /** The display name of the user, when known. */
   userName?: string | null;
 }
@@ -83,7 +84,8 @@ export function buildBoardflowInboxPrompt(context: BoardflowInboxPromptContext):
   lines.push('', '## Why this is in the inbox', '');
   for (const item of context.items) {
     const actor = item.actor_label ?? 'Someone';
-    lines.push(`- ${item.board_created_at}: ${actor} ${describeReason(item.reason)}`);
+    const detail = item.detail ? `: ${item.detail}` : '';
+    lines.push(`- ${item.board_created_at}: ${actor} ${describeReason(item.reason)}${detail}`);
   }
   lines.push('', '## Messages (oldest first)', '');
   if (omitted > 0) {

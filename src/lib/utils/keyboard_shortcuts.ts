@@ -14,6 +14,17 @@ export function isEndSessionShortcut(event: KeyboardEvent): boolean {
   );
 }
 
+/**
+ * Returns true if the event is Alt/Option+C (the Clear Inactive Sessions shortcut on the
+ * sessions page). It applies in text fields too, so Option+C never types "ç" there.
+ * The check uses the physical key code, because on macOS `event.key` is "ç".
+ */
+export function isClearInactiveSessionsShortcut(event: KeyboardEvent): boolean {
+  return (
+    event.code === 'KeyC' && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
+  );
+}
+
 /** Returns true if the event target is a text-entry element where Ctrl+/ would type a character. */
 export function isTypingTarget(event: KeyboardEvent): boolean {
   const target = event.target;

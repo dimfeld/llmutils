@@ -1,4 +1,5 @@
 import type { BoardflowInboxThreadView } from '$lib/remote/boardflow_inbox.remote.js';
+import { humanizeBoardflowValue } from '$common/boardflow/inbox_detail.js';
 
 export const BOARDFLOW_KIND_LABELS: Record<BoardflowInboxThreadView['kind'], string> = {
   conversation: 'Conversation',
@@ -12,11 +13,25 @@ export const BOARDFLOW_KIND_CLASSES: Record<BoardflowInboxThreadView['kind'], st
   update: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
 };
 
-/** A short sentence for one inbox item, such as "Alice mentioned you". */
+/**
+ * A short sentence for one inbox item, such as "Alice mentioned you" or
+ * "GitHub changed the status: In progress → In review".
+ */
 export function describeBoardflowInboxItem(item: {
   reason: string;
   actorLabel: string | null;
+  detail?: string | null;
 }): string {
+  const sentence = describeBoardflowInboxReason(item);
+  return item.detail ? `${sentence}: ${item.detail}` : sentence;
+}
+
+/** A Boardflow issue status such as `in_review`, as "In review". */
+export function formatBoardflowIssueStatus(status: string): string {
+  return humanizeBoardflowValue(status);
+}
+
+function describeBoardflowInboxReason(item: { reason: string; actorLabel: string | null }): string {
   const actor = item.actorLabel ?? 'Someone';
   switch (item.reason) {
     case 'mention':

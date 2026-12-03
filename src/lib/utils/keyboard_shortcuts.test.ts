@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
+  isClearInactiveSessionsShortcut,
   isEndSessionShortcut,
   isTypingTarget,
   handleGlobalShortcuts,
@@ -43,6 +44,32 @@ describe('isEndSessionShortcut', () => {
 
   test('returns false for other keys', () => {
     expect(isEndSessionShortcut(makeKeyEvent('KeyK', { metaKey: true }))).toBe(false);
+  });
+});
+
+describe('isClearInactiveSessionsShortcut', () => {
+  test('returns true for Alt/Option+C', () => {
+    expect(isClearInactiveSessionsShortcut(makeKeyEvent('KeyC', { altKey: true }))).toBe(true);
+  });
+
+  test('returns true in a text field too', () => {
+    expect(
+      isClearInactiveSessionsShortcut(
+        makeKeyEvent('KeyC', { altKey: true }, { tagName: 'TEXTAREA', isContentEditable: false })
+      )
+    ).toBe(true);
+  });
+
+  test('returns false without Alt, with extra modifiers, or for other keys', () => {
+    expect(isClearInactiveSessionsShortcut(makeKeyEvent('KeyC'))).toBe(false);
+    expect(isClearInactiveSessionsShortcut(makeKeyEvent('KeyC', { metaKey: true }))).toBe(false);
+    expect(
+      isClearInactiveSessionsShortcut(makeKeyEvent('KeyC', { altKey: true, shiftKey: true }))
+    ).toBe(false);
+    expect(
+      isClearInactiveSessionsShortcut(makeKeyEvent('KeyC', { altKey: true, metaKey: true }))
+    ).toBe(false);
+    expect(isClearInactiveSessionsShortcut(makeKeyEvent('KeyV', { altKey: true }))).toBe(false);
   });
 });
 

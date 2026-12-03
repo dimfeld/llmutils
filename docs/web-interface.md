@@ -784,6 +784,7 @@ The root layout (`+layout.svelte`) registers a `<svelte:window onkeydown>` handl
 | **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects    | Always active; when on "All Projects", behaves same as Cmd+K                           |
 | **Ctrl+/**                     | Focus the search input on the Plans tab    | Suppressed when focus is in a text input, textarea, select, or contenteditable element |
 | **Cmd+E**                      | Open the End Session confirmation          | Session detail page for an active session; Enter confirms, Escape cancels              |
+| **Alt/Option+C**               | Clear inactive sessions                    | Sessions page, also in text fields (it never types "ç")                                |
 | **Ctrl+1**                     | Navigate to Sessions tab                   | Always active, even in text inputs                                                     |
 | **Ctrl+2**                     | Navigate to Active Work tab                | Always active                                                                          |
 | **Ctrl+3**                     | Navigate to Shepherd tab                   | Always active                                                                          |

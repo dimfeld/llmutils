@@ -1843,6 +1843,22 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 69,
+    // Boardflow inbox: a readable detail of each event, such as "In progress → In review".
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'boardflow_inbox_item')) {
+        return;
+      }
+      const columns = db.prepare('PRAGMA table_info(boardflow_inbox_item)').all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === 'detail')) {
+        db.exec('ALTER TABLE boardflow_inbox_item ADD COLUMN detail TEXT');
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

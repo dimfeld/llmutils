@@ -6,6 +6,7 @@
   import type { Snippet } from 'svelte';
   import type { LayoutData } from './$types';
   import SessionChatButton from '$lib/components/SessionChatButton.svelte';
+  import { isClearInactiveSessionsShortcut } from '$lib/utils/keyboard_shortcuts.js';
 
   let { children, data }: { children: Snippet; data: LayoutData } = $props();
 
@@ -17,7 +18,18 @@
   let hasInactiveSessions = $derived(
     [...sessionManager.sessions.values()].some((s) => s.status !== 'active')
   );
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !isClearInactiveSessionsShortcut(event)) return;
+    // Always stop the key, so that Option+C never types "ç" on this page.
+    event.preventDefault();
+    if (hasInactiveSessions) {
+      void sessionManager.dismissInactiveSessions();
+    }
+  }
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <!-- Left pane: session list; right pane: session detail or empty state -->
 <CollapsibleItemSidebar
@@ -33,6 +45,7 @@
         <button
           class="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
           onclick={() => sessionManager.dismissInactiveSessions()}
+          title="Clear inactive sessions (Alt/Option+C)"
         >
           Clear Inactive
         </button>

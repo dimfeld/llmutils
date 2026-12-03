@@ -10,6 +10,8 @@ export function makeInboxItem(
     actorPersonId?: string;
     createdAt?: string;
     messageId?: string;
+    eventType?: string;
+    payload?: Record<string, unknown>;
   } = {}
 ): BoardflowInboxItem {
   const threadId = options.threadId === undefined ? 't_q1' : options.threadId;
@@ -21,7 +23,7 @@ export function makeInboxItem(
     acknowledged_at: null,
     event: {
       id: `ev_${id}`,
-      type: 'message.created',
+      type: options.eventType ?? 'message.created',
       actor: {
         id: 'a_alice',
         type: 'person',
@@ -36,7 +38,7 @@ export function makeInboxItem(
       thread_id: threadId,
       message_id: options.messageId ?? `m_${id}`,
       project_id: null,
-      payload: {},
+      payload: options.payload ?? {},
       created_at: options.createdAt ?? '2026-12-01T10:00:00.000Z',
     },
     thread: threadId

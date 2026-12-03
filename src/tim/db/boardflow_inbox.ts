@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import type { BoardflowInboxItem, BoardflowInboxReason } from '../../common/boardflow/api.js';
+import { describeBoardflowEventDetail } from '../../common/boardflow/inbox_detail.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -62,6 +63,8 @@ export interface BoardflowInboxItemRow {
   actor_label: string | null;
   message_id: string | null;
   excerpt: string | null;
+  /** A readable detail of the event, such as "In progress → In review". */
+  detail: string | null;
   url: string;
   board_created_at: string;
   board_read_at: string | null;
@@ -143,13 +146,13 @@ export function syncBoardflowInboxItems(
         RETURNING id
       `);
       const findItem = db.prepare(
-        'SELECT id, acknowledged_at, board_read_at FROM boardflow_inbox_item WHERE project_id = ? AND board_item_id = ?'
+        'SELECT id, acknowledged_at, board_read_at, detail FROM boardflow_inbox_item WHERE project_id = ? AND board_item_id = ?'
       );
       const insertItem = db.prepare(`
         INSERT INTO boardflow_inbox_item (
           project_id, thread_row_id, board_item_id, reason, event_type, actor_label,
-          message_id, excerpt, url, board_created_at, board_read_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          message_id, excerpt, detail, url, board_created_at, board_read_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       for (const item of items) {
@@ -175,10 +178,12 @@ export function syncBoardflowInboxItems(
           item.project?.name ?? null
         ) as { id: number };
 
+        const detail = describeBoardflowEventDetail(item.event.type, item.event.payload);
         const existing = findItem.get(projectId, item.id) as {
           id: number;
           acknowledged_at: string | null;
           board_read_at: string | null;
+          detail: string | null;
         } | null;
         if (!existing) {
           insertItem.run(
@@ -190,6 +195,7 @@ export function syncBoardflowInboxItems(
             item.event.actor.label || item.event.actor.display_name,
             item.event.message_id,
             item.excerpt,
+            detail,
             item.url,
             item.created_at,
             item.read_at
@@ -204,11 +210,14 @@ export function syncBoardflowInboxItems(
           ).run(item.read_at, existing.id);
           changed = true;
           touchedThreads.add(threadRow.id);
-        } else if (existing.board_read_at !== item.read_at) {
-          db.prepare('UPDATE boardflow_inbox_item SET board_read_at = ? WHERE id = ?').run(
-            item.read_at,
-            existing.id
-          );
+        } else if (existing.board_read_at !== item.read_at || existing.detail !== detail) {
+          // Items that tim stored before it kept details get them on the next poll.
+          db.prepare(
+            'UPDATE boardflow_inbox_item SET board_read_at = ?, detail = ? WHERE id = ?'
+          ).run(item.read_at, detail, existing.id);
+          if (existing.detail !== detail) {
+            changed = true;
+          }
         }
       }
 

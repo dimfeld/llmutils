@@ -113,6 +113,34 @@ describe('Boardflow inbox DB', () => {
     ).toEqual(['in_2']);
   });
 
+  test('stores a readable detail of each event and fills it in for older rows', () => {
+    const statusChange = makeInboxItem('in_1', {
+      reason: 'status_change',
+      threadId: 't_issue',
+      issue: { identifier: 'BF-7', status: 'open' },
+      eventType: 'issue.status_changed',
+      payload: { from: 'in_progress', to: 'in_review', resolution: null },
+    });
+    syncBoardflowInboxItems(db, projectId, [statusChange, makeInboxItem('in_2')], {
+      complete: true,
+    });
+    const details = (): Record<string, string | null> =>
+      Object.fromEntries(
+        listOpenBoardflowInboxThreads(db, projectId)
+          .flatMap((t) => t.items)
+          .map((item) => [item.board_item_id, item.detail])
+      );
+    expect(details()).toEqual({ in_1: 'In progress → In review', in_2: null });
+
+    // A row that tim stored before it kept details gets one on the next poll.
+    db.prepare('UPDATE boardflow_inbox_item SET detail = NULL').run();
+    const result = syncBoardflowInboxItems(db, projectId, [statusChange, makeInboxItem('in_2')], {
+      complete: true,
+    });
+    expect(result.changed).toBe(true);
+    expect(details()).toEqual({ in_1: 'In progress → In review', in_2: null });
+  });
+
   test('tracks unseen items for the inbox dot', () => {
     syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
     expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);

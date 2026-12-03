@@ -23,6 +23,7 @@
     BOARDFLOW_KIND_CLASSES,
     BOARDFLOW_KIND_LABELS,
     describeBoardflowInboxItem,
+    formatBoardflowIssueStatus,
     describeBoardflowPrepStatus,
   } from './boardflow_inbox_view.js';
 
@@ -227,7 +228,9 @@
                   </span>
                   {#if thread.issueIdentifier}
                     <span class="text-xs text-muted-foreground">
-                      {thread.issueIdentifier}{thread.issueStatus ? ` · ${thread.issueStatus}` : ''}
+                      {thread.issueIdentifier}{thread.issueStatus
+                        ? ` · ${formatBoardflowIssueStatus(thread.issueStatus)}`
+                        : ''}
                     </span>
                   {/if}
                   {#if thread.boardProjectName}

@@ -27,6 +27,8 @@ export interface BoardflowInboxItemView {
   id: number;
   reason: string;
   actorLabel: string | null;
+  /** What changed, such as "In progress → In review" for a status change. */
+  detail: string | null;
   excerpt: string | null;
   url: string;
   createdAt: string;
@@ -82,6 +84,7 @@ function toThreadView(
     id: item.id,
     reason: item.reason,
     actorLabel: item.actor_label,
+    detail: item.detail,
     excerpt: item.excerpt,
     url: item.url,
     createdAt: item.board_created_at,
