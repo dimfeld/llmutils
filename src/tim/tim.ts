@@ -1320,6 +1320,16 @@ program
   });
 
 program
+  .command('config-path')
+  .description(
+    'Print the path to the project tim config (repository config if present, otherwise the external storage config)'
+  )
+  .action(async (options, command) => {
+    const { handleConfigPathCommand } = await import('./commands/show-config.js');
+    await handleConfigPathCommand(options, command).catch(handleCommandError);
+  });
+
+program
   .command('branch-name [planId]')
   .description('Generate a branch name from a plan.')
   .option('--next', 'Use the next plan that is ready to be implemented')

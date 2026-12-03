@@ -1029,7 +1029,12 @@ Start with:
 ```bash
 tim init
 tim show-config
+tim config-path
 ```
+
+`tim config-path` prints the path to the project config file. If the repository has a config in
+`.tim/config/`, it prints that path. Otherwise it prints the external storage path,
+`<tim-config-root>/repositories/<repo>/.rmfilter/config/tim.yml`. The file does not have to exist yet.
 
 Important config areas:
 
