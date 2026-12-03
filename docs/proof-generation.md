@@ -1,6 +1,6 @@
 # Proof Generation
 
-Proof generation is an optional phase that captures demo evidence of a completed plan — screenshots, short videos, written walkthroughs, anything else the project can produce — and attaches the captured files to the plan as artifacts that show up in the tim web UI. It is useful for plans with user-facing changes; for purely backend plans you simply leave it unconfigured and the phase is skipped silently.
+Proof generation is an optional phase that captures demo evidence of a completed plan — screenshots, short videos, written walkthroughs, anything else the project can produce — and attaches the captured files to the plan as artifacts that show up in the tim web UI. It applies to all plans, including backend-only plans: for those, the executor demonstrates the changed code directly (for example, with the CLI, an API call, or a small script). If you do not configure it, the phase is skipped silently.
 
 ## How it works
 
@@ -8,7 +8,7 @@ A single LLM executor session is the orchestrator. The runner does **not** drive
 
 1. Reads the plan from the database (goal, details, task list with completion state).
 2. Lists changed files on the current branch via the same helper that powers the summary phase.
-3. Splices your project-specific `instructions` verbatim into a prompt that also includes the plan context and changed-file list. If the plan details include `Manual Testing Runbooks`, the executor is directed to use those runbooks as the primary demo checklist and produce proof for each runbook.
+3. Splices your project-specific `instructions` verbatim into a prompt that also includes the plan context and changed-file list. If the plan details include `Manual Testing Runbooks`, the executor is directed to use those runbooks as the primary demo checklist and produce proof for each runbook. The executor must always attempt a runtime demonstration, even for short or backend-only plans with no runbooks: it designs its own demo from the goal, tasks, and changed files (for example, a script that calls the changed code). It reports that no proof was possible only after every reasonable approach fails, and it lists those approaches.
 4. Prepares `.tim/proofs` inside the workspace. If the directory already exists, its contents are cleared so stale files from a previous run are not re-attached.
 5. Soft-deletes any prior proof artifacts on the plan (matched by a `tim-proof:` message marker) so reruns do not leave duplicates behind.
 6. Runs the configured executor end-to-end. The executor has full Bash, Write, and Read access — it decides which features to demonstrate, drives whatever tooling makes sense, writes media files into the artifacts directory, copies in any scripts used to generate seed data for the proof run, and finishes by writing a `report.md` summarizing what it did.

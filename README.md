@@ -1292,7 +1292,7 @@ lifecycle:
 
 ## Proof Generation
 
-The optional `proofGeneration` block opts a project into a phase that captures demo evidence (screenshots, videos, written walkthroughs, …) of a completed plan and attaches it to the plan as artifacts. It is most useful for plans with user-facing changes; for purely backend plans the phase is omitted by not configuring it.
+The optional `proofGeneration` block opts a project into a phase that captures demo evidence (screenshots, videos, written walkthroughs, …) of a completed plan and attaches it to the plan as artifacts. It applies to all plans, including backend-only plans, where the executor demonstrates the changed code directly (for example, with the CLI, an API call, or a small script). If the block is not configured, the phase is skipped.
 
 The `instructions` field is **prompt material, not a command**. The configured LLM executor reads the plan goal, details, task list, the changed-file list for the current branch, and your `instructions`, then drives whatever tooling makes sense (Playwright, curl, scripts, dev server, …) on its own to produce evidence files under `.tim/proofs`. When plan details include `Manual Testing Runbooks`, proof generation follows those runbooks first, including per-subplan runbooks, and maps each runbook to evidence in `report.md`. If the executor creates or uses scripts to generate seed data for the proof run, it must copy those scripts into the proof artifacts directory too. The runner only sets up the directory, runs the executor, and attaches every file it finds underneath when the executor is done. The executor finishes by writing a `report.md` that summarizes what was demonstrated.
 
