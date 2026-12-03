@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+  import FileTextIcon from '@lucide/svelte/icons/file-text';
   import SessionChatButton from '$lib/components/SessionChatButton.svelte';
   import TriageSettingsPanel from '$lib/components/TriageSettingsPanel.svelte';
   import TriageStartDialog from '$lib/components/TriageStartDialog.svelte';
@@ -113,6 +114,13 @@
     }
   }
 
+  /** The page of a tim plan item. Its item key is the plan UUID. */
+  function planHref(item: { source: string; itemKey: string }): string | null {
+    return item.source === 'tim'
+      ? `/projects/${data.projectId}/plans/${encodeURIComponent(item.itemKey)}`
+      : null;
+  }
+
   function formatTime(iso: string | null): string {
     if (!iso) return '';
     const date = new Date(iso);
@@ -141,6 +149,7 @@
 {#snippet itemRow(item: TriageCandidateSummary | TriageDeferredSummary, deferred: boolean)}
   {@const labels = detailList(item.details, 'labels')}
   {@const assignees = detailList(item.details, 'assignees')}
+  {@const planLink = planHref(item)}
   <li class="rounded-md border border-border px-3 py-2">
     <div class="flex flex-wrap items-start justify-between gap-2">
       <div class="min-w-0 flex-1">
@@ -151,7 +160,11 @@
           <span class="font-mono text-xs text-muted-foreground">
             {detailText(item.details, 'label') ?? item.itemKey}
           </span>
-          {#if item.url}
+          {#if planLink}
+            <a href={planLink} class="text-sm font-medium text-foreground hover:underline">
+              {item.title}
+            </a>
+          {:else if item.url}
             <a
               href={item.url}
               target="_blank"
@@ -200,7 +213,15 @@
         >
           Start...
         </button>
-        {#if item.url && item.source !== 'tim'}
+        {#if planLink}
+          <a
+            href={planLink}
+            class="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <FileTextIcon class="size-3" aria-hidden="true" />
+            Open plan
+          </a>
+        {:else if item.url}
           <a
             href={item.url}
             target="_blank"
@@ -366,7 +387,11 @@
           <li class="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
             <div class="min-w-0">
               <span class="text-muted-foreground">{sourceNames[item.source]}</span>
-              {#if item.url}
+              {#if planHref(item)}
+                <a href={planHref(item)} class="hover:underline">
+                  {item.title ?? item.itemKey}
+                </a>
+              {:else if item.url}
                 <a href={item.url} target="_blank" rel="noreferrer" class="hover:underline">
                   {item.title ?? item.itemKey}
                 </a>
