@@ -358,6 +358,7 @@ export function buildCiFixPrompt(
     '1. Read every available log and diagnose the root cause of every failing check, whether the check is required or not. For checks without logs, investigate using the provided details URL.',
     '2. Present a numbered summary of every failure with its diagnosis and a proposed fix. Ask the user what to do about each one, waiting for direction before making changes.',
     '   Exception: when the fix for a REQUIRED failure is deterministic and obvious, apply it without asking for permission. Examples are running the formatter, or updating code to handle a type that has a new member. Show these fixes in the summary as already applied.',
+    '   Before you apply an obvious fix, write a short message that states what you are fixing: the check name, the specific error from the log (the error message, and the file and line when the log gives them), and the cause. Then state the fix. Do not write only a general description such as "fix lint errors" or "update types". For example: "Check `typecheck`: `src/foo.ts:42` error TS2339: Property `bar` does not exist on type `Options`. Cause: `bar` was renamed to `baz` on the base branch. Fix: use `baz`." Use the same details for each applied fix in the summary.',
     ...(options.rebaseStatus
       ? [
           '   Rebase this branch onto the updated base branch before you apply any fix, including the obvious ones. See "Base Branch Updates" above. You do not need to ask the user before you rebase.',

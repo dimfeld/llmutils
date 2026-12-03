@@ -192,7 +192,7 @@ export function buildPrRebasePrompt(
 
   prompt.push(
     '',
-    'As you make edits, describe your reasoning. If it is not clear how to resolve a conflict, stop and ask the user what to do.',
+    'As you make edits, describe your reasoning. Before you resolve each conflict, state what conflicts: the file, and the change on each side (for example, "this branch renamed `foo` to `bar`, and the base branch added a new caller of `foo`"). Then state how you resolve it. If it is not clear how to resolve a conflict, stop and ask the user what to do.',
     ''
   );
 
