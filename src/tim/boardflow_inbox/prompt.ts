@@ -56,23 +56,17 @@ function branchHints(context: BoardflowInboxPromptContext): string[] {
   const hints: string[] = [];
   const prs = context.issuePullRequests ?? [];
   if (prs.length > 0) {
-    hints.push(
-      '   - These pull requests are linked to the issue. Get the branch of a PR with `gh pr view <url> --json headRefName,state`:'
-    );
+    hints.push('   These pull requests are linked to the issue of this thread:');
     for (const pr of prs) {
-      hints.push(`     - ${pr.url} (${pr.state}, ${pr.relation})`);
+      hints.push(`   - ${pr.url} (${pr.state}, ${pr.relation})`);
     }
   }
   const issueKey = context.thread.issue?.identifier;
   if (issueKey) {
     hints.push(
-      `   - Branch names usually end with the issue key in lowercase, such as \`fix-login-${issueKey.toLowerCase()}\`. Search with \`git ls-remote --heads origin '*${issueKey.toLowerCase()}'\`.`,
-      `   - Search the pull requests with \`gh pr list --state all --search "${issueKey}"\`.`
+      `   Branch names for an issue usually end with the issue key in lowercase, such as \`fix-login-${issueKey.toLowerCase()}\`.`
     );
   }
-  hints.push(
-    '   - Look for branch names, PR links, or commit hashes in the messages. Search with `gh pr list --state all --search "<words from the title>"` if necessary.'
-  );
   return hints;
 }
 
@@ -92,9 +86,8 @@ export function buildBoardflowInboxPrompt(context: BoardflowInboxPromptContext):
     '',
     '1. Read the thread below. Find what the people in the thread want from the user.',
     `2. Research the repository ${context.repository} when the answer depends on the code. Read the code of the trunk branch \`${context.trunkRef}\` without changing the working copy, for example with \`git grep <pattern> ${context.trunkRef}\`, \`git show ${context.trunkRef}:<path>\`, and \`git log ${context.trunkRef}\`. The working copy can be on a different branch.`,
-    `3. When the thread is about work that is in progress or done but not merged (for example an issue, a bug fix, or a pull request), try to find the branch of that work. The code on that branch can be different from \`${context.trunkRef}\`. Ways to find it:`,
+    `3. If the thread refers to work that can be in progress or recently done (for example an issue, a fix, a feature, or a pull request), try to find the branch or PR of that work, also when the thread has no linked issue or PR. The code there can be different from \`${context.trunkRef}\`. Use git and \`gh\` as necessary. You can fetch a branch, but do not check it out. If you find nothing, use the trunk branch.`,
     ...branchHints(context),
-    `   When you find the branch, run \`git fetch origin <branch>\` and read it with \`git show origin/<branch>:<path>\`, \`git log ${context.trunkRef}..origin/<branch>\`, and \`git diff ${context.trunkRef}...origin/<branch>\`. Do not check it out. When you find no branch, use the trunk branch. Skip this step when the thread is not about specific work.`,
     '4. Write a short summary, the question that the user must answer, and a draft reply in the voice of the user.',
     '',
     'Rules:',

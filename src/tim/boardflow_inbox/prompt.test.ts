@@ -80,17 +80,7 @@ describe('buildBoardflowInboxPrompt', () => {
       ],
     });
     expect(prompt).toContain('https://github.com/owner/repo/pull/77 (open, closing)');
-    expect(prompt).toContain("'*bf-12'");
-  });
-
-  test('omits the issue branch search when the thread has no issue', () => {
-    const prompt = buildBoardflowInboxPrompt({
-      repository: 'owner/repo',
-      trunkRef: 'origin/main',
-      thread: makeThread(1),
-      items: [],
-    });
-    expect(prompt).not.toContain('git ls-remote');
+    expect(prompt).toContain('fix-login-bf-12');
   });
 });
 
