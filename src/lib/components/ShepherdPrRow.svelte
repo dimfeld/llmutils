@@ -368,18 +368,6 @@
     {#if projectName}
       <span class="shrink-0 text-xs text-muted-foreground">{projectName}</span>
     {/if}
-    {#if pr.status.head_branch}
-      <CopyButton
-        text={pr.status.head_branch}
-        mode="text"
-        label={pr.status.head_branch}
-        className="hidden shrink-0 cursor-pointer font-mono text-[11px] text-muted-foreground/70 hover:text-foreground hover:underline md:inline"
-        copiedClass="text-emerald-600 dark:text-emerald-400"
-        failedClass="text-red-600 dark:text-red-400"
-        title="Copy branch name"
-        ariaLabel={`Copy branch name ${pr.status.head_branch}`}
-      />
-    {/if}
     {#if pr.status.state === 'open' && (!botEnabled || !inStack)}
       <button
         type="button"
@@ -426,6 +414,21 @@
       {/if}
     </button>
   </div>
+
+  {#if pr.status.head_branch}
+    <div class="flex min-w-0 pl-1">
+      <CopyButton
+        text={pr.status.head_branch}
+        mode="text"
+        label={pr.status.head_branch}
+        className="max-w-full cursor-pointer truncate text-left font-mono text-[11px] text-muted-foreground/70 hover:text-foreground hover:underline"
+        copiedClass="text-emerald-600 dark:text-emerald-400"
+        failedClass="text-red-600 dark:text-red-400"
+        title="Copy branch name"
+        ariaLabel={`Copy branch name ${pr.status.head_branch}`}
+      />
+    </div>
+  {/if}
 
   <div class="flex flex-wrap items-center gap-1.5 pl-1">
     {#if shepherded}
