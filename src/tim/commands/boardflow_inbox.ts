@@ -22,10 +22,8 @@ import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
-import type { TimConfig } from '../configSchema.js';
 import { touchWorkspaceInfo } from '../workspace/workspace_info.js';
-import { prepareWorkspaceWithoutRoundTrip } from '../workspace/workspace_roundtrip.js';
-import { setupWorkspace } from '../workspace/workspace_setup.js';
+import { setupTrunkWorkspace } from '../workspace/workspace_setup.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -54,31 +52,6 @@ async function prepareTrunkRef(cwd: string): Promise<string> {
     warn(`Could not find the trunk branch: ${err as Error}. The agent reads HEAD.`);
     return 'HEAD';
   }
-}
-
-/**
- * Lock an auto workspace on the trunk branch for the agent. The agent can switch branches
- * there, so it does not run in the primary workspace. The lock is released when the
- * process exits.
- */
-async function setupPreparationWorkspace(config: TimConfig, cwd: string): Promise<string> {
-  const trunk = await getRemoteTrunkBranch(cwd);
-  const result = await setupWorkspace(
-    {
-      autoWorkspace: true,
-      nonInteractive: true,
-      requireWorkspace: true,
-      checkoutBranch: trunk,
-      createBranch: false,
-      allowPrimaryWorkspaceWhenLocked: false,
-    },
-    cwd,
-    undefined,
-    config,
-    'tim boardflow-inbox prepare'
-  );
-  await prepareWorkspaceWithoutRoundTrip(result.baseDir);
-  return result.baseDir;
 }
 
 /**
@@ -154,7 +127,14 @@ export async function handleBoardflowInboxPrepareCommand(
             })
           : [];
 
-        const baseDir = await setupPreparationWorkspace(config, process.cwd());
+        const baseDir = await setupTrunkWorkspace(
+          process.cwd(),
+          config,
+          'tim boardflow-inbox prepare',
+          {
+            nonInteractive: true,
+          }
+        );
         try {
           touchWorkspaceInfo(baseDir);
         } catch (err) {

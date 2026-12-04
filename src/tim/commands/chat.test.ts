@@ -71,6 +71,7 @@ vi.mock('../workspace/workspace_info.js', () => ({
 
 vi.mock('../workspace/workspace_setup.js', () => ({
   setupWorkspace: vi.fn(),
+  setupTrunkWorkspace: vi.fn(async () => '/repo-root/workspaces/trunk'),
 }));
 
 vi.mock('../workspace/workspace_roundtrip.js', () => ({
@@ -101,10 +102,9 @@ import { watchPlanFile } from '../plan_file_watcher.js';
 import { getGitRoot, getRemoteTrunkBranch } from '../../common/git.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { commitAll } from '../../common/process.js';
-import { setupWorkspace } from '../workspace/workspace_setup.js';
+import { setupTrunkWorkspace, setupWorkspace } from '../workspace/workspace_setup.js';
 import {
   prepareWorkspaceRoundTrip,
-  prepareWorkspaceWithoutRoundTrip,
   runPreExecutionWorkspaceSync,
   runPostExecutionWorkspaceSync,
 } from '../workspace/workspace_roundtrip.js';
@@ -502,32 +502,26 @@ describe('handleChatCommand', () => {
     });
   });
 
-  test('starts trunk chat on the trunk branch without creating a branch', async () => {
+  test('starts trunk chat in a trunk workspace without creating a branch', async () => {
     const chatId = '11111111-1111-4111-8111-111111111111';
     await handleChatCommand('hello', { projectChatId: chatId, trunk: true }, {});
 
-    expect(getRemoteTrunkBranch).toHaveBeenCalledWith('/repo-root');
-    const setupOptions = vi.mocked(setupWorkspace).mock.calls[0]?.[0];
-    expect(setupOptions).toMatchObject({
-      autoWorkspace: true,
-      checkoutBranch: 'main',
-      createBranch: false,
-      requireWorkspace: true,
-      allowPrimaryWorkspaceWhenLocked: false,
+    expect(setupTrunkWorkspace).toHaveBeenCalledWith(
+      '/repo-root',
+      expect.anything(),
+      'tim chat',
+      expect.anything()
+    );
+    expect(setupWorkspace).not.toHaveBeenCalled();
+    expect(vi.mocked(buildExecutorAndLog).mock.calls[0][1]).toMatchObject({
+      baseDir: '/repo-root/workspaces/trunk',
     });
-    expect(setupOptions?.branchName).toBeUndefined();
     expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
       sessionInfo: { projectChatId: chatId, projectChatBranch: undefined },
     });
   });
 
   test('never runs the workspace round trip for a trunk chat', async () => {
-    vi.mocked(setupWorkspace).mockResolvedValueOnce({
-      baseDir: '/repo-root/workspaces/trunk',
-      planFile: '',
-      workspaceTaskId: 'trunk',
-      isNewWorkspace: false,
-    } as any);
     // Even if a round trip were available, a trunk chat must not use it.
     vi.mocked(prepareWorkspaceRoundTrip).mockResolvedValue({
       executionWorkspacePath: '/repo-root/workspaces/trunk',
@@ -536,7 +530,6 @@ describe('handleChatCommand', () => {
 
     await handleChatCommand('hello', { trunk: true }, {});
 
-    expect(prepareWorkspaceWithoutRoundTrip).toHaveBeenCalledWith('/repo-root/workspaces/trunk');
     expect(prepareWorkspaceRoundTrip).not.toHaveBeenCalled();
     expect(runPreExecutionWorkspaceSync).not.toHaveBeenCalled();
     expect(runPostExecutionWorkspaceSync).not.toHaveBeenCalled();

@@ -27,11 +27,10 @@ import {
   getWorkspaceInfoByPath,
   touchWorkspaceInfo,
 } from '../workspace/workspace_info.js';
-import { setupWorkspace } from '../workspace/workspace_setup.js';
+import { setupTrunkWorkspace, setupWorkspace } from '../workspace/workspace_setup.js';
 import {
   materializePlansForExecution,
   prepareWorkspaceRoundTrip,
-  prepareWorkspaceWithoutRoundTrip,
   runPostExecutionWorkspaceSync,
   runPreExecutionWorkspaceSync,
 } from '../workspace/workspace_roundtrip.js';
@@ -287,7 +286,17 @@ export async function handleChatCommand(
     sessionInfo: projectChatId ? { projectChatId, projectChatBranch } : undefined,
     callback: async () => {
       try {
-        if (workspaceMode) {
+        if (options.trunk) {
+          // A trunk chat often moves between branches, for example to rebase a plan. Never
+          // commit or push for it at the end; only the agent does that, when asked.
+          currentBaseDir = await setupTrunkWorkspace(configRepoRoot, workspaceConfig, 'tim chat', {
+            nonInteractive: options.nonInteractive,
+          });
+          if (projectChatId) {
+            updateHeadlessSessionInfo({ workspacePath: currentBaseDir, projectChatBranch });
+          }
+          touchedWorkspacePath = currentBaseDir;
+        } else if (workspaceMode) {
           currentBaseDir = configRepoRoot;
 
           // --plan implies auto-workspace selection when no explicit workspace option is set
@@ -297,9 +306,7 @@ export async function handleChatCommand(
 
           // When --plan is provided, derive branch from plan data.
           let checkoutBranch: string | undefined;
-          if (options.trunk) {
-            checkoutBranch = await getRemoteTrunkBranch(configRepoRoot);
-          } else if (projectChatId) {
+          if (projectChatId) {
             checkoutBranch = options.projectChatFinish
               ? projectChatBranch
               : await getRemoteTrunkBranch(configRepoRoot);
@@ -325,13 +332,12 @@ export async function handleChatCommand(
               autoWorkspace: useAutoWorkspace,
               newWorkspace: options.newWorkspace,
               nonInteractive: options.nonInteractive,
-              requireWorkspace: !!projectChatId || options.trunk === true,
+              requireWorkspace: !!projectChatId,
               planId: currentPlanData?.id,
               planUuid: currentPlanData?.uuid,
               checkoutBranch,
               ...(projectChatBranch ? { branchName: projectChatBranch, createBranch: true } : {}),
-              ...(options.trunk ? { createBranch: false } : {}),
-              allowPrimaryWorkspaceWhenLocked: !projectChatId && !options.trunk,
+              allowPrimaryWorkspaceWhenLocked: !projectChatId,
             },
             currentBaseDir,
             currentPlanFile || undefined,
@@ -345,11 +351,7 @@ export async function handleChatCommand(
           currentPlanFile = workspaceResult.planFile;
           touchedWorkspacePath = currentBaseDir;
 
-          if (options.trunk) {
-            // A trunk chat often moves between branches, for example to rebase a plan. Never
-            // commit or push for it at the end; only the agent does that, when asked.
-            await prepareWorkspaceWithoutRoundTrip(currentBaseDir);
-          } else if (path.resolve(currentBaseDir) !== path.resolve(configRepoRoot)) {
+          if (path.resolve(currentBaseDir) !== path.resolve(configRepoRoot)) {
             roundTripContext = await prepareWorkspaceRoundTrip({
               workspacePath: currentBaseDir,
               workspaceSyncEnabled: options.workspaceSync !== false,

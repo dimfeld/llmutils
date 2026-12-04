@@ -5,6 +5,7 @@ import {
   getGitRoot,
   getJjChangeId,
   getMergeBase,
+  getRemoteTrunkBranch,
   getTrunkBranch,
   getUsingJj,
   getWorkingCopyStatus,
@@ -37,6 +38,7 @@ import type { PlanSchema } from '../planSchema.js';
 import { WorkspaceAutoSelector } from './workspace_auto_selector.js';
 import { findWorkspaceInfosByTaskId, getWorkspaceInfoByPath } from './workspace_info.js';
 import { WorkspaceAlreadyLocked, WorkspaceLock } from './workspace_lock.js';
+import { prepareWorkspaceWithoutRoundTrip } from './workspace_roundtrip.js';
 import {
   createWorkspace,
   mergeWorkspaceDotEnv,
@@ -717,4 +719,34 @@ export async function setupWorkspace(
     isNewWorkspace,
     branchCreatedDuringSetup,
   };
+}
+
+/**
+ * Lock an auto workspace that has the trunk branch checked out, for an agent that can move
+ * between branches. It never uses the primary workspace, and nothing commits or pushes for it
+ * at the end. The lock is released when the process exits. Returns the workspace path.
+ */
+export async function setupTrunkWorkspace(
+  cwd: string,
+  config: TimConfig,
+  commandLabel: string,
+  options: { nonInteractive?: boolean } = {}
+): Promise<string> {
+  const trunk = await getRemoteTrunkBranch(cwd);
+  const result = await setupWorkspace(
+    {
+      autoWorkspace: true,
+      nonInteractive: options.nonInteractive,
+      requireWorkspace: true,
+      checkoutBranch: trunk,
+      createBranch: false,
+      allowPrimaryWorkspaceWhenLocked: false,
+    },
+    cwd,
+    undefined,
+    config,
+    commandLabel
+  );
+  await prepareWorkspaceWithoutRoundTrip(result.baseDir);
+  return result.baseDir;
 }

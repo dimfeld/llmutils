@@ -14,7 +14,7 @@ import { WorkspaceAlreadyLocked, WorkspaceLock } from './workspace_lock.js';
 import * as workspaceManager from './workspace_manager.js';
 import { BranchPrefixValidationError } from '../commands/branch.js';
 import * as planMaterialize from '../plan_materialize.js';
-import { setupWorkspace } from './workspace_setup.js';
+import { setupTrunkWorkspace, setupWorkspace } from './workspace_setup.js';
 import { writePlanFile } from '../plans.js';
 import { setPlanBaseTracking } from '../db/plan.js';
 
@@ -638,6 +638,24 @@ describe('setupWorkspace', () => {
     const lock = await WorkspaceLock.getLockInfo(baseDir);
     expect(lock?.type).toBe('pid');
     expect(lock?.command).toBe('tim generate');
+  });
+
+  test('setupTrunkWorkspace asks for an auto workspace on trunk and never falls back to the current directory', async () => {
+    vi.spyOn(git, 'getRemoteTrunkBranch').mockResolvedValue('main');
+    const selectWorkspaceSpy = vi
+      .spyOn(WorkspaceAutoSelector.prototype, 'selectWorkspace')
+      .mockResolvedValue(null);
+
+    await expect(
+      setupTrunkWorkspace(baseDir, config, 'tim boardflow-inbox prepare', { nonInteractive: true })
+    ).rejects.toThrow('Workspace creation was required but failed');
+
+    expect(selectWorkspaceSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      undefined,
+      expect.objectContaining({ createBranch: false, base: 'main' })
+    );
+    expect(await WorkspaceLock.getLockInfo(baseDir)).toBeNull();
   });
 
   test('throws when auto-workspace selector returns null and requireWorkspace is true', async () => {
