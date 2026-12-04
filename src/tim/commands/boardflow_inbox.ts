@@ -117,6 +117,14 @@ export async function handleBoardflowInboxPrepareCommand(
           });
         }
 
+        const issueKey = thread.issue?.identifier;
+        const issuePullRequests = issueKey
+          ? await api.getIssuePullRequests(issueKey).catch((err: unknown) => {
+              warn(`Could not read the pull requests of ${issueKey}: ${err as Error}`);
+              return [];
+            })
+          : [];
+
         const baseDir = process.cwd();
         const prompt = buildBoardflowInboxPrompt({
           repository: describeRepository(db, threadRow.project_id),
@@ -124,6 +132,7 @@ export async function handleBoardflowInboxPrepareCommand(
           thread,
           items,
           userName: me?.person?.display_name ?? null,
+          issuePullRequests,
         });
 
         const executor = buildExecutorAndLog(

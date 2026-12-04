@@ -62,6 +62,36 @@ describe('buildBoardflowInboxPrompt', () => {
     expect(newMarkers).toHaveLength(1);
     expect(prompt).toContain('origin/main');
   });
+  test('includes the linked pull requests and the issue key for the branch search', () => {
+    const thread = makeThread(1);
+    thread.issue = { identifier: 'BF-12', status: 'in_progress' };
+    const prompt = buildBoardflowInboxPrompt({
+      repository: 'owner/repo',
+      trunkRef: 'origin/main',
+      thread,
+      items: [],
+      issuePullRequests: [
+        {
+          url: 'https://github.com/owner/repo/pull/77',
+          state: 'open',
+          relation: 'closing',
+          source: 'auto',
+        },
+      ],
+    });
+    expect(prompt).toContain('https://github.com/owner/repo/pull/77 (open, closing)');
+    expect(prompt).toContain("'*bf-12'");
+  });
+
+  test('omits the issue branch search when the thread has no issue', () => {
+    const prompt = buildBoardflowInboxPrompt({
+      repository: 'owner/repo',
+      trunkRef: 'origin/main',
+      thread: makeThread(1),
+      items: [],
+    });
+    expect(prompt).not.toContain('git ls-remote');
+  });
 });
 
 describe('parseBoardflowInboxOutput', () => {
