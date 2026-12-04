@@ -1,13 +1,27 @@
+<script lang="ts" module>
+  export interface PrReviewActionsResult {
+    markedReady: boolean;
+    reviewers: string[];
+    timReviewRequested: boolean;
+    convertedToDraft: boolean;
+  }
+</script>
+
 <script lang="ts">
   import UserPlus from '@lucide/svelte/icons/user-plus';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
   import * as Command from '$lib/components/ui/command/index.js';
   import * as Popover from '$lib/components/ui/popover/index.js';
+  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
   import {
     getAssignableReviewersForRepo,
     getRecentReviewersForRepo,
     requestPrReviewers,
+    requestTimReviewLabel,
+    togglePrDraftStatus,
   } from '$lib/remote/pr_status.remote.js';
+  import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
   import { buildReviewerCandidates } from '$lib/utils/reviewer_candidates.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { normalizeGitHubUsername } from '$common/github/username.js';
@@ -18,7 +32,10 @@
     prNumber,
     prUrl,
     exclude,
-    onRequested,
+    draft = false,
+    canToggleDraft = false,
+    hasTimReviewLabel = false,
+    onDone,
     buttonClass = '',
   }: {
     owner: string;
@@ -27,15 +44,30 @@
     prUrl: string;
     /** Logins that cannot be requested, such as the PR author and current reviewers. */
     exclude: string[];
-    onRequested?: (reviewers: string[]) => void;
+    /** True when the PR is a draft. */
+    draft?: boolean;
+    /** True when the current user can change the draft state of the PR. */
+    canToggleDraft?: boolean;
+    /** True when the tim review label is already on the PR. */
+    hasTimReviewLabel?: boolean;
+    /** Called after the selected actions complete. */
+    onDone?: (result: PrReviewActionsResult) => void;
     buttonClass?: string;
   } = $props();
+
+  const prTarget = $derived({ owner, repo, prNumber, prUrl });
 
   let open = $state(false);
   let search = $state('');
   let selected = $state<string[]>([]);
+  let markReady = $state(false);
+  let requestTimReview = $state(false);
   let submitting = $state(false);
+  let convertingToDraft = $state(false);
   let submitError = $state<string | null>(null);
+
+  let showMarkReady = $derived(draft && canToggleDraft);
+  let showConvertToDraft = $derived(!draft && canToggleDraft);
 
   // Load the lists only while the popover is open.
   let recentResource = $derived(open ? getRecentReviewersForRepo({ owner, repo }) : null);
@@ -59,6 +91,25 @@
     candidates.recent.length === 0 && candidates.others.length === 0 && !candidates.typedLogin
   );
 
+  let doMarkReady = $derived(showMarkReady && markReady);
+  let doTimReview = $derived(!hasTimReviewLabel && requestTimReview);
+  let hasActions = $derived(doMarkReady || doTimReview || selected.length > 0);
+  let busy = $derived(submitting || convertingToDraft);
+
+  let submitLabel = $derived.by(() => {
+    const parts: string[] = [];
+    if (doMarkReady) {
+      parts.push('Mark ready');
+    }
+    if (selected.length > 0) {
+      parts.push(`Request ${selected.length} reviewer${selected.length === 1 ? '' : 's'}`);
+    }
+    if (doTimReview) {
+      parts.push(parts.length > 0 ? 'tim review' : 'Request tim review');
+    }
+    return parts.length > 0 ? parts.join(' + ') : 'Select an action';
+  });
+
   function isSelected(login: string): boolean {
     return selectedSet.has(normalizeGitHubUsername(login));
   }
@@ -73,32 +124,84 @@
     submitError = null;
   }
 
-  function handleOpenChange(isOpen: boolean): void {
-    if (!isOpen && !submitting) {
-      search = '';
-      selected = [];
-      submitError = null;
+  function resetForm(): void {
+    search = '';
+    selected = [];
+    // A draft PR usually needs to be ready before reviewers look at it.
+    markReady = draft && canToggleDraft;
+    requestTimReview = false;
+    submitError = null;
+  }
+
+  function handleOpenChange(_isOpen: boolean): void {
+    if (!busy) {
+      resetForm();
     }
   }
 
   async function submit(): Promise<void> {
-    if (selected.length === 0 || submitting) {
+    if (!hasActions || busy) {
       return;
     }
 
     submitting = true;
     submitError = null;
-    const reviewers = [...selected];
+    const result: PrReviewActionsResult = {
+      markedReady: false,
+      reviewers: [],
+      timReviewRequested: false,
+      convertedToDraft: false,
+    };
     try {
-      await requestPrReviewers({ owner, repo, prNumber, prUrl, reviewers });
+      // Mark the PR ready first, so that reviewers get a PR that is ready to review.
+      if (doMarkReady) {
+        await togglePrDraftStatus({ ...prTarget, draft: false });
+        result.markedReady = true;
+        markReady = false;
+      }
+      if (selected.length > 0) {
+        const reviewers = [...selected];
+        await requestPrReviewers({ ...prTarget, reviewers });
+        result.reviewers = reviewers;
+        selected = [];
+      }
+      if (doTimReview) {
+        await requestTimReviewLabel(prTarget);
+        result.timReviewRequested = true;
+        requestTimReview = false;
+      }
       open = false;
-      search = '';
-      selected = [];
-      onRequested?.(reviewers);
+      resetForm();
+      onDone?.(result);
     } catch (err) {
+      // Completed steps are cleared from the form, so a retry runs only the steps that failed.
       submitError = extractRemoteErrorMessage(err);
     } finally {
       submitting = false;
+    }
+  }
+
+  async function convertToDraft(): Promise<void> {
+    if (busy) {
+      return;
+    }
+
+    convertingToDraft = true;
+    submitError = null;
+    try {
+      await togglePrDraftStatus({ ...prTarget, draft: true });
+      open = false;
+      resetForm();
+      onDone?.({
+        markedReady: false,
+        reviewers: [],
+        timReviewRequested: false,
+        convertedToDraft: true,
+      });
+    } catch (err) {
+      submitError = extractRemoteErrorMessage(err);
+    } finally {
+      convertingToDraft = false;
     }
   }
 </script>
@@ -109,7 +212,7 @@
     onSelect={() => toggle(login)}
     data-checked={isSelected(login)}
     aria-selected={isSelected(login)}
-    disabled={submitting}
+    disabled={busy}
   >
     <span class="min-w-0 flex-1 truncate">{login}</span>
   </Command.Item>
@@ -118,13 +221,38 @@
 <Popover.Root bind:open onOpenChange={handleOpenChange}>
   <Popover.Trigger
     class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800 {buttonClass}"
-    title="Request reviews from one or more people"
+    title="Mark the PR ready, request reviewers, or request a tim review"
   >
     <UserPlus class="size-3.5" />
-    Request reviewers
+    Review
+    <ChevronDown class="size-3" />
   </Popover.Trigger>
   <Popover.Content class="w-72 p-0" align="start">
-    <Command.Root shouldFilter={false} class="rounded-lg!">
+    <div class="space-y-2 border-b border-border p-2 text-xs">
+      {#if showMarkReady}
+        <label class="flex items-center gap-2">
+          <Checkbox bind:checked={markReady} disabled={busy} aria-label="Mark ready for review" />
+          <span>Mark ready for review</span>
+        </label>
+      {/if}
+      <label
+        class="flex items-center gap-2"
+        title={hasTimReviewLabel
+          ? `The ${REVIEW_LABEL_NAME} label is on this PR. tim removes it after it posts the review.`
+          : `Add the ${REVIEW_LABEL_NAME} label to request an automatic tim review`}
+      >
+        <Checkbox
+          checked={hasTimReviewLabel || requestTimReview}
+          onCheckedChange={(value) => (requestTimReview = value)}
+          disabled={busy || hasTimReviewLabel}
+          aria-label="Request tim review"
+        />
+        <span class={hasTimReviewLabel ? 'text-muted-foreground' : ''}>
+          {hasTimReviewLabel ? 'tim review requested' : 'Request tim review'}
+        </span>
+      </label>
+    </div>
+    <Command.Root shouldFilter={false} class="rounded-none!">
       <Command.Input placeholder="Search people..." bind:value={search} />
       <Command.List class="max-h-64">
         {#if recentError}
@@ -181,7 +309,7 @@
                 type="button"
                 class="text-muted-foreground hover:text-foreground"
                 aria-label="Remove {login}"
-                disabled={submitting}
+                disabled={busy}
                 onclick={() => toggle(login)}
               >
                 <X class="size-3" />
@@ -196,17 +324,21 @@
       <button
         type="button"
         class="w-full rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={selected.length === 0 || submitting}
+        disabled={!hasActions || busy}
         onclick={submit}
       >
-        {#if submitting}
-          Requesting...
-        {:else if selected.length === 0}
-          Select reviewers
-        {:else}
-          Request {selected.length} reviewer{selected.length === 1 ? '' : 's'}
-        {/if}
+        {submitting ? 'Working...' : submitLabel}
       </button>
+      {#if showConvertToDraft}
+        <button
+          type="button"
+          class="w-full rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
+          disabled={busy}
+          onclick={convertToDraft}
+        >
+          {convertingToDraft ? 'Converting...' : 'Convert to draft'}
+        </button>
+      {/if}
     </div>
   </Popover.Content>
 </Popover.Root>

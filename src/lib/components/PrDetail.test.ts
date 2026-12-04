@@ -227,7 +227,7 @@ describe('PrDetail', () => {
     });
   });
 
-  test('shows the draft toggle only for the authenticated author', async () => {
+  test('shows one review menu in place of the separate review and Watch buttons', async () => {
     const ownPr = await renderWithTooltipProvider(PrDetail, {
       props: {
         pr: createPr(),
@@ -237,19 +237,23 @@ describe('PrDetail', () => {
       },
     });
 
-    expect(ownPr.body).toContain('Convert to draft');
+    expect(ownPr.body).toContain('Mark the PR ready, request reviewers, or request a tim review');
+    expect(ownPr.body).not.toContain('Convert to draft');
+    expect(ownPr.body).not.toContain('Request tim review');
+    expect(ownPr.body).not.toContain('Watch this PR on the shepherd page');
 
-    const otherPr = await renderWithTooltipProvider(PrDetail, {
+    const noToken = await renderWithTooltipProvider(PrDetail, {
       props: {
         pr: createPr(),
         projectId: '123',
-        username: 'bob',
-        tokenConfigured: true,
+        username: 'alice',
+        tokenConfigured: false,
       },
     });
 
-    expect(otherPr.body).not.toContain('Convert to draft');
-    expect(otherPr.body).not.toContain('Mark ready for review');
+    expect(noToken.body).not.toContain(
+      'Mark the PR ready, request reviewers, or request a tim review'
+    );
   });
 
   test('shows Fix Unresolved for the authenticated author when unresolved threads exist', async () => {
