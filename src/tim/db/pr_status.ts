@@ -5,6 +5,7 @@ import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_request
 import { getProjectById } from './project.js';
 import { setPrBody } from './pr_status_content.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
+import { PROOF_ARTIFACT_PREFIX } from '../artifacts/proof.js';
 
 export interface PrStatusRow {
   id: number;
@@ -244,6 +245,8 @@ export interface LinkedPlanSummary {
   planId: number;
   title: string | null;
   branch?: string | null;
+  /** True when the plan has at least one non-deleted proof artifact. */
+  hasProof?: boolean;
 }
 
 function replaceCheckRuns(db: Database, prStatusId: number, checks: StoredPrCheckRunInput[]): void {
@@ -1539,7 +1542,14 @@ export function getLinkedPlansByPrUrl(
           p.uuid AS plan_uuid,
           p.plan_id AS plan_id,
           p.title AS title,
-          p.branch AS branch
+          p.branch AS branch,
+          EXISTS (
+            SELECT 1
+            FROM plan_artifact pa
+            WHERE pa.plan_uuid = p.uuid
+              AND pa.deleted_at IS NULL
+              AND substr(pa.message, 1, ?) = ?
+          ) AS has_proof
         FROM pr_status ps
         INNER JOIN plan_pr pp ON pp.pr_status_id = ps.id
         INNER JOIN plan p ON p.uuid = pp.plan_uuid
@@ -1547,12 +1557,13 @@ export function getLinkedPlansByPrUrl(
         ORDER BY ps.pr_url, p.plan_id, p.uuid
       `
     )
-    .all(...canonicalPrUrls) as Array<{
+    .all(PROOF_ARTIFACT_PREFIX.length, PROOF_ARTIFACT_PREFIX, ...canonicalPrUrls) as Array<{
     pr_url: string;
     plan_uuid: string;
     plan_id: number;
     title: string | null;
     branch: string | null;
+    has_proof: number;
   }>;
 
   const linkedPlans = new Map<string, LinkedPlanSummary[]>();
@@ -1566,6 +1577,7 @@ export function getLinkedPlansByPrUrl(
       planId: row.plan_id,
       title: row.title,
       branch: row.branch,
+      hasProof: row.has_proof === 1,
     });
   }
 

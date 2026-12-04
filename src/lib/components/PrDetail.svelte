@@ -48,6 +48,7 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { tryCanonicalizePrUrl } from '$common/github/identifier_urls.js';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
+  import AppWindow from '@lucide/svelte/icons/app-window';
   import CopyButton from './CopyButton.svelte';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
@@ -927,7 +928,7 @@
         </h3>
         <ul class="space-y-1">
           {#each sortedLinkedPlans as plan (plan.planUuid)}
-            <li>
+            <li class="flex items-center gap-2">
               <a
                 href="/projects/{projectId}/plans/{plan.planUuid}"
                 class="text-sm text-blue-600 hover:underline dark:text-blue-400"
@@ -937,6 +938,17 @@
                   {plan.title}
                 {/if}
               </a>
+              {#if plan.hasProof}
+                <a
+                  href="/projects/{projectId}/plans/{plan.planUuid}/artifacts"
+                  class="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+                  title="View proof"
+                  aria-label={`View proof for plan #${plan.planId}`}
+                >
+                  <AppWindow class="size-3" />
+                  View proof
+                </a>
+              {/if}
             </li>
           {/each}
         </ul>

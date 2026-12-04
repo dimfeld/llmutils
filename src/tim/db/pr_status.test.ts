@@ -33,6 +33,8 @@ import {
   upsertPrStatusMetadata,
 } from './pr_status.js';
 import { nonSyncedUpsertPlan } from './plan.js';
+import { insertArtifact } from './artifact.js';
+import { buildProofArtifactMessage } from '../artifacts/proof.js';
 import { getOrCreateProject } from './project.js';
 
 describe('tim db/pr_status', () => {
@@ -1919,11 +1921,11 @@ describe('tim db/pr_status', () => {
     ]);
 
     expect(links.get('https://github.com/example/repo/pull/401')).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null },
-      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null },
+      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: false },
+      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
     ]);
     expect(links.get('https://github.com/example/repo/pull/402')).toEqual([
-      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null },
+      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
     ]);
     expect(links.has('https://github.com/example/repo/issues/999')).toBe(false);
   });
@@ -1965,7 +1967,57 @@ describe('tim db/pr_status', () => {
     linkPlanToPr(db, 'plan-1', pr.status.id, 'auto');
 
     expect(getLinkedPlansByPrUrl(db, [pr.status.pr_url]).get(pr.status.pr_url)).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null },
+      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: false },
+    ]);
+  });
+
+  test('getLinkedPlansByPrUrl marks plans that have a non-deleted proof artifact', () => {
+    const pr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/405',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 405,
+      title: 'Proof PR',
+      state: 'open',
+      draft: false,
+      lastFetchedAt: '2026-03-20T00:00:00.000Z',
+    });
+    linkPlanToPr(db, 'plan-1', pr.status.id);
+    linkPlanToPr(db, 'plan-2', pr.status.id);
+
+    const baseArtifact = {
+      projectUuid: 'project-uuid',
+      filename: 'proof.html',
+      mimeType: 'text/html',
+      size: 10,
+      sha256: 'abc',
+      storagePath: 'artifacts/proof.html',
+    };
+    // plan-1 has a proof artifact.
+    insertArtifact(db, {
+      ...baseArtifact,
+      uuid: 'artifact-proof-1',
+      planUuid: 'plan-1',
+      message: buildProofArtifactMessage('demo'),
+    });
+    // plan-2 has only a non-proof artifact and a deleted proof artifact.
+    insertArtifact(db, {
+      ...baseArtifact,
+      uuid: 'artifact-other-2',
+      planUuid: 'plan-2',
+      message: 'screenshot',
+    });
+    insertArtifact(db, {
+      ...baseArtifact,
+      uuid: 'artifact-deleted-proof-2',
+      planUuid: 'plan-2',
+      message: buildProofArtifactMessage(),
+      deletedAt: '2026-03-21T00:00:00.000Z',
+    });
+
+    expect(getLinkedPlansByPrUrl(db, [pr.status.pr_url]).get(pr.status.pr_url)).toEqual([
+      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: true },
+      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
     ]);
   });
 

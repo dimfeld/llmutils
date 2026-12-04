@@ -209,7 +209,9 @@ describe('common/github/project_pr_service', () => {
       getLinkedPlansByPrUrl(db, ['https://github.com/example/repo/pull/11']).get(
         'https://github.com/example/repo/pull/11'
       )
-    ).toEqual([{ planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: 'feature/one' }]);
+    ).toEqual([
+      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: 'feature/one', hasProof: false },
+    ]);
   });
 
   test('refreshProjectPrs persists diff stats from full status fetch', async () => {
