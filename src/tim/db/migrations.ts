@@ -1859,6 +1859,51 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 70,
+    // Before GraphQL bot logins got the `[bot]` suffix, some bot reviews and review requests
+    // were stored without it. Closed and merged PRs are not fetched again, so those rows stayed
+    // and the bots showed in the reviewer picker. When the same login is also stored with the
+    // suffix, it is a bot: add the suffix to the old rows.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      const loginColumns = [
+        { table: 'pr_review', column: 'author' },
+        { table: 'pr_review_request', column: 'reviewer' },
+        { table: 'pr_review_thread_comment', column: 'author' },
+      ].filter(({ table }) => tableExists(db, table));
+      if (loginColumns.length === 0) {
+        return;
+      }
+
+      const allLogins = loginColumns
+        .map(({ table, column }) => `SELECT ${column} AS login FROM ${table}`)
+        .join(' UNION ALL ');
+      db.exec(`
+        CREATE TEMP TABLE migration_bot_login AS
+          SELECT DISTINCT LOWER(substr(login, 1, length(login) - 5)) AS base
+          FROM (${allLogins})
+          WHERE LOWER(login) LIKE '%[bot]' AND length(login) > 5
+      `);
+      try {
+        for (const { table, column } of loginColumns) {
+          // pr_review_request has a unique (pr_status_id, reviewer) index. A row that cannot be
+          // renamed collides with a row that already has the suffix, so remove it.
+          db.exec(`
+            UPDATE OR IGNORE ${table}
+              SET ${column} = ${column} || '[bot]'
+              WHERE LOWER(${column}) IN (SELECT base FROM migration_bot_login)
+          `);
+          db.exec(`
+            DELETE FROM ${table}
+              WHERE LOWER(${column}) IN (SELECT base FROM migration_bot_login)
+          `);
+        }
+      } finally {
+        db.exec('DROP TABLE migration_bot_login');
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

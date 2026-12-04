@@ -1,7 +1,7 @@
 import { normalizeGitHubUsername } from '$common/github/username.js';
 
 export interface ReviewerCandidateInput {
-  /** Recent reviewers in the repository, most recent first. */
+  /** Recent reviewers in the repository, in any order. */
   recent: readonly string[];
   /** All assignable users in the repository, or null when the list is not loaded. */
   all: readonly string[] | null;
@@ -28,9 +28,13 @@ export function isValidGitHubLogin(value: string): boolean {
   return GITHUB_LOGIN_PATTERN.test(value);
 }
 
+function sortLogins(logins: string[]): string[] {
+  return logins.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
 /**
  * Builds the reviewer picker's groups. Recent reviewers come first, then other assignable
- * users. Excluded logins are left out. Names compare case-insensitively, and a leading `@`
+ * users. Each group is sorted alphabetically, case-insensitively. Excluded logins are left out. Names compare case-insensitively, and a leading `@`
  * in the search text is ignored.
  */
 export function buildReviewerCandidates(input: ReviewerCandidateInput): ReviewerCandidates {
@@ -56,8 +60,8 @@ export function buildReviewerCandidates(input: ReviewerCandidateInput): Reviewer
     return result;
   };
 
-  const recent = take(input.recent);
-  const others = take(input.all ?? []);
+  const recent = sortLogins(take(input.recent));
+  const others = sortLogins(take(input.all ?? []));
 
   const normalizedTyped = normalizeGitHubUsername(search);
   const typedLogin =

@@ -351,7 +351,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(69);
+    expect(version?.version).toBe(70);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -754,7 +754,7 @@ describe('tim db/database', () => {
         revision: 9,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 69 }
+        { version: 70 }
       );
       expect(
         db
@@ -768,6 +768,61 @@ describe('tim db/database', () => {
           .all()
           .map((row) => row.name)
       ).toContain('structural_review_at');
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test('runMigrations v70 adds the [bot] suffix to old bot reviewer logins', () => {
+    const db = new Database(':memory:');
+    try {
+      runMigrations(db);
+      const insertPr = db.prepare(
+        `INSERT INTO pr_status (pr_url, owner, repo, pr_number, state, draft, last_fetched_at)
+         VALUES (?, 'example', 'repo', ?, 'merged', 0, '2026-10-14T00:00:00.000Z')`
+      );
+      const pr1 = Number(insertPr.run('https://github.com/example/repo/pull/1', 1).lastInsertRowid);
+      const pr2 = Number(insertPr.run('https://github.com/example/repo/pull/2', 2).lastInsertRowid);
+
+      const insertReview = db.prepare(
+        "INSERT INTO pr_review (pr_status_id, author, state) VALUES (?, ?, 'COMMENTED')"
+      );
+      insertReview.run(pr1, 'review-bot');
+      insertReview.run(pr2, 'review-bot[bot]');
+      insertReview.run(pr1, 'alice');
+      // A plain user whose name only looks like a bot base name stays unchanged.
+      insertReview.run(pr1, 'Copilot');
+
+      const insertRequest = db.prepare(
+        `INSERT INTO pr_review_request (pr_status_id, reviewer, last_event_at, requested_at)
+         VALUES (?, ?, '2026-10-14T00:00:00.000Z', '2026-10-14T00:00:00.000Z')`
+      );
+      // On pr2 both spellings exist, so the old row is removed.
+      insertRequest.run(pr1, 'Review-Bot');
+      insertRequest.run(pr2, 'review-bot');
+      insertRequest.run(pr2, 'review-bot[bot]');
+      insertRequest.run(pr2, 'bob');
+
+      db.run('UPDATE schema_version SET version = 69');
+      runMigrations(db);
+
+      expect(
+        db
+          .query<{ author: string }, []>('SELECT author FROM pr_review ORDER BY id')
+          .all()
+          .map((row) => row.author)
+      ).toEqual(['review-bot[bot]', 'review-bot[bot]', 'alice', 'Copilot']);
+      expect(
+        db
+          .query<{ pr_status_id: number; reviewer: string }, []>(
+            'SELECT pr_status_id, reviewer FROM pr_review_request ORDER BY pr_status_id, reviewer'
+          )
+          .all()
+      ).toEqual([
+        { pr_status_id: pr1, reviewer: 'Review-Bot[bot]' },
+        { pr_status_id: pr2, reviewer: 'bob' },
+        { pr_status_id: pr2, reviewer: 'review-bot[bot]' },
+      ]);
     } finally {
       db.close(false);
     }
@@ -817,7 +872,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(69);
+    expect(version?.version).toBe(70);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -949,7 +1004,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(69);
+      expect(schemaVersion?.version).toBe(70);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1100,7 +1155,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(69);
+      expect(schemaVersion?.version).toBe(70);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1421,7 +1476,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(69);
+      ).toBe(70);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1929,7 +1984,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(69);
+      ).toBe(70);
 
       const syncOperationColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('sync_operation')")

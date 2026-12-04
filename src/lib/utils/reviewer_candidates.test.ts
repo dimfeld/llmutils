@@ -11,10 +11,22 @@ describe('buildReviewerCandidates', () => {
     });
 
     expect(result).toEqual({
-      recent: ['carol', 'alice'],
+      recent: ['alice', 'carol'],
       others: ['bob', 'dave'],
       typedLogin: null,
     });
+  });
+
+  test('sorts each group alphabetically, ignoring case', () => {
+    const result = buildReviewerCandidates({
+      recent: ['zoe', 'Bob', 'anna'],
+      all: ['yuri', 'Carl', 'dave', 'bea'],
+      exclude: [],
+      search: '',
+    });
+
+    expect(result.recent).toEqual(['anna', 'Bob', 'zoe']);
+    expect(result.others).toEqual(['bea', 'Carl', 'dave', 'yuri']);
   });
 
   test('leaves out excluded logins case-insensitively', () => {
@@ -37,7 +49,7 @@ describe('buildReviewerCandidates', () => {
       search: '@AL',
     });
 
-    expect(result.recent).toEqual(['alice', 'albert']);
+    expect(result.recent).toEqual(['albert', 'alice']);
     expect(result.others).toEqual(['alfred']);
     expect(result.typedLogin).toBe('AL');
   });
