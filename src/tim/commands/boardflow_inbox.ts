@@ -22,6 +22,10 @@ import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
+import type { TimConfig } from '../configSchema.js';
+import { touchWorkspaceInfo } from '../workspace/workspace_info.js';
+import { prepareWorkspaceWithoutRoundTrip } from '../workspace/workspace_roundtrip.js';
+import { setupWorkspace } from '../workspace/workspace_setup.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -53,9 +57,34 @@ async function prepareTrunkRef(cwd: string): Promise<string> {
 }
 
 /**
+ * Lock an auto workspace on the trunk branch for the agent. The agent can switch branches
+ * there, so it does not run in the primary workspace. The lock is released when the
+ * process exits.
+ */
+async function setupPreparationWorkspace(config: TimConfig, cwd: string): Promise<string> {
+  const trunk = await getRemoteTrunkBranch(cwd);
+  const result = await setupWorkspace(
+    {
+      autoWorkspace: true,
+      nonInteractive: true,
+      requireWorkspace: true,
+      checkoutBranch: trunk,
+      createBranch: false,
+      allowPrimaryWorkspaceWhenLocked: false,
+    },
+    cwd,
+    undefined,
+    config,
+    'tim boardflow-inbox prepare'
+  );
+  await prepareWorkspaceWithoutRoundTrip(result.baseDir);
+  return result.baseDir;
+}
+
+/**
  * Prepare one Boardflow inbox thread: read the thread, let an agent research the repository
  * and draft a reply, and store the result. The web server starts this command in the primary
- * workspace of the project that handles the inbox.
+ * workspace of the project that handles the inbox, and the agent runs in an auto workspace.
  */
 export async function handleBoardflowInboxPrepareCommand(
   threadRowIdArg: string,
@@ -125,7 +154,12 @@ export async function handleBoardflowInboxPrepareCommand(
             })
           : [];
 
-        const baseDir = process.cwd();
+        const baseDir = await setupPreparationWorkspace(config, process.cwd());
+        try {
+          touchWorkspaceInfo(baseDir);
+        } catch (err) {
+          warn(`Could not update the last used time of the workspace: ${err as Error}`);
+        }
         const prompt = buildBoardflowInboxPrompt({
           repository: describeRepository(db, threadRow.project_id),
           trunkRef: await prepareTrunkRef(baseDir),

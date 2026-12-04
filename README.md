@@ -148,7 +148,7 @@ boardflowInbox:
 - **Actions.** Edit the draft and select **Send reply** to post it and acknowledge the thread's items in Boardflow. Select **Discuss...** to start an interactive trunk chat that has the thread and the draft. Select **Dismiss** to acknowledge the items without a reply, or **Open in Boardflow** to reply there. On an issue that no plan links to, select **Start...** to import the issue and start work, with the same dialog as the Triage page. When a plan links to the issue, a **Plan N** link shows instead. When you handle a thread in Boardflow, it leaves the tim inbox at the next poll.
 - **Settings.** `pollIntervalSeconds` (default 120), `prepare` (default `true`), `executor` and `model` for the preparation (default `codex-cli` with the shepherd bot model), `autoStartChatForMentions` (default `false`; starts a trunk chat when the preparation of a direct mention is ready), and `chatExecutor` (default `claude-code`).
 
-The web server starts each preparation as `tim boardflow-inbox prepare <id>` in the primary workspace of the project. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md#inbox).
+The web server starts each preparation as `tim boardflow-inbox prepare <id>` in the primary workspace of the project. The command locks an auto workspace on the trunk branch and runs the agent there. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md#inbox).
 
 To see the prompt that a run would use now, run `tim triage-bot prompt` in the repository, or `tim triage-bot prompt --project <id>`. This fetches the items from the enabled sources, but does not start an agent or change anything. The prompt goes to stdout, and the item counts and source errors go to stderr.
 
