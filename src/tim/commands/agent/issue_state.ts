@@ -109,7 +109,8 @@ export async function moveIssuesToInProgressForAgentRun(
       const result = await issueTracker.transitionIssueToInProgressIfReady(issueRef);
       if (result.changed) {
         log(
-          `Moved ${trackerName} issue ${result.identifier} from ${result.fromState} to ${result.toState}.`
+          `Moved ${trackerName} issue ${result.identifier} from ${result.fromState} to ${result.toState}` +
+            (result.assignedTo ? ` and assigned it to ${result.assignedTo}.` : '.')
         );
       } else if (result.reason === 'target-state-missing') {
         warn(

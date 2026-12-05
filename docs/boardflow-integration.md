@@ -84,7 +84,7 @@ The triage bot has a separate source switch for each tracker, so you can turn on
 
 ### Agent runs
 
-When `tim agent` starts, tim moves each linked Boardflow issue that is in `triage` or `open` to `in_progress`. Issues in other statuses do not change. For a child plan, tim also moves the issue of the nearest ancestor plan that is linked to a Boardflow issue, because child plans do not get issues of their own.
+When `tim agent` starts, tim moves each linked Boardflow issue that is in `triage` or `open` to `in_progress`. If the issue has no assignee, tim also assigns it to the person that the Boardflow credentials represent. A team automation without a person does not assign the issue. Issues in other statuses do not change. For a child plan, tim also moves the issue of the nearest ancestor plan that is linked to a Boardflow issue, because child plans do not get issues of their own.
 
 ### Branches and pull requests
 

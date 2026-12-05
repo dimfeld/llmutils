@@ -139,6 +139,8 @@ export interface IssueStateTransitionResult {
   toState?: string;
   /** Whether the issue was updated */
   changed: boolean;
+  /** Name of the person the issue was assigned to, when the transition also assigned it */
+  assignedTo?: string;
   /** Why the issue was not updated */
   reason?: 'not-ready-state' | 'target-state-missing';
   /** Result of moving the parent issue, when the issue was moved and it has a parent */

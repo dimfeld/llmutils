@@ -13,6 +13,7 @@ import {
   BoardflowApiError,
   type BoardflowActorRef,
   type BoardflowIssueStatus,
+  type BoardflowMe,
   type BoardflowMessage,
   type BoardflowPersonRef,
   type BoardflowProject,
@@ -60,6 +61,7 @@ function messageToComment(message: BoardflowMessage): CommentData {
 
 export class BoardflowIssueTrackerClient implements IssueTrackerClient {
   private readonly api: BoardflowApi;
+  private me: Promise<BoardflowMe> | undefined;
 
   constructor(
     private readonly config: IssueTrackerConfig,
@@ -134,9 +136,16 @@ export class BoardflowIssueTrackerClient implements IssueTrackerClient {
           };
         }
 
+        // An unassigned issue is assigned to the person that the credentials represent.
+        const assignee = issue.assignee ? null : await this.myPerson();
+        const body: Record<string, unknown> = { version: thread.version, status: 'in_progress' };
+        if (assignee) {
+          body.assignee_person_id = assignee.id;
+        }
+
         try {
           await this.api.request('PATCH', `/issues/${encodeURIComponent(issue.identifier)}`, {
-            body: { version: thread.version, status: 'in_progress' },
+            body,
           });
         } catch (error) {
           if (error instanceof BoardflowApiError && error.status === 409 && attempt === 0) {
@@ -146,18 +155,33 @@ export class BoardflowIssueTrackerClient implements IssueTrackerClient {
         }
 
         debugLog(`Moved Boardflow issue ${issue.identifier} from ${issue.status} to in_progress`);
-        return {
+        const result: IssueStateTransitionResult = {
           identifier: issue.identifier,
           fromState: issue.status,
           toState: 'in_progress',
           changed: true,
         };
+        if (assignee) {
+          result.assignedTo = assignee.display_name;
+        }
+        return result;
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to update Boardflow issue ${parsed.identifier} status: ${message}`, {
         cause: error,
       });
+    }
+  }
+
+  /** The person that the credentials represent, or null for a team automation. */
+  private async myPerson(): Promise<BoardflowPersonRef | null> {
+    this.me ??= this.api.me();
+    try {
+      return (await this.me).person;
+    } catch (error) {
+      this.me = undefined;
+      throw error;
     }
   }
 

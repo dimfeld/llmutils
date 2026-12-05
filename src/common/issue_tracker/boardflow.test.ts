@@ -93,6 +93,7 @@ describe('BoardflowIssueTrackerClient', () => {
   let requests: RecordedRequest[];
   let thread: any;
   let patchStatus: number[];
+  let mePerson: { id: string; display_name: string; handle: string } | null;
 
   beforeAll(() => {
     server = Bun.serve({
@@ -140,6 +141,9 @@ describe('BoardflowIssueTrackerClient', () => {
           thread = makeThread({ issue: { ...thread.issue, status: body.status } });
           return json({ data: thread });
         }
+        if (req.method === 'GET' && url.pathname === '/api/v1/me') {
+          return json({ data: { actor: actor('Dan', 'dan'), person: mePerson } });
+        }
         if (url.pathname === '/api/v1/threads/BF-403') {
           return new Response(null, { status: 302, headers: { location: '/login' } });
         }
@@ -157,6 +161,7 @@ describe('BoardflowIssueTrackerClient', () => {
     requests = [];
     thread = makeThread();
     patchStatus = [];
+    mePerson = { id: 'u_dan', display_name: 'Dan', handle: 'dan' };
   });
 
   function makeClient(): BoardflowIssueTrackerClient {
@@ -236,6 +241,37 @@ describe('BoardflowIssueTrackerClient', () => {
       toState: 'in_progress',
       changed: true,
     });
+    const patch = requests.find((request) => request.method === 'PATCH');
+    expect(patch?.body).toEqual({ version: 4, status: 'in_progress' });
+    expect(requests.some((request) => request.path === '/api/v1/me')).toBe(false);
+  });
+
+  test('transitionIssueToInProgressIfReady assigns an unassigned issue to the caller', async () => {
+    thread = makeThread({ issue: { ...makeThread().issue, assignee: null } });
+    const result = await makeClient().transitionIssueToInProgressIfReady('BF-12');
+
+    expect(result).toEqual({
+      identifier: 'BF-12',
+      fromState: 'open',
+      toState: 'in_progress',
+      changed: true,
+      assignedTo: 'Dan',
+    });
+    const patch = requests.find((request) => request.method === 'PATCH');
+    expect(patch?.body).toEqual({
+      version: 4,
+      status: 'in_progress',
+      assignee_person_id: 'u_dan',
+    });
+  });
+
+  test('transitionIssueToInProgressIfReady leaves the issue unassigned for a team automation', async () => {
+    thread = makeThread({ issue: { ...makeThread().issue, assignee: null } });
+    mePerson = null;
+    const result = await makeClient().transitionIssueToInProgressIfReady('BF-12');
+
+    expect(result.changed).toBe(true);
+    expect(result.assignedTo).toBeUndefined();
     const patch = requests.find((request) => request.method === 'PATCH');
     expect(patch?.body).toEqual({ version: 4, status: 'in_progress' });
   });
