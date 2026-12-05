@@ -88,6 +88,7 @@ vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
     current: { visible: false, threads: [] },
     refresh: async (): Promise<void> => undefined,
   }),
+  getBoardflowInboxChatOptions: () => ({ current: undefined }),
   markBoardflowInboxSeen: async (): Promise<void> => undefined,
   dismissBoardflowInboxThread: async (): Promise<void> => undefined,
   prepareBoardflowInboxThread: async (): Promise<void> => undefined,

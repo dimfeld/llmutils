@@ -10,6 +10,10 @@ import {
   sendBoardflowInboxReply as sendReply,
 } from '$lib/server/boardflow_inbox.js';
 import { getServerContext } from '$lib/server/init.js';
+import {
+  loadChatExecutorOptionsForProject,
+  loadChatPromptsForProject,
+} from '$lib/server/plans_browser.js';
 import { getBoardflowInboxRunner, getSessionManager } from '$lib/server/session_context.js';
 import {
   countUnseenBoardflowInboxItems,
@@ -22,6 +26,7 @@ import {
   type BoardflowInboxThreadWithItems,
 } from '$tim/db/boardflow_inbox.js';
 import { getPlansByProject } from '$tim/db/plan.js';
+import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
 
 export interface BoardflowInboxItemView {
   id: number;
@@ -160,6 +165,20 @@ export const getBoardflowInbox = query(
 );
 
 /** For the dot on the Inbox tab. */
+/** The chat models and named prompts that the inbox's "Discuss" dialog shows. */
+export const getBoardflowInboxChatOptions = query(
+  z.object({ handlingProjectId: z.number().int().positive() }),
+  async ({
+    handlingProjectId,
+  }): Promise<{ chatExecutorOptions: ChatExecutorOption[]; chatPrompts: ChatPrompt[] }> => {
+    const { db } = await getServerContext();
+    return {
+      chatExecutorOptions: await loadChatExecutorOptionsForProject(db, handlingProjectId),
+      chatPrompts: await loadChatPromptsForProject(db, handlingProjectId),
+    };
+  }
+);
+
 export const getBoardflowInboxDot = query(
   z.object({ projectId: z.string().regex(/^(\d+|all)$/) }),
   async ({ projectId }): Promise<{ hasNew: boolean }> => {

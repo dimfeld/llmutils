@@ -6,6 +6,7 @@
   import {
     dismissBoardflowInboxThread,
     getBoardflowInbox,
+    getBoardflowInboxChatOptions,
     markBoardflowInboxSeen,
     prepareBoardflowInboxThread,
     refreshBoardflowInbox,
@@ -34,6 +35,12 @@
   let inboxQuery = $derived(getBoardflowInbox({ projectId }));
   let data = $derived(inboxQuery.current);
   let threads = $derived(data?.threads ?? []);
+  let chatOptionsQuery = $derived(
+    data?.visible && data.handlingProjectId
+      ? getBoardflowInboxChatOptions({ handlingProjectId: data.handlingProjectId })
+      : null
+  );
+  let chatOptions = $derived(chatOptionsQuery?.current);
 
   /** Threads that had unseen items when they first appeared on this page. */
   let highlighted = new SvelteSet<number>();
@@ -294,6 +301,8 @@
                       projectChat: true,
                       trunk: true,
                     }}
+                    chatExecutorOptions={chatOptions?.chatExecutorOptions}
+                    chatPrompts={chatOptions?.chatPrompts}
                     variant="outline"
                     buttonClass="h-auto px-2 py-1 text-xs"
                     label="Discuss..."

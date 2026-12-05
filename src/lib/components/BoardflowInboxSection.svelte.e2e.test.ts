@@ -14,6 +14,12 @@ const mocks = vi.hoisted(() => ({
     refresh: vi.fn(async (): Promise<void> => undefined),
   },
   getBoardflowInbox: vi.fn(),
+  getBoardflowInboxChatOptions: vi.fn(() => ({
+    current: {
+      chatExecutorOptions: [{ executor: 'claude-code', model: 'opus-configured' }],
+      chatPrompts: [],
+    },
+  })),
   markBoardflowInboxSeen: vi.fn(async (): Promise<void> => undefined),
   dismissBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
   prepareBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
@@ -38,6 +44,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   getBoardflowInbox: mocks.getBoardflowInbox,
+  getBoardflowInboxChatOptions: mocks.getBoardflowInboxChatOptions,
   markBoardflowInboxSeen: mocks.markBoardflowInboxSeen,
   dismissBoardflowInboxThread: mocks.dismissBoardflowInboxThread,
   prepareBoardflowInboxThread: mocks.prepareBoardflowInboxThread,
@@ -161,6 +168,15 @@ describe('BoardflowInboxSection', () => {
       .element(page.getByRole('textbox', { name: 'Reply' }))
       .toHaveValue('Yes, three times.');
     expect(mocks.markBoardflowInboxSeen).toHaveBeenCalled();
+  });
+
+  test('the Discuss dialog shows the chat models of the handling project', async () => {
+    renderSection(makeResponse());
+    await page.getByRole('button', { name: 'Discuss...' }).click();
+    await expect
+      .element(page.getByRole('button', { name: 'opus-configured, Claude', exact: false }))
+      .toBeVisible();
+    expect(mocks.getBoardflowInboxChatOptions).toHaveBeenCalledWith({ handlingProjectId: 7 });
   });
 
   test('sends the edited reply', async () => {
