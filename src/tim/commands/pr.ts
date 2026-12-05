@@ -1288,7 +1288,7 @@ export function buildReviewThreadFixInstructions(
     '3. List the options, with letters (A, B, ...). Usually the options are to fix the item in a specific way, or not to fix it with a reason.',
     '4. Give your recommendation, for example `Recommendation: A`, with a short reason.',
     '',
-    'At the end of the report, tell the user that they can reply "accept all" to use all of your recommendations, or give an answer for each item by its number. If there are no items that need a decision, say so in one line and do not ask the user a question.',
+    'At the end of the report, tell the user that they can reply "lgtm" to accept all of your recommendations, or give an answer for each item by its number. If there are no items that need a decision, say so in one line and do not ask the user a question.',
     '',
     '## After the User Decides',
     '',
