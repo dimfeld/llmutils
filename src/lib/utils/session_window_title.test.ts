@@ -6,13 +6,7 @@ import {
 } from './session_window_title.js';
 
 describe('projectChatLabel', () => {
-  test('labels chats with a chat branch as project chats', () => {
-    expect(projectChatLabel({ projectChatId: 'abc', projectChatBranch: 'chat/abc' })).toBe(
-      'Project Chat'
-    );
-  });
-
-  test('labels chats without a chat branch as trunk chats', () => {
+  test('labels chats with a chat ID as trunk chats', () => {
     expect(projectChatLabel({ projectChatId: 'abc' })).toBe('Trunk Chat');
     expect(formatSessionWindowTitle({ command: 'chat', projectChatId: 'abc' })).toBe('Trunk Chat');
   });

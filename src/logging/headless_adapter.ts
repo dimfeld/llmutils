@@ -873,7 +873,6 @@ export class HeadlessAdapter implements LoggerAdapter {
       linkedPrNumber: this.sessionInfo.linkedPrNumber,
       linkedPrTitle: this.sessionInfo.linkedPrTitle,
       projectChatId: this.sessionInfo.projectChatId,
-      projectChatBranch: this.sessionInfo.projectChatBranch,
       returnTo: this.sessionInfo.returnTo,
       gitRemote: this.sessionInfo.gitRemote,
       startedAt: this.serverStartedAt,

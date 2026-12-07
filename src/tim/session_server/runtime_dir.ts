@@ -21,7 +21,6 @@ export interface SessionInfoFile {
   linkedPrNumber?: number;
   linkedPrTitle?: string;
   projectChatId?: string;
-  projectChatBranch?: string;
   returnTo?: string;
   gitRemote?: string;
   startedAt: string;
@@ -106,9 +105,6 @@ function parseSessionInfoFile(value: unknown): SessionInfoFile {
   if (data.projectChatId != null && typeof data.projectChatId !== 'string') {
     throw new Error('Session info file has invalid projectChatId');
   }
-  if (data.projectChatBranch != null && typeof data.projectChatBranch !== 'string') {
-    throw new Error('Session info file has invalid projectChatBranch');
-  }
   if (data.returnTo != null && typeof data.returnTo !== 'string') {
     throw new Error('Session info file has invalid returnTo');
   }
@@ -137,7 +133,6 @@ function parseSessionInfoFile(value: unknown): SessionInfoFile {
     linkedPrNumber: data.linkedPrNumber as number | undefined,
     linkedPrTitle: data.linkedPrTitle as string | undefined,
     projectChatId: data.projectChatId as string | undefined,
-    projectChatBranch: data.projectChatBranch as string | undefined,
     returnTo: data.returnTo as string | undefined,
     gitRemote: data.gitRemote as string | undefined,
     startedAt: data.startedAt,

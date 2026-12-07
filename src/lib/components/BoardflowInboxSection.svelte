@@ -298,8 +298,7 @@
                   <SessionChatButton
                     target={{
                       projectId: String(data.handlingProjectId),
-                      projectChat: true,
-                      trunk: true,
+                      trunkChat: true,
                     }}
                     chatExecutorOptions={chatOptions?.chatExecutorOptions}
                     chatPrompts={chatOptions?.chatPrompts}

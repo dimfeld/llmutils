@@ -213,7 +213,7 @@
         </button>
         {#if data.hasPrimaryWorkspace}
           <SessionChatButton
-            target={{ projectId: data.projectId, projectChat: true, trunk: true }}
+            target={{ projectId: data.projectId, trunkChat: true }}
             chatExecutorOptions={data.chatExecutorOptions}
             chatPrompts={data.chatPrompts}
             variant="outline"

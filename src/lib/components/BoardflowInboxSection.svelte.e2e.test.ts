@@ -62,7 +62,7 @@ vi.mock('$lib/remote/triage_bot.remote.js', () => ({
   prepareTriageItemWork: mocks.prepareTriageItemWork,
 }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/project_chat_actions.remote.js', () => ({ startProjectChat: vi.fn() }));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));

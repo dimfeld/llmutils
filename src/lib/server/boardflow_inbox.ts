@@ -33,7 +33,7 @@ import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.j
 
 import {
   spawnBoardflowInboxPrepareProcess,
-  spawnProjectChatProcess,
+  spawnTrunkChatProcess,
   type SpawnTargetProcessResult,
 } from './plan_actions.js';
 
@@ -383,10 +383,7 @@ async function defaultStartChat(
   executor: string,
   initialPrompt: string
 ): Promise<SpawnTargetProcessResult> {
-  return spawnProjectChatProcess(chatId, cwd, executor, undefined, {
-    trunk: true,
-    initialPrompt,
-  });
+  return spawnTrunkChatProcess(chatId, cwd, executor, undefined, { initialPrompt });
 }
 
 export function boardflowInboxChatThread(

@@ -3,7 +3,7 @@
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { startChat } from '$lib/remote/plan_actions.remote.js';
   import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
-  import { startProjectChat } from '$lib/remote/project_chat_actions.remote.js';
+  import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
@@ -17,7 +17,7 @@
   export type ChatTarget =
     | { planUuid: string }
     | { projectId: string; prNumber: number }
-    | { projectId: string; projectChat: true; trunk?: boolean };
+    | { projectId: string; trunkChat: true };
 
   let {
     target,
@@ -48,19 +48,8 @@
     buildInitialPrompt?: (request: string | undefined) => string;
   } = $props();
 
-  let subject = $derived(
-    'planUuid' in target
-      ? 'plan'
-      : 'projectChat' in target
-        ? target.trunk
-          ? 'trunk'
-          : 'project'
-        : 'PR'
-  );
-  let buttonLabel = $derived(
-    label ??
-      (subject === 'project' ? 'New project chat' : subject === 'trunk' ? 'Trunk chat' : 'Chat')
-  );
+  let subject = $derived('planUuid' in target ? 'plan' : 'trunkChat' in target ? 'trunk' : 'PR');
+  let buttonLabel = $derived(label ?? (subject === 'trunk' ? 'Trunk chat' : 'Chat'));
   const sessions = useSessionManager();
   const windows = useSessionWindows();
   let chatDialogOpen = $state(false);
@@ -88,9 +77,9 @@
     }
   });
 
-  // Project chats open as a full session page; plan and PR chats open in a floating window.
+  // Trunk chats open as a full session page; plan and PR chats open in a floating window.
   function showSession(connectionId: string): void {
-    if ('projectChat' in target) {
+    if ('trunkChat' in target) {
       void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
     } else {
       windows?.open(connectionId);
@@ -110,12 +99,11 @@
     try {
       const launchTarget = target;
       const result =
-        'projectChat' in launchTarget
-          ? await startProjectChat({
+        'trunkChat' in launchTarget
+          ? await startTrunkChat({
               projectId: Number(launchTarget.projectId),
               executor: option.executor,
               model: option.model,
-              trunk: launchTarget.trunk,
               initialPrompt,
             })
           : 'planUuid' in launchTarget
@@ -139,7 +127,7 @@
         else error = 'A session is starting. Try again when it is ready.';
       } else {
         pending =
-          'projectChat' in launchTarget && 'chatId' in result
+          'trunkChat' in launchTarget && 'chatId' in result
             ? { projectChatId: result.chatId }
             : 'planUuid' in launchTarget
               ? { planUuid: launchTarget.planUuid }

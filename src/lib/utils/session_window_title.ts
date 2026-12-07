@@ -10,30 +10,22 @@ type SessionWindowTitleInfo = Pick<
   | 'linkedPrNumber'
   | 'linkedPrTitle'
   | 'projectChatId'
-  | 'projectChatBranch'
   | 'customTitle'
 >;
 
-/**
- * Label for a project-level chat session, or null when the session is not one. Trunk chats
- * have a chat ID but no chat branch.
- */
+/** Label for a trunk chat session, or null when the session is not one. */
 export function projectChatLabel(
-  sessionInfo: Pick<HeadlessSessionInfo, 'projectChatId' | 'projectChatBranch'>
+  sessionInfo: Pick<HeadlessSessionInfo, 'projectChatId'>
 ): string | null {
-  if (!sessionInfo.projectChatId) return null;
-  return sessionInfo.projectChatBranch ? 'Project Chat' : 'Trunk Chat';
+  return sessionInfo.projectChatId ? 'Trunk Chat' : null;
 }
 
 /**
- * Primary name of a session: the user-assigned title, then the project chat label, then the
+ * Primary name of a session: the user-assigned title, then the trunk chat label, then the
  * command.
  */
 export function sessionDisplayName(
-  sessionInfo: Pick<
-    HeadlessSessionInfo,
-    'command' | 'customTitle' | 'projectChatId' | 'projectChatBranch'
-  >
+  sessionInfo: Pick<HeadlessSessionInfo, 'command' | 'customTitle' | 'projectChatId'>
 ): string {
   return sessionInfo.customTitle || projectChatLabel(sessionInfo) || sessionInfo.command;
 }

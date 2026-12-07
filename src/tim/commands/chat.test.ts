@@ -16,7 +16,6 @@ vi.mock('../plan_repo_root.js', () => ({
 
 vi.mock('../../common/git.js', () => ({
   getGitRoot: vi.fn(),
-  getRemoteTrunkBranch: vi.fn(),
 }));
 
 vi.mock('../../common/process.js', () => ({
@@ -99,7 +98,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { getGitRoot, getRemoteTrunkBranch } from '../../common/git.js';
+import { getGitRoot } from '../../common/git.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { commitAll } from '../../common/process.js';
 import { setupTrunkWorkspace, setupWorkspace } from '../workspace/workspace_setup.js';
@@ -145,7 +144,6 @@ describe('handleChatCommand', () => {
       options.callback()
     );
     vi.mocked(getGitRoot).mockResolvedValue('/repo-root');
-    vi.mocked(getRemoteTrunkBranch).mockResolvedValue('main');
     vi.mocked(resolveRepoRoot).mockResolvedValue('/repo-root');
     vi.mocked(commitAll).mockResolvedValue(0);
     vi.mocked(setupWorkspace).mockImplementation(
@@ -464,7 +462,6 @@ describe('handleChatCommand', () => {
         autoWorkspace: false,
         newWorkspace: undefined,
         nonInteractive: true,
-        requireWorkspace: false,
         planId: undefined,
         planUuid: undefined,
         base: undefined,
@@ -483,25 +480,6 @@ describe('handleChatCommand', () => {
     });
   });
 
-  test('starts project chat on its own branch from origin trunk', async () => {
-    const chatId = '11111111-1111-4111-8111-111111111111';
-    await handleChatCommand('hello', { autoWorkspace: true, projectChatId: chatId }, {});
-
-    expect(getRemoteTrunkBranch).toHaveBeenCalledWith('/repo-root');
-    expect(vi.mocked(setupWorkspace).mock.calls[0]?.[0]).toMatchObject({
-      autoWorkspace: true,
-      checkoutBranch: 'main',
-      branchName: `chat/${chatId}`,
-      createBranch: true,
-      planId: undefined,
-      requireWorkspace: true,
-      allowPrimaryWorkspaceWhenLocked: false,
-    });
-    expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
-      sessionInfo: { projectChatId: chatId, projectChatBranch: `chat/${chatId}` },
-    });
-  });
-
   test('starts trunk chat in a trunk workspace without creating a branch', async () => {
     const chatId = '11111111-1111-4111-8111-111111111111';
     await handleChatCommand('hello', { projectChatId: chatId, trunk: true }, {});
@@ -517,7 +495,7 @@ describe('handleChatCommand', () => {
       baseDir: '/repo-root/workspaces/trunk',
     });
     expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
-      sessionInfo: { projectChatId: chatId, projectChatBranch: undefined },
+      sessionInfo: { projectChatId: chatId },
     });
   });
 
@@ -536,43 +514,22 @@ describe('handleChatCommand', () => {
     expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
   });
 
-  test('rejects --trunk with plan or finish options', async () => {
+  test('rejects --trunk with plan options', async () => {
     await expect(handleChatCommand('hello', { trunk: true, plan: 12 }, {})).rejects.toThrow(
       '--trunk cannot be combined'
     );
-    await expect(
-      handleChatCommand(
-        'hello',
-        {
-          trunk: true,
-          projectChatId: '11111111-1111-4111-8111-111111111111',
-          projectChatFinish: true,
-        },
-        {}
-      )
-    ).rejects.toThrow('--trunk cannot be combined with --project-chat-finish');
     expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
-  test('opens the existing project chat branch for finish work', async () => {
-    const chatId = '11111111-1111-4111-8111-111111111111';
-    await handleChatCommand(
-      'Finish work',
-      { autoWorkspace: true, projectChatId: chatId, projectChatFinish: true, workspaceSync: false },
-      {}
-    );
-
-    expect(getRemoteTrunkBranch).not.toHaveBeenCalled();
-    expect(vi.mocked(setupWorkspace).mock.calls[0]?.[0]).toMatchObject({
-      autoWorkspace: true,
-      checkoutBranch: `chat/${chatId}`,
-      branchName: `chat/${chatId}`,
-      createBranch: true,
-      requireWorkspace: true,
-    });
-    expect(vi.mocked(prepareWorkspaceRoundTrip).mock.calls[0]?.[0]).toMatchObject({
-      workspaceSyncEnabled: false,
-    });
+  test('rejects --project-chat-id without --trunk', async () => {
+    await expect(
+      handleChatCommand(
+        'hello',
+        { autoWorkspace: true, projectChatId: '11111111-1111-4111-8111-111111111111' },
+        {}
+      )
+    ).rejects.toThrow('--project-chat-id requires --trunk');
+    expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
   test('resolves --plan and uses plan data for workspace setup and headless metadata', async () => {

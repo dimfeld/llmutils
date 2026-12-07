@@ -40,8 +40,6 @@ vi.mock('$common/env.js', () => ({
 import {
   buildPlanChatPrompt,
   buildPrChatPrompt,
-  buildProjectChatFinishPrompt,
-  buildProjectChatPrompt,
   buildTrunkChatPrompt,
   formatLogFileName,
   spawnAgentMultiProcess,
@@ -51,8 +49,7 @@ import {
   spawnCiFixProcess,
   spawnChatProcess,
   spawnChatForPrProcess,
-  spawnProjectChatProcess,
-  spawnProjectChatFinishProcess,
+  spawnTrunkChatProcess,
   spawnGenerateProcess,
   spawnPlanReviewGuideProcess,
   spawnPrFixForPrProcess,
@@ -520,39 +517,17 @@ describe('lib/server/plan_actions', () => {
     expect(result).toEqual({ success: true, planId: 189 });
   });
 
-  test('spawnProjectChatProcess launches planless chat in an auto workspace', async () => {
+  test('spawnTrunkChatProcess launches a trunk chat with an initial prompt', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
     const chatId = '11111111-1111-4111-8111-111111111111';
 
-    const resultPromise = spawnProjectChatProcess(chatId, '/tmp/primary-workspace', 'codex');
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(await resultPromise).toEqual({ success: true });
-    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).toEqual([
-      'tim',
-      'chat',
-      expect.stringContaining('current project'),
-      '--executor',
-      'codex',
-      '--auto-workspace',
-      '--project-chat-id',
-      chatId,
-      '--no-terminal-input',
-    ]);
-  });
-
-  test('spawnProjectChatProcess launches a trunk chat with an initial prompt', async () => {
-    const proc = createFakeProcess({ exitCode: null });
-    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
-    const chatId = '11111111-1111-4111-8111-111111111111';
-
-    const resultPromise = spawnProjectChatProcess(
+    const resultPromise = spawnTrunkChatProcess(
       chatId,
       '/tmp/primary-workspace',
       'claude',
       'opus',
       {
-        trunk: true,
         initialPrompt: 'Rebase plan 12',
       }
     );
@@ -565,10 +540,9 @@ describe('lib/server/plan_actions', () => {
       expect.stringContaining('trunk branch'),
       '--executor',
       'claude',
-      '--auto-workspace',
+      '--trunk',
       '--project-chat-id',
       chatId,
-      '--trunk',
       '--model',
       'opus',
       '--no-terminal-input',
@@ -581,7 +555,6 @@ describe('lib/server/plan_actions', () => {
     const builders = [
       ['plan', (initialPrompt?: string) => buildPlanChatPrompt(5, initialPrompt)],
       ['PR', (initialPrompt?: string) => buildPrChatPrompt('https://x/pull/1', initialPrompt)],
-      ['project', buildProjectChatPrompt],
       ['trunk', buildTrunkChatPrompt],
     ] as const;
 
@@ -617,51 +590,6 @@ describe('lib/server/plan_actions', () => {
     expect(workerCommand[2]).toContain('plan 192');
     expect(workerCommand[2]).toContain('Summarize the plan');
     expect(workerCommand).not.toContain('--model');
-  });
-
-  test('starts Codex Luna on the existing chat branch to finish it', async () => {
-    const proc = createFakeProcess({ exitCode: null });
-    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
-    const chatId = '11111111-1111-4111-8111-111111111111';
-
-    const resultPromise = spawnProjectChatFinishProcess({
-      chatId,
-      cwd: '/tmp/primary-workspace',
-      branch: `chat/${chatId}`,
-      trunk: 'main',
-      workflow: 'squash-rebase',
-    });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(await resultPromise).toEqual({ success: true });
-    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).toEqual([
-      'tim',
-      'chat',
-      expect.stringMatching(/Squash the chat commits.*Rebase that commit/s),
-      '--executor',
-      'codex-cli',
-      '--model',
-      'gpt-6-luna',
-      '--auto-workspace',
-      '--project-chat-id',
-      chatId,
-      '--project-chat-finish',
-      '--no-workspace-sync',
-      '--no-terminal-input',
-    ]);
-  });
-
-  test('trunk-based finish squashes before rebasing and keeps the chat branch', () => {
-    const prompt = buildProjectChatFinishPrompt({
-      chatId: '11111111-1111-4111-8111-111111111111',
-      branch: 'chat/example',
-      trunk: 'main',
-      workflow: 'trunk-based',
-    });
-
-    expect(prompt).toContain(
-      'Squash the chat commits into one commit with a descriptive message. Rebase that commit onto the updated `main`.'
-    );
-    expect(prompt).not.toContain('remove `chat/example`');
   });
 
   test('spawnChatProcess passes a configured model to tim chat', async () => {

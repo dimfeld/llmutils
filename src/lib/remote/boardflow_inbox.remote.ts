@@ -57,7 +57,7 @@ export interface BoardflowInboxThreadView {
   draftReply: string | null;
   contextNotes: string | null;
   needsReply: boolean | null;
-  /** The project chat ID of a chat that the inbox started, when there is one. */
+  /** The trunk chat ID of a chat that the inbox started, when there is one. */
   chatId: string | null;
   replySentAt: string | null;
   replyUrl: string | null;

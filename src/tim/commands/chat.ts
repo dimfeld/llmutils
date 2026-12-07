@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { getGitRoot, getRemoteTrunkBranch } from '../../common/git.js';
+import { getGitRoot } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
@@ -64,7 +64,6 @@ export interface ChatCommandOptions {
   commit?: boolean;
   plan?: number;
   projectChatId?: string;
-  projectChatFinish?: boolean;
   trunk?: boolean;
 }
 
@@ -193,9 +192,6 @@ export async function handleChatCommand(
     if (options.plan !== undefined || options.workspace !== undefined || options.newWorkspace) {
       throw new Error('--trunk cannot be combined with --plan, --workspace, or --new-workspace');
     }
-    if (options.projectChatFinish) {
-      throw new Error('--trunk cannot be combined with --project-chat-finish');
-    }
   }
   // Trunk chats run in an auto-selected workspace that has the trunk branch checked out.
   const autoWorkspace = options.autoWorkspace === true || options.trunk === true;
@@ -208,13 +204,9 @@ export async function handleChatCommand(
   const projectChatId = options.projectChatId
     ? z.string().uuid().parse(options.projectChatId)
     : undefined;
-  if (projectChatId && (!autoWorkspace || options.plan !== undefined)) {
-    throw new Error('--project-chat-id requires --auto-workspace and no --plan');
+  if (projectChatId && !options.trunk) {
+    throw new Error('--project-chat-id requires --trunk');
   }
-  if (options.projectChatFinish && !projectChatId) {
-    throw new Error('--project-chat-finish requires --project-chat-id');
-  }
-  const projectChatBranch = projectChatId && !options.trunk ? `chat/${projectChatId}` : undefined;
 
   // Validate that workspace-modifier flags require workspace mode
   if (!workspaceMode) {
@@ -283,7 +275,7 @@ export async function handleChatCommand(
           title: currentPlanData.title,
         }
       : undefined,
-    sessionInfo: projectChatId ? { projectChatId, projectChatBranch } : undefined,
+    sessionInfo: projectChatId ? { projectChatId } : undefined,
     callback: async () => {
       try {
         if (options.trunk) {
@@ -293,7 +285,7 @@ export async function handleChatCommand(
             nonInteractive: options.nonInteractive,
           });
           if (projectChatId) {
-            updateHeadlessSessionInfo({ workspacePath: currentBaseDir, projectChatBranch });
+            updateHeadlessSessionInfo({ workspacePath: currentBaseDir });
           }
           touchedWorkspacePath = currentBaseDir;
         } else if (workspaceMode) {
@@ -306,11 +298,7 @@ export async function handleChatCommand(
 
           // When --plan is provided, derive branch from plan data.
           let checkoutBranch: string | undefined;
-          if (projectChatId) {
-            checkoutBranch = options.projectChatFinish
-              ? projectChatBranch
-              : await getRemoteTrunkBranch(configRepoRoot);
-          } else if (currentPlanData) {
+          if (currentPlanData) {
             if (currentPlanData.branch) {
               checkoutBranch = currentPlanData.branch;
             } else {
@@ -332,12 +320,10 @@ export async function handleChatCommand(
               autoWorkspace: useAutoWorkspace,
               newWorkspace: options.newWorkspace,
               nonInteractive: options.nonInteractive,
-              requireWorkspace: !!projectChatId,
               planId: currentPlanData?.id,
               planUuid: currentPlanData?.uuid,
               checkoutBranch,
-              ...(projectChatBranch ? { branchName: projectChatBranch, createBranch: true } : {}),
-              allowPrimaryWorkspaceWhenLocked: !projectChatId,
+              allowPrimaryWorkspaceWhenLocked: true,
             },
             currentBaseDir,
             currentPlanFile || undefined,
@@ -345,9 +331,6 @@ export async function handleChatCommand(
             'tim chat'
           );
           currentBaseDir = workspaceResult.baseDir;
-          if (projectChatId) {
-            updateHeadlessSessionInfo({ workspacePath: currentBaseDir, projectChatBranch });
-          }
           currentPlanFile = workspaceResult.planFile;
           touchedWorkspacePath = currentBaseDir;
 

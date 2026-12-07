@@ -5,14 +5,14 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { SessionData } from '$lib/types/session.js';
 import { startChat } from '$lib/remote/plan_actions.remote.js';
 import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
-import { startProjectChat } from '$lib/remote/project_chat_actions.remote.js';
+import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
 import { goto } from '$app/navigation';
 import SessionChatButton from './SessionChatButton.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/project_chat_actions.remote.js', () => ({ startProjectChat: vi.fn() }));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open }),
 }));
@@ -153,13 +153,13 @@ describe('review guide chat button', () => {
     expect(startChat).not.toHaveBeenCalled();
   });
 
-  test('navigates to the project chat that was just started', async () => {
+  test('navigates to the trunk chat that was just started', async () => {
     const chatId = '11111111-1111-4111-8111-111111111111';
-    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
-    render(SessionChatButton, { props: { target: { projectId: '7', projectChat: true } } });
-    await page.getByRole('button', { name: 'Chat with project' }).click();
+    vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId });
+    render(SessionChatButton, { props: { target: { projectId: '7', trunkChat: true } } });
+    await page.getByRole('button', { name: 'Start trunk chat' }).click();
     await page.getByRole('button', { name: /Claude Code/ }).click();
-    expect(startProjectChat).toHaveBeenCalledWith({
+    expect(startTrunkChat).toHaveBeenCalledWith({
       projectId: 7,
       executor: 'claude-code',
       model: undefined,
@@ -216,9 +216,9 @@ describe('review guide chat button', () => {
 
   test('starts a trunk chat with an initial prompt', async () => {
     const chatId = '11111111-1111-4111-8111-111111111111';
-    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
+    vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId });
     render(SessionChatButton, {
-      props: { target: { projectId: '7', projectChat: true, trunk: true } },
+      props: { target: { projectId: '7', trunkChat: true } },
     });
     await expect
       .element(page.getByRole('button', { name: 'Start trunk chat' }))
@@ -227,21 +227,20 @@ describe('review guide chat button', () => {
     await expect.element(page.getByRole('heading', { name: 'Start Trunk Chat' })).toBeVisible();
     await page.getByRole('textbox', { name: 'Initial prompt' }).fill('Rebase plan 12');
     await page.getByRole('button', { name: /Claude Code/ }).click();
-    expect(startProjectChat).toHaveBeenCalledWith({
+    expect(startTrunkChat).toHaveBeenCalledWith({
       projectId: 7,
       executor: 'claude-code',
       model: undefined,
-      trunk: true,
       initialPrompt: 'Rebase plan 12',
     });
   });
 
   test('fills the initial prompt from a saved prompt and lets the user edit it', async () => {
     const chatId = '33333333-3333-4333-8333-333333333333';
-    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
+    vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId });
     render(SessionChatButton, {
       props: {
-        target: { projectId: '7', projectChat: true, trunk: true },
+        target: { projectId: '7', trunkChat: true },
         chatPrompts: [
           { name: 'Review changes', prompt: 'Review the latest changes.' },
           { name: 'Explain', prompt: 'Explain this code.' },
@@ -267,11 +266,8 @@ describe('review guide chat button', () => {
     await promptField.click();
     await userEvent.keyboard('{End} Focus on the parser.');
     await page.getByRole('button', { name: /Claude Code/ }).click();
-    expect(startProjectChat).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trunk: true,
-        initialPrompt: 'Explain this code. Focus on the parser.',
-      })
+    expect(startTrunkChat).toHaveBeenCalledWith(
+      expect.objectContaining({ initialPrompt: 'Explain this code. Focus on the parser.' })
     );
   });
 
@@ -284,10 +280,10 @@ describe('review guide chat button', () => {
 
   test('uses a custom label and builds the first message from the request', async () => {
     const chatId = '22222222-2222-4222-8222-222222222222';
-    vi.mocked(startProjectChat).mockResolvedValue({ status: 'started', chatId });
+    vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId });
     render(SessionChatButton, {
       props: {
-        target: { projectId: '7', projectChat: true, trunk: true },
+        target: { projectId: '7', trunkChat: true },
         label: 'Ask agent...',
         dialogTitle: 'Ask about #12',
         buildInitialPrompt: (request: string | undefined) => `Issue #12. ${request ?? 'none'}`,
@@ -297,8 +293,8 @@ describe('review guide chat button', () => {
     await expect.element(page.getByRole('heading', { name: 'Ask about #12' })).toBeVisible();
     await page.getByRole('textbox', { name: 'Initial prompt' }).fill('Close it');
     await page.getByRole('button', { name: /Claude Code/ }).click();
-    expect(startProjectChat).toHaveBeenCalledWith(
-      expect.objectContaining({ trunk: true, initialPrompt: 'Issue #12. Close it' })
+    expect(startTrunkChat).toHaveBeenCalledWith(
+      expect.objectContaining({ initialPrompt: 'Issue #12. Close it' })
     );
   });
 });

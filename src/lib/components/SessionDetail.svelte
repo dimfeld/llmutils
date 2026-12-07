@@ -40,7 +40,6 @@
     type NarrowScreenPane,
   } from './session_detail_state.js';
   import ProcessTree from './ProcessTree.svelte';
-  import ProjectChatFinish from './ProjectChatFinish.svelte';
   import { isLiveProcess } from './process_tree.js';
   import CopyButton from './CopyButton.svelte';
   import { afterNavigate, invalidateAll } from '$app/navigation';
@@ -558,9 +557,6 @@
       </div>
 
       <div class="ml-auto flex shrink-0 items-center gap-2">
-        {#if session.status === 'offline' && session.sessionInfo.projectChatId && session.sessionInfo.projectChatBranch}
-          <ProjectChatFinish {session} />
-        {/if}
         {#if showEndSession}
           {#if confirmingEndSession}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
