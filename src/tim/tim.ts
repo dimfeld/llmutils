@@ -1104,6 +1104,11 @@ program
     '--branch <name>',
     'Check out this existing branch in an auto-selected workspace (cannot be used with --plan)'
   )
+  .option(
+    '--pr-number <number>',
+    'PR number for --branch. If the branch is not on origin (a fork PR), check out the PR ref instead',
+    (value: string) => parsePositiveIntegerOption(value, '--pr-number')
+  )
   .option('--project-chat-id <id>', 'Session ID for a trunk chat that the web interface starts')
   .option('--trunk', 'Run the chat in an auto-selected workspace on the trunk branch')
   .option('--non-interactive', 'Disable interactive terminal input')

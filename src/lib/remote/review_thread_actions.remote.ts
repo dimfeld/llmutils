@@ -607,6 +607,7 @@ export const startPrChat = command(
       return spawnChatForPrProcess(prUrl, cwd, executor, model, sessionEnv, {
         ...(initialPrompt ? { initialPrompt } : {}),
         headBranch: prStatus.status.head_branch,
+        prNumber: prStatus.status.pr_number,
       });
     })
 );

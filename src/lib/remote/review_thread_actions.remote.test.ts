@@ -1667,7 +1667,7 @@ describe('startFixPrThreads', () => {
       'codex',
       undefined,
       { TIM_LINKED_PR_NUMBER: '42' },
-      { headBranch: null }
+      { headBranch: null, prNumber: 42 }
     );
     expect(
       await invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'codex' })
@@ -1706,7 +1706,7 @@ describe('startFixPrThreads', () => {
       'codex-cli',
       'gpt-test',
       { TIM_LINKED_PR_NUMBER: '42' },
-      { headBranch: 'feature/pr-42' }
+      { headBranch: 'feature/pr-42', prNumber: 42 }
     );
   });
 

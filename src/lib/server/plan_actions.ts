@@ -301,12 +301,16 @@ export async function spawnChatForPrProcess(
   executor: string,
   model?: string,
   sessionEnv: Record<string, string> = {},
-  options: { initialPrompt?: string; headBranch?: string | null } = {}
+  options: { initialPrompt?: string; headBranch?: string | null; prNumber?: number } = {}
 ): Promise<SpawnTargetProcessResult> {
   const prompt = buildPrChatPrompt(prUrl, options.initialPrompt);
   const args = ['chat', prompt, '--executor', executor, '--auto-workspace'];
   // Check out the PR's head branch so that the chat sees the PR's code.
-  if (options.headBranch) args.push('--branch', options.headBranch);
+  if (options.headBranch) {
+    args.push('--branch', options.headBranch);
+    // The PR number lets tim chat check out refs/pull/<n>/head for a fork PR.
+    if (options.prNumber !== undefined) args.push('--pr-number', String(options.prNumber));
+  }
   if (model !== undefined) args.push('--model', model);
   args.push('--no-terminal-input');
   return spawnTimProcess(describeTarget('pr', prUrl), null, args, cwd, {

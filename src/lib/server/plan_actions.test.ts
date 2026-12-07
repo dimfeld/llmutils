@@ -506,7 +506,7 @@ describe('lib/server/plan_actions', () => {
       'codex',
       undefined,
       {},
-      { headBranch: 'feature/pr-42' }
+      { headBranch: 'feature/pr-42', prNumber: 42 }
     );
     await vi.advanceTimersByTimeAsync(2000);
     expect(await resultPromise).toEqual({ success: true });
@@ -520,6 +520,8 @@ describe('lib/server/plan_actions', () => {
       '--auto-workspace',
       '--branch',
       'feature/pr-42',
+      '--pr-number',
+      '42',
       '--no-terminal-input',
     ]);
   });

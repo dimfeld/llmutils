@@ -1,9 +1,10 @@
 import * as path from 'node:path';
-import { getGitRoot } from '../../common/git.js';
+import { getGitRoot, remoteBranchExists } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
-import { warn } from '../../logging.js';
+import { log, warn } from '../../logging.js';
+import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
 import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
@@ -61,6 +62,8 @@ export interface ChatCommandOptions {
   commit?: boolean;
   plan?: number;
   branch?: string;
+  /** PR number for --branch. When the branch is not on origin (a fork PR), check out the PR ref. */
+  prNumber?: number;
   projectChatId?: string;
   trunk?: boolean;
 }
@@ -197,6 +200,9 @@ export async function handleChatCommand(
   if (options.branch !== undefined && options.plan !== undefined) {
     throw new Error('--branch cannot be combined with --plan; the plan selects its own branch');
   }
+  if (options.prNumber !== undefined && options.branch === undefined) {
+    throw new Error('--pr-number requires --branch');
+  }
   // Trunk chats run in an auto-selected workspace that has the trunk branch checked out.
   const autoWorkspace = options.autoWorkspace === true || options.trunk === true;
   const workspaceMode =
@@ -304,6 +310,13 @@ export async function handleChatCommand(
               !options.workspace &&
               !options.newWorkspace);
 
+          // The head branch of a fork PR is not on origin. Check out the PR ref
+          // (refs/pull/<n>/head) as a detached HEAD instead. Changes cannot be pushed back.
+          const checkoutForkPr =
+            options.branch !== undefined &&
+            options.prNumber !== undefined &&
+            !(await remoteBranchExists(configRepoRoot, options.branch));
+
           // With --plan, setupWorkspace resolves the plan's branch and base branch itself,
           // the same way `tim agent` does. With --branch, check out that existing branch.
           const workspaceResult = await setupWorkspace(
@@ -314,13 +327,15 @@ export async function handleChatCommand(
               nonInteractive: options.nonInteractive,
               planId: currentPlanData?.id,
               planUuid: currentPlanData?.uuid,
-              ...(options.branch
+              ...(options.branch && !checkoutForkPr
                 ? {
                     checkoutBranch: options.branch,
                     branchName: options.branch,
                     createBranch: false,
                   }
                 : {}),
+              // Never detach HEAD in the primary checkout for a fork PR.
+              ...(checkoutForkPr ? { requireWorkspace: true } : {}),
               allowPrimaryWorkspaceWhenLocked: true,
             },
             currentBaseDir,
@@ -332,7 +347,17 @@ export async function handleChatCommand(
           currentPlanFile = workspaceResult.planFile;
           touchedWorkspacePath = currentBaseDir;
 
-          if (path.resolve(currentBaseDir) !== path.resolve(configRepoRoot)) {
+          if (checkoutForkPr) {
+            log(
+              `Branch "${options.branch}" is not on origin. Checking out refs/pull/${options.prNumber}/head for a fork PR. Tim will not commit or push changes from this chat.`
+            );
+            await checkoutPrBranch({
+              branch: options.branch!,
+              prNumber: options.prNumber,
+              skipDirtyCheck: true,
+              cwd: currentBaseDir,
+            });
+          } else if (path.resolve(currentBaseDir) !== path.resolve(configRepoRoot)) {
             roundTripContext = await prepareWorkspaceRoundTrip({
               workspacePath: currentBaseDir,
               workspaceSyncEnabled: options.workspaceSync !== false,

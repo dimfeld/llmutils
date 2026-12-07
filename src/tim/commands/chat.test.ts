@@ -16,6 +16,11 @@ vi.mock('../plan_repo_root.js', () => ({
 
 vi.mock('../../common/git.js', () => ({
   getGitRoot: vi.fn(),
+  remoteBranchExists: vi.fn(async () => true),
+}));
+
+vi.mock('../utils/pr_context_gathering.js', () => ({
+  checkoutPrBranch: vi.fn(async () => 'pr-head-sha'),
 }));
 
 vi.mock('../../common/process.js', () => ({
@@ -23,6 +28,7 @@ vi.mock('../../common/process.js', () => ({
 }));
 
 vi.mock('../../logging.js', () => ({
+  log: vi.fn(),
   warn: vi.fn(),
 }));
 
@@ -93,7 +99,8 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { getGitRoot } from '../../common/git.js';
+import { getGitRoot, remoteBranchExists } from '../../common/git.js';
+import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { commitAll } from '../../common/process.js';
 import { setupTrunkWorkspace, setupWorkspace } from '../workspace/workspace_setup.js';
@@ -583,6 +590,52 @@ describe('handleChatCommand', () => {
       branchName: 'feature/pr-head',
       createBranch: false,
     });
+  });
+
+  test('--branch with --pr-number keeps the normal branch checkout when the branch is on origin', async () => {
+    vi.mocked(remoteBranchExists).mockResolvedValueOnce(true);
+    vi.mocked(prepareWorkspaceRoundTrip).mockResolvedValueOnce({
+      executionWorkspacePath: '/repo-root/workspaces/task-123',
+      refName: 'feature/pr-head',
+    } as any);
+
+    await handleChatCommand('hello', { branch: 'feature/pr-head', prNumber: 42 }, {});
+
+    expect(vi.mocked(setupWorkspace).mock.calls[0][0]).toMatchObject({
+      checkoutBranch: 'feature/pr-head',
+      branchName: 'feature/pr-head',
+      createBranch: false,
+    });
+    expect(checkoutPrBranch).not.toHaveBeenCalled();
+    expect(prepareWorkspaceRoundTrip).toHaveBeenCalledTimes(1);
+    expect(runPostExecutionWorkspaceSync).toHaveBeenCalledTimes(1);
+  });
+
+  test('--branch with --pr-number checks out the PR ref for a fork PR and skips the round trip', async () => {
+    vi.mocked(remoteBranchExists).mockResolvedValueOnce(false);
+
+    await handleChatCommand('hello', { branch: 'fork-branch', prNumber: 42 }, {});
+
+    expect(remoteBranchExists).toHaveBeenCalledWith(expect.any(String), 'fork-branch');
+    const setupOptions = vi.mocked(setupWorkspace).mock.calls[0][0];
+    expect(setupOptions).toMatchObject({ autoWorkspace: true, requireWorkspace: true });
+    expect(setupOptions.checkoutBranch).toBeUndefined();
+    expect(checkoutPrBranch).toHaveBeenCalledWith({
+      branch: 'fork-branch',
+      prNumber: 42,
+      skipDirtyCheck: true,
+      cwd: '/repo-root/workspaces/task-123',
+    });
+    expect(prepareWorkspaceRoundTrip).not.toHaveBeenCalled();
+    expect(runPostExecutionWorkspaceSync).not.toHaveBeenCalled();
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects --pr-number without --branch', async () => {
+    await expect(handleChatCommand('hello', { prNumber: 42 }, {})).rejects.toThrow(
+      '--pr-number requires --branch'
+    );
+    expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
   test('rejects --branch with --plan', async () => {

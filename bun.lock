@@ -105,6 +105,7 @@
       },
     },
   },
+  "trustedDependencies": [],
   "overrides": {
     "acorn": "8.15.0",
   },
