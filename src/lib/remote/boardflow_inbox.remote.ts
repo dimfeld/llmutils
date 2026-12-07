@@ -35,6 +35,8 @@ export interface BoardflowInboxItemView {
   /** What changed, such as "In progress → In review" for a status change. */
   detail: string | null;
   excerpt: string | null;
+  /** The full text of the message, when tim fetched it. */
+  messageBody: string | null;
   url: string;
   createdAt: string;
   unseen: boolean;
@@ -91,6 +93,7 @@ function toThreadView(
     actorLabel: item.actor_label,
     detail: item.detail,
     excerpt: item.excerpt,
+    messageBody: item.message_body,
     url: item.url,
     createdAt: item.board_created_at,
     unseen: item.seen_at === null,

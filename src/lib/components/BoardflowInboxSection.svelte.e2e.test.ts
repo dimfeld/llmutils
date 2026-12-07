@@ -110,6 +110,7 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
         reason: 'mention',
         actorLabel: 'Alice',
         excerpt: '@me do we retry?',
+        messageBody: null,
         url: 'https://board.example.com/threads/t_q1#m_1',
         createdAt: new Date().toISOString(),
         unseen: true,
@@ -168,6 +169,36 @@ describe('BoardflowInboxSection', () => {
       .element(page.getByRole('textbox', { name: 'Reply' }))
       .toHaveValue('Yes, three times.');
     expect(mocks.markBoardflowInboxSeen).toHaveBeenCalled();
+  });
+
+  test('shows the full message text of an item, and expands a long one', async () => {
+    const longBody = `@me ${'We see 503 errors from the upstream service. '.repeat(8)}\n\nCan you check the **retry** code?`;
+    const thread = makeThread();
+    renderSection(
+      makeResponse({
+        threads: [
+          {
+            ...thread,
+            items: [
+              { ...thread.items[0], id: 10, messageBody: 'Short **original** text' },
+              { ...thread.items[0], id: 11, messageBody: longBody },
+            ],
+          },
+        ],
+      })
+    );
+
+    // A short message shows in full, as Markdown.
+    await expect.element(page.getByText('original', { exact: true })).toBeVisible();
+    // The model's summary still shows.
+    await expect.element(page.getByText('Alice asks whether the client retries.')).toBeVisible();
+
+    const messages = page.getByTestId('boardflow-item-message');
+    await expect.element(messages.nth(1)).toHaveClass(/line-clamp-3/);
+    await page.getByRole('button', { name: 'Show full message' }).click();
+    await expect.element(page.getByText('retry', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Show less' }).click();
+    await expect.element(messages.nth(1)).toHaveClass(/line-clamp-3/);
   });
 
   test('the Discuss dialog shows the chat models of the handling project', async () => {

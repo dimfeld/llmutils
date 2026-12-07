@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
-import { BoardflowApi } from '$common/boardflow/api.js';
+import { BoardflowApi, BoardflowApiError } from '$common/boardflow/api.js';
 import { getBoardflowCredentials } from '$common/boardflow/credentials.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import {
@@ -11,11 +11,13 @@ import {
   failBoardflowInboxPreparation,
   getBoardflowInboxThread,
   listBoardflowInboxItemsForThread,
+  listBoardflowInboxItemsNeedingMessageBody,
   listBoardflowInboxThreadsNeedingChat,
   listRunningBoardflowInboxPreparations,
   markBoardflowInboxThreadAcknowledged,
   queueBoardflowInboxPreparations,
   recordBoardflowInboxReply,
+  setBoardflowInboxItemMessageBodies,
   setBoardflowInboxThreadChatId,
   syncBoardflowInboxItems,
   type BoardflowInboxThreadRow,
@@ -59,6 +61,54 @@ export function getBoardflowLinkedPlans(
     }
   }
   return linked;
+}
+
+/** The most threads that one poll reads to get the full text of messages. */
+const MAX_MESSAGE_BODY_THREADS_PER_POLL = 10;
+
+/**
+ * Fetch and store the full text of the messages of open inbox items. The inbox excerpt of
+ * Boardflow is cut, so tim reads the thread. When the thread or the message is gone, the
+ * excerpt is stored, so that tim does not try again. Returns true when it stored text.
+ */
+export async function fetchBoardflowInboxMessageBodies(
+  db: Database,
+  api: BoardflowApi,
+  projectId: number,
+  options: { maxThreads?: number } = {}
+): Promise<boolean> {
+  const byThread = new Map<string, ReturnType<typeof listBoardflowInboxItemsNeedingMessageBody>>();
+  for (const item of listBoardflowInboxItemsNeedingMessageBody(db, projectId)) {
+    const list = byThread.get(item.thread_id) ?? [];
+    list.push(item);
+    byThread.set(item.thread_id, list);
+  }
+
+  const bodies: Array<{ itemId: number; body: string }> = [];
+  const threadIds = [...byThread.keys()].slice(
+    0,
+    options.maxThreads ?? MAX_MESSAGE_BODY_THREADS_PER_POLL
+  );
+  for (const threadId of threadIds) {
+    const items = byThread.get(threadId)!;
+    let messages: Map<string, string>;
+    try {
+      const thread = await api.getThreadWithAllMessages(threadId);
+      messages = new Map(thread.messages.map((message) => [message.id, message.body]));
+    } catch (err) {
+      if (err instanceof BoardflowApiError && err.status === 404) {
+        messages = new Map();
+      } else {
+        console.warn(`[boardflow_inbox] Could not read the messages of thread ${threadId}`, err);
+        continue;
+      }
+    }
+    for (const item of items) {
+      bodies.push({ itemId: item.id, body: messages.get(item.message_id) ?? item.excerpt ?? '' });
+    }
+  }
+  setBoardflowInboxItemMessageBodies(db, bodies);
+  return bodies.length > 0;
 }
 
 const TICK_INTERVAL_MS = 15_000;
@@ -260,7 +310,8 @@ export class BoardflowInboxRunner {
         selfPersonId,
       });
       this.lastError = null;
-      return result.changed;
+      const storedBodies = await fetchBoardflowInboxMessageBodies(this.db, api, projectId);
+      return result.changed || storedBodies;
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
       console.warn('[boardflow_inbox] Poll failed', err);

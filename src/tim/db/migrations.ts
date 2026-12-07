@@ -1904,6 +1904,22 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 71,
+    // Boardflow inbox: the full text of the message of an item. The inbox excerpt is short.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'boardflow_inbox_item')) {
+        return;
+      }
+      const columns = db.prepare('PRAGMA table_info(boardflow_inbox_item)').all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === 'message_body')) {
+        db.exec('ALTER TABLE boardflow_inbox_item ADD COLUMN message_body TEXT');
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

@@ -39,6 +39,7 @@ describe('Boardflow inbox server', () => {
   let requests: RecordedRequest[];
   let inbox: BoardflowInboxItem[];
   let pageSize: number;
+  let threadMessages: Array<{ id: string; body: string }>;
   let db: Database;
   let projectId: number;
 
@@ -88,6 +89,21 @@ describe('Boardflow inbox server', () => {
             },
           });
         }
+        if (req.method === 'GET' && url.pathname === '/api/v1/threads/t_q1') {
+          return json({
+            data: {
+              id: 't_q1',
+              title: 'Thread t_q1',
+              url: `${baseUrl}/threads/t_q1`,
+              messages: threadMessages,
+              messages_truncated: false,
+              relationships: [],
+            },
+          });
+        }
+        if (req.method === 'GET' && url.pathname === '/api/v1/threads/t_down') {
+          return json({ error: { code: 'internal', message: 'down' } }, 500);
+        }
         if (url.pathname === '/api/v1/threads/t_fail/messages') {
           return json({ error: { code: 'conflict', message: 'archived' } }, 409);
         }
@@ -105,6 +121,7 @@ describe('Boardflow inbox server', () => {
     requests = [];
     inbox = [];
     pageSize = 200;
+    threadMessages = [];
     db = openDatabase(':memory:');
     projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
@@ -180,6 +197,58 @@ describe('Boardflow inbox server', () => {
     await runner.tick();
     expect(requests).toEqual([]);
     expect(spawned).toHaveLength(1);
+  });
+
+  test('stores the full text of the messages of new items', async () => {
+    threadMessages = [
+      { id: 'm_other', body: 'An older message' },
+      { id: 'm_in_1', body: 'The full text of the message.\n\nIt has **two** paragraphs.' },
+    ];
+    inbox = [
+      makeInboxItem('in_1'),
+      // The message is not in the thread: the excerpt is stored.
+      makeInboxItem('in_2', { messageId: 'm_gone' }),
+      // The thread is gone.
+      makeInboxItem('in_3', { threadId: 't_missing' }),
+      // Boardflow fails: tim tries again on the next poll.
+      makeInboxItem('in_4', { threadId: 't_down' }),
+      // A project update without a thread is not fetched.
+      makeInboxItem('in_5', { threadId: null }),
+    ];
+    const { runner } = makeRunner({
+      config: { boardflowInbox: { project: projectId, prepare: false } },
+    });
+    expect(await runner.poll(projectId)).toBe(true);
+
+    const bodies = Object.fromEntries(
+      (
+        db.prepare('SELECT board_item_id, message_body FROM boardflow_inbox_item').all() as Array<{
+          board_item_id: string;
+          message_body: string | null;
+        }>
+      ).map((row) => [row.board_item_id, row.message_body])
+    );
+    expect(bodies).toEqual({
+      in_1: 'The full text of the message.\n\nIt has **two** paragraphs.',
+      in_2: 'Excerpt of in_2',
+      in_3: 'Excerpt of in_3',
+      in_4: null,
+      in_5: null,
+    });
+    // One read for each thread.
+    expect(
+      requests
+        .filter((r) => r.method === 'GET' && r.path.startsWith('/api/v1/threads/'))
+        .map((r) => r.path)
+        .sort()
+    ).toEqual(['/api/v1/threads/t_down', '/api/v1/threads/t_missing', '/api/v1/threads/t_q1']);
+
+    // The next poll reads only the thread that failed.
+    requests = [];
+    await runner.poll(projectId);
+    expect(
+      requests.filter((r) => r.path.startsWith('/api/v1/threads/')).map((r) => r.path)
+    ).toEqual(['/api/v1/threads/t_down']);
   });
 
   test('does not prepare when preparation is off, but runs one that the user asked for', async () => {

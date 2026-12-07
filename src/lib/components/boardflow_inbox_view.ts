@@ -62,3 +62,11 @@ export function describeBoardflowPrepStatus(thread: BoardflowInboxThreadView): s
       return null;
   }
 }
+
+/**
+ * True when a message is too long to show in full in the collapsed view (three lines), so
+ * the inbox shows a "Show full message" button.
+ */
+export function isLongBoardflowMessage(text: string): boolean {
+  return text.length > 240 || text.split('\n').length > 3;
+}

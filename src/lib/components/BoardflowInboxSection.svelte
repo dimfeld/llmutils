@@ -18,6 +18,7 @@
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import MarkdownContent from './MarkdownContent.svelte';
   import SessionChatButton from './SessionChatButton.svelte';
   import TriageStartDialog from './TriageStartDialog.svelte';
   import {
@@ -26,6 +27,7 @@
     describeBoardflowInboxItem,
     formatBoardflowIssueStatus,
     describeBoardflowPrepStatus,
+    isLongBoardflowMessage,
   } from './boardflow_inbox_view.js';
 
   let { projectId }: { projectId: string } = $props();
@@ -47,6 +49,8 @@
   /** The reply text of each thread, after the user changed it. */
   let drafts = new SvelteMap<number, string>();
   let busy = new SvelteSet<number>();
+  /** Items whose full message text is shown. */
+  let expandedItems = new SvelteSet<number>();
   let refreshing = $state(false);
   /** The issue thread that the start dialog shows. */
   let startThread = $state.raw<BoardflowInboxThreadView | null>(null);
@@ -333,7 +337,35 @@
                   >
                     {describeBoardflowInboxItem(item)} · {formatRelativeTime(item.createdAt)}
                   </a>
-                  {#if item.excerpt}
+                  {#if item.messageBody}
+                    {@const long = isLongBoardflowMessage(item.messageBody)}
+                    {@const expanded = expandedItems.has(item.id)}
+                    {#if expanded || !long}
+                      <div
+                        class="mt-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-foreground/90"
+                        data-testid="boardflow-item-message"
+                      >
+                        <MarkdownContent content={item.messageBody} openExternalLinksInNewTab />
+                      </div>
+                    {:else}
+                      <p
+                        class="mt-0.5 line-clamp-3 whitespace-pre-wrap text-foreground/80"
+                        data-testid="boardflow-item-message"
+                      >
+                        {item.messageBody}
+                      </p>
+                    {/if}
+                    {#if long}
+                      <button
+                        type="button"
+                        class="mt-0.5 text-xs text-primary hover:underline"
+                        onclick={() =>
+                          expanded ? expandedItems.delete(item.id) : expandedItems.add(item.id)}
+                      >
+                        {expanded ? 'Show less' : 'Show full message'}
+                      </button>
+                    {/if}
+                  {:else if item.excerpt}
                     <p class="mt-0.5 line-clamp-2 text-foreground/80">{item.excerpt}</p>
                   {/if}
                 </li>

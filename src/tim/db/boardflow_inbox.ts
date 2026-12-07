@@ -63,6 +63,11 @@ export interface BoardflowInboxItemRow {
   actor_label: string | null;
   message_id: string | null;
   excerpt: string | null;
+  /**
+   * The full text of the message of the item. The excerpt is cut, so the poller fetches the
+   * message from the thread. NULL until it is fetched.
+   */
+  message_body: string | null;
   /** A readable detail of the event, such as "In progress → In review". */
   detail: string | null;
   url: string;
@@ -298,6 +303,46 @@ export function listBoardflowInboxItemsForThread(
        ORDER BY board_created_at, id`
     )
     .all(threadRowId) as BoardflowInboxItemRow[];
+}
+
+export interface BoardflowInboxItemNeedingBody {
+  id: number;
+  message_id: string;
+  thread_id: string;
+  excerpt: string | null;
+}
+
+/** Open items that have a message whose full text is not stored yet, oldest first. */
+export function listBoardflowInboxItemsNeedingMessageBody(
+  db: Database,
+  projectId: number
+): BoardflowInboxItemNeedingBody[] {
+  return db
+    .prepare(
+      `SELECT i.id, i.message_id, t.thread_id, i.excerpt
+       FROM boardflow_inbox_item i
+       JOIN boardflow_inbox_thread t ON t.id = i.thread_row_id
+       WHERE i.project_id = ? AND i.acknowledged_at IS NULL
+         AND i.message_id IS NOT NULL AND i.message_body IS NULL AND t.thread_id IS NOT NULL
+       ORDER BY i.board_created_at, i.id`
+    )
+    .all(projectId) as BoardflowInboxItemNeedingBody[];
+}
+
+/** Store the full message text of inbox items. */
+export function setBoardflowInboxItemMessageBodies(
+  db: Database,
+  bodies: ReadonlyArray<{ itemId: number; body: string }>
+): void {
+  if (bodies.length === 0) {
+    return;
+  }
+  db.transaction((): void => {
+    const update = db.prepare('UPDATE boardflow_inbox_item SET message_body = ? WHERE id = ?');
+    for (const { itemId, body } of bodies) {
+      update.run(body, itemId);
+    }
+  }).immediate();
 }
 
 export interface BoardflowInboxThreadWithItems {
