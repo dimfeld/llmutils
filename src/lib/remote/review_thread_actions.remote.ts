@@ -604,11 +604,9 @@ export const startPrChat = command(
         ...(prStatus.status.title ? { [TIM_LINKED_PR_TITLE_ENV]: prStatus.status.title } : {}),
         ...(returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : {}),
       };
-      if (initialPrompt) {
-        return spawnChatForPrProcess(prUrl, cwd, executor, model, sessionEnv, initialPrompt);
-      }
-      return model === undefined
-        ? spawnChatForPrProcess(prUrl, cwd, executor, undefined, sessionEnv)
-        : spawnChatForPrProcess(prUrl, cwd, executor, model, sessionEnv);
+      return spawnChatForPrProcess(prUrl, cwd, executor, model, sessionEnv, {
+        ...(initialPrompt ? { initialPrompt } : {}),
+        headBranch: prStatus.status.head_branch,
+      });
     })
 );

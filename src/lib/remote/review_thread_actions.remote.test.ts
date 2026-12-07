@@ -1526,7 +1526,11 @@ describe('startFixPrThreads', () => {
   const PR_URL = 'https://github.com/owner/repo/pull/42';
   const CANONICAL_PR_URL = 'https://github.com/owner/repo/pull/42';
 
-  function seedPrStatusWithUnresolvedThread(db: ReturnType<typeof openDatabase>, prNumber = 42) {
+  function seedPrStatusWithUnresolvedThread(
+    db: ReturnType<typeof openDatabase>,
+    prNumber = 42,
+    options: { headBranch?: string } = {}
+  ) {
     const thread: StoredPrReviewThreadInput = {
       threadId: `PRRT_pr_fix_${prNumber}`,
       path: 'src/pr_fix.ts',
@@ -1548,6 +1552,7 @@ describe('startFixPrThreads', () => {
       prNumber,
       state: 'OPEN',
       draft: false,
+      ...(options.headBranch ? { headBranch: options.headBranch } : {}),
       lastFetchedAt: new Date().toISOString(),
       reviewThreads: [thread],
     });
@@ -1661,7 +1666,8 @@ describe('startFixPrThreads', () => {
       '/tmp/pr-primary-workspace',
       'codex',
       undefined,
-      { TIM_LINKED_PR_NUMBER: '42' }
+      { TIM_LINKED_PR_NUMBER: '42' },
+      { headBranch: null }
     );
     expect(
       await invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'codex' })
@@ -1676,9 +1682,9 @@ describe('startFixPrThreads', () => {
     expect(spawnChatForPrProcessMock).not.toHaveBeenCalled();
   });
 
-  test('PR chat passes the selected model to the launcher', async () => {
+  test('PR chat passes the selected model and PR head branch to the launcher', async () => {
     const projectId = getProjectId();
-    seedPrStatusWithUnresolvedThread(currentDb, 42);
+    seedPrStatusWithUnresolvedThread(currentDb, 42, { headBranch: 'feature/pr-42' });
     recordWorkspace(currentDb, {
       projectId,
       workspacePath: '/tmp/pr-primary-workspace',
@@ -1699,7 +1705,8 @@ describe('startFixPrThreads', () => {
       '/tmp/pr-primary-workspace',
       'codex-cli',
       'gpt-test',
-      { TIM_LINKED_PR_NUMBER: '42' }
+      { TIM_LINKED_PR_NUMBER: '42' },
+      { headBranch: 'feature/pr-42' }
     );
   });
 

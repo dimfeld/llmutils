@@ -85,11 +85,6 @@ vi.mock('../plan_file_watcher.js', () => ({
   watchPlanFile: vi.fn(() => ({ close: vi.fn(), closeAndFlush: vi.fn() })),
 }));
 
-vi.mock('./branch.js', () => ({
-  generateBranchNameFromPlan: vi.fn(),
-  resolveBranchPrefix: vi.fn(() => ''),
-}));
-
 import { handleChatCommand, resolveOptionalPromptText } from './chat.js';
 import * as adapterModule from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
@@ -114,7 +109,6 @@ import {
   patchWorkspaceInfo,
   touchWorkspaceInfo,
 } from '../workspace/workspace_info.js';
-import { generateBranchNameFromPlan, resolveBranchPrefix } from './branch.js';
 import { getDatabase } from '../db/database.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { warn as warnFn } from '../../logging.js';
@@ -178,9 +172,6 @@ describe('handleChatCommand', () => {
     } as any);
     vi.mocked(patchWorkspaceInfo).mockReturnValue(undefined);
     vi.mocked(touchWorkspaceInfo).mockReturnValue(undefined);
-    vi.mocked(generateBranchNameFromPlan).mockImplementation(
-      (_plan, _options) => 'plan-derived-branch'
-    );
     vi.mocked(getDatabase).mockReturnValue({} as any);
     vi.mocked(resolveProjectContext).mockResolvedValue({
       projectId: 1,
@@ -537,12 +528,10 @@ describe('handleChatCommand', () => {
 
     expect(vi.mocked(resolveRepoRoot)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(resolvePlanByNumericId)).toHaveBeenCalledWith('123', '/repo-root');
-    expect(vi.mocked(generateBranchNameFromPlan)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(setupWorkspace).mock.calls[0][0]).toMatchObject({
       autoWorkspace: true,
       planId: 123,
       planUuid: '11111111-1111-4111-8111-111111111111',
-      checkoutBranch: 'plan-derived-branch',
     });
     expect(vi.mocked(setupWorkspace).mock.calls[0][2]).toBe('/repo-root/tasks/123-test.plan.md');
     expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0][0]).toMatchObject({
@@ -566,49 +555,48 @@ describe('handleChatCommand', () => {
     );
   });
 
-  test('--plan alone implies auto-workspace selection and derives branch from plan', async () => {
+  test('--plan alone implies auto-workspace selection and lets setupWorkspace resolve the plan branch', async () => {
     await handleChatCommand('hello', { plan: '123' }, { config: 'tim.json' });
+
+    expect(vi.mocked(setupWorkspace)).toHaveBeenCalledTimes(1);
+    const setupOptions = vi.mocked(setupWorkspace).mock.calls[0][0];
+    expect(setupOptions).toMatchObject({
+      autoWorkspace: true,
+      planId: 123,
+      planUuid: '11111111-1111-4111-8111-111111111111',
+    });
+    // setupWorkspace derives the plan branch (including parent issue IDs) and its base
+    // branch. A separately derived checkout branch could disagree with it.
+    expect(setupOptions.checkoutBranch).toBeUndefined();
+    expect(setupOptions.branchName).toBeUndefined();
+    expect(setupOptions.createBranch).toBeUndefined();
+    expect(vi.mocked(resolvePlanByNumericId)).toHaveBeenCalledWith('123', '/repo-root');
+  });
+
+  test('--branch checks out the existing branch in an auto-selected workspace', async () => {
+    await handleChatCommand('hello', { branch: 'feature/pr-head' }, {});
 
     expect(vi.mocked(setupWorkspace)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(setupWorkspace).mock.calls[0][0]).toMatchObject({
       autoWorkspace: true,
-      planId: 123,
-      planUuid: '11111111-1111-4111-8111-111111111111',
-      checkoutBranch: 'plan-derived-branch',
+      checkoutBranch: 'feature/pr-head',
+      branchName: 'feature/pr-head',
+      createBranch: false,
     });
-    expect(vi.mocked(resolvePlanByNumericId)).toHaveBeenCalledWith('123', '/repo-root');
-    expect(vi.mocked(generateBranchNameFromPlan)).toHaveBeenCalledTimes(1);
   });
 
-  test('passes config-derived branchPrefix through to generateBranchNameFromPlan for --plan', async () => {
-    vi.mocked(loadEffectiveConfig).mockImplementation(async (_override, options) => {
-      if (options?.cwd === '/repo-root') {
-        return {
-          defaultExecutor: undefined,
-          terminalInput: true,
-          branchPrefix: 'di/',
-        } as any;
-      }
+  test('rejects --branch with --plan', async () => {
+    await expect(
+      handleChatCommand('hello', { branch: 'feature/pr-head', plan: 123 }, {})
+    ).rejects.toThrow('--branch cannot be combined with --plan');
+    expect(setupWorkspace).not.toHaveBeenCalled();
+  });
 
-      return {
-        defaultExecutor: undefined,
-        terminalInput: true,
-      } as any;
-    });
-    vi.mocked(resolveBranchPrefix).mockImplementation(
-      ({ config }: any) => config.branchPrefix ?? ''
-    );
-
-    await handleChatCommand('hello', { plan: '123' }, { config: 'tim.json' });
-
-    expect(vi.mocked(resolveBranchPrefix)).toHaveBeenCalledWith({
-      config: expect.objectContaining({ branchPrefix: 'di/' }),
-      db: expect.anything(),
-      projectId: 1,
-    });
-    expect(vi.mocked(generateBranchNameFromPlan)).toHaveBeenCalledWith(expect.anything(), {
-      branchPrefix: 'di/',
-    });
+  test('rejects --branch with --trunk', async () => {
+    await expect(
+      handleChatCommand('hello', { branch: 'feature/pr-head', trunk: true }, {})
+    ).rejects.toThrow('--trunk cannot be combined with --branch');
+    expect(setupTrunkWorkspace).not.toHaveBeenCalled();
   });
 
   test('uses config-derived repo root for workspace setup when --config targets another repo', async () => {
@@ -732,28 +720,6 @@ describe('handleChatCommand', () => {
     // Config passed is still from target repo
     expect(vi.mocked(buildExecutorAndLog).mock.calls[0][2]).toMatchObject({
       defaultExecutor: 'codex-cli',
-    });
-  });
-
-  test('uses explicit branch from plan data without calling generateBranchNameFromPlan', async () => {
-    vi.mocked(resolvePlanByNumericId).mockResolvedValue({
-      plan: {
-        id: 123,
-        uuid: '11111111-1111-4111-8111-111111111111',
-        title: 'Test plan',
-        branch: 'explicit-branch',
-        status: 'pending',
-        priority: 'medium',
-        tasks: [],
-      } as any,
-      planPath: '/repo-root/tasks/123-test.plan.md',
-    });
-
-    await handleChatCommand('hello', { plan: '123' }, {});
-
-    expect(vi.mocked(generateBranchNameFromPlan)).not.toHaveBeenCalled();
-    expect(vi.mocked(setupWorkspace).mock.calls[0][0]).toMatchObject({
-      checkoutBranch: 'explicit-branch',
     });
   });
 

@@ -5,7 +5,6 @@ import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { getDatabase } from '../db/database.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
 import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
@@ -17,10 +16,8 @@ import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../executors/schemas.js';
 import { buildInteractiveExecutorOptions } from '../executors/shared/interactive_options.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { resolveProjectContext } from '../plan_materialize.js';
 import { readPlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
-import { generateBranchNameFromPlan, resolveBranchPrefix } from './branch.js';
 import { resolveOptionalPromptInput, type PromptResolverDeps } from './prompt_input.js';
 import {
   patchWorkspaceInfo,
@@ -63,6 +60,7 @@ export interface ChatCommandOptions {
   workspaceSync?: boolean;
   commit?: boolean;
   plan?: number;
+  branch?: string;
   projectChatId?: string;
   trunk?: boolean;
 }
@@ -192,6 +190,12 @@ export async function handleChatCommand(
     if (options.plan !== undefined || options.workspace !== undefined || options.newWorkspace) {
       throw new Error('--trunk cannot be combined with --plan, --workspace, or --new-workspace');
     }
+    if (options.branch !== undefined) {
+      throw new Error('--trunk cannot be combined with --branch');
+    }
+  }
+  if (options.branch !== undefined && options.plan !== undefined) {
+    throw new Error('--branch cannot be combined with --plan; the plan selects its own branch');
   }
   // Trunk chats run in an auto-selected workspace that has the trunk branch checked out.
   const autoWorkspace = options.autoWorkspace === true || options.trunk === true;
@@ -199,7 +203,8 @@ export async function handleChatCommand(
     options.workspace !== undefined ||
     autoWorkspace ||
     options.newWorkspace === true ||
-    options.plan !== undefined;
+    options.plan !== undefined ||
+    options.branch !== undefined;
 
   const projectChatId = options.projectChatId
     ? z.string().uuid().parse(options.projectChatId)
@@ -291,29 +296,16 @@ export async function handleChatCommand(
         } else if (workspaceMode) {
           currentBaseDir = configRepoRoot;
 
-          // --plan implies auto-workspace selection when no explicit workspace option is set
+          // --plan and --branch imply auto-workspace selection when no explicit workspace
+          // option is set
           const useAutoWorkspace =
             autoWorkspace ||
-            (options.plan !== undefined && !options.workspace && !options.newWorkspace);
+            ((options.plan !== undefined || options.branch !== undefined) &&
+              !options.workspace &&
+              !options.newWorkspace);
 
-          // When --plan is provided, derive branch from plan data.
-          let checkoutBranch: string | undefined;
-          if (currentPlanData) {
-            if (currentPlanData.branch) {
-              checkoutBranch = currentPlanData.branch;
-            } else {
-              const projectContext = await resolveProjectContext(configRepoRoot);
-              const branchPrefix = resolveBranchPrefix({
-                config: workspaceConfig,
-                db: getDatabase(),
-                projectId: projectContext.projectId,
-              });
-              checkoutBranch = generateBranchNameFromPlan(currentPlanData, {
-                branchPrefix,
-              });
-            }
-          }
-
+          // With --plan, setupWorkspace resolves the plan's branch and base branch itself,
+          // the same way `tim agent` does. With --branch, check out that existing branch.
           const workspaceResult = await setupWorkspace(
             {
               workspace: options.workspace,
@@ -322,7 +314,13 @@ export async function handleChatCommand(
               nonInteractive: options.nonInteractive,
               planId: currentPlanData?.id,
               planUuid: currentPlanData?.uuid,
-              checkoutBranch,
+              ...(options.branch
+                ? {
+                    checkoutBranch: options.branch,
+                    branchName: options.branch,
+                    createBranch: false,
+                  }
+                : {}),
               allowPrimaryWorkspaceWhenLocked: true,
             },
             currentBaseDir,

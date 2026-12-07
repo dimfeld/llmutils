@@ -1100,6 +1100,10 @@ program
   .option('--no-workspace-sync', 'Disable automatic workspace round-trip sync')
   .option('--commit', 'Commit changes to jj/git after successful chat execution')
   .option('--plan <planId>', 'Associate chat with a plan for branch/workspace assignment')
+  .option(
+    '--branch <name>',
+    'Check out this existing branch in an auto-selected workspace (cannot be used with --plan)'
+  )
   .option('--project-chat-id <id>', 'Session ID for a trunk chat that the web interface starts')
   .option('--trunk', 'Run the chat in an auto-selected workspace on the trunk branch')
   .option('--non-interactive', 'Disable interactive terminal input')
