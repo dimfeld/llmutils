@@ -1812,7 +1812,8 @@ export interface PrepareWorkspaceOptions {
    * After a successful fetch, reset a jj workspace to the remote state before branch
    * preparation: forget all local bookmarks, track again the bookmarks that match
    * `remotes.<name>.auto-track-bookmarks` and the trunk, and abandon all local-only commits.
-   * Has no effect for Git workspaces or when the fetch did not succeed.
+   * For a Git workspace, move each local branch to its `origin/<branch>` and delete local
+   * branches that are not on the remote. Has no effect when the fetch did not succeed.
    */
   resetToRemote?: boolean;
 }
@@ -2123,6 +2124,112 @@ export async function resetJjWorkspaceToRemote(
 }
 
 /**
+ * Resets a Git workspace to match the fetched remote state.
+ *
+ * Call this only after a successful fetch, and after uncommitted changes are stashed.
+ * HEAD is detached at the remote trunk. Each local branch that has a matching
+ * `origin/<branch>` is moved to it, and each local branch without one is deleted. The old
+ * commit of each changed branch is logged so that the work can be recovered.
+ */
+export async function resetGitWorkspaceToRemote(
+  workspacePath: string
+): Promise<{ success: boolean; error?: string }> {
+  const trunkBranch = await getTrunkBranch(workspacePath);
+  const trunkRemoteRef = `refs/remotes/origin/${trunkBranch}`;
+  const trunkCheck = await spawnAndLogOutput(
+    ['git', 'rev-parse', '--verify', '--quiet', trunkRemoteRef],
+    { cwd: workspacePath, quiet: true }
+  );
+  if (trunkCheck.exitCode !== 0) {
+    log(
+      `Warning: Remote trunk "origin/${trunkBranch}" not found; skipping reset of workspace to remote state.`
+    );
+    return { success: true };
+  }
+
+  const branchList = await spawnAndLogOutput(
+    ['git', 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads'],
+    { cwd: workspacePath, quiet: true }
+  );
+  if (branchList.exitCode !== 0) {
+    return {
+      success: false,
+      error: `Failed to list local branches: ${branchList.stderr}`,
+    };
+  }
+
+  const remoteList = await spawnAndLogOutput(
+    ['git', 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/origin'],
+    { cwd: workspacePath, quiet: true }
+  );
+  if (remoteList.exitCode !== 0) {
+    return {
+      success: false,
+      error: `Failed to list remote branches: ${remoteList.stderr}`,
+    };
+  }
+  const remoteCommits = new Map<string, string>();
+  for (const line of remoteList.stdout.split('\n')) {
+    const [ref, commit] = line.trim().split(' ');
+    if (ref && commit) {
+      remoteCommits.set(ref.slice('refs/remotes/origin/'.length), commit);
+    }
+  }
+
+  log('Resetting workspace to remote state...');
+
+  // Detach HEAD so that every local branch can be moved or deleted.
+  const detachResult = await spawnAndLogOutput(
+    ['git', 'checkout', '--detach', `origin/${trunkBranch}`],
+    { cwd: workspacePath, quiet: true }
+  );
+  if (detachResult.exitCode !== 0) {
+    return {
+      success: false,
+      error: `Failed to check out "origin/${trunkBranch}": ${detachResult.stderr}`,
+    };
+  }
+
+  const changedBranches: string[] = [];
+  for (const line of branchList.stdout.split('\n')) {
+    const [branch, localCommit] = line.trim().split(' ');
+    if (!branch || !localCommit) {
+      continue;
+    }
+
+    const remoteCommit = remoteCommits.get(branch);
+    if (remoteCommit === localCommit) {
+      continue;
+    }
+
+    const result = remoteCommit
+      ? await spawnAndLogOutput(['git', 'branch', '--force', branch, `origin/${branch}`], {
+          cwd: workspacePath,
+          quiet: true,
+        })
+      : await spawnAndLogOutput(['git', 'branch', '--delete', '--force', branch], {
+          cwd: workspacePath,
+          quiet: true,
+        });
+    if (result.exitCode !== 0) {
+      log(`Warning: Failed to reset local branch "${branch}" to remote state: ${result.stderr}`);
+      continue;
+    }
+    changedBranches.push(
+      `${branch} ${localCommit.slice(0, 12)} (${remoteCommit ? 'moved to remote' : 'deleted, not on remote'})`
+    );
+  }
+
+  if (changedBranches.length > 0) {
+    log(
+      `Reset local branches to remote state. Earlier commits, for recovery:\n${changedBranches.join('\n')}`
+    );
+  }
+
+  return { success: true };
+}
+
+/**
  * Prepares an existing workspace for reuse by fetching, checking out base branch,
  * and creating a new working branch.
  *
@@ -2201,8 +2308,10 @@ export async function prepareExistingWorkspace(
 
   // Reset only with fresh remote data. With old data, the reset deletes local work and
   // gives nothing in return.
-  if (options.resetToRemote && workspaceIsJj && fetchSucceeded) {
-    const resetResult = await resetJjWorkspaceToRemote(workspacePath);
+  if (options.resetToRemote && fetchSucceeded) {
+    const resetResult = workspaceIsJj
+      ? await resetJjWorkspaceToRemote(workspacePath)
+      : await resetGitWorkspaceToRemote(workspacePath);
     if (!resetResult.success) {
       return resetResult;
     }

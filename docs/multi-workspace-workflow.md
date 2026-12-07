@@ -212,6 +212,8 @@ When tim reuses a Jujutsu workspace of type `auto`, it resets the workspace to t
 3. Track the trunk bookmark on `origin`, then run `jj new <trunk>@origin`.
 4. Abandon `mutable() ~ ::remote_bookmarks() ~ ::working_copies()`. Before this step, tim logs the commits and the operation ID to use with `jj op restore`.
 
+When tim reuses a Git workspace of type `auto`, it does a similar reset after a successful fetch (`resetGitWorkspaceToRemote`). It first stashes uncommitted changes as described above. Then it detaches HEAD at `origin/<trunk>`, moves each local branch that has a matching `origin/<branch>` to that commit, and deletes each local branch that is not on the remote. tim logs the earlier commit of each changed branch, so that you can recover the work. Without this reset, a base branch that was rebased on the remote can make `git pull --ff-only` fail.
+
 Then the usual branch preparation runs. tim does not reset when the fetch fails, when the remote trunk is missing, for new workspaces, or for workspaces of other types. Unpushed commits are not kept, because tim pushes at the end of each run.
 
 In a Jujutsu workspace, setup checks `jj status` after each `jj new`. It removes files that

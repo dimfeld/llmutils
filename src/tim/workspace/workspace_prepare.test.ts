@@ -1349,6 +1349,137 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
   });
 });
 
+describe('resetToRemote (Git)', () => {
+  let remoteDir: string;
+  let seedDir: string;
+  let workspaceDir: string;
+
+  async function revParse(dir: string, rev: string): Promise<string> {
+    const result = await runGit(dir, ['rev-parse', rev]);
+    expect(result.exitCode).toBe(0);
+    return result.stdout.trim();
+  }
+
+  async function listLocalBranches(dir: string): Promise<string[]> {
+    const result = await runGit(dir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
+    expect(result.exitCode).toBe(0);
+    return result.stdout.split('\n').filter(Boolean).sort();
+  }
+
+  async function commitFile(dir: string, file: string, message: string): Promise<void> {
+    await fs.writeFile(path.join(dir, file), message);
+    expect((await runGit(dir, ['add', '.'])).exitCode).toBe(0);
+    expect((await runGit(dir, ['commit', '-m', message])).exitCode).toBe(0);
+  }
+
+  beforeEach(async () => {
+    clearAllGitCaches();
+    remoteDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-git-reset-remote-'));
+    seedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-git-reset-seed-'));
+    workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-git-reset-ws-'));
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+
+    expect((await runGit(remoteDir, ['init', '--bare', '--initial-branch=main'])).exitCode).toBe(0);
+    await initGitRepository(seedDir);
+    await runGit(seedDir, ['remote', 'add', 'origin', remoteDir]);
+    await runGit(seedDir, ['checkout', '-b', 'feature-base', 'main']);
+    await commitFile(seedDir, 'base.txt', 'Remote base v1');
+    await runGit(seedDir, ['checkout', 'main']);
+    expect((await runGit(seedDir, ['push', 'origin', 'main', 'feature-base'])).exitCode).toBe(0);
+
+    await cloneGitRepository(remoteDir, workspaceDir);
+    await runGit(workspaceDir, ['config', 'user.email', 'test@example.com']);
+    await runGit(workspaceDir, ['config', 'user.name', 'Test User']);
+
+    // Leftover state from an earlier task: local commits on the base branch and a
+    // local-only branch.
+    expect((await runGit(workspaceDir, ['checkout', 'feature-base'])).exitCode).toBe(0);
+    await commitFile(workspaceDir, 'local.txt', 'Local work on base');
+    expect((await runGit(workspaceDir, ['checkout', '-b', 'leftover'])).exitCode).toBe(0);
+    await commitFile(workspaceDir, 'leftover.txt', 'Leftover local work');
+
+    // The base branch is rewritten on the remote, so the local copy diverges.
+    await runGit(seedDir, ['checkout', 'feature-base']);
+    await runGit(seedDir, ['reset', '--hard', 'main']);
+    await commitFile(seedDir, 'base.txt', 'Remote base v2');
+    expect((await runGit(seedDir, ['push', '--force', 'origin', 'feature-base'])).exitCode).toBe(0);
+  });
+
+  afterEach(async () => {
+    clearAllGitCaches();
+    for (const dir of [remoteDir, seedDir, workspaceDir]) {
+      if (dir) {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('moves diverged branches to the remote and deletes local-only branches', async () => {
+    const result = await prepareExistingWorkspace(workspaceDir, {
+      baseBranch: 'feature-base',
+      branchName: 'new-task',
+      createBranch: true,
+      resetToRemote: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.actualBranchName).toBe('new-task');
+    expect(await listLocalBranches(workspaceDir)).toEqual(['feature-base', 'main', 'new-task']);
+    expect(await revParse(workspaceDir, 'feature-base')).toBe(
+      await revParse(workspaceDir, 'origin/feature-base')
+    );
+    expect(await revParse(workspaceDir, 'HEAD')).toBe(
+      await revParse(workspaceDir, 'origin/feature-base')
+    );
+    const branchName = await runGit(workspaceDir, ['branch', '--show-current']);
+    expect(branchName.stdout.trim()).toBe('new-task');
+  });
+
+  test('fails on the diverged base branch without resetToRemote', async () => {
+    const result = await prepareExistingWorkspace(workspaceDir, {
+      baseBranch: 'feature-base',
+      branchName: 'new-task',
+      createBranch: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Failed to update base branch');
+  });
+
+  test('keeps local branches when the fetch fails in offline mode', async () => {
+    const originalAllowOffline = process.env.ALLOW_OFFLINE;
+    try {
+      process.env.ALLOW_OFFLINE = 'true';
+      expect(
+        (
+          await runGit(workspaceDir, [
+            'remote',
+            'set-url',
+            'origin',
+            path.join(remoteDir, 'missing'),
+          ])
+        ).exitCode
+      ).toBe(0);
+
+      const result = await prepareExistingWorkspace(workspaceDir, {
+        baseBranch: 'main',
+        branchName: 'new-task',
+        createBranch: true,
+        resetToRemote: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(await listLocalBranches(workspaceDir)).toContain('leftover');
+    } finally {
+      if (originalAllowOffline === undefined) {
+        delete process.env.ALLOW_OFFLINE;
+      } else {
+        process.env.ALLOW_OFFLINE = originalAllowOffline;
+      }
+    }
+  });
+});
+
 describe.skipIf(!process.env.SLOW_TESTS)('branch preparation behavior', () => {
   let tempDir: string;
   let remoteDir: string;
