@@ -761,6 +761,7 @@ All three tabs (Sessions, Plans, Active Work) support **Alt+ArrowDown** / **Alt+
 - At list boundaries, the shortcut does nothing (no wrap)
 - The navigated-to item is scrolled into view via `scrollIntoView({ block: 'nearest' })`
 - Events with Ctrl, Meta, or Shift modifiers are ignored to avoid shortcut conflicts
+- On the Sessions tab, Alt+Arrow skips inactive (offline or notification-only) sessions and goes to the next/previous session with `active` status
 - On the Sessions tab, **Alt+Shift+ArrowDown** / **Alt+Shift+ArrowUp** jump to the next/previous session that needs attention (blue dot), skipping other sessions
 
 ### Implementation

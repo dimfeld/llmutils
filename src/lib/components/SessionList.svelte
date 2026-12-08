@@ -5,7 +5,6 @@
   import {
     isListNavEvent,
     isMatchingListNavEvent,
-    getAdjacentItem,
     getAdjacentMatchingItem,
     scrollListItemIntoView,
   } from '$lib/utils/keyboard_nav.js';
@@ -38,6 +37,14 @@
     return ids;
   });
 
+  function sessionIsActive(connectionId: string): boolean {
+    for (const group of groups) {
+      const session = group.sessions.find((s) => s.connectionId === connectionId);
+      if (session) return session.status === 'active';
+    }
+    return false;
+  }
+
   function sessionNeedsAttention(connectionId: string): boolean {
     for (const group of groups) {
       const session = group.sessions.find((s) => s.connectionId === connectionId);
@@ -62,7 +69,13 @@
       const direction = isListNavEvent(event);
       if (!direction) return;
       event.preventDefault();
-      nextId = getAdjacentItem(visibleSessionIds, selectedSessionId, direction);
+      // Alt+Arrow skips inactive sessions and goes to the nearest active session.
+      nextId = getAdjacentMatchingItem(
+        visibleSessionIds,
+        selectedSessionId,
+        direction,
+        sessionIsActive
+      );
     }
 
     if (!nextId) return;
