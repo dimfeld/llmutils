@@ -224,6 +224,70 @@ describe('Boardflow inbox DB', () => {
     expect(queueBoardflowInboxPreparations(db, projectId)).toBe(1);
   });
 
+  test('items without a message do not queue a preparation', () => {
+    // An assignment of a thread that is not an issue makes a conversation, but it has no message.
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', {
+          reason: 'assignment',
+          messageId: null,
+          eventType: 'thread.assigned',
+        }),
+      ],
+      { complete: true }
+    );
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    expect(thread.kind).toBe('conversation');
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(0);
+
+    // A message in the thread queues it.
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', {
+          reason: 'assignment',
+          messageId: null,
+          eventType: 'thread.assigned',
+        }),
+        makeInboxItem('in_2'),
+      ],
+      { complete: true }
+    );
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(1);
+    const claimed = claimNextBoardflowInboxPreparation(db, projectId)!;
+    completeBoardflowInboxPreparation(db, claimed.id, {
+      summary: 's',
+      question: null,
+      draftReply: null,
+      contextNotes: null,
+      needsReply: false,
+    });
+
+    // A later status change in the prepared conversation does not queue it again.
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', {
+          reason: 'assignment',
+          messageId: null,
+          eventType: 'thread.assigned',
+        }),
+        makeInboxItem('in_2'),
+        makeInboxItem('in_3', {
+          reason: 'status_change',
+          messageId: null,
+          eventType: 'thread.status_changed',
+        }),
+      ],
+      { complete: true }
+    );
+    expect(queueBoardflowInboxPreparations(db, projectId)).toBe(0);
+  });
+
   test('failed and cancelled preparations do not run again until asked or new items arrive', () => {
     syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
     queueBoardflowInboxPreparations(db, projectId);

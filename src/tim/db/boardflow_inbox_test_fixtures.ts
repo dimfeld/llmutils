@@ -9,7 +9,8 @@ export function makeInboxItem(
     issue?: { identifier: string; status: 'open' } | null;
     actorPersonId?: string;
     createdAt?: string;
-    messageId?: string;
+    /** Null for an event without a message, such as a status change. */
+    messageId?: string | null;
     eventType?: string;
     payload?: Record<string, unknown>;
   } = {}
@@ -36,7 +37,7 @@ export function makeInboxItem(
         label: 'Alice',
       },
       thread_id: threadId,
-      message_id: options.messageId ?? `m_${id}`,
+      message_id: options.messageId === undefined ? `m_${id}` : options.messageId,
       project_id: null,
       payload: options.payload ?? {},
       created_at: options.createdAt ?? '2026-12-01T10:00:00.000Z',

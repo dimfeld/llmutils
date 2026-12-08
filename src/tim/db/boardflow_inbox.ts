@@ -423,8 +423,9 @@ export function markBoardflowInboxThreadAcknowledged(
 // Background preparation
 
 /**
- * Queue a preparation for each conversation thread that has open items that the last
- * preparation did not cover. Returns the number of queued threads.
+ * Queue a preparation for each conversation thread that has open message items that the last
+ * preparation did not cover. Items without a message, such as status changes or assignments,
+ * do not start a preparation. Returns the number of queued threads.
  */
 export function queueBoardflowInboxPreparations(db: Database, projectId: number): number {
   return db
@@ -438,6 +439,7 @@ export function queueBoardflowInboxPreparations(db: Database, projectId: number)
            SELECT 1 FROM boardflow_inbox_item i
            WHERE i.thread_row_id = boardflow_inbox_thread.id
              AND i.acknowledged_at IS NULL
+             AND i.message_id IS NOT NULL
              AND i.id > COALESCE(boardflow_inbox_thread.prepared_item_id, 0)
          )`
     )
