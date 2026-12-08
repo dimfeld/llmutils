@@ -781,6 +781,72 @@ describe('common/github/webhook_ingest', () => {
     expect(getPlanByUuid(db, planUuid)?.status).toBe('reviewed');
   });
 
+  test('ingestWebhookEvents ignores closed draft linked PRs when all open PRs have review requests', async () => {
+    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const closedDraftPr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/81',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 81,
+      title: 'Closed draft PR',
+      state: 'closed',
+      draft: true,
+      lastFetchedAt: '2026-03-30T09:00:00.000Z',
+    });
+    const firstOpenPr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/82',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 82,
+      title: 'First stacked PR',
+      state: 'open',
+      draft: false,
+      requestedReviewers: ['carol'],
+      lastFetchedAt: '2026-03-30T09:00:00.000Z',
+    });
+    const secondOpenPr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/83',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 83,
+      title: 'Second stacked PR',
+      state: 'open',
+      draft: false,
+      lastFetchedAt: '2026-03-30T09:00:00.000Z',
+    });
+    const planUuid = '00000000-0000-4000-8000-000000000081';
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: planUuid,
+      planId: 81,
+      title: 'Closed draft and stacked PRs',
+      branch: 'feature/closed-draft-stack',
+      filename: '81.plan.md',
+      status: 'needs_review',
+      pullRequest: [closedDraftPr.status.pr_url],
+    });
+    linkPlanToPr(planUuid, closedDraftPr.status.id);
+    linkPlanToPr(planUuid, firstOpenPr.status.id);
+    linkPlanToPr(planUuid, secondOpenPr.status.id);
+
+    enqueuePullRequestEvent({
+      id: 83,
+      deliveryId: 'delivery-review-request-with-closed-draft-sibling',
+      action: 'review_requested',
+      prNumber: 83,
+      title: 'Second stacked PR',
+      draft: false,
+      headRef: 'feature/closed-draft-stack-2',
+      requestedReviewers: ['bob'],
+      requestedReviewer: 'bob',
+    });
+    mocks.fetchAndUpdatePrMergeableStatus.mockResolvedValue(undefined);
+
+    const result = await ingestWebhookEvents(db);
+
+    expect(result.errors).toEqual([]);
+    expect(getPlanByUuid(db, planUuid)?.status).toBe('reviewed');
+  });
+
   test('ingestWebhookEvents leaves draft/ready linked plan statuses unchanged when plan status updates are disabled', async () => {
     const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
     const pr = upsertPrStatus(db, {

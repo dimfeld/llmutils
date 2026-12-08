@@ -146,8 +146,9 @@ function parseCanonicalPlanPrUrls(value: string | null): string[] {
 }
 
 /**
- * True when every linked PR is non-draft and every open linked PR has a review request.
- * Closed and merged PRs do not need a review request.
+ * True when every open linked PR is non-draft and has a review request.
+ * Closed and merged PRs are not checked. A stack that was rebuilt often leaves a closed
+ * draft PR linked to the plan, and that PR must not block the status change.
  */
 function areAllPlanPrsReadyAndRequested(
   db: Database,
@@ -160,8 +161,11 @@ function areAllPlanPrsReadyAndRequested(
   return (
     linkedPrs.length > 0 &&
     explicitPrUrls.every((prUrl) => linkedPrUrls.has(prUrl)) &&
-    linkedPrs.every((detail) => detail.status.draft === 0) &&
-    linkedPrs.every((detail) => detail.status.state !== 'open' || hasHumanReviewRequest(detail))
+    linkedPrs.every(
+      (detail) =>
+        detail.status.state !== 'open' ||
+        (detail.status.draft === 0 && hasHumanReviewRequest(detail))
+    )
   );
 }
 
