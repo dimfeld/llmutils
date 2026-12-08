@@ -33,15 +33,27 @@ export const PUSH_AFTER_REBASE_RULE =
   'Push every branch that you rebase, including stacked branches, without asking for confirmation. See "Pushing Rebased Branches" below.';
 
 /**
+ * Variant of PUSH_AFTER_REBASE_RULE for review fixes, where the agent pushes only one time,
+ * after it handles all of the review feedback.
+ */
+export const PUSH_AFTER_REBASE_DEFERRED_RULE =
+  'Push every branch that you rebase, including stacked branches, without asking for confirmation, but only when you push the review fixes after all of the review feedback is handled. See "Pushing Rebased Branches" below.';
+
+/**
  * Instructions to push every branch that the agent rebases. Skills that help with stack
  * rebases can say not to push, so this section explicitly overrides them in PR fix
  * commands, where the user wants all rebased branches pushed.
  */
-export function buildPushRebasedBranchesInstructions(): string[] {
+export function buildPushRebasedBranchesInstructions(
+  options: { deferUntilFeedbackHandled?: boolean } = {}
+): string[] {
+  const when = options.deferUntilFeedbackHandled
+    ? 'When you push the review fixes, after all of the review feedback is handled, also push all of the branches that your rebases changed. Do not push them earlier. Do not ask the user for confirmation before you push them. This includes:'
+    : 'Each time that you rebase one or more branches, push all of the branches that the rebase changed. Do not ask the user for confirmation before you push them. This includes:';
   return [
     '## Pushing Rebased Branches',
     '',
-    'Each time that you rebase one or more branches, push all of the branches that the rebase changed. Do not ask the user for confirmation before you push them. This includes:',
+    when,
     '',
     '- The PR branch.',
     '- Each stacked branch above the PR branch, also when you did not change its code.',
@@ -151,7 +163,9 @@ export function buildRebaseInstructions(
     `1. Rebase the branch onto the latest remote \`${baseBranch}\`. With jj, use a command such as \`jj rebase -b @ -d ${baseBranch}@origin\`. With git, use \`git rebase origin/${baseBranch}\`.`,
     '2. Resolve all conflicts. Look at both sides of each conflict and keep the intent of both changes. If the correct resolution is not clear, ask the user.',
     '3. Run type checking, linting, and tests appropriate to the changed files to make sure that the rebased branch works.',
-    `4. Push the rebased branch and all stacked branches that the rebase changed. ${PUSH_AFTER_REBASE_RULE}`,
+    fixKind === 'review'
+      ? `4. Do not push yet. ${PUSH_AFTER_REBASE_DEFERRED_RULE}`
+      : `4. Push the rebased branch and all stacked branches that the rebase changed. ${PUSH_AFTER_REBASE_RULE}`,
     `5. Continue with the ${fixes} on top of the rebased branch.`,
     '',
     staleNote,
