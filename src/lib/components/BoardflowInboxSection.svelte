@@ -25,6 +25,7 @@
     BOARDFLOW_KIND_CLASSES,
     BOARDFLOW_KIND_LABELS,
     describeBoardflowInboxItem,
+    describeBoardflowReplyTarget,
     formatBoardflowIssueStatus,
     describeBoardflowPrepStatus,
     isLongBoardflowMessage,
@@ -48,6 +49,8 @@
   let highlighted = new SvelteSet<number>();
   /** The reply text of each thread, after the user changed it. */
   let drafts = new SvelteMap<number, string>();
+  /** The message that the reply of each thread answers, after the user changed it. */
+  let replyTargets = new SvelteMap<number, string>();
   let busy = new SvelteSet<number>();
   /** Items whose full message text is shown. */
   let expandedItems = new SvelteSet<number>();
@@ -98,6 +101,22 @@
     return drafts.get(thread.id) ?? thread.draftReply ?? '';
   }
 
+  /**
+   * Keep the reply target that the user saw when they started to edit. A refresh can add a
+   * newer message, and the reply cannot answer a message that the user did not see.
+   */
+  function pinReplyTarget(thread: BoardflowInboxThreadView): void {
+    const target = replyTargetFor(thread);
+    if (!replyTargets.has(thread.id) && target) replyTargets.set(thread.id, target);
+  }
+
+  /** The selected reply target, or the default when the selection is no longer a target. */
+  function replyTargetFor(thread: BoardflowInboxThreadView): string | undefined {
+    const selected = replyTargets.get(thread.id);
+    if (selected && thread.replyTargetMessageIds.includes(selected)) return selected;
+    return thread.replyTargetMessageIds[0];
+  }
+
   function chatSessionHref(thread: BoardflowInboxThreadView): string | null {
     if (!thread.chatId || !data?.handlingProjectId) return null;
     for (const session of sessionManager.sessions.values()) {
@@ -132,8 +151,15 @@
     }
     if (!confirm(`Post this reply to "${thread.title}" in Boardflow?`)) return;
     void runAction(thread, 'send the reply', async () => {
-      await sendBoardflowInboxReply({ threadId: thread.id, body });
+      await sendBoardflowInboxReply({
+        threadId: thread.id,
+        body,
+        // Always send the message that the user saw. The server does not choose one, because
+        // a message that came in later cannot be the one the user answers.
+        replyToMessageId: replyTargetFor(thread),
+      });
       drafts.delete(thread.id);
+      replyTargets.delete(thread.id);
       toast.success('Reply posted to Boardflow');
     });
   }
@@ -412,11 +438,35 @@
                 <label class="text-xs font-medium text-muted-foreground" for="reply-{thread.id}">
                   Reply
                 </label>
+                {#if thread.replyTargetMessageIds.length > 1}
+                  <div class="mt-1 flex items-center gap-2">
+                    <label class="text-xs text-muted-foreground" for="reply-target-{thread.id}">
+                      In reply to
+                    </label>
+                    <select
+                      id="reply-target-{thread.id}"
+                      class="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                      value={replyTargetFor(thread)}
+                      onchange={(event) => replyTargets.set(thread.id, event.currentTarget.value)}
+                      disabled={isBusy}
+                      data-testid="boardflow-reply-target"
+                    >
+                      {#each thread.replyTargetMessageIds as messageId (messageId)}
+                        <option value={messageId}>
+                          {describeBoardflowReplyTarget(thread, messageId)}
+                        </option>
+                      {/each}
+                    </select>
+                  </div>
+                {/if}
                 <Textarea
                   id="reply-{thread.id}"
                   class="mt-1"
                   value={draftFor(thread)}
-                  oninput={(event) => drafts.set(thread.id, event.currentTarget.value)}
+                  oninput={(event) => {
+                    drafts.set(thread.id, event.currentTarget.value);
+                    pinReplyTarget(thread);
+                  }}
                   disabled={isBusy}
                 />
                 <div class="mt-2 flex items-center gap-2">

@@ -104,12 +104,14 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     lastEventAt: new Date().toISOString(),
     unseen: true,
     linkedPlan: null,
+    replyTargetMessageIds: ['m_1'],
     items: [
       {
         id: 10,
         reason: 'mention',
         actorLabel: 'Alice',
         excerpt: '@me do we retry?',
+        messageId: 'm_1',
         messageBody: null,
         url: 'https://board.example.com/threads/t_q1#m_1',
         createdAt: new Date().toISOString(),
@@ -218,6 +220,101 @@ describe('BoardflowInboxSection', () => {
     expect(mocks.sendBoardflowInboxReply).toHaveBeenCalledWith({
       threadId: 1,
       body: 'Yes, with backoff.',
+      replyToMessageId: 'm_1',
+    });
+  });
+
+  test('shows no reply target list when the thread has one message', async () => {
+    renderSection(makeResponse());
+    await expect.element(page.getByRole('textbox', { name: 'Reply' })).toBeVisible();
+    expect(page.getByTestId('boardflow-reply-target').elements()).toHaveLength(0);
+  });
+
+  test('lets the user choose the message that the reply answers', async () => {
+    const base = makeThread();
+    renderSection(
+      makeResponse({
+        threads: [
+          makeThread({
+            replyTargetMessageIds: ['m_2', 'm_1'],
+            items: [
+              base.items[0],
+              {
+                ...base.items[0],
+                id: 11,
+                reason: 'subscribed_reply',
+                actorLabel: 'Bob',
+                excerpt: 'And on 429?',
+                messageId: 'm_2',
+              },
+            ],
+          }),
+        ],
+      })
+    );
+    const select = page.getByRole('combobox', { name: 'In reply to' });
+    await expect.element(select).toHaveValue('m_2');
+    await expect
+      .element(page.getByRole('option', { name: 'Alice mentioned you · @me do we retry?' }))
+      .toBeInTheDocument();
+
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    expect(mocks.sendBoardflowInboxReply).toHaveBeenLastCalledWith({
+      threadId: 1,
+      body: 'Yes, three times.',
+      replyToMessageId: 'm_2',
+    });
+
+    await select.selectOptions('m_1');
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    expect(mocks.sendBoardflowInboxReply).toHaveBeenLastCalledWith({
+      threadId: 1,
+      body: 'Yes, three times.',
+      replyToMessageId: 'm_1',
+    });
+  });
+
+  test('keeps the reply target that the user saw when a newer message arrives', async () => {
+    // A reactive query, so that the test can simulate a refresh of the inbox.
+    const store = new SvelteMap<'current', BoardflowInboxResponse>([['current', makeResponse()]]);
+    mocks.getBoardflowInbox.mockReturnValue({
+      get current() {
+        return store.get('current');
+      },
+      refresh: mocks.query.refresh,
+    });
+    unmount = render(BoardflowInboxSection, { props: { projectId: '7' } }).unmount;
+
+    await page.getByRole('textbox', { name: 'Reply' }).fill('Yes, with backoff.');
+
+    const base = makeThread();
+    store.set(
+      'current',
+      makeResponse({
+        threads: [
+          makeThread({
+            replyTargetMessageIds: ['m_2', 'm_1'],
+            items: [
+              base.items[0],
+              {
+                ...base.items[0],
+                id: 11,
+                actorLabel: 'Bob',
+                excerpt: 'Also 429?',
+                messageId: 'm_2',
+              },
+            ],
+          }),
+        ],
+      })
+    );
+
+    await expect.element(page.getByRole('combobox', { name: 'In reply to' })).toHaveValue('m_1');
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    expect(mocks.sendBoardflowInboxReply).toHaveBeenLastCalledWith({
+      threadId: 1,
+      body: 'Yes, with backoff.',
+      replyToMessageId: 'm_1',
     });
   });
 

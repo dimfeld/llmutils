@@ -139,7 +139,7 @@ How it works:
 
 Boardflow is the source of truth:
 
-- **Send reply** posts the text (`POST /threads/{id}/messages` with an `Idempotency-Key`), then acknowledges the open items of the thread. The reply shows your agent attribution, such as "Dan / Coding Agent".
+- **Send reply** posts the text (`POST /threads/{id}/messages` with an `Idempotency-Key`), then acknowledges the open items of the thread. The reply is marked as a reply (`reply_to_id`) to a message of an open `mention` or `subscribed_reply` item of the thread. By default this is the newest such item. When the thread has more than one such message, an **In reply to** list above the reply lets you choose a different one. The UI always sends the selected message, and the selection stays fixed after you start to edit the reply, so a message that arrives while you type does not become the target. The server never chooses a message itself. When the thread has no such item, the reply goes to the thread itself. The reply shows your agent attribution, such as "Dan / Coding Agent".
 - **Dismiss** acknowledges the open items without a reply.
 - **Start...** shows on a thread of a Boardflow issue that no plan of the handling project links to. It opens the same dialog as **Start...** on the Triage page: you can change the title and content, add context, and pick regular or simple mode. tim then imports the issue as a plan and starts generate or the agent. When a plan already links to the issue, the thread shows a **Plan N** link instead.
 - When you acknowledge items in Boardflow or with the `board` CLI, the next poll removes them from tim. A preparation that is running for a thread that you handled is stopped.

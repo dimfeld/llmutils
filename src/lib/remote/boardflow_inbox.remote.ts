@@ -5,6 +5,7 @@ import * as z from 'zod';
 import {
   dismissBoardflowInboxThread as dismissThread,
   getBoardflowLinkedPlans,
+  listBoardflowReplyTargets,
   type BoardflowLinkedPlan,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
@@ -35,6 +36,8 @@ export interface BoardflowInboxItemView {
   /** What changed, such as "In progress → In review" for a status change. */
   detail: string | null;
   excerpt: string | null;
+  /** The Boardflow message of the item, when the item is about a message. */
+  messageId: string | null;
   /** The full text of the message, when tim fetched it. */
   messageBody: string | null;
   url: string;
@@ -66,6 +69,11 @@ export interface BoardflowInboxThreadView {
   lastEventAt: string;
   unseen: boolean;
   items: BoardflowInboxItemView[];
+  /**
+   * The message IDs that a reply can answer, newest first. The UI selects the first one by
+   * default and sends its choice. Empty when the reply goes to the thread itself.
+   */
+  replyTargetMessageIds: string[];
   /** The plan of the handling project that links to the thread's issue, when there is one. */
   linkedPlan: BoardflowLinkedPlan | null;
 }
@@ -93,6 +101,7 @@ function toThreadView(
     actorLabel: item.actor_label,
     detail: item.detail,
     excerpt: item.excerpt,
+    messageId: item.message_id,
     messageBody: item.message_body,
     url: item.url,
     createdAt: item.board_created_at,
@@ -121,6 +130,7 @@ function toThreadView(
     lastEventAt,
     unseen: itemViews.some((item) => item.unseen),
     items: itemViews,
+    replyTargetMessageIds: listBoardflowReplyTargets(items),
     linkedPlan: thread.issue_identifier
       ? (linkedPlans.get(thread.issue_identifier.toUpperCase()) ?? null)
       : null,
@@ -246,11 +256,14 @@ export const dismissBoardflowInboxThread = command(
 );
 
 export const sendBoardflowInboxReply = command(
-  threadSchema.extend({ body: z.string().trim().min(1).max(65_536) }),
-  async ({ threadId, body }): Promise<{ url: string }> => {
+  threadSchema.extend({
+    body: z.string().trim().min(1).max(65_536),
+    replyToMessageId: z.string().min(1).max(64).optional(),
+  }),
+  async ({ threadId, body, replyToMessageId }): Promise<{ url: string }> => {
     const { db } = await requireTargetProject();
     try {
-      const { projectId, url } = await sendReply(db, threadId, body);
+      const { projectId, url } = await sendReply(db, threadId, body, { replyToMessageId });
       await afterChange(projectId);
       return { url };
     } catch (err) {

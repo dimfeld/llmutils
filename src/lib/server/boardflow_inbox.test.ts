@@ -19,6 +19,7 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import {
   BoardflowInboxRunner,
   boardflowReplyIdempotencyKey,
+  listBoardflowReplyTargets,
   dismissBoardflowInboxThread,
   getBoardflowLinkedPlans,
   resolveBoardflowInboxTarget,
@@ -384,17 +385,94 @@ describe('Boardflow inbox server', () => {
 
     const result = await sendBoardflowInboxReply(db, thread.id, '  Yes, three times.  ', {
       createApi,
+      replyToMessageId: 'm_in_1',
     });
     expect(result).toEqual({ projectId, url: `${baseUrl}/threads/t_q1#m_reply` });
 
     const post = requests.find((r) => r.method === 'POST' && r.path.endsWith('/messages'))!;
-    expect(post.body).toEqual({ body: 'Yes, three times.' });
+    expect(post.body).toEqual({ body: 'Yes, three times.', reply_to_id: 'm_in_1' });
     expect(post.headers.get('idempotency-key')).toBe(
       boardflowReplyIdempotencyKey(thread.id, 'Yes, three times.')
     );
     expect(requests.at(-1)?.path).toBe('/api/v1/inbox/acknowledge');
     expect(getBoardflowInboxThread(db, thread.id)?.reply_url).toBe(result.url);
     expect(listOpenBoardflowInboxThreads(db, projectId)).toEqual([]);
+  });
+
+  test('send does not choose a message when the caller gives none', async () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', { createdAt: '2026-12-01T10:00:00.000Z' }),
+        makeInboxItem('in_2', { createdAt: '2026-12-01T11:00:00.000Z' }),
+      ],
+      { complete: true }
+    );
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+
+    await sendBoardflowInboxReply(db, thread.id, 'On it.', { createApi });
+
+    const post = requests.find((r) => r.method === 'POST' && r.path.endsWith('/messages'))!;
+    expect(post.body).toEqual({ body: 'On it.' });
+    expect(listOpenBoardflowInboxThreads(db, projectId)).toEqual([]);
+  });
+
+  test('send replies to the message that the caller chose', async () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1', { createdAt: '2026-12-01T10:00:00.000Z' }),
+        makeInboxItem('in_2', { createdAt: '2026-12-01T11:00:00.000Z' }),
+      ],
+      { complete: true }
+    );
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+
+    await sendBoardflowInboxReply(db, thread.id, 'Done.', {
+      createApi,
+      replyToMessageId: 'm_in_1',
+    });
+
+    const post = requests.find((r) => r.method === 'POST' && r.path.endsWith('/messages'))!;
+    expect(post.body).toEqual({ body: 'Done.', reply_to_id: 'm_in_1' });
+  });
+
+  test('send rejects a chosen message that is not a reply target of the thread', async () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeInboxItem('in_1'),
+        makeInboxItem('in_2', { reason: 'assignment', eventType: 'issue.assigned' }),
+        makeInboxItem('in_9', { threadId: 't_other' }),
+      ],
+      { complete: true }
+    );
+    const thread = listOpenBoardflowInboxThreads(db, projectId).find(
+      (t) => t.thread.thread_key === 't_q1'
+    )!.thread;
+
+    for (const replyToMessageId of ['m_unknown', 'm_in_2', 'm_in_9']) {
+      await expect(
+        sendBoardflowInboxReply(db, thread.id, 'Done.', { createApi, replyToMessageId })
+      ).rejects.toThrow(/not a message of this inbox thread/);
+    }
+    expect(requests.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  test('reply targets are newest first, without duplicates or items without a message', () => {
+    expect(
+      listBoardflowReplyTargets([
+        { reason: 'mention', message_id: 'm_1' },
+        { reason: 'subscribed_reply', message_id: 'm_2' },
+        { reason: 'mention', message_id: 'm_2' },
+        { reason: 'subscribed_reply', message_id: null },
+        { reason: 'status_change', message_id: 'm_3' },
+      ])
+    ).toEqual(['m_2', 'm_1']);
+    expect(listBoardflowReplyTargets([])).toEqual([]);
   });
 
   test('send rejects an empty reply and keeps the thread when the post fails', async () => {

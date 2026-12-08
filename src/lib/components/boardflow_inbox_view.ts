@@ -70,3 +70,21 @@ export function describeBoardflowPrepStatus(thread: BoardflowInboxThreadView): s
 export function isLongBoardflowMessage(text: string): boolean {
   return text.length > 240 || text.split('\n').length > 3;
 }
+
+/**
+ * The label of a reply target in the "In reply to" list, such as
+ * "Alice mentioned you · Can we retry the upload?". The text is cut to one short line.
+ */
+export function describeBoardflowReplyTarget(
+  thread: Pick<BoardflowInboxThreadView, 'items'>,
+  messageId: string
+): string {
+  // Items are oldest first; the newest item of the message describes it best.
+  const item = thread.items.findLast((candidate) => candidate.messageId === messageId);
+  if (!item) return messageId;
+  const sentence = describeBoardflowInboxReason(item);
+  const text = (item.messageBody ?? item.excerpt ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return sentence;
+  const short = text.length > 80 ? `${text.slice(0, 79)}…` : text;
+  return `${sentence} · ${short}`;
+}

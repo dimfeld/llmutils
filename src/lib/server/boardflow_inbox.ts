@@ -20,6 +20,7 @@ import {
   setBoardflowInboxItemMessageBodies,
   setBoardflowInboxThreadChatId,
   syncBoardflowInboxItems,
+  type BoardflowInboxItemRow,
   type BoardflowInboxThreadRow,
 } from '$tim/db/boardflow_inbox.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
@@ -519,12 +520,40 @@ export function boardflowReplyIdempotencyKey(threadRowId: number, body: string):
   return `tim-inbox-${threadRowId}-${hash}`;
 }
 
-/** Post a reply to the thread, then acknowledge its open items. */
+/**
+ * The messages that a reply can answer: the message IDs of the given inbox items that are
+ * messages to the user (a mention or a reply on a subscribed thread), newest first and without
+ * duplicates. The UI selects the first one by default. `items` must be in the order that
+ * `listBoardflowInboxItemsForThread` gives (oldest first).
+ */
+export function listBoardflowReplyTargets(
+  items: Pick<BoardflowInboxItemRow, 'reason' | 'message_id'>[]
+): string[] {
+  const targets: string[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (
+      (item.reason === 'mention' || item.reason === 'subscribed_reply') &&
+      item.message_id &&
+      !targets.includes(item.message_id)
+    ) {
+      targets.push(item.message_id);
+    }
+  }
+  return targets;
+}
+
+/**
+ * Post a reply to the thread, then acknowledge its open items. The reply is marked as a reply
+ * to `replyToMessageId`, which must be the message of a `mention` or `subscribed_reply` item of
+ * the thread. Without it, the reply goes to the thread itself. The server does not choose a
+ * message: a message that came in after the user saw the inbox cannot be the one they answer.
+ */
 export async function sendBoardflowInboxReply(
   db: Database,
   threadRowId: number,
   body: string,
-  options: { createApi?: BoardflowApiFactory } = {}
+  options: { createApi?: BoardflowApiFactory; replyToMessageId?: string } = {}
 ): Promise<{ projectId: number; url: string }> {
   const text = body.trim();
   if (!text) {
@@ -534,12 +563,23 @@ export async function sendBoardflowInboxReply(
   if (!thread.thread_id) {
     throw new Error('This inbox entry is not a thread, so it cannot take a reply');
   }
-  const api = await requireApi(thread.project_id, options.createApi);
+  const { replyToMessageId } = options;
+  // Check against all items, so that an item acknowledged elsewhere is still a valid target.
+  if (
+    replyToMessageId !== undefined &&
+    !listBoardflowReplyTargets(listBoardflowInboxItemsForThread(db, threadRowId)).includes(
+      replyToMessageId
+    )
+  ) {
+    throw new Error('The selected message is not a message of this inbox thread');
+  }
   const ids = listBoardflowInboxItemsForThread(db, threadRowId, { openOnly: true }).map(
     (item) => item.board_item_id
   );
+  const api = await requireApi(thread.project_id, options.createApi);
   const message = await api.postMessage(thread.thread_id, text, {
     idempotencyKey: boardflowReplyIdempotencyKey(threadRowId, text),
+    replyToId: replyToMessageId,
   });
   recordBoardflowInboxReply(db, threadRowId, message.url);
   if (ids.length > 0) {
