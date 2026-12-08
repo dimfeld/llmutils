@@ -157,6 +157,8 @@ describe('handleGenerateCommand auto-claim integration', () => {
     tasksDir = path.join(tempRoot, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
     await Bun.$`git init`.cwd(tempRoot).quiet();
+    // writePlanFile below resolves the git root, so point the mock at the temp repository first.
+    vi.mocked(getGitRoot).mockResolvedValue(tempRoot);
 
     originalEnv = {
       XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
@@ -196,7 +198,6 @@ describe('handleGenerateCommand auto-claim integration', () => {
       paths: { tasks: tasksDir },
       models: {},
     } as any);
-    vi.mocked(getGitRoot).mockResolvedValue(tempRoot);
     vi.mocked(setupWorkspace).mockImplementation(
       async (_options: any, baseDir: string, planFile: string) =>
         ({

@@ -1863,6 +1863,10 @@ export function getRecentlyMergedPrStatusesForRepo(
     .filter((detail): detail is PrStatusDetail => detail !== null);
 }
 
+/**
+ * Deletes PR status rows that no plan links to, except open PRs and recently merged PRs.
+ * Child rows are deleted with ON DELETE CASCADE. Returns the number of deleted pr_status rows.
+ */
 export function cleanOrphanedPrStatus(db: Database, options: { now?: Date } = {}): number {
   const nowMs = (options.now ?? new Date()).getTime();
   const cleanInTransaction = db.transaction((): number => {
@@ -1937,16 +1941,16 @@ export function cleanOrphanedPrStatus(db: Database, options: { now?: Date } = {}
     }
 
     const placeholders = idsToDelete.map(() => '?').join(', ');
-    const result = db
-      .prepare(
-        `
+    db.prepare(
+      `
         DELETE FROM pr_status
         WHERE id IN (${placeholders})
       `
-      )
-      .run(...idsToDelete);
+    ).run(...idsToDelete);
 
-    return result.changes;
+    // Return the count of pr_status rows, not `result.changes`: some Bun versions also
+    // count the child rows that the foreign keys delete with ON DELETE CASCADE.
+    return idsToDelete.length;
   });
 
   return cleanInTransaction.immediate();

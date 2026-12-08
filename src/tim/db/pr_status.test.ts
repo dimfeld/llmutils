@@ -2333,7 +2333,7 @@ describe('tim db/pr_status', () => {
       eventAt: '2026-03-20T00:02:00.000Z',
     });
 
-    expect(cleanOrphanedPrStatus(db)).toBe(6);
+    expect(cleanOrphanedPrStatus(db)).toBe(2);
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/107')).toBeNull();
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/110')).toBeNull();
     expect(
@@ -2374,8 +2374,11 @@ describe('tim db/pr_status', () => {
     );
 
     unlinkPlanFromPr(db, 'plan-2', shared.status.id);
-    expect(cleanOrphanedPrStatus(db)).toBe(4);
+    expect(cleanOrphanedPrStatus(db)).toBe(1);
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/108')).toBeNull();
+    for (const table of ['pr_check_run', 'pr_review', 'pr_label']) {
+      expect(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
+    }
   });
 
   test('cleanOrphanedPrStatus keeps rows referenced by plan pull_request without plan_pr links', () => {
@@ -2461,8 +2464,9 @@ describe('tim db/pr_status', () => {
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/121')).toBeNull();
 
     // Seven days after the merge, the merged PR is removed with its child rows.
-    expect(cleanOrphanedPrStatus(db, { now: new Date('2026-03-27T12:00:00.000Z') })).toBe(2);
+    expect(cleanOrphanedPrStatus(db, { now: new Date('2026-03-27T12:00:00.000Z') })).toBe(1);
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/120')).toBeNull();
+    expect(db.prepare('SELECT COUNT(*) AS count FROM pr_review').get()).toEqual({ count: 0 });
   });
 
   test('cleanOrphanedPrStatus removes merged PRs with an invalid merged_at', () => {
@@ -2595,11 +2599,10 @@ describe('tim db/pr_status', () => {
     });
     linkPlanToPr(db, 'plan-2', closedLinked.status.id);
 
-    // deleted rows: closedOrphan pr_status(1) + pr_review(1) + pr_review_request(1)
-    //             + mergedOrphan pr_status(1) + pr_review(1)
-    // total direct pr_status deletes = 2; SQLite counts cascade deletes too = 5
+    // The count includes only the pr_status rows (closedOrphan and mergedOrphan).
+    // The checks below make sure that the cascade also deleted their child rows.
     const deleted = cleanOrphanedPrStatus(db);
-    expect(deleted).toBe(5);
+    expect(deleted).toBe(2);
 
     // open orphan and its child rows must survive
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/201')).not.toBeNull();
