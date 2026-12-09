@@ -26,6 +26,7 @@
   import { normalizeGitHubUsername } from '$common/github/username.js';
   import { getEffectiveReviewDecision } from '$common/github/review_requests.js';
   import { canFixCi } from '$lib/utils/ci_fix_eligibility.js';
+  import { hasFixableCiFailure } from '$lib/utils/pr_shepherd.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
   import {
@@ -171,8 +172,13 @@
     effectivePrs.some((pr) => pr.reviewThreads?.some((rt) => !rt.thread.is_resolved)) ?? false
   );
 
+  // Do not offer a CI fix when only checks from ciFix.ignoredChecks fail.
   let hasFailingOwnPr = $derived(
-    effectivePrs.some((pr) => canFixCi({ isOwnPr: isOwnPr(pr.status), status: pr.status }))
+    effectivePrs.some(
+      (pr) =>
+        canFixCi({ isOwnPr: isOwnPr(pr.status), status: pr.status }) &&
+        hasFixableCiFailure({ ...pr, ignoredCheckPatterns: prData.ignoredCheckPatterns })
+    )
   );
 
   let activeSessionIdForPlan = $derived.by(() => {

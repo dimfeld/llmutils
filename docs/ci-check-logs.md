@@ -236,8 +236,11 @@ runner rejects a `ci_fix` action when only ignored checks fail. The web server l
 patterns from the config of each project's preferred workspace
 (`src/lib/server/ci_ignored_checks.ts`).
 
-The **Fix CI** button on the PR detail page does not read this list, so it can show when only
-ignored checks fail; the command then stops with `No failing checks for PR #n`. No zod
+The PR list query (`getProjectPrs`) puts the patterns on each `EnrichedProjectPr` as
+`ignoredCheckPatterns`, so the **Fix CI** button on the PR detail page is hidden when only
+ignored checks fail, and `startPrCiFix` rejects such a PR. The plan-level Fix CI button works
+the same way: `getPrStatus` returns the plan project's `ignoredCheckPatterns`, `PrStatusSection`
+hides the button, and `startCiFix` rejects a plan whose linked PRs fail only ignored checks. No zod
 defaults — fallbacks are applied at the read site. `configLoader.ts` merges the key with
 `mergeConfigKey('ciFix')`, so a local config overlay merges per field instead of replacing the
 block. `schema/tim-config-schema.json` carries the generated JSON schema.

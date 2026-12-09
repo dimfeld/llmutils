@@ -207,6 +207,7 @@ async function renderSection(props: {
   latestReviewGuidesByPrUrl?: Record<string, { id: number; createdAt: string }>;
   configuredUsername?: string | null;
   tokenConfigured?: boolean;
+  ignoredCheckPatterns?: string[];
 }) {
   mockGetPrStatus.mockReturnValue(
     Promise.resolve({
@@ -216,6 +217,7 @@ async function renderSection(props: {
       latestReviewGuidesByPrUrl: props.latestReviewGuidesByPrUrl ?? {},
       tokenConfigured: props.tokenConfigured ?? true,
       configuredUsername: props.configuredUsername ?? null,
+      ignoredCheckPatterns: props.ignoredCheckPatterns ?? [],
     })
   );
 
@@ -1017,6 +1019,22 @@ describe('PrStatusSection', () => {
 
     expect(body).toContain('Fix CI');
     expect(body).toContain('aria-label="Fix failing CI checks"');
+  });
+
+  test('hides Fix CI button when only checks from ciFix.ignoredChecks fail', async () => {
+    const detail = makePrDetail({
+      status: { author: 'testuser', check_rollup_state: 'failure' },
+      checks: [makeCheck({ conclusion: 'failure', name: 'review-bot' })],
+    });
+
+    const { body } = await renderSection({
+      prUrls: [detail.status.pr_url],
+      prStatuses: [detail],
+      configuredUsername: 'testuser',
+      ignoredCheckPatterns: ['review-*'],
+    });
+
+    expect(body).not.toContain('aria-label="Fix failing CI checks"');
   });
 
   test('hides Fix CI button when check rollup is not failing', async () => {

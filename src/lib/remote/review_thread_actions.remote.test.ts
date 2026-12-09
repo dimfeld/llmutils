@@ -2264,6 +2264,18 @@ describe('ci-fix launch commands', () => {
     });
   }
 
+  /** Make a git workspace whose tim config sets `ciFix.ignoredChecks`. */
+  async function makeWorkspaceIgnoringChecks(patterns: string[]): Promise<string> {
+    const workspacePath = path.join(tempDir, `ignored-checks-${crypto.randomUUID()}`);
+    await fs.mkdir(path.join(workspacePath, '.tim', 'config'), { recursive: true });
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: workspacePath });
+    await fs.writeFile(
+      path.join(workspacePath, '.tim', 'config', 'tim.yml'),
+      `ciFix:\n  ignoredChecks:\n${patterns.map((pattern) => `    - '${pattern}'\n`).join('')}`
+    );
+    return workspacePath;
+  }
+
   beforeAll(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-ci-fix-actions-remote-test-'));
   });
@@ -2341,6 +2353,28 @@ describe('ci-fix launch commands', () => {
       '/tmp/ci-fix-effective-rollup-workspace',
       expect.objectContaining({ status: expect.objectContaining({ pr_url: PR_URL }) })
     );
+  });
+
+  test('startPrCiFix rejects a PR whose only failing checks are in ciFix.ignoredChecks', async () => {
+    const workspacePath = await makeWorkspaceIgnoringChecks(['required-*']);
+    seedCiPr({
+      checkRollupState: 'failure',
+      checks: [
+        {
+          name: 'required-check',
+          source: 'check_run',
+          status: 'completed',
+          conclusion: 'failure',
+        },
+      ],
+    });
+    recordWorkspace(currentDb, { projectId, workspacePath, workspaceType: 'primary' });
+
+    await expect(invokeCommand(startPrCiFix, { projectId, prNumber: 42 })).rejects.toMatchObject({
+      status: 400,
+      body: { message: 'PR is not eligible for CI fix' },
+    });
+    expect(spawnCiFixForPrProcessMock).not.toHaveBeenCalled();
   });
 
   test('startPrCiFix rejects a PR that is not eligible', async () => {
@@ -2473,6 +2507,32 @@ describe('ci-fix launch commands', () => {
 
     await expect(
       invokeCommand(startCiFix, { planUuid: 'ci-fix-plan-ineligible' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: 'No eligible pull request with failing checks to fix' },
+    });
+    expect(spawnCiFixProcessMock).not.toHaveBeenCalled();
+  });
+
+  test('startCiFix rejects a plan whose only failing checks are in ciFix.ignoredChecks', async () => {
+    seedCiPlan({
+      planUuid: 'ci-fix-plan-ignored',
+      planId: 409,
+      checkRollupState: 'failure',
+      checks: [
+        {
+          name: 'required-check',
+          source: 'check_run',
+          status: 'completed',
+          conclusion: 'failure',
+        },
+      ],
+    });
+    const workspacePath = await makeWorkspaceIgnoringChecks(['required-*']);
+    recordWorkspace(currentDb, { projectId, workspacePath, workspaceType: 'primary' });
+
+    await expect(
+      invokeCommand(startCiFix, { planUuid: 'ci-fix-plan-ignored' })
     ).rejects.toMatchObject({
       status: 400,
       body: { message: 'No eligible pull request with failing checks to fix' },

@@ -20,6 +20,7 @@ import { isBotReviewer } from '$common/github/review_requests.js';
 import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
 import { categorizePrUrls, parseJsonStringArray } from '$lib/server/db_queries.js';
 import { getServerContext } from '$lib/server/init.js';
+import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
@@ -87,6 +88,8 @@ export interface PrStatusResponse {
   latestReviewGuidesByPrUrl: Record<string, LatestReviewGuideSummary>;
   tokenConfigured: boolean;
   configuredUsername: string | null;
+  /** The plan project's `ciFix.ignoredChecks` patterns. */
+  ignoredCheckPatterns: string[];
 }
 
 async function loadPlanAndContext(planUuid: string) {
@@ -234,11 +237,14 @@ export const getPrStatus = query(
 
     const configuredUsername = await getGitHubUsername({ githubUsername: config.githubUsername });
 
+    const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, plan.project_id);
+
     return {
       prUrls,
       invalidPrUrls,
       prStatuses,
       latestReviewGuidesByPrUrl,
+      ignoredCheckPatterns,
       tokenConfigured: !!resolveGitHubToken(),
       configuredUsername,
     };

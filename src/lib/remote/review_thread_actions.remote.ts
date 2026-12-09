@@ -36,6 +36,7 @@ import {
 import { getSessionManager } from '$lib/server/session_context.js';
 import { launchPrTimCommand } from '$lib/server/pr_tim_launch.js';
 import { isCiFixEligibleForUsername } from '$lib/server/ci_fix_eligibility.js';
+import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
 import {
   createPullRequestReviewCommentReply,
@@ -435,7 +436,12 @@ export const startCiFix = command(startCiFixSchema, async ({ planUuid }) => {
     validPrUrls.length > 0 ? validPrUrls : undefined
   );
   const username = await getGitHubUsername({ githubUsername: config.githubUsername });
-  if (!prStatuses.some((prStatus) => isCiFixEligibleForUsername(db, prStatus, username))) {
+  const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, plan.project_id);
+  if (
+    !prStatuses.some((prStatus) =>
+      isCiFixEligibleForUsername(db, prStatus, username, { ignoredCheckPatterns })
+    )
+  ) {
     error(400, 'No eligible pull request with failing checks to fix');
   }
 
@@ -561,7 +567,9 @@ export const startPrCiFix = command(startPrReviewGuideSchema, async ({ projectId
   launchPrTimCommand('ci-fix', projectId, prNumber, spawnCiFixForPrProcess, async (prStatus) => {
     const { config, db } = await getServerContext();
     const username = await getGitHubUsername({ githubUsername: config.githubUsername });
-    return isCiFixEligibleForUsername(db, prStatus, username);
+    return isCiFixEligibleForUsername(db, prStatus, username, {
+      ignoredCheckPatterns: await loadIgnoredCheckPatterns(db, projectId),
+    });
   })
 );
 

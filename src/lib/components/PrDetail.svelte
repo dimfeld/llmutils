@@ -36,6 +36,7 @@
     startPrReviewGuide,
   } from '$lib/remote/review_thread_actions.remote.js';
   import { canFixCi } from '$lib/utils/ci_fix_eligibility.js';
+  import { hasFixableCiFailure } from '$lib/utils/pr_shepherd.js';
   import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
   import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
   import {
@@ -211,7 +212,8 @@
     ...pendingRequestedReviewers,
   ]);
   let canFixUnresolvedThreads = $derived(isOwnPr && unresolvedReviewThreadCount > 0);
-  let showFixCi = $derived(canFixCi({ isOwnPr, status: pr.status }));
+  // Do not offer a CI fix when only checks from ciFix.ignoredChecks fail.
+  let showFixCi = $derived(canFixCi({ isOwnPr, status: pr.status }) && hasFixableCiFailure(pr));
   let showFixConflicts = $derived(isPrRebaseEligible(pr));
   let canonicalPrUrl = $derived(tryCanonicalizePrUrl(pr.status.pr_url));
   let activeSessionId = $derived.by(() => {

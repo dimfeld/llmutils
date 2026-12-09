@@ -540,6 +540,7 @@ describe('pr_status remote functions', () => {
       latestReviewGuidesByPrUrl: {},
       tokenConfigured: false,
       configuredUsername: null,
+      ignoredCheckPatterns: [],
     });
   });
 

@@ -22,7 +22,7 @@ import {
 import { buildLinearPrReviewUrl } from '$common/linear_pr_review.js';
 import { getGitHubUsername } from '$common/github/user.js';
 import { getServerContext } from '$lib/server/init.js';
-import { loadIgnoredCheckPatternsByProject } from '$lib/server/ci_ignored_checks.js';
+import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import { getSessionManager } from '$lib/server/session_context.js';
@@ -95,10 +95,10 @@ export interface EnrichedProjectPr extends PrStatusDetailWithRequiredChecks {
   /** Set when the PR is in the shepherd list. */
   shepherd: PrShepherdSummary | null;
   /**
-   * The project's `ciFix.ignoredChecks` patterns. Only the shepherd query sets them, so that
-   * the shepherd does not ask for a CI fix when only these checks fail.
+   * The project's `ciFix.ignoredChecks` patterns. The UI does not offer a CI fix when only
+   * checks that match them fail.
    */
-  ignoredCheckPatterns?: string[];
+  ignoredCheckPatterns: string[];
 }
 
 export interface PrShepherdSummary {
@@ -169,7 +169,8 @@ function enrichProjectPrs(
   projectId: number,
   prs: PrStatusDetailWithRequiredChecks[],
   linkedPlansByPrUrl: Map<string, LinkedPlanSummary[]>,
-  username: string | null
+  username: string | null,
+  ignoredCheckPatterns: string[]
 ): EnrichedProjectPr[] {
   const shepherds = getActivePrShepherdsByPrStatusIds(
     db,
@@ -187,6 +188,7 @@ function enrichProjectPrs(
     currentUserNeedsReviewRequest: getCurrentUserNeedsReviewRequest(pr, username),
     currentUserIsOnlyReviewer: username !== null && isOnlyHumanReviewer(pr, username),
     shepherd: toShepherdSummary(shepherds.get(pr.status.id)),
+    ignoredCheckPatterns,
   }));
 }
 
@@ -433,11 +435,16 @@ async function getAllProjectPrsData() {
     const projectPrUrls = prs.map((pr) => pr.status.pr_url);
     prUrls.push(...projectPrUrls);
 
-    allProjectPrs.push(...enrichProjectPrs(db, project.id, prs, new Map(), username));
+    const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, project.id);
+    allProjectPrs.push(
+      ...enrichProjectPrs(db, project.id, prs, new Map(), username, ignoredCheckPatterns)
+    );
 
     const mergedPrs = loadRecentlyMergedPrs(db, owner, repo);
     prUrls.push(...mergedPrs.map((pr) => pr.status.pr_url));
-    allMergedPrs.push(...enrichProjectPrs(db, project.id, mergedPrs, new Map(), username));
+    allMergedPrs.push(
+      ...enrichProjectPrs(db, project.id, mergedPrs, new Map(), username, ignoredCheckPatterns)
+    );
   }
 
   const linkedPlansByPrUrl = getLinkedPlansByPrUrl(db, prUrls);
@@ -643,16 +650,8 @@ export const getShepherdPrs = query(
   projectIdSchema,
   async ({ projectId }): Promise<ShepherdPrsData> => {
     const data = await loadProjectPrsData(projectId);
-    const { db } = await getServerContext();
-    const patternsByProject = await loadIgnoredCheckPatternsByProject(
-      db,
-      data.authored.map((pr) => pr.projectId)
-    );
     return {
-      authored: data.authored.map((pr) => ({
-        ...pr,
-        ignoredCheckPatterns: patternsByProject.get(pr.projectId) ?? [],
-      })),
+      authored: data.authored,
       recentlyMerged: data.recentlyMerged.authored.map((pr) => ({
         projectId: pr.projectId,
         status: {
@@ -737,9 +736,24 @@ async function loadProjectPrsData(projectId: string) {
     db,
     [...prs, ...mergedPrs].map((pr) => pr.status.pr_url)
   );
-  const enrichedPrs = enrichProjectPrs(db, Number(projectId), prs, linkedPlansByPrUrl, username);
+  const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, Number(projectId));
+  const enrichedPrs = enrichProjectPrs(
+    db,
+    Number(projectId),
+    prs,
+    linkedPlansByPrUrl,
+    username,
+    ignoredCheckPatterns
+  );
   const recentlyMerged = partitionRecentlyMergedPrs(
-    enrichProjectPrs(db, Number(projectId), mergedPrs, linkedPlansByPrUrl, username),
+    enrichProjectPrs(
+      db,
+      Number(projectId),
+      mergedPrs,
+      linkedPlansByPrUrl,
+      username,
+      ignoredCheckPatterns
+    ),
     username
   );
 
