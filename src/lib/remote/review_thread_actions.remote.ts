@@ -35,6 +35,7 @@ import {
 } from '$lib/server/plan_actions.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { launchPrTimCommand } from '$lib/server/pr_tim_launch.js';
+import { isChangesRequested } from '$common/github/review_requests.js';
 import { isCiFixEligibleForUsername } from '$lib/server/ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
@@ -504,8 +505,10 @@ export const startFixPrThreads = command(
     }
 
     const hasUnresolvedThreads = prStatus.reviewThreads?.some((rt) => !rt.thread.is_resolved);
-    if (!hasUnresolvedThreads) {
-      error(400, 'No unresolved review threads to fix');
+    // A PR that still has a change request can be fixed too: `tim pr fix` then uses the
+    // resolved threads and the reviews to find what is left.
+    if (!hasUnresolvedThreads && !isChangesRequested(prStatus)) {
+      error(400, 'No unresolved review threads or requested changes to fix');
     }
 
     const activeSession = getSessionManager().hasActiveSessionForPr(canonicalPrUrl);

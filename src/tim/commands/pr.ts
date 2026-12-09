@@ -20,7 +20,11 @@ import {
 } from '../../common/github/pull_requests.js';
 import { refreshPrStatus, syncPlanPrLinks } from '../../common/github/pr_status_service.js';
 import { fetchPrIssueComments, type PrIssueComment } from '../../common/github/pr_status.js';
-import { isPrApproved } from '../../common/github/review_requests.js';
+import {
+  getChangesRequestedReviewers,
+  isChangesRequested,
+  isPrApproved,
+} from '../../common/github/review_requests.js';
 import { ingestWebhookEventsWithInbox } from '../../lib/server/webhook_ingest_orchestrator.js';
 import { log, warn } from '../../logging.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
@@ -1020,11 +1024,12 @@ function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): st
 
 function formatReviewThreadForPrompt(
   item: { thread: PrReviewThreadDetail; prUrl: string },
-  index: number
+  index: number,
+  label = 'Thread'
 ): string[] {
   const { thread, prUrl } = item;
   const lines = [
-    `### Thread ${index + 1}: ${formatReviewThreadLocation(thread)}`,
+    `### ${label} ${index + 1}: ${formatReviewThreadLocation(thread)}`,
     '',
     formatNullableLine('PR', prUrl),
     formatNullableLine('PRRT thread ID', thread.thread.thread_id),
@@ -1171,6 +1176,102 @@ export function buildPrReviewThreadFixPrompt(
 export interface ReviewThreadFixPromptOptions {
   /** Set when the agent has the `EndTimSession` tool. */
   endSessionTool?: boolean;
+  /**
+   * Set when no review thread is unresolved but a reviewer still requests changes. The prompt
+   * then asks the agent to find out what is left from the resolved threads and the reviews.
+   */
+  changesRequested?: ChangesRequestedContext;
+}
+
+export interface ChangesRequestedContext {
+  /** The reviewers whose latest review requests changes. Can be empty when only GitHub's review decision says so. */
+  reviewers: string[];
+  /** Resolved review threads, given as context. */
+  resolvedThreads: Array<{ thread: PrReviewThreadDetail; prUrl: string }>;
+}
+
+/** At most this many resolved threads are put in a changes-requested prompt. */
+const MAX_CHANGES_REQUESTED_CONTEXT_THREADS = 40;
+
+function latestCommentTime(thread: PrReviewThreadDetail): string {
+  return thread.comments.reduce(
+    (latest, comment) =>
+      (comment.created_at ?? '') > latest ? (comment.created_at ?? '') : latest,
+    ''
+  );
+}
+
+/**
+ * The context for a PR fix when no review thread is unresolved but changes are still requested.
+ * Returns null when no PR has a change request. The resolved threads that the requesting
+ * reviewers took part in are given; when there are none, all resolved threads are given. Only the
+ * most recently active threads are kept.
+ */
+export function getChangesRequestedContext(
+  prStatuses: PrStatusDetail[]
+): ChangesRequestedContext | null {
+  const requestingPrs = prStatuses.filter((prStatus) => isChangesRequested(prStatus));
+  if (requestingPrs.length === 0) {
+    return null;
+  }
+
+  const reviewers = [
+    ...new Set(requestingPrs.flatMap((prStatus) => getChangesRequestedReviewers(prStatus.reviews))),
+  ].sort((a, b) => a.localeCompare(b));
+  const reviewerKeys = new Set(reviewers.map((reviewer) => reviewer.toLowerCase()));
+
+  const resolved = requestingPrs.flatMap((prStatus) =>
+    (prStatus.reviewThreads ?? [])
+      .filter((thread) => thread.thread.is_resolved)
+      .map((thread) => ({ thread, prUrl: prStatus.status.pr_url }))
+  );
+  const byReviewers = resolved.filter(({ thread }) =>
+    thread.comments.some((comment) => reviewerKeys.has((comment.author ?? '').toLowerCase()))
+  );
+  const resolvedThreads = (byReviewers.length > 0 ? byReviewers : resolved)
+    .toSorted((a, b) => latestCommentTime(b.thread).localeCompare(latestCommentTime(a.thread)))
+    .slice(0, MAX_CHANGES_REQUESTED_CONTEXT_THREADS);
+
+  return { reviewers, resolvedThreads };
+}
+
+function formatChangesRequestedSection(context: ChangesRequestedContext): string[] {
+  const reviewerText =
+    context.reviewers.length > 0
+      ? context.reviewers.map((reviewer) => `\`${reviewer}\``).join(', ')
+      : 'a reviewer (GitHub reports the review decision as "changes requested")';
+  const lines = [
+    '## Changes Requested Without Unresolved Threads',
+    '',
+    `The PR has no unresolved review threads, but ${reviewerText} still requests changes. Your job is to find out what is still left to do, and to do it. These are the possible causes:`,
+    '',
+    '- A resolved thread was resolved without a fix, or the fix is not complete. Examine each resolved thread below and verify in the current code that the issue is really fixed. Treat each issue that is not fixed as an actionable item.',
+    '- A review summary or a conversation comment (see above) asks for changes that are not done yet. Treat each such request as an actionable item.',
+    '- All of the requested changes are done, and the reviewer only needs to review the PR again. GitHub keeps the "changes requested" state until the reviewer submits a new review.',
+    '',
+    'For this session, the rules below about resolved items are different: do not skip a resolved thread only because it is resolved. Use the resolved threads to find out what the reviewer asked for and whether it was done. Do not report a resolved thread whose fix you verified, except in a short summary line.',
+    '',
+    'When you fix an issue from a resolved thread, reply on that thread with what you changed. The thread is already resolved, so you do not need to resolve it again.',
+    '',
+    'If you find that all of the requested changes are done, say so in the report, and give the evidence for each reviewer request. Then add a **Needs decision** item that recommends to request a new review from the reviewers who requested changes. If the user agrees, request the review with `gh pr edit <PR URL> --add-reviewer <login>`. Do not request a review without the agreement of the user.',
+    '',
+    '## Resolved Review Threads (Context)',
+    '',
+  ];
+
+  if (context.resolvedThreads.length === 0) {
+    lines.push('No resolved review threads were found.', '');
+    return lines;
+  }
+
+  lines.push(
+    'These threads are resolved. They are the most recently active resolved threads, with the threads that the reviewers who request changes took part in first.',
+    ''
+  );
+  context.resolvedThreads.forEach((thread, index) => {
+    lines.push(...formatReviewThreadForPrompt(thread, index, 'Resolved Thread'));
+  });
+  return lines;
 }
 
 export function buildReviewThreadFixInstructions(
@@ -1196,6 +1297,10 @@ export function buildReviewThreadFixInstructions(
   }
 
   prompt.push(...formatAdditionalFeedbackForPrompt(additionalFeedback));
+
+  if (options.changesRequested) {
+    prompt.push(...formatChangesRequestedSection(options.changesRequested));
+  }
 
   prompt.push(
     '## Additional PR Feedback',
@@ -1696,13 +1801,24 @@ async function executePrFixCommand({
   const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
   const unresolvedThreads = getUnresolvedReviewThreads(prStatuses);
 
-  if (unresolvedThreads.length === 0) {
+  // Without unresolved threads, still run when a reviewer requests changes: the resolved
+  // threads and the reviews then show what is left to do.
+  const changesRequested =
+    unresolvedThreads.length === 0 ? getChangesRequestedContext(prStatuses) : null;
+  if (unresolvedThreads.length === 0 && !changesRequested) {
     if (target.kind === 'plan') {
       log(`Plan ${target.plan.id} has no unresolved PR review threads.`);
     } else {
       log(`PR ${target.canonicalPrUrl} has no unresolved PR review threads.`);
     }
     return;
+  }
+  if (changesRequested) {
+    const who =
+      changesRequested.reviewers.length > 0 ? changesRequested.reviewers.join(', ') : 'a reviewer';
+    log(
+      `No review threads are unresolved, but ${who} still requests changes. Giving the agent ${changesRequested.resolvedThreads.length} resolved threads as context.`
+    );
   }
 
   const additionalFeedback = await collectPrAdditionalFeedback(prStatuses);
@@ -1907,7 +2023,7 @@ async function executePrFixCommand({
             additionalFeedback,
             rebaseStatus,
             knownStackedBranches,
-            { endSessionTool: true }
+            { endSessionTool: true, changesRequested: changesRequested ?? undefined }
           )
         : buildPrReviewThreadFixPrompt(
             target,
@@ -1915,7 +2031,7 @@ async function executePrFixCommand({
             additionalFeedback,
             rebaseStatus,
             knownStackedBranches,
-            { endSessionTool: true }
+            { endSessionTool: true, changesRequested: changesRequested ?? undefined }
           );
 
     if (target.kind === 'plan') {

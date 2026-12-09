@@ -1672,6 +1672,55 @@ describe('tim/commands/pr', () => {
     expect(logs).toContain('Plan 248 has no unresolved PR review threads.');
   });
 
+  test('pr fix runs with resolved threads as context when a reviewer still requests changes', async () => {
+    currentAutoLinkedDetails = [
+      {
+        ...createPrDetail(701, 'Explicit PR', 'success'),
+        status: {
+          ...createPrDetail(701, 'Explicit PR', 'success').status,
+          review_decision: 'CHANGES_REQUESTED',
+        },
+        reviews: [
+          {
+            id: 1,
+            pr_status_id: 701,
+            author: 'strict-reviewer',
+            state: 'CHANGES_REQUESTED',
+            body: null,
+            submitted_at: '2026-03-20T00:00:00.000Z',
+          },
+        ],
+        reviewThreads: [
+          createReviewThreadDetail({
+            threadId: 'thread-resolved-by-reviewer',
+            path: 'src/auth.ts',
+            line: 10,
+            isResolved: 1,
+            comments: [{ author: 'strict-reviewer', body: 'Validate the token expiry.' }],
+          }),
+          createReviewThreadDetail({
+            threadId: 'thread-resolved-other',
+            path: 'src/other.ts',
+            line: 3,
+            isResolved: 1,
+            comments: [{ author: 'someone-else', body: 'Nit.' }],
+          }),
+        ],
+      },
+    ];
+
+    await handlePrFixCommand(248, {}, createNestedCommand());
+
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+    const prompt = String(mockExecutorExecute.mock.calls[0]?.[0] ?? '');
+    expect(prompt).toContain('`strict-reviewer`');
+    expect(prompt).toContain('- PRRT thread ID: thread-resolved-by-reviewer');
+    expect(prompt).toContain('Validate the token expiry.');
+    // Only the threads that the requesting reviewer took part in are given when there are any.
+    expect(prompt).not.toContain('thread-resolved-other');
+    expect(logs).not.toContain('Plan 248 has no unresolved PR review threads.');
+  });
+
   test('pr fix fetches and forwards unresolved review thread details without prompting', async () => {
     currentAutoLinkedDetails = [
       {

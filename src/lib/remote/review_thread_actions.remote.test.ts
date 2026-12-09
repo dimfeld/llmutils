@@ -2100,9 +2100,44 @@ describe('startFixPrThreads', () => {
       invokeCommand(startFixPrThreads, { projectId, prNumber: 42 })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: 'No unresolved review threads to fix' },
+      body: { message: 'No unresolved review threads or requested changes to fix' },
     });
     expect(spawnPrFixForPrProcessMock).not.toHaveBeenCalled();
+  });
+
+  test('starts a PR fix without unresolved threads when changes are still requested', async () => {
+    const projectId = getProjectId();
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/pr-primary-workspace',
+      workspaceType: 'primary',
+    });
+    upsertPrStatus(currentDb, {
+      prUrl: PR_URL,
+      owner: 'owner',
+      repo: 'repo',
+      prNumber: 42,
+      state: 'OPEN',
+      draft: false,
+      reviewDecision: 'CHANGES_REQUESTED',
+      lastFetchedAt: new Date().toISOString(),
+      reviewThreads: [
+        {
+          threadId: 'PRRT_resolved_changes_requested',
+          path: 'src/resolved.ts',
+          line: 1,
+          isResolved: true,
+          isOutdated: false,
+          comments: [],
+        },
+      ],
+    });
+    spawnPrFixForPrProcessMock.mockResolvedValueOnce({ success: true });
+
+    await expect(
+      invokeCommand(startFixPrThreads, { projectId, prNumber: 42 })
+    ).resolves.toMatchObject({ status: 'started' });
+    expect(spawnPrFixForPrProcessMock).toHaveBeenCalledTimes(1);
   });
 
   test('rejects when PR number does not exist in the project', async () => {

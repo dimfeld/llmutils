@@ -518,6 +518,26 @@
           />
         {/if}
       {:else if attentionKinds.has('changes_requested')}
+        <!-- No thread is unresolved, but a reviewer still requests changes. The PR fix session
+             finds what is left from the resolved threads and the reviews. -->
+        {#if fixButton.activeSessionId}
+          <ActiveSessionLink
+            projectId={projectIdParam}
+            connectionId={fixButton.activeSessionId}
+            class={amberAction}
+          />
+        {:else}
+          <ExecutorChoiceDropdown
+            label={fixButton.label === 'Fix Unresolved'
+              ? 'Address Requested Changes'
+              : fixButton.label}
+            options={prFixExecutorOptions}
+            disabled={fixButton.disabled}
+            onselect={handleFixReviews}
+            buttonClass={amberAction}
+            ariaLabel="Start a session to address the requested changes"
+          />
+        {/if}
         <a href={pr.status.pr_url} target="_blank" rel="noopener noreferrer" class={amberAction}>
           View Review
         </a>

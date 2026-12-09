@@ -7,7 +7,9 @@ import type {
   PrStatusRow,
 } from '../../tim/db/pr_status.js';
 import {
+  getChangesRequestedReviewers,
   getEffectiveReviewDecision,
+  isChangesRequested,
   hasHumanApproval,
   hasHumanReview,
   hasHumanReviewRequest,
@@ -378,5 +380,35 @@ describe('isPrApproved', () => {
     expect(getEffectiveReviewDecision(makeDetail({ review_decision: 'CHANGES_REQUESTED' }))).toBe(
       'CHANGES_REQUESTED'
     );
+  });
+});
+
+describe('getChangesRequestedReviewers', () => {
+  test('uses the latest decisive review of each reviewer', () => {
+    const reviews = makeDetail(
+      {},
+      {
+        reviews: [
+          { author: 'bob', state: 'CHANGES_REQUESTED', submitted_at: '2026-01-01T00:00:00Z' },
+          // A later comment-only review does not clear the change request.
+          { author: 'bob', state: 'COMMENTED', submitted_at: '2026-01-03T00:00:00Z' },
+          { author: 'carol', state: 'CHANGES_REQUESTED', submitted_at: '2026-01-01T00:00:00Z' },
+          { author: 'Carol', state: 'APPROVED', submitted_at: '2026-01-02T00:00:00Z' },
+          { author: 'dave', state: 'DISMISSED', submitted_at: '2026-01-02T00:00:00Z' },
+        ],
+      }
+    ).reviews;
+
+    expect(getChangesRequestedReviewers(reviews)).toEqual(['bob']);
+  });
+});
+
+describe('isChangesRequested', () => {
+  test('is true for a change request from GitHub or from a reviewer', () => {
+    expect(isChangesRequested(makeDetail({ review_decision: 'CHANGES_REQUESTED' }))).toBe(true);
+    expect(isChangesRequested(makeDetail({}, { reviews: [{ state: 'CHANGES_REQUESTED' }] }))).toBe(
+      true
+    );
+    expect(isChangesRequested(makeDetail({}, { reviews: [{ state: 'APPROVED' }] }))).toBe(false);
   });
 });

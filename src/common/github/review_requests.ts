@@ -187,3 +187,35 @@ export function getEffectiveReviewDecision(
   }
   return decision;
 }
+
+/**
+ * The reviewers whose latest decisive review (approve, request changes, or dismissed) requests
+ * changes. Comment-only reviews do not change a reviewer's decision, as on GitHub.
+ */
+export function getChangesRequestedReviewers(
+  reviews: ReadonlyArray<Pick<PrReviewRow, 'author' | 'state' | 'submitted_at'>>
+): string[] {
+  const latestByAuthor = new Map<string, Pick<PrReviewRow, 'author' | 'state' | 'submitted_at'>>();
+  for (const review of reviews) {
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) {
+      continue;
+    }
+    const key = normalizeGitHubUsername(review.author);
+    const previous = latestByAuthor.get(key);
+    if (!previous || (review.submitted_at ?? '') >= (previous.submitted_at ?? '')) {
+      latestByAuthor.set(key, review);
+    }
+  }
+  return [...latestByAuthor.values()]
+    .filter((review) => review.state === 'CHANGES_REQUESTED')
+    .map((review) => review.author)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** True when GitHub or a reviewer's latest review still requests changes on the PR. */
+export function isChangesRequested(detail: Pick<PrStatusDetail, 'status' | 'reviews'>): boolean {
+  return (
+    getEffectiveReviewDecision(detail) === 'CHANGES_REQUESTED' ||
+    getChangesRequestedReviewers(detail.reviews).length > 0
+  );
+}

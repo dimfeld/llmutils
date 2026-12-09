@@ -2059,7 +2059,9 @@ prCommand
 
 prCommand
   .command('fix [planIdOrPr]')
-  .description('Fix unresolved PR review threads using an AI agent')
+  .description(
+    'Fix unresolved PR review threads using an AI agent. Without unresolved threads, address changes that a reviewer still requests.'
+  )
   .option('--pr <pr-url-or-number>', 'Fix unresolved review threads for a PR without a plan')
   .option('--plan <planId>', 'Fix unresolved review threads for a plan-linked PR')
   .option('--current', 'Unsupported for pr fix; use tim review --current')
