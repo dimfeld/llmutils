@@ -218,6 +218,51 @@ describe('shepherd bot prompt', () => {
     expect(lineWith('Required checks still running')).toBeUndefined();
   });
 
+  test('lists failing checks from ciFix.ignoredChecks apart from the other failing checks', () => {
+    requireChecksOnMain(db, ['test', 'review-bot']);
+    const root = addFixturePr(db, 1, {
+      head: 'stack-1',
+      checkRollupState: 'failure',
+      checks: [
+        { name: 'test', source: 'check_run', status: 'completed', conclusion: 'success' },
+        { name: 'review-bot', source: 'check_run', status: 'completed', conclusion: 'failure' },
+      ],
+    });
+    setPrShepherdBotEnabled(db, root, true, null);
+
+    const context = loadShepherdBotContext(db, projectId, [], new Date(), {
+      ignoredCheckPatterns: ['review-*'],
+    });
+    const lines = formatPrCheckLines(context.stacks[0][0].pr);
+
+    expect(lines.some((line) => line.startsWith('Failing required checks'))).toBe(false);
+    expect(lines.find((line) => line.startsWith('Failing checks that ci_fix ignores'))).toMatch(
+      /: review-bot$/
+    );
+  });
+
+  test('lists ignored failing checks when no branch has required checks', () => {
+    const root = addFixturePr(db, 1, {
+      head: 'stack-1',
+      checkRollupState: 'failure',
+      checks: [
+        { name: 'test', source: 'check_run', status: 'completed', conclusion: 'failure' },
+        { name: 'review-bot', source: 'check_run', status: 'completed', conclusion: 'failure' },
+      ],
+    });
+    setPrShepherdBotEnabled(db, root, true, null);
+
+    const context = loadShepherdBotContext(db, projectId, [], new Date(), {
+      ignoredCheckPatterns: ['review-bot'],
+    });
+    const lines = formatPrCheckLines(context.stacks[0][0].pr);
+
+    expect(lines.find((line) => line.startsWith('Failing checks:'))).toMatch(/: test$/);
+    expect(lines.find((line) => line.startsWith('Failing checks that ci_fix ignores'))).toMatch(
+      /: review-bot$/
+    );
+  });
+
   test('a stacked PR with only optional failures shows passing required checks', () => {
     requireChecksOnMain(db, ['test']);
     const root = addFixturePr(db, 1, { head: 'stack-1' });

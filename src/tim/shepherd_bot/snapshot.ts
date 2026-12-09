@@ -1,4 +1,5 @@
 // Relative imports: this module runs in the CLI, which does not resolve SvelteKit aliases.
+import { compileCheckNamePatterns } from '../../common/github/check_name_patterns.js';
 import { classifyCheckRun } from '../../common/github/required_check_rollup.js';
 import { getEffectiveReviewDecision } from '../../common/github/review_requests.js';
 import {
@@ -33,9 +34,12 @@ export interface ShepherdBotPrSnapshot {
 export function buildShepherdBotSnapshot(
   detail: Pick<PrStatusDetail, 'status' | 'checks' | 'reviews' | 'reviewThreads'> & {
     requiredCheckNames: string[];
+    /** The project's `ciFix.ignoredChecks` patterns. Matching checks are left out. */
+    ignoredCheckPatterns?: readonly string[];
   }
 ): ShepherdBotPrSnapshot {
   const { status } = detail;
+  const isIgnored = compileCheckNamePatterns(detail.ignoredCheckPatterns ?? []);
   return {
     state: status.state,
     draft: Boolean(status.draft),
@@ -45,7 +49,7 @@ export function buildShepherdBotSnapshot(
     failingChecks: [
       ...new Set(
         detail.checks
-          .filter((check) => classifyCheckRun(check) === 'failing')
+          .filter((check) => classifyCheckRun(check) === 'failing' && !isIgnored(check.name))
           .map((check) => check.name)
       ),
     ].sort(),

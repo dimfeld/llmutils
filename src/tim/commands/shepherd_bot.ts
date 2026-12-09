@@ -205,7 +205,9 @@ export async function handleShepherdBotRunCommand(
         const triggers = listShepherdBotTriggersForRun(db, runId);
         // A crashed session leaves its job as `running`. Correct that before the bot reads it.
         reconcileDeadJobs(db, { isProcessAlive });
-        const context = loadShepherdBotContext(db, run.project_id, triggers);
+        const context = loadShepherdBotContext(db, run.project_id, triggers, new Date(), {
+          ignoredCheckPatterns: config.ciFix?.ignoredChecks ?? [],
+        });
         const state = await readShepherdBotState(run.project_id);
         const prompt = buildShepherdBotPrompt(
           context,

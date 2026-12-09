@@ -1,5 +1,7 @@
 // Relative imports: the CLI reaches this module through the webhook ingest orchestrator,
 // and the CLI build does not resolve the SvelteKit path aliases.
+import { classifyCheckRun } from '../../common/github/check_classification.js';
+import { compileCheckNamePatterns } from '../../common/github/check_name_patterns.js';
 import { getEffectiveReviewDecision, isPrApproved } from '../../common/github/review_requests.js';
 import type { PrStatusDetail } from '../../tim/db/pr_status.js';
 
@@ -19,6 +21,7 @@ export type PrShepherdStatus =
 export type PrShepherdAttentionKind =
   | 'conflicts'
   | 'ci_failed'
+  | 'ci_failed_ignored'
   | 'changes_requested'
   | 'unresolved_threads'
   | 'checks_cancelled'
@@ -39,10 +42,16 @@ export interface PrShepherdEvaluation {
 export type PrShepherdInput = Pick<PrStatusDetail, 'status' | 'reviews' | 'reviewThreads'> & {
   checks: Pick<
     PrStatusDetail['checks'][number],
-    'name' | 'conclusion' | 'details_url' | 'completed_at'
+    'name' | 'status' | 'conclusion' | 'details_url' | 'completed_at'
   >[];
   /** The checks that branch protection or rulesets require. Empty when nothing is required. */
   requiredCheckNames: string[];
+  /**
+   * The project's `ciFix.ignoredChecks` patterns. A CI fix ignores failing checks that match
+   * them, so the shepherd does not ask for a CI fix when only those checks fail. They still
+   * block the merge.
+   */
+  ignoredCheckPatterns?: readonly string[];
 };
 
 /**
@@ -71,6 +80,53 @@ export function summarizeCheckRollup(
     default:
       return 'none';
   }
+}
+
+export interface CiFailureBreakdown {
+  /** Failing checks that a CI fix can handle. */
+  fixable: string[];
+  /** Failing checks that match `ciFix.ignoredChecks`. */
+  ignored: string[];
+}
+
+/**
+ * Split the failing checks that count for the check rollup into checks that a CI fix handles
+ * and checks that it ignores. With required checks, only the required checks count.
+ * Otherwise every check counts, as in GitHub's own rollup.
+ */
+export function getCiFailureBreakdown(
+  pr: Pick<PrShepherdInput, 'checks' | 'requiredCheckNames' | 'ignoredCheckPatterns'>
+): CiFailureBreakdown {
+  const required = new Set(pr.requiredCheckNames);
+  const isIgnored = compileCheckNamePatterns(pr.ignoredCheckPatterns ?? []);
+  const fixable = new Set<string>();
+  const ignored = new Set<string>();
+  for (const check of pr.checks) {
+    if (required.size > 0 && !required.has(check.name)) {
+      continue;
+    }
+    if (classifyCheckRun(check) !== 'failing') {
+      continue;
+    }
+    (isIgnored(check.name) ? ignored : fixable).add(check.name);
+  }
+  const sorted = (names: Set<string>): string[] => [...names].sort((a, b) => a.localeCompare(b));
+  return { fixable: sorted(fixable), ignored: sorted(ignored) };
+}
+
+/**
+ * True when the PR's checks fail because of checks that a CI fix can handle. False when
+ * the checks do not fail, or when only checks from `ciFix.ignoredChecks` fail.
+ */
+export function hasFixableCiFailure(
+  pr: Pick<PrShepherdInput, 'status' | 'checks' | 'requiredCheckNames' | 'ignoredCheckPatterns'>
+): boolean {
+  if (summarizeCheckRollup(pr.status.check_rollup_state) !== 'failing') {
+    return false;
+  }
+  const breakdown = getCiFailureBreakdown(pr);
+  // When no failing check is found, the rollup is the only signal. Trust it.
+  return breakdown.fixable.length > 0 || breakdown.ignored.length === 0;
 }
 
 export interface CancelledCheck {
@@ -119,7 +175,18 @@ export function evaluatePrShepherd(pr: PrShepherdInput): PrShepherdEvaluation {
 
   const checks = summarizeCheckRollup(status.check_rollup_state);
   if (checks === 'failing') {
-    attention.push({ kind: 'ci_failed', label: 'CI failing', blocking: true });
+    if (hasFixableCiFailure(pr)) {
+      attention.push({ kind: 'ci_failed', label: 'CI failing', blocking: true });
+    } else {
+      // Only checks that a CI fix ignores fail. Something else (such as a PR fix) handles
+      // them, so do not ask for a CI fix. They still block the merge below.
+      const ignored = getCiFailureBreakdown(pr).ignored;
+      attention.push({
+        kind: 'ci_failed_ignored',
+        label: `Ignored ${ignored.length === 1 ? 'check' : 'checks'} failing: ${ignored.join(', ')}`,
+        blocking: false,
+      });
+    }
   }
 
   if (getEffectiveReviewDecision(pr) === 'CHANGES_REQUESTED') {
@@ -168,7 +235,8 @@ export function evaluatePrShepherd(pr: PrShepherdInput): PrShepherdEvaluation {
     return { status: 'needs_attention', attention };
   }
 
-  if (checks === 'pending') {
+  // Failing ignored checks still block the merge, so the PR is not ready.
+  if (checks === 'pending' || checks === 'failing') {
     return { status: 'waiting_checks', attention };
   }
 

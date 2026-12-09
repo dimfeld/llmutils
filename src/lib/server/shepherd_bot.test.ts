@@ -73,8 +73,12 @@ describe('lib/server/shepherd_bot', () => {
     hasInboxUpdateListeners: () => true,
   };
 
-  function createRunner(maxRunsPerHour?: number): ShepherdBotRunner {
+  function createRunner(
+    maxRunsPerHour?: number,
+    ignoredCheckPatterns: string[] = []
+  ): ShepherdBotRunner {
     return new ShepherdBotRunner(db, {
+      loadIgnoredCheckPatterns: async () => ignoredCheckPatterns,
       config: { shepherdBot: maxRunsPerHour ? { maxRunsPerHour } : undefined },
       getSessionManager: () => sessionManager,
       spawnRun,
@@ -395,6 +399,20 @@ describe('lib/server/shepherd_bot', () => {
       expect(launchFix).toHaveBeenCalledTimes(2);
     });
 
+    test('rejects a CI fix when only checks from ciFix.ignoredChecks fail', async () => {
+      addWatchedStack();
+      addFixturePr(db, 1, { head: 'stack-1', ...FAILING_CHECKS });
+
+      const action = requestAction('ci_fix', 1);
+      await createRunner(undefined, ['te*']).tick();
+      expect(actionStatus(action)[0]).toBe('rejected');
+      expect(launchFix).not.toHaveBeenCalled();
+
+      const other = requestAction('ci_fix', 1);
+      await createRunner(undefined, ['lint']).tick();
+      expect(actionStatus(other)[0]).toBe('launched');
+    });
+
     test('rejects a fix while a session runs in the same stack', async () => {
       addWatchedStack();
       addFixturePr(db, 1, { head: 'stack-1', ...FAILING_CHECKS });
@@ -436,7 +454,7 @@ describe('lib/server/shepherd_bot', () => {
 
       expect(actionStatus(noFailure)).toEqual([
         'rejected',
-        'The PR has no failing checks that a CI fix can handle',
+        'The PR has no failing checks that a CI fix can handle. Checks in ciFix.ignoredChecks do not count.',
       ]);
       expect(actionStatus(noConflict)).toEqual(['rejected', 'The PR has no merge conflicts']);
       expect(actionStatus(noThreads)).toEqual([

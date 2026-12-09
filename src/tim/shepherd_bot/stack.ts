@@ -20,6 +20,8 @@ export type StackPr = PrStatusDetail & {
    * branch without rules. Null when no branch has required checks.
    */
   requiredChecksBranch: string | null;
+  /** The project's `ciFix.ignoredChecks` patterns, when the caller loaded them. */
+  ignoredCheckPatterns?: readonly string[];
 };
 
 /**

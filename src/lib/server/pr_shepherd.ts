@@ -32,6 +32,7 @@ import { getPrimaryWorkspacePath } from './db_queries.js';
 import { getProjectIdsForPrUrls } from './pr_event_utils.js';
 import type { SessionManager } from './session_manager.js';
 import { addStackPathToShepherdBot } from '../../tim/shepherd_bot/membership.js';
+import { loadIgnoredCheckPatternsForBotProjects } from './ci_ignored_checks.js';
 
 /** Fallback refresh interval when webhooks report most changes. */
 const WEBHOOK_MODE_INTERVAL_MS = 10 * 60 * 1000;
@@ -200,7 +201,10 @@ export async function processPrShepherdAfterIngest(
   }
 
   updatePrShepherdNotifications(db, { ...options, prStatusIds });
-  updateShepherdBotSnapshots(db, { prStatusIds });
+  updateShepherdBotSnapshots(db, {
+    prStatusIds,
+    ignoredCheckPatternsByProjectId: await loadIgnoredCheckPatternsForBotProjects(db),
+  });
 }
 
 function statusSignature(status: PrStatusRow | undefined | null): string {
@@ -300,7 +304,9 @@ export class PrShepherdMonitor {
         prStatusIds: shepherded.map((pr) => pr.status.id),
       });
       // Without an ID filter, this also sees bot PRs that merged since the last pass.
-      updateShepherdBotSnapshots(this.db);
+      updateShepherdBotSnapshots(this.db, {
+        ignoredCheckPatternsByProjectId: await loadIgnoredCheckPatternsForBotProjects(this.db),
+      });
 
       if (changedUrls.length > 0 && sessionManager?.hasPrUpdateListeners()) {
         sessionManager.emitPrUpdate(changedUrls, getProjectIdsForPrUrls(this.db, changedUrls));

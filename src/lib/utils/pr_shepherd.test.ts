@@ -5,6 +5,8 @@ import {
   buildShepherdList,
   evaluatePrShepherd,
   getCancelledChecks,
+  getCiFailureBreakdown,
+  hasFixableCiFailure,
   getPrShepherdNotificationFlags,
   groupPrsByMergedDay,
   groupPrsIntoStacks,
@@ -93,6 +95,7 @@ function makePr(
 function makeCheck(name: string, conclusion: string | null): PrShepherdInput['checks'][number] {
   return {
     name,
+    status: 'completed',
     conclusion,
     details_url: `https://github.com/example/repo/actions/runs/1/job/${name.length}`,
     completed_at: '2026-01-01T00:00:00.000Z',
@@ -220,6 +223,63 @@ describe('evaluatePrShepherd', () => {
       evaluatePrShepherd(makePr({}, { reviews: [{ ...humanApproval, author: 'helper[bot]' }] }))
         .status
     ).toBe('waiting_review');
+  });
+});
+
+describe('ciFix.ignoredChecks handling', () => {
+  test('a PR whose only failing checks are ignored does not ask for a CI fix and is not ready', () => {
+    const pr = makePr(
+      { check_rollup_state: 'failure' },
+      {
+        checks: [makeCheck('review-bot', 'failure'), makeCheck('test', 'success')],
+        ignoredCheckPatterns: ['review-*'],
+      }
+    );
+
+    expect(hasFixableCiFailure(pr)).toBe(false);
+    const evaluation = evaluatePrShepherd(pr);
+    expect(evaluation.status).toBe('waiting_checks');
+    expect(evaluation.attention).toEqual([
+      { kind: 'ci_failed_ignored', label: 'Ignored check failing: review-bot', blocking: false },
+    ]);
+    expect(getPrShepherdNotificationFlags(evaluation)).toEqual([]);
+  });
+
+  test('a failing check that is not ignored still asks for a CI fix', () => {
+    const pr = makePr(
+      { check_rollup_state: 'failure' },
+      {
+        checks: [makeCheck('review-bot', 'failure'), makeCheck('test', 'failure')],
+        ignoredCheckPatterns: ['review-*'],
+      }
+    );
+
+    expect(hasFixableCiFailure(pr)).toBe(true);
+    expect(getCiFailureBreakdown(pr)).toEqual({ fixable: ['test'], ignored: ['review-bot'] });
+    expect(evaluatePrShepherd(pr).attention.map((item) => item.kind)).toEqual(['ci_failed']);
+  });
+
+  test('only required checks count when the branch has required checks', () => {
+    const pr = makePr(
+      { check_rollup_state: 'failure' },
+      {
+        checks: [makeCheck('review-bot', 'failure'), makeCheck('optional-lint', 'failure')],
+        requiredCheckNames: ['review-bot'],
+        ignoredCheckPatterns: ['review-bot'],
+      }
+    );
+
+    expect(getCiFailureBreakdown(pr)).toEqual({ fixable: [], ignored: ['review-bot'] });
+    expect(hasFixableCiFailure(pr)).toBe(false);
+  });
+
+  test('a failing rollup with no failing check in the list still asks for a CI fix', () => {
+    const pr = makePr({ check_rollup_state: 'failure' }, { ignoredCheckPatterns: ['review-*'] });
+    expect(hasFixableCiFailure(pr)).toBe(true);
+  });
+
+  test('passing checks never ask for a CI fix', () => {
+    expect(hasFixableCiFailure(makePr())).toBe(false);
   });
 });
 

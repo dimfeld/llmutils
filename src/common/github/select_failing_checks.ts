@@ -1,4 +1,7 @@
+import { compileCheckNamePatterns } from './check_name_patterns.js';
 import { classifyCheckRun } from './required_check_rollup.js';
+
+export { compileCheckNamePatterns } from './check_name_patterns.js';
 
 export interface SelectableCheckRun {
   name: string;
@@ -23,21 +26,6 @@ export interface SelectFailingChecksResult<T extends SelectableCheckRun> {
   /** Failing checks that were left out because they match an ignored-check pattern. */
   ignoredChecks: Array<SelectedFailingCheck<T>>;
   noRequiredConfig: boolean;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-export function compileCheckNamePatterns(
-  patterns: readonly string[]
-): (checkName: string) => boolean {
-  const regexes = patterns
-    .map((pattern) => pattern.trim())
-    .filter((pattern) => pattern.length > 0)
-    .map((pattern) => new RegExp(`^${pattern.split('*').map(escapeRegExp).join('.*')}$`, 's'));
-
-  return (checkName: string): boolean => regexes.some((regex) => regex.test(checkName));
 }
 
 export function selectFailingChecks<T extends SelectableCheckRun>(

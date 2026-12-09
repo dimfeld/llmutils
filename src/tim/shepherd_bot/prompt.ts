@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
+import { compileCheckNamePatterns } from '../../common/github/check_name_patterns.js';
 import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_requests.js';
 import { getEffectiveReviewDecision } from '../../common/github/review_requests.js';
 import { classifyCheckRun } from '../../common/github/required_check_rollup.js';
@@ -42,7 +43,11 @@ export function loadShepherdBotContext(
   db: Database,
   projectId: number,
   triggers: ShepherdBotTriggerRow[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: {
+    /** The project's `ciFix.ignoredChecks` patterns. */
+    ignoredCheckPatterns?: readonly string[];
+  } = {}
 ): ShepherdBotContext {
   const project = getProjectById(db, projectId);
   if (!project) {
@@ -61,7 +66,7 @@ export function loadShepherdBotContext(
   const stacks = groups
     .map((group) =>
       group.map((entry) => ({
-        pr: entry.pr,
+        pr: { ...entry.pr, ignoredCheckPatterns: options.ignoredCheckPatterns ?? [] },
         depth: entry.depth,
         botEnabled: shepherds.get(entry.pr.status.id)?.bot_enabled_at != null,
       }))
@@ -216,10 +221,19 @@ export function formatPrCheckLines(pr: StackPr): string[] {
     uniqueSorted(
       pr.checks.filter((check) => classifyCheckRun(check) === classification).map((c) => c.name)
     );
-  const failing = namesWith('failing');
+  const isIgnored = compileCheckNamePatterns(pr.ignoredCheckPatterns ?? []);
+  const allFailing = namesWith('failing');
+  const failing = allFailing.filter((name) => !isIgnored(name));
   const pending = namesWith('pending');
   const rollup = pr.status.check_rollup_state ?? 'none';
   const lines: string[] = [];
+  const pushIgnoredFailingLine = (ignored: string[]): void => {
+    if (ignored.length > 0) {
+      lines.push(
+        `Failing checks that ci_fix ignores (do not start ci_fix for these; they still block the merge): ${ignored.join(', ')}`
+      );
+    }
+  };
 
   if (!hasRequiredConfig) {
     lines.push(
@@ -229,6 +243,7 @@ export function formatPrCheckLines(pr: StackPr): string[] {
     if (failing.length > 0) {
       lines.push(`Failing checks: ${failing.join(', ')}`);
     }
+    pushIgnoredFailingLine(allFailing.filter(isIgnored));
     if (pending.length > 0) {
       lines.push(`Checks still running: ${pending.join(', ')}`);
     }
@@ -252,6 +267,7 @@ export function formatPrCheckLines(pr: StackPr): string[] {
   if (failingRequired.length > 0) {
     lines.push(`Failing required checks: ${failingRequired.join(', ')}`);
   }
+  pushIgnoredFailingLine(allFailing.filter((name) => required.has(name) && isIgnored(name)));
   if (pendingRequired.length > 0) {
     lines.push(`Required checks still running: ${pendingRequired.join(', ')}`);
   }
@@ -515,6 +531,7 @@ Only required checks block a merge. Branch protection rules or rulesets on the t
 - A PR in a stack eventually merges into the trunk branch. Thus, when its base branch has no rules, the PR uses the required checks of the trunk branch.
 - The status and the required checks state of a PR count only the required checks. A PR with failing optional checks and passing required checks has passing checks.
 - When no branch has required checks, every check counts as required.
+- The project can configure checks that \`ci_fix\` ignores, because another session (such as \`pr_fix\`) handles them. A PR lists them as "Failing checks that ci_fix ignores". They still block the merge, so a PR with such a failing check is not ready to merge.
 
 ${stacksText}
 
@@ -540,7 +557,7 @@ ${state.json.trim() || '{}'}
 
 ## Available actions
 
-- \`ci_fix\`: start a CI fix session for a PR with failing required checks. The session reads the CI logs, fixes the code, and pushes. Do not start \`ci_fix\` when only optional checks fail. In the \`reason\`, name the failing required checks. A cancelled check is not a failing check. The system reruns cancelled required checks by itself, at most twice for each head SHA, so do not start \`ci_fix\` for them. If a required check is still cancelled after the system reran it twice, tell the user with \`notify\`.
+- \`ci_fix\`: start a CI fix session for a PR with failing required checks. The session reads the CI logs, fixes the code, and pushes. Do not start \`ci_fix\` when only optional checks fail, or when the only failing required checks are checks that \`ci_fix\` ignores. In the \`reason\`, name the failing required checks. A cancelled check is not a failing check. The system reruns cancelled required checks by itself, at most twice for each head SHA, so do not start \`ci_fix\` for them. If a required check is still cancelled after the system reran it twice, tell the user with \`notify\`.
 - \`pr_fix\`: start a review-comment fix session for a PR with unresolved review threads. The session fixes or declines the clear items by itself, and asks the user to decide the other items. The system notifies the user.
 - \`pr_rebase\`: start a session that resolves merge conflicts with the base branch and pushes. The session also rebases and pushes the PRs stacked on top of that PR.
 - \`notify\`: write a message to the user's inbox about a PR. Use this when a problem needs a human decision, when you stop retrying something, or when you see a problem that you cannot fix with the other actions.

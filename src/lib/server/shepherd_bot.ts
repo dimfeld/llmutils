@@ -52,6 +52,7 @@ import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
 import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
 
 import { isCiFixEligibleForUsername } from './ci_fix_eligibility.js';
+import { loadIgnoredCheckPatterns } from './ci_ignored_checks.js';
 import { getPrimaryWorkspacePath } from './db_queries.js';
 import { clearPrLaunchLock, isPrLaunching, setPrLaunchLock } from './launch_lock.js';
 import {
@@ -103,6 +104,8 @@ export interface ShepherdBotRunnerOptions {
     cwd: string
   ) => Promise<SpawnTargetProcessResult>;
   resolveUsername?: () => Promise<string | null>;
+  /** Load the project's `ciFix.ignoredChecks` patterns. */
+  loadIgnoredCheckPatterns?: (projectId: number) => Promise<readonly string[]>;
   /** Rerun the GitHub Actions runs of cancelled checks. */
   rerunChecks?: (
     owner: string,
@@ -630,8 +633,17 @@ export class ShepherdBotRunner {
     let dedupeKey: string | null = null;
     switch (action.kind) {
       case 'ci_fix':
-        if (!isCiFixEligibleForUsername(this.db, detail, await resolveUsername())) {
-          return reject('The PR has no failing checks that a CI fix can handle');
+        if (
+          !isCiFixEligibleForUsername(this.db, detail, await resolveUsername(), {
+            ignoredCheckPatterns: await (
+              this.options.loadIgnoredCheckPatterns ??
+              ((projectId: number) => loadIgnoredCheckPatterns(this.db, projectId))
+            )(action.project_id),
+          })
+        ) {
+          return reject(
+            'The PR has no failing checks that a CI fix can handle. Checks in ciFix.ignoredChecks do not count.'
+          );
         }
         break;
       case 'pr_rebase': {

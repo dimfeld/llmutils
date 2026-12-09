@@ -76,6 +76,27 @@ describe('shepherd bot triggers', () => {
       expect(parseShepherdBotSnapshot(getPrShepherd(db, id)!.bot_snapshot)?.checks).toBe('failing');
     });
 
+    test('leaves checks from ciFix.ignoredChecks out of the failing checks', () => {
+      const id = addFixturePr(db, 1);
+      enableBot(1, id);
+      setShepherdBotRunning(db, projectId, true);
+
+      addFixturePr(db, 1, FAILING_CHECKS);
+      updateShepherdBotSnapshots(db, {
+        now: NOW,
+        ignoredCheckPatternsByProjectId: new Map([[projectId, ['test']]]),
+      });
+
+      const snapshot = parseShepherdBotSnapshot(getPrShepherd(db, id)!.bot_snapshot);
+      expect(snapshot?.failingChecks).toEqual([]);
+      // The ignored check still blocks the merge.
+      expect(snapshot?.status).toBe('waiting_checks');
+      const [trigger] = listPendingShepherdBotTriggers(db, projectId);
+      expect(JSON.parse(trigger.details!).changes).not.toContain(
+        'Checks that started failing: test'
+      );
+    });
+
     test('does not add a trigger when nothing relevant changed', () => {
       const id = addFixturePr(db, 1);
       enableBot(1, id);

@@ -222,10 +222,22 @@ absolute path only.
 `ciFix: {executor, model, effort, ignoredChecks}` in `configSchema.ts`. The first three fields have
 the same shape as in `prFix`. `ignoredChecks` is a list of check-name patterns: each pattern
 matches the full check name, `*` matches any characters, and all other characters match
-literally (`compileCheckNamePatterns` in `src/common/github/select_failing_checks.ts`). Use it for
-checks that another command handles, for example review-bot checks that `tim pr fix` addresses.
-The web UI **Fix CI** button does not read this list, so it can show when only ignored checks
-fail; the command then stops with `No failing checks for PR #n`. No zod
+literally (`compileCheckNamePatterns` in `src/common/github/check_name_patterns.ts`, which has no
+imports so the browser can use it). Use it for checks that another command handles, for example
+review-bot checks that `tim pr fix` addresses.
+
+The PR shepherd also reads this list (`getCiFailureBreakdown` and `hasFixableCiFailure` in
+`src/lib/utils/pr_shepherd.ts`). When the only failing checks that count for the rollup match an
+ignored pattern, the shepherd page shows a non-blocking `ci_failed_ignored` item instead of
+`ci_failed` and no Fix CI button. The PR stays in `waiting_checks`, not `ready`, because the
+checks still block the merge. The shepherd bot gets the same rules: its prompt lists these checks
+apart from the other failing checks, the snapshot leaves them out of `failingChecks`, and the
+runner rejects a `ci_fix` action when only ignored checks fail. The web server loads the
+patterns from the config of each project's preferred workspace
+(`src/lib/server/ci_ignored_checks.ts`).
+
+The **Fix CI** button on the PR detail page does not read this list, so it can show when only
+ignored checks fail; the command then stops with `No failing checks for PR #n`. No zod
 defaults — fallbacks are applied at the read site. `configLoader.ts` merges the key with
 `mergeConfigKey('ciFix')`, so a local config overlay merges per field instead of replacing the
 block. `schema/tim-config-schema.json` carries the generated JSON schema.

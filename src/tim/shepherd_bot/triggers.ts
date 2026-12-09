@@ -65,7 +65,12 @@ export function computeShepherdBotSnapshotForPr(db: Database, prUrl: string): st
  */
 export function updateShepherdBotSnapshots(
   db: Database,
-  options: { prStatusIds?: readonly number[]; now?: Date } = {}
+  options: {
+    prStatusIds?: readonly number[];
+    now?: Date;
+    /** The `ciFix.ignoredChecks` patterns of each project, keyed by project ID. */
+    ignoredCheckPatternsByProjectId?: ReadonlyMap<number, readonly string[]>;
+  } = {}
 ): number[] {
   const filterIds = options.prStatusIds ? new Set(options.prStatusIds) : null;
   const now = options.now ?? new Date();
@@ -81,7 +86,13 @@ export function updateShepherdBotSnapshots(
       if (!detail) {
         continue;
       }
-      const next = buildShepherdBotSnapshot(withRequiredCheckRollupState(db, detail));
+      const projectId = getProjectIdForPrStatus(db, status);
+      const ignoredCheckPatterns =
+        projectId === null ? [] : (options.ignoredCheckPatternsByProjectId?.get(projectId) ?? []);
+      const next = buildShepherdBotSnapshot({
+        ...withRequiredCheckRollupState(db, detail),
+        ignoredCheckPatterns,
+      });
       const serialized = serializeShepherdBotSnapshot(next);
       if (serialized === shepherd.bot_snapshot) {
         continue;
@@ -98,7 +109,6 @@ export function updateShepherdBotSnapshots(
         continue;
       }
 
-      const projectId = getProjectIdForPrStatus(db, status);
       if (projectId === null || !isShepherdBotRunning(db, projectId)) {
         continue;
       }
