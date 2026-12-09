@@ -8,6 +8,7 @@ import {
   buildDocumentationSection,
   buildFileListSection,
   buildExecutionPromptWithoutSteps,
+  buildLinkedIssuesSection,
   buildReferenceArtifactsSection,
 } from './prompt_builder.js';
 import type { PlanSchema } from './planSchema.js';
@@ -720,6 +721,24 @@ describe('prompt_builder', () => {
 
         vi.clearAllMocks();
       });
+    });
+  });
+
+  describe('buildLinkedIssuesSection', () => {
+    test('returns an empty string without issue URLs', () => {
+      expect(buildLinkedIssuesSection(undefined)).toBe('');
+      expect(buildLinkedIssuesSection([])).toBe('');
+      expect(buildLinkedIssuesSection(['  ', ''])).toBe('');
+    });
+
+    test('lists each unique issue URL once', () => {
+      const section = buildLinkedIssuesSection([
+        'https://linear.app/t/issue/ABC-1',
+        ' https://linear.app/t/issue/ABC-1 ',
+        'https://github.com/o/r/issues/2',
+      ]);
+      expect(section.split('https://linear.app/t/issue/ABC-1')).toHaveLength(2);
+      expect(section).toContain('- https://github.com/o/r/issues/2');
     });
   });
 });

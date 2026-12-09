@@ -145,6 +145,26 @@ export function buildReferenceArtifactsSection(
 }
 
 /**
+ * Build a prompt section that lists issue tracker URLs linked to the work. Returns an empty
+ * string when there are no URLs.
+ */
+export function buildLinkedIssuesSection(issueUrls: readonly string[] | undefined): string {
+  const urls = [...new Set((issueUrls ?? []).map((url) => url.trim()).filter(Boolean))];
+  if (urls.length === 0) {
+    return '';
+  }
+
+  let section = `## Linked Issues\n\n`;
+  section += `These issue tracker URLs are linked to this work. Read them if the issue details would help:\n`;
+  urls.forEach((url) => {
+    section += `- ${url}\n`;
+  });
+  section += `\n`;
+
+  return section;
+}
+
+/**
  * Build a file list section (for rmfilter paths or task files)
  */
 export async function buildFileListSection(

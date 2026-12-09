@@ -10,6 +10,7 @@ import { getPlanByUuid, getPlanTasksByUuid, nonSyncedUpsertPlan } from '$tim/db/
 import { getOrCreateProject } from '$tim/db/project.js';
 import {
   getPrStatusByProjectAndNumber,
+  linkPlanToPr,
   upsertPrStatus,
   type StoredPrCheckRunInput,
   type StoredPrReviewThreadInput,
@@ -1708,6 +1709,58 @@ describe('startFixPrThreads', () => {
       { TIM_LINKED_PR_NUMBER: '42' },
       { headBranch: 'feature/pr-42', prNumber: 42 }
     );
+  });
+
+  test('PR chat passes the issue URLs of linked plans to the launcher', async () => {
+    const projectId = getProjectId();
+    const prStatus = seedPrStatusWithUnresolvedThread(currentDb, 42);
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/pr-primary-workspace',
+      workspaceType: 'primary',
+    });
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: 'plan-chat-issues-a',
+      planId: 501,
+      title: 'Plan 501',
+      goal: 'Test',
+      details: 'Test',
+      status: 'in_progress',
+      tasks: [],
+      issue: ['https://linear.app/team/issue/ABC-1', 'https://github.com/owner/repo/issues/7'],
+    });
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: 'plan-chat-issues-b',
+      planId: 502,
+      title: 'Plan 502',
+      goal: 'Test',
+      details: 'Test',
+      status: 'in_progress',
+      tasks: [],
+      issue: ['https://linear.app/team/issue/ABC-1'],
+    });
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: 'plan-chat-issues-unlinked',
+      planId: 503,
+      title: 'Plan 503',
+      goal: 'Test',
+      details: 'Test',
+      status: 'in_progress',
+      tasks: [],
+      issue: ['https://linear.app/team/issue/OTHER-9'],
+    });
+    linkPlanToPr(currentDb, 'plan-chat-issues-a', prStatus.status.id);
+    linkPlanToPr(currentDb, 'plan-chat-issues-b', prStatus.status.id);
+    spawnChatForPrProcessMock.mockResolvedValueOnce({ success: true });
+
+    await expect(
+      invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'claude' })
+    ).resolves.toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    const options = spawnChatForPrProcessMock.mock.calls[0][5] as { issueUrls?: string[] };
+    expect([...(options.issueUrls ?? [])].sort()).toEqual([
+      'https://github.com/owner/repo/issues/7',
+      'https://linear.app/team/issue/ABC-1',
+    ]);
   });
 
   test('spawns tim autoreview for a PR with the canonical PR URL', async () => {

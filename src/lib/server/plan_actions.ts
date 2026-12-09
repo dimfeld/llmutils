@@ -92,9 +92,18 @@ export function buildPlanChatPrompt(planId: number, initialPrompt?: string): str
   );
 }
 
-export function buildPrChatPrompt(prUrl: string, initialPrompt?: string): string {
+export function buildPrChatPrompt(
+  prUrl: string,
+  initialPrompt?: string,
+  issueUrls: readonly string[] = []
+): string {
+  const uniqueIssueUrls = [...new Set(issueUrls.map((url) => url.trim()).filter(Boolean))];
+  const issueContext =
+    uniqueIssueUrls.length > 0
+      ? ` The plans linked to this pull request link these issue tracker URLs: ${uniqueIssueUrls.join(', ')}. Read them if the issue details would help.`
+      : '';
   return buildChatPrompt(
-    `This chat is about pull request ${prUrl}. Answer the user's questions using the repository context as needed. You may use gh to read the pull request's diff and description or read any stored tim review guide for this PR if that additional context would help, but do not assume that either is needed. Do not change files unless the user explicitly asks you to.`,
+    `This chat is about pull request ${prUrl}. Answer the user's questions using the repository context as needed. You may use gh to read the pull request's diff and description or read any stored tim review guide for this PR if that additional context would help, but do not assume that either is needed.${issueContext} Do not change files unless the user explicitly asks you to.`,
     initialPrompt
   );
 }
@@ -301,9 +310,15 @@ export async function spawnChatForPrProcess(
   executor: string,
   model?: string,
   sessionEnv: Record<string, string> = {},
-  options: { initialPrompt?: string; headBranch?: string | null; prNumber?: number } = {}
+  options: {
+    initialPrompt?: string;
+    headBranch?: string | null;
+    prNumber?: number;
+    /** Issue tracker URLs from the plans that are linked to the PR. */
+    issueUrls?: readonly string[];
+  } = {}
 ): Promise<SpawnTargetProcessResult> {
-  const prompt = buildPrChatPrompt(prUrl, options.initialPrompt);
+  const prompt = buildPrChatPrompt(prUrl, options.initialPrompt, options.issueUrls);
   const args = ['chat', prompt, '--executor', executor, '--auto-workspace'];
   // Check out the PR's head branch so that the chat sees the PR's code.
   if (options.headBranch) {

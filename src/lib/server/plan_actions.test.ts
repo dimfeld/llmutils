@@ -599,6 +599,44 @@ describe('lib/server/plan_actions', () => {
       expect(prompt).toContain("The user's first request:\n\nWhat is left to do?");
       expect(prompt.endsWith('What is left to do?')).toBe(true);
     });
+
+    test('PR chat lists unique linked issue URLs before the first request', () => {
+      const prompt = buildPrChatPrompt('https://x/pull/1', 'Summarize', [
+        'https://linear.app/t/issue/ABC-1',
+        ' https://linear.app/t/issue/ABC-1 ',
+        '',
+        'https://github.com/o/r/issues/2',
+      ]);
+      expect(prompt.split('https://linear.app/t/issue/ABC-1')).toHaveLength(2);
+      expect(prompt).toContain('https://github.com/o/r/issues/2');
+      expect(prompt.indexOf('https://github.com/o/r/issues/2')).toBeLessThan(
+        prompt.indexOf("The user's first request")
+      );
+    });
+
+    test('PR chat omits the issue sentence without linked issue URLs', () => {
+      expect(buildPrChatPrompt('https://x/pull/1', undefined, [])).toBe(
+        buildPrChatPrompt('https://x/pull/1')
+      );
+      expect(buildPrChatPrompt('https://x/pull/1')).not.toContain('issue tracker');
+    });
+
+    test('spawnChatForPrProcess puts linked issue URLs in the tim chat prompt', async () => {
+      const proc = createFakeProcess({ exitCode: null });
+      const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+      const resultPromise = spawnChatForPrProcess(
+        'https://github.com/o/r/pull/3',
+        '/tmp/primary-workspace',
+        'claude',
+        undefined,
+        {},
+        { issueUrls: ['https://linear.app/t/issue/ABC-3'] }
+      );
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await resultPromise).toEqual({ success: true });
+      const workerCommand = daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand;
+      expect(workerCommand[2]).toContain('https://linear.app/t/issue/ABC-3');
+    });
   });
 
   test('spawnChatProcess passes an initial prompt to tim chat', async () => {

@@ -12,7 +12,7 @@ import { resolveRepoRoot } from '../plan_repo_root.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import * as z from 'zod';
-import { buildReferenceArtifactsSection } from '../prompt_builder.js';
+import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../executors/schemas.js';
 import { buildInteractiveExecutorOptions } from '../executors/shared/interactive_options.js';
@@ -419,6 +419,14 @@ export async function handleChatCommand(
           promptWithReferenceArtifacts = promptWithReferenceArtifacts
             ? `${promptWithReferenceArtifacts}\n\n${referenceArtifactsSection.trimEnd()}`
             : referenceArtifactsSection;
+        }
+        // Add linked issues only to an existing prompt. Without a prompt the chat waits for the
+        // user, and the issue list alone must not start a turn.
+        const linkedIssuesSection = currentPlanData
+          ? buildLinkedIssuesSection(currentPlanData.issue)
+          : '';
+        if (linkedIssuesSection && promptWithReferenceArtifacts) {
+          promptWithReferenceArtifacts = `${promptWithReferenceArtifacts}\n\n${linkedIssuesSection.trimEnd()}`;
         }
 
         const promptForExecution =

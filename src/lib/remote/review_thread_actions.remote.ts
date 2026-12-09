@@ -52,6 +52,7 @@ import { createTaskFromReviewThread } from '$tim/commands/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
 import {
+  getLinkedPlansByPrUrl,
   getPrStatusForPlan,
   getPrStatusByProjectAndNumber,
   type PrReviewThreadCommentRow,
@@ -590,6 +591,23 @@ export const startPrReviewGuide = command(
     )
 );
 
+/** Collect the issue tracker URLs of every plan that is linked to the PR. */
+function getLinkedPlanIssueUrls(db: Database, prUrl: string): string[] {
+  const canonicalPrUrl = tryCanonicalizePrUrl(prUrl);
+  if (!canonicalPrUrl) {
+    return [];
+  }
+  const linkedPlans = getLinkedPlansByPrUrl(db, [canonicalPrUrl]).get(canonicalPrUrl) ?? [];
+  const issueUrls = new Set<string>();
+  for (const linkedPlan of linkedPlans) {
+    const plan = getPlanByUuid(db, linkedPlan.planUuid);
+    for (const issueUrl of parseJsonStringArray(plan?.issue ?? null)) {
+      issueUrls.add(issueUrl);
+    }
+  }
+  return [...issueUrls];
+}
+
 export const startPrChat = command(
   startPrReviewGuideSchema.extend({
     executor: z.enum(['claude', 'codex', 'claude-code', 'codex-cli']),
@@ -598,7 +616,9 @@ export const startPrChat = command(
     returnTo: z.string().refine(isLocalReturnPath, 'Must be a local path').optional(),
   }),
   async ({ projectId, prNumber, executor, model, returnTo, initialPrompt }) =>
-    launchPrTimCommand('chat', projectId, prNumber, (prUrl, cwd, prStatus) => {
+    launchPrTimCommand('chat', projectId, prNumber, async (prUrl, cwd, prStatus) => {
+      const { db } = await getServerContext();
+      const issueUrls = getLinkedPlanIssueUrls(db, prUrl);
       const sessionEnv = {
         [TIM_LINKED_PR_NUMBER_ENV]: String(prStatus.status.pr_number),
         ...(prStatus.status.title ? { [TIM_LINKED_PR_TITLE_ENV]: prStatus.status.title } : {}),
@@ -608,6 +628,7 @@ export const startPrChat = command(
         ...(initialPrompt ? { initialPrompt } : {}),
         headBranch: prStatus.status.head_branch,
         prNumber: prStatus.status.pr_number,
+        ...(issueUrls.length > 0 ? { issueUrls } : {}),
       });
     })
 );

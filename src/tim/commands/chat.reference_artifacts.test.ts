@@ -196,6 +196,34 @@ describe('tim chat reference artifacts integration', () => {
     );
   });
 
+  test('lists the plan issue URLs in the chat prompt', async () => {
+    await writePlanToDb(
+      {
+        id: 44,
+        title: 'Chat plan with issues',
+        goal: 'goal',
+        details: 'details',
+        status: 'pending',
+        branch: 'chat-linked-issues',
+        issue: ['https://linear.app/team/issue/ABC-44', 'https://github.com/owner/repo/issues/44'],
+        tasks: [],
+      },
+      { cwdForIdentity: repoRoot }
+    );
+
+    await handleChatCommand(
+      'Help with the chat session',
+      { plan: 44, workspace: 'task-1', nonInteractive: true, terminalInput: false },
+      {}
+    );
+
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+    const executedPrompt = mockExecutorExecute.mock.calls[0][0] as string;
+    expect(executedPrompt.startsWith('Help with the chat session')).toBe(true);
+    expect(executedPrompt).toContain('https://linear.app/team/issue/ABC-44');
+    expect(executedPrompt).toContain('https://github.com/owner/repo/issues/44');
+  });
+
   test('does not materialize or note reference artifacts when no plan is attached', async () => {
     vi.mocked(prepareWorkspaceRoundTrip).mockResolvedValue({
       executionWorkspacePath: workspaceDir,
