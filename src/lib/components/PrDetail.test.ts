@@ -273,6 +273,35 @@ describe('PrDetail', () => {
     expect(body).toContain('aria-label="Fix all unresolved review threads"');
   });
 
+  test('shows Address Requested Changes when changes are requested and no thread is unresolved', async () => {
+    const pr = createPr();
+    pr.status.review_decision = 'CHANGES_REQUESTED';
+    pr.reviewThreads = [];
+
+    const own = await renderWithTooltipProvider(PrDetail, {
+      props: { pr, projectId: '123', username: 'alice' },
+    });
+    expect(own.body).toContain('Address Requested Changes');
+    expect(own.body).toContain('aria-label="Start a session to address the requested changes"');
+
+    const other = await renderWithTooltipProvider(PrDetail, {
+      props: { pr, projectId: '123', username: 'bob' },
+    });
+    expect(other.body).not.toContain('Address Requested Changes');
+  });
+
+  test('shows only Fix Unresolved when changes are requested and threads are unresolved', async () => {
+    const pr = createPr();
+    pr.status.review_decision = 'CHANGES_REQUESTED';
+    pr.reviewThreads = [createReviewThread()];
+
+    const { body } = await renderWithTooltipProvider(PrDetail, {
+      props: { pr, projectId: '123', username: 'alice' },
+    });
+    expect(body).toContain('Fix Unresolved');
+    expect(body).not.toContain('Address Requested Changes');
+  });
+
   test('hides Fix Unresolved when unresolved threads are on another author PR', async () => {
     const pr = createPr();
     pr.linkedPlans = [{ planUuid: 'plan-42', planId: 42, title: 'Fix review comments' }];

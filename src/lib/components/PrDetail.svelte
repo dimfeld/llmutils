@@ -19,7 +19,11 @@
   import PrReviewThreadList from './PrReviewThreadList.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { normalizeGitHubUsername } from '$common/github/username.js';
-  import { getEffectiveReviewDecision, isPrApproved } from '$common/github/review_requests.js';
+  import {
+    getEffectiveReviewDecision,
+    isChangesRequested,
+    isPrApproved,
+  } from '$common/github/review_requests.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
   import { refreshSinglePrStatus } from '$lib/remote/pr_status.remote.js';
   import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
@@ -212,6 +216,14 @@
     ...pendingRequestedReviewers,
   ]);
   let canFixUnresolvedThreads = $derived(isOwnPr && unresolvedReviewThreadCount > 0);
+  // No thread is unresolved, but a reviewer still requests changes. A PR fix session then uses
+  // the resolved threads and the reviews to find what is left.
+  let canAddressRequestedChanges = $derived(
+    isOwnPr &&
+      pr.status.state === 'open' &&
+      unresolvedReviewThreadCount === 0 &&
+      isChangesRequested(pr)
+  );
   // Do not offer a CI fix when only checks from ciFix.ignoredChecks fail.
   let showFixCi = $derived(canFixCi({ isOwnPr, status: pr.status }) && hasFixableCiFailure(pr));
   let showFixConflicts = $derived(isPrRebaseEligible(pr));
@@ -348,7 +360,12 @@
   }
 
   async function handleStartFix(option: ChatExecutorOption) {
-    if (!canFixUnresolvedThreads || fixStarting || fixLaunched || sessionActive) {
+    if (
+      !(canFixUnresolvedThreads || canAddressRequestedChanges) ||
+      fixStarting ||
+      fixLaunched ||
+      sessionActive
+    ) {
       return;
     }
 
@@ -653,6 +670,26 @@
             >
               {rebaseButtonState.label}
             </button>
+          {/if}
+        {/if}
+        {#if canAddressRequestedChanges}
+          {#if fixButtonState.activeSessionId}
+            <ActiveSessionLink
+              {projectId}
+              connectionId={fixButtonState.activeSessionId}
+              class="rounded-md px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 hover:text-amber-900 dark:text-amber-400 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
+            />
+          {:else}
+            <ExecutorChoiceDropdown
+              label={fixButtonState.label === 'Fix Unresolved'
+                ? 'Address Requested Changes'
+                : fixButtonState.label}
+              options={prFixExecutorOptions}
+              disabled={fixButtonState.disabled}
+              onselect={handleStartFix}
+              buttonClass="rounded-md px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-400 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
+              ariaLabel="Start a session to address the requested changes"
+            />
           {/if}
         {/if}
         <button
