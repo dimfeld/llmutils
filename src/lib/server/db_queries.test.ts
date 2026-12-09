@@ -191,6 +191,45 @@ describe('lib/server/db_queries', () => {
     ]);
   });
 
+  test('getPlanDetail uses the parent plan issues when the plan has none', async () => {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-detail-parent',
+      planId: 920,
+      title: 'Issue parent',
+      epic: true,
+      issue: ['https://linear.app/team/issue/PAR-2'],
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-detail-child',
+      planId: 921,
+      title: 'Child without issue',
+      parentUuid: 'issue-detail-parent',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-detail-child-own',
+      planId: 922,
+      title: 'Child with issue',
+      parentUuid: 'issue-detail-parent',
+      issue: ['https://github.com/owner/repo/issues/5'],
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-detail-orphan',
+      planId: 923,
+      title: 'No parent, no issue',
+    });
+
+    expect((await getPlanDetail(db, 'issue-detail-parent'))?.linkedIssueUrls).toEqual([
+      'https://linear.app/team/issue/PAR-2',
+    ]);
+    expect((await getPlanDetail(db, 'issue-detail-child'))?.linkedIssueUrls).toEqual([
+      'https://linear.app/team/issue/PAR-2',
+    ]);
+    expect((await getPlanDetail(db, 'issue-detail-child-own'))?.linkedIssueUrls).toEqual([
+      'https://github.com/owner/repo/issues/5',
+    ]);
+    expect((await getPlanDetail(db, 'issue-detail-orphan'))?.linkedIssueUrls).toEqual([]);
+  });
+
   test('getPlanDetail includes children for epic plans', async () => {
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'detail-epic',

@@ -3,6 +3,7 @@
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import CopyButton from './CopyButton.svelte';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
+  import IssueLinkButtons from './IssueLinkButtons.svelte';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
@@ -27,6 +28,7 @@
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
+  import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
   import {
     PR_SHEPHERD_STATUS_LABELS,
     evaluatePrShepherd,
@@ -71,6 +73,8 @@
   let linearPrReviewUrl = $derived(
     buildLinearReviewDeepLink({ prUrl: pr.status.pr_url, prNumber: pr.status.pr_number })
   );
+
+  let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
 
   let starting = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
   let launched = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
@@ -590,6 +594,7 @@
         View in Linear
       </a>
     {/if}
+    <IssueLinkButtons links={issueLinks} class={neutralAction} />
   </div>
 
   {#if actionError}

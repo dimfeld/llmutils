@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { deriveCheckRollupState } from '../../common/github/check_classification.js';
 import { tryCanonicalizePrUrl } from '../../common/github/identifiers.js';
 import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_requests.js';
+import { resolvePlanIssueUrls } from './plan.js';
 import { getProjectById } from './project.js';
 import { setPrBody } from './pr_status_content.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
@@ -247,6 +248,8 @@ export interface LinkedPlanSummary {
   branch?: string | null;
   /** True when the plan has at least one non-deleted proof artifact. */
   hasProof?: boolean;
+  /** Issue tracker URLs of the plan, or of its parent plan when the plan has none. */
+  issueUrls?: string[];
 }
 
 function replaceCheckRuns(db: Database, prStatusId: number, checks: StoredPrCheckRunInput[]): void {
@@ -1543,6 +1546,8 @@ export function getLinkedPlansByPrUrl(
           p.plan_id AS plan_id,
           p.title AS title,
           p.branch AS branch,
+          p.issue AS issue,
+          parent.issue AS parent_issue,
           EXISTS (
             SELECT 1
             FROM plan_artifact pa
@@ -1553,6 +1558,7 @@ export function getLinkedPlansByPrUrl(
         FROM pr_status ps
         INNER JOIN plan_pr pp ON pp.pr_status_id = ps.id
         INNER JOIN plan p ON p.uuid = pp.plan_uuid
+        LEFT JOIN plan parent ON parent.uuid = p.parent_uuid
         WHERE ps.pr_url IN (${placeholders})
         ORDER BY ps.pr_url, p.plan_id, p.uuid
       `
@@ -1563,6 +1569,8 @@ export function getLinkedPlansByPrUrl(
     plan_id: number;
     title: string | null;
     branch: string | null;
+    issue: string | null;
+    parent_issue: string | null;
     has_proof: number;
   }>;
 
@@ -1578,6 +1586,7 @@ export function getLinkedPlansByPrUrl(
       title: row.title,
       branch: row.branch,
       hasProof: row.has_proof === 1,
+      issueUrls: resolvePlanIssueUrls(row.issue, row.parent_issue),
     });
   }
 

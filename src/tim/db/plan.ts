@@ -1176,6 +1176,38 @@ export function upsertPlanDependencies(
   upsertDependenciesInTransaction.immediate(planUuid, dependencyUuids);
 }
 
+/** Parse a plan's stored `issue` column (a JSON array of issue URLs). */
+export function parsePlanIssueUrls(value: string | null | undefined): string[] {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const urls = parsed
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return [...new Set(urls)];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The issue URLs that apply to a plan: the plan's own issues, or the parent plan's issues when
+ * the plan has none.
+ */
+export function resolvePlanIssueUrls(
+  planIssue: string | null | undefined,
+  parentIssue: string | null | undefined
+): string[] {
+  const own = parsePlanIssueUrls(planIssue);
+  return own.length > 0 ? own : parsePlanIssueUrls(parentIssue);
+}
+
 export function getPlanByUuid(db: Database, uuid: string): PlanRow | null {
   return (db.prepare('SELECT * FROM plan WHERE uuid = ?').get(uuid) as PlanRow | null) ?? null;
 }

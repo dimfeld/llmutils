@@ -210,7 +210,14 @@ describe('common/github/project_pr_service', () => {
         'https://github.com/example/repo/pull/11'
       )
     ).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: 'feature/one', hasProof: false },
+      {
+        planUuid: 'plan-1',
+        planId: 1,
+        title: 'Plan 1',
+        branch: 'feature/one',
+        hasProof: false,
+        issueUrls: [],
+      },
     ]);
   });
 

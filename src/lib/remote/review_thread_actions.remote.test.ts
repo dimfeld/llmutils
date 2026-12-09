@@ -1763,6 +1763,42 @@ describe('startFixPrThreads', () => {
     ]);
   });
 
+  test('PR chat uses the parent plan issues when a linked plan has none', async () => {
+    const projectId = getProjectId();
+    const prStatus = seedPrStatusWithUnresolvedThread(currentDb, 42);
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/pr-primary-workspace',
+      workspaceType: 'primary',
+    });
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: 'plan-chat-parent',
+      planId: 510,
+      title: 'Parent',
+      goal: 'Test',
+      details: 'Test',
+      status: 'in_progress',
+      tasks: [],
+      issue: ['https://linear.app/team/issue/PAR-3'],
+    });
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: 'plan-chat-child',
+      planId: 511,
+      title: 'Child',
+      goal: 'Test',
+      details: 'Test',
+      status: 'in_progress',
+      tasks: [],
+      parentUuid: 'plan-chat-parent',
+    });
+    linkPlanToPr(currentDb, 'plan-chat-child', prStatus.status.id);
+    spawnChatForPrProcessMock.mockResolvedValueOnce({ success: true });
+
+    await invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'claude' });
+    const options = spawnChatForPrProcessMock.mock.calls[0][5] as { issueUrls?: string[] };
+    expect(options.issueUrls).toEqual(['https://linear.app/team/issue/PAR-3']);
+  });
+
   test('spawns tim autoreview for a PR with the canonical PR URL', async () => {
     const projectId = getProjectId();
     seedPrStatusWithUnresolvedThread(currentDb, 42);

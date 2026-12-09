@@ -23,6 +23,7 @@ import {
   getPlanTagsByProject,
   getPlanTasksByUuid,
   getPlanTasksByProject,
+  resolvePlanIssueUrls,
   type ChildPlanSummaryRow,
   type PlanDependencyRow,
   type PlanRow,
@@ -192,6 +193,8 @@ export interface PlanDetail extends EnrichedPlan {
   childExternalDependencyStatuses: Record<string, ChildExternalDependencyInfo>;
   assignment: AssignmentEntry | null;
   parent: EnrichedPlanDependency | null;
+  /** Issue tracker URLs of the plan, or of its parent plan when the plan has none. */
+  linkedIssueUrls: string[];
   basePlan: EnrichedPlanDependency | null;
   effectiveBaseBranch: string | null;
   effectiveBaseBranchSource: EffectivePlanBaseDisplaySource | null;
@@ -1569,6 +1572,12 @@ export async function getPlanDetail(
     childExternalDependencyStatuses,
     assignment,
     parent,
+    linkedIssueUrls: resolvePlanIssueUrls(
+      plan.issue,
+      plan.parent_uuid
+        ? ((planByUuid.get(plan.parent_uuid) ?? getPlanByUuid(db, plan.parent_uuid))?.issue ?? null)
+        : null
+    ),
     basePlan: basePlan ? withPrReadiness(basePlan) : null,
     effectiveBaseBranch: effectiveBaseResolution.baseBranch ?? null,
     effectiveBaseBranchSource: effectiveBaseResolution.source ?? null,

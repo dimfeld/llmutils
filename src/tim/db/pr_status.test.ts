@@ -1921,13 +1921,82 @@ describe('tim db/pr_status', () => {
     ]);
 
     expect(links.get('https://github.com/example/repo/pull/401')).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: false },
-      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
+      {
+        planUuid: 'plan-1',
+        planId: 1,
+        title: 'Plan 1',
+        branch: null,
+        hasProof: false,
+        issueUrls: [],
+      },
+      {
+        planUuid: 'plan-2',
+        planId: 2,
+        title: 'Plan 2',
+        branch: null,
+        hasProof: false,
+        issueUrls: [],
+      },
     ]);
     expect(links.get('https://github.com/example/repo/pull/402')).toEqual([
-      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
+      {
+        planUuid: 'plan-2',
+        planId: 2,
+        title: 'Plan 2',
+        branch: null,
+        hasProof: false,
+        issueUrls: [],
+      },
     ]);
     expect(links.has('https://github.com/example/repo/issues/999')).toBe(false);
+  });
+
+  test('getLinkedPlansByPrUrl uses the parent plan issues when a plan has none', () => {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-parent',
+      planId: 410,
+      title: 'Parent',
+      filename: '410.plan.md',
+      issue: ['https://linear.app/team/issue/PAR-1'],
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-child-own',
+      planId: 411,
+      title: 'Child with issue',
+      filename: '411.plan.md',
+      parentUuid: 'issue-parent',
+      issue: ['https://github.com/example/repo/issues/12'],
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'issue-child-none',
+      planId: 412,
+      title: 'Child without issue',
+      filename: '412.plan.md',
+      parentUuid: 'issue-parent',
+    });
+    const pr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/410',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 410,
+      title: 'Issue PR',
+      state: 'open',
+      draft: false,
+      lastFetchedAt: '2026-03-20T00:00:00.000Z',
+    });
+    linkPlanToPr(db, 'issue-child-own', pr.status.id);
+    linkPlanToPr(db, 'issue-child-none', pr.status.id);
+
+    const links = getLinkedPlansByPrUrl(db, ['https://github.com/example/repo/pull/410']);
+
+    expect(
+      links
+        .get('https://github.com/example/repo/pull/410')
+        ?.map((plan) => [plan.planUuid, plan.issueUrls])
+    ).toEqual([
+      ['issue-child-own', ['https://github.com/example/repo/issues/12']],
+      ['issue-child-none', ['https://linear.app/team/issue/PAR-1']],
+    ]);
   });
 
   test('getLinkedPlansByPrUrl returns empty arrays for canonical PRs with no linked plans', () => {
@@ -1967,7 +2036,14 @@ describe('tim db/pr_status', () => {
     linkPlanToPr(db, 'plan-1', pr.status.id, 'auto');
 
     expect(getLinkedPlansByPrUrl(db, [pr.status.pr_url]).get(pr.status.pr_url)).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: false },
+      {
+        planUuid: 'plan-1',
+        planId: 1,
+        title: 'Plan 1',
+        branch: null,
+        hasProof: false,
+        issueUrls: [],
+      },
     ]);
   });
 
@@ -2016,8 +2092,22 @@ describe('tim db/pr_status', () => {
     });
 
     expect(getLinkedPlansByPrUrl(db, [pr.status.pr_url]).get(pr.status.pr_url)).toEqual([
-      { planUuid: 'plan-1', planId: 1, title: 'Plan 1', branch: null, hasProof: true },
-      { planUuid: 'plan-2', planId: 2, title: 'Plan 2', branch: null, hasProof: false },
+      {
+        planUuid: 'plan-1',
+        planId: 1,
+        title: 'Plan 1',
+        branch: null,
+        hasProof: true,
+        issueUrls: [],
+      },
+      {
+        planUuid: 'plan-2',
+        planId: 2,
+        title: 'Plan 2',
+        branch: null,
+        hasProof: false,
+        issueUrls: [],
+      },
     ]);
   });
 

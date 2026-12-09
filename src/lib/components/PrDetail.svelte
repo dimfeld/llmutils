@@ -1,5 +1,7 @@
 <script lang="ts">
   import SessionChatButton from './SessionChatButton.svelte';
+  import IssueLinkButtons from './IssueLinkButtons.svelte';
+  import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
@@ -157,6 +159,7 @@
     )
   );
   let linkedPlanUuids = $derived(pr.linkedPlans.map((plan) => plan.planUuid));
+  let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
   let reviews = $derived(await getPrReviews({ prUrl: pr.status.pr_url, linkedPlanUuids }));
   let prContent = $derived(await getPrContent({ prUrl: pr.status.pr_url }));
 
@@ -627,6 +630,10 @@
             View in Linear
           </a>
         {/if}
+        <IssueLinkButtons
+          links={issueLinks}
+          class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+        />
         {#if showFixConflicts}
           {#if rebaseButtonState.activeSessionId}
             <ActiveSessionLink

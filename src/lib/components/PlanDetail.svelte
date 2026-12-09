@@ -55,9 +55,11 @@
   import { isAgentEligibleChild } from './run_children_panel/eligibility.js';
   import PrStatusSection from './PrStatusSection.svelte';
   import CopyButton from './CopyButton.svelte';
+  import IssueLinkButtons from './IssueLinkButtons.svelte';
+  import { toIssueLinks } from '$lib/utils/issue_links.js';
   import PlanArtifactsList from './PlanArtifactsList.svelte';
   import PlanArtifactUploader from './PlanArtifactUploader.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import ChatOptionsDialog from './ChatOptionsDialog.svelte';
@@ -394,6 +396,7 @@
   let proofArtifactCount = $derived(
     (plan.artifacts ?? []).filter((a) => a.deletedAt === null && isProofArtifact(a.message)).length
   );
+  let issueLinks = $derived(toIssueLinks(plan.linkedIssueUrls));
   let hasLinkedPr = $derived((plan.pullRequests ?? []).length > 0);
   let isEligibleForUploadArtifacts = $derived(
     mediaHostConfigured && hasUploadableArtifacts(plan) && hasLinkedPr
@@ -1183,6 +1186,10 @@
             <Pencil class="h-3 w-3" />
             Edit
           </Button>
+          <IssueLinkButtons
+            links={issueLinks}
+            class={buttonVariants({ variant: 'outline', size: 'xs' })}
+          />
           {#if activeSession}
             <a
               href="/projects/{projectId}/sessions/{activeSession.connectionId}"

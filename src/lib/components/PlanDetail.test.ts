@@ -188,6 +188,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     childExternalDependencyStatuses: {},
     assignment: null,
     parent: null,
+    linkedIssueUrls: [],
     basePlan: null,
     effectiveBaseBranch: null,
     effectiveBaseBranchSource: null,
@@ -751,6 +752,29 @@ describe('PlanDetail', () => {
 
     expect(body).toContain('Note');
     expect(body).toContain('Internal note for this plan');
+  });
+
+  test('shows a link to open each linked issue', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          linkedIssueUrls: ['https://linear.app/team/issue/ABC-12/some-title'],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(body).toContain('href="https://linear.app/team/issue/ABC-12/some-title"');
+    expect(body).toContain('View ABC-12');
+  });
+
+  test('shows no issue link when the plan has no linked issues', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: { plan: makePlanDetail(), projectId: '123' },
+    });
+
+    expect(body).not.toContain('Open the linked issue');
+    expect(body).not.toContain('View Issue');
   });
 
   test('shows PR section when plan has explicit PR URLs', () => {

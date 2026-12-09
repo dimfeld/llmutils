@@ -591,21 +591,17 @@ export const startPrReviewGuide = command(
     )
 );
 
-/** Collect the issue tracker URLs of every plan that is linked to the PR. */
+/**
+ * Collect the issue tracker URLs of every plan that is linked to the PR. A plan without issues
+ * uses its parent plan's issues.
+ */
 function getLinkedPlanIssueUrls(db: Database, prUrl: string): string[] {
   const canonicalPrUrl = tryCanonicalizePrUrl(prUrl);
   if (!canonicalPrUrl) {
     return [];
   }
   const linkedPlans = getLinkedPlansByPrUrl(db, [canonicalPrUrl]).get(canonicalPrUrl) ?? [];
-  const issueUrls = new Set<string>();
-  for (const linkedPlan of linkedPlans) {
-    const plan = getPlanByUuid(db, linkedPlan.planUuid);
-    for (const issueUrl of parseJsonStringArray(plan?.issue ?? null)) {
-      issueUrls.add(issueUrl);
-    }
-  }
-  return [...issueUrls];
+  return [...new Set(linkedPlans.flatMap((linkedPlan) => linkedPlan.issueUrls ?? []))];
 }
 
 export const startPrChat = command(
