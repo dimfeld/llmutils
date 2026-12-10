@@ -6,6 +6,7 @@ import {
   findUniqueBranchName,
   findUniqueRemoteBranchName,
   prepareExistingWorkspace,
+  resetReusedWorkspaceToRemote,
 } from './workspace_manager.js';
 import { clearAllGitCaches } from '../../common/git.js';
 
@@ -1305,6 +1306,29 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
       }
     });
 
+    test('resetReusedWorkspaceToRemote leaves a clean Git working copy at the remote trunk (Jujutsu)', async () => {
+      if (!hasJj) {
+        console.log('Skipping Jujutsu test - jj not installed');
+        return;
+      }
+
+      // A leftover change to a tracked file blocks `git checkout` in a colocated repo.
+      await fs.writeFile(path.join(workspaceDir, 'README.md'), 'leftover edit\n');
+
+      await resetReusedWorkspaceToRemote(workspaceDir);
+
+      const status = await runGit(workspaceDir, ['status', '--porcelain']);
+      expect(status.exitCode).toBe(0);
+      expect(status.stdout.trim()).toBe('');
+      expect((await runGit(workspaceDir, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(
+        (await runGit(workspaceDir, ['rev-parse', 'origin/main'])).stdout.trim()
+      );
+      expect(await visibleCommitsWithDescription(workspaceDir, 'Leftover local work')).toBe('');
+      expect(
+        (await runGit(workspaceDir, ['checkout', '--detach', 'origin/di/feature'])).exitCode
+      ).toBe(0);
+    });
+
     test('keeps local work when the fetch fails in offline mode (Jujutsu)', async () => {
       if (!hasJj) {
         console.log('Skipping Jujutsu test - jj not installed');
@@ -1433,6 +1457,36 @@ describe('resetToRemote (Git)', () => {
     );
     const branchName = await runGit(workspaceDir, ['branch', '--show-current']);
     expect(branchName.stdout.trim()).toBe('new-task');
+  });
+
+  test('resetReusedWorkspaceToRemote stashes uncommitted changes and resets to the remote', async () => {
+    await fs.writeFile(path.join(workspaceDir, 'README.md'), 'leftover edit\n');
+    await fs.writeFile(path.join(workspaceDir, 'untracked.txt'), 'untracked\n');
+
+    await resetReusedWorkspaceToRemote(workspaceDir);
+
+    const status = await runGit(workspaceDir, ['status', '--porcelain']);
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout.trim()).toBe('');
+    expect(await revParse(workspaceDir, 'HEAD')).toBe(await revParse(workspaceDir, 'origin/main'));
+    expect(await listLocalBranches(workspaceDir)).toEqual(['feature-base', 'main']);
+    expect(await revParse(workspaceDir, 'feature-base')).toBe(
+      await revParse(workspaceDir, 'origin/feature-base')
+    );
+
+    const stashList = await runGit(workspaceDir, ['stash', 'list']);
+    expect(stashList.stdout).toContain('leftover changes before workspace reuse');
+    const stashFiles = await runGit(workspaceDir, [
+      'stash',
+      'show',
+      '--include-untracked',
+      '--name-only',
+      'stash@{0}',
+    ]);
+    expect(stashFiles.stdout.split('\n').filter(Boolean).sort()).toEqual([
+      'README.md',
+      'untracked.txt',
+    ]);
   });
 
   test('fails on the diverged base branch without resetToRemote', async () => {

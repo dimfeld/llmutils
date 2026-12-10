@@ -2,11 +2,13 @@ import * as fs from 'node:fs/promises';
 import { constants as fsConstants, type Dirent, type Stats } from 'node:fs';
 import * as path from 'node:path';
 import PQueue from 'p-queue';
-import { debugLog, log } from '../../logging.js';
+import { debugLog, log, warn } from '../../logging.js';
 import { spawnAndLogOutput } from '../../common/process.js';
 import {
   getTrunkBranch,
+  getWorkingCopyStatus,
   remoteBranchExists as remoteBranchExistsOnOrigin,
+  stashUncommittedGitChanges,
 } from '../../common/git.js';
 import { executePostApplyCommand } from '../actions.js';
 import type { PostApplyCommand, TimConfig } from '../configSchema.js';
@@ -2482,4 +2484,43 @@ export async function prepareExistingWorkspace(
     ...(fellBackToTrunk && { fellBackToTrunk }),
     actualBranchName,
   };
+}
+
+/**
+ * Reset a reused workspace to the fetched remote state before a new task, in the same way
+ * that workspace setup does for a reused "auto" workspace. Leftover uncommitted changes in a
+ * Git workspace are stashed first so that they can be recovered; in a jj workspace they are
+ * abandoned with the other local-only commits and can be recovered with `jj op restore`.
+ *
+ * Call this only after the workspace lock is held. HEAD is left at the remote trunk.
+ */
+export async function resetReusedWorkspaceToRemote(workspacePath: string): Promise<void> {
+  const status = await getWorkingCopyStatus(workspacePath);
+  if (status.checkFailed) {
+    throw new Error(`Failed to check working copy status for workspace at ${workspacePath}.`);
+  }
+
+  if (status.hasChanges && !(await detectIsJj(workspacePath))) {
+    const stashMessage = await stashUncommittedGitChanges(
+      workspacePath,
+      'leftover changes before workspace reuse'
+    );
+    if (stashMessage) {
+      warn(
+        `Stashed uncommitted changes in workspace at ${workspacePath} before reuse: "${stashMessage}". Use \`git stash list\` to find them.`
+      );
+    }
+  }
+
+  const result = await prepareExistingWorkspace(workspacePath, {
+    branchName: '',
+    createBranch: false,
+    logSkippedBranchCreation: false,
+    resetToRemote: true,
+  });
+  if (!result.success) {
+    throw new Error(
+      `Failed to reset workspace at ${workspacePath} to the remote state: ${result.error ?? 'unknown error'}`
+    );
+  }
 }

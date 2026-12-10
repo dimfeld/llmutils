@@ -43,6 +43,7 @@ import { TMP_DIR } from '../plan_materialize.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import { WorkspaceAutoSelector } from '../workspace/workspace_auto_selector.js';
+import { resetReusedWorkspaceToRemote } from '../workspace/workspace_manager.js';
 import { WorkspaceLock } from '../workspace/workspace_lock.js';
 import { gatherPrContext, checkoutPrBranch, resolvePrUrl } from '../utils/pr_context_gathering.js';
 import {
@@ -632,6 +633,11 @@ export async function handlePrReviewGuideCommentCommand(
             lockInfo.type
           );
           baseDir = selectedWorkspace.workspace.workspacePath;
+          // A reused "auto" workspace can hold leftover changes from an earlier task, which
+          // would make the PR checkout fail. Start it from the remote state.
+          if (!selectedWorkspace.isNew && selectedWorkspace.workspace.workspaceType === 'auto') {
+            await resetReusedWorkspaceToRemote(baseDir);
+          }
           updateHeadlessSessionInfo({ workspacePath: baseDir });
         }
 

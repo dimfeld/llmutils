@@ -10,6 +10,10 @@ const workspaceAutoSelectorMocks = vi.hoisted(() => ({
   selectWorkspace: vi.fn(),
 }));
 
+const workspaceManagerMocks = vi.hoisted(() => ({
+  resetReusedWorkspaceToRemote: vi.fn(async () => {}),
+}));
+
 const lifecycleManagerMocks = vi.hoisted(() => ({
   ctor: vi.fn(),
   instances: [] as Array<{
@@ -109,6 +113,8 @@ vi.mock('../workspace/workspace_auto_selector.js', () => ({
     selectWorkspace = workspaceAutoSelectorMocks.selectWorkspace;
   },
 }));
+
+vi.mock('../workspace/workspace_manager.js', () => workspaceManagerMocks);
 
 vi.mock('../workspace/workspace_lock.js', () => ({
   WorkspaceLock: {
@@ -615,10 +621,12 @@ describe('review_pr command', () => {
     mockResolvePrUrl.mockResolvedValue('https://github.com/acme/repo/pull/42');
     mockWorkspaceLockAcquireLock.mockResolvedValue({ type: 'pid' } as any);
     workspaceAutoSelectorMocks.ctor.mockReset();
+    workspaceManagerMocks.resetReusedWorkspaceToRemote.mockClear();
     workspaceAutoSelectorMocks.selectWorkspace.mockReset();
     workspaceAutoSelectorMocks.selectWorkspace.mockResolvedValue({
       workspace: {
         workspacePath: tempDir,
+        workspaceType: 'auto',
       },
       isNew: false,
       clearedStaleLock: false,
@@ -2636,6 +2644,50 @@ describe('review_pr command', () => {
       type: 'pid',
       allowPersistentToPidTransition: true,
     });
+    expect(workspaceManagerMocks.resetReusedWorkspaceToRemote).not.toHaveBeenCalled();
+  });
+
+  test('resets a reused auto workspace to the remote state after locking it and before checkout', async () => {
+    const codexExecute = vi.fn().mockResolvedValue({
+      content: JSON.stringify({ issues: [], recommendations: [], actionItems: [] }),
+    });
+    mockBuildExecutorAndLog.mockReturnValue({ execute: codexExecute } as any);
+
+    await handleReviewGuideCommand(
+      '42',
+      { autoWorkspace: true, executor: 'codex-cli', terminalInput: false },
+      makeCommand()
+    );
+
+    expect(workspaceManagerMocks.resetReusedWorkspaceToRemote).toHaveBeenCalledWith(tempDir);
+    const resetOrder =
+      workspaceManagerMocks.resetReusedWorkspaceToRemote.mock.invocationCallOrder[0];
+    expect(mockWorkspaceLockAcquireLock.mock.invocationCallOrder[0]).toBeLessThan(resetOrder);
+    expect(resetOrder).toBeLessThan(mockCheckoutPrBranch.mock.invocationCallOrder[0]);
+  });
+
+  test('does not reset a reused workspace that is not an auto workspace', async () => {
+    workspaceAutoSelectorMocks.selectWorkspace.mockResolvedValueOnce({
+      workspace: {
+        workspacePath: tempDir,
+        workspaceType: 'standard',
+      },
+      isNew: false,
+      clearedStaleLock: false,
+    });
+    const codexExecute = vi.fn().mockResolvedValue({
+      content: JSON.stringify({ issues: [], recommendations: [], actionItems: [] }),
+    });
+    mockBuildExecutorAndLog.mockReturnValue({ execute: codexExecute } as any);
+
+    await handleReviewGuideCommand(
+      '42',
+      { autoWorkspace: true, executor: 'codex-cli', terminalInput: false },
+      makeCommand()
+    );
+
+    expect(workspaceManagerMocks.resetReusedWorkspaceToRemote).not.toHaveBeenCalled();
+    expect(mockCheckoutPrBranch).toHaveBeenCalled();
   });
 
   test('materialize writes guide and issues markdown and updates git exclude', async () => {
