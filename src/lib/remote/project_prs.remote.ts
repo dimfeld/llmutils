@@ -1,5 +1,4 @@
 import type { Database } from 'bun:sqlite';
-import { projectUsesIssueTracker } from '$common/issue_tracker/routing.js';
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
@@ -19,7 +18,6 @@ import {
   refreshProjectPrs as refreshProjectPrsService,
   type ProjectPrLink,
 } from '$common/github/project_pr_service.js';
-import { buildLinearPrReviewUrl } from '$common/linear_pr_review.js';
 import { getGitHubUsername } from '$common/github/user.js';
 import { getServerContext } from '$lib/server/init.js';
 import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
@@ -27,7 +25,6 @@ import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
-import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { getProjectById, listProjects } from '$tim/db/project.js';
 import {
   getLinkedPlansByPrUrl,
@@ -44,7 +41,6 @@ import {
   type PrShepherdRow,
   type PrShepherdSource,
 } from '$tim/db/pr_shepherd.js';
-import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { getPrStatusContentByUrl } from '$tim/db/pr_status_content.js';
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import { stripReviewGuideCommentMarker } from '$common/github/review_guide_comment_marker.js';
@@ -64,12 +60,6 @@ const prUrlSchema = z.object({
  * repository. The PR detail view loads the full threads with `getPrReviewThreads`.
  */
 const LIST_REVIEW_THREADS = 'withoutComments' as const;
-
-const linearPrReviewUrlSchema = z.object({
-  projectId: z.string().regex(/^\d+$/),
-  prNumber: z.number().int().positive(),
-  prUrl: z.string().url(),
-});
 
 export interface EnrichedProjectPr extends PrStatusDetailWithRequiredChecks {
   linkedPlans: LinkedPlanSummary[];
@@ -614,17 +604,6 @@ async function resolveProjectRepo(projectId: string) {
   return { db, config, parsedProjectId, ownerRepo };
 }
 
-async function isProjectUsingLinearIssueTracker(projectId: number): Promise<boolean> {
-  const { db, config } = await getServerContext();
-  const preferredGitRoot = getPreferredProjectGitRoot(db, projectId);
-  if (!preferredGitRoot) {
-    return projectUsesIssueTracker(config, 'linear');
-  }
-
-  const projectConfig = await loadEffectiveConfig(undefined, { cwd: preferredGitRoot });
-  return projectUsesIssueTracker(projectConfig, 'linear');
-}
-
 export const getProjectPrs = query(projectIdSchema, async ({ projectId }) =>
   loadProjectPrsData(projectId)
 );
@@ -778,23 +757,6 @@ async function loadProjectPrsData(projectId: string) {
     webhookConfigured,
   };
 }
-
-export const getLinearPrReviewUrl = query(
-  linearPrReviewUrlSchema,
-  async ({ projectId, prNumber, prUrl }): Promise<string | null> => {
-    const numericProjectId = Number(projectId);
-    const { db } = await getServerContext();
-    if (!getProjectById(db, numericProjectId)) {
-      error(404, 'Project not found');
-    }
-
-    if (!(await isProjectUsingLinearIssueTracker(numericProjectId))) {
-      return null;
-    }
-
-    return buildLinearPrReviewUrl({ prUrl, prNumber });
-  }
-);
 
 export const refreshProjectPrs = command(
   projectIdSchema,

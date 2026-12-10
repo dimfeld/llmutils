@@ -15,21 +15,13 @@ import { REVIEW_GUIDE_COMMENT_MARKER } from '$common/github/review_guide_comment
 let currentDb: Database;
 let currentConfig: Record<string, unknown> = {};
 let currentWebhookServerUrl: string | null = null;
-const {
-  ingestWebhookEvents,
-  refreshProjectPrsService,
-  getGitHubUsername,
-  resolveGitHubToken,
-  loadEffectiveConfig,
-  getPreferredProjectGitRoot,
-} = vi.hoisted(() => ({
-  ingestWebhookEvents: vi.fn(),
-  refreshProjectPrsService: vi.fn(),
-  getGitHubUsername: vi.fn(),
-  resolveGitHubToken: vi.fn(),
-  loadEffectiveConfig: vi.fn(),
-  getPreferredProjectGitRoot: vi.fn(),
-}));
+const { ingestWebhookEvents, refreshProjectPrsService, getGitHubUsername, resolveGitHubToken } =
+  vi.hoisted(() => ({
+    ingestWebhookEvents: vi.fn(),
+    refreshProjectPrsService: vi.fn(),
+    getGitHubUsername: vi.fn(),
+    resolveGitHubToken: vi.fn(),
+  }));
 const mockEmitPrUpdatesForIngestResult = vi.fn();
 const mockSessionManager = { emitPrUpdate: vi.fn() };
 
@@ -73,14 +65,6 @@ vi.mock('$common/github/token.js', () => ({
   resolveGitHubToken,
 }));
 
-vi.mock('$tim/configLoader.js', () => ({
-  loadEffectiveConfig,
-}));
-
-vi.mock('$tim/workspace/workspace_info.js', () => ({
-  getPreferredProjectGitRoot,
-}));
-
 describe('project_prs remote functions', () => {
   let tempDir: string;
   let projectId: number;
@@ -99,8 +83,6 @@ describe('project_prs remote functions', () => {
     refreshProjectPrsService.mockReset();
     getGitHubUsername.mockReset();
     resolveGitHubToken.mockReset();
-    loadEffectiveConfig.mockReset();
-    getPreferredProjectGitRoot.mockReset();
     mockEmitPrUpdatesForIngestResult.mockReset();
     mockSessionManager.emitPrUpdate.mockReset();
 
@@ -112,8 +94,6 @@ describe('project_prs remote functions', () => {
     refreshProjectPrsService.mockResolvedValue({ newLinks: [] });
     getGitHubUsername.mockResolvedValue('dimfeld');
     resolveGitHubToken.mockReturnValue('token');
-    loadEffectiveConfig.mockResolvedValue({ issueTracker: 'linear' });
-    getPreferredProjectGitRoot.mockReturnValue('/tmp/project-workspace');
   });
 
   afterEach(() => {
@@ -260,54 +240,6 @@ describe('project_prs remote functions', () => {
         body: null,
         reviewGuideComment: null,
       });
-    }
-  });
-
-  test('getLinearPrReviewUrl returns null for non-Linear projects', async () => {
-    loadEffectiveConfig.mockResolvedValueOnce({ issueTracker: 'github' });
-    const { getLinearPrReviewUrl } = await import('./project_prs.remote.js');
-
-    const result = await invokeQuery(getLinearPrReviewUrl, {
-      projectId: String(projectId),
-      prNumber: 42,
-      prUrl: 'https://github.com/example/repo/pull/42',
-    });
-
-    expect(result).toBeNull();
-  });
-
-  test('getLinearPrReviewUrl returns a deterministic linear.review URL for Linear projects', async () => {
-    const { getLinearPrReviewUrl } = await import('./project_prs.remote.js');
-
-    const result = await invokeQuery(getLinearPrReviewUrl, {
-      projectId: String(projectId),
-      prNumber: 42,
-      prUrl: 'https://github.com/example/repo/pull/42',
-    });
-
-    expect(result).toBe('https://linear.review/example/repo/pull/42');
-  });
-
-  test('getLinearPrReviewUrl does not require a Linear API key', async () => {
-    const previousApiKey = process.env.LINEAR_API_KEY;
-    getPreferredProjectGitRoot.mockReturnValue(null);
-    currentConfig = { issueTracker: 'linear' };
-    delete process.env.LINEAR_API_KEY;
-    const { getLinearPrReviewUrl } = await import('./project_prs.remote.js');
-
-    try {
-      const result = await invokeQuery(getLinearPrReviewUrl, {
-        projectId: String(projectId),
-        prNumber: 45,
-        prUrl: 'https://github.com/example/repo/pull/45',
-      });
-      expect(result).toBe('https://linear.review/example/repo/pull/45');
-    } finally {
-      if (previousApiKey === undefined) {
-        delete process.env.LINEAR_API_KEY;
-      } else {
-        process.env.LINEAR_API_KEY = previousApiKey;
-      }
     }
   });
 

@@ -2,7 +2,7 @@ import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_p
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
-import { getLinearPrReviewUrl, getPrContent } from '$lib/remote/project_prs.remote.js';
+import { getPrContent } from '$lib/remote/project_prs.remote.js';
 import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import PrDetail from './PrDetail.svelte';
@@ -28,7 +28,6 @@ vi.mock('$lib/remote/project_prs.remote.js', async () => {
   );
   return {
     ...actual,
-    getLinearPrReviewUrl: vi.fn(async () => null),
     getPrContent: vi.fn(async () => ({ body: null, reviewGuideComment: null })),
   };
 });
@@ -208,9 +207,7 @@ describe('PrDetail', () => {
     expect(body).not.toMatch(/<summary[^>]*>\s*Description\s*<\/summary>/);
   });
 
-  test('renders the Linear review link resolved during server render', async () => {
-    vi.mocked(getLinearPrReviewUrl).mockResolvedValueOnce('https://linear.review/acme/repo/pr/42');
-
+  test('renders the Linear review link without a Linear issue tracker', async () => {
     const { body } = await renderWithTooltipProvider(PrDetail, {
       props: {
         pr: createPr(),
@@ -219,12 +216,7 @@ describe('PrDetail', () => {
     });
 
     expect(body).toContain('View in Linear');
-    expect(body).toContain('href="linear://review/acme/repo/pr/42"');
-    expect(getLinearPrReviewUrl).toHaveBeenCalledWith({
-      projectId: '123',
-      prNumber: 42,
-      prUrl: 'https://github.com/example/repo/pull/42',
-    });
+    expect(body).toContain('href="linear://review/example/repo/pull/42"');
   });
 
   test('shows one review menu in place of the separate review and Watch buttons', async () => {

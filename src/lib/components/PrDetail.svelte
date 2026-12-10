@@ -27,7 +27,7 @@
   import { formatRelativeTime } from '$lib/utils/time.js';
   import { refreshSinglePrStatus } from '$lib/remote/pr_status.remote.js';
   import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
-  import { getLinearPrReviewUrl, getPrContent } from '$lib/remote/project_prs.remote.js';
+  import { getPrContent } from '$lib/remote/project_prs.remote.js';
   import { renderMarkdown } from '$lib/utils/markdown_parser.js';
   import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
   import { onMount } from 'svelte';
@@ -56,7 +56,7 @@
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrMergedBadge from './PrMergedBadge.svelte';
   import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
-  import { toLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
+  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
 
@@ -155,13 +155,7 @@
   //   `https://app.graphite.com/github/pr/${pr.status.owner}/${pr.status.repo}/${pr.status.pr_number}`
   // );
   let linearPrReviewUrl = $derived(
-    toLinearReviewDeepLink(
-      await getLinearPrReviewUrl({
-        projectId: String(pr.projectId),
-        prNumber: pr.status.pr_number,
-        prUrl: pr.status.pr_url,
-      })
-    )
+    buildLinearReviewDeepLink({ prUrl: pr.status.pr_url, prNumber: pr.status.pr_number })
   );
   let linkedPlanUuids = $derived(pr.linkedPlans.map((plan) => plan.planUuid));
   let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
