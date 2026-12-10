@@ -1036,6 +1036,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "instructions": {
+          "description": "Repository-specific guidance added to the CI fix prompt, for example how to fix common failures that are not obvious from the logs",
+          "type": "string"
         }
       },
       "additionalProperties": false

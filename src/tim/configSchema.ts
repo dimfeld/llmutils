@@ -973,6 +973,12 @@ export const timConfigSchema = z
           .describe(
             'Failing check names that fix-ci should ignore, for example checks that pr fix handles. Each entry matches the full check name; * matches any characters.'
           ),
+        instructions: z
+          .string()
+          .optional()
+          .describe(
+            'Repository-specific guidance added to the CI fix prompt, for example how to fix common failures that are not obvious from the logs'
+          ),
       })
       .strict()
       .optional()

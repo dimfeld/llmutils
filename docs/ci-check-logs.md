@@ -219,8 +219,11 @@ absolute path only.
 
 ### Configuration
 
-`ciFix: {executor, model, effort, ignoredChecks}` in `configSchema.ts`. The first three fields have
-the same shape as in `prFix`. `ignoredChecks` is a list of check-name patterns: each pattern
+`ciFix: {executor, model, effort, ignoredChecks, instructions}` in `configSchema.ts`. The first
+three fields have the same shape as in `prFix`. `instructions` is a free-text string of
+repository-specific guidance (for example, how to fix common failures). When it is not empty,
+`buildCiFixPrompt` adds it in a "Repository-Specific Guidance" section between the failing checks
+and the responsibilities. `ignoredChecks` is a list of check-name patterns: each pattern
 matches the full check name, `*` matches any characters, and all other characters match
 literally (`compileCheckNamePatterns` in `src/common/github/check_name_patterns.ts`, which has no
 imports so the browser can use it). Use it for checks that another command handles, for example

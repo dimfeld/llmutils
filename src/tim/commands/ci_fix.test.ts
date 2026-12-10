@@ -474,6 +474,28 @@ describe('tim/commands/ci_fix', () => {
     expect(prompt).not.toContain('rebase this branch');
   });
 
+  test('adds repository-specific guidance only when instructions are configured', () => {
+    expect(buildCiFixPrompt(makeTarget(), [])).not.toContain('## Repository-Specific Guidance');
+    expect(buildCiFixPrompt(makeTarget(), [], { customInstructions: '   \n  ' })).not.toContain(
+      '## Repository-Specific Guidance'
+    );
+
+    const guidance = 'When `e2e` fails on a snapshot diff, run `bun run update-snapshots`.';
+    const prompt = buildCiFixPrompt(makeTarget(), [], {
+      customInstructions: `  ${guidance}\n`,
+      rebaseStatus: { baseBranch: 'main' },
+    });
+
+    expect(prompt).toContain('## Repository-Specific Guidance');
+    expect(prompt).toContain(guidance);
+    expect(prompt.indexOf('## Failing Checks')).toBeLessThan(
+      prompt.indexOf('## Repository-Specific Guidance')
+    );
+    expect(prompt.indexOf('## Repository-Specific Guidance')).toBeLessThan(
+      prompt.indexOf('## Responsibilities')
+    );
+  });
+
   test('adds the end session section only when the tool is enabled', () => {
     expect(buildCiFixPrompt(makeTarget(), [])).not.toContain('## Ending the Session');
     const prompt = buildCiFixPrompt(makeTarget(), [], { endSessionTool: true });

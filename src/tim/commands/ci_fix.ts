@@ -86,6 +86,8 @@ export interface CiFixPromptOptions {
   knownStackedBranches?: StackedBranch[];
   /** Set when the agent has the `EndTimSession` tool. */
   endSessionTool?: boolean;
+  /** Repository-specific guidance from `ciFix.instructions`. */
+  customInstructions?: string;
 }
 
 function resolveStringOption(value: unknown): string | undefined {
@@ -348,6 +350,18 @@ export function buildCiFixPrompt(
     });
   }
 
+  const customInstructions = options.customInstructions?.trim();
+  if (customInstructions) {
+    prompt.push(
+      '## Repository-Specific Guidance',
+      '',
+      'The repository maintainers gave this guidance for CI failures in this repository. Use it when you diagnose and fix the failures.',
+      '',
+      customInstructions,
+      ''
+    );
+  }
+
   if (options.rebaseStatus) {
     prompt.push(...buildRebaseInstructions(options.rebaseStatus, 'ci'));
   }
@@ -591,6 +605,7 @@ export async function executeCiFixCommand({
       rebaseStatus,
       knownStackedBranches: findKnownStackedBranches(db, [currentTarget.prStatus]),
       endSessionTool: true,
+      customInstructions: config.ciFix?.instructions,
     });
     const timEnvironment = buildTimWorkspaceCommandEnvironmentOptionsForPath(
       config,
