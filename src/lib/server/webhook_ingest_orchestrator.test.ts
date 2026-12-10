@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   ingestWebhookEvents: vi.fn(),
   processInboxSignals: vi.fn(),
   triggerReviewCommands: vi.fn(),
+  triggerReviewGuideComments: vi.fn(),
+  processPrShepherdAfterIngest: vi.fn(),
 }));
 
 vi.mock('$common/github/webhook_ingest.js', () => ({
@@ -19,6 +21,14 @@ vi.mock('./inbox_producer.js', () => ({
 
 vi.mock('./review_command_trigger.js', () => ({
   triggerReviewCommands: mocks.triggerReviewCommands,
+}));
+
+vi.mock('./review_guide_comment_trigger.js', () => ({
+  triggerReviewGuideComments: mocks.triggerReviewGuideComments,
+}));
+
+vi.mock('./pr_shepherd.js', () => ({
+  processPrShepherdAfterIngest: mocks.processPrShepherdAfterIngest,
 }));
 
 import { ingestWebhookEventsWithInbox } from './webhook_ingest_orchestrator.js';
@@ -53,6 +63,53 @@ describe('ingestWebhookEventsWithInbox', () => {
     mocks.ingestWebhookEvents.mockResolvedValue(makeResult());
     mocks.processInboxSignals.mockResolvedValue([]);
     mocks.triggerReviewCommands.mockResolvedValue(undefined);
+    mocks.triggerReviewGuideComments.mockResolvedValue(undefined);
+    mocks.processPrShepherdAfterIngest.mockResolvedValue(undefined);
+  });
+
+  test('starts review guide comments for ready-for-review PRs from every ingest', async () => {
+    const prsReadyForReview = [
+      {
+        owner: 'example',
+        repo: 'repo',
+        prNumber: 17,
+        prUrl: 'https://github.com/example/repo/pull/17',
+        readyForReviewAt: '2026-06-01T10:00:00.000Z',
+      },
+    ];
+    mocks.ingestWebhookEvents.mockResolvedValue(makeResult({ prsReadyForReview }));
+
+    await ingestWebhookEventsWithInbox(null as Database);
+
+    expect(mocks.triggerReviewGuideComments).toHaveBeenCalledWith(null, prsReadyForReview);
+  });
+
+  test('does not call the review guide trigger when no PR became ready', async () => {
+    await ingestWebhookEventsWithInbox(null as Database);
+
+    expect(mocks.triggerReviewGuideComments).not.toHaveBeenCalled();
+  });
+
+  test('a review guide trigger failure does not fail the ingest or skip shepherd processing', async () => {
+    const result = makeResult({
+      prsReadyForReview: [
+        {
+          owner: 'example',
+          repo: 'repo',
+          prNumber: 17,
+          prUrl: 'https://github.com/example/repo/pull/17',
+          readyForReviewAt: '2026-06-01T10:00:00.000Z',
+        },
+      ],
+    });
+    mocks.ingestWebhookEvents.mockResolvedValue(result);
+    mocks.triggerReviewGuideComments.mockRejectedValue(new Error('trigger failed'));
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(ingestWebhookEventsWithInbox(null as Database)).resolves.toBe(result);
+
+    expect(mocks.processPrShepherdAfterIngest).toHaveBeenCalled();
+    consoleWarn.mockRestore();
   });
 
   test('starts /tim review commands from every ingest', async () => {

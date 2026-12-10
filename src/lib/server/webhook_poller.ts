@@ -3,7 +3,6 @@ import type { Database } from 'bun:sqlite';
 import { formatWebhookIngestErrors, type IngestResult } from '$common/github/webhook_ingest.js';
 import { getWebhookInternalApiToken, getWebhookServerUrl } from '$common/github/webhook_client.js';
 
-import { triggerReviewGuideComments } from './review_guide_comment_trigger.js';
 import { processSlackReviewReactions } from './slack_review_reactions.js';
 import type { SessionManager } from './session_manager.js';
 import type { WebhookPollerHandle } from './session_context.js';
@@ -77,9 +76,6 @@ export function startWebhookPoller(
       }
       if (result.prsUpdated.length > 0) {
         options.onPrUpdated?.(result);
-      }
-      if ((result.prsReadyForReview?.length ?? 0) > 0) {
-        await triggerReviewGuideComments(db, result.prsReadyForReview);
       }
       if ((result.reviewsSubmitted?.length ?? 0) > 0) {
         await processSlackReviewReactions(db, result.reviewsSubmitted);

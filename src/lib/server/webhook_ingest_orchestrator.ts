@@ -4,6 +4,7 @@ import { ingestWebhookEvents, type IngestResult } from '$common/github/webhook_i
 
 import { processInboxSignals } from './inbox_producer.js';
 import { processPrShepherdAfterIngest } from './pr_shepherd.js';
+import { triggerReviewGuideComments } from './review_guide_comment_trigger.js';
 import { triggerReviewCommands } from './review_command_trigger.js';
 import type { SessionManager } from './session_manager.js';
 
@@ -39,6 +40,17 @@ export async function ingestWebhookEventsWithInbox(
       await triggerReviewCommands(db, ingestResult.reviewCommands);
     } catch (error) {
       console.warn('[webhook_ingest] Review command processing failed', error);
+    }
+  }
+
+  // Ready-for-review PRs are consumed by every ingest path, so automatic review
+  // guide comments must start here. Otherwise a manual refresh would consume the
+  // event before the poller sees it.
+  if (ingestResult.prsReadyForReview.length > 0) {
+    try {
+      await triggerReviewGuideComments(db, ingestResult.prsReadyForReview);
+    } catch (error) {
+      console.warn('[webhook_ingest] Review guide comment processing failed', error);
     }
   }
 
