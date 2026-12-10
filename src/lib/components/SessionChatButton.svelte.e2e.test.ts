@@ -202,6 +202,23 @@ describe('review guide chat button', () => {
     });
   });
 
+  test('sends a custom chat title and clears it when the dialog opens again', async () => {
+    const chatId = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId });
+    render(SessionChatButton, { props: { target: { projectId: '7', trunkChat: true } } });
+    await page.getByRole('button', { name: 'Start trunk chat' }).click();
+    await page.getByRole('textbox', { name: 'Chat title' }).fill('  Release prep  ');
+    await page.getByRole('button', { name: /Claude Code/ }).click();
+    expect(startTrunkChat).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 7, title: 'Release prep' })
+    );
+
+    await page.getByRole('button', { name: 'Start trunk chat' }).click();
+    await expect.element(page.getByRole('textbox', { name: 'Chat title' })).toHaveValue('');
+    await userEvent.keyboard('1');
+    expect(startTrunkChat).toHaveBeenLastCalledWith(expect.objectContaining({ title: undefined }));
+  });
+
   test('clears the initial prompt when the dialog opens again', async () => {
     vi.mocked(startChat).mockResolvedValue({ status: 'started', planId: 42 });
     render(SessionChatButton, { props: { target: { planUuid: 'plan-uuid' } } });

@@ -65,6 +65,8 @@ export interface ChatCommandOptions {
   /** PR number for --branch. When the branch is not on origin (a fork PR), check out the PR ref. */
   prNumber?: number;
   projectChatId?: string;
+  /** Custom session title that the web interface shows instead of the default. */
+  title?: string;
   trunk?: boolean;
 }
 
@@ -275,6 +277,7 @@ export async function handleChatCommand(
     currentPlanData = resolvedPlan.plan;
   }
 
+  const customTitle = options.title?.trim() || undefined;
   await runWithHeadlessAdapterIfEnabled({
     enabled: options.headlessAdapter === true || !tunnelActive,
     command: 'chat',
@@ -286,7 +289,13 @@ export async function handleChatCommand(
           title: currentPlanData.title,
         }
       : undefined,
-    sessionInfo: projectChatId ? { projectChatId } : undefined,
+    sessionInfo:
+      projectChatId || customTitle
+        ? {
+            ...(projectChatId ? { projectChatId } : {}),
+            ...(customTitle ? { customTitle } : {}),
+          }
+        : undefined,
     callback: async () => {
       try {
         if (options.trunk) {

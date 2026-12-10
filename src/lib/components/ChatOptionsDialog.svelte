@@ -4,6 +4,7 @@
   import { ClaudeCodeExecutorName } from '$tim/executors/schemas.js';
   import { chatExecutorLabel, chatOptionKey } from '$lib/utils/chat_executor_options.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { Input } from '$lib/components/ui/input/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import Loader2Icon from '@lucide/svelte/icons/loader-2';
 
@@ -23,19 +24,28 @@
     /** Key of the option that is starting, from chatOptionKey, or false when idle. */
     startingKey: string | false;
     onOpenChange: (open: boolean) => void;
-    /** Called with the chosen option and the trimmed initial prompt, if the user entered one. */
-    onselect: (option: ChatExecutorOption, initialPrompt: string | undefined) => void;
+    /**
+     * Called with the chosen option, the trimmed initial prompt, and the trimmed custom session
+     * title. Each text value is undefined when the user left it empty.
+     */
+    onselect: (
+      option: ChatExecutorOption,
+      initialPrompt: string | undefined,
+      sessionTitle: string | undefined
+    ) => void;
     title?: string;
   } = $props();
 
   let initialPrompt = $state('');
+  let sessionTitle = $state('');
   let contentRef = $state<HTMLElement | null>(null);
 
-  // Start each opening of the dialog with an empty prompt.
+  // Start each opening of the dialog with an empty prompt and title.
   $effect(() => {
     if (open) {
       untrack(() => {
         initialPrompt = '';
+        sessionTitle = '';
       });
     }
   });
@@ -45,7 +55,7 @@
   }
 
   function select(option: ChatExecutorOption): void {
-    onselect(option, initialPrompt.trim() || undefined);
+    onselect(option, initialPrompt.trim() || undefined, sessionTitle.trim() || undefined);
   }
 
   interface OptionGroup {
@@ -149,6 +159,14 @@
         </nav>
       {/if}
       <div class="flex min-w-0 flex-1 flex-col gap-3">
+        <Input
+          bind:value={sessionTitle}
+          aria-label="Chat title"
+          placeholder="Chat title (optional)"
+          maxlength={200}
+          disabled={!!startingKey}
+          class="text-sm"
+        />
         <Textarea
           bind:value={initialPrompt}
           aria-label="Initial prompt"

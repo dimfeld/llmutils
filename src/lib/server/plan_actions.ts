@@ -285,7 +285,8 @@ export async function spawnChatProcess(
   executor: string,
   model?: string,
   sessionEnv?: Record<string, string>,
-  initialPrompt?: string
+  initialPrompt?: string,
+  title?: string
 ): Promise<SpawnProcessResult> {
   const args = [
     'chat',
@@ -299,6 +300,7 @@ export async function spawnChatProcess(
   if (model !== undefined) {
     args.push('--model', model);
   }
+  if (title) args.push('--title', title);
   args.push('--no-terminal-input');
 
   return spawnPlanTimProcess(describeTarget('plan', planId), planId, args, cwd, sessionEnv);
@@ -316,6 +318,8 @@ export async function spawnChatForPrProcess(
     prNumber?: number;
     /** Issue tracker URLs from the plans that are linked to the PR. */
     issueUrls?: readonly string[];
+    /** Custom session title. */
+    title?: string;
   } = {}
 ): Promise<SpawnTargetProcessResult> {
   const prompt = buildPrChatPrompt(prUrl, options.initialPrompt, options.issueUrls);
@@ -327,6 +331,7 @@ export async function spawnChatForPrProcess(
     if (options.prNumber !== undefined) args.push('--pr-number', String(options.prNumber));
   }
   if (model !== undefined) args.push('--model', model);
+  if (options.title) args.push('--title', options.title);
   args.push('--no-terminal-input');
   return spawnTimProcess(describeTarget('pr', prUrl), null, args, cwd, {
     TIM_HIDE_PLAN_DETAILS: '1',
@@ -340,7 +345,7 @@ export async function spawnTrunkChatProcess(
   cwd: string,
   executor: string,
   model?: string,
-  options: { initialPrompt?: string } = {}
+  options: { initialPrompt?: string; title?: string } = {}
 ): Promise<SpawnTargetProcessResult> {
   const args = [
     'chat',
@@ -352,6 +357,7 @@ export async function spawnTrunkChatProcess(
     chatId,
   ];
   if (model !== undefined) args.push('--model', model);
+  if (options.title) args.push('--title', options.title);
   args.push('--no-terminal-input');
   return spawnTimProcess(`trunk chat ${chatId}`, null, args, cwd);
 }

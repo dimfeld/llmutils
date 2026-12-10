@@ -919,7 +919,11 @@
     }
   }
 
-  async function handleChat(option: ChatExecutorOption, initialPrompt: string | undefined) {
+  async function handleChat(
+    option: ChatExecutorOption,
+    initialPrompt: string | undefined,
+    title: string | undefined
+  ): Promise<void> {
     const actionPlanUuid = plan.uuid;
     const optionKey = chatOptionKey(option);
     startingChat = optionKey;
@@ -931,6 +935,7 @@
         executor: option.executor,
         model: option.model,
         initialPrompt,
+        title,
       });
       applyStartResult(actionPlanUuid, result, 'Chat started');
       await navigateToChatSession(actionPlanUuid, result);

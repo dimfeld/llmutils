@@ -547,6 +547,68 @@ describe('lib/server/plan_actions', () => {
     expect(result).toEqual({ success: true, planId: 189 });
   });
 
+  test('chat spawn functions pass a custom title to tim chat', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+    const prUrl = 'https://github.com/owner/repo/pull/42';
+
+    const planResult = spawnChatProcess(
+      189,
+      '/tmp/primary-workspace',
+      'codex',
+      undefined,
+      undefined,
+      undefined,
+      'Plan title'
+    );
+    const prResult = spawnChatForPrProcess(
+      prUrl,
+      '/tmp/primary-workspace',
+      'codex',
+      undefined,
+      {},
+      {
+        title: 'PR title',
+      }
+    );
+    const trunkResult = spawnTrunkChatProcess(
+      '11111111-1111-4111-8111-111111111111',
+      '/tmp/primary-workspace',
+      'claude',
+      undefined,
+      { title: 'Trunk title' }
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all([planResult, prResult, trunkResult]);
+
+    const commands = spawnSpy.mock.calls.map(
+      (call) => daemonPayload(call[1] as never).workerCommand
+    );
+    expect(commands).toHaveLength(3);
+    for (const [command, title] of [
+      [commands[0], 'Plan title'],
+      [commands[1], 'PR title'],
+      [commands[2], 'Trunk title'],
+    ] as const) {
+      const index = command.indexOf('--title');
+      expect(index).toBeGreaterThan(0);
+      expect(command[index + 1]).toBe(title);
+    }
+  });
+
+  test('chat spawn functions omit --title when no title is given', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+
+    const result = spawnChatProcess(189, '/tmp/primary-workspace', 'codex');
+    await vi.advanceTimersByTimeAsync(2000);
+    await result;
+
+    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).not.toContain(
+      '--title'
+    );
+  });
+
   test('spawnTrunkChatProcess launches a trunk chat with an initial prompt', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);

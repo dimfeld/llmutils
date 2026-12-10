@@ -1110,6 +1110,7 @@ program
     (value: string) => parsePositiveIntegerOption(value, '--pr-number')
   )
   .option('--project-chat-id <id>', 'Session ID for a trunk chat that the web interface starts')
+  .option('--title <title>', 'Custom title for the chat session in the web interface')
   .option('--trunk', 'Run the chat in an auto-selected workspace on the trunk branch')
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')

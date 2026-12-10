@@ -88,7 +88,8 @@
 
   async function start(
     option: ChatExecutorOption,
-    initialPrompt: string | undefined
+    initialPrompt: string | undefined,
+    title: string | undefined
   ): Promise<void> {
     const optionKey = chatOptionKey(option);
     startingChat = optionKey;
@@ -105,6 +106,7 @@
               executor: option.executor,
               model: option.model,
               initialPrompt,
+              title,
             })
           : 'planUuid' in launchTarget
             ? await startChat({
@@ -113,6 +115,7 @@
                 model: option.model,
                 initialPrompt,
                 returnTo,
+                title,
               })
             : await startPrChat({
                 projectId: Number(launchTarget.projectId),
@@ -121,6 +124,7 @@
                 model: option.model,
                 initialPrompt,
                 returnTo,
+                title,
               });
       if (result.status === 'already_running') {
         if (result.connectionId) showSession(result.connectionId);

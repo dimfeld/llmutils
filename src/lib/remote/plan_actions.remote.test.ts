@@ -1352,6 +1352,31 @@ describe('plan remote actions', () => {
       expect(spawnChatProcessMock).toHaveBeenCalledWith(2104, '/tmp/primary-workspace', 'claude');
     });
 
+    test('passes a custom title to the chat process', async () => {
+      seedPlan({ uuid: 'chat-plan-titled', planId: 2106 });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      spawnChatProcessMock.mockResolvedValue({ success: true, planId: 2106 });
+
+      await invokeCommand(startChat, {
+        planUuid: 'chat-plan-titled',
+        executor: 'claude',
+        title: '  Investigate flake  ',
+      });
+      expect(spawnChatProcessMock).toHaveBeenCalledWith(
+        2106,
+        '/tmp/primary-workspace',
+        'claude',
+        undefined,
+        undefined,
+        undefined,
+        'Investigate flake'
+      );
+    });
+
     test('allows plans without tasks', async () => {
       seedPlan({ uuid: 'chat-plan-no-tasks', planId: 2105 });
       recordWorkspace(currentDb, {

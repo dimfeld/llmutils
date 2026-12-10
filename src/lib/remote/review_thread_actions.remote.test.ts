@@ -1711,6 +1711,26 @@ describe('startFixPrThreads', () => {
     );
   });
 
+  test('PR chat passes a custom title to the launcher', async () => {
+    const projectId = getProjectId();
+    seedPrStatusWithUnresolvedThread(currentDb, 42);
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/pr-primary-workspace',
+      workspaceType: 'primary',
+    });
+    spawnChatForPrProcessMock.mockResolvedValueOnce({ success: true });
+
+    await invokeCommand(startPrChat, {
+      projectId,
+      prNumber: 42,
+      executor: 'codex-cli',
+      title: 'Review follow-up',
+    });
+    const options = spawnChatForPrProcessMock.mock.calls[0][5] as { title?: string };
+    expect(options.title).toBe('Review follow-up');
+  });
+
   test('PR chat passes the issue URLs of linked plans to the launcher', async () => {
     const projectId = getProjectId();
     const prStatus = seedPrStatusWithUnresolvedThread(currentDb, 42);

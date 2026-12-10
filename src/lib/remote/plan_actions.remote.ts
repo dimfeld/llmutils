@@ -372,17 +372,22 @@ const startChatSchema = z.object({
   model: z.string().min(1).optional(),
   initialPrompt: z.string().max(100_000).optional(),
   returnTo: z.string().refine(isLocalReturnPath, 'Must be a local path').optional(),
+  title: z.string().trim().max(200).optional(),
 });
 
 export const startChat = command(
   startChatSchema,
-  async ({ planUuid, executor, model, returnTo, initialPrompt }) => {
+  async ({ planUuid, executor, model, returnTo, initialPrompt, title }) => {
     return launchTimCommand(
       'chat',
       planUuid,
       isPlanEligibleForChat,
       'Plan is not eligible for chat',
       (planId, cwd) => {
+        if (title) {
+          const sessionEnv = returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : undefined;
+          return spawnChatProcess(planId, cwd, executor, model, sessionEnv, initialPrompt, title);
+        }
         if (returnTo || initialPrompt) {
           const sessionEnv = returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : undefined;
           return spawnChatProcess(planId, cwd, executor, model, sessionEnv, initialPrompt);

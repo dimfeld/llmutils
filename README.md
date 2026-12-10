@@ -162,6 +162,8 @@ A plan chat (`tim chat --plan <id>`) checks out the plan's branch in an auto wor
 
 The chat start dialog for plans, PRs, and trunk chats has an optional **Initial prompt** field. When you enter a prompt, the agent starts on it immediately and does not wait for your first message. Press a model's number to start, or press Alt+number while the prompt field has focus.
 
+The dialog that starts a chat from the web interface has an optional **Chat title** field. When you enter a title, the session shows it in place of the default name. You can change it later on the session page. From the command line, use `tim chat --title <title>`.
+
 ## Configure a Project
 
 Run these commands inside the repository you want `tim` to manage, not necessarily inside the `llmutils` repository:

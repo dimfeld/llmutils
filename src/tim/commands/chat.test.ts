@@ -497,6 +497,27 @@ describe('handleChatCommand', () => {
     });
   });
 
+  test('passes a custom title to the headless session info', async () => {
+    const chatId = '11111111-1111-4111-8111-111111111111';
+    await handleChatCommand(
+      'hello',
+      { projectChatId: chatId, trunk: true, title: '  My chat  ' },
+      {}
+    );
+
+    expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
+      sessionInfo: { projectChatId: chatId, customTitle: 'My chat' },
+    });
+  });
+
+  test('ignores a blank custom title', async () => {
+    await handleChatCommand('hello', { trunk: true, title: '   ' }, {});
+
+    expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0].sessionInfo).toBe(
+      undefined
+    );
+  });
+
   test('never runs the workspace round trip for a trunk chat', async () => {
     // Even if a round trip were available, a trunk chat must not use it.
     vi.mocked(prepareWorkspaceRoundTrip).mockResolvedValue({

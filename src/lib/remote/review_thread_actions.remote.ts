@@ -621,8 +621,9 @@ export const startPrChat = command(
     model: z.string().min(1).optional(),
     initialPrompt: z.string().max(100_000).optional(),
     returnTo: z.string().refine(isLocalReturnPath, 'Must be a local path').optional(),
+    title: z.string().trim().max(200).optional(),
   }),
-  async ({ projectId, prNumber, executor, model, returnTo, initialPrompt }) =>
+  async ({ projectId, prNumber, executor, model, returnTo, initialPrompt, title }) =>
     launchPrTimCommand('chat', projectId, prNumber, async (prUrl, cwd, prStatus) => {
       const { db } = await getServerContext();
       const issueUrls = getLinkedPlanIssueUrls(db, prUrl);
@@ -636,6 +637,7 @@ export const startPrChat = command(
         headBranch: prStatus.status.head_branch,
         prNumber: prStatus.status.pr_number,
         ...(issueUrls.length > 0 ? { issueUrls } : {}),
+        ...(title ? { title } : {}),
       });
     })
 );
