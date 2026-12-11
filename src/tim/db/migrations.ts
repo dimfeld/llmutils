@@ -1949,6 +1949,32 @@ const migrations: Migration[] = [
         ON boardflow_delegation(delegated, updated_at);
     `,
   },
+  {
+    version: 73,
+    // The delegation action that the person chose in Boardflow, the plan that tim made for the
+    // issue, and the result of the action.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'boardflow_delegation')) {
+        return;
+      }
+      const columns = new Set(
+        (
+          db.prepare('PRAGMA table_info(boardflow_delegation)').all() as Array<{ name: string }>
+        ).map((column) => column.name)
+      );
+      for (const column of [
+        'delegate_action',
+        'delegate_action_label',
+        'plan_uuid',
+        'action_result',
+      ]) {
+        if (!columns.has(column)) {
+          db.exec(`ALTER TABLE boardflow_delegation ADD COLUMN ${column} TEXT`);
+        }
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

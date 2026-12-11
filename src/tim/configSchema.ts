@@ -723,6 +723,18 @@ export const timConfigSchema = z
       .strict()
       .optional()
       .describe('Boardflow inbox settings'),
+    boardflowDelegation: z
+      .object({
+        project: z
+          .union([z.number().int().positive(), z.string().min(1)])
+          .optional()
+          .describe(
+            'The tim project that handles issues delegated to the tim agent in Boardflow: a project ID or a repository ID. Default: boardflowInbox.project'
+          ),
+      })
+      .strict()
+      .optional()
+      .describe('Boardflow delegation (agent webhook) settings'),
     /** Experimental features that are disabled unless explicitly enabled. */
     experimental: z
       .object({

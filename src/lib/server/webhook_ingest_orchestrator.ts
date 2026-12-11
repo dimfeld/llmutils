@@ -2,7 +2,10 @@ import type { Database } from 'bun:sqlite';
 
 import { ingestWebhookEvents, type IngestResult } from '$common/github/webhook_ingest.js';
 
-import { processBoardflowAgentEvents } from './boardflow_delegation.js';
+import {
+  defaultBoardflowDelegationDeps,
+  processBoardflowAgentEvents,
+} from './boardflow_delegation.js';
 import { processInboxSignals } from './inbox_producer.js';
 import { processPrShepherdAfterIngest } from './pr_shepherd.js';
 import { triggerReviewGuideComments } from './review_guide_comment_trigger.js';
@@ -12,7 +15,8 @@ import type { SessionManager } from './session_manager.js';
 export type InboxSessionManager = Pick<
   SessionManager,
   'emitInboxUpdate' | 'hasInboxUpdateListeners'
->;
+> &
+  Partial<Pick<SessionManager, 'hasActiveSessionForPlan'>>;
 
 export interface WebhookIngestOrchestratorOptions {
   /** Use this manager when the caller already owns the server session manager. */
@@ -59,7 +63,12 @@ export async function ingestWebhookEventsWithInbox(
   // they are also consumed by every ingest path.
   if ((ingestResult.boardflowAgentEvents?.length ?? 0) > 0) {
     try {
-      processBoardflowAgentEvents(db, ingestResult.boardflowAgentEvents ?? []);
+      const sessionManager = options.sessionManager ?? options.getSessionManager?.();
+      await processBoardflowAgentEvents(
+        db,
+        ingestResult.boardflowAgentEvents ?? [],
+        defaultBoardflowDelegationDeps(sessionManager)
+      );
     } catch (error) {
       console.warn('[webhook_ingest] Boardflow agent event processing failed', error);
     }

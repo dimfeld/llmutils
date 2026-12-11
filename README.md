@@ -286,7 +286,7 @@ export WEBHOOK_INTERNAL_API_TOKEN="..."
 export TIM_WEBHOOK_POLL_INTERVAL="30"
 ```
 
-The receiver can also accept Boardflow agent webhooks at `/boardflow/webhook`, so you can delegate Boardflow issues to tim. Set `BOARDFLOW_WEBHOOK_SECRET` in the environment of the receiver. See [Delegation (agent webhooks)](docs/boardflow-integration.md#delegation-agent-webhooks).
+The receiver can also accept Boardflow agent webhooks at `/boardflow/webhook`, so you can delegate Boardflow issues to tim. Set `BOARDFLOW_WEBHOOK_SECRET` in the environment of the receiver. With the delegation actions `run`, `plan`, and `import`, tim imports the issue and starts `tim agent` (simple plan), starts `tim generate`, or only imports it. Set the handling project with `boardflowDelegation.project` in the global config (default: `boardflowInbox.project`). See [Delegation (agent webhooks)](docs/boardflow-integration.md#delegation-agent-webhooks).
 
 Webhook ingestion updates the local PR cache by default and may also update linked plan statuses:
 linked plans move from `needs_review` to `reviewed` when a PR becomes ready or gets a review request,
@@ -1049,6 +1049,7 @@ Important config areas:
 - `additionalIssueTrackers` - other trackers that the project also uses, such as `[boardflow]`. URLs go to the tracker that owns them, and keys go to a tracker by prefix
 - `boardflow.issuePrefix` - the prefix of Boardflow issue keys (default `BF`)
 - `boardflowInbox` - global config: the tim project that handles the Boardflow inbox, and the inbox settings
+- `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`)
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs

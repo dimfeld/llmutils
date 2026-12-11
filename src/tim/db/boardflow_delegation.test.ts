@@ -6,6 +6,7 @@ import {
   applyBoardflowAgentEvent,
   getBoardflowDelegation,
   listBoardflowDelegations,
+  setBoardflowDelegationActionResult,
 } from './boardflow_delegation.js';
 import { openDatabase } from './database.js';
 
@@ -31,6 +32,7 @@ function makeEvent(overrides: Partial<BoardflowAgentEvent> = {}): BoardflowAgent
     },
     message: null,
     changes: {},
+    action: null,
     ...overrides,
   };
 }
@@ -116,6 +118,44 @@ describe('Boardflow delegation DB', () => {
       delegated_by: 'Amy',
       delegated_at: '2026-12-10T18:20:00Z',
       undelegated_at: null,
+    });
+  });
+
+  test('a delegation stores its action, and a redelegation replaces it and clears the result', () => {
+    applyBoardflowAgentEvent(db, makeEvent({ action: { value: 'run', label: 'Run it' } }));
+    expect(getBoardflowDelegation(db, 't_abc')).toMatchObject({
+      delegate_action: 'run',
+      delegate_action_label: 'Run it',
+      plan_uuid: null,
+      action_result: null,
+    });
+
+    setBoardflowDelegationActionResult(db, 't_abc', {
+      planUuid: 'plan-1',
+      actionResult: 'agent_started',
+    });
+    expect(getBoardflowDelegation(db, 't_abc')).toMatchObject({
+      plan_uuid: 'plan-1',
+      action_result: 'agent_started',
+    });
+
+    // Other events keep the action.
+    applyBoardflowAgentEvent(db, makeEvent({ id: 'ev_2', seq: 11, type: 'issue.status_changed' }));
+    expect(getBoardflowDelegation(db, 't_abc')?.delegate_action).toBe('run');
+
+    applyBoardflowAgentEvent(db, makeEvent({ id: 'ev_3', seq: 12 }));
+    expect(getBoardflowDelegation(db, 't_abc')).toMatchObject({
+      delegate_action: null,
+      delegate_action_label: null,
+      plan_uuid: 'plan-1',
+      action_result: null,
+    });
+
+    // A result without a plan keeps the stored plan.
+    setBoardflowDelegationActionResult(db, 't_abc', { actionResult: 'error: failed' });
+    expect(getBoardflowDelegation(db, 't_abc')).toMatchObject({
+      plan_uuid: 'plan-1',
+      action_result: 'error: failed',
     });
   });
 

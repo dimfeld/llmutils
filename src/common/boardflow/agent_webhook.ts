@@ -64,6 +64,26 @@ export interface BoardflowAgentEvent {
   /** Only for `issue.message_created`. */
   message: { id: string; authorActorId: string; body: string } | null;
   changes: Record<string, BoardflowAgentEventChange>;
+  /**
+   * The delegation action that the person chose. Only in `issue.delegated`, and only when the
+   * agent has delegation actions and the person chose one.
+   */
+  action: BoardflowDelegationAction | null;
+}
+
+export interface BoardflowDelegationAction {
+  /** The value that the agent acts on, such as `run`. */
+  value: string;
+  /** The label that the person saw. */
+  label: string;
+}
+
+function parseAction(value: unknown): BoardflowDelegationAction | null {
+  const action = asRecord(value);
+  if (!action || typeof action.value !== 'string' || !action.value) {
+    return null;
+  }
+  return { value: action.value, label: stringOrNull(action.label) ?? action.value };
 }
 
 export function isBoardflowWebhookEventType(eventType: string): boolean {
@@ -187,5 +207,6 @@ export function parseBoardflowAgentEvent(
           }
         : null,
     changes: parseChanges(body.changes),
+    action: type === 'issue.delegated' ? parseAction(body.action) : null,
   };
 }

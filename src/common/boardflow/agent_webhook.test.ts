@@ -51,7 +51,34 @@ describe('parseBoardflowAgentEvent', () => {
       },
       message: null,
       changes: { delegate_actor_id: { from: null, to: 'a_tim' } },
+      action: null,
     });
+  });
+
+  test('parses the delegation action of an issue.delegated event', () => {
+    const withAction = parseBoardflowAgentEvent(
+      'boardflow.issue.delegated',
+      JSON.stringify({ ...delegatedBody, action: { value: 'run', label: 'Run it', extra: 1 } })
+    );
+    expect(withAction?.action).toEqual({ value: 'run', label: 'Run it' });
+
+    const noLabel = parseBoardflowAgentEvent(
+      'boardflow.issue.delegated',
+      JSON.stringify({ ...delegatedBody, action: { value: 'plan' } })
+    );
+    expect(noLabel?.action).toEqual({ value: 'plan', label: 'plan' });
+
+    const bad = parseBoardflowAgentEvent(
+      'boardflow.issue.delegated',
+      JSON.stringify({ ...delegatedBody, action: { value: '' } })
+    );
+    expect(bad?.action).toBeNull();
+
+    const otherType = parseBoardflowAgentEvent(
+      'boardflow.issue.status_changed',
+      JSON.stringify({ ...delegatedBody, type: 'issue.status_changed', action: { value: 'run' } })
+    );
+    expect(otherType?.action).toBeNull();
   });
 
   test('parses a message event', () => {

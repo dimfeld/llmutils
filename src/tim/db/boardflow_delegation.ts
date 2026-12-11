@@ -31,6 +31,13 @@ export interface BoardflowDelegationRow {
   last_event_type: string;
   last_event_seq: number | null;
   last_event_at: string;
+  /** The value of the delegation action of the latest delegation, such as `run`. */
+  delegate_action: string | null;
+  delegate_action_label: string | null;
+  /** The plan that tim made or used for the issue. */
+  plan_uuid: string | null;
+  /** What tim did for the latest delegation, such as `agent_started` or `error: ...`. */
+  action_result: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -98,8 +105,8 @@ export function applyBoardflowAgentEvent(
         `INSERT INTO boardflow_delegation (
           thread_id, issue_identifier, issue_number, title, url, issue_status, agent_actor_id,
           delegated, delegated_by, delegated_at, last_event_id, last_event_type, last_event_seq,
-          last_event_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`
+          last_event_at, delegate_action, delegate_action_label
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         issue.threadId,
         issue.identifier,
@@ -113,7 +120,9 @@ export function applyBoardflowAgentEvent(
         event.id,
         event.type,
         event.seq,
-        event.createdAt
+        event.createdAt,
+        event.action?.value ?? null,
+        event.action?.label ?? null
       );
       return { applied: true, row: getBoardflowDelegation(db, issue.threadId)!, created: true };
     }
@@ -121,7 +130,8 @@ export function applyBoardflowAgentEvent(
     const delegationUpdate =
       event.type === 'issue.delegated'
         ? `, delegated = 1, delegated_by = $delegatedBy, delegated_at = $eventAt,
-            undelegated_at = NULL`
+            undelegated_at = NULL, delegate_action = $action,
+            delegate_action_label = $actionLabel, action_result = NULL`
         : event.type === 'issue.undelegated'
           ? ', delegated = 0, undelegated_at = $eventAt'
           : '';
@@ -154,7 +164,11 @@ export function applyBoardflowAgentEvent(
       $eventAt: event.createdAt,
       $id: existing.id,
       ...(event.type === 'issue.delegated'
-        ? { $delegatedBy: event.actor?.displayName ?? null }
+        ? {
+            $delegatedBy: event.actor?.displayName ?? null,
+            $action: event.action?.value ?? null,
+            $actionLabel: event.action?.label ?? null,
+          }
         : {}),
     });
 
@@ -162,4 +176,23 @@ export function applyBoardflowAgentEvent(
   });
 
   return apply.immediate();
+}
+
+/** Record the plan and the result of the delegation action of an issue. */
+export function setBoardflowDelegationActionResult(
+  db: Database,
+  threadId: string,
+  result: { planUuid?: string | null; actionResult: string }
+): void {
+  db.prepare(
+    `UPDATE boardflow_delegation SET
+      plan_uuid = COALESCE($planUuid, plan_uuid),
+      action_result = $actionResult,
+      updated_at = ${SQL_NOW_ISO_UTC}
+    WHERE thread_id = $threadId`
+  ).run({
+    $planUuid: result.planUuid ?? null,
+    $actionResult: result.actionResult,
+    $threadId: threadId,
+  });
 }

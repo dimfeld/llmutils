@@ -151,7 +151,7 @@ Code: `src/lib/server/boardflow_inbox.ts` (runner and actions), `src/tim/db/boar
 
 You can delegate a Boardflow issue to your tim agent. Boardflow then sends signed agent webhook events to the tim webhook receiver. The web server reads them in the same poll as the GitHub events.
 
-Status: the basics only. tim records which issues are delegated to it and logs each event. It does not start work yet. `processBoardflowAgentEvents` in `src/lib/server/boardflow_delegation.ts` is the place to add that.
+tim records which issues are delegated to it and logs each event. When the person who delegates the issue chooses a delegation action, tim also does the work of that action.
 
 Setup:
 
@@ -160,12 +160,36 @@ Setup:
 3. Set `BOARDFLOW_WEBHOOK_SECRET` to that secret in the environment of the receiver, and restart it. Without the secret, the receiver answers `404` on `/boardflow/webhook`.
 4. Make sure that the web server polls the receiver (`TIM_WEBHOOK_SERVER_URL`, `WEBHOOK_INTERNAL_API_TOKEN`, and `TIM_WEBHOOK_POLL_INTERVAL`).
 5. Send a test with **Test** in Boardflow (or `POST /me/agents/{id}/webhook/test`). The web server log shows `[boardflow_delegation] ping from Boardflow`.
+6. Add the delegation actions to the webhook of the agent (**Delegation actions** in Boardflow, or `board agent webhook set <agent-id> --url <url> --action "run=Run it" --action "plan=Plan it" --action "import=Import only"`). The labels can be different. The values must be the values in the table below.
+7. Set the tim project that handles delegated issues in the global config. Without it, tim uses `boardflowInbox.project`:
+
+   ```yaml
+   boardflowDelegation:
+     project: github.com__owner__repo # a repository ID or a numeric project ID
+   ```
+
+Delegation actions:
+
+| Value    | What tim does                                                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------- |
+| `run`    | Imports the issue and its comments as a simple plan, and starts `tim agent` in the primary workspace.     |
+| `plan`   | Imports the issue and its comments as a regular plan, and starts `tim generate` in the primary workspace. |
+| `import` | Imports the issue and its comments as a plan. It does not start anything.                                 |
+
+- The import uses the same code as the web **Import Issue** page. When a plan already links to the issue, tim adds the new comments to that plan and does not make a new plan.
+- `run` sets an existing plan without tasks to simple. A plan with tasks keeps its tasks, and the agent runs them.
+- `plan` does not start `tim generate` for a plan that already has tasks (result `plan_has_tasks`).
+- tim does not start work on a plan that is not `pending`, `queued`, or `in_progress`, or that already has a running session.
+- A delegation without an action, or with a value that tim does not know, only records the delegation. An unknown value shows a warning in the log.
+- A repeated event (the same or an older `seq`) does not start work again.
+- The row in `boardflow_delegation` stores the action (`delegate_action`, `delegate_action_label`), the plan (`plan_uuid`), and the result (`action_result`, such as `agent_started`, `generate_started`, `imported`, or `error: ...`).
+- tim does not post to the Boardflow issue yet.
 
 How it works:
 
 - The receiver checks the `Boardflow-Signature` header (HMAC-SHA256 of `"<t>.<raw body>"`) and rejects a timestamp that is more than 5 minutes from its clock. It stores the raw body with the event type `boardflow.<type>`, such as `boardflow.issue.delegated`. The key of the stored event is the body `id` (the activity event ID), so a retry or a redelivery of the same event is stored only once.
 - Boardflow events use the same stream and cursor as the GitHub events. The ingest code (`src/common/github/webhook_ingest.ts`) puts them in `IngestResult.boardflowAgentEvents`, and `ingestWebhookEventsWithInbox` sends them to `processBoardflowAgentEvents`. So all ingest paths (the poller, a manual refresh, `tim pr`) handle them.
-- The `boardflow_delegation` table (local only, not synced) has one row for each issue that was delegated to the agent. `issue.delegated` creates the row or sets it active again. `issue.undelegated` sets it inactive. `issue.message_created` and `issue.status_changed` update the issue fields and the last event. An event with a `seq` that is not newer than the stored `seq` does not change the row.
+- The `boardflow_delegation` table (local only, not synced) has one row for each issue that was delegated to the agent. `issue.delegated` creates the row or sets it active again, and stores its `action`. `issue.undelegated` sets it inactive. `issue.message_created` and `issue.status_changed` update the issue fields and the last event. An event with a `seq` that is not newer than the stored `seq` does not change the row.
 
 Code: `src/webhooks/boardflow.ts` (signature and relay event), `src/common/boardflow/agent_webhook.ts` (event parser), `src/tim/db/boardflow_delegation.ts` (table), `src/lib/server/boardflow_delegation.ts` (handler).
 
