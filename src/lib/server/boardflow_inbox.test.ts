@@ -319,6 +319,25 @@ describe('Boardflow inbox server', () => {
     expect(getBoardflowInboxThread(db, second.id)?.prep_status).toBe('none');
   });
 
+  test('reconcile cancels a preparation when only items without a message stay open', async () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    queueBoardflowInboxPreparations(db, projectId);
+    const thread = claimNextBoardflowInboxPreparation(db, projectId)!;
+    heartbeatBoardflowInboxPreparation(db, thread.id, 6262);
+
+    const killed: number[] = [];
+    const { runner } = makeRunner({ killProcess: (pid) => killed.push(pid) });
+    const statusChange = makeInboxItem('in_2', {
+      reason: 'status_change',
+      messageId: null,
+      eventType: 'thread.status_changed',
+    });
+    syncBoardflowInboxItems(db, projectId, [statusChange], { complete: true });
+    expect(runner.reconcilePreparations()).toBe(true);
+    expect(killed).toEqual([6262]);
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_status).toBe('none');
+  });
+
   test('starts a chat for a prepared direct mention when the setting is on', async () => {
     inbox = [makeInboxItem('in_1')];
     const { runner, chats } = makeRunner({

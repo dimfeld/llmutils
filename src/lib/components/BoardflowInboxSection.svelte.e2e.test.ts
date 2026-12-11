@@ -98,6 +98,7 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     draftReply: 'Yes, three times.',
     contextNotes: 'src/http/retry.ts',
     needsReply: true,
+    hasMessages: true,
     chatId: null,
     replySentAt: null,
     replyUrl: null,
@@ -339,6 +340,46 @@ describe('BoardflowInboxSection', () => {
     expect(mocks.prepareBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
     await page.getByRole('button', { name: 'Dismiss' }).click();
     expect(mocks.dismissBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
+  });
+
+  test('does not offer a preparation for a thread without messages', async () => {
+    renderSection(
+      makeResponse({
+        threads: [
+          makeThread({
+            kind: 'issue',
+            issueIdentifier: 'BF-4',
+            issueStatus: 'ready_to_release',
+            prepStatus: 'none',
+            summary: null,
+            question: null,
+            draftReply: null,
+            contextNotes: null,
+            needsReply: null,
+            hasMessages: false,
+            replyTargetMessageIds: [],
+            items: [
+              {
+                id: 11,
+                reason: 'status_change',
+                actorLabel: 'Alice',
+                detail: 'In review → Ready to release',
+                excerpt: null,
+                messageId: null,
+                messageBody: null,
+                url: 'https://board.example.com/threads/t_q1',
+                createdAt: new Date().toISOString(),
+                unseen: true,
+              },
+            ],
+          }),
+        ],
+      })
+    );
+    await expect.element(page.getByText('In review → Ready to release')).toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(page.getByRole('button', { name: 'Prepare a draft reply' }).elements()).toHaveLength(0);
+    expect(page.getByText('Reply', { exact: true }).elements()).toHaveLength(0);
   });
 
   test('shows a poll error and a failed preparation', async () => {

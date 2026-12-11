@@ -7,7 +7,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import {
   cancelBoardflowInboxPreparation,
   claimNextBoardflowInboxPreparation,
-  countOpenBoardflowInboxItems,
+  countOpenBoardflowInboxMessageItems,
   failBoardflowInboxPreparation,
   getBoardflowInboxThread,
   listBoardflowInboxItemsForThread,
@@ -331,8 +331,8 @@ export class BoardflowInboxRunner {
   }
 
   /**
-   * Mark preparations whose process died as failed, and stop preparations of threads that
-   * were handled in the meantime. Returns true when something changed.
+   * Mark preparations whose process died as failed, and stop preparations of threads whose
+   * message items were all handled in the meantime. Returns true when something changed.
    */
   reconcilePreparations(): boolean {
     const now = this.now();
@@ -343,7 +343,7 @@ export class BoardflowInboxRunner {
     let changed = false;
 
     for (const thread of listRunningBoardflowInboxPreparations(this.db)) {
-      if (countOpenBoardflowInboxItems(this.db, thread.id) === 0) {
+      if (countOpenBoardflowInboxMessageItems(this.db, thread.id) === 0) {
         if (thread.prep_pid !== null) {
           kill(thread.prep_pid);
         }

@@ -17,6 +17,7 @@ import {
 } from '$lib/server/plans_browser.js';
 import { getBoardflowInboxRunner, getSessionManager } from '$lib/server/session_context.js';
 import {
+  countOpenBoardflowInboxMessageItems,
   countUnseenBoardflowInboxItems,
   getBoardflowInboxThread,
   listOpenBoardflowInboxThreads,
@@ -62,6 +63,11 @@ export interface BoardflowInboxThreadView {
   draftReply: string | null;
   contextNotes: string | null;
   needsReply: boolean | null;
+  /**
+   * True when an open item has a message. Only these threads get an agent preparation. For a
+   * thread with only items such as status changes, the preparation fields are empty.
+   */
+  hasMessages: boolean;
   /** The trunk chat ID of a chat that the inbox started, when there is one. */
   chatId: string | null;
   replySentAt: string | null;
@@ -107,6 +113,9 @@ function toThreadView(
     createdAt: item.board_created_at,
     unseen: item.seen_at === null,
   }));
+  // A preparation of earlier messages, which are acknowledged now, does not apply to items
+  // without a message, such as a status change.
+  const hasMessages = items.some((item) => item.message_id !== null);
   return {
     id: thread.id,
     title: thread.title,
@@ -117,13 +126,14 @@ function toThreadView(
     issueIdentifier: thread.issue_identifier,
     issueStatus: thread.issue_status,
     boardProjectName: thread.board_project_name,
-    prepStatus: thread.prep_status,
-    prepError: thread.prep_error,
-    summary: thread.summary,
-    question: thread.question,
-    draftReply: thread.draft_reply,
-    contextNotes: thread.context_notes,
-    needsReply: thread.needs_reply === null ? null : thread.needs_reply === 1,
+    prepStatus: hasMessages ? thread.prep_status : 'none',
+    prepError: hasMessages ? thread.prep_error : null,
+    summary: hasMessages ? thread.summary : null,
+    question: hasMessages ? thread.question : null,
+    draftReply: hasMessages ? thread.draft_reply : null,
+    contextNotes: hasMessages ? thread.context_notes : null,
+    needsReply: !hasMessages || thread.needs_reply === null ? null : thread.needs_reply === 1,
+    hasMessages,
     chatId: thread.chat_id === 'failed' ? null : thread.chat_id,
     replySentAt: thread.reply_sent_at,
     replyUrl: thread.reply_url,
@@ -279,6 +289,9 @@ export const prepareBoardflowInboxThread = command(
     const thread = getBoardflowInboxThread(db, threadId);
     if (!thread) {
       error(404, 'Boardflow inbox thread not found');
+    }
+    if (countOpenBoardflowInboxMessageItems(db, threadId) === 0) {
+      error(400, 'This thread has no open messages to prepare a reply for');
     }
     if (!requestBoardflowInboxPreparation(db, threadId)) {
       error(409, 'A preparation already runs for this thread');

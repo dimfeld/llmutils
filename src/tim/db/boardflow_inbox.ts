@@ -423,6 +423,17 @@ export function markBoardflowInboxThreadAcknowledged(
 // Background preparation
 
 /**
+ * SQL condition: the thread (`boardflow_inbox_thread`) has an open item with a message. Only
+ * such threads need the agent. Items such as status changes or assignments have no message.
+ */
+const OPEN_MESSAGE_ITEM_EXISTS = `EXISTS (
+  SELECT 1 FROM boardflow_inbox_item mi
+  WHERE mi.thread_row_id = boardflow_inbox_thread.id
+    AND mi.acknowledged_at IS NULL
+    AND mi.message_id IS NOT NULL
+)`;
+
+/**
  * Queue a preparation for each conversation thread that has open message items that the last
  * preparation did not cover. Items without a message, such as status changes or assignments,
  * do not start a preparation. Returns the number of queued threads.
@@ -446,14 +457,18 @@ export function queueBoardflowInboxPreparations(db: Database, projectId: number)
     .run(projectId).changes;
 }
 
-/** Ask for a preparation of one thread, for example from the UI. False when it is running. */
+/**
+ * Ask for a preparation of one thread, for example from the UI. False when it is running or
+ * when the thread has no open message items (nothing for the agent to answer).
+ */
 export function requestBoardflowInboxPreparation(db: Database, threadRowId: number): boolean {
   return (
     db
       .prepare(
         `UPDATE boardflow_inbox_thread SET prep_status = 'pending', prep_error = NULL,
            updated_at = ${SQL_NOW_ISO_UTC}
-         WHERE id = ? AND thread_id IS NOT NULL AND prep_status != 'running'`
+         WHERE id = ? AND thread_id IS NOT NULL AND prep_status != 'running'
+           AND ${OPEN_MESSAGE_ITEM_EXISTS}`
       )
       .run(threadRowId).changes > 0
   );
@@ -483,6 +498,12 @@ export function claimNextBoardflowInboxPreparation(
       if (running) {
         return null;
       }
+      // Threads whose open items have no message, such as a status change, do not need an
+      // agent. This also covers messages that were acknowledged while the thread was pending.
+      db.prepare(
+        `UPDATE boardflow_inbox_thread SET prep_status = 'none'
+         WHERE project_id = ? AND prep_status = 'pending' AND NOT ${OPEN_MESSAGE_ITEM_EXISTS}`
+      ).run(projectId);
       const next = db
         .prepare(
           `SELECT t.id, MAX(i.id) AS max_item_id FROM boardflow_inbox_thread t
@@ -613,11 +634,13 @@ export function cancelBoardflowInboxPreparation(db: Database, threadRowId: numbe
   );
 }
 
-export function countOpenBoardflowInboxItems(db: Database, threadRowId: number): number {
+/** Open items of the thread that have a message. Only these need the agent. */
+export function countOpenBoardflowInboxMessageItems(db: Database, threadRowId: number): number {
   return (
     db
       .prepare(
-        'SELECT COUNT(*) AS count FROM boardflow_inbox_item WHERE thread_row_id = ? AND acknowledged_at IS NULL'
+        `SELECT COUNT(*) AS count FROM boardflow_inbox_item
+         WHERE thread_row_id = ? AND acknowledged_at IS NULL AND message_id IS NOT NULL`
       )
       .get(threadRowId) as { count: number }
   ).count;

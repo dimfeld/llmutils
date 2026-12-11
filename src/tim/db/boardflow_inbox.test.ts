@@ -6,6 +6,7 @@ import {
   claimNextBoardflowInboxPreparation,
   classifyBoardflowInboxThread,
   completeBoardflowInboxPreparation,
+  countOpenBoardflowInboxMessageItems,
   countUnseenBoardflowInboxItems,
   failBoardflowInboxPreparation,
   getBoardflowInboxThread,
@@ -315,6 +316,28 @@ describe('Boardflow inbox DB', () => {
     expect(claimNextBoardflowInboxPreparation(db, projectId)).toBeNull();
     const thread = db.prepare('SELECT prep_status FROM boardflow_inbox_thread').get();
     expect(thread).toEqual({ prep_status: 'none' });
+  });
+
+  test('a thread whose open items have no message is not prepared', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    expect(countOpenBoardflowInboxMessageItems(db, thread.id)).toBe(1);
+    queueBoardflowInboxPreparations(db, projectId);
+
+    // The message is handled while the thread waits, and only a status change stays open.
+    const statusChange = makeInboxItem('in_2', {
+      reason: 'status_change',
+      messageId: null,
+      eventType: 'thread.status_changed',
+    });
+    syncBoardflowInboxItems(db, projectId, [statusChange], { complete: true });
+    expect(countOpenBoardflowInboxMessageItems(db, thread.id)).toBe(0);
+    expect(claimNextBoardflowInboxPreparation(db, projectId)).toBeNull();
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_status).toBe('none');
+
+    // The user cannot ask for a preparation either.
+    expect(requestBoardflowInboxPreparation(db, thread.id)).toBe(false);
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_status).toBe('none');
   });
 
   test('lists prepared direct mentions that need a chat', () => {

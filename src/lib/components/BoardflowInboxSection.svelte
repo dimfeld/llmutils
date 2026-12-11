@@ -490,7 +490,7 @@
                   {/if}
                 </div>
               </div>
-            {:else if thread.threadId && (thread.prepStatus === 'none' || thread.prepStatus === 'failed')}
+            {:else if thread.threadId && thread.hasMessages && (thread.prepStatus === 'none' || thread.prepStatus === 'failed')}
               <button
                 type="button"
                 class="mt-3 text-xs text-primary hover:underline disabled:opacity-50"
