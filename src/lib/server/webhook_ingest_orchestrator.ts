@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import { ingestWebhookEvents, type IngestResult } from '$common/github/webhook_ingest.js';
 
+import { processBoardflowAgentEvents } from './boardflow_delegation.js';
 import { processInboxSignals } from './inbox_producer.js';
 import { processPrShepherdAfterIngest } from './pr_shepherd.js';
 import { triggerReviewGuideComments } from './review_guide_comment_trigger.js';
@@ -51,6 +52,16 @@ export async function ingestWebhookEventsWithInbox(
       await triggerReviewGuideComments(db, ingestResult.prsReadyForReview);
     } catch (error) {
       console.warn('[webhook_ingest] Review guide comment processing failed', error);
+    }
+  }
+
+  // Boardflow agent webhook events share the relay stream and cursor with the GitHub events, so
+  // they are also consumed by every ingest path.
+  if ((ingestResult.boardflowAgentEvents?.length ?? 0) > 0) {
+    try {
+      processBoardflowAgentEvents(db, ingestResult.boardflowAgentEvents ?? []);
+    } catch (error) {
+      console.warn('[webhook_ingest] Boardflow agent event processing failed', error);
     }
   }
 

@@ -147,6 +147,28 @@ Boardflow is the source of truth:
 
 Code: `src/lib/server/boardflow_inbox.ts` (runner and actions), `src/tim/db/boardflow_inbox.ts` (tables), `src/tim/commands/boardflow_inbox.ts` (preparation), `src/tim/boardflow_inbox/prompt.ts`, and `src/lib/components/BoardflowInboxSection.svelte`.
 
+### Delegation (agent webhooks)
+
+You can delegate a Boardflow issue to your tim agent. Boardflow then sends signed agent webhook events to the tim webhook receiver. The web server reads them in the same poll as the GitHub events.
+
+Status: the basics only. tim records which issues are delegated to it and logs each event. It does not start work yet. `processBoardflowAgentEvents` in `src/lib/server/boardflow_delegation.ts` is the place to add that.
+
+Setup:
+
+1. Run the webhook receiver (`bun run webhook-receiver`) at a public `https` URL, as for GitHub webhooks.
+2. In Boardflow, open **Settings → Your agents**, and set the webhook URL of your tim agent to `https://<receiver>/boardflow/webhook`. Or use `PUT /me/agents/{id}/webhook`. Boardflow shows the secret one time. Save it.
+3. Set `BOARDFLOW_WEBHOOK_SECRET` to that secret in the environment of the receiver, and restart it. Without the secret, the receiver answers `404` on `/boardflow/webhook`.
+4. Make sure that the web server polls the receiver (`TIM_WEBHOOK_SERVER_URL`, `WEBHOOK_INTERNAL_API_TOKEN`, and `TIM_WEBHOOK_POLL_INTERVAL`).
+5. Send a test with **Test** in Boardflow (or `POST /me/agents/{id}/webhook/test`). The web server log shows `[boardflow_delegation] ping from Boardflow`.
+
+How it works:
+
+- The receiver checks the `Boardflow-Signature` header (HMAC-SHA256 of `"<t>.<raw body>"`) and rejects a timestamp that is more than 5 minutes from its clock. It stores the raw body with the event type `boardflow.<type>`, such as `boardflow.issue.delegated`. The key of the stored event is the body `id` (the activity event ID), so a retry or a redelivery of the same event is stored only once.
+- Boardflow events use the same stream and cursor as the GitHub events. The ingest code (`src/common/github/webhook_ingest.ts`) puts them in `IngestResult.boardflowAgentEvents`, and `ingestWebhookEventsWithInbox` sends them to `processBoardflowAgentEvents`. So all ingest paths (the poller, a manual refresh, `tim pr`) handle them.
+- The `boardflow_delegation` table (local only, not synced) has one row for each issue that was delegated to the agent. `issue.delegated` creates the row or sets it active again. `issue.undelegated` sets it inactive. `issue.message_created` and `issue.status_changed` update the issue fields and the last event. An event with a `seq` that is not newer than the stored `seq` does not change the row.
+
+Code: `src/webhooks/boardflow.ts` (signature and relay event), `src/common/boardflow/agent_webhook.ts` (event parser), `src/tim/db/boardflow_delegation.ts` (table), `src/lib/server/boardflow_delegation.ts` (handler).
+
 ## Not supported
 
 Boardflow does not have these features, so tim does not support them for Boardflow:
@@ -166,3 +188,4 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 - `src/tim/boardflow_plan_links.ts`: the PR links and the final-plan rule for child plans
 - `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`
 - `src/lib/server/boardflow_inbox.ts`: the inbox runner
+- `src/webhooks/boardflow.ts`, `src/common/boardflow/agent_webhook.ts`, `src/lib/server/boardflow_delegation.ts`: agent webhooks (delegation)

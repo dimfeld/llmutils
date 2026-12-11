@@ -1920,6 +1920,35 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 72,
+    // Boardflow issues delegated to the tim agent, from agent webhook events. Local-only (no sync):
+    // each node reads the webhook relay itself.
+    up: `
+      CREATE TABLE IF NOT EXISTS boardflow_delegation (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL UNIQUE,
+        issue_identifier TEXT NOT NULL,
+        issue_number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        issue_status TEXT NOT NULL,
+        agent_actor_id TEXT NOT NULL,
+        delegated INTEGER NOT NULL DEFAULT 1,
+        delegated_by TEXT,
+        delegated_at TEXT,
+        undelegated_at TEXT,
+        last_event_id TEXT NOT NULL,
+        last_event_type TEXT NOT NULL,
+        last_event_seq INTEGER,
+        last_event_at TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_boardflow_delegation_delegated
+        ON boardflow_delegation(delegated, updated_at);
+    `,
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

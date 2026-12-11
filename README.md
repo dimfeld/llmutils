@@ -286,6 +286,8 @@ export WEBHOOK_INTERNAL_API_TOKEN="..."
 export TIM_WEBHOOK_POLL_INTERVAL="30"
 ```
 
+The receiver can also accept Boardflow agent webhooks at `/boardflow/webhook`, so you can delegate Boardflow issues to tim. Set `BOARDFLOW_WEBHOOK_SECRET` in the environment of the receiver. See [Delegation (agent webhooks)](docs/boardflow-integration.md#delegation-agent-webhooks).
+
 Webhook ingestion updates the local PR cache by default and may also update linked plan statuses:
 linked plans move from `needs_review` to `reviewed` when a PR becomes ready or gets a review request,
 but only when all linked PRs are ready and every open linked PR has a requested human reviewer (bot reviewers such as `*[bot]` and `Copilot` do not count). Draft conversions move

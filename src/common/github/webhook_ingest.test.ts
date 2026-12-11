@@ -278,6 +278,61 @@ describe('common/github/webhook_ingest', () => {
     expect(getPrStatusByUrl(db, 'https://github.com/other/repo/pull/99')).toBeNull();
   });
 
+  test('ingestWebhookEvents routes Boardflow agent events and advances the cursor', async () => {
+    const issue = {
+      number: 12,
+      identifier: 'BF-12',
+      thread_id: 't_abc',
+      title: 'Fix the login page',
+      url: 'https://board.example.com/threads/t_abc',
+      status: 'open',
+      category: 'bug',
+      delegate_actor_id: 'a_tim',
+      assignee_person_id: null,
+      version: 3,
+    };
+    mocks.fetchWebhookEvents.mockResolvedValueOnce([
+      {
+        id: 7,
+        deliveryId: 'boardflow:ev_1',
+        eventType: 'boardflow.issue.delegated',
+        action: null,
+        repositoryFullName: null,
+        receivedAt: '2026-12-10T18:00:01.000Z',
+        payloadJson: JSON.stringify({
+          id: 'ev_1',
+          seq: 100,
+          type: 'issue.delegated',
+          created_at: '2026-12-10T18:00:00Z',
+          agent: { actor_id: 'a_tim', display_name: 'tim' },
+          actor: { actor_id: 'a_jason', display_name: 'Jason', person: null },
+          issue,
+        }),
+      },
+      {
+        id: 8,
+        deliveryId: 'boardflow:ev_bad',
+        eventType: 'boardflow.issue.exploded',
+        action: null,
+        repositoryFullName: null,
+        receivedAt: '2026-12-10T18:00:02.000Z',
+        payloadJson: '{}',
+      },
+    ]);
+
+    const result = await ingestWebhookEvents(db);
+
+    expect(result.errors).toEqual([]);
+    expect(result.prsUpdated).toEqual([]);
+    expect(result.boardflowAgentEvents).toHaveLength(1);
+    expect(result.boardflowAgentEvents?.[0]).toMatchObject({
+      id: 'ev_1',
+      type: 'issue.delegated',
+      issue: { identifier: 'BF-12', threadId: 't_abc' },
+    });
+    expect(getWebhookCursor(db)).toBe(8);
+  });
+
   test('ingestWebhookEvents waits before mergeable refresh and resolves after it completes', async () => {
     upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/61',
@@ -1848,6 +1903,7 @@ describe('common/github/webhook_ingest', () => {
 
     expect(await ingestWebhookEvents(db)).toEqual({
       eventsIngested: 1,
+      boardflowAgentEvents: [],
       prsUpdated: ['https://github.com/example/repo/pull/54'],
       prsReadyForReview: [
         {
@@ -1868,6 +1924,7 @@ describe('common/github/webhook_ingest', () => {
     mocks.fetchWebhookEvents.mockResolvedValueOnce(events);
     expect(await ingestWebhookEvents(db)).toEqual({
       eventsIngested: 0,
+      boardflowAgentEvents: [],
       prsUpdated: [],
       prsReadyForReview: [],
       reviewsSubmitted: [],

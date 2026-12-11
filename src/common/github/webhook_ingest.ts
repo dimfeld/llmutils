@@ -1,5 +1,10 @@
 import type { Database } from 'bun:sqlite';
 import {
+  isBoardflowWebhookEventType,
+  parseBoardflowAgentEvent,
+  type BoardflowAgentEvent,
+} from '../boardflow/agent_webhook.js';
+import {
   fetchWebhookEvents,
   getWebhookInternalApiToken,
   getWebhookServerUrl,
@@ -403,6 +408,11 @@ export interface IngestResult {
   reviewCommands: ReviewCommandRequest[];
   /** Raw inbox signals emitted by handlers during this run. */
   inboxSignals: InboxSignal[];
+  /**
+   * Boardflow agent webhook events (delegations and related events), in relay order. The relay
+   * stores them in the same stream as the GitHub events, so every ingest path must handle them.
+   */
+  boardflowAgentEvents?: BoardflowAgentEvent[];
   errors: string[];
 }
 
@@ -484,6 +494,7 @@ export async function ingestWebhookEvents(
   const reviewCommands = new Map<string, ReviewCommandRequest>();
   /** Deduplicated inbox signals, keyed by kind, PR, actor/target, and event time. */
   const inboxSignals = new Map<string, InboxSignal>();
+  const boardflowAgentEvents: BoardflowAgentEvent[] = [];
   const errors: string[] = [];
   /** Deduplicated set of PRs needing API refresh, keyed by "owner/repo#number:type[:threadId]". */
   const apiRefreshTargets = new Map<string, PrRefreshTarget>();
@@ -523,6 +534,18 @@ export async function ingestWebhookEvents(
       }
 
       eventsProcessed += 1;
+
+      if (isBoardflowWebhookEventType(event.eventType)) {
+        const boardflowEvent = parseBoardflowAgentEvent(event.eventType, event.payloadJson);
+        if (boardflowEvent) {
+          boardflowAgentEvents.push(boardflowEvent);
+        } else {
+          console.log(
+            `[webhook-ingest] ignored unknown or malformed Boardflow event ${event.deliveryId} type=${event.eventType}`
+          );
+        }
+        continue;
+      }
 
       try {
         const payload = JSON.parse(event.payloadJson) as unknown;
@@ -791,6 +814,7 @@ export async function ingestWebhookEvents(
     reviewsSubmitted: [...reviewsSubmitted.values()],
     reviewCommands: [...reviewCommands.values()],
     inboxSignals: [...inboxSignals.values()],
+    boardflowAgentEvents,
     errors,
   };
 }

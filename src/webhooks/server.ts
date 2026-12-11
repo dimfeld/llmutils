@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { WebhookEventStore } from './db.js';
+import { parseBoardflowWebhookRequest } from './boardflow.js';
 import { isValidGitHubSignature } from './github.js';
 import { hasValidBearerToken, isSecureTransport } from './security.js';
 
@@ -10,6 +11,8 @@ interface ReceiverConfig {
   host: string;
   dbPath: string;
   githubWebhookSecret: string;
+  /** Optional. Without it, `/boardflow/webhook` answers 404. */
+  boardflowWebhookSecret: string | null;
   internalApiToken: string;
   requireSecureTransportForInternalRoutes: boolean;
 }
@@ -61,6 +64,7 @@ function loadConfigFromEnv(): ReceiverConfig {
     host: process.env.WEBHOOK_RECEIVER_HOST ?? '0.0.0.0',
     dbPath: process.env.WEBHOOK_DB_PATH ?? getDefaultDbPath(),
     githubWebhookSecret,
+    boardflowWebhookSecret: process.env.BOARDFLOW_WEBHOOK_SECRET || null,
     internalApiToken,
     requireSecureTransportForInternalRoutes: parseBooleanEnv(
       process.env.WEBHOOK_REQUIRE_SECURE_INTERNAL_ROUTES,
@@ -190,6 +194,36 @@ function buildServer(config: ReceiverConfig): ReturnType<typeof Bun.serve> {
         }
 
         return jsonResponse({ status: 'accepted', id: result.id, deliveryId }, 202);
+      }
+
+      if (
+        url.pathname === '/boardflow/webhook' &&
+        request.method === 'POST' &&
+        config.boardflowWebhookSecret
+      ) {
+        const payloadText = await request.text();
+        const parsed = parseBoardflowWebhookRequest(
+          config.boardflowWebhookSecret,
+          request.headers,
+          payloadText
+        );
+        if (!parsed.ok) {
+          return jsonResponse({ error: parsed.error }, parsed.status);
+        }
+
+        const result = store.insertEvent(parsed.event);
+        console.log(
+          `[webhook_receiver] Boardflow webhook: event=${parsed.event.eventType} delivery=${request.headers.get('boardflow-delivery') ?? 'unknown'} key=${parsed.event.deliveryId}`
+        );
+
+        if (!result.inserted) {
+          return jsonResponse({ status: 'duplicate', deliveryId: parsed.event.deliveryId });
+        }
+
+        return jsonResponse(
+          { status: 'accepted', id: result.id, deliveryId: parsed.event.deliveryId },
+          202
+        );
       }
 
       if (url.pathname === '/internal/events' && request.method === 'GET') {
