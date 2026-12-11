@@ -36,6 +36,7 @@
 import { Command, Option } from 'commander';
 import * as z from 'zod/v4';
 import { loadEnv } from '../common/env.js';
+import { applyTimBoardflowEnvFile } from '../common/boardflow/credentials.js';
 import { setDebug } from '../common/process.js';
 import { installStdinDebugTracing } from '../common/stdin_debug.js';
 import { executors } from './executors/index.js';
@@ -2640,6 +2641,7 @@ addReviewCommandOptions(
 async function run() {
   installStdinDebugTracing();
   await loadEnv();
+  applyTimBoardflowEnvFile();
   enableAutoClaim();
 
   // Set up signal handlers for cleanup

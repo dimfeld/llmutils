@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
+import { applyTimBoardflowEnvFile } from '$common/boardflow/credentials.js';
 import { loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { getDatabase } from '$tim/db/database.js';
@@ -16,6 +17,8 @@ async function initializeServerContext(): Promise<ServerContext> {
   // session views, etc.), so the shared server context must not eagerly bind itself to any
   // single repository's effective config. Repository-specific config is loaded later by callers
   // that already know which repo/workspace they are operating on.
+  // Child processes (agents and the `board` CLI they run) inherit BOARD_ENV_FILE.
+  applyTimBoardflowEnvFile();
   const config = await loadGlobalConfigForNotifications();
   const db = getDatabase();
 

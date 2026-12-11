@@ -18,9 +18,18 @@ tim reads the credentials from the first of these sources that sets `BOARD_URL`:
 
 1. The `.env` file in the project's primary workspace (when tim knows the project)
 2. The process environment
-3. The file at `BOARD_ENV_FILE`, or `$XDG_CONFIG_HOME/boardflow/env` (default `~/.config/boardflow/env`)
+3. An env file. tim uses the first of these files:
+   1. `boardflow.env` in the tim config directory (default `~/.config/tim/boardflow.env`, or the file at `TIM_BOARDFLOW_ENV_FILE`), when it exists
+   2. The file at `BOARD_ENV_FILE`
+   3. `$XDG_CONFIG_HOME/boardflow/env` (default `~/.config/boardflow/env`)
 
 All settings come from the same source. tim does not mix values from two sources.
+
+### Separate credentials for tim
+
+To give tim a different Boardflow agent than the one that your `board` CLI uses, put its settings in `~/.config/tim/boardflow.env`. Use the same format as `~/.config/boardflow/env`. To make this file, run `BOARD_ENV_FILE=~/.config/tim/boardflow.env board setup <code> --url https://board.deviceflow.com`.
+
+When this file exists, `tim` and the web server set `BOARD_ENV_FILE` to it when they start. This value replaces a `BOARD_ENV_FILE` value from your shell. All child processes get this value, which includes the agents, their subagents and the commands that they run. Thus the `board` CLI in an agent uses the same credentials as tim. A `BOARD_URL` in the process environment or in the workspace `.env` file still takes precedence over the file, for tim and for the `board` CLI.
 
 | Variable              | Purpose                                                                 |
 | --------------------- | ----------------------------------------------------------------------- |
@@ -206,7 +215,7 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 ## Code
 
 - `src/common/boardflow/identifiers.ts`: parses keys, URLs and branch names
-- `src/common/boardflow/credentials.ts`: finds the credentials
+- `src/common/boardflow/credentials.ts`: finds the credentials, and sets `BOARD_ENV_FILE` for child processes (`applyTimBoardflowEnvFile`)
 - `src/common/boardflow/api.ts`: the REST client
 - `src/common/issue_tracker/boardflow.ts`: the `IssueTrackerClient` implementation
 - `src/tim/boardflow_plan_links.ts`: the PR links and the final-plan rule for child plans

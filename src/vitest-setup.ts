@@ -28,6 +28,10 @@ for (const key of ['BOARD_URL', 'BOARD_CLIENT_ID', 'BOARD_CLIENT_SECRET', 'BOARD
   delete process.env[key];
 }
 process.env.BOARD_ENV_FILE = path.join(os.tmpdir(), 'tim-test-nonexistent-boardflow-env');
+process.env.TIM_BOARDFLOW_ENV_FILE = path.join(
+  os.tmpdir(),
+  'tim-test-nonexistent-tim-boardflow-env'
+);
 
 setGhFallbackDisabled(true);
 process.env.TIM_DATABASE_FILENAME = 'tim.test.db';
