@@ -327,6 +327,27 @@
       ],
       "additionalProperties": false
     },
+    "boardflowDelegation": {
+      "description": "Boardflow delegation (agent webhook) settings",
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The tim project that handles issues delegated to the tim agent in Boardflow: a project ID or a repository ID. Default: boardflowInbox.project",
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "experimental": {
       "description": "Experimental features",
       "type": "object",
