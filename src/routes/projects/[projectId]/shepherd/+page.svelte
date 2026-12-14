@@ -4,6 +4,7 @@
   import ShepherdBotActivity from '$lib/components/ShepherdBotActivity.svelte';
   import ShepherdBotPanel from '$lib/components/ShepherdBotPanel.svelte';
   import ShepherdPrRow from '$lib/components/ShepherdPrRow.svelte';
+  import StackMergeDialog from '$lib/components/StackMergeDialog.svelte';
   import { removePrStackFromShepherdBot } from '$lib/remote/pr_shepherd.remote.js';
   import { getShepherdPrs, refreshProjectPrs } from '$lib/remote/project_prs.remote.js';
   import { projectDisplayName } from '$lib/stores/project.svelte.js';
@@ -146,18 +147,26 @@
                   >
                     Stack · {group.length} PRs
                   </h2>
-                  {#if group.some((entry) => entry.pr.shepherd?.botEnabled)}
-                    <button
-                      type="button"
-                      onclick={() => handleRemoveStackFromBot(group[0].pr)}
-                      disabled={removingStackUrl !== null}
-                      class="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-gray-100 hover:text-foreground disabled:opacity-50 dark:hover:bg-gray-800"
-                    >
-                      {removingStackUrl === group[0].pr.status.pr_url
-                        ? 'Removing...'
-                        : 'Remove Stack from Bot'}
-                    </button>
-                  {/if}
+                  <div class="flex items-center gap-1">
+                    {#if data.tokenConfigured}
+                      <StackMergeDialog
+                        projectId={group[0].pr.projectId}
+                        prNumbers={group.map((entry) => entry.pr.status.pr_number)}
+                      />
+                    {/if}
+                    {#if group.some((entry) => entry.pr.shepherd?.botEnabled)}
+                      <button
+                        type="button"
+                        onclick={() => handleRemoveStackFromBot(group[0].pr)}
+                        disabled={removingStackUrl !== null}
+                        class="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-gray-100 hover:text-foreground disabled:opacity-50 dark:hover:bg-gray-800"
+                      >
+                        {removingStackUrl === group[0].pr.status.pr_url
+                          ? 'Removing...'
+                          : 'Remove Stack from Bot'}
+                      </button>
+                    {/if}
+                  </div>
                 </div>
               {/if}
               <ul class="divide-y divide-border">

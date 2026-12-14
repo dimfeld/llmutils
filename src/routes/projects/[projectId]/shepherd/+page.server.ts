@@ -1,3 +1,4 @@
+import { resolveGitHubToken } from '$common/github/token.js';
 import { getServerContext } from '$lib/server/init.js';
 import {
   loadPrFixExecutorOptionsForProject,
@@ -12,5 +13,6 @@ export const load: PageServerLoad = async ({ params }) => {
       db,
       parseRouteProjectId(params.projectId)
     ),
+    tokenConfigured: !!resolveGitHubToken(),
   };
 };
