@@ -1,5 +1,6 @@
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
+import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
 import { formatWebhookIngestErrors } from '$common/github/webhook_ingest.js';
@@ -23,7 +24,10 @@ import { getServerContext } from '$lib/server/init.js';
 import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
-import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
+import {
+  emitPrUpdatesForIngestResult,
+  getProjectIdsForPrUrls,
+} from '$lib/server/pr_event_utils.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
 import { getCachedRepoAssignableUsers } from '$lib/server/repo_assignees_cache.js';
@@ -322,6 +326,27 @@ export const fullRefreshPrStatus = command(planUuidSchema, async ({ planUuid }) 
   return refreshPlanPrStatusFromGitHub(db, planUuid, plan, { force: true });
 });
 
+/**
+ * Refreshes a PR that a command changed, then sends a `pr:updated` event. Open pages then
+ * show the change without a reload, also when the user went to a different page meanwhile.
+ */
+async function refreshChangedPr(db: Database, prUrl: string): Promise<void> {
+  try {
+    await refreshPrStatusFromApi(db, prUrl);
+  } catch (err) {
+    error(500, `Failed to refresh PR: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  try {
+    const sessionManager = getSessionManager();
+    if (sessionManager.hasPrUpdateListeners()) {
+      sessionManager.emitPrUpdate([prUrl], getProjectIdsForPrUrls(db, [prUrl]));
+    }
+  } catch (err) {
+    console.warn('[pr_status] Failed to emit PR update event', err);
+  }
+}
+
 export const refreshSinglePrStatus = command(prUrlSchema, async ({ prUrl }) => {
   const { db } = await getServerContext();
 
@@ -352,11 +377,7 @@ export const togglePrDraftStatus = command(
       error(500, `Failed to update pull request #${prNumber}`);
     }
 
-    try {
-      await refreshPrStatusFromApi(db, prUrl);
-    } catch (err) {
-      error(500, `Failed to refresh PR: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    await refreshChangedPr(db, prUrl);
 
     return { success: true };
   }
@@ -384,11 +405,7 @@ export const requestTimReviewLabel = command(
       );
     }
 
-    try {
-      await refreshPrStatusFromApi(db, prUrl);
-    } catch (err) {
-      error(500, `Failed to refresh PR: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    await refreshChangedPr(db, prUrl);
 
     return { success: true };
   }
@@ -448,11 +465,7 @@ export const requestPrReviewers = command(
       );
     }
 
-    try {
-      await refreshPrStatusFromApi(db, prUrl);
-    } catch (err) {
-      error(500, `Failed to refresh PR: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    await refreshChangedPr(db, prUrl);
 
     return { success: true };
   }

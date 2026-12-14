@@ -56,6 +56,7 @@
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrMergedBadge from './PrMergedBadge.svelte';
   import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
+  import type { PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
   import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
@@ -193,22 +194,21 @@
   let unresolvedReviewThreadCount = $derived(
     pr.reviewThreads?.filter((t) => !t.thread.is_resolved).length ?? 0
   );
-  let isOwnPr = $derived.by(() => {
-    if (!username || !pr.status.author) {
-      return false;
-    }
-
-    return normalizeGitHubUsername(pr.status.author) === normalizeGitHubUsername(username);
-  });
-  let canToggleDraft = $derived(tokenConfigured && pr.status.state === 'open' && isOwnPr);
-  let hasTimReviewLabel = $derived(
-    pr.labels.some((label) => label.name.toLowerCase() === REVIEW_LABEL_NAME)
-  );
+  let isOwnPr = $derived(isOwnedByCurrentUser(pr));
   let canRequestReviews = $derived(tokenConfigured && pr.status.state === 'open');
-  let reviewerPickerExclude = $derived([
-    ...(pr.status.author ? [pr.status.author] : []),
-    ...pendingRequestedReviewers,
-  ]);
+  let reviewActionTarget = $derived(toReviewActionTarget(pr));
+  // Other open PRs in the same stack, so that the review menu can apply the same actions to them.
+  let stackReviewActionTargets = $derived(
+    prChain
+      .filter(
+        (entry) =>
+          !entry.isCurrent &&
+          entry.pr.status.state === 'open' &&
+          entry.pr.status.owner === pr.status.owner &&
+          entry.pr.status.repo === pr.status.repo
+      )
+      .map((entry) => toReviewActionTarget(entry.pr))
+  );
   let canFixUnresolvedThreads = $derived(isOwnPr && unresolvedReviewThreadCount > 0);
   // No thread is unresolved, but a reviewer still requests changes. A PR fix session then uses
   // the resolved threads and the reviews to find what is left.
@@ -550,6 +550,30 @@
     }
   }
 
+  function isOwnedByCurrentUser(pr: EnrichedProjectPr): boolean {
+    if (!username || !pr.status.author) {
+      return false;
+    }
+    return normalizeGitHubUsername(pr.status.author) === normalizeGitHubUsername(username);
+  }
+
+  function toReviewActionTarget(pr: EnrichedProjectPr): PrReviewActionTarget {
+    return {
+      owner: pr.status.owner,
+      repo: pr.status.repo,
+      prNumber: pr.status.pr_number,
+      prUrl: pr.status.pr_url,
+      title: pr.status.title,
+      draft: Boolean(pr.status.draft),
+      canToggleDraft: tokenConfigured && pr.status.state === 'open' && isOwnedByCurrentUser(pr),
+      hasTimReviewLabel: pr.labels.some((label) => label.name.toLowerCase() === REVIEW_LABEL_NAME),
+      exclude: [
+        ...(pr.status.author ? [pr.status.author] : []),
+        ...getPendingRequestedReviewers(pr),
+      ],
+    };
+  }
+
   function getPendingRequestedReviewers(pr: EnrichedProjectPr): string[] {
     const reviewersByName = new Map<string, string>();
 
@@ -710,15 +734,9 @@
         </button>
         {#if canRequestReviews}
           <PrReviewActionsMenu
-            owner={pr.status.owner}
-            repo={pr.status.repo}
-            prNumber={pr.status.pr_number}
-            prUrl={pr.status.pr_url}
-            exclude={reviewerPickerExclude}
-            draft={Boolean(pr.status.draft)}
-            {canToggleDraft}
-            {hasTimReviewLabel}
-            onDone={() => location.reload()}
+            target={reviewActionTarget}
+            stackTargets={stackReviewActionTargets}
+            {projectId}
           />
         {/if}
         <button

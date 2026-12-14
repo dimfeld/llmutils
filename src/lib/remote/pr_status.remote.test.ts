@@ -21,7 +21,7 @@ const ensurePrStatusFresh = vi.fn();
 const refreshPrStatusFromApi = vi.fn();
 const ingestWebhookEvents = vi.fn();
 const mockEmitPrUpdatesForIngestResult = vi.fn();
-const mockSessionManager = { emitPrUpdate: vi.fn() };
+const mockSessionManager = { emitPrUpdate: vi.fn(), hasPrUpdateListeners: vi.fn(() => true) };
 const {
   addIssueLabels,
   setPullRequestDraftState,
@@ -76,6 +76,7 @@ vi.mock('$lib/server/webhook_ingest_orchestrator.js', () => ({
 
 vi.mock('$lib/server/pr_event_utils.js', () => ({
   emitPrUpdatesForIngestResult: mockEmitPrUpdatesForIngestResult,
+  getProjectIdsForPrUrls: () => [7],
 }));
 
 vi.mock('$lib/server/session_context.js', () => ({
@@ -386,6 +387,10 @@ describe('pr_status remote functions', () => {
     expect(refreshPrStatusFromApi).toHaveBeenCalledWith(
       currentDb,
       'https://github.com/example/repo/pull/1'
+    );
+    expect(mockSessionManager.emitPrUpdate).toHaveBeenCalledWith(
+      ['https://github.com/example/repo/pull/1'],
+      [7]
     );
   });
 
