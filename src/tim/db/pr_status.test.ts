@@ -2797,6 +2797,39 @@ describe('tim db/pr_status', () => {
     ).toBeNull();
   });
 
+  test('upsertPrStatus sets, keeps, and clears the auto-merge state', () => {
+    const base = {
+      prUrl: 'https://github.com/example/repo/pull/904',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 904,
+      state: 'open',
+      draft: false,
+      lastFetchedAt: '2026-03-20T00:00:00.000Z',
+    };
+
+    const created = upsertPrStatus(db, base).status;
+    expect(created.auto_merge_enabled_at).toBeNull();
+    expect(created.auto_merge_method).toBeNull();
+
+    const enabled = upsertPrStatus(db, {
+      ...base,
+      autoMerge: { enabledAt: '2026-03-20T01:00:00.000Z', mergeMethod: 'SQUASH' },
+    }).status;
+    expect(enabled.auto_merge_enabled_at).toBe('2026-03-20T01:00:00.000Z');
+    expect(enabled.auto_merge_method).toBe('SQUASH');
+
+    // An omitted value keeps the stored state.
+    expect(upsertPrStatus(db, base).status.auto_merge_method).toBe('SQUASH');
+    expect(upsertPrStatusMetadata(db, base).status.auto_merge_enabled_at).toBe(
+      '2026-03-20T01:00:00.000Z'
+    );
+
+    const disabled = upsertPrStatusMetadata(db, { ...base, autoMerge: null }).status;
+    expect(disabled.auto_merge_enabled_at).toBeNull();
+    expect(disabled.auto_merge_method).toBeNull();
+  });
+
   test('upsertPrStatus stores null diff stats when not provided', () => {
     const created = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/901',

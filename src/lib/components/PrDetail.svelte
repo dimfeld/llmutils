@@ -54,6 +54,7 @@
   import CopyButton from './CopyButton.svelte';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
+  import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import PrMergedBadge from './PrMergedBadge.svelte';
   import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
   import type { PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
@@ -774,6 +775,11 @@
       {/if}
       {#if pr.status.state === 'open' && pr.status.merge_queue_enqueued_at}
         <PrMergeQueueBadge enqueuedAt={pr.status.merge_queue_enqueued_at} />
+      {:else if pr.status.state === 'open' && pr.status.auto_merge_enabled_at}
+        <PrAutoMergeBadge
+          enabledAt={pr.status.auto_merge_enabled_at}
+          mergeMethod={pr.status.auto_merge_method}
+        />
       {/if}
       <span
         class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {checksBadgeColor(
@@ -992,6 +998,12 @@
               {/if}
               {#if entry.pr.status.state === 'open' && entry.pr.status.merge_queue_enqueued_at}
                 <PrMergeQueueBadge enqueuedAt={entry.pr.status.merge_queue_enqueued_at} compact />
+              {:else if entry.pr.status.state === 'open' && entry.pr.status.auto_merge_enabled_at}
+                <PrAutoMergeBadge
+                  enabledAt={entry.pr.status.auto_merge_enabled_at}
+                  mergeMethod={entry.pr.status.auto_merge_method}
+                  compact
+                />
               {/if}
               {#if entryUnresolvedThreads > 0}
                 <span

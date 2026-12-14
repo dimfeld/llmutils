@@ -443,6 +443,11 @@ function formatPr(
   if (status.merge_queue_enqueued_at) {
     field(`In the merge queue since ${status.merge_queue_enqueued_at}`);
   }
+  if (status.auto_merge_enabled_at && !status.merge_queue_enqueued_at) {
+    field(
+      `Auto-merge on since ${status.auto_merge_enabled_at}${status.auto_merge_method ? ` (${status.auto_merge_method})` : ''}. GitHub merges it when it meets the merge requirements.`
+    );
+  }
   const removal = getActiveMergeQueueRemoval(status);
   if (removal) {
     field(

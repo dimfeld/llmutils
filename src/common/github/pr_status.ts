@@ -99,6 +99,13 @@ export interface PrFullStatus {
   latestCommitPushedAt: string | null;
   /** When the PR entered the merge queue, or null when it is not queued. */
   mergeQueueEnqueuedAt: string | null;
+  /** The auto-merge request, or null when auto-merge is off. Undefined when not fetched. */
+  autoMerge?: PrAutoMergeState | null;
+}
+
+export interface PrAutoMergeState {
+  enabledAt: string | null;
+  mergeMethod: string | null;
 }
 
 export interface PrReviewRequestTimelineEvent {
@@ -203,6 +210,7 @@ interface GraphQlPullRequestFullStatus {
   headRefName: string | null;
   reviewDecision: string | null;
   mergeQueueEntry: { enqueuedAt: string | null } | null;
+  autoMergeRequest?: { enabledAt: string | null; mergeMethod: string | null } | null;
   reviewRequests: {
     pageInfo: {
       hasNextPage: boolean;
@@ -375,6 +383,10 @@ const fullStatusQuery = `
         reviewDecision
         mergeQueueEntry {
           enqueuedAt
+        }
+        autoMergeRequest {
+          enabledAt
+          mergeMethod
         }
         reviewRequests(first: 100) {
           pageInfo {
@@ -1239,6 +1251,16 @@ export async function fetchPrFullStatus(
     changedFiles: pullRequest.changedFiles ?? null,
     latestCommitPushedAt,
     mergeQueueEnqueuedAt: pullRequest.mergeQueueEntry?.enqueuedAt ?? null,
+    ...(pullRequest.autoMergeRequest !== undefined
+      ? {
+          autoMerge: pullRequest.autoMergeRequest
+            ? {
+                enabledAt: pullRequest.autoMergeRequest.enabledAt,
+                mergeMethod: pullRequest.autoMergeRequest.mergeMethod,
+              }
+            : null,
+        }
+      : {}),
   };
 }
 

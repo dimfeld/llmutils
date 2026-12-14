@@ -14,6 +14,7 @@ import {
   type PrFullStatus,
   type PrIssueComment,
 } from './pr_status.js';
+import { toStoredAutoMerge } from './auto_merge_state.js';
 import { isReviewGuideCommentBody } from './review_guide_comment_marker.js';
 import {
   getPrStatusByUrl,
@@ -187,6 +188,7 @@ export async function refreshPrStatus(
         deletions: fullStatus.deletions,
         changedFiles: fullStatus.changedFiles,
         mergeQueueEnqueuedAt: fullStatus.mergeQueueEnqueuedAt,
+        autoMerge: toStoredAutoMerge(fullStatus.autoMerge, null, new Date().toISOString()),
         lastFetchedAt: getNowIsoString(),
         ...(options.refreshDigestMetadata && fullStatus.isDraft
           ? { readyAt: null }
@@ -567,6 +569,7 @@ export async function syncPlanPrLinks(
       deletions: fullStatus.deletions,
       changedFiles: fullStatus.changedFiles,
       mergeQueueEnqueuedAt: fullStatus.mergeQueueEnqueuedAt,
+      autoMerge: toStoredAutoMerge(fullStatus.autoMerge, null, new Date().toISOString()),
       lastFetchedAt: getNowIsoString(),
       checks: fullStatus.checks.map((check) => ({
         name: check.name,

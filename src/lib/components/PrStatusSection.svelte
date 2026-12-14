@@ -41,6 +41,7 @@
 
   import CopyButton from './CopyButton.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
+  import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import type { ChatExecutorOption } from '$tim/configSchema.js';
@@ -708,6 +709,11 @@
           </span>
           {#if pr.status.state === 'open' && pr.status.merge_queue_enqueued_at}
             <PrMergeQueueBadge enqueuedAt={pr.status.merge_queue_enqueued_at} />
+          {:else if pr.status.state === 'open' && pr.status.auto_merge_enabled_at}
+            <PrAutoMergeBadge
+              enabledAt={pr.status.auto_merge_enabled_at}
+              mergeMethod={pr.status.auto_merge_method}
+            />
           {/if}
           <span
             class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {checksBadgeColor(

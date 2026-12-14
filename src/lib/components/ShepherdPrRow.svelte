@@ -6,6 +6,7 @@
   import IssueLinkButtons from './IssueLinkButtons.svelte';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
+  import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
   import {
     addPrStackToShepherdBot,
@@ -343,6 +344,13 @@
       {#if pr.status.state === 'open' && pr.status.merge_queue_enqueued_at}
         <PrMergeQueueBadge enqueuedAt={pr.status.merge_queue_enqueued_at} compact />
       {/if}
+    {/if}
+    {#if pr.status.state === 'open' && pr.status.auto_merge_enabled_at && !pr.status.merge_queue_enqueued_at}
+      <PrAutoMergeBadge
+        enabledAt={pr.status.auto_merge_enabled_at}
+        mergeMethod={pr.status.auto_merge_method}
+        compact
+      />
     {/if}
     {#if showApprovedBadge}
       <span

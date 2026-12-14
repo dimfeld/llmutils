@@ -238,6 +238,41 @@ describe('common/github/pr_status', () => {
     });
   });
 
+  test('fetchPrFullStatus reads the auto-merge request', async () => {
+    const makePr = (autoMergeRequest: unknown) => ({
+      number: 42,
+      title: 'Auto-merge',
+      state: 'OPEN',
+      isDraft: false,
+      mergeable: 'MERGEABLE',
+      mergedAt: null,
+      reviewDecision: 'APPROVED',
+      autoMergeRequest,
+      reviewRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+      labels: { nodes: [] },
+      reviews: { nodes: [] },
+      commits: { nodes: [] },
+    });
+    const graphql = vi
+      .fn()
+      .mockResolvedValueOnce({
+        repository: {
+          pullRequest: makePr({ enabledAt: '2026-03-20T00:07:00.000Z', mergeMethod: 'SQUASH' }),
+        },
+      })
+      .mockResolvedValueOnce({ repository: { pullRequest: makePr(null) } });
+    vi.mocked(octokitModule.getOctokit).mockReturnValue({ graphql });
+
+    const { fetchPrFullStatus } = await import('./pr_status.ts');
+
+    expect((await fetchPrFullStatus('owner', 'repo', 42)).autoMerge).toEqual({
+      enabledAt: '2026-03-20T00:07:00.000Z',
+      mergeMethod: 'SQUASH',
+    });
+    expect((await fetchPrFullStatus('owner', 'repo', 42)).autoMerge).toBeNull();
+    expect(graphql.mock.calls[0]?.[0]).toContain('autoMergeRequest');
+  });
+
   test('fetchPrFullStatus keeps only the latest review per author', async () => {
     const graphql = vi.fn(async () => ({
       repository: {

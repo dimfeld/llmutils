@@ -2023,6 +2023,85 @@ describe('common/github/webhook_event_handlers', () => {
     });
   });
 
+  test('handlePullRequestEvent tracks auto-merge from the auto_merge field and actions', () => {
+    const prUrl = 'https://github.com/example/repo/pull/93';
+    const makePayload = (
+      action: string,
+      updatedAt: string,
+      overrides: Record<string, unknown> = {}
+    ): Record<string, unknown> => ({
+      action,
+      repository: { full_name: 'example/repo' },
+      sender: { login: 'pr-author', type: 'User' },
+      pull_request: {
+        number: 93,
+        title: 'Auto-merge PR',
+        state: 'open',
+        draft: false,
+        merged_at: null,
+        user: { login: 'pr-author' },
+        head: { sha: 'sha-93', ref: 'feature/auto' },
+        base: { ref: 'main' },
+        labels: [],
+        requested_reviewers: [],
+        updated_at: updatedAt,
+        ...overrides,
+      },
+    });
+    const autoMerge = { enabled_by: { login: 'pr-author' }, merge_method: 'squash' };
+    const status = () => getPrStatusByUrl(db, prUrl)?.status;
+
+    // A payload without the field keeps the stored state.
+    handlePullRequestEvent(db, makePayload('opened', '2026-03-30T12:00:00.000Z'));
+    expect(status()?.auto_merge_enabled_at).toBeNull();
+
+    handlePullRequestEvent(
+      db,
+      makePayload('auto_merge_enabled', '2026-03-30T12:05:00.000Z', { auto_merge: autoMerge })
+    );
+    expect(status()?.auto_merge_enabled_at).toBe('2026-03-30T12:05:00.000Z');
+    expect(status()?.auto_merge_method).toBe('SQUASH');
+
+    // Later events that still report auto-merge keep the original enable time.
+    handlePullRequestEvent(
+      db,
+      makePayload('labeled', '2026-03-30T12:06:00.000Z', { auto_merge: autoMerge })
+    );
+    expect(status()?.auto_merge_enabled_at).toBe('2026-03-30T12:05:00.000Z');
+
+    handlePullRequestEvent(
+      db,
+      makePayload('auto_merge_disabled', '2026-03-30T12:07:00.000Z', { auto_merge: null })
+    );
+    expect(status()?.auto_merge_enabled_at).toBeNull();
+    expect(status()?.auto_merge_method).toBeNull();
+
+    // An event with auto_merge set, for example after another client turned it on.
+    handlePullRequestEvent(
+      db,
+      makePayload('synchronize', '2026-03-30T12:08:00.000Z', { auto_merge: autoMerge })
+    );
+    expect(status()?.auto_merge_enabled_at).toBe('2026-03-30T12:08:00.000Z');
+
+    // A stale event does not change the state.
+    handlePullRequestEvent(
+      db,
+      makePayload('edited', '2026-03-30T12:01:00.000Z', { auto_merge: null })
+    );
+    expect(status()?.auto_merge_enabled_at).toBe('2026-03-30T12:08:00.000Z');
+
+    // A merge ends auto-merge.
+    handlePullRequestEvent(
+      db,
+      makePayload('closed', '2026-03-30T12:10:00.000Z', {
+        state: 'closed',
+        merged_at: '2026-03-30T12:10:00.000Z',
+        auto_merge: autoMerge,
+      })
+    );
+    expect(status()?.auto_merge_enabled_at).toBeNull();
+  });
+
   test('handlePullRequestEvent tracks merge queue membership from enqueued and dequeued actions', () => {
     const prUrl = 'https://github.com/example/repo/pull/92';
     const makePayload = (

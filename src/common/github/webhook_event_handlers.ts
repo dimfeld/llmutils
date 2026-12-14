@@ -143,6 +143,11 @@ interface ParsedPullRequestPayload {
     labels: Array<{ name: string; color: string | null }>;
     requestedReviewers: string[];
     requestedReviewerLogin: string | null;
+    /**
+     * The auto-merge request: null when auto-merge is off, undefined when the payload does not
+     * have the field.
+     */
+    autoMerge: { mergeMethod: string | null } | null | undefined;
   };
 }
 
@@ -399,8 +404,21 @@ function parsePullRequestPayload(payload: unknown): ParsedPullRequestPayload | n
         (pullRequest as { requested_reviewers?: unknown }).requested_reviewers
       ),
       requestedReviewerLogin: parseRequestedReviewer(requestedReviewer),
+      autoMerge: parseAutoMerge(pullRequest),
     },
   };
+}
+
+function parseAutoMerge(pullRequest: object): { mergeMethod: string | null } | null | undefined {
+  if (!('auto_merge' in pullRequest)) {
+    return undefined;
+  }
+  const autoMerge = (pullRequest as { auto_merge?: unknown }).auto_merge;
+  if (!autoMerge || typeof autoMerge !== 'object') {
+    return null;
+  }
+  const mergeMethod = (autoMerge as { merge_method?: unknown }).merge_method;
+  return { mergeMethod: typeof mergeMethod === 'string' ? mergeMethod.toUpperCase() : null };
 }
 
 function parseIssueCommentPayload(payload: unknown): ParsedIssueCommentPayload | null {
@@ -781,6 +799,29 @@ export function handleIssueCommentEvent(
   };
 }
 
+/**
+ * The auto-merge state to store for a `pull_request` webhook event, or undefined to keep the
+ * stored value. GitHub ends auto-merge when the PR closes or merges.
+ */
+function getWebhookAutoMerge(
+  action: string | null,
+  state: string,
+  autoMerge: { mergeMethod: string | null } | null | undefined,
+  storedEnabledAt: string | null,
+  eventTime: string
+): { enabledAt: string; mergeMethod: string | null } | null | undefined {
+  if (state !== 'open' || action === 'auto_merge_disabled') {
+    return null;
+  }
+  if (action === 'auto_merge_enabled') {
+    return { enabledAt: eventTime, mergeMethod: autoMerge?.mergeMethod ?? null };
+  }
+  if (autoMerge) {
+    return { enabledAt: storedEnabledAt ?? eventTime, mergeMethod: autoMerge.mergeMethod };
+  }
+  return autoMerge === null ? null : undefined;
+}
+
 export function handlePullRequestEvent(
   db: Database,
   payload: unknown,
@@ -851,6 +892,14 @@ export function handlePullRequestEvent(
             : parsed.action === 'dequeued' || state !== 'open'
               ? null
               : undefined,
+        // GitHub ends auto-merge when the PR closes or merges.
+        autoMerge: getWebhookAutoMerge(
+          parsed.action,
+          state,
+          pullRequest.autoMerge,
+          existing?.auto_merge_enabled_at ?? null,
+          signalEventTime
+        ),
       });
 
       if (!nextDetail) {

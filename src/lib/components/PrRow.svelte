@@ -10,6 +10,7 @@
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrConflictsBadge from './PrConflictsBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
+  import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import { getEffectiveReviewDecision, hasHumanApproval } from '$common/github/review_requests.js';
   import {
     checkRollupToSummaryStatus,
@@ -130,6 +131,11 @@
       {/if}
       {#if pr.status.state === 'open' && pr.status.merge_queue_enqueued_at}
         <PrMergeQueueBadge enqueuedAt={pr.status.merge_queue_enqueued_at} />
+      {:else if pr.status.state === 'open' && pr.status.auto_merge_enabled_at}
+        <PrAutoMergeBadge
+          enabledAt={pr.status.auto_merge_enabled_at}
+          mergeMethod={pr.status.auto_merge_method}
+        />
       {/if}
       {#if pr.status.state === 'open' && pr.status.mergeable === 'CONFLICTING'}
         <PrConflictsBadge />

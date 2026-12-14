@@ -1991,6 +1991,22 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 75,
+    // The auto-merge state of the PR on GitHub.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'pr_status')) {
+        return;
+      }
+      const columns = tableColumns(db, 'pr_status');
+      for (const column of ['auto_merge_enabled_at', 'auto_merge_method']) {
+        if (!columns.has(column)) {
+          db.exec(`ALTER TABLE pr_status ADD COLUMN ${column} TEXT`);
+        }
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

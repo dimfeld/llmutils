@@ -6,6 +6,7 @@ import {
   partitionUserRelevantOpenPrs,
 } from './pull_requests.js';
 import { fetchPrFullStatus, type PrFullStatus } from './pr_status.js';
+import { toStoredAutoMerge } from './auto_merge_state.js';
 import { normalizeGitHubUsername } from './username.js';
 import { getPlansByProject } from '../../tim/db/plan.js';
 import { getProjectById } from '../../tim/db/project.js';
@@ -85,6 +86,7 @@ function buildUpsertPrStatusInput(
     deletions: fullStatus.deletions,
     changedFiles: fullStatus.changedFiles,
     mergeQueueEnqueuedAt: fullStatus.mergeQueueEnqueuedAt,
+    autoMerge: toStoredAutoMerge(fullStatus.autoMerge, null, new Date().toISOString()),
     lastFetchedAt,
     checks: fullStatus.checks.map((check) => ({
       name: check.name,
