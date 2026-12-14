@@ -41,6 +41,7 @@ import {
   type ShepherdBotTriggerRow,
 } from '$tim/db/shepherd_bot.js';
 import { resolveShepherdBotSettings } from '$tim/shepherd_bot/settings.js';
+import { getActiveMergeQueueRemoval } from '$tim/shepherd_bot/snapshot.js';
 import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import {
   enqueueShepherdBotSessionEnded,
@@ -647,8 +648,20 @@ export class ShepherdBotRunner {
         }
         break;
       case 'pr_rebase': {
+        // A rebase is also useful without conflicts. When the merge queue removed the PR,
+        // the queue usually failed on changes from the trunk branch that the PR does not
+        // have yet, for example a new migration. The rebase command itself does nothing
+        // when the PR and its stack already have the latest base branch.
+        if (
+          (detail.status.behind_by ?? 0) > 0 ||
+          getActiveMergeQueueRemoval(detail.status) !== null
+        ) {
+          break;
+        }
         if (!isPrRebaseEligible(detail)) {
-          return reject('The PR has no merge conflicts');
+          return reject(
+            'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue'
+          );
         }
         // The cached state can be from before a recent push, for example while an earlier
         // session was still pushing the stack. Ask GitHub again before a rebase starts.

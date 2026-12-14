@@ -38,7 +38,12 @@ import {
   type ShepherdBotSessionManager,
 } from './shepherd_bot.js';
 import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements.js';
-import { getPrStatusByUrl, updatePrMergeableAndReviewDecision } from '$tim/db/pr_status.js';
+import {
+  getPrStatusByUrl,
+  setPrMergeQueueDequeue,
+  updatePrBehindBy,
+  updatePrMergeableAndReviewDecision,
+} from '$tim/db/pr_status.js';
 import type { RerunChecksResult } from '$common/github/rerun_checks.js';
 import { clearPrLaunchLock } from './launch_lock.js';
 
@@ -456,7 +461,10 @@ describe('lib/server/shepherd_bot', () => {
         'rejected',
         'The PR has no failing checks that a CI fix can handle. Checks in ciFix.ignoredChecks do not count.',
       ]);
-      expect(actionStatus(noConflict)).toEqual(['rejected', 'The PR has no merge conflicts']);
+      expect(actionStatus(noConflict)).toEqual([
+        'rejected',
+        'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue',
+      ]);
       expect(actionStatus(noThreads)).toEqual([
         'rejected',
         'The PR has no unresolved review threads',
@@ -521,7 +529,34 @@ describe('lib/server/shepherd_bot', () => {
       addWatchedStack();
       const action = requestAction('pr_rebase', 1);
       await createRunner().tick();
-      expect(actionStatus(action)).toEqual(['rejected', 'The PR has no merge conflicts']);
+      expect(actionStatus(action)).toEqual([
+        'rejected',
+        'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue',
+      ]);
+      expect(refreshMergeable).not.toHaveBeenCalled();
+    });
+
+    test('starts a rebase without conflicts when the PR is behind its base branch', async () => {
+      const [id1] = addWatchedStack();
+      updatePrBehindBy(db, id1, 3);
+      const action = requestAction('pr_rebase', 1);
+      await createRunner().tick();
+      expect(actionStatus(action)[0]).toBe('launched');
+      expect(launchFix).toHaveBeenCalledWith('pr_rebase', fixturePrUrl(1), '/tmp/workspace');
+      expect(refreshMergeable).not.toHaveBeenCalled();
+    });
+
+    test('starts a rebase without conflicts after the merge queue removed the PR', async () => {
+      const [id1] = addWatchedStack();
+      updatePrBehindBy(db, id1, 0);
+      setPrMergeQueueDequeue(db, id1, {
+        dequeuedAt: '2026-01-02T00:00:00.000Z',
+        reason: 'CI_FAILURE',
+      });
+      const action = requestAction('pr_rebase', 1);
+      await createRunner().tick();
+      expect(actionStatus(action)[0]).toBe('launched');
+      expect(launchFix).toHaveBeenCalledWith('pr_rebase', fixturePrUrl(1), '/tmp/workspace');
       expect(refreshMergeable).not.toHaveBeenCalled();
     });
 
