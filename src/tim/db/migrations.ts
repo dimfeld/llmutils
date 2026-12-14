@@ -1975,6 +1975,22 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 74,
+    // The last removal of the PR from the merge queue, so that the shepherd bot can diagnose it.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'pr_status')) {
+        return;
+      }
+      const columns = tableColumns(db, 'pr_status');
+      for (const column of ['merge_queue_dequeued_at', 'merge_queue_dequeue_reason']) {
+        if (!columns.has(column)) {
+          db.exec(`ALTER TABLE pr_status ADD COLUMN ${column} TEXT`);
+        }
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

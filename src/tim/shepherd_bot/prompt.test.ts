@@ -5,6 +5,7 @@ import { constructGitHubRepositoryId } from '../../common/github/pull_requests.j
 import { openDatabase } from '../db/database.js';
 import { recordJobStart } from '../db/job.js';
 import { setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
+import { setPrMergeQueueDequeue } from '../db/pr_status.js';
 import { getOrCreateProject } from '../db/project.js';
 import { insertShepherdBotTrigger, listPendingShepherdBotTriggers } from '../db/shepherd_bot.js';
 import { upsertBranchMergeRequirements } from '../db/branch_merge_requirements.js';
@@ -285,6 +286,35 @@ describe('shepherd bot prompt', () => {
     expect(lines).toContain('Required checks state: success');
     expect(lines.find((line) => line.startsWith('Failing optional checks'))).toMatch(/: lint$/);
     expect(lines.some((line) => line.startsWith('Failing required checks'))).toBe(false);
+  });
+
+  test('shows the merge queue removal of an open PR that is not queued again', () => {
+    const root = addFixturePr(db, 1, { head: 'stack-1' });
+    const stacked = addFixturePr(db, 2, {
+      base: 'stack-1',
+      head: 'stack-2',
+      mergeQueueEnqueuedAt: '2026-10-29T13:00:00.000Z',
+    });
+    setPrMergeQueueDequeue(db, root, {
+      dequeuedAt: '2026-10-29T12:30:00.000Z',
+      reason: 'CI_FAILURE',
+    });
+    // Back in the queue, so the old removal is not shown.
+    setPrMergeQueueDequeue(db, stacked, {
+      dequeuedAt: '2026-10-29T12:00:00.000Z',
+      reason: 'MANUAL',
+    });
+    setPrShepherdBotEnabled(db, root, true, null);
+
+    const prompt = buildShepherdBotPrompt(
+      loadShepherdBotContext(db, projectId, []),
+      { markdown: '', json: '' },
+      { dir: '/state', markdown: '/state/state.md', json: '/state/state.json' }
+    );
+    const removalLines = prompt.split('\n').filter((line) => line.includes('2026-10-29T12:'));
+    expect(removalLines).toHaveLength(1);
+    expect(removalLines[0]).toContain('2026-10-29T12:30:00.000Z');
+    expect(removalLines[0]).toContain('CI_FAILURE');
   });
 
   test('throws for a project that is not a GitHub repository', () => {

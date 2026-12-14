@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   describeShepherdBotSnapshotChanges,
+  getActiveMergeQueueRemoval,
   parseShepherdBotSnapshot,
   serializeShepherdBotSnapshot,
   type ShepherdBotPrSnapshot,
@@ -78,6 +79,63 @@ describe('describeShepherdBotSnapshotChanges', () => {
         snapshot({ mergeable: 'MERGEABLE' })
       )
     ).toEqual(['Merge conflicts with the base branch are gone']);
+  });
+});
+
+describe('merge queue removals', () => {
+  const removal = { at: '2026-10-29T11:30:00.000Z', reason: 'CI_FAILURE' };
+
+  test('describes a new removal instead of only leaving the queue', () => {
+    expect(
+      describeShepherdBotSnapshotChanges(
+        snapshot({ inMergeQueue: true }),
+        snapshot({ mergeQueueRemoval: removal })
+      )
+    ).toEqual(['PR was removed from the merge queue (reason: CI_FAILURE)']);
+  });
+
+  test('describes a removal without a reason, and a snapshot stored before the field existed', () => {
+    const previous = snapshot();
+    delete previous.mergeQueueRemoval;
+    expect(
+      describeShepherdBotSnapshotChanges(
+        previous,
+        snapshot({ mergeQueueRemoval: { at: removal.at, reason: null } })
+      )
+    ).toEqual(['PR was removed from the merge queue (reason: not given)']);
+  });
+
+  test('does not report the same removal again', () => {
+    expect(
+      describeShepherdBotSnapshotChanges(
+        snapshot({ mergeQueueRemoval: removal }),
+        snapshot({ mergeQueueRemoval: removal, headSha: 'bbbbbbbbbbbb' })
+      )
+    ).toEqual(['New commits were pushed (head aaaaaaaa -> bbbbbbbb)']);
+  });
+
+  test('reports a second removal after the PR was queued again', () => {
+    expect(
+      describeShepherdBotSnapshotChanges(
+        snapshot({ inMergeQueue: true }),
+        snapshot({ mergeQueueRemoval: { at: '2026-10-29T13:00:00.000Z', reason: 'MANUAL' } })
+      )
+    ).toEqual(['PR was removed from the merge queue (reason: MANUAL)']);
+  });
+
+  test('getActiveMergeQueueRemoval returns the removal only for an open PR outside the queue', () => {
+    const status = {
+      state: 'open',
+      merge_queue_enqueued_at: null,
+      merge_queue_dequeued_at: removal.at,
+      merge_queue_dequeue_reason: removal.reason,
+    };
+    expect(getActiveMergeQueueRemoval(status)).toEqual(removal);
+    expect(getActiveMergeQueueRemoval({ ...status, state: 'merged' })).toBeNull();
+    expect(
+      getActiveMergeQueueRemoval({ ...status, merge_queue_enqueued_at: '2026-10-29T12:00:00.000Z' })
+    ).toBeNull();
+    expect(getActiveMergeQueueRemoval({ ...status, merge_queue_dequeued_at: null })).toBeNull();
   });
 });
 

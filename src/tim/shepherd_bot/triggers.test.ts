@@ -6,6 +6,7 @@ import { openDatabase } from '../db/database.js';
 import { getJobById, markJobFinished, recordJobStart } from '../db/job.js';
 import { getPrShepherd, removePrShepherd, setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
 import { getOrCreateProject } from '../db/project.js';
+import { setPrMergeQueueDequeue } from '../db/pr_status.js';
 import {
   finishShepherdBotRun,
   listPendingShepherdBotTriggers,
@@ -74,6 +75,32 @@ describe('shepherd bot triggers', () => {
         changes: ['Checks changed from passing to failing', 'Checks that started failing: test'],
       });
       expect(parseShepherdBotSnapshot(getPrShepherd(db, id)!.bot_snapshot)?.checks).toBe('failing');
+    });
+
+    test('reports a removal from the merge queue with its reason', () => {
+      const id = addFixturePr(db, 1);
+      db.prepare('UPDATE pr_status SET merge_queue_enqueued_at = ? WHERE id = ?').run(
+        '2026-10-29T11:00:00.000Z',
+        id
+      );
+      enableBot(1, id);
+      setShepherdBotRunning(db, projectId, true);
+
+      db.prepare('UPDATE pr_status SET merge_queue_enqueued_at = NULL WHERE id = ?').run(id);
+      setPrMergeQueueDequeue(db, id, {
+        dequeuedAt: '2026-10-29T11:30:00.000Z',
+        reason: 'CI_FAILURE',
+      });
+      expect(updateShepherdBotSnapshots(db, { now: NOW })).toEqual([projectId]);
+
+      const triggers = listPendingShepherdBotTriggers(db, projectId);
+      expect(triggers).toHaveLength(1);
+      expect(JSON.parse(triggers[0].details!)).toEqual({
+        changes: ['PR was removed from the merge queue (reason: CI_FAILURE)'],
+      });
+      expect(
+        parseShepherdBotSnapshot(getPrShepherd(db, id)!.bot_snapshot)?.mergeQueueRemoval
+      ).toEqual({ at: '2026-10-29T11:30:00.000Z', reason: 'CI_FAILURE' });
     });
 
     test('leaves checks from ciFix.ignoredChecks out of the failing checks', () => {

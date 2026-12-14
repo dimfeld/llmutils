@@ -27,7 +27,42 @@ export interface ShepherdBotPrSnapshot {
   reviewDecision: string | null;
   unresolvedThreadIds: string[];
   inMergeQueue: boolean;
+  /**
+   * The last removal from the merge queue, while the PR is open and not in the queue again.
+   * Optional because snapshots stored before this field existed do not have it.
+   */
+  mergeQueueRemoval?: ShepherdBotMergeQueueRemoval | null;
   status: PrShepherdStatus;
+}
+
+export interface ShepherdBotMergeQueueRemoval {
+  at: string;
+  reason: string | null;
+}
+
+/**
+ * The last removal of an open PR from the merge queue, or null when the PR is merged, closed,
+ * or back in the queue.
+ */
+export function getActiveMergeQueueRemoval(
+  status: Pick<
+    PrStatusDetail['status'],
+    'state' | 'merge_queue_enqueued_at' | 'merge_queue_dequeued_at' | 'merge_queue_dequeue_reason'
+  >
+): ShepherdBotMergeQueueRemoval | null {
+  if (
+    status.state !== 'open' ||
+    status.merge_queue_enqueued_at ||
+    !status.merge_queue_dequeued_at
+  ) {
+    return null;
+  }
+  return { at: status.merge_queue_dequeued_at, reason: status.merge_queue_dequeue_reason ?? null };
+}
+
+/** Describe a merge queue removal for the bot, for example "reason: CI_FAILURE". */
+export function formatMergeQueueRemovalReason(removal: ShepherdBotMergeQueueRemoval): string {
+  return `reason: ${removal.reason ?? 'not given'}`;
 }
 
 /** `detail` must already have the required-check rollup state applied. */
@@ -59,6 +94,7 @@ export function buildShepherdBotSnapshot(
       .map((thread) => thread.thread.thread_id)
       .sort(),
     inMergeQueue: Boolean(status.merge_queue_enqueued_at),
+    mergeQueueRemoval: getActiveMergeQueueRemoval(status),
     status: evaluatePrShepherd(detail).status,
   };
 }
@@ -152,7 +188,11 @@ export function describeShepherdBotSnapshotChanges(
     );
   }
 
-  if (previous.inMergeQueue !== next.inMergeQueue) {
+  const removal = next.mergeQueueRemoval ?? null;
+  const isNewRemoval = removal !== null && removal.at !== previous.mergeQueueRemoval?.at;
+  if (isNewRemoval) {
+    changes.push(`PR was removed from the merge queue (${formatMergeQueueRemovalReason(removal)})`);
+  } else if (previous.inMergeQueue !== next.inMergeQueue) {
     changes.push(next.inMergeQueue ? 'PR entered the merge queue' : 'PR left the merge queue');
   }
 

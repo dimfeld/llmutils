@@ -17,6 +17,7 @@ import {
   getPrStatusByRepoAndNumber,
   getPrStatusByUrl,
   recomputeCheckRollupState,
+  setPrMergeQueueDequeue,
   upsertPrCheckRunByName,
   upsertPrReviewByAuthor,
   upsertPrReviewRequestByReviewer,
@@ -854,6 +855,19 @@ export function handlePullRequestEvent(
 
       if (!nextDetail) {
         throw new Error(`Failed to load PR status detail for ${prUrl}`);
+      }
+
+      // Keep the last removal from the merge queue, so that the shepherd bot can diagnose it.
+      // A stale event (not applied) does not change it.
+      if (nextDetail.changed) {
+        if (parsed.action === 'dequeued' && state === 'open') {
+          setPrMergeQueueDequeue(db, nextDetail.status.id, {
+            dequeuedAt: signalEventTime,
+            reason: parsed.reason,
+          });
+        } else if (parsed.action === 'enqueued' && state === 'open') {
+          setPrMergeQueueDequeue(db, nextDetail.status.id, null);
+        }
       }
 
       const prDraftTransition: PrDraftTransition | null =

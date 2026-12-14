@@ -2065,10 +2065,28 @@ describe('common/github/webhook_event_handlers', () => {
     // ready_at from the "opened" event also survives unrelated actions.
     expect(getPrStatusByUrl(db, prUrl)?.status.ready_at).toBe('2026-03-30T12:00:00.000Z');
 
-    handlePullRequestEvent(db, makePayload('dequeued', '2026-03-30T12:07:00.000Z'));
-    expect(getPrStatusByUrl(db, prUrl)?.status.merge_queue_enqueued_at).toBeNull();
+    expect(getPrStatusByUrl(db, prUrl)?.status.merge_queue_dequeued_at).toBeNull();
+
+    handlePullRequestEvent(db, {
+      ...makePayload('dequeued', '2026-03-30T12:07:00.000Z'),
+      reason: 'CI_FAILURE',
+    });
+    const dequeued = getPrStatusByUrl(db, prUrl)?.status;
+    expect(dequeued?.merge_queue_enqueued_at).toBeNull();
+    expect(dequeued?.merge_queue_dequeued_at).toBe('2026-03-30T12:07:00.000Z');
+    expect(dequeued?.merge_queue_dequeue_reason).toBe('CI_FAILURE');
+
+    // A stale dequeue event does not replace the stored removal.
+    handlePullRequestEvent(db, {
+      ...makePayload('dequeued', '2026-03-30T12:01:00.000Z'),
+      reason: 'MANUAL',
+    });
+    expect(getPrStatusByUrl(db, prUrl)?.status.merge_queue_dequeue_reason).toBe('CI_FAILURE');
 
     handlePullRequestEvent(db, makePayload('enqueued', '2026-03-30T12:08:00.000Z'));
+    const requeued = getPrStatusByUrl(db, prUrl)?.status;
+    expect(requeued?.merge_queue_dequeued_at).toBeNull();
+    expect(requeued?.merge_queue_dequeue_reason).toBeNull();
     handlePullRequestEvent(
       db,
       makePayload('closed', '2026-03-30T12:10:00.000Z', {

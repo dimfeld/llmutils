@@ -15,6 +15,7 @@ import {
   type ShepherdBotTriggerRow,
 } from '../db/shepherd_bot.js';
 import type { ShepherdBotState, ShepherdBotStatePaths } from './settings.js';
+import { formatMergeQueueRemovalReason, getActiveMergeQueueRemoval } from './snapshot.js';
 import { loadOpenStacksForRepo, type StackPr } from './stack.js';
 
 const RECENT_ACTION_LIMIT = 25;
@@ -442,6 +443,12 @@ function formatPr(
   if (status.merge_queue_enqueued_at) {
     field(`In the merge queue since ${status.merge_queue_enqueued_at}`);
   }
+  const removal = getActiveMergeQueueRemoval(status);
+  if (removal) {
+    field(
+      `Removed from the merge queue without merging at ${removal.at} (${formatMergeQueueRemovalReason(removal)}). It is not in the queue now.`
+    );
+  }
   for (const job of runningJobs) {
     field(`A \`${job.job_type}\` session is reported as running since ${job.started_at}`);
   }
@@ -559,7 +566,7 @@ ${state.json.trim() || '{}'}
 
 - \`ci_fix\`: start a CI fix session for a PR with failing required checks. The session reads the CI logs, fixes the code, and pushes. Do not start \`ci_fix\` when only optional checks fail, or when the only failing required checks are checks that \`ci_fix\` ignores. In the \`reason\`, name the failing required checks. A cancelled check is not a failing check. The system reruns cancelled required checks by itself, at most twice for each head SHA, so do not start \`ci_fix\` for them. If a required check is still cancelled after the system reran it twice, tell the user with \`notify\`.
 - \`pr_fix\`: start a review-comment fix session for a PR with unresolved review threads. The session fixes or declines the clear items by itself, and asks the user to decide the other items. The system notifies the user.
-- \`pr_rebase\`: start a session that resolves merge conflicts with the base branch and pushes. The session also rebases and pushes the PRs stacked on top of that PR.
+- \`pr_rebase\`: start a session that rebases a PR onto the latest version of its base branch, resolves merge conflicts, and pushes. The session also rebases and pushes the PRs stacked on top of that PR. When the PR is stacked on other PRs and the stack is behind the trunk branch, the session rebases the whole stack onto the trunk branch. When the PR already contains the latest base branch and has no conflicts, the session does nothing.
 - \`notify\`: write a message to the user's inbox about a PR. Use this when a problem needs a human decision, when you stop retrying something, or when you see a problem that you cannot fix with the other actions.
 - \`recheck\`: ask to be woken again after some minutes, for example to look again at checks that are still running. You are woken anyway when a watched PR changes or a session ends, so do not schedule a recheck only to wait for that.
 
@@ -574,7 +581,20 @@ ${state.json.trim() || '{}'}
 7. Start \`pr_fix\` only for review threads that a previous \`pr_fix\` did not already handle. The system rejects a \`pr_fix\` for the same set of unresolved threads.
 8. Never merge PRs or add them to the merge queue. Tell the user with \`notify\` when a stack is ready to merge, but only once for each stack state: use your saved state to remember what you already told the user.
 9. Ignore PRs that are drafts, unless the user added them on purpose and they have a clear problem to fix.
-10. If nothing needs to happen, return an empty \`actions\` array. That is a normal result.
+10. When a PR was removed from the merge queue without merging, find out why, and try to make it ready to merge again. See "PRs removed from the merge queue" below.
+11. If nothing needs to happen, return an empty \`actions\` array. That is a normal result.
+
+## PRs removed from the merge queue
+
+A PR that has the line "Removed from the merge queue without merging" was in the merge queue, and GitHub or a person removed it. Diagnose the cause before you act:
+
+- If the reason shows that a person removed the PR on purpose (for example \`MANUAL\`), do not act. Record it in your saved state.
+- The merge queue runs its checks on a temporary branch named \`gh-readonly-queue/<base branch>/pr-<number>-<sha>\`, with the PR on top of the latest base branch and the PRs ahead of it in the queue. These checks are not the checks of the PR. Thus, the checks in this prompt and \`ci_fix\` do not show merge queue failures. Use read-only commands to find the failure, for example \`gh run list --event merge_group --limit 20\` and \`gh run view <run id> --log-failed\`.
+- When a PR in a stack fails in the queue, GitHub usually also removes the PRs of the stack that were queued after it. Find the lowest PR in the stack that was removed, and diagnose that PR first. The PRs above it usually fail only because of it.
+- Usually the PR is behind the trunk branch, and the failure comes from changes on the trunk branch. Start \`pr_rebase\` for the lowest removed PR, so that the stack gets the latest trunk branch. Put your diagnosis in the \`reason\`. After the push, the checks of the PRs run again on the rebased code. If they fail, use \`ci_fix\` as usual.
+- If the PR already has the latest trunk branch, or the rebased PRs pass their checks but you expect the failure to happen again in the queue, \`notify\` the user with your diagnosis. Include the failing check, the cause that you found, and a link to the failed run.
+- You never add PRs to the merge queue. When the stack is fixed and ready to merge, \`notify\` the user so that they can add it to the queue again.
+- Record the diagnosis and what you did in your saved state, so that you do not diagnose the same removal again on the next run.
 
 ## Output
 

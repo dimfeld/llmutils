@@ -37,6 +37,13 @@ export interface PrStatusRow {
   behind_by: number | null;
   /** When the PR entered the merge queue. NULL when the PR is not in a merge queue. */
   merge_queue_enqueued_at: string | null;
+  /**
+   * When the PR was last removed from the merge queue. Cleared when the PR enters the queue
+   * again. Only meaningful while the PR is open and not in the queue.
+   */
+  merge_queue_dequeued_at: string | null;
+  /** The reason that GitHub gave for the last removal from the merge queue. */
+  merge_queue_dequeue_reason: string | null;
   last_fetched_at: string;
   created_at: string;
   updated_at: string;
@@ -1110,6 +1117,26 @@ export function updatePrBehindBy(db: Database, prStatusId: number, behindBy: num
       WHERE id = ?
     `
   ).run(behindBy, prStatusId);
+}
+
+/**
+ * Record the last removal of the PR from the merge queue, or clear it with null when the PR
+ * enters the queue again.
+ */
+export function setPrMergeQueueDequeue(
+  db: Database,
+  prStatusId: number,
+  dequeue: { dequeuedAt: string; reason: string | null } | null
+): void {
+  db.prepare(
+    `
+      UPDATE pr_status
+      SET merge_queue_dequeued_at = ?,
+          merge_queue_dequeue_reason = ?,
+          updated_at = ${SQL_NOW_ISO_UTC}
+      WHERE id = ?
+    `
+  ).run(dequeue?.dequeuedAt ?? null, dequeue?.reason ?? null, prStatusId);
 }
 
 export function getPrStatusByRepoAndNumber(
