@@ -1965,6 +1965,20 @@ boardflowInboxCommand
     );
   });
 
+const boardflowKbCommand = program
+  .command('boardflow-kb')
+  .description('Boardflow knowledge base commands (normally started by the web server)');
+
+boardflowKbCommand
+  .command('run <runId>')
+  .description('Run the agent that handles the Boardflow KB integration queue')
+  .action(async (runId, _options, command) => {
+    const { handleBoardflowKbRunCommand } = await import('./commands/boardflow_kb.js');
+    await handleBoardflowKbRunCommand(runId, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
 const prCommand = program.command('pr').description('GitHub PR commands');
 
 prCommand

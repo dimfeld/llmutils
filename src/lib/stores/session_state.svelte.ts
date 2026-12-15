@@ -55,6 +55,7 @@ const ONE_OFF_SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'shepherd-bot',
   'triage-bot',
   'boardflow-inbox',
+  'boardflow-kb',
   'review-guide',
   'review-guide-comment',
 ]);

@@ -748,6 +748,23 @@ export const timConfigSchema = z
           .describe(
             'Send delegated issues to a different tim project by label. The first entry whose label is on the issue wins. Issues without a matching label go to boardflowDelegation.project.'
           ),
+        kbIntegration: z
+          .object({
+            executor: z
+              .enum(['claude-code', 'codex-cli'])
+              .optional()
+              .describe('Executor for KB integration runs (default claude-code)'),
+            model: z
+              .string()
+              .min(1)
+              .optional()
+              .describe('Model for KB integration runs (default opus for claude-code)'),
+          })
+          .strict()
+          .optional()
+          .describe(
+            'The agent that handles the Boardflow KB integration queue. It runs in boardflowDelegation.project.'
+          ),
       })
       .strict()
       .optional()

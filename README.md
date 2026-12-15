@@ -292,6 +292,8 @@ export TIM_WEBHOOK_POLL_INTERVAL="30"
 
 The receiver can also accept Boardflow agent webhooks at `/boardflow/webhook`, so you can delegate Boardflow issues to tim. Set `BOARDFLOW_WEBHOOK_SECRET` in the environment of the receiver. With the delegation actions `run`, `plan`, and `import`, tim imports the issue and starts `tim agent` (simple plan), starts `tim generate`, or only imports it. Set the handling project with `boardflowDelegation.project` in the global config (default: `boardflowInbox.project`). To send issues with a given label to a different project, add entries to `boardflowDelegation.labelProjects`. See [Delegation (agent webhooks)](docs/boardflow-integration.md#delegation-agent-webhooks).
 
+When the agent's webhook has **KB queue events** on, tim also handles the Boardflow knowledge base integration queue. It runs the prompt from the event with Claude Opus in an auto workspace on the trunk branch of the handling project. One run at a time handles all pending items. See [Knowledge base integration queue](docs/boardflow-integration.md#knowledge-base-integration-queue).
+
 Webhook ingestion updates the local PR cache by default and may also update linked plan statuses:
 linked plans move from `needs_review` to `reviewed` when a PR becomes ready or gets a review request,
 but only when all linked PRs are ready and every open linked PR has a requested human reviewer (bot reviewers such as `*[bot]` and `Copilot` do not count). Draft conversions move
@@ -1055,7 +1057,7 @@ Important config areas:
 - `additionalIssueTrackers` - other trackers that the project also uses, such as `[boardflow]`. URLs go to the tracker that owns them, and keys go to a tracker by prefix
 - `boardflow.issuePrefix` - the prefix of Boardflow issue keys (default `BF`)
 - `boardflowInbox` - global config: the tim project that handles the Boardflow inbox, and the inbox settings
-- `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`), and `labelProjects` to send issues with a label to a different project
+- `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`), `labelProjects` to send issues with a label to a different project, and `kbIntegration` (`executor`, `model`) for the agent that handles the knowledge base integration queue
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs

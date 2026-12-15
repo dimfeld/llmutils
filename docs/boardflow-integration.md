@@ -214,6 +214,38 @@ How it works:
 
 Code: `src/webhooks/boardflow.ts` (signature and relay event), `src/common/boardflow/agent_webhook.ts` (event parser), `src/tim/db/boardflow_delegation.ts` (table), `src/lib/server/boardflow_delegation.ts` (handler).
 
+### Knowledge base integration queue
+
+When a handoff enters the KB integration queue of Boardflow, Boardflow can send a `kb_integration.queued` event to the webhook of the tim agent. tim then starts an agent that handles the queue.
+
+Setup:
+
+1. Set up the agent webhook and the handling project (see [Delegation](#delegation-agent-webhooks)). The agent runs in the default project (`boardflowDelegation.project`, or `boardflowInbox.project`). `labelProjects` does not apply.
+2. Turn on **KB queue events** on the webhook of the agent, or run `board agent webhook set <agent-id> --url <url> --kb-queue-events true`.
+3. Set the stored prompt: `board prompt set kb_integration --body-file prompt.md`. tim gives this prompt to the agent and adds nothing to it. So it must tell the agent to process all pending items of the queue, and to integrate or dismiss each one. tim does not start a run for an event without a prompt.
+4. Optional: change the agent in the global config.
+
+   ```yaml
+   boardflowDelegation:
+     project: github.com__owner__repo
+     kbIntegration:
+       executor: claude-code # optional: claude-code (default) or codex-cli
+       model: opus # optional; opus is the default for claude-code
+   ```
+
+How it works:
+
+1. An event requests a run. When a run is active, the request waits until that run finishes. Events that come while a request waits do not add more runs. The newest prompt applies.
+2. Before a run, tim reads the pending items (`GET /kb/integrations?state=pending`). When the queue is empty, no agent starts. When Boardflow cannot be read, tim tries again after one minute.
+3. The web server starts `tim boardflow-kb run <id>` in the primary workspace. The command locks an auto workspace on the trunk branch and runs the agent there. tim does not commit or push for the agent.
+4. When the agent finishes, tim checks the queue again (step 2), and starts another run with the same prompt if items are left. When the queue has exactly the same items as before the run, the agent handled nothing. tim then stops and waits for the next event, so that it does not start agents without end.
+
+A run that fails, or whose process stops, does not start again by itself. The items stay in the queue, and the next event starts a run for all of them. A run has no time limit: to stop it, end its session in the web interface.
+
+The `boardflow_kb_run` table (local only, not synced) has a row for each run, with its status (`pending`, `running`, `done`, `failed`, or `skipped`) and a note that tells why it failed or was skipped. A unique index permits one pending and one running row.
+
+Code: `src/lib/server/boardflow_kb.ts` (runner), `src/tim/db/boardflow_kb_run.ts` (table), `src/tim/commands/boardflow_kb.ts` (agent run).
+
 ## Not supported
 
 Boardflow does not have these features, so tim does not support them for Boardflow:
@@ -234,3 +266,4 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 - `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`
 - `src/lib/server/boardflow_inbox.ts`: the inbox runner
 - `src/webhooks/boardflow.ts`, `src/common/boardflow/agent_webhook.ts`, `src/lib/server/boardflow_delegation.ts`: agent webhooks (delegation)
+- `src/lib/server/boardflow_kb.ts`, `src/tim/commands/boardflow_kb.ts`: agent runs for the KB integration queue

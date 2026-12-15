@@ -2007,6 +2007,31 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 76,
+    // Agent runs for the Boardflow KB integration queue, from `kb_integration.queued` webhook
+    // events. Local-only (no sync). The unique index permits one pending and one running row.
+    up: `
+      CREATE TABLE IF NOT EXISTS boardflow_kb_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        status TEXT NOT NULL
+          CHECK(status IN ('pending', 'running', 'done', 'failed', 'skipped')),
+        prompt TEXT NOT NULL,
+        event_id TEXT,
+        previous_item_ids TEXT,
+        item_ids TEXT,
+        pid INTEGER,
+        started_at TEXT,
+        heartbeat_at TEXT,
+        finished_at TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_boardflow_kb_run_active
+        ON boardflow_kb_run(status) WHERE status IN ('pending', 'running');
+    `,
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

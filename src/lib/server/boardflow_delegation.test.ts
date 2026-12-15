@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { BoardflowAgentEvent } from '$common/boardflow/agent_webhook.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getBoardflowDelegation } from '$tim/db/boardflow_delegation.js';
+import { getActiveBoardflowKbRun } from '$tim/db/boardflow_kb_run.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
@@ -407,5 +408,77 @@ describe('Boardflow delegation actions', () => {
       })
     ).toBe(projectId);
     expect(resolveBoardflowDelegationProjectId(db, {})).toBeNull();
+  });
+});
+
+describe('kb_integration.queued events', () => {
+  let db: Database;
+  let projectId: number;
+
+  function kbEvent(id: string, prompt: string | null): BoardflowAgentEvent {
+    return delegatedEvent(null, {
+      id,
+      type: 'kb_integration.queued',
+      issue: null,
+      kbQueue: { integrationId: `kbi_${id}`, source: 'BF-12', prompt },
+    });
+  }
+
+  function kbDeps(project: string | undefined): BoardflowDelegationDeps {
+    const unexpected = async (): Promise<never> => {
+      throw new Error('a KB event must not run a delegation action');
+    };
+    return {
+      // A label project never applies to the KB queue.
+      getConfig: async () => ({
+        boardflowDelegation: {
+          project,
+          labelProjects: [{ label: 'kb', project: 'github.com__owner__other' }],
+        },
+      }),
+      getIssueLabels: unexpected,
+      importIssue: unexpected,
+      setPlanSimple: unexpected,
+      spawn: unexpected,
+    };
+  }
+
+  beforeEach(() => {
+    db = openDatabase(':memory:');
+    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.close(false);
+  });
+
+  test('several events request one run in the default project with the newest prompt', async () => {
+    const processed = await processBoardflowAgentEvents(
+      db,
+      [kbEvent('ev_1', 'old'), kbEvent('ev_2', 'new')],
+      kbDeps('github.com__owner__repo')
+    );
+    expect(processed.map((entry) => entry.result)).toEqual([
+      { applied: false, reason: 'kb_queue' },
+      { applied: false, reason: 'kb_queue' },
+    ]);
+    expect(getActiveBoardflowKbRun(db, 'pending')).toMatchObject({
+      project_id: projectId,
+      prompt: 'new',
+      event_id: 'ev_2',
+    });
+  });
+
+  test('an event without a prompt or without a project requests no run', async () => {
+    await processBoardflowAgentEvents(
+      db,
+      [kbEvent('ev_1', null)],
+      kbDeps('github.com__owner__repo')
+    );
+    await processBoardflowAgentEvents(db, [kbEvent('ev_2', 'go')], kbDeps(undefined));
+    expect(getActiveBoardflowKbRun(db, 'pending')).toBeNull();
   });
 });

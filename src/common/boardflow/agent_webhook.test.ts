@@ -24,7 +24,60 @@ const delegatedBody = {
   changes: { delegate_actor_id: { from: null, to: 'a_tim' } },
 };
 
+const kbQueuedBody = {
+  id: 'ev_kb',
+  seq: 1600,
+  type: 'kb_integration.queued',
+  created_at: '2026-12-15T06:00:00Z',
+  agent: { actor_id: 'a_tim', display_name: 'tim' },
+  actor: { actor_id: 'a_jason', display_name: 'Jason', person: { id: 'u_1', handle: 'jason' } },
+  reopened: false,
+  integration: {
+    id: 'kbi_1',
+    state: 'pending',
+    issue: {
+      identifier: 'BF-12',
+      number: 12,
+      thread_id: 't_abc',
+      title: 'Login',
+      url: 'https://x',
+    },
+    handoff: { kind: 'message', id: 'm_1', url: 'https://x#m_1' },
+  },
+  prompt: 'Integrate the queue.\n',
+};
+
 describe('parseBoardflowAgentEvent', () => {
+  test('parses a kb_integration.queued event of an issue and of a project', () => {
+    const event = parseBoardflowAgentEvent(
+      'boardflow.kb_integration.queued',
+      JSON.stringify(kbQueuedBody)
+    );
+    expect(event).toMatchObject({ id: 'ev_kb', type: 'kb_integration.queued', issue: null });
+    expect(event?.kbQueue).toEqual({
+      integrationId: 'kbi_1',
+      source: 'BF-12',
+      prompt: 'Integrate the queue.\n',
+    });
+
+    const project = parseBoardflowAgentEvent(
+      'boardflow.kb_integration.queued',
+      JSON.stringify({
+        ...kbQueuedBody,
+        integration: { id: 'kbi_2', state: 'pending', project: { id: 'p_1', name: 'Docs' } },
+        prompt: null,
+      })
+    );
+    expect(project?.kbQueue).toEqual({ integrationId: 'kbi_2', source: 'Docs', prompt: null });
+  });
+
+  test('rejects a kb_integration.queued event without an integration', () => {
+    const { integration: _integration, ...body } = kbQueuedBody;
+    expect(
+      parseBoardflowAgentEvent('boardflow.kb_integration.queued', JSON.stringify(body))
+    ).toBeNull();
+  });
+
   test('parses an issue.delegated event', () => {
     const event = parseBoardflowAgentEvent(
       'boardflow.issue.delegated',

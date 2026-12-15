@@ -499,6 +499,19 @@ export async function spawnBoardflowInboxPrepareProcess(
   );
 }
 
+export async function spawnBoardflowKbRunProcess(
+  runId: number,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    `Boardflow KB integration run ${runId}`,
+    null,
+    ['boardflow-kb', 'run', String(runId)],
+    cwd,
+    { TIM_HIDE_PLAN_DETAILS: '1' }
+  );
+}
+
 export async function spawnAutoreviewProcess(
   planId: number,
   cwd: string

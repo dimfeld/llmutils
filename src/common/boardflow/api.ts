@@ -168,6 +168,12 @@ export interface BoardflowInboxItem {
   url: string;
 }
 
+/** One item of the KB integration queue (`GET /kb/integrations`). Only the fields that tim uses. */
+export interface BoardflowKbIntegration {
+  id: string;
+  state: 'pending' | 'integrated' | 'dismissed';
+}
+
 export interface BoardflowInboxPage {
   items: BoardflowInboxItem[];
   /** False when the list stopped at `maxItems` and more items exist. */
@@ -270,6 +276,11 @@ export class BoardflowApi {
       acknowledged += result.acknowledged ?? 0;
     }
     return acknowledged;
+  }
+
+  /** All pending items of the KB integration queue. */
+  async listPendingKbIntegrations(): Promise<BoardflowKbIntegration[]> {
+    return this.list<BoardflowKbIntegration>('/kb/integrations', { state: 'pending', limit: 200 });
   }
 
   /** A thread with its first page of messages. */

@@ -3,7 +3,25 @@ import { describe, expect, test } from 'vitest';
 import { openDatabase } from '../db/database.js';
 import { getOrCreateProject } from '../db/project.js';
 import { DEFAULT_SHEPHERD_BOT_MODEL } from '../shepherd_bot/settings.js';
-import { resolveBoardflowInboxProjectId, resolveBoardflowInboxSettings } from './settings.js';
+import {
+  resolveBoardflowInboxProjectId,
+  resolveBoardflowInboxSettings,
+  resolveBoardflowKbSettings,
+} from './settings.js';
+
+describe('resolveBoardflowKbSettings', () => {
+  test('uses Claude Opus by default, and not for Codex', () => {
+    expect(resolveBoardflowKbSettings({})).toEqual({ executor: 'claude-code', model: 'opus' });
+    expect(
+      resolveBoardflowKbSettings({
+        boardflowDelegation: { kbIntegration: { executor: 'codex-cli' } },
+      })
+    ).toEqual({ executor: 'codex-cli', model: undefined });
+    expect(
+      resolveBoardflowKbSettings({ boardflowDelegation: { kbIntegration: { model: 'sonnet' } } })
+    ).toEqual({ executor: 'claude-code', model: 'sonnet' });
+  });
+});
 
 describe('resolveBoardflowInboxSettings', () => {
   test('returns null when the inbox is not configured', () => {

@@ -40,6 +40,25 @@ export function resolveBoardflowInboxSettings(
   };
 }
 
+export const DEFAULT_BOARDFLOW_KB_EXECUTOR = 'claude-code';
+export const DEFAULT_BOARDFLOW_KB_CLAUDE_MODEL = 'opus';
+
+/** The executor and model of the KB integration runs, with defaults. */
+export function resolveBoardflowKbSettings(config: Pick<TimConfig, 'boardflowDelegation'>): {
+  executor: 'claude-code' | 'codex-cli';
+  /** Undefined means the executor's default model. */
+  model: string | undefined;
+} {
+  const settings = config.boardflowDelegation?.kbIntegration;
+  const executor = settings?.executor ?? DEFAULT_BOARDFLOW_KB_EXECUTOR;
+  return {
+    executor,
+    model:
+      settings?.model ??
+      (executor === 'claude-code' ? DEFAULT_BOARDFLOW_KB_CLAUDE_MODEL : undefined),
+  };
+}
+
 /** The ID of the tim project that handles the inbox, or null when it does not exist. */
 export function resolveBoardflowInboxProjectId(
   db: Database,

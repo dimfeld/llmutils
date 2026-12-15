@@ -14,6 +14,7 @@ export type BoardflowAgentEventType =
   | 'issue.undelegated'
   | 'issue.message_created'
   | 'issue.status_changed'
+  | 'kb_integration.queued'
   | 'ping';
 
 const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set<BoardflowAgentEventType>([
@@ -21,6 +22,7 @@ const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set<BoardflowAgentEventType>(
   'issue.undelegated',
   'issue.message_created',
   'issue.status_changed',
+  'kb_integration.queued',
   'ping',
 ]);
 
@@ -59,7 +61,7 @@ export interface BoardflowAgentEvent {
   agent: { actorId: string; displayName: string };
   /** Who made the change. Null for a ping. */
   actor: BoardflowAgentEventActor | null;
-  /** Null for a ping. */
+  /** Null for a ping and for `kb_integration.queued`. */
   issue: BoardflowAgentEventIssue | null;
   /** Only for `issue.message_created`. */
   message: { id: string; authorActorId: string; body: string } | null;
@@ -69,6 +71,17 @@ export interface BoardflowAgentEvent {
    * agent has delegation actions and the person chose one.
    */
   action: BoardflowDelegationAction | null;
+  /** Only for `kb_integration.queued`. */
+  kbQueue?: BoardflowKbQueueEvent;
+}
+
+/** A handoff that entered the KB integration queue of Boardflow. */
+export interface BoardflowKbQueueEvent {
+  integrationId: string;
+  /** The issue key or the project name of the handoff, for logs. */
+  source: string;
+  /** The stored prompt that tells the agent what to do, or null when nobody set it. */
+  prompt: string | null;
 }
 
 export interface BoardflowDelegationAction {
@@ -152,9 +165,26 @@ function parseChanges(value: unknown): Record<string, BoardflowAgentEventChange>
   return result;
 }
 
+function parseKbQueue(body: Record<string, unknown>): BoardflowKbQueueEvent | null {
+  const integration = asRecord(body.integration);
+  if (!integration || typeof integration.id !== 'string') {
+    return null;
+  }
+  const prompt = stringOrNull(body.prompt);
+  return {
+    integrationId: integration.id,
+    source:
+      stringOrNull(asRecord(integration.issue)?.identifier) ??
+      stringOrNull(asRecord(integration.project)?.name) ??
+      integration.id,
+    prompt: prompt?.trim() ? prompt : null,
+  };
+}
+
 /**
  * Parse a relay event into a Boardflow agent event. Returns null for an unknown event type or a
- * body that does not have the required fields. An issue event must have an issue.
+ * body that does not have the required fields. An issue event must have an issue, and a KB queue
+ * event must have an integration.
  */
 export function parseBoardflowAgentEvent(
   eventType: string,
@@ -181,7 +211,8 @@ export function parseBoardflowAgentEvent(
   }
 
   const issue = parseIssue(body.issue);
-  if (type !== 'ping' && !issue) {
+  const kbQueue = type === 'kb_integration.queued' ? parseKbQueue(body) : null;
+  if (type === 'kb_integration.queued' ? !kbQueue : type !== 'ping' && !issue) {
     return null;
   }
 
@@ -208,5 +239,6 @@ export function parseBoardflowAgentEvent(
         : null,
     changes: parseChanges(body.changes),
     action: type === 'issue.delegated' ? parseAction(body.action) : null,
+    ...(kbQueue ? { kbQueue } : {}),
   };
 }

@@ -10,6 +10,7 @@ import {
   setBoardflowDelegationActionResult,
   type ApplyBoardflowAgentEventResult,
 } from '$tim/db/boardflow_delegation.js';
+import { requestBoardflowKbRun } from '$tim/db/boardflow_kb_run.js';
 import { getPlanByUuid, getPlanTasksByUuid } from '$tim/db/plan.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
@@ -272,16 +273,50 @@ export async function runBoardflowDelegationAction(
   }
 }
 
+/**
+ * Request an agent run for the KB integration queue. One run handles the full queue, so a
+ * request that comes while another one waits only replaces its prompt. `BoardflowKbRunner`
+ * starts the run.
+ */
+async function requestKbRunForEvent(
+  db: Database,
+  event: BoardflowAgentEvent,
+  deps: BoardflowDelegationDeps
+): Promise<void> {
+  const kbQueue = event.kbQueue;
+  if (!kbQueue) {
+    return;
+  }
+  const label = `[boardflow_kb] ${kbQueue.source} (${kbQueue.integrationId})`;
+  if (kbQueue.prompt === null) {
+    console.warn(
+      `${label}: the event has no prompt, so no run starts. Set it with \`board prompt set kb_integration\`.`
+    );
+    return;
+  }
+  const projectId = resolveBoardflowDelegationProjectId(db, await deps.getConfig());
+  if (projectId === null) {
+    console.warn(
+      `${label}: no tim project handles Boardflow delegations (set boardflowDelegation.project or boardflowInbox.project)`
+    );
+    return;
+  }
+  requestBoardflowKbRun(db, { projectId, prompt: kbQueue.prompt, eventId: event.id });
+  console.info(`${label}: requested a KB integration run`);
+}
+
 export interface ProcessedBoardflowAgentEvent {
   event: BoardflowAgentEvent;
-  result: ApplyBoardflowAgentEventResult;
+  /** The delegation state change. `kb_queue` events do not change it. */
+  result: ApplyBoardflowAgentEventResult | { applied: false; reason: 'kb_queue' };
   /** The result of the delegation action, when the event ran one. */
   actionResult?: BoardflowDelegationActionResult;
 }
 
 /**
  * Handle the Boardflow agent webhook events of one ingest run: record the delegation state in
- * the local DB, and run the delegation action of each new `issue.delegated` event.
+ * the local DB, run the delegation action of each new `issue.delegated` event, and request a run
+ * for `kb_integration.queued` events.
  */
 export async function processBoardflowAgentEvents(
   db: Database,
@@ -290,6 +325,16 @@ export async function processBoardflowAgentEvents(
 ): Promise<ProcessedBoardflowAgentEvent[]> {
   const processed: ProcessedBoardflowAgentEvent[] = [];
   for (const event of events) {
+    if (event.type === 'kb_integration.queued') {
+      processed.push({ event, result: { applied: false, reason: 'kb_queue' } });
+      try {
+        await requestKbRunForEvent(db, event, deps);
+      } catch (error) {
+        console.warn(`[boardflow_kb] Could not request a run for event ${event.id}`, error);
+      }
+      continue;
+    }
+
     const result = applyBoardflowAgentEvent(db, event);
     const entry: ProcessedBoardflowAgentEvent = { event, result };
     processed.push(entry);

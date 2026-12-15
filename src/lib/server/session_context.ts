@@ -7,6 +7,7 @@ import type { PrShepherdMonitor } from './pr_shepherd.js';
 import type { ShepherdBotRunner } from './shepherd_bot.js';
 import type { TriageBotRunner } from './triage_bot.js';
 import type { BoardflowInboxRunner } from './boardflow_inbox.js';
+import type { BoardflowKbRunner } from './boardflow_kb.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -34,6 +35,7 @@ interface SessionContextState {
   shepherdBotRunner: ShepherdBotRunner | null;
   triageBotRunner: TriageBotRunner | null;
   boardflowInboxRunner: BoardflowInboxRunner | null;
+  boardflowKbRunner: BoardflowKbRunner | null;
   syncService: SyncServiceHandle | null;
   initPromise: Promise<SessionManager> | null;
 }
@@ -57,6 +59,7 @@ function getState(): SessionContextState {
     shepherdBotRunner: null,
     triageBotRunner: null,
     boardflowInboxRunner: null,
+    boardflowKbRunner: null,
     syncService: null,
     initPromise: null,
   };
@@ -102,6 +105,14 @@ export function getBoardflowInboxRunner(): BoardflowInboxRunner | null {
 
 export function setBoardflowInboxRunner(runner: BoardflowInboxRunner | null): void {
   getState().boardflowInboxRunner = runner;
+}
+
+export function getBoardflowKbRunner(): BoardflowKbRunner | null {
+  return getState().boardflowKbRunner ?? null;
+}
+
+export function setBoardflowKbRunner(runner: BoardflowKbRunner | null): void {
+  getState().boardflowKbRunner = runner;
 }
 
 export function getSessionManager(): SessionManager {
