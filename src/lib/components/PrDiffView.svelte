@@ -2,6 +2,8 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import MessageSquare from '@lucide/svelte/icons/message-square';
+  import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+  import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import Send from '@lucide/svelte/icons/send';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -94,6 +96,7 @@
   let diffStyle = $state<'unified' | 'split'>('unified');
   let onlyMine = $state(false);
   let hideResolved = $state(false);
+  let commentListOpen = $state(false);
 
   let fileIndex = $derived(new ReviewFileIndex(diff.files));
   let fileTree = $derived(buildReviewFileTree(diff.files.map((file) => file.path)));
@@ -222,6 +225,21 @@
     holdThreadInPlace(node);
     highlight?.cancel();
     highlight = highlightAnnotationNode(node);
+  }
+
+  // The list starts closed, so show the current comment when the list opens.
+  $effect(() => {
+    if (!threadSidebar) return;
+    const id = untrack(() => currentThreadId);
+    if (id == null) return;
+    threadSidebar
+      .querySelector(`[data-thread-card="${CSS.escape(id)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+  });
+
+  function toggleOnlyMine(): void {
+    onlyMine = !onlyMine;
+    if (onlyMine) commentListOpen = true;
   }
 
   function stepThread(direction: 1 | -1): void {
@@ -395,7 +413,7 @@
       title={username
         ? 'Show only the threads where you commented'
         : 'Set a username to use this filter'}
-      onclick={() => (onlyMine = !onlyMine)}
+      onclick={toggleOnlyMine}
     >
       My comments{username ? ` (${myThreadCount})` : ''}
     </button>
@@ -443,6 +461,20 @@
     >
       <Send class="size-3.5" />
       Submit review{draftComments.length > 0 ? ` (${draftComments.length})` : ''}
+    </button>
+    <button
+      type="button"
+      class="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+      aria-expanded={commentListOpen}
+      title={commentListOpen ? 'Hide the comment list' : 'Show the comment list'}
+      onclick={() => (commentListOpen = !commentListOpen)}
+    >
+      {#if commentListOpen}
+        <PanelRightClose class="size-4" />
+      {:else}
+        <PanelRightOpen class="size-4" />
+      {/if}
+      Comments
     </button>
   </div>
 
@@ -519,114 +551,116 @@
       </div>
     </Pane>
 
-    <Pane size={25} minSize={12}>
-      <div bind:this={threadSidebar} class="h-full overflow-y-auto pl-3">
-        {#if placedDrafts.length > 0}
+    {#if commentListOpen}
+      <Pane size={25} minSize={12}>
+        <div bind:this={threadSidebar} class="h-full overflow-y-auto pl-3">
+          {#if placedDrafts.length > 0}
+            <h3 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              Not sent ({placedDrafts.length})
+            </h3>
+            <ul class="space-y-1.5 pb-4">
+              {#each placedDrafts as item (item.comment.id)}
+                {@const id = draftId(item.comment)}
+                {@const current = id === currentThreadId}
+                <li
+                  data-thread-card={id}
+                  class={[
+                    'relative rounded-md border bg-card px-2.5 py-2 text-xs hover:bg-muted/60',
+                    current
+                      ? 'border-blue-500 ring-1 ring-blue-500'
+                      : 'border-amber-400/70 dark:border-amber-600/70',
+                  ]}
+                >
+                  <button
+                    type="button"
+                    class="min-w-0 text-left font-mono text-[11px] [overflow-wrap:anywhere] text-blue-600 after:absolute after:inset-0 dark:text-blue-400"
+                    title="Show {draftLocationLabel(item.comment, true)} in the diff"
+                    aria-current={current ? 'true' : undefined}
+                    onclick={() => void revealDraft(item)}
+                  >
+                    {draftLocationLabel(item.comment, false)}
+                  </button>
+                  <p class="mt-1 line-clamp-3 text-foreground/80">{item.comment.content}</p>
+                </li>
+              {/each}
+            </ul>
+          {/if}
           <h3 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            Not sent ({placedDrafts.length})
+            Comments ({placedThreads.length})
           </h3>
+          {#if placedThreads.length === 0}
+            <p class="text-xs text-muted-foreground">
+              {threads.length === 0
+                ? 'This PR has no review comments.'
+                : 'No comments match the filters.'}
+            </p>
+          {/if}
           <ul class="space-y-1.5 pb-4">
-            {#each placedDrafts as item (item.comment.id)}
-              {@const id = draftId(item.comment)}
-              {@const current = id === currentThreadId}
+            {#each placedThreads as item (item.id)}
+              {@const row = item.thread.thread}
+              {@const current = item.id === currentThreadId}
+              {@const firstComment = item.thread.comments[0]}
               <li
-                data-thread-card={id}
+                data-thread-card={item.id}
                 class={[
                   'relative rounded-md border bg-card px-2.5 py-2 text-xs hover:bg-muted/60',
-                  current
-                    ? 'border-blue-500 ring-1 ring-blue-500'
-                    : 'border-amber-400/70 dark:border-amber-600/70',
+                  current ? 'border-blue-500 ring-1 ring-blue-500' : 'border-border',
+                  row.is_resolved && !current && 'opacity-60',
                 ]}
               >
-                <button
-                  type="button"
-                  class="min-w-0 text-left font-mono text-[11px] [overflow-wrap:anywhere] text-blue-600 after:absolute after:inset-0 dark:text-blue-400"
-                  title="Show {draftLocationLabel(item.comment, true)} in the diff"
-                  aria-current={current ? 'true' : undefined}
-                  onclick={() => void revealDraft(item)}
-                >
-                  {draftLocationLabel(item.comment, false)}
-                </button>
-                <p class="mt-1 line-clamp-3 text-foreground/80">{item.comment.content}</p>
+                <div class="flex min-w-0 flex-wrap items-center gap-1">
+                  <!-- The button covers the full card. The GitHub link is above it. -->
+                  <button
+                    type="button"
+                    class="min-w-0 text-left font-mono text-[11px] [overflow-wrap:anywhere] text-blue-600 after:absolute after:inset-0 dark:text-blue-400"
+                    title="Show {threadLocationLabel(item.thread)} in the diff"
+                    aria-current={current ? 'true' : undefined}
+                    onclick={() => void revealThread(item)}
+                  >
+                    {sidebarLocation(item)}
+                  </button>
+                  {#if row.is_resolved}
+                    <span
+                      class="rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+                      >Resolved</span
+                    >
+                  {/if}
+                  {#if !item.placement}
+                    <span
+                      class="rounded bg-gray-100 px-1 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+                      >Not in diff</span
+                    >
+                  {:else if item.placement.kind === 'changed'}
+                    <span
+                      class="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                      title="The commented code changed after this comment">Code changed</span
+                    >
+                  {/if}
+                  <a
+                    href={threadGithubLink(item.thread, prUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="relative z-10 ml-auto text-[10px] text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    GitHub
+                  </a>
+                </div>
+                <p class="mt-1 line-clamp-3 text-foreground/80">{threadSummary(item.thread)}</p>
+                <p class="mt-1 text-[10px] text-muted-foreground">
+                  {firstComment?.author ?? 'Unknown'}
+                  {#if firstComment?.created_at}
+                    · {formatRelativeTime(firstComment.created_at)}
+                  {/if}
+                  {#if item.thread.comments.length > 1}
+                    · {item.thread.comments.length} comments
+                  {/if}
+                </p>
               </li>
             {/each}
           </ul>
-        {/if}
-        <h3 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Comments ({placedThreads.length})
-        </h3>
-        {#if placedThreads.length === 0}
-          <p class="text-xs text-muted-foreground">
-            {threads.length === 0
-              ? 'This PR has no review comments.'
-              : 'No comments match the filters.'}
-          </p>
-        {/if}
-        <ul class="space-y-1.5 pb-4">
-          {#each placedThreads as item (item.id)}
-            {@const row = item.thread.thread}
-            {@const current = item.id === currentThreadId}
-            {@const firstComment = item.thread.comments[0]}
-            <li
-              data-thread-card={item.id}
-              class={[
-                'relative rounded-md border bg-card px-2.5 py-2 text-xs hover:bg-muted/60',
-                current ? 'border-blue-500 ring-1 ring-blue-500' : 'border-border',
-                row.is_resolved && !current && 'opacity-60',
-              ]}
-            >
-              <div class="flex min-w-0 flex-wrap items-center gap-1">
-                <!-- The button covers the full card. The GitHub link is above it. -->
-                <button
-                  type="button"
-                  class="min-w-0 text-left font-mono text-[11px] [overflow-wrap:anywhere] text-blue-600 after:absolute after:inset-0 dark:text-blue-400"
-                  title="Show {threadLocationLabel(item.thread)} in the diff"
-                  aria-current={current ? 'true' : undefined}
-                  onclick={() => void revealThread(item)}
-                >
-                  {sidebarLocation(item)}
-                </button>
-                {#if row.is_resolved}
-                  <span
-                    class="rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
-                    >Resolved</span
-                  >
-                {/if}
-                {#if !item.placement}
-                  <span
-                    class="rounded bg-gray-100 px-1 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-400"
-                    >Not in diff</span
-                  >
-                {:else if item.placement.kind === 'changed'}
-                  <span
-                    class="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
-                    title="The commented code changed after this comment">Code changed</span
-                  >
-                {/if}
-                <a
-                  href={threadGithubLink(item.thread, prUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="relative z-10 ml-auto text-[10px] text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  GitHub
-                </a>
-              </div>
-              <p class="mt-1 line-clamp-3 text-foreground/80">{threadSummary(item.thread)}</p>
-              <p class="mt-1 text-[10px] text-muted-foreground">
-                {firstComment?.author ?? 'Unknown'}
-                {#if firstComment?.created_at}
-                  · {formatRelativeTime(firstComment.created_at)}
-                {/if}
-                {#if item.thread.comments.length > 1}
-                  · {item.thread.comments.length} comments
-                {/if}
-              </p>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    </Pane>
+        </div>
+      </Pane>
+    {/if}
   </Splitpanes>
 </div>
 

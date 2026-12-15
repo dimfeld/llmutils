@@ -25,6 +25,20 @@ export function isClearInactiveSessionsShortcut(event: KeyboardEvent): boolean {
   );
 }
 
+/**
+ * Returns true if the event is Ctrl+\, which collapses or expands the item list on the left.
+ * It applies in text fields too, because the combination types no character.
+ */
+export function isToggleItemListShortcut(event: KeyboardEvent): boolean {
+  return (
+    event.code === 'Backslash' &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey
+  );
+}
+
 /** Returns true if the event target is a text-entry element where Ctrl+/ would type a character. */
 export function isTypingTarget(event: KeyboardEvent): boolean {
   const target = event.target;

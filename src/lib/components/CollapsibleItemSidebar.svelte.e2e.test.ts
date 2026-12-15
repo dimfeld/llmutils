@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import CollapsibleItemSidebarTestHost from './CollapsibleItemSidebarTestHost.svelte';
@@ -16,6 +16,24 @@ test('starts expanded and can collapse and expand again', async () => {
   await expect.element(page.getByText('Main contents')).toBeVisible();
 
   await page.getByRole('button', { name: 'Expand Test items' }).click();
+  await expect.element(sidebarContents).toBeVisible();
+});
+
+test('collapses and expands with Ctrl+\\', async () => {
+  await page.viewport(1024, 768);
+  render(CollapsibleItemSidebarTestHost);
+  const sidebarContents = page.getByText('Sidebar contents');
+  await expect.element(sidebarContents).toBeVisible();
+
+  await userEvent.keyboard('{Control>}\\{/Control}');
+  await expect.element(sidebarContents).not.toBeInTheDocument();
+
+  await userEvent.keyboard('{Control>}\\{/Control}');
+  await expect.element(sidebarContents).toBeVisible();
+
+  // A small screen has no button to bring the list back.
+  await page.viewport(400, 768);
+  await userEvent.keyboard('{Control>}\\{/Control}');
   await expect.element(sidebarContents).toBeVisible();
 });
 

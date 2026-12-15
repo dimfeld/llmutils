@@ -243,7 +243,7 @@ Project-wide PR data is managed via remote functions in `src/lib/remote/project_
 - **Source of the diff** (`src/lib/server/pr_diff.ts`): No review guide, checkout, or workspace is necessary. `loadPrDiff` fetches the PR's `base_sha` and `head_sha` into the object store of the project's primary workspace (or last git root), and then uses `git diff` from the merge base, and `git cat-file` for file contents. The fetch makes no refs and does not touch the working copy, so it is safe in a clone that is in use. Git's object store is the cache, so the DB does not store the diff. Without a usable clone, the diff comes from the GitHub compare API; then unchanged lines cannot be expanded.
 - **Components**: `PrDiffTab.svelte` loads the diff and shows a **Load new diff** button when the PR head moves. `PrDiffView.svelte` shows the diff. It shares `ReviewGuideFilesView`, `ReviewFileTree`, and `DiffStyleToggle` with the review guide. Files with more than 2000 changed lines start closed.
 - **Review threads in the diff** (`src/lib/utils/pr_diff_threads.ts`): Each thread is an annotation on its line. GitHub gives no current line for most outdated threads, so `relocateThreadLine` finds the commented code in the current file from the diff hunk that is stored with the comment. These threads also show the original hunk, so the reader can compare the old and the current code. A thread on a line that the diff does not show goes to the closest line that it does show, with a note. Threads on files that are not in the diff are in a section below the files.
-- **Moving between comments**: The sidebar lists the threads in diff order. Click a card, use the arrow buttons, or press `n` / `p`. **My comments** and **Hide resolved** filter the diff, the sidebar, and the navigation. After a jump the view holds the thread in place for a short time, because diffs near it render late and change height.
+- **Moving between comments**: The sidebar lists the threads in diff order. It starts closed; the **Comments** button toggles it, and turning on **My comments** opens it. Click a card, use the arrow buttons, or press `n` / `p`. **My comments** and **Hide resolved** filter the diff, the sidebar, and the navigation. After a jump the view holds the thread in place for a short time, because diffs near it render late and change height.
 - **New comments and reviews**: The gutter `+` button (click, or drag for more than one line) opens `NewReviewIssueModal`, and **Submit review** opens `SubmitReviewDialog`. Both are the review guide dialogs, with `noun="comment"`. The comments are `review_issue` rows in a `manual` review (`review.kind`), so the commands in `pr_review_submission.remote.ts` work without changes. `openPrDraftReview` gets or creates the manual review for the PR and the head commit on the screen. Line numbers are only correct on that commit, so when the PR gets new commits, unsent comments stay with their version and `PrDiffTab` shows a **Show that version** button. After a submit, the tab refreshes the PR from GitHub, and the sent comments come back as review threads. Render dialogs outside the `@container` element, because containment changes `position: fixed`.
 - **Viewed files**: `pr_viewed_file` stores the hash of the patch that the user saw. The mark goes away when the patch of the file changes. A rebase that only moves line numbers keeps it.
 - **Annotation context and state**: `Diff.svelte` mounts annotations by hand with the context of the diff component, so annotation content can use context-based components such as tooltips. `ReviewGuideFilesView` keeps the annotation array of a file while its content is the same, because a new array mounts the annotations again and would discard a reply in progress.
@@ -793,22 +793,23 @@ Row components (`SessionRow`, `PlanRow`, `ActivePlanRow`) have `data-list-item-i
 
 The root layout (`+layout.svelte`) registers a `<svelte:window onkeydown>` handler for global keyboard shortcuts:
 
-| Shortcut                       | Action                                     | Context                                                                                |
-| ------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project | Always active, even in text inputs                                                     |
-| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects    | Always active; when on "All Projects", behaves same as Cmd+K                           |
-| **Ctrl+/**                     | Focus the search input on the Plans tab    | Suppressed when focus is in a text input, textarea, select, or contenteditable element |
-| **Cmd+E**                      | Open the End Session confirmation          | Session detail page for an active session; Enter confirms, Escape cancels              |
-| **Alt/Option+C**               | Clear inactive sessions                    | Sessions page, also in text fields (it never types "ç")                                |
-| **Ctrl+1**                     | Navigate to Sessions tab                   | Always active, even in text inputs                                                     |
-| **Ctrl+2**                     | Navigate to Active Work tab                | Always active                                                                          |
-| **Ctrl+3**                     | Navigate to Shepherd tab                   | Always active                                                                          |
-| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)  | Plans tab on All Projects                                                              |
-| **Ctrl+5**                     | Navigate to Plans tab (numeric projects)   | Pull Requests tab on All Projects                                                      |
-| **Ctrl+6**                     | Navigate to Pull Requests tab              | Activity tab on All Projects                                                           |
-| **Ctrl+7**                     | Navigate to Activity tab                   | Inbox tab on All Projects                                                              |
-| **Ctrl+8**                     | Navigate to Inbox tab                      | Numeric projects only; does nothing on All Projects                                    |
-| **Ctrl+9**                     | Navigate to Settings tab                   | Numeric projects only; does nothing on All Projects                                    |
+| Shortcut                       | Action                                     | Context                                                                                 |
+| ------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project | Always active, even in text inputs                                                      |
+| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects    | Always active; when on "All Projects", behaves same as Cmd+K                            |
+| **Ctrl+/**                     | Focus the search input on the Plans tab    | Suppressed when focus is in a text input, textarea, select, or contenteditable element  |
+| **Cmd+E**                      | Open the End Session confirmation          | Session detail page for an active session; Enter confirms, Escape cancels               |
+| **Alt/Option+C**               | Clear inactive sessions                    | Sessions page, also in text fields (it never types "ç")                                 |
+| `Ctrl+\`                       | Collapse or expand the item list           | Sessions, Active Work, Plans, and Pull Requests; `CollapsibleItemSidebar`, wide screens |
+| **Ctrl+1**                     | Navigate to Sessions tab                   | Always active, even in text inputs                                                      |
+| **Ctrl+2**                     | Navigate to Active Work tab                | Always active                                                                           |
+| **Ctrl+3**                     | Navigate to Shepherd tab                   | Always active                                                                           |
+| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)  | Plans tab on All Projects                                                               |
+| **Ctrl+5**                     | Navigate to Plans tab (numeric projects)   | Pull Requests tab on All Projects                                                       |
+| **Ctrl+6**                     | Navigate to Pull Requests tab              | Activity tab on All Projects                                                            |
+| **Ctrl+7**                     | Navigate to Activity tab                   | Inbox tab on All Projects                                                               |
+| **Ctrl+8**                     | Navigate to Inbox tab                      | Numeric projects only; does nothing on All Projects                                     |
+| **Ctrl+9**                     | Navigate to Settings tab                   | Numeric projects only; does nothing on All Projects                                     |
 
 Tab navigation uses `goto()` with `projectUrl()` to build the correct route for the current project context.
 

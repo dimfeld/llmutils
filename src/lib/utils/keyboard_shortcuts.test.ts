@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import {
   isClearInactiveSessionsShortcut,
   isEndSessionShortcut,
+  isToggleItemListShortcut,
   isTypingTarget,
   handleGlobalShortcuts,
 } from './keyboard_shortcuts.js';
@@ -70,6 +71,18 @@ describe('isClearInactiveSessionsShortcut', () => {
       isClearInactiveSessionsShortcut(makeKeyEvent('KeyC', { altKey: true, metaKey: true }))
     ).toBe(false);
     expect(isClearInactiveSessionsShortcut(makeKeyEvent('KeyV', { altKey: true }))).toBe(false);
+  });
+});
+
+describe('isToggleItemListShortcut', () => {
+  test('returns true only for Ctrl+\\', () => {
+    expect(isToggleItemListShortcut(makeKeyEvent('Backslash', { ctrlKey: true }))).toBe(true);
+    expect(isToggleItemListShortcut(makeKeyEvent('Backslash'))).toBe(false);
+    expect(isToggleItemListShortcut(makeKeyEvent('Backslash', { metaKey: true }))).toBe(false);
+    expect(
+      isToggleItemListShortcut(makeKeyEvent('Backslash', { ctrlKey: true, shiftKey: true }))
+    ).toBe(false);
+    expect(isToggleItemListShortcut(makeKeyEvent('Slash', { ctrlKey: true }))).toBe(false);
   });
 });
 

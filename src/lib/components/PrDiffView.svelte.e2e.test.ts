@@ -112,6 +112,10 @@ function renderView(props: Record<string, unknown> = {}) {
   });
 }
 
+async function openCommentList(): Promise<void> {
+  await page.getByRole('button', { name: 'Comments', exact: true }).click();
+}
+
 function currentCard(): string | undefined {
   return document.querySelector<HTMLElement>('[data-thread-card]:has([aria-current])')?.dataset
     .threadCard;
@@ -126,6 +130,7 @@ describe('PrDiffView', () => {
 
   test('shows threads in the diff and goes between them with the keyboard', async () => {
     renderView();
+    await openCommentList();
     await expect.element(page.getByText('Comment – of 3')).toBeInTheDocument();
     await expect
       .poll(
@@ -162,10 +167,26 @@ describe('PrDiffView', () => {
       [...document.querySelectorAll<HTMLElement>('[data-thread-card]')].map(
         (card) => card.dataset.threadCard
       );
-    expect(cards()).toEqual(['T1', 'T2', 'T3']);
+    const toggle = page.getByRole('button', { name: 'Comments', exact: true });
+    const paneWidths = () =>
+      [...document.querySelectorAll<HTMLElement>('.splitpanes__pane')].map((pane) =>
+        Math.round(parseFloat(pane.style.width))
+      );
+    // The comment list starts closed, and the diff uses the full width.
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(cards()).toEqual([]);
+    await expect.poll(paneWidths).toEqual([100]);
 
+    // This filter opens the list.
     await page.getByRole('button', { name: 'My comments (2)' }).click();
-    expect(cards()).toEqual(['T1', 'T3']);
+    await expect.poll(cards).toEqual(['T1', 'T3']);
+    await expect.poll(paneWidths).toEqual([75, 25]);
+
+    await toggle.click();
+    await expect.poll(cards).toEqual([]);
+    await expect.poll(paneWidths).toEqual([100]);
+    await toggle.click();
+    await expect.poll(cards).toEqual(['T1', 'T3']);
     await expect.poll(() => document.querySelector('[data-review-thread="T2"]')).toBeNull();
 
     await page.getByRole('button', { name: 'Hide resolved' }).click();
@@ -174,6 +195,7 @@ describe('PrDiffView', () => {
 
   test('opens the thread from the URL', async () => {
     renderView({ focusThreadId: 'T2' });
+    await openCommentList();
     await expect.poll(currentCard).toBe('T2');
   });
 
@@ -272,6 +294,7 @@ describe('PrDiffView', () => {
   test('edits and deletes an unsent comment in the diff', async () => {
     const onDraftsChanged = vi.fn(async () => {});
     renderView({ onDraftsChanged, draftComments: [draft] });
+    await openCommentList();
     await page.getByRole('button', { name: 'b.ts:2', exact: true }).click();
     await expect.poll(currentCard).toBe('draft:50');
     await expect
@@ -311,6 +334,7 @@ describe('PrDiffView', () => {
       appendedCount: 0,
     });
     renderView({ onReviewSubmitted, draftComments: [draft], currentHeadSha: 'a'.repeat(40) });
+    await openCommentList();
 
     await page.getByRole('button', { name: 'Submit review (1)' }).click();
     await page.getByRole('radio', { name: 'APPROVE' }).click();

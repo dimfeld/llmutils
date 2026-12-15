@@ -5,6 +5,7 @@
   import { afterNavigate } from '$app/navigation';
   import type { Snippet } from 'svelte';
   import { cn } from '$lib/utils.js';
+  import { isToggleItemListShortcut } from '$lib/utils/keyboard_shortcuts.js';
 
   let {
     label,
@@ -40,8 +41,18 @@
     mobileListOpen = false;
   });
 
+  function handleKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.repeat || !isToggleItemListShortcut(event)) return;
+    // Small screens show one pane at a time and have no collapse control (Tailwind `md`).
+    if (!window.matchMedia('(min-width: 48rem)').matches) return;
+    event.preventDefault();
+    expanded = !expanded;
+  }
+
   let showListOnMobile = $derived(!detailActive || mobileListOpen);
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="flex h-full min-h-0 w-full">
   {#if expanded}
@@ -57,6 +68,7 @@
         type="button"
         class="absolute top-2 right-0 z-20 hidden size-7 translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm hover:bg-gray-100 hover:text-foreground md:flex dark:hover:bg-gray-800"
         aria-label={`Collapse ${label}`}
+        title={`Collapse ${label} (Ctrl+\\)`}
         aria-expanded="true"
         onclick={() => (expanded = false)}
       >
@@ -70,6 +82,7 @@
         type="button"
         class="absolute top-2 left-2 z-20 flex size-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
         aria-label={`Expand ${label}`}
+        title={`Expand ${label} (Ctrl+\\)`}
         aria-expanded="false"
         onclick={() => (expanded = true)}
       >
