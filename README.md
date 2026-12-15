@@ -140,7 +140,7 @@ The web server starts each run as `tim triage-bot run <runId>`. You do not usual
 
 ### Boardflow inbox
 
-The web server can watch your Boardflow inbox (mentions, replies, assignments, and status changes) and show it on the **Inbox** tab. One tim project handles the whole inbox. Set it in the global config (`~/.config/tim/config.yml`):
+The web server can watch your Boardflow inbox (mentions, replies, assignments, and status changes) and show it on the **Inbox** tab. tim skips GitHub review requests in this inbox. One tim project handles the whole inbox. Set it in the global config (`~/.config/tim/config.yml`):
 
 ```yaml
 boardflowInbox:

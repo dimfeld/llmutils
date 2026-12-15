@@ -114,6 +114,27 @@ describe('Boardflow inbox DB', () => {
     ).toEqual(['in_2']);
   });
 
+  test('ignores the review.requested event type and closes stored matches on an incomplete poll', () => {
+    const storedRequest = makeInboxItem('in_stored', { reason: 'review_request' });
+    const newRequest = makeInboxItem('in_new', { eventType: 'review.requested' });
+    const otherRequest = makeInboxItem('in_other', { reason: 'review_request' });
+    syncBoardflowInboxItems(db, projectId, [storedRequest, otherRequest], { complete: true });
+    db.prepare('UPDATE boardflow_inbox_item SET event_type = ? WHERE board_item_id = ?').run(
+      'review.requested',
+      storedRequest.id
+    );
+    storedRequest.event.type = 'review.requested';
+
+    const result = syncBoardflowInboxItems(db, projectId, [storedRequest, newRequest], {
+      complete: false,
+    });
+    expect(result).toEqual({ newItems: 0, acknowledgedItems: 1, changed: true });
+    expect(
+      listOpenBoardflowInboxThreads(db, projectId)[0].items.map((item) => item.board_item_id)
+    ).toEqual([otherRequest.id]);
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);
+  });
+
   test('stores a readable detail of each event and fills it in for older rows', () => {
     const statusChange = makeInboxItem('in_1', {
       reason: 'status_change',

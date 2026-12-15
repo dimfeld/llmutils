@@ -118,10 +118,13 @@ export interface SyncBoardflowInboxResult {
   changed: boolean;
 }
 
+const IGNORED_REVIEW_REQUEST_EVENT_TYPE = 'review.requested';
+
 /**
  * Store the open inbox items that Boardflow returned. When `complete` is true, the list has
  * all open items, so local items that are not in it are marked as acknowledged (the user
- * handled them somewhere else). Items whose actor is the user (`selfPersonId`) are skipped.
+ * handled them somewhere else). GitHub review requests are skipped and closed locally
+ * even on an incomplete poll. Items from the user are skipped except assignments.
  */
 export function syncBoardflowInboxItems(
   db: Database,
@@ -161,6 +164,9 @@ export function syncBoardflowInboxItems(
       `);
 
       for (const item of items) {
+        if (item.event.type === IGNORED_REVIEW_REQUEST_EVENT_TYPE) {
+          continue;
+        }
         if (
           options.selfPersonId &&
           item.event.actor.person?.id === options.selfPersonId &&
@@ -227,25 +233,29 @@ export function syncBoardflowInboxItems(
       }
 
       let acknowledgedItems = 0;
-      if (options.complete) {
-        const open = db
-          .prepare(
-            'SELECT id, board_item_id, thread_row_id FROM boardflow_inbox_item WHERE project_id = ? AND acknowledged_at IS NULL'
-          )
-          .all(projectId) as Array<{ id: number; board_item_id: string; thread_row_id: number }>;
-        const acknowledge = db.prepare(
-          `UPDATE boardflow_inbox_item SET acknowledged_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
-        );
-        for (const row of open) {
-          if (!openIds.has(row.board_item_id)) {
-            acknowledge.run(row.id);
-            acknowledgedItems += 1;
-            touchedThreads.add(row.thread_row_id);
-          }
+      const open = db
+        .prepare(
+          `SELECT id, board_item_id, thread_row_id FROM boardflow_inbox_item
+           WHERE project_id = ? AND acknowledged_at IS NULL
+             AND (? OR event_type = ?)`
+        )
+        .all(projectId, options.complete, IGNORED_REVIEW_REQUEST_EVENT_TYPE) as Array<{
+        id: number;
+        board_item_id: string;
+        thread_row_id: number;
+      }>;
+      const acknowledge = db.prepare(
+        `UPDATE boardflow_inbox_item SET acknowledged_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
+      );
+      for (const row of open) {
+        if (!openIds.has(row.board_item_id)) {
+          acknowledge.run(row.id);
+          acknowledgedItems += 1;
+          touchedThreads.add(row.thread_row_id);
         }
-        if (acknowledgedItems > 0) {
-          changed = true;
-        }
+      }
+      if (acknowledgedItems > 0) {
+        changed = true;
       }
 
       for (const threadRowId of touchedThreads) {
