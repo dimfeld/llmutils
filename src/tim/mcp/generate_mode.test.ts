@@ -458,6 +458,41 @@ describe('tim MCP generate mode helpers', () => {
     );
   });
 
+  describe.each([
+    { name: 'loadResearchPrompt', load: loadResearchPrompt, stepNumber: 8 },
+    { name: 'loadGeneratePrompt', load: loadGeneratePrompt, stepNumber: 6 },
+  ])('$name — Post Plan to Issue step', ({ load, stepNumber }) => {
+    const stepTitle = 'Post Plan to Issue';
+
+    test('is the last step and targets each linked issue with its tracker', async () => {
+      await writePlanFile(planPath, {
+        ...basePlan,
+        issue: [
+          'https://github.com/acme/app/issues/12',
+          'https://linear.app/acme/issue/df-3445/some-title',
+          'https://board.deviceflow.com/issues/BF-7',
+          'https://tracker.example.com/tickets/5',
+        ],
+      });
+
+      const prompt = await load({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+      const step = messageText.split(`## Step ${stepNumber}: ${stepTitle}\n`)[1];
+
+      expect(step).toBeDefined();
+      expect(step).not.toContain(`## Step ${stepNumber + 1}:`);
+      expect(step).toContain('gh issue comment "https://github.com/acme/app/issues/12"');
+      expect(step).toContain('linear issue comment add DF-3445 ');
+      expect(step).toContain('board thread reply BF-7 ');
+      expect(step).toContain('- https://tracker.example.com/tickets/5: ');
+    });
+
+    test('is omitted when the plan has no linked issue', async () => {
+      const prompt = await load({ plan: basePlan.id }, context);
+      expect(prompt.messages[0]?.content?.text).not.toContain(stepTitle);
+    });
+  });
+
   describe('issueDocPaths — Linked Issue Documents section', () => {
     test('loadResearchPrompt includes linked issue documents section with file paths and transient warning', async () => {
       context.issueDocPaths = [

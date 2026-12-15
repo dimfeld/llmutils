@@ -10,6 +10,8 @@ import {
   taskCreationRules,
 } from '../prompt.js';
 import type { TimConfig } from '../configSchema.js';
+import { parseBoardflowUrl } from '../../common/boardflow/identifiers.js';
+import { detectIssueTrackerFromUrl } from '../../common/issue_tracker/routing.js';
 import { buildPlanContext, resolvePlan } from '../plan_display.js';
 import { mcpGetPlan } from '../commands/show.js';
 import { mcpListReadyPlans } from '../commands/ready.js';
@@ -391,6 +393,52 @@ const consistencyCheckStep: WorkflowStep = {
   body: `After adding the structured tasks, re-read the entire plan file and look for any conflicting requirements between different sections. Earlier steps may have updated some parts of the document but not others, which can lead to inconsistencies between the goal, details, implementation guide, and tasks. If you find any conflicts, either reconcile them by updating the relevant sections to ensure consistency, or ask the user for clarification if the conflict represents a fundamental ambiguity in the requirements.`,
 };
 
+/** How the agent posts a comment, from a Markdown file, on one linked issue. */
+function buildIssueCommentInstruction(issueUrl: string): string {
+  const tracker = detectIssueTrackerFromUrl(issueUrl);
+  switch (tracker) {
+    case 'github':
+      return `\`gh issue comment "${issueUrl}" --body-file <file>\``;
+    case 'linear':
+      return `\`linear issue comment add ${extractLinearIssueKey(issueUrl) ?? `"${issueUrl}"`} --yes --body-file <file>\``;
+    case 'boardflow':
+      return `\`board thread reply ${parseBoardflowUrl(issueUrl)?.identifier ?? `"${issueUrl}"`} --body-file <file>\``;
+    default:
+      return 'use the CLI or MCP tools available for this issue tracker';
+  }
+}
+
+/** The final step, which is present only when the plan is linked to at least one issue. */
+function buildPostPlanSteps(
+  plan: { issue?: string[] } | undefined,
+  allowMultiplePlans: boolean
+): WorkflowStep[] {
+  const issueUrls = [...new Set((plan?.issue ?? []).map((url) => url.trim()).filter(Boolean))];
+  if (issueUrls.length === 0) {
+    return [];
+  }
+
+  const splitNote = allowMultiplePlans
+    ? `
+
+If you split the plan, post one comment for the whole split on the issues listed above: the overall approach, then each child plan in order with its title, scope, dependencies, and child issue link if it has one. Do not also post comments on the child issues.`
+    : '';
+
+  return [
+    {
+      title: 'Post Plan to Issue',
+      summary: 'post the finalized implementation plan as a comment on each linked issue',
+      body: `Once the plan is final, with its tasks added and no open questions, post the implementation plan as a comment on each linked issue:
+
+${issueUrls.map((url) => `- ${url}: ${buildIssueCommentInstruction(url)}`).join('\n')}
+
+Re-read the plan file and write the comment from its final content, as Markdown in a temporary file outside the repository. The readers are people who follow the issue and cannot see the plan file, so the comment must make sense on its own. Include the goal and expected behavior, the implementation approach with its important decisions and scope boundaries, and the list of tasks. Leave out the raw research notes, local file system paths outside the repository, and any secrets.${splitNote}
+
+This step is part of the workflow, so you do not need to ask for separate approval to post. Post one comment per issue, and do not change the issue's description, status, or other fields. If a comment fails to post, tell the user which issue failed and why; the plan itself is still complete.`,
+    },
+  ];
+}
+
 const planOnlyRule =
   'Do not implement the feature or change source files during planning; writing to the plan file is expected.';
 
@@ -451,6 +499,7 @@ If the user requests changes, ask more clarifying questions if the requested cha
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
     buildAddTasksStep(allowMultiplePlans),
     consistencyCheckStep,
+    ...buildPostPlanSteps(plan, allowMultiplePlans),
   ];
 
   const text = `You are generating a tim implementation plan. tim is a tool for managing step-by-step project plans. Below is a description of an upcoming feature that you will analyze and prepare a plan for.
@@ -612,6 +661,7 @@ export async function loadGeneratePrompt(
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
     buildAddTasksStep(allowMultiplePlans),
     consistencyCheckStep,
+    ...buildPostPlanSteps(currentPlan, allowMultiplePlans),
   ];
 
   const projectDescription = contextBlock ? `# Project Description\n\n${contextBlock}\n` : '';

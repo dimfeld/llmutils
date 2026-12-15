@@ -472,6 +472,8 @@ The main workflow is:
 
    For Linear-linked plans, generation can include native Linear Documents attached to the issue or its project. tim lists the available documents with all selected by default, downloads the selected markdown into the transient, git-excluded `.tim/issue-docs/<planId>/` cache, and references those files in the generate prompt. Non-interactive generation includes all discovered documents automatically. Only Linear Documents with markdown content are included; external-link attachments are not downloaded.
 
+   When the plan is linked to an issue (GitHub, Linear, or Boardflow), the agent posts the final implementation plan as a comment on that issue as its last step. If the plan was split, the comment describes all child plans.
+
    Click **End Session** when the plan has the right structure and tasks.
 
 4. **Run the agent**
