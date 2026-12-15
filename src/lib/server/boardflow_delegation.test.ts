@@ -54,12 +54,20 @@ describe('Boardflow delegation actions', () => {
   let simpleSet: string[];
   let activePlans: Set<string>;
   let existingPlan: { tasks: number; simple: boolean; status?: 'pending' | 'done' } | null;
+  let issueLabels: string[];
+  let labelRequests: Array<{ threadId: string; credentialsProjectId: number | null }>;
+  let importProjectIds: number[];
 
   function deps(overrides: Partial<BoardflowDelegationDeps> = {}): BoardflowDelegationDeps {
     return {
       getConfig: async () => ({ boardflowDelegation: { project: 'github.com__owner__repo' } }),
+      getIssueLabels: async (threadId, credentialsProjectId) => {
+        labelRequests.push({ threadId, credentialsProjectId });
+        return issueLabels;
+      },
       importIssue: async (_db, importProjectId, identifier, simple) => {
         imports.push({ identifier, simple });
+        importProjectIds.push(importProjectId);
         // Like the real import: a plan that links to the issue keeps its simple flag.
         nonSyncedUpsertPlan(db, importProjectId, {
           uuid: 'plan-bf-12',
@@ -98,6 +106,9 @@ describe('Boardflow delegation actions', () => {
     simpleSet = [];
     activePlans = new Set();
     existingPlan = null;
+    issueLabels = [];
+    labelRequests = [];
+    importProjectIds = [];
     resetLaunchLockState();
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -256,6 +267,131 @@ describe('Boardflow delegation actions', () => {
     );
     expect(processed.actionResult).toMatch(/^error: no tim project handles Boardflow delegations/);
     expect(imports).toEqual([]);
+  });
+
+  describe('label projects', () => {
+    let boardflowProjectId: number;
+
+    beforeEach(() => {
+      boardflowProjectId = getOrCreateProject(db, 'github.com__owner__boardflow').id;
+      recordWorkspace(db, {
+        projectId: boardflowProjectId,
+        workspacePath: '/work/boardflow',
+        workspaceType: 'primary',
+      });
+    });
+
+    function labelConfig(): BoardflowDelegationDeps['getConfig'] {
+      return async () => ({
+        boardflowDelegation: {
+          project: 'github.com__owner__repo',
+          labelProjects: [
+            { label: 'Boardflow', project: 'github.com__owner__boardflow' },
+            { label: 'other', project: projectId },
+          ],
+        },
+      });
+    }
+
+    test('a matching label sends the issue to its project, and case is ignored', async () => {
+      issueLabels = ['bug', 'boardflow'];
+      const [processed] = await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'run', label: 'Run it' })],
+        deps({ getConfig: labelConfig() })
+      );
+
+      expect(processed.actionResult).toBe('agent_started');
+      expect(labelRequests).toEqual([{ threadId: 't_abc', credentialsProjectId: projectId }]);
+      expect(importProjectIds).toEqual([boardflowProjectId]);
+      expect(spawned).toEqual([{ step: 'agent', planId: 7, cwd: '/work/boardflow' }]);
+    });
+
+    test('the first matching entry wins', async () => {
+      issueLabels = ['other', 'Boardflow'];
+      await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'import', label: 'Import' })],
+        deps({ getConfig: labelConfig() })
+      );
+      expect(importProjectIds).toEqual([boardflowProjectId]);
+    });
+
+    test('an issue without a matching label goes to the default project', async () => {
+      issueLabels = ['bug'];
+      await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'import', label: 'Import' })],
+        deps({ getConfig: labelConfig() })
+      );
+      expect(importProjectIds).toEqual([projectId]);
+    });
+
+    test('a label project works without a default project', async () => {
+      issueLabels = ['boardflow'];
+      const getConfig: BoardflowDelegationDeps['getConfig'] = async () => ({
+        boardflowDelegation: {
+          labelProjects: [{ label: 'boardflow', project: boardflowProjectId }],
+        },
+      });
+      await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'import', label: 'Import' })],
+        deps({ getConfig })
+      );
+      expect(labelRequests).toEqual([{ threadId: 't_abc', credentialsProjectId: null }]);
+      expect(importProjectIds).toEqual([boardflowProjectId]);
+
+      issueLabels = [];
+      const [unmatched] = await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'import', label: 'Import' }, { id: 'ev_2', seq: 11 })],
+        deps({ getConfig })
+      );
+      expect(unmatched.actionResult).toMatch(/^error: no tim project handles/);
+    });
+
+    test('does not read labels when no label projects are set', async () => {
+      await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'import', label: 'Import' })],
+        deps()
+      );
+      expect(labelRequests).toEqual([]);
+      expect(importProjectIds).toEqual([projectId]);
+    });
+
+    test('fails for a missing label project or a label read error', async () => {
+      issueLabels = ['boardflow'];
+      const [missing] = await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'run', label: 'Run' })],
+        deps({
+          getConfig: async () => ({
+            boardflowDelegation: {
+              project: projectId,
+              labelProjects: [{ label: 'boardflow', project: 'github.com__owner__missing' }],
+            },
+          }),
+        })
+      );
+      expect(missing.actionResult).toBe(
+        'error: the tim project github.com__owner__missing for the Boardflow label "boardflow" does not exist'
+      );
+
+      const [readError] = await processBoardflowAgentEvents(
+        db,
+        [delegatedEvent({ value: 'run', label: 'Run' }, { id: 'ev_2', seq: 11 })],
+        deps({
+          getConfig: labelConfig(),
+          getIssueLabels: async () => {
+            throw new Error('Boardflow is down');
+          },
+        })
+      );
+      expect(readError.actionResult).toBe('error: Boardflow is down');
+      expect(imports).toEqual([]);
+    });
   });
 
   test('resolveBoardflowDelegationProjectId falls back to the inbox project', () => {

@@ -344,6 +344,39 @@
               "minLength": 1
             }
           ]
+        },
+        "labelProjects": {
+          "description": "Send delegated issues to a different tim project by label. The first entry whose label is on the issue wins. Issues without a matching label go to boardflowDelegation.project.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A Boardflow label name. Case is ignored."
+              },
+              "project": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ],
+                "description": "The tim project that handles delegated issues with this label: a project ID or a repository ID"
+              }
+            },
+            "required": [
+              "label",
+              "project"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

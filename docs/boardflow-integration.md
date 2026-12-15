@@ -177,6 +177,18 @@ Setup:
      project: github.com__owner__repo # a repository ID or a numeric project ID
    ```
 
+8. Optional: send issues with a label to a different tim project. tim reads the labels of the issue (`GET /threads/{id}`) before the import. The first entry whose label is on the issue selects the project. Case is ignored. An issue without a matching label goes to `boardflowDelegation.project`. When no entry matches and no default project is set, the action fails.
+
+   ```yaml
+   boardflowDelegation:
+     project: github.com__owner__repo
+     labelProjects:
+       - label: boardflow
+         project: github.com__owner__boardflow
+   ```
+
+   tim reads the labels with the credentials of the default project (see [Setup](#setup)). When tim cannot read the labels, or the project of the matching entry does not exist, the result is `error: ...` and tim does not import the issue.
+
 Delegation actions:
 
 | Value    | What tim does                                                                                             |

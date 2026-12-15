@@ -731,6 +731,23 @@ export const timConfigSchema = z
           .describe(
             'The tim project that handles issues delegated to the tim agent in Boardflow: a project ID or a repository ID. Default: boardflowInbox.project'
           ),
+        labelProjects: z
+          .array(
+            z
+              .object({
+                label: z.string().min(1).describe('A Boardflow label name. Case is ignored.'),
+                project: z
+                  .union([z.number().int().positive(), z.string().min(1)])
+                  .describe(
+                    'The tim project that handles delegated issues with this label: a project ID or a repository ID'
+                  ),
+              })
+              .strict()
+          )
+          .optional()
+          .describe(
+            'Send delegated issues to a different tim project by label. The first entry whose label is on the issue wins. Issues without a matching label go to boardflowDelegation.project.'
+          ),
       })
       .strict()
       .optional()

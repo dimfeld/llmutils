@@ -1,6 +1,8 @@
 import type { Database } from 'bun:sqlite';
 
 import type { BoardflowAgentEvent } from '$common/boardflow/agent_webhook.js';
+import { BoardflowApi } from '$common/boardflow/api.js';
+import { getBoardflowCredentials } from '$common/boardflow/credentials.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { resolveBoardflowInboxProjectId } from '$tim/boardflow_inbox/settings.js';
 import {
@@ -55,6 +57,11 @@ export type BoardflowDelegationStep = 'agent' | 'generate';
 export interface BoardflowDelegationDeps {
   /** The global config, for the project that handles delegations. */
   getConfig: () => Promise<Pick<TimConfig, 'boardflowDelegation' | 'boardflowInbox'>>;
+  /**
+   * The label names of an issue thread. Only called when `boardflowDelegation.labelProjects` is
+   * set. `credentialsProjectId` is the project whose `.env` file can hold the credentials.
+   */
+  getIssueLabels: (threadId: string, credentialsProjectId: number | null) => Promise<string[]>;
   /** Import the issue as a plan (or update the plan that links to it) and return the plan. */
   importIssue: (
     db: Database,
@@ -107,6 +114,14 @@ export function defaultBoardflowDelegationDeps(
 ): BoardflowDelegationDeps {
   return {
     getConfig: async () => (await getServerContext()).config,
+    getIssueLabels: async (threadId, credentialsProjectId) => {
+      const credentials = await getBoardflowCredentials(credentialsProjectId ?? undefined);
+      if (!credentials) {
+        throw new Error('Boardflow credentials are not configured');
+      }
+      const thread = await new BoardflowApi(credentials).getThread(threadId);
+      return thread.labels.map((label) => label.name);
+    },
     importIssue: defaultImportIssue,
     setPlanSimple: async (db, projectId, planUuid) => {
       await updatePlanMetadataFromWeb(db, { projectId, planUuid, simple: true });
@@ -124,6 +139,44 @@ export function resolveBoardflowDelegationProjectId(
 ): number | null {
   const project = config.boardflowDelegation?.project ?? config.boardflowInbox?.project;
   return project === undefined ? null : resolveBoardflowInboxProjectId(db, project);
+}
+
+/**
+ * The ID of the tim project that handles one delegated issue. The first entry of
+ * `boardflowDelegation.labelProjects` whose label is on the issue selects the project. Otherwise
+ * the default project of {@link resolveBoardflowDelegationProjectId} handles it. Throws when the
+ * selected project does not exist or when no project is configured.
+ */
+export async function resolveBoardflowDelegationProjectIdForIssue(
+  db: Database,
+  config: Pick<TimConfig, 'boardflowDelegation' | 'boardflowInbox'>,
+  threadId: string,
+  getIssueLabels: BoardflowDelegationDeps['getIssueLabels']
+): Promise<{ projectId: number; label: string | null }> {
+  const defaultProjectId = resolveBoardflowDelegationProjectId(db, config);
+  const labelProjects = config.boardflowDelegation?.labelProjects ?? [];
+  if (labelProjects.length > 0) {
+    const issueLabels = new Set(
+      (await getIssueLabels(threadId, defaultProjectId)).map((name) => name.toLowerCase())
+    );
+    const match = labelProjects.find((entry) => issueLabels.has(entry.label.toLowerCase()));
+    if (match) {
+      const projectId = resolveBoardflowInboxProjectId(db, match.project);
+      if (projectId === null) {
+        throw new Error(
+          `the tim project ${match.project} for the Boardflow label "${match.label}" does not exist`
+        );
+      }
+      return { projectId, label: match.label };
+    }
+  }
+
+  if (defaultProjectId === null) {
+    throw new Error(
+      'no tim project handles Boardflow delegations (set boardflowDelegation.project or boardflowInbox.project)'
+    );
+  }
+  return { projectId: defaultProjectId, label: null };
 }
 
 const ACTIONABLE_PLAN_STATUSES = new Set(['pending', 'queued', 'in_progress']);
@@ -146,10 +199,15 @@ export async function runBoardflowDelegationAction(
 
   let planUuid: string | null = null;
   try {
-    const projectId = resolveBoardflowDelegationProjectId(db, await deps.getConfig());
-    if (projectId === null) {
-      throw new Error(
-        'no tim project handles Boardflow delegations (set boardflowDelegation.project or boardflowInbox.project)'
+    const { projectId, label } = await resolveBoardflowDelegationProjectIdForIssue(
+      db,
+      await deps.getConfig(),
+      issue.threadId,
+      deps.getIssueLabels
+    );
+    if (label !== null) {
+      console.info(
+        `[boardflow_delegation] ${issue.identifier}: the label "${label}" selects tim project ${projectId}`
       );
     }
 

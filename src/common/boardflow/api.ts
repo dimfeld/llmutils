@@ -272,6 +272,11 @@ export class BoardflowApi {
     return acknowledged;
   }
 
+  /** A thread with its first page of messages. */
+  async getThread(threadId: string): Promise<BoardflowThreadDetail> {
+    return this.request<BoardflowThreadDetail>('GET', `/threads/${encodeURIComponent(threadId)}`);
+  }
+
   /** A thread with all of its messages, oldest first. */
   async getThreadWithAllMessages(threadId: string): Promise<BoardflowThreadDetail> {
     const thread = await this.request<BoardflowThreadDetail>(
