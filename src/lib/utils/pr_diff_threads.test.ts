@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
 import type { PrReviewThreadDetail, PrReviewThreadRow } from '$tim/db/pr_status.js';
+import type { ReviewIssueRow } from '$tim/db/review.js';
 import type { ReviewFileRow } from '$tim/db/review_file.js';
-import { filterReviewThreads, placeReviewThreads } from './pr_diff_threads.js';
+import {
+  draftLocationLabel,
+  filterReviewThreads,
+  placeDraftComments,
+  placeReviewThreads,
+} from './pr_diff_threads.js';
 import { ReviewFileIndex } from './review_guide_files.js';
 import { threadSummary } from './review_threads.js';
 
@@ -210,6 +216,59 @@ describe('placeReviewThreads', () => {
     expect(placed.map((item) => item.id)).toEqual(
       [b, aLow, aHigh, outside].map((thread) => thread.thread.thread_id)
     );
+  });
+});
+
+describe('placeDraftComments', () => {
+  function makeDraft(overrides: Partial<ReviewIssueRow>): ReviewIssueRow {
+    return {
+      id: nextId++,
+      review_id: 1,
+      severity: 'minor',
+      category: 'other',
+      content: 'Draft',
+      file: 'src/a.ts',
+      line: '11',
+      start_line: null,
+      suggestion: null,
+      source: null,
+      side: 'RIGHT',
+      submittedInPrReviewId: null,
+      resolved: 0,
+      created_at: '',
+      updated_at: '',
+      ...overrides,
+    };
+  }
+
+  test('puts comments on their line and side, in reading order', () => {
+    const left = makeDraft({ line: '30', side: 'LEFT' });
+    const range = makeDraft({ start_line: '9', line: '11' });
+    const hidden = makeDraft({ line: '20' });
+    const outside = makeDraft({ file: 'src/other.ts' });
+    const file = makeFile();
+    const placed = placeDraftComments(
+      [outside, left, hidden, range],
+      new ReviewFileIndex([file]).changed,
+      [file.path]
+    );
+    const path = file.path;
+    expect(placed).toEqual([
+      {
+        comment: range,
+        placement: { path, side: 'additions', lineNumber: 11, hiddenLine: null },
+      },
+      // Line 20 shows only after the reader expands the code. The first hunk ends at line 15.
+      { comment: hidden, placement: { path, side: 'additions', lineNumber: 15, hiddenLine: 20 } },
+      { comment: left, placement: { path, side: 'deletions', lineNumber: 30, hiddenLine: null } },
+      { comment: outside, placement: null },
+    ]);
+  });
+
+  test('labels the location', () => {
+    expect(draftLocationLabel(makeDraft({ start_line: '9' }), false)).toBe('a.ts:9–11');
+    expect(draftLocationLabel(makeDraft({}), true)).toBe('src/a.ts:11');
+    expect(draftLocationLabel(makeDraft({ file: null, line: null }), true)).toBe('General comment');
   });
 });
 

@@ -2,17 +2,21 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import MessageSquare from '@lucide/svelte/icons/message-square';
+  import Send from '@lucide/svelte/icons/send';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { Pane, Splitpanes } from 'svelte-splitpanes';
   import { toast } from 'svelte-sonner';
-  import { setPrFileViewed, type PrDiff } from '$lib/remote/pr_diff.remote.js';
+  import { openPrDraftReview, setPrFileViewed, type PrDiff } from '$lib/remote/pr_diff.remote.js';
   import { isTypingTarget } from '$lib/utils/keyboard_shortcuts.js';
   import {
+    draftLocationLabel,
     filterReviewThreads,
     isLargeDiff,
+    placeDraftComments,
     placementNote,
     placeReviewThreads,
+    type PlacedDraftComment,
     type PrDiffThread,
   } from '$lib/utils/pr_diff_threads.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
@@ -27,20 +31,38 @@
   } from '$lib/utils/review_threads.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
   import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
+  import type { ReviewIssueRow } from '$tim/db/review.js';
   import {
     highlightAnnotationNode,
     type AnnotationHighlightHandle,
   } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/annotation_highlight.js';
+  import {
+    normalizeGutterRange,
+    type NormalizedGutterRange,
+  } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/new_issue_modal_utils.js';
+  import NewReviewIssueModal from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/NewReviewIssueModal.svelte';
+  import SubmitReviewDialog from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/SubmitReviewDialog.svelte';
   import DiffStyleToggle from './DiffStyleToggle.svelte';
+  import PrDraftComment from './PrDraftComment.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
   import ReviewFileTree from './ReviewFileTree.svelte';
-  import ReviewGuideFilesView from './ReviewGuideFilesView.svelte';
+  import ReviewGuideFilesView, { type GutterRange } from './ReviewGuideFilesView.svelte';
 
   interface Props {
     diff: PrDiff;
     prUrl: string;
     /** Review threads with their comments. */
     threads: PrReviewThreadDetail[];
+    /** Comments on this version of the diff that the user did not send yet. */
+    draftComments?: ReviewIssueRow[];
+    /** The newest head commit of the PR. It can be newer than the diff. */
+    currentHeadSha?: string | null;
+    /** GitHub does not permit authors to approve their own PR or request changes on it. */
+    submitAsCommentOnly?: boolean;
+    /** Runs after a draft comment was added, changed, or deleted. */
+    onDraftsChanged?: () => Promise<void>;
+    /** Runs after a review was sent to GitHub. */
+    onReviewSubmitted?: () => void;
     username?: string | null;
     planUuid?: string;
     /** False while another tab hides this view. */
@@ -53,11 +75,21 @@
     diff,
     prUrl,
     threads,
+    draftComments = [],
+    currentHeadSha = null,
+    submitAsCommentOnly = false,
+    onDraftsChanged = async () => {},
+    onReviewSubmitted,
     username = null,
     planUuid,
     active = true,
     focusThreadId = null,
   }: Props = $props();
+
+  /** The id of a draft comment in the diff. Thread ids are from GitHub and have no colon. */
+  function draftId(comment: ReviewIssueRow): string {
+    return `draft:${comment.id}`;
+  }
 
   let diffStyle = $state<'unified' | 'split'>('unified');
   let onlyMine = $state(false);
@@ -76,13 +108,13 @@
   let myThreadCount = $derived(
     threads.filter((thread) => threadHasCommentBy(thread, username)).length
   );
-  let placedThreads = $derived(
-    placeReviewThreads(
-      visibleThreads,
-      fileIndex.changed,
-      fileTree.flatMap((group) => group.paths)
-    )
+  let pathOrder = $derived(fileTree.flatMap((group) => group.paths));
+  let placedThreads = $derived(placeReviewThreads(visibleThreads, fileIndex.changed, pathOrder));
+  let placedDrafts = $derived(placeDraftComments(draftComments, fileIndex.changed, pathOrder));
+  let placedDraftsById = $derived(
+    new Map(placedDrafts.map((item) => [draftId(item.comment), item]))
   );
+  let draftsOutsideDiff = $derived(placedDrafts.filter((item) => item.placement == null));
   let placedThreadsById = $derived(new Map(placedThreads.map((item) => [item.id, item])));
   let threadsOutsideDiff = $derived(placedThreads.filter((item) => item.placement == null));
   let threadAnnotations = $derived(
@@ -92,9 +124,24 @@
         : []
     )
   );
+  let draftAnnotations = $derived(
+    placedDrafts.flatMap(({ comment, placement }) =>
+      placement
+        ? [
+            {
+              id: draftId(comment),
+              path: placement.path,
+              side: placement.side,
+              lineNumber: placement.lineNumber,
+            },
+          ]
+        : []
+    )
+  );
+  let annotations = $derived([...threadAnnotations, ...draftAnnotations]);
   let threadCountByPath = $derived.by(() => {
     const counts = new Map<string, number>();
-    for (const { path } of threadAnnotations) counts.set(path, (counts.get(path) ?? 0) + 1);
+    for (const { path } of annotations) counts.set(path, (counts.get(path) ?? 0) + 1);
     return counts;
   });
 
@@ -145,24 +192,31 @@
     step();
   }
 
-  async function revealThread(item: PrDiffThread): Promise<void> {
-    currentThreadId = item.id;
+  function revealThread(item: PrDiffThread): Promise<void> {
+    return revealComment(item.id, item.placement?.path ?? null);
+  }
+
+  function revealDraft(item: PlacedDraftComment): Promise<void> {
+    return revealComment(draftId(item.comment), item.placement?.path ?? null);
+  }
+
+  /** Go to a thread or draft comment. The path is null when the diff has no place for it. */
+  async function revealComment(id: string, path: string | null): Promise<void> {
+    currentThreadId = id;
     await tick();
     threadSidebar
-      ?.querySelector(`[data-thread-card="${CSS.escape(item.id)}"]`)
+      ?.querySelector(`[data-thread-card="${CSS.escape(id)}"]`)
       ?.scrollIntoView({ block: 'nearest' });
 
     let node: HTMLElement | null | undefined;
-    if (item.placement) {
-      visibleFilePath = item.placement.path;
-      node = await filesView?.revealCustomAnnotation(item.id, item.placement.path);
+    if (path != null) {
+      visibleFilePath = path;
+      node = await filesView?.revealCustomAnnotation(id, path);
     } else {
-      node = filesScroll?.querySelector<HTMLElement>(
-        `[data-outside-thread="${CSS.escape(item.id)}"]`
-      );
+      node = filesScroll?.querySelector<HTMLElement>(`[data-outside-thread="${CSS.escape(id)}"]`);
     }
     // A newer jump started while this one waited for the diff.
-    if (!node || currentThreadId !== item.id) return;
+    if (!node || currentThreadId !== id) return;
     const details = node.querySelector('details');
     if (details) details.open = true;
     holdThreadInPlace(node);
@@ -177,7 +231,8 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (!active || event.defaultPrevented || isTypingTarget(event)) return;
+    if (!active || newComment || submitReviewId != null) return;
+    if (event.defaultPrevented || isTypingTarget(event)) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key !== 'n' && event.key !== 'p') return;
     event.preventDefault();
@@ -237,6 +292,36 @@
     }
   }
 
+  let newComment = $state<(NormalizedGutterRange & { reviewId: number; file: string }) | null>(
+    null
+  );
+  /** The review in the open submit dialog. */
+  let submitReviewId = $state<number | null>(null);
+
+  async function openDraftReview(): Promise<number | null> {
+    try {
+      return (await openPrDraftReview({ prUrl, headSha: diff.headSha })).reviewId;
+    } catch (err) {
+      toast.error(`Failed to start a review: ${extractRemoteErrorMessage(err)}`);
+      return null;
+    }
+  }
+
+  async function addComment(file: string, range: GutterRange): Promise<void> {
+    if (newComment) return;
+    const lines = normalizeGutterRange({ ...range, side: range.side ?? 'additions' });
+    if (!lines) {
+      toast.error('A comment cannot include lines from both sides of the diff.');
+      return;
+    }
+    const reviewId = await openDraftReview();
+    if (reviewId != null) newComment = { ...lines, reviewId, file };
+  }
+
+  async function openSubmitDialog(): Promise<void> {
+    submitReviewId = await openDraftReview();
+  }
+
   function sidebarLocation(item: PrDiffThread): string {
     const { placement, thread } = item;
     if (!placement) return threadLocationLabel(thread);
@@ -277,11 +362,24 @@
   />
 {/snippet}
 
-{#snippet threadAnnotation(id: string)}
+{#snippet draftBox(item: PlacedDraftComment)}
+  <PrDraftComment
+    comment={item.comment}
+    hiddenLine={item.placement?.hiddenLine}
+    onChanged={onDraftsChanged}
+  />
+{/snippet}
+
+{#snippet commentAnnotation(id: string)}
+  {@const draft = placedDraftsById.get(id)}
   {@const item = placedThreadsById.get(id)}
   {#if item}
     <div class="mx-1 my-1 font-sans whitespace-normal" data-review-thread={id}>
       {@render threadBox(item)}
+    </div>
+  {:else if draft}
+    <div class="mx-1 my-1" data-draft-comment={draft.comment.id}>
+      {@render draftBox(draft)}
     </div>
   {/if}
 {/snippet}
@@ -338,6 +436,14 @@
         <ChevronDown class="size-4" />
       </button>
     </div>
+    <button
+      type="button"
+      class="inline-flex items-center gap-1.5 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+      onclick={() => void openSubmitDialog()}
+    >
+      <Send class="size-3.5" />
+      Submit review{draftComments.length > 0 ? ` (${draftComments.length})` : ''}
+    </button>
   </div>
 
   <Splitpanes theme="tim-split" class="min-h-0 flex-1">
@@ -383,17 +489,24 @@
             groups={fileTree}
             {viewedFiles}
             closedByDefault={largeFiles}
-            customAnnotations={threadAnnotations}
-            customAnnotation={threadAnnotation}
+            customAnnotations={annotations}
+            customAnnotation={commentAnnotation}
+            onAddComment={(path, range) => void addComment(path, range)}
             {diffStyle}
             onToggleViewed={setViewed}
           />
-          {#if threadsOutsideDiff.length > 0}
+          {#if threadsOutsideDiff.length + draftsOutsideDiff.length > 0}
             <section class="pb-6" aria-label="Comments outside the diff">
               <h3 class="pb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Comments on code that is not in the current diff ({threadsOutsideDiff.length})
+                Comments on code that is not in the current diff ({threadsOutsideDiff.length +
+                  draftsOutsideDiff.length})
               </h3>
               <div class="space-y-3">
+                {#each draftsOutsideDiff as item (item.comment.id)}
+                  <div data-outside-thread={draftId(item.comment)}>
+                    {@render draftBox(item)}
+                  </div>
+                {/each}
                 {#each threadsOutsideDiff as item (item.id)}
                   <div data-outside-thread={item.id}>
                     {@render threadBox(item)}
@@ -408,6 +521,37 @@
 
     <Pane size={25} minSize={12}>
       <div bind:this={threadSidebar} class="h-full overflow-y-auto pl-3">
+        {#if placedDrafts.length > 0}
+          <h3 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Not sent ({placedDrafts.length})
+          </h3>
+          <ul class="space-y-1.5 pb-4">
+            {#each placedDrafts as item (item.comment.id)}
+              {@const id = draftId(item.comment)}
+              {@const current = id === currentThreadId}
+              <li
+                data-thread-card={id}
+                class={[
+                  'relative rounded-md border bg-card px-2.5 py-2 text-xs hover:bg-muted/60',
+                  current
+                    ? 'border-blue-500 ring-1 ring-blue-500'
+                    : 'border-amber-400/70 dark:border-amber-600/70',
+                ]}
+              >
+                <button
+                  type="button"
+                  class="min-w-0 text-left font-mono text-[11px] [overflow-wrap:anywhere] text-blue-600 after:absolute after:inset-0 dark:text-blue-400"
+                  title="Show {draftLocationLabel(item.comment, true)} in the diff"
+                  aria-current={current ? 'true' : undefined}
+                  onclick={() => void revealDraft(item)}
+                >
+                  {draftLocationLabel(item.comment, false)}
+                </button>
+                <p class="mt-1 line-clamp-3 text-foreground/80">{item.comment.content}</p>
+              </li>
+            {/each}
+          </ul>
+        {/if}
         <h3 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Comments ({placedThreads.length})
         </h3>
@@ -485,3 +629,32 @@
     </Pane>
   </Splitpanes>
 </div>
+
+<!-- The dialogs are outside the `@container` element, because it changes `position: fixed`. -->
+{#if newComment}
+  <NewReviewIssueModal
+    open={true}
+    noun="comment"
+    reviewId={newComment.reviewId}
+    file={newComment.file}
+    startLine={newComment.startLine}
+    endLine={newComment.endLine}
+    side={newComment.side}
+    onSaved={() => void onDraftsChanged()}
+    onClose={() => (newComment = null)}
+  />
+{/if}
+
+{#if submitReviewId != null}
+  <SubmitReviewDialog
+    open={true}
+    noun="comment"
+    reviewId={submitReviewId}
+    reviewedSha={diff.headSha}
+    {currentHeadSha}
+    {submitAsCommentOnly}
+    issues={draftComments}
+    onClose={() => (submitReviewId = null)}
+    onSubmitted={() => onReviewSubmitted?.()}
+  />
+{/if}

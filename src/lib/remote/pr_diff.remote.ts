@@ -10,6 +10,12 @@ import { loadPrDiff, type PrDiffFile } from '$lib/server/pr_diff.js';
 import { getPrStatusByUrl, type PrStatusRow } from '$tim/db/pr_status.js';
 import { getPrViewedFiles, setPrFileViewed as storePrFileViewed } from '$tim/db/pr_viewed_file.js';
 import { getProject } from '$tim/db/project.js';
+import {
+  getManualReviews,
+  getOrCreateManualReview,
+  getReviewIssues,
+  type ReviewIssueRow,
+} from '$tim/db/review.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
 export interface PrDiff {
@@ -62,6 +68,52 @@ export const getPrDiff = query(prDiffSchema, async ({ prUrl, headSha }): Promise
       .map((file) => file.path),
   };
 });
+
+/** Comments that the user wrote on the diff at one commit and did not send to GitHub yet. */
+export interface PrDraftReview {
+  reviewId: number;
+  headSha: string;
+  comments: ReviewIssueRow[];
+}
+
+/** Draft reviews that have comments to send, newest first. */
+export const getPrDraftReviews = query(
+  z.object({ prUrl: z.string().url() }),
+  async ({ prUrl }): Promise<PrDraftReview[]> => {
+    const { db } = await getServerContext();
+    const status = requirePrStatus(db, prUrl);
+    return getManualReviews(db, status.pr_url).flatMap((review) => {
+      const comments = getReviewIssues(db, review.id).filter(
+        (issue) => issue.submittedInPrReviewId == null && !issue.resolved
+      );
+      return review.reviewed_sha && comments.length > 0
+        ? [{ reviewId: review.id, headSha: review.reviewed_sha, comments }]
+        : [];
+    });
+  }
+);
+
+/** Get the review that holds the user's comments on the diff at one commit. */
+export const openPrDraftReview = command(
+  prDiffSchema,
+  async ({ prUrl, headSha }): Promise<{ reviewId: number }> => {
+    const { db } = await getServerContext();
+    const status = requirePrStatus(db, prUrl);
+    const project = getProject(db, constructGitHubRepositoryId(status.owner, status.repo));
+    if (!project) {
+      error(404, 'This repository is not a tim project');
+    }
+    const review = getOrCreateManualReview(db, {
+      projectId: project.id,
+      prStatusId: status.id,
+      prUrl: status.pr_url,
+      branch: status.head_branch,
+      baseBranch: status.base_branch,
+      reviewedSha: headSha,
+    });
+    return { reviewId: review.id };
+  }
+);
 
 const viewedFileSchema = z.object({
   prUrl: z.string().url(),

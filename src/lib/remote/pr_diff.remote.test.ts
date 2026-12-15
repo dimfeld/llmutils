@@ -9,6 +9,14 @@ import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { upsertPrStatus } from '$tim/db/pr_status.js';
+import {
+  createPrReviewSubmission,
+  getLatestReviewByPrUrl,
+  getReviewsByPrUrl,
+  getReviewsForProject,
+  insertReviewIssues,
+  markIssuesSubmitted,
+} from '$tim/db/review.js';
 
 let currentDb: Database;
 const { compareCommits } = vi.hoisted(() => ({ compareCommits: vi.fn() }));
@@ -21,7 +29,12 @@ vi.mock('$common/github/octokit.js', () => ({
   getOctokit: () => ({ rest: { repos: { compareCommitsWithBasehead: compareCommits } } }),
 }));
 
-import { getPrDiff, setPrFileViewed } from './pr_diff.remote.js';
+import {
+  getPrDiff,
+  getPrDraftReviews,
+  openPrDraftReview,
+  setPrFileViewed,
+} from './pr_diff.remote.js';
 
 const PR_URL = 'https://github.com/example/repo/pull/42';
 
@@ -171,6 +184,52 @@ describe('pr_diff remote functions', () => {
   test('rejects a PR that is not in the database', async () => {
     await expect(
       invokeQuery(getPrDiff, { prUrl: PR_URL, headSha: 'b'.repeat(40) })
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('keeps one draft review for each commit, out of the lists of generated reviews', async () => {
+    const [first, second] = ['b'.repeat(40), 'c'.repeat(40)];
+    storePr('a'.repeat(40), first);
+    storeProject(clone);
+
+    const { reviewId } = await invokeCommand(openPrDraftReview, { prUrl: PR_URL, headSha: first });
+    const again = await invokeCommand(openPrDraftReview, { prUrl: PR_URL, headSha: first });
+    const other = await invokeCommand(openPrDraftReview, { prUrl: PR_URL, headSha: second });
+    expect(again.reviewId).toBe(reviewId);
+    expect(other.reviewId).not.toBe(reviewId);
+
+    // An empty draft is not shown.
+    expect(await invokeQuery(getPrDraftReviews, { prUrl: PR_URL })).toEqual([]);
+
+    const [sent, unsent] = insertReviewIssues(currentDb, {
+      reviewId,
+      issues: ['sent', 'unsent'].map((content) => ({
+        severity: 'minor' as const,
+        category: 'other' as const,
+        content,
+        file: 'a.ts',
+        line: '1',
+        side: 'RIGHT' as const,
+      })),
+    });
+    const submission = createPrReviewSubmission(currentDb, { reviewId, event: 'COMMENT' });
+    markIssuesSubmitted(currentDb, [sent.id], submission.id);
+
+    expect(await invokeQuery(getPrDraftReviews, { prUrl: PR_URL })).toEqual([
+      { reviewId, headSha: first, comments: [expect.objectContaining({ id: unsent.id })] },
+    ]);
+
+    expect(getReviewsByPrUrl(currentDb, PR_URL)).toEqual([]);
+    expect(getLatestReviewByPrUrl(currentDb, PR_URL, { status: 'complete' })).toBeNull();
+    const project = getOrCreateProject(currentDb, 'github.com__example__repo');
+    expect(getReviewsForProject(currentDb, project.id)).toEqual([]);
+    expect(getReviewsForProject(currentDb, project.id, { latestPerPr: true })).toEqual([]);
+  });
+
+  test('does not start a draft review for a repository without a project', async () => {
+    storePr(null, 'b'.repeat(40));
+    await expect(
+      invokeCommand(openPrDraftReview, { prUrl: PR_URL, headSha: 'b'.repeat(40) })
     ).rejects.toMatchObject({ status: 404 });
   });
 

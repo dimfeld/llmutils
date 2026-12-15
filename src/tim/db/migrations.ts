@@ -2045,6 +2045,27 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 78,
+    // `manual` reviews hold the comments that the user writes on the Diff tab of the PR detail
+    // page. There is one for each PR and head commit. Local-only (no sync).
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'review')) {
+        return;
+      }
+      if (!tableColumns(db, 'review').has('kind')) {
+        db.exec(
+          `ALTER TABLE review ADD COLUMN kind TEXT NOT NULL DEFAULT 'generated'
+             CHECK(kind IN ('generated', 'manual'))`
+        );
+      }
+      db.exec(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_review_manual
+           ON review(pr_url, reviewed_sha) WHERE kind = 'manual'`
+      );
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

@@ -36,6 +36,8 @@ vi.mock('$lib/remote/project_prs.remote.js', async () => {
 vi.mock('$lib/remote/pr_diff.remote.js', () => ({
   getPrDiff: vi.fn(() => ({ current: undefined, error: undefined, loading: true })),
   setPrFileViewed: vi.fn(),
+  openPrDraftReview: vi.fn(),
+  getPrDraftReviews: vi.fn(() => ({ current: [], error: undefined, loading: false })),
 }));
 
 vi.mock('$lib/remote/pr_reviews.remote.js', async () => {

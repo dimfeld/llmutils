@@ -17,11 +17,23 @@
     startLine: number;
     endLine: number;
     side: ReviewIssueSide;
+    /** What the dialog calls the new item. */
+    noun?: 'issue' | 'comment';
     onSaved: (newIssue: ReviewIssueRow) => void;
     onClose: () => void;
   }
 
-  let { open, reviewId, file, startLine, endLine, side, onSaved, onClose }: Props = $props();
+  let {
+    open,
+    reviewId,
+    file,
+    startLine,
+    endLine,
+    side,
+    noun = 'issue',
+    onSaved,
+    onClose,
+  }: Props = $props();
 
   let content = $state(untrack(() => ''));
   let suggestion = $state(untrack(() => ''));
@@ -106,7 +118,7 @@
       <form class="space-y-3 p-4" onsubmit={handleSubmit}>
         <div>
           <h2 id="new-review-issue-title" class="text-sm font-semibold text-foreground">
-            New review issue
+            New review {noun}
           </h2>
           <p class="mt-0.5 text-xs text-muted-foreground">
             <span class="font-mono">{file}:{rangeLabel}</span>
@@ -116,7 +128,7 @@
 
         <div class="space-y-1">
           <Label for="new-issue-content" class="text-[10px] text-muted-foreground">
-            Issue content
+            {noun === 'issue' ? 'Issue content' : 'Comment'}
           </Label>
           <Textarea
             id="new-issue-content"
@@ -125,7 +137,7 @@
             required
             autofocus
             class="min-h-24 text-xs"
-            placeholder="Describe the issue…"
+            placeholder={noun === 'issue' ? 'Describe the issue…' : 'Write a comment…'}
           />
         </div>
 
@@ -157,7 +169,7 @@
             Cancel
           </Button>
           <Button type="submit" size="sm" disabled={!canSave}>
-            {saving ? 'Saving…' : 'Save issue'}
+            {saving ? 'Saving…' : `Save ${noun}`}
           </Button>
         </div>
       </form>

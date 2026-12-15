@@ -3,9 +3,31 @@ import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
+import type { ReviewIssueRow } from '$tim/db/review.js';
 
-const { setPrFileViewed } = vi.hoisted(() => ({ setPrFileViewed: vi.fn() }));
-vi.mock('$lib/remote/pr_diff.remote.js', () => ({ setPrFileViewed, getPrDiff: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  setPrFileViewed: vi.fn(),
+  openPrDraftReview: vi.fn(),
+  createReviewIssue: vi.fn(),
+  updateReviewIssueFields: vi.fn(),
+  getSubmissionPartition: vi.fn(),
+  submitReviewToGitHub: vi.fn(),
+  deleteReviewIssue: vi.fn(),
+}));
+vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+  setPrFileViewed: mocks.setPrFileViewed,
+  openPrDraftReview: mocks.openPrDraftReview,
+  getPrDiff: vi.fn(),
+}));
+vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+  createReviewIssue: mocks.createReviewIssue,
+  updateReviewIssueFields: mocks.updateReviewIssueFields,
+  getSubmissionPartition: mocks.getSubmissionPartition,
+  submitReviewToGitHub: mocks.submitReviewToGitHub,
+}));
+vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
+  deleteReviewIssue: mocks.deleteReviewIssue,
+}));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   convertThreadToTask: vi.fn(),
   replyToThread: vi.fn(),
@@ -97,7 +119,9 @@ function currentCard(): string | undefined {
 
 describe('PrDiffView', () => {
   beforeEach(() => {
-    setPrFileViewed.mockReset().mockResolvedValue({ viewed: true });
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    mocks.setPrFileViewed.mockResolvedValue({ viewed: true });
+    mocks.openPrDraftReview.mockResolvedValue({ reviewId: 7 });
   });
 
   test('shows threads in the diff and goes between them with the keyboard', async () => {
@@ -180,7 +204,7 @@ describe('PrDiffView', () => {
     renderView();
     const section = () => document.querySelector('section[data-file-path="src/a.ts"]');
     await page.getByRole('checkbox', { name: 'Viewed', exact: true }).first().click();
-    expect(setPrFileViewed).toHaveBeenCalledWith({
+    expect(mocks.setPrFileViewed).toHaveBeenCalledWith({
       prUrl: 'https://github.com/example/repo/pull/42',
       path: 'src/a.ts',
       patchHash: 'hash-src/a.ts',
@@ -189,5 +213,121 @@ describe('PrDiffView', () => {
     await expect
       .poll(() => section()?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded'))
       .toBe('false');
+  });
+
+  const draft: ReviewIssueRow = {
+    id: 50,
+    review_id: 7,
+    severity: 'minor',
+    category: 'other',
+    content: 'My **draft**',
+    file: 'src/b.ts',
+    line: '2',
+    start_line: null,
+    suggestion: null,
+    source: null,
+    side: 'RIGHT',
+    submittedInPrReviewId: null,
+    resolved: 0,
+    created_at: '',
+    updated_at: '',
+  };
+
+  test('adds a comment from the diff gutter', async () => {
+    const onDraftsChanged = vi.fn(async () => {});
+    mocks.createReviewIssue.mockResolvedValue(draft);
+    renderView({ onDraftsChanged });
+
+    const findLine = (): HTMLElement | null | undefined =>
+      document
+        .querySelector('section[data-file-path="src/b.ts"] diffs-container')
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+    await expect.poll(findLine, { timeout: 10_000 }).toBeTruthy();
+    await userEvent.hover(findLine()!);
+    const findButton = (): HTMLElement | null | undefined =>
+      findLine()?.querySelector<HTMLElement>('[data-utility-button]');
+    await expect.poll(findButton).toBeTruthy();
+    await userEvent.click(findButton()!);
+
+    await expect.element(page.getByText('src/b.ts:2')).toBeInTheDocument();
+    expect(mocks.openPrDraftReview).toHaveBeenCalledWith({
+      prUrl: 'https://github.com/example/repo/pull/42',
+      headSha: 'a'.repeat(40),
+    });
+    await page.getByRole('textbox', { name: 'Comment', exact: true }).fill('My draft');
+    await page.getByRole('button', { name: 'Save comment' }).click();
+
+    await expect.poll(() => onDraftsChanged.mock.calls.length).toBe(1);
+    expect(mocks.createReviewIssue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reviewId: 7,
+        file: 'src/b.ts',
+        line: '2',
+        side: 'RIGHT',
+        content: 'My draft',
+      })
+    );
+  });
+
+  test('edits and deletes an unsent comment in the diff', async () => {
+    const onDraftsChanged = vi.fn(async () => {});
+    renderView({ onDraftsChanged, draftComments: [draft] });
+    await page.getByRole('button', { name: 'b.ts:2', exact: true }).click();
+    await expect.poll(currentCard).toBe('draft:50');
+    await expect
+      .poll(() => document.querySelector('[data-draft-comment="50"] strong')?.textContent, {
+        timeout: 10_000,
+      })
+      .toBe('draft');
+
+    await page.getByRole('button', { name: 'Edit comment' }).click();
+    await page.getByRole('textbox', { name: 'Content' }).fill('Changed');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => onDraftsChanged.mock.calls.length).toBe(1);
+    expect(mocks.updateReviewIssueFields).toHaveBeenCalledWith({
+      issueId: 50,
+      patch: { content: 'Changed' },
+    });
+
+    await page.getByRole('button', { name: 'Delete comment' }).click();
+    await expect.poll(() => onDraftsChanged.mock.calls.length).toBe(2);
+    expect(mocks.deleteReviewIssue).toHaveBeenCalledWith({ reviewId: 7, issueId: 50 });
+  });
+
+  test('submits the review with the unsent comments', async () => {
+    const onReviewSubmitted = vi.fn();
+    mocks.getSubmissionPartition.mockResolvedValue({
+      commitSha: 'a'.repeat(40),
+      usedCommitSha: 'a'.repeat(40),
+      fellBackToHead: false,
+      inlineable: [draft],
+      appendToBody: [],
+    });
+    mocks.submitReviewToGitHub.mockResolvedValue({
+      submissionId: 1,
+      githubReviewId: 2,
+      githubReviewUrl: null,
+      inlineCount: 1,
+      appendedCount: 0,
+    });
+    renderView({ onReviewSubmitted, draftComments: [draft], currentHeadSha: 'a'.repeat(40) });
+
+    await page.getByRole('button', { name: 'Submit review (1)' }).click();
+    await page.getByRole('radio', { name: 'APPROVE' }).click();
+    // The keys that move between comments do nothing while a dialog is open.
+    await userEvent.keyboard('n');
+    expect(currentCard()).toBeUndefined();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Submit to GitHub' }).click();
+
+    await expect.poll(() => onReviewSubmitted.mock.calls.length).toBe(1);
+    expect(mocks.submitReviewToGitHub).toHaveBeenCalledWith({
+      reviewId: 7,
+      event: 'APPROVE',
+      body: '',
+      issueIds: [50],
+      commitSha: 'a'.repeat(40),
+      fallbackCommitSha: undefined,
+    });
   });
 });

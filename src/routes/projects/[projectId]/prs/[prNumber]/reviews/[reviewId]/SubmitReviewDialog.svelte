@@ -30,6 +30,8 @@
     currentHeadSha: string | null;
     submitAsCommentOnly?: boolean;
     issues: ReviewIssueRow[];
+    /** What the dialog calls the items to submit. */
+    noun?: 'issue' | 'comment';
     onClose: () => void;
     onSubmitted: (result: SubmitResult) => void;
   }
@@ -41,6 +43,7 @@
     currentHeadSha,
     submitAsCommentOnly = false,
     issues,
+    noun = 'issue',
     onClose,
     onSubmitted,
   }: Props = $props();
@@ -218,8 +221,8 @@
               >
                 <AlertTriangle class="mt-0.5 size-4 shrink-0" />
                 <span>
-                  The PR's HEAD has moved since this review was generated. Comments will be anchored
-                  to the reviewed SHA (<span class="font-mono">{shortSha(reviewedSha)}</span>). Any
+                  The PR's HEAD has moved since this review was made. Comments will be anchored to
+                  the reviewed SHA (<span class="font-mono">{shortSha(reviewedSha)}</span>). Any
                   issues whose lines no longer match the diff will be appended to the review body.
                 </span>
               </div>
@@ -257,14 +260,14 @@
 
             <div class="space-y-1">
               <p class="text-xs font-medium text-foreground">
-                Issues to include
+                {noun === 'issue' ? 'Issues' : 'Comments'} to include
                 <span class="ml-1 font-normal text-muted-foreground">
                   ({selectedIds.size} of {submittableIssues.length} selected)
                 </span>
               </p>
               {#if submittableIssues.length === 0}
                 <p class="text-xs text-muted-foreground">
-                  No submittable issues. You can still submit a review with a body only.
+                  No submittable {noun}s. You can still submit a review with a body only.
                 </p>
               {:else}
                 <ul

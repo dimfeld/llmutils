@@ -1,5 +1,6 @@
 import { collectChangedLines, splitContentLines } from '$common/review_guide_patch.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
+import type { ReviewIssueRow } from '$tim/db/review.js';
 import type { ReviewFileEntry } from './review_guide_files.js';
 import { threadDiffHunk, threadDisplayLine, threadHasCommentBy } from './review_threads.js';
 
@@ -271,6 +272,62 @@ export function placeReviewThreads(
           ? a.placement.lineNumber - b.placement.lineNumber
           : a.thread.thread.path.localeCompare(b.thread.thread.path))
     );
+}
+
+export interface PlacedDraftComment {
+  comment: ReviewIssueRow;
+  /** Null when the diff has no place for the comment. */
+  placement: {
+    path: string;
+    side: DiffSide;
+    /** The line that shows the comment. The diff always shows this line. */
+    lineNumber: number;
+    /** The commented line, when the diff shows it only after the reader expands the code. */
+    hiddenLine: number | null;
+  } | null;
+}
+
+/**
+ * Put the user's unsent comments on lines of the diff, in reading order. They are always on the
+ * version that the diff shows, so their line numbers are correct.
+ */
+export function placeDraftComments(
+  comments: ReviewIssueRow[],
+  entries: ReviewFileEntry[],
+  pathOrder: string[]
+): PlacedDraftComment[] {
+  const byPath = new Map(entries.map((entry) => [entry.row.path, entry]));
+  const order = new Map(pathOrder.map((path, index) => [path, index]));
+  const fileIndex = (item: PlacedDraftComment): number =>
+    item.placement ? (order.get(item.placement.path) ?? order.size) : order.size + 1;
+
+  return comments
+    .map((comment): PlacedDraftComment => {
+      const entry = comment.file ? byPath.get(comment.file) : undefined;
+      const line = Number(comment.line);
+      if (!entry || !Number.isInteger(line) || line <= 0) return { comment, placement: null };
+      const side: DiffSide = comment.side === 'LEFT' ? 'deletions' : 'additions';
+      const lineNumber = closestVisibleLine(line, visibleRanges(entry, side));
+      if (lineNumber == null) return { comment, placement: null };
+      const hiddenLine = lineNumber === line ? null : line;
+      return { comment, placement: { path: entry.row.path, side, lineNumber, hiddenLine } };
+    })
+    .sort(
+      (a, b) =>
+        fileIndex(a) - fileIndex(b) ||
+        (a.placement?.lineNumber ?? 0) - (b.placement?.lineNumber ?? 0) ||
+        a.comment.id - b.comment.id
+    );
+}
+
+/** For example `a.ts:3–5`, with the full path or only the file name. */
+export function draftLocationLabel(comment: ReviewIssueRow, fullPath: boolean): string {
+  if (!comment.file) return 'General comment';
+  const file = fullPath ? comment.file : (comment.file.split('/').at(-1) ?? comment.file);
+  if (!comment.line) return file;
+  return comment.start_line && comment.start_line !== comment.line
+    ? `${file}:${comment.start_line}–${comment.line}`
+    : `${file}:${comment.line}`;
 }
 
 /** A sentence that tells the reader how the position relates to the comment, or null. */

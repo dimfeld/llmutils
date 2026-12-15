@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DiffLineAnnotation } from '@pierre/diffs';
+  import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { tick, type Snippet } from 'svelte';
@@ -43,6 +43,11 @@
     lineNumber: number;
   }
 
+  /** The lines that the user selected in the gutter. */
+  export type GutterRange = Parameters<
+    NonNullable<FileDiffOptions<unknown>['onGutterUtilityClick']>
+  >[0];
+
   interface Props {
     files: ReviewFileEntry[];
     /** Files grouped by category, in the order of the sidebar tree. */
@@ -61,6 +66,8 @@
     onIssueClick?: (issueId: number) => void;
     /** Files that start closed. */
     closedByDefault?: ReadonlySet<string>;
+    /** Shows a `+` button in the gutter for new comments. */
+    onAddComment?: (path: string, range: GutterRange) => void;
   }
 
   let {
@@ -77,6 +84,7 @@
     onJumpToSection,
     onIssueClick,
     closedByDefault,
+    onAddComment,
   }: Props = $props();
 
   let onlyUndiscussed = $state(false);
@@ -385,6 +393,9 @@
                 disableFileHeader={true}
                 lineAnnotations={annotationsByPath.get(path)}
                 annotation={fileAnnotation}
+                enableLineSelection={onAddComment != null}
+                enableGutterUtility={onAddComment != null}
+                onGutterUtilityClick={(range) => onAddComment?.(path, range)}
               />
             {:else}
               <p class="px-1 text-xs text-muted-foreground">No text changes to show.</p>

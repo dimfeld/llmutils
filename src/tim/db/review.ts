@@ -3,6 +3,8 @@ import { canonicalizePrUrl } from '../../common/github/identifiers.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 export type ReviewStatus = 'pending' | 'in_progress' | 'complete' | 'error';
+/** `manual` reviews hold comments from the PR diff tab. The review lists do not include them. */
+export type ReviewKind = 'generated' | 'manual';
 export type ReviewSeverity = 'critical' | 'major' | 'minor' | 'info' | 'note';
 export type ReviewIssueSide = 'LEFT' | 'RIGHT';
 export type ReviewCategory =
@@ -39,6 +41,7 @@ export interface ReviewRow {
   created_at: string;
   updated_at: string;
   plan_uuid: string | null;
+  kind?: ReviewKind;
 }
 
 export interface ReviewIssueRow {
@@ -363,7 +366,7 @@ export function getLatestReviewByPrUrl(
   options?: { projectId?: number; status?: string }
 ): ReviewRow | null {
   const canonicalUrl = canonicalizePrUrl(prUrl);
-  const conditions = ['pr_url = ?'];
+  const conditions = ["kind = 'generated'", 'pr_url = ?'];
   const params: (string | number)[] = [canonicalUrl];
 
   if (options?.projectId !== undefined) {
@@ -426,7 +429,7 @@ export function getLatestReviewByPlanUuid(
   planUuid: string,
   options?: { projectId?: number; status?: string }
 ): ReviewRow | null {
-  const conditions = ['plan_uuid = ?'];
+  const conditions = ["kind = 'generated'", 'plan_uuid = ?'];
   const params: (string | number)[] = [planUuid];
 
   if (options?.projectId !== undefined) {
@@ -480,6 +483,46 @@ export function getLatestReviewGuideByPlanUuid(
       )
       .get(...params) as ReviewRow | null) ?? null
   );
+}
+
+export interface ManualReviewInput {
+  projectId: number;
+  prStatusId: number;
+  prUrl: string;
+  branch: string | null;
+  baseBranch: string | null;
+  reviewedSha: string;
+}
+
+/** Get the manual review of a PR at one head commit, and create it when there is none. */
+export function getOrCreateManualReview(db: Database, input: ManualReviewInput): ReviewRow {
+  const prUrl = canonicalizePrUrl(input.prUrl);
+  db.prepare(
+    `
+      INSERT INTO review (
+        kind, project_id, pr_status_id, pr_url, branch, base_branch, reviewed_sha, status,
+        created_at, updated_at
+      ) VALUES ('manual', ?, ?, ?, ?, ?, ?, 'complete', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+      ON CONFLICT DO NOTHING
+    `
+  ).run(
+    input.projectId,
+    input.prStatusId,
+    prUrl,
+    input.branch,
+    input.baseBranch,
+    input.reviewedSha
+  );
+  return db
+    .prepare("SELECT * FROM review WHERE kind = 'manual' AND pr_url = ? AND reviewed_sha = ?")
+    .get(prUrl, input.reviewedSha) as ReviewRow;
+}
+
+/** Manual reviews of a PR, newest first. */
+export function getManualReviews(db: Database, prUrl: string): ReviewRow[] {
+  return db
+    .prepare("SELECT * FROM review WHERE kind = 'manual' AND pr_url = ? ORDER BY id DESC")
+    .all(canonicalizePrUrl(prUrl)) as ReviewRow[];
 }
 
 export function getReviewById(db: Database, reviewId: number): ReviewRow | null {
@@ -856,7 +899,7 @@ export function getReviewsByPrUrl(
           COALESCE(SUM(CASE WHEN ri.severity <> 'note' AND ri.resolved = 0 THEN 1 ELSE 0 END), 0) as unresolved_count
         FROM review r
         LEFT JOIN review_issue ri ON ri.review_id = r.id
-        WHERE ${whereClause}
+        WHERE r.kind = 'generated' AND ${whereClause}
         GROUP BY r.id
         ORDER BY r.created_at DESC, r.id DESC
       `
@@ -884,7 +927,7 @@ export function getReviewsByPlanUuid(
           COALESCE(SUM(CASE WHEN ri.severity <> 'note' AND ri.resolved = 0 THEN 1 ELSE 0 END), 0) as unresolved_count
         FROM review r
         LEFT JOIN review_issue ri ON ri.review_id = r.id
-        WHERE ${whereClause}
+        WHERE r.kind = 'generated' AND ${whereClause}
         GROUP BY r.id
         ORDER BY r.created_at DESC, r.id DESC
       `
@@ -958,12 +1001,14 @@ export function getReviewsForProject(
           SELECT r.*
           FROM review r
           WHERE r.project_id = ?
+            AND r.kind = 'generated'
             AND (
               (
                 r.pr_url IS NOT NULL
                 AND r.id = (
                   SELECT r2.id FROM review r2
                   WHERE r2.pr_url = r.pr_url AND r2.project_id = r.project_id
+                    AND r2.kind = 'generated'
                   ORDER BY r2.created_at DESC, r2.id DESC
                   LIMIT 1
                 )
@@ -992,7 +1037,7 @@ export function getReviewsForProject(
       `
         SELECT *
         FROM review
-        WHERE project_id = ?
+        WHERE project_id = ? AND kind = 'generated'
         ORDER BY created_at DESC, id DESC
       `
     )

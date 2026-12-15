@@ -796,6 +796,7 @@
             headSha={pr.status.head_sha}
             threads={pr.reviewThreads ?? []}
             {username}
+            submitAsCommentOnly={isOwnedByCurrentUser(pr)}
             {planUuid}
             active={tab === 'diff'}
             {focusThreadId}
