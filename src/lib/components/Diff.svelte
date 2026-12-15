@@ -10,8 +10,7 @@
   } from '@pierre/diffs';
   import WorkerUrl from '@pierre/diffs/worker/worker.js?worker&url';
   import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
-  import { getAllContexts, mount, unmount, untrack, type Snippet } from 'svelte';
-  import DiffAnnotationHost from './DiffAnnotationHost.svelte';
+  import { untrack, type Snippet } from 'svelte';
 
   type DiffStyle = 'split' | 'unified';
   type HunkSeparatorStyle = 'line-info' | 'line-info-basic' | 'metadata' | 'simple';
@@ -36,9 +35,6 @@
       box-shadow: 0 1px 0 color-mix(in lab, var(--diffs-bg) 82%, var(--diffs-fg));
     }
   `;
-
-  // Annotations are mounted by hand, so give them the context that a normal child would have.
-  const annotationContext = getAllContexts();
 
   let workerPool: ReturnType<typeof getOrCreateWorkerPoolSingleton> | undefined;
 
@@ -112,20 +108,22 @@
     return button;
   }
 
-  function unmountAnnotationComponent(component: Record<string, unknown>) {
-    try {
-      const result = unmount(component) as unknown;
-      if (result && typeof (result as Promise<unknown>).then === 'function') {
-        (result as Promise<unknown>).catch(() => {});
-      }
-    } catch {
-      // The diff is tearing down detached annotation DOM; a late unmount failure
-      // should not interrupt cleanup of the diff instance itself.
-    }
+  interface AnnotationSlot {
+    id: number;
+    /** The node that the diff instance puts below the annotated line. */
+    node: HTMLElement;
+    annotation: DiffLineAnnotation<unknown>;
   }
 
+  // The template renders the annotations and moves each one into its node. Do not use `mount()`
+  // for them: it makes a separate effect root, and Svelte continues to update such a root while it
+  // removes the view around it. The annotation then reads data that is gone, and the error leaves
+  // the old view on the page.
+  let annotationSlots = $state.raw<AnnotationSlot[]>([]);
+
   function createAnnotationRenderer() {
-    const mounts = new Map<HTMLElement, Record<string, unknown>>();
+    let nextId = 0;
+    let slots: AnnotationSlot[] = [];
 
     function renderAnnotation(
       diffAnnotation: DiffLineAnnotation<unknown>
@@ -135,37 +133,23 @@
       }
 
       const node = document.createElement('div');
-      const component = mount(DiffAnnotationHost, {
-        target: node,
-        context: annotationContext,
-        props: {
-          renderer: annotation,
-          annotation: diffAnnotation,
-        },
-      }) as Record<string, unknown>;
-
-      mounts.set(node, component);
+      slots = [...slots, { id: nextId++, node, annotation: diffAnnotation }];
+      annotationSlots = slots;
       return node;
     }
 
-    function disposeDisconnected() {
-      for (const [node, component] of mounts) {
-        if (node.isConnected) {
-          continue;
-        }
-        unmountAnnotationComponent(component);
-        mounts.delete(node);
-      }
+    function disposeDisconnected(): void {
+      const connected = slots.filter(({ node }) => node.isConnected);
+      if (connected.length === slots.length) return;
+      slots = connected;
+      annotationSlots = slots;
     }
 
-    function disposeAll() {
-      for (const component of mounts.values()) {
-        unmountAnnotationComponent(component);
-      }
-      mounts.clear();
-    }
+    return { renderAnnotation, disposeDisconnected };
+  }
 
-    return { renderAnnotation, disposeDisconnected, disposeAll };
+  function moveInto(node: HTMLElement): (content: HTMLElement) => void {
+    return (content) => node.append(content);
   }
 
   let {
@@ -417,10 +401,7 @@
       annotationRenderer.disposeDisconnected();
     });
 
-    return () => {
-      instance.cleanUp();
-      annotationRenderer.disposeAll();
-    };
+    return () => instance.cleanUp();
   }
 </script>
 
@@ -437,6 +418,11 @@
       </div>
     {:else}
       <div {@attach diffAttachment}></div>
+    {/if}
+    {#if annotation}
+      {#each annotationSlots as slot (slot.id)}
+        <div {@attach moveInto(slot.node)}>{@render annotation(slot.annotation)}</div>
+      {/each}
     {/if}
   </div>
 {/if}

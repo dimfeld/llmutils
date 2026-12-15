@@ -208,15 +208,19 @@ describe('PrDiffView', () => {
     await page.getByRole('button', { name: 'Reply' }).first().click();
     await page.getByLabelText('Reply to review thread').fill('half of a reply');
 
+    // `rerender` takes a top-level `props` as its old call format, so wrap the harness props.
     await view.rerender({
-      component: PrDiffView,
       props: {
-        diff: makeDiff(),
-        prUrl: 'https://github.com/example/repo/pull/42',
-        threads: structuredClone(threads),
-        username: 'alice',
+        component: PrDiffView,
+        props: {
+          diff: makeDiff(),
+          prUrl: 'https://github.com/example/repo/pull/42',
+          threads: [...structuredClone(threads), makeThread(4, 'src/a.ts', 3, 'carol')],
+          username: 'alice',
+        },
       },
     });
+    await expect.element(page.getByText('Comment – of 4')).toBeInTheDocument();
 
     await expect
       .element(page.getByLabelText('Reply to review thread'))

@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
+import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
+
+const mocks = vi.hoisted(() => ({
+  getPrDiff: vi.fn(),
+  getProjectPrs: vi.fn(),
+  getPrReviewThreads: vi.fn(),
+}));
+vi.mock('$app/state', async () => {
+  const { SvelteURL } = await import('svelte/reactivity');
+  return { page: { url: new SvelteURL('http://localhost/projects/1/prs/1?tab=diff'), params: {} } };
+});
+vi.mock('$lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({
+    sessions: new Map(),
+    onEvent: () => () => {},
+    hasActiveSessionForPr: () => ({ active: false }),
+  }),
+}));
+vi.mock('$lib/remote/project_prs.remote.js', () => ({
+  getProjectPrs: mocks.getProjectPrs,
+  getPrReviewThreads: mocks.getPrReviewThreads,
+  getPrContent: vi.fn(async () => ({ body: null, reviewGuideComment: null })),
+}));
+vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+  getPrDiff: mocks.getPrDiff,
+  getPrDraftReviews: vi.fn(() => ({ current: [] })),
+  openPrDraftReview: vi.fn(),
+  setPrFileViewed: vi.fn(),
+}));
+vi.mock('$lib/remote/pr_reviews.remote.js', () => ({ getPrReviews: vi.fn(async () => []) }));
+vi.mock('$lib/remote/pr_status.remote.js', () => ({ refreshSinglePrStatus: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+  createReviewIssue: vi.fn(),
+  getSubmissionPartition: vi.fn(),
+  submitReviewToGitHub: vi.fn(),
+  updateReviewIssueFields: vi.fn(),
+}));
+vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
+// A component that shows nothing.
+vi.mock('$lib/components/PrReviewActionsMenu.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+  convertThreadToTask: vi.fn(),
+  replyToThread: vi.fn(),
+  resolveThread: vi.fn(),
+  startFixPrThreads: vi.fn(),
+  startPrAutoreview: vi.fn(),
+  startPrChat: vi.fn(),
+  startPrCiFix: vi.fn(),
+  startPrRebase: vi.fn(),
+  startPrReviewGuide: vi.fn(),
+  startPrShell: vi.fn(),
+}));
+
+import { page as appPage } from '$app/state';
+import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import PrPage from '../../routes/projects/[projectId]/prs/[prNumber]/+page.svelte';
+
+function makePr(prNumber: number): EnrichedProjectPr {
+  return {
+    projectId: 1,
+    currentUserReviewRequestLabel: null,
+    currentUserReviewRequestedAt: null,
+    currentUserReviewRequestStacked: false,
+    requiredCheckNames: [],
+    status: {
+      id: prNumber,
+      pr_url: `https://github.com/example/repo/pull/${prNumber}`,
+      owner: 'example',
+      repo: 'repo',
+      pr_number: prNumber,
+      author: 'alice',
+      title: `PR ${prNumber}`,
+      state: 'open',
+      draft: 0,
+      mergeable: null,
+      head_sha: String(prNumber).repeat(40),
+      base_branch: 'main',
+      head_branch: `branch-${prNumber}`,
+      requested_reviewers: null,
+      review_decision: null,
+      check_rollup_state: null,
+      merged_at: null,
+      additions: null,
+      deletions: null,
+      changed_files: null,
+      pr_updated_at: null,
+      last_fetched_at: '',
+      created_at: '',
+      updated_at: '',
+    },
+    linkedPlans: [],
+    checks: [],
+    reviews: [],
+    reviewRequests: [],
+    labels: [],
+  } as EnrichedProjectPr;
+}
+
+const diff: PrDiff = {
+  headSha: '1'.repeat(40),
+  files: [
+    {
+      path: 'src/a.ts',
+      oldPath: null,
+      kind: 'changed',
+      changeType: 'added',
+      patch: '--- /dev/null\n+++ b/src/a.ts\n@@ -0,0 +1,1 @@\n+one\n',
+      oldContent: null,
+      newContent: null,
+      patchHash: 'hash',
+    },
+  ],
+  viewedPaths: [],
+};
+
+// The harness has a prop with the name `props`. `rerender` takes that name as its old call format,
+// so give it the harness props inside one more `props`.
+function pageProps(prNumber: string | undefined): Record<string, unknown> {
+  return {
+    props: { component: PrPage, props: { params: { projectId: '1', prNumber }, data: {} } },
+  };
+}
+
+const thread = {
+  thread: {
+    id: 1,
+    pr_status_id: 1,
+    thread_id: 'T1',
+    path: 'src/a.ts',
+    line: 1,
+    original_line: 1,
+    original_start_line: null,
+    start_line: null,
+    diff_side: 'RIGHT',
+    start_diff_side: null,
+    is_resolved: 0,
+    is_outdated: 0,
+    subject_type: 'LINE',
+  },
+  comments: [
+    {
+      id: 1,
+      review_thread_id: 1,
+      comment_id: 'C1',
+      database_id: 1,
+      author: 'bob',
+      body: 'A comment',
+      diff_hunk: null,
+      state: null,
+      created_at: null,
+      reply_to_comment_id: null,
+    },
+  ],
+} satisfies PrReviewThreadDetail;
+
+const shownFiles = (): number => document.querySelectorAll('section[data-file-path]').length;
+const shownThreads = (): number => document.querySelectorAll('[data-review-thread]').length;
+
+describe('leaving the PR Diff tab', () => {
+  beforeEach(() => {
+    appPage.url.search = '?tab=diff';
+    mocks.getProjectPrs.mockImplementation(async () => ({
+      authored: [makePr(1), makePr(2)],
+      reviewing: [],
+      recentlyMerged: { authored: [], reviewing: [] },
+      username: 'bob',
+      tokenConfigured: true,
+    }));
+    mocks.getPrReviewThreads.mockImplementation(async () => {
+      // Like a request to the server. Without a wait the old view goes away too soon to fail.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return [structuredClone(thread)];
+    });
+    // Only the first PR has its diff.
+    mocks.getPrDiff.mockImplementation(({ headSha }: { headSha: string }) => ({
+      current: headSha === diff.headSha ? diff : undefined,
+    }));
+  });
+
+  // A route change clears the route params before it removes the page.
+  test('removes the diff when the PR goes away', async () => {
+    const view = render(TooltipProviderHarness, pageProps('1'));
+    await expect.poll(shownThreads, { timeout: 10_000 }).toBe(1);
+    // A route change sets the URL and the params in one update.
+    appPage.url.search = '';
+    await view.rerender(pageProps(undefined));
+    await expect.poll(shownFiles).toBe(0);
+  });
+
+  test('removes the diff when the next PR has no diff yet', async () => {
+    const view = render(TooltipProviderHarness, pageProps('1'));
+    await expect.poll(shownThreads, { timeout: 10_000 }).toBe(1);
+    appPage.url.search = '';
+    await view.rerender(pageProps('2'));
+    await expect.element(page.getByRole('heading', { name: 'PR 2' })).toBeInTheDocument();
+    expect(shownFiles()).toBe(0);
+  });
+});
