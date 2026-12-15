@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
+import '../../routes/layout.css';
 import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import type { ReviewIssueRow } from '$tim/db/review.js';
@@ -235,6 +236,54 @@ describe('PrDiffView', () => {
     await expect
       .poll(() => section()?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded'))
       .toBe('false');
+  });
+
+  test('goes to the next file that is not viewed after a long file is marked', async () => {
+    const lineCount = 80;
+    const diff = makeDiff();
+    const longFile = (path: string): PrDiff['files'][number] => ({
+      ...diff.files[0]!,
+      path,
+      patch: `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lineCount} @@\n${'+text\n'.repeat(lineCount)}`,
+      patchHash: `hash-${path}`,
+    });
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+    const view = renderView({
+      diff: { ...diff, files: paths.map(longFile), viewedPaths: ['src/b.ts'] },
+      threads: [],
+    });
+    view.container.style.cssText = 'display: flex; flex-direction: column; height: 500px';
+
+    const section = (path: string): HTMLElement =>
+      document.querySelector<HTMLElement>(`section[data-file-path="${path}"]`)!;
+    const scroller = section('src/a.ts').closest<HTMLElement>('.overflow-y-auto')!;
+    const offset = (path: string): number =>
+      Math.round(section(path).getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+    const markViewed = (path: string): void =>
+      section(path).querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    for (const path of ['src/a.ts', 'src/c.ts', 'src/d.ts']) {
+      await expect
+        .poll(() => section(path).offsetHeight, { timeout: 10_000 })
+        .toBeGreaterThan(1000);
+    }
+
+    // From the middle of a file, go past the file that is already viewed.
+    scroller.scrollTop += offset('src/a.ts') + 900;
+    markViewed('src/a.ts');
+    await expect.poll(() => offset('src/c.ts')).toBe(0);
+
+    // The next file is now at the top, so marking it goes on to the file after it.
+    markViewed('src/c.ts');
+    await expect.poll(() => offset('src/d.ts')).toBe(0);
+
+    // A file that starts lower in the view closes in place.
+    scroller.scrollTop = 0;
+    markViewed('src/c.ts');
+    await expect.poll(() => section('src/c.ts').offsetHeight).toBeGreaterThan(1000);
+    const before = scroller.scrollTop;
+    markViewed('src/c.ts');
+    await expect.poll(() => section('src/c.ts').offsetHeight).toBeLessThan(100);
+    expect(scroller.scrollTop).toBe(before);
   });
 
   const draft: ReviewIssueRow = {

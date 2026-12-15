@@ -160,9 +160,44 @@
     }
     openOverrides[path] = true;
     await tick();
-    document
-      .getElementById(`review-file-${encodeURIComponent(path)}`)
-      ?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    scrollToFile(path);
+  }
+
+  function fileSection(path: string): HTMLElement | null {
+    return document.getElementById(`review-file-${encodeURIComponent(path)}`);
+  }
+
+  function scrollToFile(path: string): void {
+    fileSection(path)?.scrollIntoView({ behavior: 'instant', block: 'start' });
+  }
+
+  /** True when the top of the file card is at or above the top of the scroll area. */
+  function startsAtOrAboveView(path: string): boolean {
+    const section = fileSection(path);
+    let scroller = root;
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (!section || !scroller) return false;
+    return section.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 8;
+  }
+
+  /**
+   * Save the viewed state, which also closes or opens the file. When the reader is in the middle
+   * of a file, closing it would move later files up past the top of the view. So go to the next
+   * file that is not viewed, or stay at this one when there is none.
+   */
+  async function toggleViewed(path: string, viewed: boolean): Promise<void> {
+    let target: string | null = null;
+    if (viewed && startsAtOrAboveView(path)) {
+      const paths = visibleGroups.flatMap(({ entries }) => entries.map((entry) => entry.row.path));
+      target = paths.slice(paths.indexOf(path) + 1).find((next) => !viewedFiles.has(next)) ?? path;
+    }
+    delete openOverrides[path];
+    onToggleViewed(path, viewed);
+    if (target == null) return;
+    await tick();
+    scrollToFile(target);
   }
 
   let undiscussedFileCount = $derived(
@@ -360,11 +395,7 @@
               <input
                 type="checkbox"
                 checked={viewed}
-                onchange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  delete openOverrides[path];
-                  onToggleViewed(path, checked);
-                }}
+                onchange={(event) => void toggleViewed(path, event.currentTarget.checked)}
               />
               Viewed
             </label>
