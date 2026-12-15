@@ -17,6 +17,7 @@
   import PrCheckRunList from './PrCheckRunList.svelte';
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
+  import PrDiffTab from './PrDiffTab.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { normalizeGitHubUsername } from '$common/github/username.js';
   import {
@@ -60,6 +61,7 @@
   import type { PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
   import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
+  import type { PrDetailTab } from '$lib/utils/pr_detail_tab.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
 
   const sessionManager = useSessionManager();
@@ -73,6 +75,8 @@
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     chatPrompts = [],
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    tab = 'overview',
+    focusThreadId = null,
   }: {
     pr: EnrichedProjectPr;
     projectId: string;
@@ -82,7 +86,19 @@
     chatExecutorOptions?: ChatExecutorOption[];
     chatPrompts?: ChatPrompt[];
     prFixExecutorOptions?: ChatExecutorOption[];
+    /** The open tab, from the `tab` query parameter. */
+    tab?: PrDetailTab;
+    /** The review thread to show on the diff tab, from the `thread` query parameter. */
+    focusThreadId?: string | null;
   } = $props();
+
+  // The diff stays mounted after the first visit, so its scroll position and filters survive a
+  // visit to the overview. The value is the PR it was opened for.
+  let diffOpenedFor = $state<string | null>(null);
+  let diffMounted = $derived(tab === 'diff' || diffOpenedFor === pr.status.pr_url);
+  $effect(() => {
+    if (tab === 'diff') diffOpenedFor = pr.status.pr_url;
+  });
 
   interface ChainEntry {
     pr: EnrichedProjectPr;
@@ -604,13 +620,8 @@
   }
 </script>
 
-<div
-  class="overflow-x-hidden overflow-y-auto px-6 py-6 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-  role="region"
-  aria-label="Pull request details"
-  tabindex="0"
->
-  <div class="space-y-4 pb-4">
+<div class="flex h-full min-h-0 flex-col overflow-hidden">
+  <div class="shrink-0 space-y-2 px-6 pt-6">
     <!-- Header -->
     <div class="flex items-start gap-2">
       <div class="min-w-0 flex-1">
@@ -759,6 +770,54 @@
       </div>
     {/if}
 
+    <nav class="flex gap-1 border-b border-border" aria-label="Pull request views">
+      {#each [{ id: 'overview', label: 'Overview', href: '?' }, { id: 'diff', label: pr.status.changed_files != null ? `Diff (${pr.status.changed_files})` : 'Diff', href: '?tab=diff' }] as item (item.id)}
+        <a
+          href={item.href}
+          data-sveltekit-noscroll
+          data-sveltekit-keepfocus
+          aria-current={tab === item.id ? 'page' : undefined}
+          class="-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors {tab === item.id
+            ? 'border-foreground font-medium text-foreground'
+            : 'border-transparent text-muted-foreground hover:text-foreground'}"
+        >
+          {item.label}
+        </a>
+      {/each}
+    </nav>
+  </div>
+
+  {#if diffMounted}
+    <div class={['min-h-0 flex-1 px-6 pt-3 pb-4', tab !== 'diff' && 'hidden']}>
+      {#if pr.status.head_sha}
+        {#key pr.status.pr_url}
+          <PrDiffTab
+            prUrl={pr.status.pr_url}
+            headSha={pr.status.head_sha}
+            threads={pr.reviewThreads ?? []}
+            {username}
+            {planUuid}
+            active={tab === 'diff'}
+            {focusThreadId}
+          />
+        {/key}
+      {:else}
+        <p class="text-sm text-muted-foreground">
+          The head commit of this PR is not known. Refresh the PR data to see the diff.
+        </p>
+      {/if}
+    </div>
+  {/if}
+
+  <div
+    class={[
+      'min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-6 pt-4 pb-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+      tab !== 'overview' && 'hidden',
+    ]}
+    role="region"
+    aria-label="Pull request details"
+    tabindex="0"
+  >
     <!-- Badges -->
     <div class="flex flex-wrap items-center gap-1.5">
       {#if pr.status.state === 'merged' && pr.status.merged_at}
@@ -1268,6 +1327,7 @@
             prUrl={pr.status.pr_url}
             {planUuid}
             currentUsername={username}
+            diffHref={(thread) => `?tab=diff&thread=${encodeURIComponent(thread.thread.thread_id)}`}
           />
         </div>
       </details>

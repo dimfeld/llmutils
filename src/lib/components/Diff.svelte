@@ -10,7 +10,7 @@
   } from '@pierre/diffs';
   import WorkerUrl from '@pierre/diffs/worker/worker.js?worker&url';
   import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
-  import { mount, unmount, untrack, type Snippet } from 'svelte';
+  import { getAllContexts, mount, unmount, untrack, type Snippet } from 'svelte';
   import DiffAnnotationHost from './DiffAnnotationHost.svelte';
 
   type DiffStyle = 'split' | 'unified';
@@ -36,6 +36,9 @@
       box-shadow: 0 1px 0 color-mix(in lab, var(--diffs-bg) 82%, var(--diffs-fg));
     }
   `;
+
+  // Annotations are mounted by hand, so give them the context that a normal child would have.
+  const annotationContext = getAllContexts();
 
   let workerPool: ReturnType<typeof getOrCreateWorkerPoolSingleton> | undefined;
 
@@ -134,6 +137,7 @@
       const node = document.createElement('div');
       const component = mount(DiffAnnotationHost, {
         target: node,
+        context: annotationContext,
         props: {
           renderer: annotation,
           annotation: diffAnnotation,

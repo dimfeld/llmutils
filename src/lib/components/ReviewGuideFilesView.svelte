@@ -2,7 +2,7 @@
   import type { DiffLineAnnotation } from '@pierre/diffs';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Diff from '$lib/components/Diff.svelte';
   import { collectChangedLines } from '$common/review_guide_patch.js';
   import type { TocEntry } from '$lib/utils/markdown_parser.js';
@@ -25,33 +25,58 @@
     lineCount: number;
   }
 
-  type FileAnnotationData = UncoveredMarker | (ReviewIssueAnnotationData & { type: 'issue' });
+  /** An annotation that the parent renders, for example a PR review thread. */
+  interface CustomMarker {
+    type: 'custom';
+    id: string;
+  }
+
+  type FileAnnotationData =
+    | UncoveredMarker
+    | CustomMarker
+    | (ReviewIssueAnnotationData & { type: 'issue' });
+
+  export interface CustomFileAnnotation {
+    id: string;
+    path: string;
+    side: 'additions' | 'deletions';
+    lineNumber: number;
+  }
 
   interface Props {
     files: ReviewFileEntry[];
     /** Files grouped by category, in the order of the sidebar tree. */
     groups: FileTreeGroup[];
-    coverage: Map<string, FileCoverage>;
-    toc: TocEntry[];
-    issues: ReviewIssueRow[];
+    /** What the review guide shows of each file. Leave it out when there is no guide. */
+    coverage?: Map<string, FileCoverage>;
+    toc?: TocEntry[];
+    issues?: ReviewIssueRow[];
+    customAnnotations?: CustomFileAnnotation[];
+    /** Renders one entry of `customAnnotations` from its id. */
+    customAnnotation?: Snippet<[string]>;
     viewedFiles: ReadonlySet<string>;
     diffStyle: 'unified' | 'split';
     onToggleViewed: (path: string, viewed: boolean) => void;
-    onJumpToSection: (slug: string) => void;
-    onIssueClick: (issueId: number) => void;
+    onJumpToSection?: (slug: string) => void;
+    onIssueClick?: (issueId: number) => void;
+    /** Files that start closed. */
+    closedByDefault?: ReadonlySet<string>;
   }
 
   let {
     files,
     groups,
     coverage,
-    toc,
-    issues,
+    toc = [],
+    issues = [],
+    customAnnotations = [],
+    customAnnotation,
     viewedFiles,
     diffStyle,
     onToggleViewed,
     onJumpToSection,
     onIssueClick,
+    closedByDefault,
   }: Props = $props();
 
   let onlyUndiscussed = $state(false);
@@ -65,7 +90,7 @@
 
   function isFileShown(path: string): boolean {
     if (hideViewed && viewedFiles.has(path)) return false;
-    if (onlyUndiscussed && (coverage.get(path)?.uncoveredLineCount ?? 0) === 0) return false;
+    if (onlyUndiscussed && (coverage?.get(path)?.uncoveredLineCount ?? 0) === 0) return false;
     return true;
   }
 
@@ -84,15 +109,19 @@
   let root = $state<HTMLElement | null>(null);
 
   /**
-   * Show a file and scroll to the annotation of an issue in it. The diff can
-   * render its annotations a little later, so this tries for a short time.
-   * Returns the annotation node, or null when the diff does not show the issue.
+   * Show a file and scroll to one of its annotations. The diff can render its
+   * annotations a little later, so this tries for a short time. Returns the
+   * annotation node, or null when the diff does not show it.
    */
-  export async function revealIssue(issueId: number, path: string): Promise<HTMLElement | null> {
+  async function revealAnnotation(
+    selector: string,
+    path: string,
+    maxAttempts: number
+  ): Promise<HTMLElement | null> {
     await revealFile(path);
-    for (let attempt = 0; attempt < 10; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       // The wrapper uses `display: contents`, so scroll to the annotation inside it.
-      const node = root?.querySelector<HTMLElement>(`[data-files-issue-id="${issueId}"] > *`);
+      const node = root?.querySelector<HTMLElement>(`${selector} > *`);
       if (node) {
         node.scrollIntoView({ behavior: 'instant', block: 'center' });
         return node;
@@ -100,6 +129,18 @@
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     return null;
+  }
+
+  export async function revealIssue(issueId: number, path: string): Promise<HTMLElement | null> {
+    return revealAnnotation(`[data-files-issue-id="${issueId}"]`, path, 10);
+  }
+
+  /** The caller must know that the diff shows the annotation: the first diffs can be slow. */
+  export async function revealCustomAnnotation(
+    id: string,
+    path: string
+  ): Promise<HTMLElement | null> {
+    return revealAnnotation(`[data-files-annotation-id="${CSS.escape(id)}"]`, path, 60);
   }
 
   /** Show, open, and scroll to a file, also when a filter hides it. */
@@ -117,11 +158,11 @@
   }
 
   let undiscussedFileCount = $derived(
-    files.filter((entry) => (coverage.get(entry.row.path)?.uncoveredLineCount ?? 0) > 0).length
+    files.filter((entry) => (coverage?.get(entry.row.path)?.uncoveredLineCount ?? 0) > 0).length
   );
 
   function isOpen(path: string): boolean {
-    return openOverrides[path] ?? !viewedFiles.has(path);
+    return openOverrides[path] ?? !(viewedFiles.has(path) || closedByDefault?.has(path));
   }
 
   function lineStats(entry: ReviewFileEntry): { added: number; deleted: number } {
@@ -146,7 +187,7 @@
   function annotationsFor(entry: ReviewFileEntry): DiffLineAnnotation<FileAnnotationData>[] {
     const path = entry.row.path;
     const annotations: DiffLineAnnotation<FileAnnotationData>[] = [];
-    for (const block of coverage.get(path)?.uncoveredBlocks ?? []) {
+    for (const block of coverage?.get(path)?.uncoveredBlocks ?? []) {
       annotations.push({
         side: block.side,
         lineNumber: block.start,
@@ -159,6 +200,29 @@
         annotations.push({ ...annotation, metadata: { ...annotation.metadata, type: 'issue' } });
       }
     }
+    for (const { id, side, lineNumber } of customAnnotationsByPath.get(path) ?? []) {
+      annotations.push({ side, lineNumber, metadata: { type: 'custom', id } });
+    }
+    return stabilize(path, annotations);
+  }
+
+  let customAnnotationsByPath = $derived(Map.groupBy(customAnnotations, (item) => item.path));
+
+  // Diff renders its annotations again when it gets a new array, and that resets state in them,
+  // such as a reply that the user is writing. Keep the array of a file while it is the same.
+  const previousAnnotations = new Map<
+    string,
+    { key: string; annotations: DiffLineAnnotation<FileAnnotationData>[] }
+  >();
+
+  function stabilize(
+    path: string,
+    annotations: DiffLineAnnotation<FileAnnotationData>[]
+  ): DiffLineAnnotation<FileAnnotationData>[] {
+    const key = JSON.stringify(annotations);
+    const previous = previousAnnotations.get(path);
+    if (previous?.key === key) return previous.annotations;
+    previousAnnotations.set(path, { key, annotations });
     return annotations;
   }
 
@@ -181,10 +245,12 @@
         · {undiscussedFileCount} with changes not shown in the guide
       {/if}
     </span>
-    <label class="inline-flex items-center gap-1.5">
-      <input type="checkbox" bind:checked={onlyUndiscussed} />
-      Only files with changes not in the guide
-    </label>
+    {#if coverage}
+      <label class="inline-flex items-center gap-1.5">
+        <input type="checkbox" bind:checked={onlyUndiscussed} />
+        Only files with changes not in the guide
+      </label>
+    {/if}
     <label class="inline-flex items-center gap-1.5">
       <input type="checkbox" bind:checked={hideViewed} />
       Hide viewed files
@@ -199,6 +265,10 @@
       >
         {metadata.lineCount} changed line{metadata.lineCount === 1 ? '' : 's'} not shown in the guide
       </div>
+    {:else if metadata.type === 'custom'}
+      <div class="contents" data-files-annotation-id={metadata.id}>
+        {@render customAnnotation?.(metadata.id)}
+      </div>
     {:else}
       <div class="contents" data-files-issue-id={metadata.issueId}>
         <ReviewIssueAnnotation
@@ -209,7 +279,7 @@
           lineLabel={metadata.lineLabel}
           resolved={metadata.resolved}
           annotationKind={metadata.annotationKind}
-          onClick={onIssueClick}
+          onClick={(issueId) => onIssueClick?.(issueId)}
         />
       </div>
     {/if}
@@ -223,7 +293,7 @@
     {/if}
     {#each entries as entry (entry.row.path)}
       {@const path = entry.row.path}
-      {@const fileCoverage = coverage.get(path)}
+      {@const fileCoverage = coverage?.get(path)}
       {@const stats = lineStats(entry)}
       {@const viewed = viewedFiles.has(path)}
       {@const open = isOpen(path)}
@@ -299,7 +369,7 @@
               <button
                 type="button"
                 class="text-blue-600 hover:underline dark:text-blue-400"
-                onclick={() => onJumpToSection(slug)}
+                onclick={() => onJumpToSection?.(slug)}
               >
                 {tocBySlug.get(slug)?.text ?? slug}
               </button>

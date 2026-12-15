@@ -110,9 +110,14 @@ function getThreadLine(
       : (thread.original_line ?? thread.original_start_line);
   }
 
+  const current =
+    endpoint === 'start' ? (thread.start_line ?? thread.line) : (thread.line ?? thread.start_line);
+  if (current != null) return current;
+
+  // An outdated thread has no current line. Its hunk uses the original line numbers.
   return endpoint === 'start'
-    ? (thread.start_line ?? thread.line)
-    : (thread.line ?? thread.start_line);
+    ? (thread.original_start_line ?? thread.original_line)
+    : (thread.original_line ?? thread.original_start_line);
 }
 
 function getThreadSide(thread: PrReviewThreadRow, endpoint: 'start' | 'end'): DiffSide | null {

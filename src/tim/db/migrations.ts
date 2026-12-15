@@ -2032,6 +2032,19 @@ const migrations: Migration[] = [
         ON boardflow_kb_run(status) WHERE status IN ('pending', 'running');
     `,
   },
+  {
+    version: 77,
+    // Files marked as viewed on the Diff tab of the PR detail page. Local-only (no sync).
+    up: `
+      CREATE TABLE IF NOT EXISTS pr_viewed_file (
+        pr_status_id INTEGER NOT NULL REFERENCES pr_status(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        patch_hash TEXT NOT NULL,
+        viewed_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        PRIMARY KEY (pr_status_id, path)
+      );
+    `,
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

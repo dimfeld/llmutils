@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
 import { getPrContent } from '$lib/remote/project_prs.remote.js';
+import { getPrDiff } from '$lib/remote/pr_diff.remote.js';
 import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import PrDetail from './PrDetail.svelte';
@@ -31,6 +32,11 @@ vi.mock('$lib/remote/project_prs.remote.js', async () => {
     getPrContent: vi.fn(async () => ({ body: null, reviewGuideComment: null })),
   };
 });
+
+vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+  getPrDiff: vi.fn(() => ({ current: undefined, error: undefined, loading: true })),
+  setPrFileViewed: vi.fn(),
+}));
 
 vi.mock('$lib/remote/pr_reviews.remote.js', async () => {
   const actual = await vi.importActual<typeof import('$lib/remote/pr_reviews.remote.js')>(
@@ -154,6 +160,22 @@ describe('PrDetail', () => {
 
     expect(body).toContain('Review Requested');
     expect(body).not.toContain('Review Required');
+  });
+
+  test('loads the diff only when its tab is open, and links threads to it', async () => {
+    const pr = { ...createPr(), reviewThreads: [createReviewThread()] };
+    pr.status.head_sha = 'a'.repeat(40);
+
+    const overview = await renderWithTooltipProvider(PrDetail, { props: { pr, projectId: '123' } });
+    expect(overview.body).toContain('href="?tab=diff"');
+    expect(overview.body).toContain('href="?tab=diff&amp;thread=thread-1"');
+    expect(getPrDiff).not.toHaveBeenCalled();
+
+    const diff = await renderWithTooltipProvider(PrDetail, {
+      props: { pr, projectId: '123', tab: 'diff' },
+    });
+    expect(diff.body).toContain('Loading diff...');
+    expect(getPrDiff).toHaveBeenCalledWith({ prUrl: pr.status.pr_url, headSha: 'a'.repeat(40) });
   });
 
   test('does not render a Graphite link for the current PR', async () => {

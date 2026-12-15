@@ -3,9 +3,7 @@
   import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-  import Columns2 from '@lucide/svelte/icons/columns-2';
   import ExternalLink from '@lucide/svelte/icons/external-link';
-  import Rows2 from '@lucide/svelte/icons/rows-2';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -16,9 +14,11 @@
     setReviewGuideItemViewed,
     toggleReviewIssueResolved,
   } from '$lib/remote/pr_reviews.remote.js';
+  import DiffStyleToggle from '$lib/components/DiffStyleToggle.svelte';
+  import ReviewFileTree from '$lib/components/ReviewFileTree.svelte';
   import ReviewFilePanel from '$lib/components/ReviewFilePanel.svelte';
   import ReviewGuideFilesView from '$lib/components/ReviewGuideFilesView.svelte';
-  import { buildReviewFileTree, type FileTreeNode } from '$lib/utils/review_file_tree.js';
+  import { buildReviewFileTree } from '$lib/utils/review_file_tree.js';
   import {
     ANNOTATION_KIND_ORDER,
     ANNOTATION_KIND_STYLES,
@@ -93,7 +93,6 @@
   } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/page_handlers.js';
 
   type GuideDiffStyle = 'unified' | 'split';
-  const DIFF_STYLE_STORAGE_KEY = 'tim.reviewGuide.diffStyle';
 
   interface Props {
     review: ReviewRow;
@@ -155,20 +154,7 @@
   let guideDiffStyle = $state<GuideDiffStyle>('unified');
   let virtualizeDiffs = $state(true);
 
-  function parseStoredDiffStyle(value: string | null): GuideDiffStyle | null {
-    return value === 'unified' || value === 'split' ? value : null;
-  }
-
-  function setGuideDiffStyle(style: GuideDiffStyle): void {
-    guideDiffStyle = style;
-    localStorage.setItem(DIFF_STYLE_STORAGE_KEY, style);
-  }
-
   onMount(() => {
-    const storedStyle = parseStoredDiffStyle(localStorage.getItem(DIFF_STYLE_STORAGE_KEY));
-    if (storedStyle) {
-      guideDiffStyle = storedStyle;
-    }
     virtualizeDiffs = readReviewGuideVirtualizationPreference(localStorage);
 
     mountedPathname = window.location.pathname;
@@ -393,14 +379,6 @@
   let filesView = $state<ReturnType<typeof ReviewGuideFilesView> | null>(null);
   let filesScroll = $state<HTMLElement | null>(null);
   let visibleFilePath = $state<string>('');
-  /** Directories closed in the file tree, as `category:path`. */
-  const collapsedTreeDirs = new SvelteSet<string>();
-
-  function toggleTreeDir(key: string): void {
-    if (collapsedTreeDirs.has(key)) collapsedTreeDirs.delete(key);
-    else collapsedTreeDirs.add(key);
-  }
-
   async function handleFileTreeSelect(path: string): Promise<void> {
     visibleFilePath = path;
     await filesView?.revealFile(path);
@@ -1395,41 +1373,7 @@
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-3">
           <h2 class="text-lg font-semibold text-foreground">Review Guide</h2>
-          <div
-            class="inline-flex shrink-0 overflow-hidden rounded-md border border-border bg-background"
-            aria-label="Diff layout"
-          >
-            <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 px-2.5 text-xs font-medium transition-colors {guideDiffStyle ===
-              'unified'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}"
-              aria-pressed={guideDiffStyle === 'unified'}
-              title="Stacked diff layout"
-              onclick={() => {
-                setGuideDiffStyle('unified');
-              }}
-            >
-              <Rows2 class="size-3.5" />
-              Stacked
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 border-l border-border px-2.5 text-xs font-medium transition-colors {guideDiffStyle ===
-              'split'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}"
-              aria-pressed={guideDiffStyle === 'split'}
-              title="Side-by-side diff layout"
-              onclick={() => {
-                setGuideDiffStyle('split');
-              }}
-            >
-              <Columns2 class="size-3.5" />
-              Side by side
-            </button>
-          </div>
+          <DiffStyleToggle bind:diffStyle={guideDiffStyle} />
         </div>
         {#if displayBranch}
           <div class="mt-0.5 flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -1578,88 +1522,31 @@
   <Splitpanes theme="tim-split" class="min-h-0 flex-1 pb-6">
     <Pane minSize={20}>
       <div class="flex h-full min-h-0 gap-3">
-        {#snippet fileTreeNodes(nodes: FileTreeNode[], category: string, depth: number)}
-          {#each nodes as node (node.path)}
-            {@const indent = `padding-left: ${0.5 + depth * 0.75}rem`}
-            {#if node.kind === 'dir'}
-              {@const key = `${category}:${node.path}`}
-              {@const collapsed = collapsedTreeDirs.has(key)}
-              <li>
-                <button
-                  type="button"
-                  style={indent}
-                  class="flex w-full items-center gap-1 rounded py-0.5 pr-2 text-left text-sm text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-expanded={!collapsed}
-                  onclick={() => toggleTreeDir(key)}
-                  title={node.path}
-                >
-                  {#if collapsed}
-                    <ChevronRight class="size-3.5 shrink-0" />
-                  {:else}
-                    <ChevronDown class="size-3.5 shrink-0" />
-                  {/if}
-                  <span class="min-w-0 truncate">{node.name}/</span>
-                </button>
-                {#if !collapsed}
-                  <ul>
-                    {@render fileTreeNodes(node.children, category, depth + 1)}
-                  </ul>
-                {/if}
-              </li>
-            {:else}
-              {@const viewed = viewedFiles.has(node.path)}
-              {@const uncovered = guideCoverage.get(node.path)?.uncoveredLineCount ?? 0}
-              <li>
-                <button
-                  type="button"
-                  data-tree-file-path={node.path}
-                  style="padding-left: {0.5 + depth * 0.75 + 1.125}rem"
-                  class="flex w-full items-center gap-1.5 rounded py-0.5 pr-2 text-left text-sm transition-colors {visibleFilePath ===
-                  node.path
-                    ? 'bg-muted font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}"
-                  aria-current={visibleFilePath === node.path ? 'true' : undefined}
-                  title={uncovered > 0
-                    ? `${node.path} (${uncovered} changed lines not in the guide)`
-                    : node.path}
-                  onclick={() => handleFileTreeSelect(node.path)}
-                >
-                  <span
-                    class="min-w-0 flex-1 truncate font-mono text-xs {viewed
-                      ? 'line-through opacity-60'
-                      : ''}">{node.name}</span
-                  >
-                  {#if uncovered > 0}
-                    <span class="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"
-                    ></span>
-                  {/if}
-                </button>
-              </li>
-            {/if}
-          {/each}
-        {/snippet}
         {#if activeTab === 'files' && hasReviewFiles}
           <nav
             bind:this={sectionSidebar}
             aria-label="Changed files"
             class="w-72 shrink-0 overflow-y-auto border-r border-border pr-2"
           >
-            {#each fileTree as group (group.category)}
-              {@const viewedInGroup = group.paths.filter((path) => viewedFiles.has(path)).length}
-              <div class="mb-2">
-                <div
-                  class="flex items-baseline justify-between px-2 pt-1 pb-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
-                >
-                  <span>{group.label}</span>
-                  <span class="font-normal normal-case" title="Files viewed"
-                    >{viewedInGroup}/{group.paths.length}</span
-                  >
-                </div>
-                <ul class="space-y-px">
-                  {@render fileTreeNodes(group.nodes, group.category, 0)}
-                </ul>
-              </div>
-            {/each}
+            <ReviewFileTree
+              groups={fileTree}
+              {viewedFiles}
+              currentPath={visibleFilePath}
+              onSelect={handleFileTreeSelect}
+              fileTitle={(path) => {
+                const uncovered = guideCoverage.get(path)?.uncoveredLineCount ?? 0;
+                return uncovered > 0
+                  ? `${path} (${uncovered} changed lines not in the guide)`
+                  : path;
+              }}
+            >
+              {#snippet fileBadge(path)}
+                {#if (guideCoverage.get(path)?.uncoveredLineCount ?? 0) > 0}
+                  <span class="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"
+                  ></span>
+                {/if}
+              {/snippet}
+            </ReviewFileTree>
           </nav>
         {:else if toc.length > 0}
           <nav

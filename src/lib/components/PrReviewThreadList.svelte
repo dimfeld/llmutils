@@ -8,6 +8,13 @@
     resolveThread,
   } from '$lib/remote/review_thread_actions.remote.js';
   import { normalizeGitHubUsername } from '$common/github/username.js';
+  import {
+    threadDiffHunk,
+    threadDisplayLine,
+    threadGithubLink,
+    threadHasCommentBy,
+    threadLocationLabel,
+  } from '$lib/utils/review_threads.js';
   import { formatReviewCommentForClipboard } from '$lib/utils/pr_display.js';
   import { getReviewThreadHunkWindow } from '$lib/utils/review_hunk.js';
   import { renderMarkdown } from '$lib/utils/markdown_parser.js';
@@ -22,6 +29,8 @@
     currentUsername = null,
     expandMode = 'default',
     showDiff = true,
+    showExpandControls = true,
+    diffHref,
   }: {
     threads: PrReviewThreadDetail[];
     prUrl: string;
@@ -29,6 +38,10 @@
     currentUsername?: string | null;
     expandMode?: 'default' | 'expanded' | 'collapsed' | 'mine';
     showDiff?: boolean;
+    /** Show the buttons that expand and collapse all threads. */
+    showExpandControls?: boolean;
+    /** Link to the place of a thread in the full PR diff. */
+    diffHref?: (thread: PrReviewThreadDetail) => string;
   } = $props();
 
   let threadExpandModeOverride = $state<'default' | 'expanded' | 'collapsed' | 'mine'>('default');
@@ -40,47 +53,12 @@
     [...threads].sort((a, b) => {
       const pathCmp = a.thread.path.localeCompare(b.thread.path);
       if (pathCmp !== 0) return pathCmp;
-      return (displayLine(a) ?? 0) - (displayLine(b) ?? 0);
+      return (threadDisplayLine(a) ?? 0) - (threadDisplayLine(b) ?? 0);
     })
   );
 
-  function displayLine(thread: PrReviewThreadDetail): number | null {
-    const t = thread.thread;
-    return t.line ?? t.original_line ?? t.start_line ?? t.original_start_line;
-  }
-
-  function githubLink(thread: PrReviewThreadDetail): string {
-    const databaseId = thread.comments.find((c) => c.database_id != null)?.database_id;
-    if (databaseId) {
-      return `${prUrl}#discussion_r${databaseId}`;
-    }
-    return prUrl;
-  }
-
-  function locationLabel(thread: PrReviewThreadDetail): string {
-    const line = displayLine(thread);
-    return line != null ? `${thread.thread.path}:${line}` : thread.thread.path;
-  }
-
-  function threadDiffHunk(thread: PrReviewThreadDetail): string | null {
-    return thread.comments.find((c) => c.diff_hunk != null)?.diff_hunk ?? null;
-  }
-
-  function threadHasCurrentUserComment(thread: PrReviewThreadDetail): boolean {
-    if (!currentUsername) {
-      return false;
-    }
-
-    const normalizedCurrentUsername = normalizeGitHubUsername(currentUsername);
-    return thread.comments.some(
-      (comment) =>
-        comment.author != null &&
-        normalizeGitHubUsername(comment.author) === normalizedCurrentUsername
-    );
-  }
-
   function threadCommentBadgeLabel(thread: PrReviewThreadDetail): string | null {
-    if (!threadHasCurrentUserComment(thread)) {
+    if (!threadHasCommentBy(thread, currentUsername)) {
       return null;
     }
 
@@ -108,7 +86,7 @@
     }
 
     if (effectiveThreadExpandMode === 'mine') {
-      return threadHasCurrentUserComment(thread);
+      return threadHasCommentBy(thread, currentUsername);
     }
 
     return !isResolved;
@@ -137,7 +115,7 @@
   ): string {
     return formatReviewCommentForClipboard(
       thread.thread.path,
-      displayLine(thread),
+      threadDisplayLine(thread),
       comment.author,
       !!thread.thread.is_resolved,
       comment.body,
@@ -277,7 +255,7 @@
   }
 </script>
 
-{#if sortedThreads.length > 0}
+{#if showExpandControls && sortedThreads.length > 0}
   <div class="mb-2 flex flex-wrap items-center gap-2">
     <button
       type="button"
@@ -314,6 +292,16 @@
   <span class="ml-auto text-muted-foreground">
     {thread.comments.length} comment{thread.comments.length === 1 ? '' : 's'}
   </span>
+  {#if diffHref}
+    <a
+      href={diffHref(thread)}
+      class="rounded px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+      title="Show the current code for this thread in the PR diff"
+      onclick={(event) => event.stopPropagation()}
+    >
+      View in diff
+    </a>
+  {/if}
   {#if !isResolved}
     {#if planUuid}
       <button
@@ -372,16 +360,16 @@
     {@const isExpanded = isThreadExpanded(thread)}
     <details open={isExpanded} class="rounded border border-gray-200 dark:border-gray-700">
       <summary
-        class="flex cursor-pointer items-center gap-2 px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/50"
+        class="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/50"
       >
         <a
-          href={githubLink(thread)}
+          href={threadGithubLink(thread, prUrl)}
           target="_blank"
           rel="noopener noreferrer"
-          class="font-mono text-blue-600 hover:underline dark:text-blue-400"
+          class="min-w-0 font-mono [overflow-wrap:anywhere] text-blue-600 hover:underline dark:text-blue-400"
           onclick={(e) => e.stopPropagation()}
         >
-          {locationLabel(thread)}
+          {threadLocationLabel(thread)}
         </a>
         <CopyButton
           text={thread.thread.path}

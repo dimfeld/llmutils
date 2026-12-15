@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
   import PrDetail from '$lib/components/PrDetail.svelte';
   import { getPrReviewThreads, getProjectPrs } from '$lib/remote/project_prs.remote.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { readPrDetailTab } from '$lib/utils/pr_detail_tab.js';
   import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
 
   const { params, data } = $props();
@@ -43,6 +45,8 @@
     chatExecutorOptions={data.chatExecutorOptions}
     chatPrompts={data.chatPrompts}
     prFixExecutorOptions={data.prFixExecutorOptions}
+    tab={readPrDetailTab(page.url.searchParams)}
+    focusThreadId={page.url.searchParams.get('thread')}
   />
 {:else}
   <div class="flex items-center justify-center p-8 text-sm text-muted-foreground">

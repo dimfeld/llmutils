@@ -75,6 +75,16 @@ describe('getReviewThreadHunkWindow', () => {
     expect(result.hunk).toContain('line15-new');
   });
 
+  test('trims the hunk of an outdated thread around its original line', () => {
+    const thread = makeThread({ line: null, original_line: 15, is_outdated: 1 });
+
+    const result = getReviewThreadHunkWindow(thread, makeLongHunk(), 5);
+
+    expect(result.isTruncated).toBe(true);
+    expect(result.hunk).toContain('line15-new');
+    expect(result.hunk).not.toContain('line25');
+  });
+
   test('leaves small hunks unchanged', () => {
     const thread = makeThread({ line: 2, original_line: 2 });
     const hunk = '@@ -1,3 +1,3 @@\n line1\n-old2\n+new2\n line3';
