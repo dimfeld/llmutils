@@ -52,7 +52,7 @@ function titleResponse(title: string): Response {
 }
 
 /** Runs real title generation and a real headless session against a local OpenAI API server. */
-describe('tim chat session titles', () => {
+describe('tim chat headless session', () => {
   let tempDir: string;
   let server: ReturnType<typeof Bun.serve>;
   let requests: { authorization: string | null; body: any; signal: AbortSignal }[];
@@ -114,6 +114,25 @@ describe('tim chat session titles', () => {
   async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+
+  test.each<[string, string | undefined, string[]]>([
+    ['logs the initial prompt as user input', 'Fix the\nlogin page', ['Fix the\nlogin page']],
+    ['logs no user input without a prompt', undefined, []],
+    ['logs no user input for a blank prompt', '  \n', []],
+  ])('%s before the executor starts', async (_name, prompt, expected) => {
+    const sendSpy = vi.spyOn(HeadlessAdapter.prototype, 'sendStructured');
+    try {
+      let userInput: string[] | undefined;
+      await runChat(prompt, { title: 'My chat' }, async () => {
+        userInput = sendSpy.mock.calls.flatMap(([message]) =>
+          message.type === 'user_terminal_input' ? [message.content] : []
+        );
+      });
+      expect(userInput).toEqual(expected);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
 
   test('titles the session from the prompt', async () => {
     const prompt = `The login page redirects to the wrong URL. ${'x'.repeat(10_000)}`;

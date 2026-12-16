@@ -29,6 +29,7 @@ vi.mock('../../common/process.js', () => ({
 
 vi.mock('../../logging.js', () => ({
   log: vi.fn(),
+  sendStructured: vi.fn(),
   warn: vi.fn(),
 }));
 

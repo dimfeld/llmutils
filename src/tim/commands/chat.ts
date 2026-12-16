@@ -3,7 +3,7 @@ import { getGitRoot, remoteBranchExists } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
-import { log, warn } from '../../logging.js';
+import { log, sendStructured, warn } from '../../logging.js';
 import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
@@ -298,6 +298,14 @@ export async function handleChatCommand(
           }
         : undefined,
     callback: async () => {
+      // The executors do not log the initial prompt, so show it in the session as user input.
+      if (prompt?.trim()) {
+        sendStructured({
+          type: 'user_terminal_input',
+          content: prompt,
+          timestamp: new Date().toISOString(),
+        });
+      }
       const stopTitleGeneration =
         prompt?.trim() && !customTitle
           ? startSessionTitleGeneration(prompt, workspaceConfig)

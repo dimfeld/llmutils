@@ -38,7 +38,7 @@
 
   let initialPrompt = $state('');
   let sessionTitle = $state('');
-  let contentRef = $state<HTMLElement | null>(null);
+  let promptRef = $state<HTMLTextAreaElement | null>(null);
 
   // Start each opening of the dialog with an empty prompt and title.
   $effect(() => {
@@ -112,19 +112,18 @@
   }}
 >
   <Dialog.Content
-    bind:ref={contentRef}
     class={['gap-3', prompts.length > 0 ? 'sm:max-w-3xl' : 'sm:max-w-md']}
     onkeydown={handleKeydown}
     onOpenAutoFocus={(event) => {
-      // Keep focus off the prompt field so that the number shortcuts work right away.
+      // Without this, the first focusable element (a saved prompt or the title) gets the focus.
       event.preventDefault();
-      contentRef?.focus();
+      promptRef?.focus();
     }}
   >
     <Dialog.Header>
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Description>
-        Choose a model. Press its number to start quickly, or Alt+number from the prompt field.
+        Choose a model. Press Alt+number to start from a text field, or the number alone elsewhere.
       </Dialog.Description>
     </Dialog.Header>
     <div class="flex min-h-0 flex-col gap-3 sm:flex-row">
@@ -168,6 +167,7 @@
           class="text-sm"
         />
         <Textarea
+          bind:ref={promptRef}
           bind:value={initialPrompt}
           aria-label="Initial prompt"
           placeholder="Initial prompt (optional)"

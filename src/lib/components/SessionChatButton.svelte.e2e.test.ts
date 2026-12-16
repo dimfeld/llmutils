@@ -48,7 +48,7 @@ describe('review guide chat button', () => {
     });
     await page.getByRole('button', { name: 'Chat with plan' }).click();
     await expect.element(page.getByRole('button', { name: 'gpt-test, Codex CLI' })).toBeVisible();
-    await userEvent.keyboard('2');
+    await userEvent.keyboard('{Alt>}2{/Alt}');
     expect(startChat).toHaveBeenCalledWith({
       planUuid: 'plan-uuid',
       executor: 'codex-cli',
@@ -82,7 +82,7 @@ describe('review guide chat button', () => {
     await expect.element(codexGroup.getByRole('button').first()).toHaveTextContent('5');
 
     // Key 5 is the first Codex option on screen, not the fifth option in the config.
-    await userEvent.keyboard('5');
+    await userEvent.keyboard('{Alt>}5{/Alt}');
     expect(startChat).toHaveBeenCalledWith({
       planUuid: 'plan-uuid',
       executor: 'codex-cli',
@@ -190,7 +190,7 @@ describe('review guide chat button', () => {
     });
     await page.getByRole('button', { name: 'Chat with plan' }).click();
     const promptField = page.getByRole('textbox', { name: 'Initial prompt' });
-    await promptField.click();
+    await expect.element(promptField).toHaveFocus();
     await userEvent.keyboard('What is left 2 do?');
     expect(startChat).not.toHaveBeenCalled();
     await userEvent.keyboard('{Alt>}2{/Alt}');
@@ -200,6 +200,16 @@ describe('review guide chat button', () => {
       model: 'gpt-test',
       initialPrompt: 'What is left 2 do?',
     });
+  });
+
+  test('starts with a plain number when the focus is not in a text field', async () => {
+    vi.mocked(startChat).mockResolvedValue({ status: 'started', planId: 42 });
+    render(SessionChatButton, { props: { target: { planUuid: 'plan-uuid' } } });
+    await page.getByRole('button', { name: 'Chat with plan' }).click();
+    await expect.element(page.getByRole('textbox', { name: 'Initial prompt' })).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard('1');
+    expect(startChat).toHaveBeenCalledTimes(1);
   });
 
   test('sends a custom chat title and clears it when the dialog opens again', async () => {
@@ -215,7 +225,7 @@ describe('review guide chat button', () => {
 
     await page.getByRole('button', { name: 'Start trunk chat' }).click();
     await expect.element(page.getByRole('textbox', { name: 'Chat title' })).toHaveValue('');
-    await userEvent.keyboard('1');
+    await userEvent.keyboard('{Alt>}1{/Alt}');
     expect(startTrunkChat).toHaveBeenLastCalledWith(expect.objectContaining({ title: undefined }));
   });
 
@@ -227,7 +237,7 @@ describe('review guide chat button', () => {
     await userEvent.keyboard('{Escape}');
     await page.getByRole('button', { name: 'Chat with plan' }).click();
     await expect.element(page.getByRole('textbox', { name: 'Initial prompt' })).toHaveValue('');
-    await userEvent.keyboard('1');
+    await userEvent.keyboard('{Alt>}1{/Alt}');
     expect(startChat).toHaveBeenCalledWith(expect.objectContaining({ initialPrompt: undefined }));
   });
 
@@ -267,6 +277,7 @@ describe('review guide chat button', () => {
     await page.getByRole('button', { name: 'Start trunk chat' }).click();
     const promptList = page.getByRole('navigation', { name: 'Saved prompts' });
     const promptField = page.getByRole('textbox', { name: 'Initial prompt' });
+    await expect.element(promptField).toHaveFocus();
 
     await promptList.getByRole('button', { name: 'Review changes' }).click();
     await expect.element(promptField).toHaveValue('Review the latest changes.');
