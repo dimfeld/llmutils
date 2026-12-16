@@ -2,6 +2,7 @@
   import AppWindow from '@lucide/svelte/icons/app-window';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
+  import FileDiff from '@lucide/svelte/icons/file-diff';
   import Info from '@lucide/svelte/icons/info';
   import Pencil from '@lucide/svelte/icons/pencil';
   import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
@@ -26,6 +27,7 @@
   import MessageInput from './MessageInput.svelte';
   import Terminal from './Terminal.svelte';
   import PlanContentPane from './PlanContentPane.svelte';
+  import SessionPrDiffPane from './SessionPrDiffPane.svelte';
   import {
     endSessionAndRefreshPlan,
     forceEndSessionAndRefreshPlan,
@@ -37,6 +39,8 @@
     toggleProcessList,
     getNarrowScreenPane,
     setNarrowScreenPane,
+    isPrDiffOpen,
+    setPrDiffOpen,
     type NarrowScreenPane,
   } from './session_detail_state.js';
   import ProcessTree from './ProcessTree.svelte';
@@ -156,7 +160,7 @@
   // A hidden container cannot scroll, so scroll again when the narrow-screen
   // pane toggle shows the transcript.
   $effect(() => {
-    if (narrowScreenPane === 'transcript' && scrollContainer && untrack(() => autoScroll)) {
+    if (shownPane === 'transcript' && scrollContainer && untrack(() => autoScroll)) {
       isProgrammaticallyScrolled = true;
       scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'instant' });
     }
@@ -392,13 +396,48 @@
   let showPlanPane = $derived(
     session.sessionInfo.planId != null && session.sessionInfo.hidePlanDetails !== true
   );
-  let planPaneCollapsed = $derived(isPlanPaneCollapsed(uiState, session.connectionId));
+  let prDiffUrl = $derived(session.sessionInfo.linkedPrUrl ?? null);
+  let prDiffOpen = $derived(prDiffUrl != null && isPrDiffOpen(uiState, session.connectionId));
+  // The PR diff takes the place of the plan pane while it is open.
+  let planPaneCollapsed = $derived(
+    prDiffOpen || isPlanPaneCollapsed(uiState, session.connectionId)
+  );
+  let sidePane = $derived.by((): 'plan' | 'diff' | null => {
+    if (prDiffOpen) return 'diff';
+    return showPlanPane && !planPaneCollapsed && !floating ? 'plan' : null;
+  });
 
   function handleTogglePlanPane() {
-    togglePlanPane(uiState, session.connectionId, planPaneCollapsed);
+    const collapsed = planPaneCollapsed;
+    if (prDiffOpen) setPrDiffOpen(uiState, session.connectionId, false);
+    togglePlanPane(uiState, session.connectionId, collapsed);
   }
 
+  /** The smallest width that has space for the transcript and the diff side by side. */
+  const DIFF_BESIDE_MIN_WIDTH = 1000;
+  // The session can be in a floating window, so the screen width does not tell what fits. This is
+  // not a container query, because containment changes `position: fixed` in the diff's dialogs.
+  let panesWidth = $state(0);
+  let diffFitsBeside = $derived(panesWidth >= DIFF_BESIDE_MIN_WIDTH);
+
+  const NARROW_SCREEN_PANE_LABELS: Record<NarrowScreenPane, string> = {
+    transcript: 'Transcript',
+    plan: 'Plan',
+    diff: 'PR diff',
+  };
   let narrowScreenPane = $derived(getNarrowScreenPane(uiState, session.connectionId));
+  /** The pane that shows when only one pane fits. */
+  let shownPane = $derived(
+    sidePane != null && narrowScreenPane === sidePane ? sidePane : 'transcript'
+  );
+
+  // The diff has keyboard shortcuts on the window. Only the top floating window can use them.
+  let diffActive = $derived(
+    (diffFitsBeside || shownPane === 'diff') &&
+      (!floating ||
+        (windows?.order.at(-1) === session.connectionId &&
+          !windows.windows.get(session.connectionId)?.minimized))
+  );
 
   function handleSelectNarrowScreenPane(pane: NarrowScreenPane): void {
     setNarrowScreenPane(uiState, session.connectionId, pane);
@@ -724,6 +763,33 @@
             <p class="text-xs text-muted-foreground">Tim agent tool calls stay visible.</p>
           </PopoverContent>
         </Popover>
+        {#if prDiffUrl}
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                {@const buttonProps = mergeProps(
+                  {
+                    type: 'button',
+                    class: [
+                      'rounded p-1 transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800',
+                      prDiffOpen ? 'bg-muted text-foreground' : 'text-muted-foreground',
+                    ],
+                    onclick: () => setPrDiffOpen(uiState, session.connectionId, !prDiffOpen),
+                    'aria-label': 'PR diff',
+                    'aria-pressed': prDiffOpen,
+                  },
+                  props
+                ) as HTMLButtonAttributes}
+                <button {...buttonProps}>
+                  <FileDiff class="size-4" />
+                </button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content sideOffset={8}>
+              {prDiffOpen ? 'Hide PR diff' : 'Show PR diff'}
+            </Tooltip.Content>
+          </Tooltip.Root>
+        {/if}
         {#if showPlanPane && !floating}
           <Tooltip.Root>
             <Tooltip.Trigger>
@@ -914,50 +980,89 @@
     {/if}
   {/snippet}
 
-  {#if showPlanPane && !planPaneCollapsed && !floating}
-    <!-- On narrow screens only one pane fits, so a toggle selects which pane shows. -->
+  {#if sidePane}
+    <!-- When only one pane fits, a toggle selects which pane shows. -->
     <div
-      class="flex shrink-0 gap-1 border-b border-border px-4 py-1.5 lg:hidden"
+      class={[
+        'flex shrink-0 gap-1 border-b border-border px-4 py-1.5',
+        sidePane === 'plan' && 'lg:hidden',
+        sidePane === 'diff' && diffFitsBeside && 'hidden',
+      ]}
       role="group"
       aria-label="Visible pane"
     >
-      {#each [{ pane: 'transcript', label: 'Transcript' }, { pane: 'plan', label: 'Plan' }] as const as option (option.pane)}
+      {#each ['transcript', sidePane] as const as pane (pane)}
+        {@const selected = pane === shownPane}
         <button
           type="button"
           class={[
             'rounded px-2 py-0.5 text-xs font-medium transition-colors',
-            narrowScreenPane === option.pane
-              ? 'bg-muted text-foreground'
-              : 'text-muted-foreground hover:text-foreground',
+            selected ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
           ]}
-          aria-pressed={narrowScreenPane === option.pane}
-          onclick={() => handleSelectNarrowScreenPane(option.pane)}
+          aria-pressed={selected}
+          onclick={() => handleSelectNarrowScreenPane(pane)}
         >
-          {option.label}
+          {NARROW_SCREEN_PANE_LABELS[pane]}
         </button>
       {/each}
     </div>
-    <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <div
-        class={[
-          'min-h-0 min-w-0 flex-col lg:flex lg:w-1/2',
-          narrowScreenPane === 'transcript' ? 'flex' : 'hidden',
-        ]}
-        style="flex: 1 1 0%;"
-      >
-        {@render messagesPane()}
-      </div>
+  {/if}
+  <!-- The transcript stays in the same element when a side pane opens or closes, so that a
+       terminal does not reconnect. -->
+  <div
+    bind:clientWidth={panesWidth}
+    class={[
+      'flex min-h-0 flex-1',
+      sidePane === 'diff' && diffFitsBeside ? 'flex-row' : 'flex-col',
+      sidePane === 'plan' && 'lg:flex-row',
+    ]}
+  >
+    <div
+      class={[
+        'min-h-0 min-w-0 flex-col',
+        sidePane === 'plan' && 'lg:flex lg:w-1/2',
+        shownPane === 'transcript' || (sidePane === 'diff' && diffFitsBeside) ? 'flex' : 'hidden',
+      ]}
+      style:flex={sidePane === 'diff' ? '2 1 0%' : '1 1 0%'}
+    >
+      {@render messagesPane()}
+    </div>
+    {#if sidePane === 'plan'}
       <div
         class={[
           'min-h-0 min-w-0 lg:block lg:w-1/2 lg:border-r',
-          narrowScreenPane === 'plan' ? 'block' : 'hidden',
+          shownPane === 'plan' ? 'block' : 'hidden',
         ]}
         style="flex: 1 1 0%;"
       >
         <PlanContentPane content={session.planContent} tasks={session.planTasks} />
       </div>
-    </div>
-  {:else}
-    {@render messagesPane()}
-  {/if}
+    {:else if sidePane === 'diff' && prDiffUrl}
+      <div
+        class={[
+          'min-h-0 min-w-0 border-l border-border',
+          shownPane === 'diff' || diffFitsBeside ? 'block' : 'hidden',
+        ]}
+        style="flex: 3 1 0%;"
+      >
+        <svelte:boundary>
+          {#key prDiffUrl}
+            <SessionPrDiffPane
+              prUrl={prDiffUrl}
+              prNumber={session.sessionInfo.linkedPrNumber}
+              planUuid={session.sessionInfo.planUuid ?? session.sessionInfo.linkedPlanUuid}
+              active={diffActive}
+              onClose={() => setPrDiffOpen(uiState, session.connectionId, false)}
+            />
+          {/key}
+          {#snippet failed(_error: unknown, reset: () => void)}
+            <div class="p-4 text-sm">
+              <p>Could not display the PR diff.</p>
+              <button type="button" class="underline" onclick={reset}>Retry</button>
+            </div>
+          {/snippet}
+        </svelte:boundary>
+      </div>
+    {/if}
+  </div>
 </div>

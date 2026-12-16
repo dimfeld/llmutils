@@ -9,8 +9,10 @@ export interface SessionUIState {
   showToolCalls: boolean;
   /** When true, show the full list of active processes (collapsed by default). */
   processListExpanded: boolean;
-  /** Which pane is visible on narrow screens, where the transcript and plan panes do not fit side by side. */
-  narrowScreenPane: 'transcript' | 'plan';
+  /** Which pane is visible when the transcript and the side pane do not fit side by side. */
+  narrowScreenPane: 'transcript' | 'plan' | 'diff';
+  /** When true, show the diff of the linked PR in place of the plan pane. */
+  prDiffOpen: boolean;
 }
 
 function defaultSessionUIState(): SessionUIState {
@@ -21,6 +23,7 @@ function defaultSessionUIState(): SessionUIState {
     showToolCalls: false,
     processListExpanded: false,
     narrowScreenPane: 'transcript',
+    prDiffOpen: false,
   };
 }
 

@@ -410,6 +410,8 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 
 By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (`/projects/all/settings`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
 
+A session that works on a pull request (for example `pr fix`, `pr fix-ci`, or `pr rebase`) has a **PR diff** button in its header. It opens the PR diff next to the transcript, with the review comments, also when the session is in a floating window. When the window is too narrow for both, a toggle changes between **Transcript** and **PR diff**. The diff shows the commits on GitHub, not local changes that the session did not push yet.
+
 The web UI discovers running agent processes through session files in `~/.cache/tim/sessions/` and connects to each process over its embedded local WebSocket server. It also uses SSE to update the browser as sessions and PR status change.
 
 To rename a session, click the pencil icon next to its name in Session Detail. Press Enter to save or Escape to cancel. Save an empty name to go back to the default name. The running `tim` process keeps the name, so the name stays when the web server restarts. The session list, floating windows, and command bar show the new name.

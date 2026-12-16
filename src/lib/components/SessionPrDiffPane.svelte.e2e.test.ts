@@ -1,0 +1,211 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+import '../../routes/layout.css';
+import type { PrDiff, PrDiffTarget } from '$lib/remote/pr_diff.remote.js';
+import type { SessionData } from '$lib/types/session.js';
+
+const PR_URL = 'https://github.com/example/repo/pull/42';
+
+const mocks = vi.hoisted(() => ({
+  getPrDiffTarget: vi.fn(),
+  refreshTarget: vi.fn(async () => {}),
+  refreshThreads: vi.fn(async () => {}),
+  refreshSinglePrStatus: vi.fn(async () => ({ success: true })),
+  listeners: new Set<(name: string, event: unknown) => void>(),
+}));
+vi.mock('$app/state', () => ({ page: { params: { projectId: '1' }, data: {} } }));
+vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), invalidateAll: vi.fn() }));
+vi.mock('$lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({
+    openSession: () => () => {},
+    onEvent: (callback: (name: string, event: unknown) => void) => {
+      mocks.listeners.add(callback);
+      return () => mocks.listeners.delete(callback);
+    },
+  }),
+}));
+vi.mock('$lib/stores/ui_state.svelte.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('$lib/stores/ui_state.svelte.js')>();
+  const store = new original.UIStateStore();
+  return { ...original, useUIState: () => store };
+});
+vi.mock('$lib/remote/session_actions.remote.js', () => ({
+  sendSessionPromptResponse: vi.fn(),
+  endExecutor: vi.fn(),
+  terminateExecutor: vi.fn(),
+}));
+vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({ getPlanTaskCounts: async () => null }));
+vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
+  getPlanAttentionState: async () => null,
+}));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startAgent: vi.fn() }));
+// A component that shows nothing.
+vi.mock('./PlanAttentionActions.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/remote/project_prs.remote.js', () => ({
+  getPrReviewThreads: () => ({ current: [], refresh: mocks.refreshThreads }),
+}));
+vi.mock('$lib/remote/pr_status.remote.js', () => ({
+  refreshSinglePrStatus: mocks.refreshSinglePrStatus,
+}));
+vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+  getPrDiffTarget: mocks.getPrDiffTarget,
+  getPrDiff: () => ({ current: diff }),
+  getPrDraftReviews: () => ({ current: [] }),
+  openPrDraftReview: vi.fn(),
+  setPrFileViewed: vi.fn(),
+}));
+vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+  createReviewIssue: vi.fn(),
+  getSubmissionPartition: vi.fn(),
+  submitReviewToGitHub: vi.fn(),
+  updateReviewIssueFields: vi.fn(),
+}));
+vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
+vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+  convertThreadToTask: vi.fn(),
+  replyToThread: vi.fn(),
+  resolveThread: vi.fn(),
+}));
+
+import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import SessionDetail from './SessionDetail.svelte';
+
+const diff: PrDiff = {
+  headSha: 'a'.repeat(40),
+  files: [
+    {
+      path: 'src/a.ts',
+      oldPath: null,
+      kind: 'changed',
+      changeType: 'added',
+      patch: '--- /dev/null\n+++ b/src/a.ts\n@@ -0,0 +1,1 @@\n+one\n',
+      oldContent: null,
+      newContent: null,
+      patchHash: 'hash',
+    },
+  ],
+  viewedPaths: [],
+};
+
+const target: PrDiffTarget = {
+  prUrl: PR_URL,
+  headSha: diff.headSha,
+  username: 'alice',
+  isOwnPr: true,
+};
+
+let sessionCount = 0;
+
+function renderSession(sessionInfo: Partial<SessionData['sessionInfo']> = {}): void {
+  const session: SessionData = {
+    // A new id for each test, because the UI state is stored for each session.
+    connectionId: `conn-${++sessionCount}`,
+    sessionInfo: {
+      command: 'pr-fix',
+      interactive: false,
+      linkedPrUrl: PR_URL,
+      linkedPrNumber: 42,
+      ...sessionInfo,
+    },
+    pty: false,
+    status: 'active',
+    projectId: 1,
+    planContent: 'The plan text',
+    planTasks: [],
+    processTree: [],
+    messages: [],
+    activePrompts: [],
+    isReplaying: false,
+    groupKey: 'group',
+    connectedAt: '2026-01-01T00:00:00.000Z',
+    disconnectedAt: null,
+  };
+  render(TooltipProviderHarness, { props: { component: SessionDetail, props: { session } } });
+}
+
+const diffButton = () => page.getByRole('button', { name: 'PR diff', exact: true }).first();
+const transcript = () => page.getByRole('region', { name: 'Messages', includeHidden: true });
+const diffPane = () => page.getByRole('region', { name: 'PR diff', includeHidden: true });
+const shownFiles = (): number => document.querySelectorAll('section[data-file-path]').length;
+
+describe('PR diff in a session', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.getPrDiffTarget.mockReturnValue({ current: target, refresh: mocks.refreshTarget });
+    await page.viewport(1400, 800);
+  });
+
+  test('opens beside the transcript and closes again', async () => {
+    renderSession();
+    await diffButton().click();
+    await expect.poll(shownFiles, { timeout: 10_000 }).toBe(1);
+    await expect.element(diffPane()).toBeVisible();
+    await expect.element(transcript()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Close PR diff' }).click();
+    await expect.element(diffPane()).not.toBeInTheDocument();
+    await expect.element(transcript()).toBeVisible();
+  });
+
+  test('shows one pane at a time when there is not enough width', async () => {
+    await page.viewport(640, 800);
+    renderSession();
+    await diffButton().click();
+    await expect.element(diffPane()).toBeVisible();
+    await expect.element(transcript()).not.toBeVisible();
+
+    await page.getByRole('button', { name: 'Transcript', exact: true }).click();
+    await expect.element(transcript()).toBeVisible();
+    await expect.element(diffPane()).not.toBeVisible();
+  });
+
+  test('takes the place of the plan pane, and the plan button brings the plan back', async () => {
+    renderSession({ planId: 7 });
+    await expect.element(page.getByText('The plan text')).toBeVisible();
+    const transcriptElement = transcript().element();
+
+    await diffButton().click();
+    await expect.element(diffPane()).toBeVisible();
+    await expect.element(page.getByText('The plan text')).not.toBeInTheDocument();
+
+    await page.getByRole('button', { name: 'Show plan pane' }).click();
+    await expect.element(page.getByText('The plan text')).toBeVisible();
+    await expect.element(diffPane()).not.toBeInTheDocument();
+    expect(transcript().element()).toBe(transcriptElement);
+  });
+
+  test('refreshes after an update of this PR and on request', async () => {
+    renderSession();
+    await diffButton().click();
+    await expect.element(diffPane()).toBeVisible();
+
+    const send = (prUrl: string): void => {
+      for (const listener of mocks.listeners) {
+        listener('pr:updated', { prUrls: [prUrl], projectIds: [1] });
+      }
+    };
+    send('https://github.com/example/repo/pull/1');
+    expect(mocks.refreshTarget).not.toHaveBeenCalled();
+    send(PR_URL);
+    expect(mocks.refreshTarget).toHaveBeenCalledTimes(1);
+    expect(mocks.refreshThreads).toHaveBeenCalledTimes(1);
+
+    await page.getByRole('button', { name: 'Refresh PR from GitHub' }).click();
+    await expect.poll(() => mocks.refreshTarget.mock.calls.length).toBe(2);
+    expect(mocks.refreshSinglePrStatus).toHaveBeenCalledWith({ prUrl: PR_URL });
+  });
+
+  test('tells the user to refresh when the PR is not cached', async () => {
+    mocks.getPrDiffTarget.mockReturnValue({ current: null, refresh: mocks.refreshTarget });
+    renderSession();
+    await diffButton().click();
+    await expect.element(diffPane()).toHaveTextContent('Refresh the PR to see the diff');
+  });
+
+  test('has no button when the session has no PR', async () => {
+    renderSession({ linkedPrUrl: undefined, linkedPrNumber: undefined });
+    await expect.element(transcript()).toBeVisible();
+    await expect.element(diffButton()).not.toBeInTheDocument();
+  });
+});

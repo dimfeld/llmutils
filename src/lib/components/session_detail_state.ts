@@ -66,6 +66,18 @@ export function setNarrowScreenPane(
   uiState.setSessionState(connectionId, { narrowScreenPane: pane });
 }
 
+export function isPrDiffOpen(uiState: UIStateStore, connectionId: string): boolean {
+  return uiState.getSessionState(connectionId).prDiffOpen ?? false;
+}
+
+/** Open or close the PR diff. When only one pane fits, this also shows the diff or the transcript. */
+export function setPrDiffOpen(uiState: UIStateStore, connectionId: string, open: boolean): void {
+  uiState.setSessionState(connectionId, {
+    prDiffOpen: open,
+    narrowScreenPane: open ? 'diff' : 'transcript',
+  });
+}
+
 export async function endSessionAndRefreshPlan({
   connectionId,
   invalidateAll,

@@ -14,6 +14,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
     });
 
@@ -27,6 +28,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
     });
 
@@ -41,6 +43,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
     });
 
@@ -55,6 +58,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
     });
 
@@ -75,6 +79,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
       expect(store.getSessionState('conn-2')).toEqual({
         planPaneCollapsed: false,
@@ -83,6 +88,7 @@ describe('UIStateStore', () => {
         showToolCalls: false,
         processListExpanded: false,
         narrowScreenPane: 'transcript',
+        prDiffOpen: false,
       });
     });
   });

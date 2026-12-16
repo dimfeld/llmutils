@@ -19,10 +19,11 @@ import {
 } from '$tim/db/review.js';
 
 let currentDb: Database;
+let currentConfig: { githubUsername?: string } = {};
 const { compareCommits } = vi.hoisted(() => ({ compareCommits: vi.fn() }));
 
 vi.mock('$lib/server/init.js', () => ({
-  getServerContext: async () => ({ config: {} as never, db: currentDb }),
+  getServerContext: async () => ({ config: currentConfig as never, db: currentDb }),
 }));
 
 vi.mock('$common/github/octokit.js', () => ({
@@ -31,6 +32,7 @@ vi.mock('$common/github/octokit.js', () => ({
 
 import {
   getPrDiff,
+  getPrDiffTarget,
   getPrDraftReviews,
   openPrDraftReview,
   setPrFileViewed,
@@ -89,6 +91,7 @@ describe('pr_diff remote functions', () => {
 
   beforeEach(async () => {
     compareCommits.mockReset();
+    currentConfig = {};
     currentDb = openDatabase(':memory:');
     tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-pr-diff-test-')));
     origin = path.join(tempDir, 'origin');
@@ -179,6 +182,34 @@ describe('pr_diff remote functions', () => {
       status: 502,
       body: { message: 'Could not load the diff from GitHub: Not Found' },
     });
+  });
+
+  test('finds the head commit and the author for a PR URL', async () => {
+    currentConfig = { githubUsername: 'Alice' };
+    expect(await invokeQuery(getPrDiffTarget, { prUrl: PR_URL })).toBeNull();
+
+    const headSha = 'a'.repeat(40);
+    const pr = {
+      prUrl: PR_URL,
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 42,
+      title: 'Change',
+      state: 'open',
+      draft: false,
+      headSha,
+      lastFetchedAt: '2026-01-01T00:00:00.000Z',
+    } as const;
+    upsertPrStatus(currentDb, { ...pr, author: 'alice' });
+    expect(await invokeQuery(getPrDiffTarget, { prUrl: `${PR_URL}/files` })).toEqual({
+      prUrl: PR_URL,
+      headSha,
+      username: 'Alice',
+      isOwnPr: true,
+    });
+
+    upsertPrStatus(currentDb, { ...pr, author: 'bob' });
+    expect((await invokeQuery(getPrDiffTarget, { prUrl: PR_URL }))?.isOwnPr).toBe(false);
   });
 
   test('rejects a PR that is not in the database', async () => {

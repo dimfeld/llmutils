@@ -5,6 +5,8 @@ import * as z from 'zod';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
+import { getGitHubUsername } from '$common/github/user.js';
+import { normalizeGitHubUsername } from '$common/github/username.js';
 import { getServerContext } from '$lib/server/init.js';
 import { loadPrDiff, type PrDiffFile } from '$lib/server/pr_diff.js';
 import { getPrStatusByUrl, type PrStatusRow } from '$tim/db/pr_status.js';
@@ -33,6 +35,36 @@ function requirePrStatus(db: Database, prUrl: string): PrStatusRow {
   }
   return status;
 }
+
+export interface PrDiffTarget {
+  /** The canonical PR URL. */
+  prUrl: string;
+  /** The newest known head commit. */
+  headSha: string | null;
+  username: string | null;
+  /** True when the current user is the author of the PR. */
+  isOwnPr: boolean;
+}
+
+/** What a view that knows only the PR URL needs to show the diff. Null when the PR is not cached. */
+export const getPrDiffTarget = query(
+  z.object({ prUrl: z.string().url() }),
+  async ({ prUrl }): Promise<PrDiffTarget | null> => {
+    const { db, config } = await getServerContext();
+    const status = getPrStatusByUrl(db, prUrl)?.status;
+    if (!status) return null;
+    const username = await getGitHubUsername({ githubUsername: config.githubUsername });
+    return {
+      prUrl: status.pr_url,
+      headSha: status.head_sha,
+      username,
+      isOwnPr:
+        username != null &&
+        status.author != null &&
+        normalizeGitHubUsername(status.author) === normalizeGitHubUsername(username),
+    };
+  }
+);
 
 const prDiffSchema = z.object({
   prUrl: z.string().url(),

@@ -11,6 +11,8 @@ import {
   toggleProcessList,
   getNarrowScreenPane,
   setNarrowScreenPane,
+  isPrDiffOpen,
+  setPrDiffOpen,
 } from './session_detail_state.js';
 import { UIStateStore } from '$lib/stores/ui_state.svelte.js';
 
@@ -112,6 +114,20 @@ describe('session_detail_state', () => {
     expect(getNarrowScreenPane(uiState, 'conn-2')).toBe('transcript');
 
     setNarrowScreenPane(uiState, 'conn-1', 'transcript');
+    expect(getNarrowScreenPane(uiState, 'conn-1')).toBe('transcript');
+  });
+
+  test('opens the PR diff per session and goes back to the transcript when it closes', () => {
+    const uiState = new UIStateStore();
+    expect(isPrDiffOpen(uiState, 'conn-1')).toBe(false);
+
+    setPrDiffOpen(uiState, 'conn-1', true);
+    expect(isPrDiffOpen(uiState, 'conn-1')).toBe(true);
+    expect(getNarrowScreenPane(uiState, 'conn-1')).toBe('diff');
+    expect(isPrDiffOpen(uiState, 'conn-2')).toBe(false);
+
+    setPrDiffOpen(uiState, 'conn-1', false);
+    expect(isPrDiffOpen(uiState, 'conn-1')).toBe(false);
     expect(getNarrowScreenPane(uiState, 'conn-1')).toBe('transcript');
   });
 
