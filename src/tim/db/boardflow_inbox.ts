@@ -118,13 +118,10 @@ export interface SyncBoardflowInboxResult {
   changed: boolean;
 }
 
-const IGNORED_REVIEW_REQUEST_EVENT_TYPE = 'review.requested';
-
 /**
  * Store the open inbox items that Boardflow returned. When `complete` is true, the list has
  * all open items, so local items that are not in it are marked as acknowledged (the user
- * handled them somewhere else). GitHub review requests are skipped and closed locally
- * even on an incomplete poll. Items from the user are skipped except assignments.
+ * handled them somewhere else). Items from the user are skipped except assignments.
  */
 export function syncBoardflowInboxItems(
   db: Database,
@@ -164,9 +161,6 @@ export function syncBoardflowInboxItems(
       `);
 
       for (const item of items) {
-        if (item.event.type === IGNORED_REVIEW_REQUEST_EVENT_TYPE) {
-          continue;
-        }
         if (
           options.selfPersonId &&
           item.event.actor.person?.id === options.selfPersonId &&
@@ -237,9 +231,9 @@ export function syncBoardflowInboxItems(
         .prepare(
           `SELECT id, board_item_id, thread_row_id FROM boardflow_inbox_item
            WHERE project_id = ? AND acknowledged_at IS NULL
-             AND (? OR event_type = ?)`
+             AND ?`
         )
-        .all(projectId, options.complete, IGNORED_REVIEW_REQUEST_EVENT_TYPE) as Array<{
+        .all(projectId, options.complete) as Array<{
         id: number;
         board_item_id: string;
         thread_row_id: number;
