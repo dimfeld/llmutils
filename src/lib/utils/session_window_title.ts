@@ -13,7 +13,11 @@ type SessionWindowTitleInfo = Pick<
   | 'customTitle'
 >;
 
-/** Label for a trunk chat session, or null when the session is not one. */
+/**
+ * Label for a chat that the web interface started for a project, or null for other sessions.
+ * Most of these chats run on trunk. One that runs on the branch of a pull request always gets a
+ * custom title when it starts, so it does not show this label.
+ */
 export function projectChatLabel(
   sessionInfo: Pick<HeadlessSessionInfo, 'projectChatId'>
 ): string | null {

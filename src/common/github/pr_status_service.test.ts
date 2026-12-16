@@ -143,6 +143,7 @@ describe('common/github/pr_status_service', () => {
       additions: 10,
       deletions: 5,
       changedFiles: 3,
+      latestCommitPushedAt: '2026-12-01T10:00:00Z',
     });
     mockFetchPrReviewThreads.mockResolvedValue([]);
     mockFetchBranchMergeRequirements.mockResolvedValue({
@@ -171,6 +172,7 @@ describe('common/github/pr_status_service', () => {
     expect(fetchBranchMergeRequirements).toHaveBeenCalledWith('example', 'repo', 'main');
     expect(result.status.title).toBe('Service PR');
     expect(result.status.check_rollup_state).toBe('success');
+    expect(result.status.latest_commit_pushed_at).toBe('2026-12-01T10:00:00Z');
     expect(getPrStatusByUrl(db, 'https://github.com/example/repo/pull/201')?.checks).toHaveLength(
       1
     );

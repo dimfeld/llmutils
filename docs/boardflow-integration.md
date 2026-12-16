@@ -157,9 +157,17 @@ Boardflow is the source of truth:
 - **Snooze** is local to tim. It hides the thread until the selected time (`snoozed_until`). A new item or a finished preparation ends it. The **Snoozed** list at the end of the inbox has a **Show now** button.
 - **Start...** shows on a thread of a Boardflow issue that no plan of the handling project links to. It opens the same dialog as **Start...** on the Triage page: you can change the title and content, add context, and pick regular or simple mode. tim then imports the issue as a plan and starts generate or the agent. When a plan already links to the issue, the thread shows a **Plan N** link instead.
 - When you acknowledge items in Boardflow or with the `board` CLI, the next poll removes them from tim. A preparation that is running for a thread that you handled is stopped.
-- **Discuss...** starts an interactive trunk chat. Its first message has the thread link, the summary, and the draft, and tells the agent to post only after you approve the text. With `autoStartChatForMentions: true`, tim starts this chat by itself when the preparation of a direct mention is ready. This occurs one time for each new mention. **Open chat** goes to the last chat about the thread, also when you started it with **Discuss...**.
+- **Discuss...** starts an interactive chat. Its first message has the thread link, the open inbox items with their message text, the results of the preparation, and the reply that you edited. It tells the agent to post only after you approve the text. Your prompt comes last. When you type no prompt, the message tells the agent to wait for you and to do nothing before that. With `autoStartChatForMentions: true`, tim starts a chat by itself when the preparation of a direct mention is ready. That agent does not wait: it gives a summary and asks what you want to reply. This occurs one time for each new mention. **Open chat** goes to the last chat about the thread, also when you started it with **Discuss...**.
+- **Branch of the chat.** A chat runs in an auto workspace on the trunk branch. When the thread is about an issue, tim reads the pull requests that are linked to the issue and uses the head branch of one of them:
+  - Only open PRs (also drafts) in the repository of the handling project count. Without one, the chat stays on trunk.
+  - When more than one PR is linked, tim uses the top of the stack. It also follows PRs of the stack that are not linked to the issue.
+  - When the stack splits, or the PRs are in separate stacks, tim uses the most recently updated branch.
+  - When tim cannot read Boardflow or GitHub, it uses the PRs that it knows, or trunk.
+  - A chat about a review request always runs on trunk. The agent reads the PR with `gh`.
 
-Code: `src/lib/server/boardflow_inbox.ts` (runner and actions), `src/tim/db/boardflow_inbox.ts` (tables), `src/tim/commands/boardflow_inbox.ts` (preparation), `src/tim/boardflow_inbox/prompt.ts`, and `src/lib/components/BoardflowInboxSection.svelte`.
+  A chat on a PR branch has the title of the thread, unless you type a title. At the end, tim commits and pushes changes to the PR branch, the same as for a PR chat (but not for a fork PR, and only while the workspace is still [on that branch](multi-workspace-workflow.md#workspace-creation-design-notes)). For a trunk chat, tim does not do this. The session is not linked to the PR: the chat button of the PR page does not open it, and starts a separate chat.
+
+Code: `src/lib/server/boardflow_inbox.ts` (runner and actions), `src/lib/server/boardflow_inbox_chat_branch.ts` and `boardflow_inbox_chat_prompt.ts` (branch and first message of a chat), `src/tim/db/boardflow_inbox.ts` (tables), `src/tim/commands/boardflow_inbox.ts` (preparation), `src/tim/boardflow_inbox/prompt.ts`, and `src/lib/components/BoardflowInboxSection.svelte`.
 
 ### Delegation (agent webhooks)
 

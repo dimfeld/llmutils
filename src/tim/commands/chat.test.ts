@@ -542,14 +542,14 @@ describe('handleChatCommand', () => {
     expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
-  test('rejects --project-chat-id without --trunk', async () => {
+  test('rejects --project-chat-id without --trunk or --branch', async () => {
     await expect(
       handleChatCommand(
         'hello',
         { autoWorkspace: true, projectChatId: '11111111-1111-4111-8111-111111111111' },
         {}
       )
-    ).rejects.toThrow('--project-chat-id requires --trunk');
+    ).rejects.toThrow('--project-chat-id requires --trunk or --branch');
     expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
@@ -612,6 +612,19 @@ describe('handleChatCommand', () => {
       checkoutBranch: 'feature/pr-head',
       branchName: 'feature/pr-head',
       createBranch: false,
+    });
+  });
+
+  test('--branch accepts a project chat ID', async () => {
+    const chatId = '11111111-1111-4111-8111-111111111111';
+    await handleChatCommand('hello', { branch: 'feature/pr-head', projectChatId: chatId }, {});
+
+    expect(vi.mocked(setupWorkspace).mock.calls[0][0]).toMatchObject({
+      checkoutBranch: 'feature/pr-head',
+    });
+    expect(setupTrunkWorkspace).not.toHaveBeenCalled();
+    expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
+      sessionInfo: { projectChatId: chatId },
     });
   });
 

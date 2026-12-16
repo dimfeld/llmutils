@@ -65,6 +65,7 @@ export interface ChatCommandOptions {
   branch?: string;
   /** PR number for --branch. When the branch is not on origin (a fork PR), check out the PR ref. */
   prNumber?: number;
+  /** ID of a --trunk or --branch chat that the web interface starts, so that it can find the session. */
   projectChatId?: string;
   /** Custom session title that the web interface shows instead of the default. */
   title?: string;
@@ -218,8 +219,8 @@ export async function handleChatCommand(
   const projectChatId = options.projectChatId
     ? z.string().uuid().parse(options.projectChatId)
     : undefined;
-  if (projectChatId && !options.trunk) {
-    throw new Error('--project-chat-id requires --trunk');
+  if (projectChatId && !options.trunk && options.branch === undefined) {
+    throw new Error('--project-chat-id requires --trunk or --branch');
   }
 
   // Validate that workspace-modifier flags require workspace mode

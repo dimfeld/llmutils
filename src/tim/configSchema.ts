@@ -713,7 +713,7 @@ export const timConfigSchema = z
           .boolean()
           .optional()
           .describe(
-            'Start an interactive trunk chat when the preparation of a direct mention finishes (default false)'
+            'Start an interactive chat when the preparation of a direct mention finishes (default false)'
           ),
         chatExecutor: z
           .enum(['claude-code', 'codex-cli'])

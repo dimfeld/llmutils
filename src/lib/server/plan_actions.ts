@@ -68,7 +68,7 @@ function describeTarget(kind: 'plan' | 'pr', id: number | string): string {
   return `${kind} ${id}`;
 }
 
-const CHAT_WAIT_INSTRUCTION =
+export const CHAT_WAIT_INSTRUCTION =
   "This is an interactive chat session. Wait for the user's first question before doing anything. Until the user sends that question, do not read files, inspect the repository, run commands, query GitHub, or perform any other inspection or action.";
 
 const CHAT_INITIAL_PROMPT_INSTRUCTION = 'This is an interactive chat session.';
@@ -347,19 +347,56 @@ export async function spawnTrunkChatProcess(
   model?: string,
   options: { initialPrompt?: string; title?: string } = {}
 ): Promise<SpawnTargetProcessResult> {
-  const args = [
-    'chat',
-    buildTrunkChatPrompt(options.initialPrompt),
-    '--executor',
-    executor,
-    '--trunk',
-    '--project-chat-id',
+  return spawnProjectChatProcess({
     chatId,
-  ];
+    cwd,
+    executor,
+    model,
+    prompt: buildTrunkChatPrompt(options.initialPrompt),
+    title: options.title,
+  });
+}
+
+export interface ProjectChatLaunch {
+  /** The web interface finds the session by this ID. */
+  chatId: string;
+  /** The primary workspace of the project. */
+  cwd: string;
+  executor: string;
+  model?: string;
+  /** The complete first message. */
+  prompt: string;
+  /** Custom session title. */
+  title?: string;
+  /** Run on the head branch of this pull request. Without it, the chat runs on trunk. */
+  pullRequest?: { number: number; headBranch: string } | null;
+}
+
+/**
+ * Start a chat about a project. It is not linked to a pull request in the session info, also when
+ * it runs on the branch of one, because "Chat with PR" opens the chat that is linked to the PR.
+ */
+export async function spawnProjectChatProcess(
+  launch: ProjectChatLaunch
+): Promise<SpawnTargetProcessResult> {
+  const { chatId, cwd, executor, model, prompt, title, pullRequest } = launch;
+  const args = ['chat', prompt, '--executor', executor];
+  if (pullRequest) {
+    args.push(
+      '--auto-workspace',
+      '--branch',
+      pullRequest.headBranch,
+      '--pr-number',
+      String(pullRequest.number)
+    );
+  } else {
+    args.push('--trunk');
+  }
+  args.push('--project-chat-id', chatId);
   if (model !== undefined) args.push('--model', model);
-  if (options.title) args.push('--title', options.title);
+  if (title) args.push('--title', title);
   args.push('--no-terminal-input');
-  return spawnTimProcess(`trunk chat ${chatId}`, null, args, cwd);
+  return spawnTimProcess(`project chat ${chatId}`, null, args, cwd);
 }
 
 export async function spawnRebaseProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {

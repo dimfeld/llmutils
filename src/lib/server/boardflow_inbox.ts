@@ -45,12 +45,14 @@ import {
   resolveBoardflowInboxSettings,
   type BoardflowInboxSettings,
 } from '$tim/boardflow_inbox/settings.js';
-import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.js';
 
+import { findInboxChatPullRequest } from './boardflow_inbox_chat_branch.js';
+import { buildBoardflowInboxChatPrompt } from './boardflow_inbox_chat_prompt.js';
 import { withRequiredCheckRollupStates } from './required_check_rollup.js';
 import {
   spawnBoardflowInboxPrepareProcess,
-  spawnTrunkChatProcess,
+  spawnProjectChatProcess,
+  type ProjectChatLaunch,
   type SpawnTargetProcessResult,
 } from './plan_actions.js';
 
@@ -176,12 +178,7 @@ export interface BoardflowInboxRunnerOptions {
   config: Pick<TimConfig, 'boardflowInbox'>;
   createApi?: BoardflowApiFactory;
   spawnPrepare?: (threadRowId: number, cwd: string) => Promise<SpawnTargetProcessResult>;
-  startChat?: (
-    chatId: string,
-    cwd: string,
-    executor: string,
-    initialPrompt: string
-  ) => Promise<SpawnTargetProcessResult>;
+  startChat?: (launch: ProjectChatLaunch) => Promise<SpawnTargetProcessResult>;
   /** Tell the web clients that the inbox changed. */
   onChange?: (projectIds: number[]) => void;
   /** Tell the web clients that a preparation finished or failed. */
@@ -490,7 +487,12 @@ export class BoardflowInboxRunner {
     let started = false;
     for (const thread of threads) {
       try {
-        await startBoardflowInboxChat(this.db, thread, cwd, settings.chatExecutor, {
+        await startBoardflowInboxChat(this.db, thread, {
+          cwd,
+          executor: settings.chatExecutor,
+          // The user is not there to type, so the agent starts the conversation.
+          withoutRequest: 'summarize',
+          createApi: this.options.createApi,
           startChat: this.options.startChat,
         });
         started = true;
@@ -502,36 +504,6 @@ export class BoardflowInboxRunner {
     }
     return started;
   }
-}
-
-async function defaultStartChat(
-  chatId: string,
-  cwd: string,
-  executor: string,
-  initialPrompt: string
-): Promise<SpawnTargetProcessResult> {
-  return spawnTrunkChatProcess(chatId, cwd, executor, undefined, { initialPrompt });
-}
-
-export function boardflowInboxChatThread(
-  thread: BoardflowInboxThreadRow,
-  openItems: readonly BoardflowInboxItemRow[]
-): Parameters<typeof buildBoardflowInboxChatPrompt>[0] {
-  const { summary, question, draftReply, contextNotes } = resolveBoardflowInboxPreparation(
-    thread,
-    openItems
-  );
-  return {
-    title: thread.title,
-    url: thread.url,
-    threadId: thread.thread_id,
-    issueIdentifier: thread.issue_identifier,
-    summary,
-    question,
-    draftReply,
-    contextNotes,
-    pullRequest: getBoardflowInboxPullRequest(thread),
-  };
 }
 
 export interface BoardflowInboxPullRequest {
@@ -592,21 +564,72 @@ export function getBoardflowPullRequestDetails(
   return { href, status };
 }
 
-/** Start an interactive trunk chat about a thread and record its chat ID. */
+/** The longest session title that `tim chat` gets from the web interface. */
+const MAX_CHAT_TITLE_LENGTH = 200;
+
+export interface StartBoardflowInboxChatOptions {
+  /** The primary workspace of the project that handles the inbox. */
+  cwd: string;
+  executor: string;
+  model?: string;
+  /** What the user typed when they started the chat. */
+  request?: string;
+  /** What the agent does without a request. See `buildBoardflowInboxChatPrompt`. */
+  withoutRequest: 'wait' | 'summarize';
+  title?: string;
+  /** The reply that the user edited in the inbox. The default is the draft of the preparation. */
+  draftReply?: string;
+  createApi?: BoardflowApiFactory;
+  startChat?: BoardflowInboxRunnerOptions['startChat'];
+}
+
+/**
+ * Start an interactive chat about a thread and record its chat ID. The chat runs on the trunk
+ * branch, or on the branch of an open pull request that is linked to the issue of the thread.
+ */
 export async function startBoardflowInboxChat(
   db: Database,
   thread: BoardflowInboxThreadRow,
-  cwd: string,
-  executor: string,
-  options: { startChat?: BoardflowInboxRunnerOptions['startChat'] } = {}
+  options: StartBoardflowInboxChatOptions
 ): Promise<string> {
   const chatId = randomUUID();
-  const openItems = listBoardflowInboxItemsForThread(db, thread.id, { openOnly: true });
+  const pullRequest = thread.issue_identifier
+    ? await findInboxChatPullRequest(db, thread.project_id, thread.issue_identifier, {
+        createApi: options.createApi ?? defaultCreateApi,
+      })
+    : null;
+  const items = listBoardflowInboxItemsForThread(db, thread.id, { openOnly: true });
+  const preparation = resolveBoardflowInboxPreparation(thread, items);
   const prompt = buildBoardflowInboxChatPrompt(
-    boardflowInboxChatThread(thread, openItems),
-    undefined
+    {
+      title: thread.title,
+      url: thread.url,
+      threadId: thread.thread_id,
+      issueIdentifier: thread.issue_identifier,
+      summary: preparation.summary,
+      question: preparation.question,
+      draftReply: options.draftReply ?? preparation.draftReply,
+      contextNotes: preparation.contextNotes,
+      pullRequest: getBoardflowInboxPullRequest(thread),
+      items,
+    },
+    {
+      branchPullRequest: pullRequest,
+      request: options.request,
+      withoutRequest: options.withoutRequest,
+    }
   );
-  const result = await (options.startChat ?? defaultStartChat)(chatId, cwd, executor, prompt);
+  const result = await (options.startChat ?? spawnProjectChatProcess)({
+    chatId,
+    cwd: options.cwd,
+    executor: options.executor,
+    model: options.model,
+    prompt,
+    // Without a title, the web interface shows the chat as "Trunk Chat".
+    title:
+      options.title || (pullRequest ? thread.title.slice(0, MAX_CHAT_TITLE_LENGTH) : undefined),
+    pullRequest,
+  });
   if (!result.success) {
     throw new Error(result.error);
   }

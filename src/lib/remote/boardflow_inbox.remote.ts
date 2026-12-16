@@ -15,6 +15,7 @@ import {
   reopenBoardflowItems,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
+  startBoardflowInboxChat as startChat,
 } from '$lib/server/boardflow_inbox.js';
 import { getServerContext } from '$lib/server/init.js';
 import {
@@ -32,13 +33,13 @@ import {
   markBoardflowInboxPreparationSeen,
   requestBoardflowInboxPreparation,
   resolveBoardflowInboxPreparation,
-  setBoardflowInboxThreadChatId,
   snoozeBoardflowInboxThread,
   type BoardflowInboxPrepStatus,
   type BoardflowInboxThreadKind,
   type BoardflowInboxThreadWithItems,
 } from '$tim/db/boardflow_inbox.js';
 import { getPlansByProject } from '$tim/db/plan.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
 
 export interface BoardflowInboxItemView {
@@ -84,7 +85,7 @@ export interface BoardflowInboxThreadView {
    * thread with only items such as status changes, the preparation fields are empty.
    */
   hasMessages: boolean;
-  /** The trunk chat ID of the last chat about the thread, when there is one. */
+  /** The chat ID of the last chat about the thread, when there is one. */
   chatId: string | null;
   replySentAt: string | null;
   replyUrl: string | null;
@@ -404,16 +405,45 @@ export const markBoardflowInboxPrepSeen = command(threadSchema, async ({ threadI
   }
 });
 
-/** Record a chat that the user started about a thread, so that the inbox can link to it. */
-export const recordBoardflowInboxChat = command(
-  threadSchema.extend({ chatId: z.uuid() }),
-  async ({ threadId, chatId }): Promise<void> => {
+/**
+ * Start a chat about a thread. Without `initialPrompt`, the agent waits for the user. The server
+ * chooses the branch and records the chat, so that the inbox can link to it.
+ */
+export const startBoardflowInboxChat = command(
+  threadSchema.extend({
+    executor: z.enum(['claude', 'codex', 'claude-code', 'codex-cli']),
+    model: z.string().min(1).optional(),
+    initialPrompt: z.string().max(100_000).optional(),
+    title: z.string().trim().max(200).optional(),
+    /** The reply that the user typed, when it is not the draft of the preparation. */
+    draftReply: z.string().max(65_536).optional(),
+  }),
+  async ({ threadId, executor, model, initialPrompt, title, draftReply }) => {
     const { db, projectId } = await requireTargetProject();
-    if (getBoardflowInboxThread(db, threadId)?.project_id !== projectId) {
+    const thread = getBoardflowInboxThread(db, threadId);
+    if (thread?.project_id !== projectId) {
       error(404, 'Boardflow inbox thread not found');
     }
-    setBoardflowInboxThreadChatId(db, threadId, chatId);
+    const cwd = getPrimaryWorkspacePath(db, projectId);
+    if (!cwd) {
+      error(400, 'The project that handles the Boardflow inbox has no primary workspace');
+    }
+    let chatId: string;
+    try {
+      chatId = await startChat(db, thread, {
+        cwd,
+        executor,
+        model,
+        request: initialPrompt,
+        withoutRequest: 'wait',
+        title,
+        draftReply,
+      });
+    } catch (err) {
+      error(500, errorMessage(err));
+    }
     await afterChange(projectId);
+    return { status: 'started' as const, chatId };
   }
 );
 

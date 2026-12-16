@@ -99,7 +99,7 @@ vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   reopenBoardflowInboxItems: async (): Promise<void> => undefined,
   snoozeBoardflowInbox: async (): Promise<void> => undefined,
   markBoardflowInboxPrepSeen: async (): Promise<void> => undefined,
-  recordBoardflowInboxChat: async (): Promise<void> => undefined,
+  startBoardflowInboxChat: vi.fn(),
   prepareBoardflowInboxThread: async (): Promise<void> => undefined,
   refreshBoardflowInbox: async (): Promise<void> => undefined,
   sendBoardflowInboxReply: async (): Promise<{ url: string; acknowledgeError: string | null }> => ({

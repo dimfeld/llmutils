@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
+  import { startBoardflowInboxChat } from '$lib/remote/boardflow_inbox.remote.js';
   import { startChat } from '$lib/remote/plan_actions.remote.js';
   import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
   import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
@@ -17,7 +18,9 @@
   export type ChatTarget =
     | { planUuid: string }
     | { projectId: string; prNumber: number }
-    | { projectId: string; trunkChat: true };
+    | { projectId: string; trunkChat: true }
+    /** A Boardflow inbox thread. The server adds its context and chooses the branch. */
+    | { projectId: string; inboxThreadId: number; draftReply?: string };
 
   let {
     target,
@@ -29,7 +32,6 @@
     label = undefined,
     dialogTitle = undefined,
     buildInitialPrompt = undefined,
-    onTrunkChatStarted = undefined,
   }: {
     target: ChatTarget;
     returnTo?: string;
@@ -47,11 +49,17 @@
      * the item that the chat is about.
      */
     buildInitialPrompt?: (request: string | undefined) => string;
-    /** Called with the chat ID when a trunk chat started. */
-    onTrunkChatStarted?: (chatId: string) => void;
   } = $props();
 
-  let subject = $derived('planUuid' in target ? 'plan' : 'trunkChat' in target ? 'trunk' : 'PR');
+  let subject = $derived(
+    'planUuid' in target
+      ? 'plan'
+      : 'trunkChat' in target
+        ? 'trunk'
+        : 'inboxThreadId' in target
+          ? 'thread'
+          : 'PR'
+  );
   let buttonLabel = $derived(label ?? (subject === 'trunk' ? 'Trunk chat' : 'Chat'));
   const sessions = useSessionManager();
   const windows = useSessionWindows();
@@ -80,9 +88,9 @@
     }
   });
 
-  // Trunk chats open as a full session page; plan and PR chats open in a floating window.
+  // Trunk and inbox chats open as a full session page; plan and PR chats open in a floating window.
   function showSession(connectionId: string): void {
-    if ('trunkChat' in target) {
+    if ('trunkChat' in target || 'inboxThreadId' in target) {
       void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
     } else {
       windows?.open(connectionId);
@@ -111,30 +119,39 @@
               initialPrompt,
               title,
             })
-          : 'planUuid' in launchTarget
-            ? await startChat({
-                planUuid: launchTarget.planUuid,
+          : 'inboxThreadId' in launchTarget
+            ? await startBoardflowInboxChat({
+                threadId: launchTarget.inboxThreadId,
                 executor: option.executor,
                 model: option.model,
                 initialPrompt,
-                returnTo,
                 title,
+                draftReply: launchTarget.draftReply,
               })
-            : await startPrChat({
-                projectId: Number(launchTarget.projectId),
-                prNumber: launchTarget.prNumber,
-                executor: option.executor,
-                model: option.model,
-                initialPrompt,
-                returnTo,
-                title,
-              });
+            : 'planUuid' in launchTarget
+              ? await startChat({
+                  planUuid: launchTarget.planUuid,
+                  executor: option.executor,
+                  model: option.model,
+                  initialPrompt,
+                  returnTo,
+                  title,
+                })
+              : await startPrChat({
+                  projectId: Number(launchTarget.projectId),
+                  prNumber: launchTarget.prNumber,
+                  executor: option.executor,
+                  model: option.model,
+                  initialPrompt,
+                  returnTo,
+                  title,
+                });
       if (result.status === 'already_running') {
         if (result.connectionId) showSession(result.connectionId);
         else error = 'A session is starting. Try again when it is ready.';
       } else {
         pending =
-          'trunkChat' in launchTarget && 'chatId' in result
+          'chatId' in result
             ? { projectChatId: result.chatId }
             : 'planUuid' in launchTarget
               ? { planUuid: launchTarget.planUuid }
@@ -142,7 +159,6 @@
                 ? { prUrl: result.prUrl }
                 : null;
         chatDialogOpen = false;
-        if ('trunkChat' in launchTarget && 'chatId' in result) onTrunkChatStarted?.(result.chatId);
       }
     } catch (err) {
       error = extractRemoteErrorMessage(err);

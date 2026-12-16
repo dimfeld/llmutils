@@ -27,8 +27,7 @@ const mocks = vi.hoisted(() => ({
   reopenBoardflowInboxItems: vi.fn(async (): Promise<void> => undefined),
   snoozeBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
   markBoardflowInboxPrepSeen: vi.fn(async (): Promise<void> => undefined),
-  recordBoardflowInboxChat: vi.fn(async (): Promise<void> => undefined),
-  startTrunkChat: vi.fn(async () => ({ status: 'started', chatId: 'chat-1' })),
+  startBoardflowInboxChat: vi.fn(async () => ({ status: 'started', chatId: 'chat-1' })),
   prepareBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
   refreshBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
   sendBoardflowInboxReply: vi.fn(
@@ -62,7 +61,7 @@ vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   reopenBoardflowInboxItems: mocks.reopenBoardflowInboxItems,
   snoozeBoardflowInbox: mocks.snoozeBoardflowInbox,
   markBoardflowInboxPrepSeen: mocks.markBoardflowInboxPrepSeen,
-  recordBoardflowInboxChat: mocks.recordBoardflowInboxChat,
+  startBoardflowInboxChat: mocks.startBoardflowInboxChat,
   prepareBoardflowInboxThread: mocks.prepareBoardflowInboxThread,
   refreshBoardflowInbox: mocks.refreshBoardflowInbox,
   sendBoardflowInboxReply: mocks.sendBoardflowInboxReply,
@@ -78,9 +77,7 @@ vi.mock('$lib/remote/triage_bot.remote.js', () => ({
   prepareTriageItemWork: mocks.prepareTriageItemWork,
 }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
-  startTrunkChat: mocks.startTrunkChat,
-}));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
@@ -796,12 +793,36 @@ describe('BoardflowInboxSection', () => {
     expect(onFocused).toHaveBeenCalled();
   });
 
-  test('records the chat that the user starts', async () => {
+  test('Discuss starts a chat about the thread without a prompt', async () => {
     renderSection(makeResponse());
     await page.getByRole('button', { name: 'Discuss...' }).click();
     await page.getByRole('button', { name: 'opus-configured, Claude', exact: false }).click();
     await vi.waitFor(() =>
-      expect(mocks.recordBoardflowInboxChat).toHaveBeenCalledWith({ threadId: 1, chatId: 'chat-1' })
+      expect(mocks.startBoardflowInboxChat).toHaveBeenCalledWith({
+        threadId: 1,
+        executor: 'claude-code',
+        model: 'opus-configured',
+        initialPrompt: undefined,
+        title: undefined,
+        draftReply: undefined,
+      })
+    );
+  });
+
+  test('Discuss sends the prompt and the edited reply of the user', async () => {
+    renderSection(makeResponse());
+    await page.getByRole('textbox', { name: 'Reply' }).fill('Yes, with backoff.');
+    await page.getByRole('button', { name: 'Discuss...' }).click();
+    await page.getByRole('textbox', { name: 'Initial prompt' }).fill('Make it shorter');
+    await page.getByRole('button', { name: 'opus-configured, Claude', exact: false }).click();
+    await vi.waitFor(() =>
+      expect(mocks.startBoardflowInboxChat).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: 1,
+          initialPrompt: 'Make it shorter',
+          draftReply: 'Yes, with backoff.',
+        })
+      )
     );
   });
 

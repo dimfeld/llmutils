@@ -310,7 +310,7 @@
           "minLength": 1
         },
         "autoStartChatForMentions": {
-          "description": "Start an interactive trunk chat when the preparation of a direct mention finishes (default false)",
+          "description": "Start an interactive chat when the preparation of a direct mention finishes (default false)",
           "type": "boolean"
         },
         "chatExecutor": {

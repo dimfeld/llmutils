@@ -28,7 +28,9 @@ import {
   reopenBoardflowItems,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply,
+  startBoardflowInboxChat,
 } from './boardflow_inbox.js';
+import type { ProjectChatLaunch } from './plan_actions.js';
 
 interface RecordedRequest {
   method: string;
@@ -117,6 +119,20 @@ describe('Boardflow inbox server', () => {
         if (req.method === 'GET' && url.pathname === '/api/v1/threads/t_down') {
           return json({ error: { code: 'internal', message: 'down' } }, 500);
         }
+        if (url.pathname === '/api/v1/issues/BF-12') {
+          return json({
+            data: {
+              pull_requests: [
+                {
+                  url: 'https://github.com/owner/repo/pull/7',
+                  state: 'open',
+                  relation: 'closing',
+                  source: 'auto',
+                },
+              ],
+            },
+          });
+        }
         if (url.pathname === '/api/v1/threads/t_fail/messages') {
           return json({ error: { code: 'conflict', message: 'archived' } }, 409);
         }
@@ -147,11 +163,11 @@ describe('Boardflow inbox server', () => {
   ): {
     runner: BoardflowInboxRunner;
     spawned: Array<{ threadRowId: number; cwd: string }>;
-    chats: Array<{ chatId: string; executor: string; prompt: string }>;
+    chats: ProjectChatLaunch[];
     changes: number[][];
   } {
     const spawned: Array<{ threadRowId: number; cwd: string }> = [];
-    const chats: Array<{ chatId: string; executor: string; prompt: string }> = [];
+    const chats: ProjectChatLaunch[] = [];
     const changes: number[][] = [];
     const runner = new BoardflowInboxRunner(db, {
       config: { boardflowInbox: { project: 'github.com__owner__repo', prepare: true } },
@@ -160,8 +176,8 @@ describe('Boardflow inbox server', () => {
         spawned.push({ threadRowId, cwd });
         return { success: true };
       },
-      startChat: async (chatId, _cwd, executor, prompt) => {
-        chats.push({ chatId, executor, prompt });
+      startChat: async (launch) => {
+        chats.push(launch);
         return { success: true };
       },
       onChange: (projectIds) => changes.push(projectIds),
@@ -372,12 +388,90 @@ describe('Boardflow inbox server', () => {
     });
     await runner.tick();
     expect(chats).toHaveLength(1);
-    expect(chats[0].executor).toBe('claude-code');
+    expect(chats[0]).toMatchObject({ cwd: '/work/repo', executor: 'claude-code' });
+    expect(chats[0].pullRequest).toBeNull();
+    expect(chats[0].title).toBeUndefined();
     expect(chats[0].prompt).toContain(thread.url);
+    expect(chats[0].prompt).toContain('Give the user a short summary and the question');
     expect(getBoardflowInboxThread(db, thread.id)?.chat_id).toBe(chats[0].chatId);
 
     await runner.tick();
     expect(chats).toHaveLength(1);
+  });
+
+  describe('startBoardflowInboxChat', () => {
+    async function start(
+      options: Partial<Parameters<typeof startBoardflowInboxChat>[2]> = {}
+    ): Promise<ProjectChatLaunch> {
+      const launches: ProjectChatLaunch[] = [];
+      const { thread } = listOpenBoardflowInboxThreads(db, projectId)[0];
+      const chatId = await startBoardflowInboxChat(db, thread, {
+        cwd: '/work/repo',
+        executor: 'codex-cli',
+        withoutRequest: 'wait',
+        createApi,
+        startChat: async (launch) => {
+          launches.push(launch);
+          return { success: true };
+        },
+        ...options,
+      });
+      expect(getBoardflowInboxThread(db, thread.id)?.chat_id).toBe(chatId);
+      expect(launches).toMatchObject([{ chatId }]);
+      return launches[0];
+    }
+
+    function syncIssueThread(): void {
+      syncBoardflowInboxItems(
+        db,
+        projectId,
+        [makeInboxItem('in_1', { issue: { identifier: 'BF-12', status: 'open' } })],
+        { complete: true }
+      );
+    }
+
+    test('a thread without an issue runs on trunk, with the items and the edited draft', async () => {
+      syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+      const launch = await start({ draftReply: 'My own reply', request: 'Make it shorter' });
+      expect(launch.pullRequest).toBeNull();
+      expect(launch.title).toBeUndefined();
+      expect(launch.prompt).toContain('trunk branch');
+      expect(launch.prompt).toContain('Excerpt of in_1');
+      expect(launch.prompt).toContain('My own reply');
+      expect(launch.prompt.endsWith('Make it shorter')).toBe(true);
+      expect(requests).toEqual([]);
+    });
+
+    test('a thread of an issue runs on the branch of the linked PR, with a title', async () => {
+      upsertPrStatus(db, {
+        prUrl: 'https://github.com/owner/repo/pull/7',
+        owner: 'owner',
+        repo: 'repo',
+        prNumber: 7,
+        title: 'Retry',
+        state: 'open',
+        draft: true,
+        headBranch: 'retry-bf-12',
+        baseBranch: 'main',
+        lastFetchedAt: '2026-12-01T10:00:00.000Z',
+      });
+      syncIssueThread();
+      const launch = await start();
+      expect(launch.pullRequest).toMatchObject({ number: 7, headBranch: 'retry-bf-12' });
+      expect(launch.title).toBe('Thread t_q1');
+      expect(launch.prompt).toContain('retry-bf-12');
+      expect(launch.prompt).toContain("Wait for the user's first question");
+
+      expect((await start({ title: 'My chat' })).title).toBe('My chat');
+    });
+
+    test('a failed start does not record a chat', async () => {
+      syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+      await expect(
+        start({ startChat: async () => ({ success: false, error: 'no tim' }) })
+      ).rejects.toThrow('no tim');
+      expect(listOpenBoardflowInboxThreads(db, projectId)[0].thread.chat_id).toBeNull();
+    });
   });
 
   function openItemIds(threadKey = 't_q1'): number[] {

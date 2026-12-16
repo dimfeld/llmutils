@@ -3,6 +3,7 @@ import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { SessionData } from '$lib/types/session.js';
+import { startBoardflowInboxChat } from '$lib/remote/boardflow_inbox.remote.js';
 import { startChat } from '$lib/remote/plan_actions.remote.js';
 import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
 import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
@@ -10,6 +11,7 @@ import { goto } from '$app/navigation';
 import SessionChatButton from './SessionChatButton.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({ startBoardflowInboxChat: vi.fn() }));
 vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
 vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
@@ -169,6 +171,25 @@ describe('review guide chat button', () => {
       sessionInfo: { projectChatId: '22222222-2222-4222-8222-222222222222' },
     });
     expect(goto).not.toHaveBeenCalled();
+    sessions.sessions.set('new', {
+      connectionId: 'new',
+      sessionInfo: { projectChatId: chatId },
+    });
+    await expect.poll(() => vi.mocked(goto).mock.calls).toEqual([['/projects/7/sessions/new']]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  test('navigates to the chat about an inbox thread', async () => {
+    const chatId = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(startBoardflowInboxChat).mockResolvedValue({ status: 'started', chatId });
+    render(SessionChatButton, {
+      props: { target: { projectId: '7', inboxThreadId: 3 }, label: 'Discuss...' },
+    });
+    await page.getByRole('button', { name: 'Discuss...' }).click();
+    await page.getByRole('button', { name: /Claude Code/ }).click();
+    expect(startBoardflowInboxChat).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: 3, executor: 'claude-code', initialPrompt: undefined })
+    );
     sessions.sessions.set('new', {
       connectionId: 'new',
       sessionInfo: { projectChatId: chatId },

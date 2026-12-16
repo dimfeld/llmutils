@@ -13,7 +13,6 @@
     markBoardflowInboxPrepSeen,
     markBoardflowInboxSeen,
     prepareBoardflowInboxThread,
-    recordBoardflowInboxChat,
     refreshBoardflowInbox,
     reopenBoardflowInboxItems,
     sendBoardflowInboxReply,
@@ -23,7 +22,6 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { buildBoardflowInboxChatPrompt } from '$lib/utils/boardflow_inbox_chat.js';
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import BoardflowPullRequestStatusBadges from './BoardflowPullRequestStatusBadges.svelte';
@@ -423,12 +421,6 @@
     });
   }
 
-  function handleChatStarted(thread: BoardflowInboxThreadView, chatId: string): void {
-    recordBoardflowInboxChat({ threadId: thread.id, chatId }).catch((error: unknown) => {
-      toast.error(`Failed to link the chat: ${extractRemoteErrorMessage(error)}`);
-    });
-  }
-
   async function handleRefresh(): Promise<void> {
     refreshing = true;
     try {
@@ -438,20 +430,6 @@
     } finally {
       refreshing = false;
     }
-  }
-
-  function chatThread(thread: BoardflowInboxThreadView) {
-    return {
-      title: thread.title,
-      url: thread.url,
-      threadId: thread.threadId,
-      issueIdentifier: thread.issueIdentifier,
-      summary: thread.summary,
-      question: thread.question,
-      draftReply: drafts.text(thread.id) ?? thread.draftReply,
-      contextNotes: thread.contextNotes,
-      pullRequest: thread.pullRequest,
-    };
   }
 </script>
 
@@ -572,7 +550,8 @@
           <SessionChatButton
             target={{
               projectId: String(data.handlingProjectId),
-              trunkChat: true,
+              inboxThreadId: thread.id,
+              draftReply: drafts.text(thread.id),
             }}
             chatExecutorOptions={chatOptions?.chatExecutorOptions}
             chatPrompts={chatOptions?.chatPrompts}
@@ -580,9 +559,6 @@
             buttonClass="h-auto px-2 py-1 text-xs"
             label="Discuss..."
             dialogTitle={`Discuss "${thread.title}" with an agent`}
-            buildInitialPrompt={(request) =>
-              buildBoardflowInboxChatPrompt(chatThread(thread), request)}
-            onTrunkChatStarted={(chatId) => handleChatStarted(thread, chatId)}
           />
         {/if}
         <DropdownMenu.Root>

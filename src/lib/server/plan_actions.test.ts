@@ -49,6 +49,7 @@ import {
   spawnCiFixProcess,
   spawnChatProcess,
   spawnChatForPrProcess,
+  spawnProjectChatProcess,
   spawnTrunkChatProcess,
   spawnGenerateProcess,
   spawnPlanReviewGuideProcess,
@@ -642,6 +643,40 @@ describe('lib/server/plan_actions', () => {
     ]);
     expect(workerCommand[2]).toContain('Rebase plan 12');
     expect(workerCommand[2]).not.toContain("Wait for the user's first question");
+  });
+
+  test('spawnProjectChatProcess runs on the head branch of a pull request', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+    const chatId = '11111111-1111-4111-8111-111111111111';
+
+    const resultPromise = spawnProjectChatProcess({
+      chatId,
+      cwd: '/tmp/primary-workspace',
+      executor: 'codex-cli',
+      prompt: 'About the thread',
+      title: 'Retries',
+      pullRequest: { number: 7, headBranch: 'retry-bf-12' },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await resultPromise).toEqual({ success: true });
+    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).toEqual([
+      'tim',
+      'chat',
+      'About the thread',
+      '--executor',
+      'codex-cli',
+      '--auto-workspace',
+      '--branch',
+      'retry-bf-12',
+      '--pr-number',
+      '7',
+      '--project-chat-id',
+      chatId,
+      '--title',
+      'Retries',
+      '--no-terminal-input',
+    ]);
   });
 
   describe('chat prompts', () => {

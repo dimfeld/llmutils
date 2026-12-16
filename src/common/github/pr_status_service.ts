@@ -189,6 +189,7 @@ export async function refreshPrStatus(
         changedFiles: fullStatus.changedFiles,
         mergeQueueEnqueuedAt: fullStatus.mergeQueueEnqueuedAt,
         autoMerge: toStoredAutoMerge(fullStatus.autoMerge, null, new Date().toISOString()),
+        latestCommitPushedAt: fullStatus.latestCommitPushedAt,
         lastFetchedAt: getNowIsoString(),
         ...(options.refreshDigestMetadata && fullStatus.isDraft
           ? { readyAt: null }
