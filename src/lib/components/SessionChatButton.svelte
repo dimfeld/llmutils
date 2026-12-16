@@ -29,6 +29,7 @@
     chatPrompts = [],
     variant = 'ghost',
     buttonClass = '',
+    buttonTitle = undefined,
     label = undefined,
     dialogTitle = undefined,
     buildInitialPrompt = undefined,
@@ -40,6 +41,8 @@
     chatPrompts?: ChatPrompt[];
     variant?: ButtonVariant;
     buttonClass?: string;
+    /** Tooltip of the button, for example to show its keyboard shortcut. */
+    buttonTitle?: string;
     /** Button text. The default depends on the target. */
     label?: string;
     /** Dialog title. The default depends on the target. */
@@ -88,7 +91,14 @@
     }
   });
 
-  // Trunk and inbox chats open as a full session page; plan and PR chats open in a floating window.
+  /** Opens the chat start dialog, for example from a keyboard shortcut. */
+  export function openDialog(): void {
+    if (startingChat) return;
+    error = null;
+    chatDialogOpen = true;
+  }
+
+  // Trunk and inbox chats open as a full session page, while plan and PR chats open in a floating window.
   function showSession(connectionId: string): void {
     if ('trunkChat' in target || 'inboxThreadId' in target) {
       void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
@@ -175,10 +185,8 @@
       {variant}
       size="sm"
       class={buttonClass}
-      onclick={() => {
-        error = null;
-        chatDialogOpen = true;
-      }}
+      title={buttonTitle}
+      onclick={openDialog}
       disabled={!!startingChat}
       aria-label={label ?? (subject === 'trunk' ? 'Start trunk chat' : `Chat with ${subject}`)}
       >{buttonLabel}</Button

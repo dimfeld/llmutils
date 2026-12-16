@@ -164,7 +164,7 @@ To see the prompt that a run would use now, run `tim triage-bot prompt` in the r
 
 Session windows hide lifecycle command output and tool calls by default. Use the wrench button to open the message visibility pop-up and change either option. Tim agent tool calls and results always stay visible.
 
-Select **Trunk Chat** in the top bar of any project page to start a chat in an auto workspace on the remote trunk branch, with no new branch. Use it to work without a plan, or for project tasks such as rebasing a plan without opening the plan first. Tim does not commit or push for a trunk chat when it ends. From the command line, use `tim chat --trunk`.
+Select **Trunk Chat** in the top bar of any project page, or press **Alt+T** (**Option+T** on macOS), to start a chat in an auto workspace on the remote trunk branch, with no new branch. Use it to work without a plan, or for project tasks such as rebasing a plan without opening the plan first. Tim does not commit or push for a trunk chat when it ends. From the command line, use `tim chat --trunk`.
 
 A plan chat (`tim chat --plan <id>`) checks out the plan's branch in an auto workspace. Tim finds the branch and its base in the same way as `tim agent`. A PR chat from the web interface checks out the head branch of the PR. From the command line, use `tim chat --branch <name>` to check out an existing branch in an auto workspace. You cannot use `--branch` with `--plan` or `--trunk`. Add `--pr-number <n>` to support fork PRs: if the branch is not on `origin`, tim checks out `refs/pull/<n>/head` as a detached HEAD, and it does not commit or push at the end of the chat. The web PR chat passes both options.
 

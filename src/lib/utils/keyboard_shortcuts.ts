@@ -39,6 +39,29 @@ export function isToggleItemListShortcut(event: KeyboardEvent): boolean {
   );
 }
 
+/**
+ * Returns true if the event is an Alt/Option+T press that must open the Trunk Chat dialog. It
+ * applies in text fields too. The check uses the physical key code, because on macOS `event.key`
+ * is "†". The press is ignored when:
+ * - The focus is in a terminal, where programs such as Claude Code use Alt+T.
+ * - A modal dialog is open.
+ */
+export function shouldOpenTrunkChat(event: KeyboardEvent): boolean {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.code !== 'KeyT' ||
+    !event.altKey ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey
+  ) {
+    return false;
+  }
+  if (event.target instanceof Element && event.target.closest('[data-terminal]')) return false;
+  return !document.querySelector('[aria-modal="true"]');
+}
+
 /** Returns true if the event is Ctrl+D, which opens or closes the PR diff. */
 export function isTogglePrDiffShortcut(event: KeyboardEvent): boolean {
   return (

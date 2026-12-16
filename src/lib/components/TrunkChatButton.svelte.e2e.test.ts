@@ -44,6 +44,19 @@ beforeEach(() => {
   );
 });
 
+function pressAltT(target: EventTarget = document.body, init: KeyboardEventInit = {}): boolean {
+  const event = new KeyboardEvent('keydown', {
+    code: 'KeyT',
+    key: '†',
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 function addSession(): void {
   sessions.sessions.set('conn-1', {
     connectionId: 'conn-1',
@@ -62,6 +75,54 @@ describe('TrunkChatButton', () => {
     await expect.element(page.getByRole('status')).toBeVisible();
     addSession();
     await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/projects/7/sessions/conn-1'));
+  });
+
+  test('opens the dialog with Alt+T, also from a text field', async () => {
+    render(TrunkChatButton, { props: { projectId: '7' } });
+    await expect.element(button).toBeVisible();
+    const input = document.body.appendChild(document.createElement('input'));
+    try {
+      expect(pressAltT(input)).toBe(true);
+      await expect.element(page.getByRole('dialog')).toBeVisible();
+      // The open dialog is modal, so a second press does nothing.
+      expect(pressAltT()).toBe(false);
+    } finally {
+      input.remove();
+    }
+  });
+
+  test('ignores Alt+T in a terminal, behind a modal, and with other modifiers', async () => {
+    render(TrunkChatButton, { props: { projectId: '7' } });
+    await expect.element(button).toBeVisible();
+    const element = document.body.appendChild(document.createElement('div'));
+    try {
+      element.setAttribute('data-terminal', '');
+      expect(pressAltT(element)).toBe(false);
+      element.removeAttribute('data-terminal');
+      element.setAttribute('aria-modal', 'true');
+      expect(pressAltT()).toBe(false);
+    } finally {
+      element.remove();
+    }
+    for (const init of [
+      { altKey: false },
+      { shiftKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { repeat: true },
+      { code: 'KeyC' },
+    ]) {
+      expect(pressAltT(document.body, init)).toBe(false);
+    }
+    expect(page.getByRole('dialog').elements()).toHaveLength(0);
+  });
+
+  test('ignores Alt+T when the project has no trunk chat', async () => {
+    const { rerender } = render(TrunkChatButton, { props: { projectId: '7' } });
+    await expect.element(button).toBeVisible();
+    await rerender({ projectId: 'all' });
+    expect(pressAltT()).toBe(false);
+    expect(page.getByRole('dialog').elements()).toHaveLength(0);
   });
 
   test('shows no button for all projects or without a primary workspace', async () => {
