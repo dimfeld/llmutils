@@ -11,7 +11,9 @@ import {
   buildSlackTestMessagePayload,
   buildReviewRequestSlackPayload,
   clearSlackClientCache,
+  createFetchSlackHistorySender,
   createFetchSlackPinSender,
+  isLatestSlackMessage,
   createFetchSlackReactionSender,
   createFetchSlackSender,
   createFetchSlackUnpinSender,
@@ -1388,6 +1390,95 @@ describe('common/slack/slack_client', () => {
 
       expect(result).toEqual({ ok: false, error: 'ECONNRESET: second' });
       expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('createFetchSlackHistorySender', () => {
+    const args = { token: 'xoxb-token', channel: 'C123', oldest: '1710000000.000100' };
+
+    test('requests messages after the timestamp and returns them', async () => {
+      const fetchImpl = vi.fn(async () =>
+        buildFetchResponse({
+          ok: true,
+          status: 200,
+          jsonBody: {
+            ok: true,
+            messages: [
+              { type: 'message', ts: '1710000002.000100', text: 'hi' },
+              { type: 'message', subtype: 'pinned_item', ts: '1710000001.000100' },
+            ],
+            has_more: true,
+          },
+        })
+      ) as unknown as typeof fetch;
+
+      const result = await createFetchSlackHistorySender('xoxb-token', fetchImpl)(args);
+
+      expect(result).toEqual({
+        ok: true,
+        messages: [
+          { ts: '1710000002.000100', subtype: undefined },
+          { ts: '1710000001.000100', subtype: 'pinned_item' },
+        ],
+        hasMore: true,
+      });
+      const url = new URL(String(vi.mocked(fetchImpl).mock.calls[0][0]));
+      expect(url.origin + url.pathname).toBe('https://slack.com/api/conversations.history');
+      expect(url.searchParams.get('channel')).toBe('C123');
+      expect(url.searchParams.get('oldest')).toBe('1710000000.000100');
+    });
+
+    test.each([
+      ['ok:false body', { ok: true, status: 200, jsonBody: { ok: false, error: 'missing_scope' } }],
+      ['missing messages', { ok: true, status: 200, jsonBody: { ok: true } }],
+      ['HTTP error', { ok: false, status: 500, jsonBody: {} }],
+    ])('returns a failure result on %s', async (_name, response) => {
+      const fetchImpl = vi.fn(async () => buildFetchResponse(response)) as unknown as typeof fetch;
+
+      const result = await createFetchSlackHistorySender('xoxb-token', fetchImpl)(args);
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toBeTruthy();
+    });
+
+    test('returns a failure result when fetch throws', async () => {
+      const fetchImpl = vi.fn(async () => {
+        throw new Error('socket closed');
+      }) as unknown as typeof fetch;
+
+      const result = await createFetchSlackHistorySender('xoxb-token', fetchImpl)(args);
+
+      expect(result).toEqual({ ok: false, error: 'socket closed' });
+    });
+  });
+
+  describe('isLatestSlackMessage', () => {
+    const none = new Set<string>();
+
+    test('accepts an empty history, notices, and ignored messages', () => {
+      expect(isLatestSlackMessage({ ok: true, messages: [] }, none)).toBe(true);
+      expect(
+        isLatestSlackMessage(
+          {
+            ok: true,
+            messages: [
+              { ts: '3', subtype: 'channel_join' },
+              { ts: '2', subtype: 'pinned_item' },
+              { ts: '1' },
+            ],
+          },
+          new Set(['1'])
+        )
+      ).toBe(true);
+    });
+
+    test('rejects newer messages, further pages, and failed lookups', () => {
+      expect(isLatestSlackMessage({ ok: true, messages: [{ ts: '1' }] }, none)).toBe(false);
+      expect(
+        isLatestSlackMessage({ ok: true, messages: [{ ts: '1', subtype: 'bot_message' }] }, none)
+      ).toBe(false);
+      expect(isLatestSlackMessage({ ok: true, messages: [], hasMore: true }, none)).toBe(false);
+      expect(isLatestSlackMessage({ ok: false, error: 'missing_scope' }, none)).toBe(false);
     });
   });
 

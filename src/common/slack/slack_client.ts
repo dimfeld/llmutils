@@ -9,6 +9,8 @@ const SLACK_UPDATE_MESSAGE_URL = 'https://slack.com/api/chat.update';
 const SLACK_PIN_MESSAGE_URL = 'https://slack.com/api/pins.add';
 const SLACK_UNPIN_MESSAGE_URL = 'https://slack.com/api/pins.remove';
 const SLACK_ADD_REACTION_URL = 'https://slack.com/api/reactions.add';
+const SLACK_CONVERSATION_HISTORY_URL = 'https://slack.com/api/conversations.history';
+const SLACK_CONVERSATION_HISTORY_LIMIT = 100;
 const SLACK_UPDATE_MAX_ATTEMPTS = 2;
 
 export interface ReviewRequestReviewer {
@@ -91,6 +93,38 @@ export interface SlackReactionSenderArgs {
 }
 
 export type SlackReactionSender = (args: SlackReactionSenderArgs) => Promise<SlackPostResult>;
+
+export interface SlackHistorySenderArgs {
+  token: string;
+  /** Channel ID. Unlike chat.postMessage, conversations.history does not accept channel names. */
+  channel: string;
+  /** Only messages after this `ts` are returned. */
+  oldest: string;
+}
+
+export interface SlackHistoryMessage {
+  ts: string;
+  subtype?: string;
+}
+
+export interface SlackHistoryResult {
+  ok: boolean;
+  error?: string;
+  messages?: SlackHistoryMessage[];
+  hasMore?: boolean;
+}
+
+export type SlackHistorySender = (args: SlackHistorySenderArgs) => Promise<SlackHistoryResult>;
+
+/** Channel notices that do not push a message out of view the way a real message does. */
+const IGNORED_HISTORY_SUBTYPES: ReadonlySet<string> = new Set([
+  'pinned_item',
+  'unpinned_item',
+  'channel_join',
+  'channel_leave',
+  'group_join',
+  'group_leave',
+]);
 
 function isRetryableSlackHttpStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
@@ -210,6 +244,7 @@ const cachedSlackUpdateSenders = new Map<string, SlackUpdateSender>();
 const cachedSlackPinSenders = new Map<string, SlackPinSender>();
 const cachedSlackUnpinSenders = new Map<string, SlackPinSender>();
 const cachedSlackReactionSenders = new Map<string, SlackReactionSender>();
+const cachedSlackHistorySenders = new Map<string, SlackHistorySender>();
 
 function escapeSlackMrkdwnText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -866,6 +901,53 @@ export function createFetchSlackReactionSender(
   };
 }
 
+export function createFetchSlackHistorySender(
+  token: string,
+  fetchImpl: typeof fetch = fetch
+): SlackHistorySender {
+  return async ({ channel, oldest }: SlackHistorySenderArgs): Promise<SlackHistoryResult> => {
+    try {
+      const params = new URLSearchParams({
+        channel,
+        oldest,
+        limit: String(SLACK_CONVERSATION_HISTORY_LIMIT),
+      });
+      const response = await fetchImpl(`${SLACK_CONVERSATION_HISTORY_URL}?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        const message = await formatSlackHttpErrorMessage('conversations.history', response);
+        error(message);
+        return { ok: false, error: message };
+      }
+
+      const responseBody = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        messages?: SlackHistoryMessage[];
+        has_more?: boolean;
+      } | null;
+      if (!responseBody?.ok || !Array.isArray(responseBody.messages)) {
+        const message =
+          responseBody?.error ?? 'Slack conversations.history returned an invalid response';
+        error(`Slack conversations.history failed: ${message}`);
+        return { ok: false, error: message };
+      }
+
+      return {
+        ok: true,
+        messages: responseBody.messages.map(({ ts, subtype }) => ({ ts, subtype })),
+        hasMore: responseBody.has_more === true,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      error(`Slack conversations.history failed: ${message}`);
+      return { ok: false, error: message };
+    }
+  };
+}
+
 export function getSlackPostSender(token: string): SlackPostSender {
   const cachedSender = cachedSlackSenders.get(token);
   if (cachedSender) {
@@ -921,12 +1003,45 @@ export function getSlackReactionSender(token: string): SlackReactionSender {
   return sender;
 }
 
+export function getSlackHistorySender(token: string): SlackHistorySender {
+  const cachedSender = cachedSlackHistorySenders.get(token);
+  if (cachedSender) {
+    return cachedSender;
+  }
+
+  const sender = createFetchSlackHistorySender(token);
+  cachedSlackHistorySenders.set(token, sender);
+  return sender;
+}
+
 export function clearSlackClientCache(): void {
   cachedSlackSenders.clear();
   cachedSlackUpdateSenders.clear();
   cachedSlackPinSenders.clear();
   cachedSlackUnpinSenders.clear();
   cachedSlackReactionSenders.clear();
+  cachedSlackHistorySenders.clear();
+}
+
+/**
+ * Returns whether a history result, fetched with `oldest` set to a message's `ts`, shows that the
+ * message is still the last one in its channel. Pin and membership notices do not count, and
+ * neither do messages in `ignoredTs`.
+ */
+export function isLatestSlackMessage(
+  history: SlackHistoryResult,
+  ignoredTs: ReadonlySet<string>
+): boolean {
+  // A further page could contain real messages, so more than one page counts as "not latest".
+  if (!history.ok || !history.messages || history.hasMore === true) {
+    return false;
+  }
+
+  return history.messages.every(
+    (message) =>
+      ignoredTs.has(message.ts) ||
+      (message.subtype !== undefined && IGNORED_HISTORY_SUBTYPES.has(message.subtype))
+  );
 }
 
 export async function addSlackReaction(args: AddSlackReactionArgs): Promise<SlackPostResult> {

@@ -10,6 +10,7 @@ import {
   postSlackTestMessage,
   resolveDigestReviewGrouping,
   type DigestReviewGroupingOptions,
+  type SlackHistorySender,
   type SlackPinSender,
   type SlackPostSender,
   type SlackUpdateSender,
@@ -40,7 +41,10 @@ import {
   countClosedPrReviewRequestsPendingNotification,
   markClosedPrReviewRequestsNotified,
 } from '../db/pr_review_request_notifications.js';
-import { getSameDaySlackDailyDigestMessage } from '../db/slack_daily_digest_message.js';
+import {
+  getLatestSlackDailyDigestMessageBeforeDate,
+  getSameDaySlackDailyDigestMessage,
+} from '../db/slack_daily_digest_message.js';
 import {
   deleteUserMapping,
   listUserMappings,
@@ -657,7 +661,8 @@ export async function handleSlackDigestUpdateCommand(
   updateSender?: SlackUpdateSender,
   pinSender?: SlackPinSender,
   unpinSender?: SlackPinSender,
-  sender?: SlackPostSender
+  sender?: SlackPostSender,
+  historySender?: SlackHistorySender
 ): Promise<void> {
   const config = await loadConfigForCommand(command);
   const db = getDatabase();
@@ -684,6 +689,9 @@ export async function handleSlackDigestUpdateCommand(
     repoFullName,
     digestDate
   );
+  const previousMessage = existingMessage
+    ? undefined
+    : getLatestSlackDailyDigestMessageBeforeDate(db, workspace, channel, repoFullName, digestDate);
 
   const shouldPin = hasPinOption(options, command);
   const shouldRefresh = options.refresh === true || command?.opts?.().refresh === true;
@@ -722,6 +730,15 @@ export async function handleSlackDigestUpdateCommand(
       if (shouldPin) {
         log("Would pin today's digest message and unpin the previous digest message.");
       }
+    } else if (previousMessage) {
+      log(
+        `Previous message: digestDate=${previousMessage.digest_date}, channel=${previousMessage.slack_channel}, ts=${previousMessage.slack_ts}`
+      );
+      log(
+        chalk.yellow(
+          'No digest message found for today; would update the previous message if it is still the latest message in the channel. Otherwise, would post a new message, pin it, and unpin the previous digest message. An empty digest is not posted.'
+        )
+      );
     } else {
       log(
         chalk.yellow(
@@ -749,7 +766,11 @@ export async function handleSlackDigestUpdateCommand(
       `Matched today's message: channel=${existingMessage.slack_channel}, ts=${existingMessage.slack_ts}`
     );
   } else {
-    log('No digest message found for today; posting a new message.');
+    log(
+      previousMessage
+        ? 'No digest message found for today; updating the previous message if it is still the latest in the channel, or posting a new message.'
+        : 'No digest message found for today; posting a new message.'
+    );
   }
   await runDailyDigestForWorkspace(db, config, workspace, {
     sender,
@@ -761,6 +782,7 @@ export async function handleSlackDigestUpdateCommand(
     pinUpdatedExisting: shouldPin,
     pinSender,
     unpinSender,
+    historySender,
   });
   log(
     chalk.green(`${existingMessage ? 'Updated' : 'Ran'} Slack daily PR digest for ${repoFullName}.`)

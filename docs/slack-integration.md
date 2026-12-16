@@ -67,7 +67,7 @@ Token placeholders are expanded from `process.env` at read time. tim fails loudl
 
 Create or configure a Slack app for each workspace that should receive review-request messages.
 
-1. Give the bot token `chat:write`. Daily digest pin/unpin behavior also needs `pins:write`; digest posts still send if pinning fails, but tim logs a warning. [Review reactions](#review-reactions) need `reactions:write`; reactions are best-effort and missing scope only produces warnings.
+1. Give the bot token `chat:write`. Daily digest pin/unpin behavior also needs `pins:write`; digest posts still send if pinning fails, but tim logs a warning. [Review reactions](#review-reactions) need `reactions:write`; reactions are best-effort and missing scope only produces warnings. [Message reuse](#message-reuse) for the daily digest needs `channels:history` for public channels and `groups:history` for private channels; without it, tim logs a warning and posts a new digest each day. After you add a scope, reinstall the app in the workspace.
 2. Store the token in an environment variable, such as `SLACK_WORK_TOKEN`.
 3. Add the workspace entry to `~/.config/tim/config.yml`.
 4. Invite the bot to each channel that a repo will use.
@@ -223,7 +223,7 @@ Runs the daily digest immediately for every workspace with `dailyDigest.enabled:
 tim slack digest update [--dry-run] [--pin] [--refresh] [--refresh-concurrency <count>]
 ```
 
-Posts or updates the current repo's daily digest message with the same rule as the scheduled run. If a digest message is stored for today (in the workspace `timezone`), the command updates it in place. If not, the command posts a new message, pins it, and unpins the latest previous digest message for the same repo/channel. An empty digest is not posted as a new message, but it can replace today's existing message. `--pin` also pins an updated message for today and unpins the latest previous digest message. `--dry-run` prints the lookup key (`workspace`, configured channel, repo, and digest date), reports whether today's Slack message was found, and prints the current computed digest without calling Slack.
+Posts or updates the current repo's daily digest message with the same rule as the scheduled run. If a digest message is stored for today (in the workspace `timezone`), the command updates it in place. If not, the command updates the previous digest message when it is still the latest message in the channel (see [Message reuse](#message-reuse)). Otherwise, the command posts a new message, pins it, and unpins the latest previous digest message for the same repo/channel. An empty digest is not posted as a new message, but it can replace today's existing message. `--pin` also pins an updated message for today and unpins the latest previous digest message. `--dry-run` prints the lookup key (`workspace`, configured channel, repo, and digest date), reports whether today's Slack message was found, and prints the current computed digest without calling Slack. Thus, a dry run cannot tell whether a previous message would be reused.
 `--refresh` fetches current status and digest history from GitHub for all cached open PRs in the repo before computing the digest. Without `--refresh`, the command uses the cached PR data. It refreshes two PRs at once by default; use `--refresh-concurrency <count>` with `--refresh` to choose a different number. It also works with `--dry-run`; the preview does not call Slack, but the GitHub refresh updates the local database. If any PR refresh fails, the update stops before calling Slack.
 For a PR that is still a draft, the refresh saves its current status and skips review threads and digest timeline queries.
 The command prints each PR when its refresh starts and completes, then prints a completion count.
@@ -292,6 +292,12 @@ What counts as "stale":
 - Team review requests are not tracked individually (`pr_review_request` stores only individual logins), so the awaiting-review bucket covers individual reviewers only. A PR whose only request is to a team will not appear in that bucket.
 
 The digest never uses Slack `@`-mentions: authors and reviewers are always rendered as plain GitHub logins. It is informational and must not ping people daily. A PR that qualifies for multiple sections appears only in the first matching section above.
+
+### Message Reuse
+
+When there is no digest message for today, tim calls `conversations.history` to find messages that are newer than the previous digest message for the repo. If there are none, tim updates the previous message in place, keeps its pin, and stores it as today's message. Slack does not mark the channel as unread for an update.
+
+Pin, join, and leave notices do not count as newer messages. Other tim digests in the same channel also do not count, so repos that share a channel can all reuse their messages. All other messages count, including review-request notifications. Thread replies count only if they are also sent to the channel. If the check fails, tim logs a warning and posts a new message.
 
 ### Enablement
 

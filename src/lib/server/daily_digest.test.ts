@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
 import { refreshPrStatus } from '$common/github/pr_status_service.js';
 import type {
+  SlackHistoryResult,
+  SlackHistorySender,
   SlackPinSenderArgs,
   SlackPostSenderArgs,
   SlackUpdateSenderArgs,
@@ -113,6 +115,16 @@ function makeFakePinSender(): FakePinSender {
     },
   };
 }
+
+function makeHistorySender(result: SlackHistoryResult): SlackHistorySender {
+  return async (): Promise<SlackHistoryResult> => result;
+}
+
+/** History with a newer channel message, so an earlier digest message is not reused. */
+const NEWER_MESSAGE_HISTORY = makeHistorySender({
+  ok: true,
+  messages: [{ ts: '1710000009.0001' }],
+});
 
 function buildConfig(
   workspaces: NonNullable<TimConfig['slack']>['workspaces'] = {
@@ -468,6 +480,7 @@ describe('lib/server/daily_digest', () => {
       sender: postSender.sender,
       pinSender: pinSender.sender,
       unpinSender: unpinSender.sender,
+      historySender: NEWER_MESSAGE_HISTORY,
       nowMs: NOW_MS + 24 * 60 * 60 * 1000,
     });
 
@@ -520,6 +533,7 @@ describe('lib/server/daily_digest', () => {
     });
     await runDailyDigestForWorkspace(db, buildConfig(), 'work', {
       sender: postSender.sender,
+      historySender: NEWER_MESSAGE_HISTORY,
       nowMs: NOW_MS,
     });
 
@@ -611,11 +625,147 @@ describe('lib/server/daily_digest', () => {
     await runDailyDigestForWorkspace(db, buildConfig(), 'work', {
       sender: postSender.sender,
       updateSender: scheduledUpdateSender.sender,
+      historySender: NEWER_MESSAGE_HISTORY,
       nowMs: NOW_MS,
     });
 
     expect(postSender.sent).toHaveLength(2);
     expect(scheduledUpdateSender.updated).toHaveLength(0);
+  });
+
+  describe('reusing an earlier-day message', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    async function runDay(
+      nowMs: number,
+      senders: {
+        post: FakeSender;
+        update?: FakeUpdateSender['sender'];
+        history?: SlackHistorySender;
+        pin?: FakePinSender;
+        unpin?: FakePinSender;
+      },
+      includeEmpty = false
+    ): Promise<void> {
+      await runDailyDigestForWorkspace(db, buildConfig(), 'work', {
+        sender: senders.post.sender,
+        updateSender: senders.update,
+        historySender: senders.history,
+        pinSender: (senders.pin ?? makeFakePinSender()).sender,
+        unpinSender: (senders.unpin ?? makeFakePinSender()).sender,
+        nowMs,
+        includeEmpty,
+      });
+    }
+
+    test('updates the message on later days while it is the latest in the channel', async () => {
+      setupProject('octocat', 'repo-a', { channel: '#reviews' });
+      insertPr('octocat', 'repo-a', 1, { title: 'Repo A approved', reviewDecision: 'APPROVED' });
+      const post = makeFakeSenderWithCoordinates();
+      const update = makeFakeUpdateSender();
+      const pin = makeFakePinSender();
+      const unpin = makeFakePinSender();
+      const history = vi.fn(
+        makeHistorySender({ ok: true, messages: [{ ts: '1710000001.0', subtype: 'pinned_item' }] })
+      );
+      const senders = { post, update: update.sender, history, pin, unpin };
+
+      await runDay(NOW_MS, senders);
+      await runDay(NOW_MS + DAY_MS, senders);
+      // The reused message is now stored for this day, so no second history lookup is necessary.
+      await runDay(NOW_MS + DAY_MS, senders);
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(history).toHaveBeenCalledWith({
+        token: 'xoxb-work-token',
+        channel: 'C123',
+        oldest: '1710000000.0001',
+      });
+      await runDay(NOW_MS + 2 * DAY_MS, senders);
+
+      expect(history).toHaveBeenCalledTimes(2);
+      expect(post.sent).toHaveLength(1);
+      expect(update.updated.map((call) => call.ts)).toEqual(Array(3).fill('1710000000.0001'));
+      expect(pin.calls).toHaveLength(1);
+      expect(unpin.calls).toHaveLength(0);
+      expect(db.prepare('SELECT slack_ts FROM slack_daily_digest_message').all()).toHaveLength(1);
+    });
+
+    test('reuses the messages of all repos that share a channel', async () => {
+      for (const repo of ['repo-a', 'repo-b']) {
+        setupProject('octocat', repo, { channel: '#reviews' });
+        insertPr('octocat', repo, 1, { reviewDecision: 'APPROVED' });
+      }
+      const post = makeFakeSenderWithCoordinates();
+      const update = makeFakeUpdateSender();
+      const history: SlackHistorySender = async ({ oldest }) => ({
+        ok: true,
+        messages: ['1710000000.0001', '1710000000.0002']
+          .filter((ts) => ts > oldest)
+          .map((ts) => ({ ts, subtype: 'bot_message' })),
+      });
+
+      await runDay(NOW_MS, { post });
+      await runDay(NOW_MS + DAY_MS, { post, update: update.sender, history });
+
+      expect(post.sent).toHaveLength(2);
+      expect(update.updated).toHaveLength(2);
+    });
+
+    test('posts a new message when the history lookup fails', async () => {
+      setupProject('octocat', 'repo-a', { channel: '#reviews' });
+      insertPr('octocat', 'repo-a', 1, { reviewDecision: 'APPROVED' });
+      const post = makeFakeSenderWithCoordinates();
+      const update = makeFakeUpdateSender();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        await runDay(NOW_MS, { post });
+        await runDay(NOW_MS + DAY_MS, {
+          post,
+          update: update.sender,
+          history: makeHistorySender({ ok: false, error: 'missing_scope' }),
+        });
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('missing_scope'));
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(post.sent).toHaveLength(2);
+      expect(update.updated).toHaveLength(0);
+    });
+
+    test.each([
+      { empty: false, posts: 2 },
+      { empty: true, posts: 1 },
+    ])('handles a failed update of a reused message (empty=$empty)', async ({ empty, posts }) => {
+      setupProject('octocat', 'repo-a', { channel: '#reviews' });
+      insertPr('octocat', 'repo-a', 1, { reviewDecision: 'APPROVED' });
+      const post = makeFakeSenderWithCoordinates();
+      const unpin = makeFakePinSender();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        await runDay(NOW_MS, { post });
+        if (empty) {
+          db.prepare("UPDATE pr_status SET state = 'merged'").run();
+        }
+        await runDay(
+          NOW_MS + DAY_MS,
+          {
+            post,
+            update: async () => ({ ok: false, error: 'message_not_found' }),
+            history: makeHistorySender({ ok: true, messages: [] }),
+            unpin,
+          },
+          true
+        );
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(post.sent).toHaveLength(posts);
+      expect(unpin.calls.map((call) => call.ts)).toEqual(empty ? [] : ['1710000000.0001']);
+    });
   });
 
   test('update-only digest refresh does not post when no stored message exists', async () => {

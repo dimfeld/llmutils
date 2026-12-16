@@ -1229,7 +1229,7 @@ describe('tim slack CLI handlers', () => {
       ]);
     });
 
-    test('non-dry run posts and pins a new message when only an earlier-day message exists', async () => {
+    test('non-dry run posts and pins a new message when the earlier-day message is not the latest', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
@@ -1289,7 +1289,8 @@ describe('tim slack CLI handlers', () => {
           fakeUpdateSender,
           fakePinSender,
           fakeUnpinSender,
-          fakePostSender
+          fakePostSender,
+          async () => ({ ok: true, messages: [{ ts: '1710000000.000150' }] })
         );
       } finally {
         vi.useRealTimers();

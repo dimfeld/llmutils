@@ -9,6 +9,8 @@ import {
   getLatestSlackDailyDigestMessage,
   getLatestSlackDailyDigestMessageBeforeDate,
   getSameDaySlackDailyDigestMessage,
+  getSlackDailyDigestMessageTimestamps,
+  moveSlackDailyDigestMessageToDate,
   upsertSlackDailyDigestMessage,
 } from './slack_daily_digest_message.js';
 
@@ -159,5 +161,38 @@ describe('tim db/slack_daily_digest_message', () => {
 
     expect(row?.digest_date).toBe('2026-01-03');
     expect(row?.slack_ts).toBe('1710000002.000300');
+  });
+
+  test('moves a message to a new date and lists timestamps per Slack channel', () => {
+    const base = { workspace: 'work', channel: '#reviews', slackChannel: 'C123' };
+    upsertSlackDailyDigestMessage(db, {
+      ...base,
+      repoFullName: 'octocat/a',
+      digestDate: '2026-01-01',
+      slackTs: '1',
+    });
+    upsertSlackDailyDigestMessage(db, {
+      ...base,
+      repoFullName: 'octocat/b',
+      digestDate: '2026-01-01',
+      slackTs: '2',
+    });
+    upsertSlackDailyDigestMessage(db, {
+      ...base,
+      slackChannel: 'C999',
+      repoFullName: 'octocat/c',
+      digestDate: '2026-01-01',
+      slackTs: '3',
+    });
+
+    const row = getLatestSlackDailyDigestMessage(db, 'work', '#reviews', 'octocat/a')!;
+    moveSlackDailyDigestMessageToDate(db, row, '2026-01-02');
+
+    const find = (repo: string, date: string): string | undefined =>
+      getSameDaySlackDailyDigestMessage(db, 'work', '#reviews', repo, date)?.slack_ts;
+    expect(find('octocat/a', '2026-01-01')).toBeUndefined();
+    expect(find('octocat/a', '2026-01-02')).toBe('1');
+    expect(find('octocat/b', '2026-01-01')).toBe('2');
+    expect(getSlackDailyDigestMessageTimestamps(db, 'work', 'C123')).toEqual(new Set(['1', '2']));
   });
 });

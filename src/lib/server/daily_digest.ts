@@ -14,10 +14,13 @@ import {
   slackDailyDigestWeekdayToDayIndex,
 } from '$common/slack/slack_daily_digest_config.js';
 import {
+  getSlackHistorySender,
   getSlackPinSender,
   getSlackUnpinSender,
+  isLatestSlackMessage,
   postDailyDigestMessage,
   updateDailyDigestMessage,
+  type SlackHistorySender,
   type SlackPinSender,
   type SlackPostSender,
   type SlackUpdateSender,
@@ -37,6 +40,8 @@ import {
   getLatestSlackDailyDigestMessage,
   getLatestSlackDailyDigestMessageBeforeDate,
   getSameDaySlackDailyDigestMessage,
+  getSlackDailyDigestMessageTimestamps,
+  moveSlackDailyDigestMessageToDate,
   type SlackDailyDigestMessageRow,
   upsertSlackDailyDigestMessage,
 } from '$tim/db/slack_daily_digest_message.js';
@@ -61,6 +66,7 @@ export interface RunDailyDigestOptions {
   updateSender?: SlackUpdateSender;
   pinSender?: SlackPinSender;
   unpinSender?: SlackPinSender;
+  historySender?: SlackHistorySender;
   nowMs?: number;
   loggedMisconfiguredWorkspaces?: Set<string>;
   updateExistingOnly?: boolean;
@@ -77,8 +83,10 @@ export interface RunDailyDigestOptions {
 
 export interface StartDailyDigestSchedulerOptions {
   sender?: SlackPostSender;
+  updateSender?: SlackUpdateSender;
   pinSender?: SlackPinSender;
   unpinSender?: SlackPinSender;
+  historySender?: SlackHistorySender;
   nowMs?: () => number;
 }
 
@@ -476,6 +484,52 @@ async function pinNewDailyDigestMessage(args: {
   }
 }
 
+/**
+ * Finds an earlier day's digest message that is still the last message in its channel. Such a
+ * message can be updated in place instead of posting a new one. Other tim digests in the same
+ * channel do not count as newer messages, so repos that share a channel can all reuse theirs.
+ */
+async function findReusableDailyDigestMessage(args: {
+  db: Database;
+  token: string;
+  workspaceName: string;
+  channel: string;
+  repoFullName: string;
+  digestDate: string;
+  historySender?: SlackHistorySender;
+}): Promise<SlackDailyDigestMessageRow | undefined> {
+  const message = getLatestSlackDailyDigestMessageBeforeDate(
+    args.db,
+    args.workspaceName,
+    args.channel,
+    args.repoFullName,
+    args.digestDate
+  );
+  if (!message) {
+    return undefined;
+  }
+
+  const historySender = args.historySender ?? getSlackHistorySender(args.token);
+  const history = await historySender({
+    token: args.token,
+    channel: message.slack_channel,
+    oldest: message.slack_ts,
+  });
+  if (!history.ok) {
+    console.warn(
+      `[daily_digest] Failed to check whether the previous daily PR digest for ${args.repoFullName} is the latest message: ${history.error ?? 'unknown Slack error'}; posting a new message`
+    );
+    return undefined;
+  }
+
+  const digestTimestamps = getSlackDailyDigestMessageTimestamps(
+    args.db,
+    args.workspaceName,
+    message.slack_channel
+  );
+  return isLatestSlackMessage(history, digestTimestamps) ? message : undefined;
+}
+
 function parseOwnerRepoFromPrUrl(prUrl: string): { owner: string; repo: string } | null {
   let parsedUrl: URL;
   try {
@@ -582,7 +636,7 @@ export async function runDailyDigestForWorkspace(
         continue;
       }
 
-      const existingMessage =
+      const currentMessage =
         options.updateExistingOnly === true
           ? getLatestSlackDailyDigestMessage(
               db,
@@ -597,9 +651,21 @@ export async function runDailyDigestForWorkspace(
               projectDigest.repoFullName,
               digestDate
             );
-      if (!existingMessage && options.updateExistingOnly === true) {
+      if (!currentMessage && options.updateExistingOnly === true) {
         continue;
       }
+      const reusedMessage = currentMessage
+        ? undefined
+        : await findReusableDailyDigestMessage({
+            db,
+            token,
+            workspaceName,
+            channel: projectDigest.channel,
+            repoFullName: projectDigest.repoFullName,
+            digestDate,
+            historySender: options.historySender,
+          });
+      const existingMessage = currentMessage ?? reusedMessage;
       const previousMessage =
         existingMessage && options.pinUpdatedExisting !== true
           ? undefined
@@ -643,7 +709,8 @@ export async function runDailyDigestForWorkspace(
           repoFullName: projectDigest.repoFullName,
           digest,
           sender: options.sender,
-          allowEmpty: true,
+          // An empty digest can replace today's message, but never starts a new day.
+          allowEmpty: reusedMessage === undefined,
         });
         if (!replacement.ok) {
           console.warn(
@@ -685,14 +752,19 @@ export async function runDailyDigestForWorkspace(
         continue;
       }
 
+      if (reusedMessage) {
+        moveSlackDailyDigestMessageToDate(db, reusedMessage, digestDate);
+      }
+
       if (result.channel && result.ts) {
         upsertSlackDailyDigestMessage(db, {
           workspace: workspaceName,
           channel: projectDigest.channel,
           repoFullName: projectDigest.repoFullName,
-          // An update keeps the date of the message it edited. Storing an older message
+          // An update-only run keeps the date of the message it edited. Storing an older message
           // under today's date would stop the next scheduled run from posting a new one.
-          digestDate: existingMessage?.digest_date ?? digestDate,
+          // A reused message is today's digest, so it gets today's date.
+          digestDate: currentMessage?.digest_date ?? digestDate,
           slackChannel: result.channel,
           slackTs: result.ts,
         });
@@ -735,6 +807,7 @@ export async function runAllDailyDigests(
       updateSender: options.updateSender,
       pinSender: options.pinSender,
       unpinSender: options.unpinSender,
+      historySender: options.historySender,
       nowMs,
       loggedMisconfiguredWorkspaces,
       updateExistingOnly: options.updateExistingOnly,
@@ -831,8 +904,10 @@ export function startDailyDigestScheduler(
     try {
       await runDailyDigestForWorkspace(db, config, workspaceName, {
         sender: options.sender,
+        updateSender: options.updateSender,
         pinSender: options.pinSender,
         unpinSender: options.unpinSender,
+        historySender: options.historySender,
         nowMs: nowMs(),
         loggedMisconfiguredWorkspaces,
       });

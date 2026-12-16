@@ -150,3 +150,45 @@ export function upsertSlackDailyDigestMessage(
 
   upsertInTransaction.immediate(input);
 }
+
+/** Returns the Slack timestamps of all digest messages that tim stored for one Slack channel ID. */
+export function getSlackDailyDigestMessageTimestamps(
+  db: Database,
+  workspace: string,
+  slackChannel: string
+): Set<string> {
+  const rows = db
+    .prepare(
+      'SELECT slack_ts FROM slack_daily_digest_message WHERE workspace = ? AND slack_channel = ?'
+    )
+    .all(workspace, slackChannel) as Array<{ slack_ts: string }>;
+
+  return new Set(rows.map((row) => row.slack_ts));
+}
+
+/**
+ * Moves a stored message to a new digest date, so a message that is reused on a later day keeps a
+ * single row. The caller must make sure that no message is stored for the new date.
+ */
+export function moveSlackDailyDigestMessageToDate(
+  db: Database,
+  message: SlackDailyDigestMessageRow,
+  digestDate: string
+): void {
+  db.prepare(
+    `
+      UPDATE slack_daily_digest_message
+      SET digest_date = ?, updated_at = ${SQL_NOW_ISO_UTC}
+      WHERE workspace = ?
+        AND channel = ?
+        AND repo_full_name = ?
+        AND digest_date = ?
+    `
+  ).run(
+    digestDate,
+    message.workspace,
+    message.channel,
+    message.repo_full_name,
+    message.digest_date
+  );
+}
