@@ -317,6 +317,11 @@ export class HeadlessAdapter implements LoggerAdapter {
     this.writeSessionInfoFile();
   }
 
+  /** The title that the user or the command set for this session. */
+  get customTitle(): string | undefined {
+    return this.sessionInfo.customTitle;
+  }
+
   hasConnectedClients(): boolean {
     return (this.sessionServer?.connectedClients.size ?? 0) > 0;
   }

@@ -1340,7 +1340,7 @@ Respond with ONLY the filename, nothing else.`;
     const result = await generateText({
       model,
       prompt,
-      maxTokens: 50,
+      maxOutputTokens: 50,
       temperature: 0.3,
     });
 

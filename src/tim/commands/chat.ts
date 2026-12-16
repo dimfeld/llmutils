@@ -11,6 +11,7 @@ import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
+import { startSessionTitleGeneration } from '../session_title.js';
 import * as z from 'zod';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
@@ -297,6 +298,10 @@ export async function handleChatCommand(
           }
         : undefined,
     callback: async () => {
+      const stopTitleGeneration =
+        prompt?.trim() && !customTitle
+          ? startSessionTitleGeneration(prompt, workspaceConfig)
+          : undefined;
       try {
         if (options.trunk) {
           // A trunk chat often moves between branches, for example to rebase a plan. Never
@@ -472,6 +477,7 @@ export async function handleChatCommand(
       } catch (err) {
         executionError = err;
       } finally {
+        stopTitleGeneration?.();
         await planWatcher?.closeAndFlush();
         planWatcher = undefined;
 

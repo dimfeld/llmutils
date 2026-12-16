@@ -168,6 +168,15 @@ The chat start dialog for plans, PRs, and trunk chats has an optional **Initial 
 
 The dialog that starts a chat from the web interface has an optional **Chat title** field. When you enter a title, the session shows it in place of the default name. You can change it later on the session page. From the command line, use `tim chat --title <title>`.
 
+When a chat starts with a prompt but without a title, tim generates a short title from the prompt. This applies to chats from the web interface and from the command line. The generation runs in the background and does not delay the chat. If you set a title before it is complete, tim keeps your title. Tim sends the start of the prompt text (a maximum of 4,000 characters) to OpenAI and uses the `gpt-6-luna` model. This needs an API key in the `OPENAI_API_KEY` environment variable. To use a different variable, set `modelApiKeys` in the config:
+
+```yaml
+modelApiKeys:
+  openai/gpt-6-luna: MY_OPENAI_KEY
+```
+
+If there is no key, or if the request fails, the session shows the default name. To prevent the request for one chat, give the chat a title.
+
 ## Configure a Project
 
 Run these commands inside the repository you want `tim` to manage, not necessarily inside the `llmutils` repository:

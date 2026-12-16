@@ -436,7 +436,8 @@ describe('handleChatCommand', () => {
       .mockReturnValue(headlessAdapter);
 
     try {
-      await handleChatCommand('hello', { plan: '123' }, {});
+      // The title prevents a request to generate one.
+      await handleChatCommand('hello', { plan: '123', title: 'Plan chat' }, {});
     } finally {
       getLoggerAdapterSpy.mockRestore();
     }
