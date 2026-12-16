@@ -549,6 +549,27 @@ tim rebase 123 --no-terminal-input            # Disable interactive input
 
 The branch is resolved from the plan's `branch` field, falling back to the calculated branch name via `generateBranchNameFromPlan()`. The trunk branch is auto-detected via `getTrunkBranch()`. After a successful rebase, the branch is force-pushed to origin (`--force-with-lease` for Git). For Git, if the executor fails mid-rebase, `git rebase --abort` is run to clean up.
 
+### tim merge
+
+Merge a completed plan directly to the trunk branch. Available only in projects with `developmentWorkflow: trunk-based`, for plans with the status `needs_review`, `reviewed`, or `done`.
+
+**This command pushes to trunk and deletes the plan branch locally and on origin.** Run it only when the user asks for the merge.
+
+```bash
+tim merge 123
+
+# Executor options (only used if conflicts arise)
+tim merge 123 --executor claude-code
+tim merge 123 --model sonnet
+
+# Workspace integration
+tim merge 123 --auto-workspace
+tim merge 123 --workspace feature-xyz
+tim merge 123 --no-terminal-input             # Disable interactive input
+```
+
+The command squashes the plan branch into one commit, rebases it onto origin's trunk, pushes it without force, and sets the plan to `done`. It stops without a merge if the checkout has uncommitted changes, the local trunk has unpushed commits, the plan is stacked on an unmerged branch, or the plan branch contains merge commits.
+
 ## Utility Commands
 
 ### tim validate

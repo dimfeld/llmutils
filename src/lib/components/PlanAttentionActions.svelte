@@ -6,6 +6,7 @@
     startUpdateDocs,
     startCreatePr,
     startPrStack,
+    startMerge,
     startReview,
     finishPlanQuick,
   } from '$lib/remote/plan_actions.remote.js';
@@ -73,12 +74,33 @@
   let startingCreatePr = $state(false);
   let startingPrStack = $state(false);
   let startingReview = $state(false);
+  let startingMerge = $state(false);
+  let starting = $derived(
+    startingFinish || startingCreatePr || startingPrStack || startingReview || startingMerge
+  );
   let showCreatePr = $derived(
     hasNeedsReview && !epic && !canUpdateDocs && !hasPr && developmentWorkflow === 'pr-based'
   );
   let showPrStack = $derived(
     hasNeedsReview && !epic && hasPr && developmentWorkflow === 'pr-based'
   );
+
+  let showMerge = $derived(hasNeedsReview && !epic && developmentWorkflow === 'trunk-based');
+
+  async function handleMerge(event?: MouseEvent) {
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (startingMerge) return;
+    startingMerge = true;
+    try {
+      await startMerge({ planUuid });
+      await invalidateAll();
+    } catch (err) {
+      toast.error(`Failed to start merge: ${(err as Error).message}`);
+    } finally {
+      startingMerge = false;
+    }
+  }
 
   async function handleCreatePr(event?: MouseEvent) {
     event?.preventDefault();
@@ -191,15 +213,15 @@
       View Session
     </button>
   {:else if hasNeedsReview}
-    {#if showCreatePr}
+    {#if showCreatePr || (showMerge && !canUpdateDocs)}
       <ActionButtonWithDropdown
         primary={{
-          label: 'Create PR',
+          label: showMerge ? 'Merge to Main' : 'Create PR',
           startingLabel: 'Starting…',
-          onclick: handleCreatePr,
+          onclick: showMerge ? handleMerge : handleCreatePr,
           colorClass:
             'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600',
-          starting: startingCreatePr,
+          starting: showMerge ? startingMerge : startingCreatePr,
         }}
         menuItems={[
           {
@@ -217,7 +239,7 @@
             starting: startingFinish,
           },
         ]}
-        disabled={startingCreatePr || startingPrStack || startingFinish || startingReview}
+        disabled={starting}
         size="xs"
       />
     {:else}
@@ -238,6 +260,17 @@
             colorClass: '',
             starting: startingReview,
           },
+          ...(showMerge
+            ? [
+                {
+                  label: 'Merge to Main',
+                  startingLabel: 'Starting Merge…',
+                  onclick: handleMerge,
+                  colorClass: '',
+                  starting: startingMerge,
+                },
+              ]
+            : []),
           ...(showPrStack
             ? [
                 {
@@ -250,7 +283,7 @@
               ]
             : []),
         ]}
-        disabled={startingFinish || startingPrStack || startingReview}
+        disabled={starting}
         size="xs"
       />
     {/if}

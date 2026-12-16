@@ -57,6 +57,7 @@ import {
   spawnPrRebaseForPrProcess,
   spawnPrReviewGuideProcess,
   spawnRebaseProcess,
+  spawnMergeProcess,
   spawnShellProcess,
   spawnUpdateDocsProcess,
 } from './plan_actions.js';
@@ -824,6 +825,26 @@ describe('lib/server/plan_actions', () => {
     });
     expect(options.env).toBeDefined();
     expect(result).toEqual({ success: true, planId: 200 });
+  });
+
+  test('spawnMergeProcess starts tim merge in an auto workspace', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+
+    const resultPromise = spawnMergeProcess(210, '/tmp/primary-workspace');
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(await resultPromise).toEqual({ success: true, planId: 210 });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    const [, options] = spawnSpy.mock.calls[0];
+    expect(daemonPayload(options as never).workerCommand).toEqual([
+      'tim',
+      'merge',
+      '210',
+      '--auto-workspace',
+      '--no-terminal-input',
+    ]);
+    expect(options).toMatchObject({ cwd: '/tmp/primary-workspace', detached: true });
   });
 
   test('spawnRebaseProcess returns earlyExit true when process exits with code 0 during the early-exit window', async () => {

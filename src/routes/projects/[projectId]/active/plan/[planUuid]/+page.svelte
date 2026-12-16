@@ -26,6 +26,7 @@
     {projectName}
     proofConfigured={data.proofConfigured}
     mediaHostConfigured={data.mediaHostConfigured}
+    developmentWorkflow={data.developmentWorkflow}
     chatExecutorOptions={data.chatExecutorOptions}
     chatPrompts={data.chatPrompts}
     prFixExecutorOptions={data.prFixExecutorOptions}

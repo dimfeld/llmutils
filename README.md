@@ -343,7 +343,7 @@ inbox:
 
 `tim` is designed to run AI work outside your main checkout. A project should have one primary workspace and any number of execution workspaces.
 
-The primary workspace is a normal Git checkout that anchors the project in `tim`'s database. The web UI launches `generate`, `agent`, `chat`, `update-docs`, and `rebase` commands from the primary workspace.
+The primary workspace is a normal Git checkout that anchors the project in `tim`'s database. The web UI launches `generate`, `agent`, `chat`, `update-docs`, `rebase`, and `merge` commands from the primary workspace.
 
 By default, tim creates execution workspaces in a directory specific to the primary checkout under `~/.local/share/tim/workspaces/` on Unix systems. It uses `XDG_DATA_HOME` when set, or `%APPDATA%\\tim\\workspaces` on Windows. Set `workspaceCreation.cloneLocation` to use another directory. Existing registered workspaces remain available at their recorded paths.
 
@@ -581,7 +581,12 @@ tim pr fix-ci --pr 456 --auto-workspace              # Diagnose and fix the fail
 tim pr rebase --pr 456 --auto-workspace              # Rebase a PR onto its base branch and resolve conflicts
 tim pr comment https://github.com/owner/repo/pull/456 "Fixed the related feedback"
 tim rebase 123 --auto-workspace
+tim merge 123 --auto-workspace                        # Trunk-based projects: merge a completed plan to main
 ```
+
+`tim merge <planId>` merges a completed plan directly to the trunk branch. It is available only in projects with `developmentWorkflow: trunk-based`, for plans with the status `needs_review`, `reviewed`, or `done`. The command squashes the plan branch into one commit, rebases it onto the latest trunk on `origin`, and pushes it as the new trunk. It never uses a force push for trunk. If there are conflicts, an agent resolves them (`--executor` and `--model` select the agent). If trunk moves during the push, tim rebases and pushes again, up to 3 times. Then tim sets the plan to `done` and deletes the plan branch locally and on `origin`.
+
+If the merge fails before the push, tim restores the plan branch and does not change the plan status. Then you can run the command again. tim refuses to merge if the checkout has uncommitted changes, if the local trunk has commits that are not on `origin`, or if the plan is stacked on a branch that is not merged yet. Merge the base plan first in that case. In the web UI, use **Merge to Main** on the plan detail page or on a plan that needs review.
 
 When no review thread is unresolved but a reviewer's latest review still requests changes, `tim pr fix` does not stop. It gives the agent the resolved threads that those reviewers took part in (up to 40, most recent first), together with the review summaries and conversation comments. The agent verifies whether each request is really done, fixes what is left, and recommends a new review request when nothing is left.
 
@@ -1092,7 +1097,7 @@ Important config areas:
 - `inbox.prs` - PR inbox behavior; `enabled` plus an `ignoreUsers` list that concatenates across config layers (see [PR inbox](#pr-inbox))
 - `environment` - project-level variables rendered at process launch time with plan/workspace context
 - `quality` - `production` (default) keeps the existing prompt requirements. With `quality: hobby`, the implementer writes code and tests, and the orchestrator reviews the changed code for logic errors, regressions, and missing required behavior. It verifies concrete fixes without repeated general reviews, separate tester or reviewer agents, or speculative production hardening. Explicit task requirements and existing protections still apply.
-- `developmentWorkflow` - `pr-based` (default) uses pull requests, `trunk-based` hides pull request actions, or `squash-rebase` squashes a completed plan onto the latest `main` and pushes it directly. With `squash-rebase`, the agent resolves conflicts and retries if `main` moves during the push. It does not create a pull request and removes the plan branch after the push. This applies to both batch and serial `tim agent` runs.
+- `developmentWorkflow` - `pr-based` (default) uses pull requests, `trunk-based` hides pull request actions and adds `tim merge` and the **Merge to Main** action to merge a completed plan directly to `main`, or `squash-rebase` squashes a completed plan onto the latest `main` and pushes it directly. With `squash-rebase`, the agent resolves conflicts and retries if `main` moves during the push. It does not create a pull request and removes the plan branch after the push. This applies to both batch and serial `tim agent` runs.
 - `orchestratorInstructionMode` - how prescriptive the `tim agent` orchestrator is with its subagents; `detailed` (default) or `delegated`
 - `subagents.advisor` - executor and model for the optional advisor consultation subagent; the orchestrator is only told about the advisor when both are set
 - `review.remediationPlan` - set to `false` to stop a full-plan `tim review` from consulting the advisor for a remediation plan; only meaningful when `subagents.advisor` is configured

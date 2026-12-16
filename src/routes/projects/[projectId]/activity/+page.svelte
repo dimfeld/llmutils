@@ -25,6 +25,7 @@
     generate: 'Generate plan',
     chat: 'Chat',
     rebase: 'Rebase',
+    merge: 'Merge to main',
     'update-docs': 'Update docs',
     'pr-create': 'Create PR',
     'pr-fix': 'Fix PR',
