@@ -48,7 +48,11 @@ import {
   writePlanToDb,
   writePlanFile,
 } from '../../plans.js';
-import { isWorkComplete, isPlanComplete } from '../../plans/plan_state_utils.js';
+import {
+  getCompletionStatus,
+  isWorkComplete,
+  isPlanComplete,
+} from '../../plans/plan_state_utils.js';
 import { findNextActionableItem } from '../../plans/find_next.js';
 import { markStepDone, markTaskDone } from '../../plans/mark_done.js';
 import { prepareNextStep } from '../../plans/prepare_step.js';
@@ -461,6 +465,7 @@ export async function timAgent(
   let planExecutor: Executor | undefined;
   let recordedBranch: string | undefined;
   let proofGenerated = false;
+  let finalReviewSavedIssues = false;
   let lifecycleManager: LifecycleManager | undefined;
   let unregisterLifecycleCleanup: (() => void) | undefined;
   let lifecycleShutdownError: Error | undefined;
@@ -868,6 +873,7 @@ export async function timAgent(
           summaryEnabled ? summaryCollector : undefined
         );
         proofGenerated = batchResult?.proofGenerated ?? false;
+        finalReviewSavedIssues = batchResult?.finalReviewSavedIssues ?? false;
         return;
       } catch (err) {
         if (summaryEnabled) summaryCollector.addError(err);
@@ -1170,7 +1176,6 @@ export async function timAgent(
 
             // Run final review if enabled
             let planStillCompleteAfterReview = true;
-            let finalReviewSavedIssues = false;
             if (options.finalReview !== false) {
               sendStructured({
                 type: 'workflow_progress',
@@ -1709,7 +1714,11 @@ export async function timAgent(
       const shouldAutoCreate =
         (autoCreateSetting === 'always' &&
           (completionStatus === 'done' || completionStatus === 'needs_review')) ||
-        (autoCreateSetting === 'done' && completionStatus === 'done') ||
+        (autoCreateSetting === 'done' &&
+          (completionStatus === 'done' ||
+            (completionStatus === 'needs_review' &&
+              finalReviewSavedIssues &&
+              getCompletionStatus(config) === 'done'))) ||
         (autoCreateSetting === 'needs_review' && completionStatus === 'needs_review');
 
       if (shouldAutoCreate) {

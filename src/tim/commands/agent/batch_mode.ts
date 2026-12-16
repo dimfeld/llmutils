@@ -117,7 +117,7 @@ export async function executeBatchMode(
     timEnvironment?: TimWorkspaceCommandEnvironmentOptions;
   },
   summaryCollector?: SummaryCollector
-): Promise<{ proofGenerated: boolean }> {
+): Promise<{ proofGenerated: boolean; finalReviewSavedIssues: boolean }> {
   const runPostApplyCommands = async (): Promise<string | null> => {
     if (!config.postApplyCommands || config.postApplyCommands.length === 0) {
       return null;
@@ -155,6 +155,7 @@ export async function executeBatchMode(
     let iteration = 0;
     let consecutiveFastNoopBatchIterations = 0;
     let proofGenerated = false;
+    let finalReviewSavedIssues = false;
 
     // Track initial state to determine whether to skip final review
     // We skip final review if we started with no tasks completed and finished in a single iteration
@@ -579,8 +580,6 @@ Available tasks:\n\n${taskDescriptions}`,
         const shouldSkipFinalReview =
           finalReview === false || (initialCompletedTaskCount === 0 && iteration === 1);
         let planStillCompleteAfterReview = true;
-        let finalReviewSavedIssues = false;
-        let finalReviewSavedIssueCount = 0;
         if (!shouldSkipFinalReview) {
           const isNonInteractiveReview = terminalInput === false;
           sendStructured({
@@ -611,7 +610,6 @@ Available tasks:\n\n${taskDescriptions}`,
 
             if (isNonInteractiveReview && (reviewResult?.issuesSaved ?? 0) > 0) {
               finalReviewSavedIssues = true;
-              finalReviewSavedIssueCount = reviewResult?.issuesSaved ?? 0;
               planStillCompleteAfterReview = false;
               await setPlanStatusById(updatedPlanData.id, 'needs_review', baseDir, currentPlanFile);
             } else if (reviewResult?.tasksAppended && reviewResult.tasksAppended > 0) {
@@ -700,7 +698,7 @@ Available tasks:\n\n${taskDescriptions}`,
         }
 
         if (
-          planStillCompleteAfterReview &&
+          (planStillCompleteAfterReview || finalReviewSavedIssues) &&
           !isShuttingDown() &&
           config.proofGeneration?.mode === 'after-completion'
         ) {
@@ -730,16 +728,6 @@ Available tasks:\n\n${taskDescriptions}`,
               warn(`Proof generation failed: ${err as Error}`);
             }
           }
-        } else if (
-          !planStillCompleteAfterReview &&
-          finalReviewSavedIssues &&
-          config.proofGeneration?.mode === 'after-completion'
-        ) {
-          log(
-            `Skipping proof generation: final review saved ${
-              finalReviewSavedIssueCount
-            } non-rejected review issue${finalReviewSavedIssueCount === 1 ? '' : 's'}.`
-          );
         }
 
         if (isShuttingDown()) {
@@ -784,7 +772,7 @@ Available tasks:\n\n${taskDescriptions}`,
       throw new Error('Batch mode stopped due to error.');
     }
 
-    return { proofGenerated };
+    return { proofGenerated, finalReviewSavedIssues };
   } finally {
     // Logging lifecycle is managed by the caller (timAgent)
   }

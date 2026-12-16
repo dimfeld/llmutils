@@ -2119,8 +2119,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(finalPlan.status).toBe('done');
     });
 
-    test('non-interactive completion path still saves issues and sets needs_review without looping', async () => {
+    test('non-interactive completion path saves issues and runs configured PR and proof operations', async () => {
       await createPlanFile({
+        uuid: 'review-proof-plan',
         tasks: [
           {
             title: 'Task 0',
@@ -2139,6 +2140,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
         models: { execution: 'test-model' },
         postApplyCommands: [],
         planAutocompleteStatus: 'done',
+        prCreation: { autoCreatePr: 'done' },
         proofGeneration: {
           mode: 'after-completion',
           instructions: 'Capture proof artifacts.',
@@ -2154,6 +2156,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
       executorExecuteSpy.mockImplementation(async () => {
         await createPlanFile({
+          uuid: 'review-proof-plan',
           tasks: [
             {
               title: 'Task 0',
@@ -2189,10 +2192,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.status).toBe('needs_review');
       expect(removePlanAssignment).not.toHaveBeenCalled();
-      expect(runProofGenerationSpy).not.toHaveBeenCalled();
-      expect(logSpy).toHaveBeenCalledWith(
-        'Skipping proof generation: final review saved 1 non-rejected review issue.'
-      );
+      expect(runProofGenerationSpy).toHaveBeenCalledTimes(1);
+      expect(autoCreatePrForPlanSpy).toHaveBeenCalledTimes(1);
+      expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
     });
 
     test('non-interactive completion path runs proof generation when review only has rejected issues', async () => {
