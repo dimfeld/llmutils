@@ -172,7 +172,12 @@
   });
 </script>
 
-<div class="terminal-viewport" data-testid="pty-terminal-viewport" bind:this={container}></div>
+<div
+  class="terminal-viewport"
+  data-terminal
+  data-testid="pty-terminal-viewport"
+  bind:this={container}
+></div>
 
 <style>
   .terminal-viewport {

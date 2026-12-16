@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import '../../routes/layout.css';
 import type { PrDiff, PrDiffTarget } from '$lib/remote/pr_diff.remote.js';
@@ -173,6 +173,48 @@ describe('PR diff in a session', () => {
     await expect.element(page.getByText('The plan text')).toBeVisible();
     await expect.element(diffPane()).not.toBeInTheDocument();
     expect(transcript().element()).toBe(transcriptElement);
+  });
+
+  test('Ctrl+D opens and closes the diff, also from the message input', async () => {
+    renderSession({ interactive: true });
+    await expect.element(diffButton()).toBeVisible();
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffPane()).toBeVisible();
+    await page.getByRole('textbox').click();
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffPane()).not.toBeInTheDocument();
+  });
+
+  test('Ctrl+D shows an open diff that the transcript hides, and keeps the focus', async () => {
+    await page.viewport(640, 800);
+    renderSession();
+    await diffButton().click();
+    await page.getByRole('button', { name: 'Transcript', exact: true }).click();
+    (transcript().element() as HTMLElement).focus();
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffPane()).toBeVisible();
+    await expect.element(diffButton()).toHaveFocus();
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffPane()).not.toBeInTheDocument();
+  });
+
+  test('Ctrl+D does nothing while a dialog is open or the focus is in a terminal or other window', async () => {
+    renderSession();
+    await expect.element(diffButton()).toBeVisible();
+    for (const attributes of [
+      { 'aria-modal': 'true' },
+      { 'data-terminal': '' },
+      { 'data-floating-window': '' },
+    ]) {
+      const element = document.createElement('div');
+      element.tabIndex = -1;
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      document.body.append(element);
+      element.focus();
+      await userEvent.keyboard('{Control>}d{/Control}');
+      element.remove();
+      await expect.element(diffPane()).not.toBeInTheDocument();
+    }
   });
 
   test('refreshes after an update of this PR and on request', async () => {

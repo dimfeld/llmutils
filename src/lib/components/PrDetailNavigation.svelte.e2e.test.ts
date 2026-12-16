@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
 
 const mocks = vi.hoisted(() => ({
+  goto: vi.fn(),
   getPrDiff: vi.fn(),
   getProjectPrs: vi.fn(),
   getPrReviewThreads: vi.fn(),
 }));
+vi.mock('$app/navigation', () => ({ goto: mocks.goto, invalidateAll: vi.fn() }));
 vi.mock('$app/state', async () => {
   const { SvelteURL } = await import('svelte/reactivity');
   return { page: { url: new SvelteURL('http://localhost/projects/1/prs/1?tab=diff'), params: {} } };
@@ -163,7 +165,7 @@ const thread = {
 const shownFiles = (): number => document.querySelectorAll('section[data-file-path]').length;
 const shownThreads = (): number => document.querySelectorAll('[data-review-thread]').length;
 
-describe('leaving the PR Diff tab', () => {
+describe('PR Diff tab navigation', () => {
   beforeEach(() => {
     appPage.url.search = '?tab=diff';
     mocks.getProjectPrs.mockImplementation(async () => ({
@@ -201,5 +203,18 @@ describe('leaving the PR Diff tab', () => {
     await view.rerender(pageProps('2'));
     await expect.element(page.getByRole('heading', { name: 'PR 2' })).toBeInTheDocument();
     expect(shownFiles()).toBe(0);
+  });
+
+  test('Ctrl+D changes between the overview and the diff', async () => {
+    mocks.goto.mockImplementation((href: string) => {
+      appPage.url.search = href;
+    });
+    render(TooltipProviderHarness, pageProps('1'));
+    await expect.poll(shownThreads, { timeout: 10_000 }).toBe(1);
+    const diffTab = page.getByRole('link', { name: 'Diff', exact: true });
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffTab).not.toHaveAttribute('aria-current');
+    await userEvent.keyboard('{Control>}d{/Control}');
+    await expect.element(diffTab).toHaveAttribute('aria-current', 'page');
   });
 });

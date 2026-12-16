@@ -29,6 +29,14 @@ describe('floating session windows', () => {
     await expect.element(page.getByText('Page content')).toBeVisible();
   });
 
+  test('a click on plain content keeps the focus in the window', async () => {
+    render(Harness);
+    await page.getByRole('button', { name: 'Open first session' }).click();
+    const panel = page.getByRole('region', { name: 'one', exact: true }).element() as HTMLElement;
+    await page.elementLocator(panel).click({ position: { x: panel.clientWidth - 40, y: 150 } });
+    expect(document.activeElement).toBe(panel);
+  });
+
   test('keyboard controls move and resize the window', async () => {
     render(Harness);
     await page.getByRole('button', { name: 'Open first session' }).click();

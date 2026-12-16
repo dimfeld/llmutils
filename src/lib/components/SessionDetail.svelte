@@ -22,7 +22,11 @@
   import { summarizeHiddenToolCalls } from '$lib/utils/session_message_visibility.js';
   import { reuseUnchangedMessages } from '$lib/utils/stable_display_messages.js';
   import { mergeConsecutiveOutputMessages } from '$lib/utils/merge_output_messages.js';
-  import { isEndSessionShortcut } from '$lib/utils/keyboard_shortcuts.js';
+  import {
+    isEndSessionShortcut,
+    isTypingTarget,
+    shouldTogglePrDiff,
+  } from '$lib/utils/keyboard_shortcuts.js';
   import PromptRenderer from './PromptRenderer.svelte';
   import MessageInput from './MessageInput.svelte';
   import Terminal from './Terminal.svelte';
@@ -329,6 +333,13 @@
   }
 
   function handleWindowKeydown(event: KeyboardEvent): void {
+    if (prDiffUrl && shouldTogglePrDiff(event, root)) {
+      // A reply or comment in the diff is lost when the diff closes.
+      if (isTypingTarget(event) && diffPane?.contains(event.target as Node)) return;
+      event.preventDefault();
+      void togglePrDiff(!diffVisible);
+      return;
+    }
     if (!showEndSession || !isEndSessionShortcut(event)) return;
     event.preventDefault();
     // Cmd+E opens the confirmation prompt (or refocuses it) instead of ending immediately.
@@ -431,9 +442,24 @@
     sidePane != null && narrowScreenPane === sidePane ? sidePane : 'transcript'
   );
 
+  let diffVisible = $derived(prDiffOpen && (diffFitsBeside || shownPane === 'diff'));
+
+  let root = $state<HTMLElement>();
+  let diffPane = $state<HTMLElement>();
+  let diffButton = $state<HTMLButtonElement>();
+
+  async function togglePrDiff(open: boolean): Promise<void> {
+    const focused = document.activeElement;
+    setPrDiffOpen(uiState, session.connectionId, open);
+    await tick();
+    // Keep the focus in this session when the focused element goes away with its pane. Keyboard
+    // shortcuts go to the window that has the focus.
+    if (focused && (!focused.isConnected || !focused.checkVisibility())) diffButton?.focus();
+  }
+
   // The diff has keyboard shortcuts on the window. Only the top floating window can use them.
   let diffActive = $derived(
-    (diffFitsBeside || shownPane === 'diff') &&
+    diffVisible &&
       (!floating ||
         (windows?.order.at(-1) === session.connectionId &&
           !windows.windows.get(session.connectionId)?.minimized))
@@ -493,7 +519,7 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="flex h-full min-h-0 w-full flex-col overflow-hidden">
+<div bind:this={root} class="flex h-full min-h-0 w-full flex-col overflow-hidden">
   <!-- Session header -->
   <div class="shrink-0 border-b border-border px-4 py-3">
     <div class="flex flex-wrap items-start justify-between gap-3">
@@ -774,19 +800,19 @@
                       'rounded p-1 transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800',
                       prDiffOpen ? 'bg-muted text-foreground' : 'text-muted-foreground',
                     ],
-                    onclick: () => setPrDiffOpen(uiState, session.connectionId, !prDiffOpen),
+                    onclick: () => void togglePrDiff(!prDiffOpen),
                     'aria-label': 'PR diff',
                     'aria-pressed': prDiffOpen,
                   },
                   props
                 ) as HTMLButtonAttributes}
-                <button {...buttonProps}>
+                <button {...buttonProps} bind:this={diffButton}>
                   <FileDiff class="size-4" />
                 </button>
               {/snippet}
             </Tooltip.Trigger>
             <Tooltip.Content sideOffset={8}>
-              {prDiffOpen ? 'Hide PR diff' : 'Show PR diff'}
+              {prDiffOpen ? 'Hide PR diff' : 'Show PR diff'} (Ctrl+D)
             </Tooltip.Content>
           </Tooltip.Root>
         {/if}
@@ -1039,6 +1065,7 @@
       </div>
     {:else if sidePane === 'diff' && prDiffUrl}
       <div
+        bind:this={diffPane}
         class={[
           'min-h-0 min-w-0 border-l border-border',
           shownPane === 'diff' || diffFitsBeside ? 'block' : 'hidden',
@@ -1052,7 +1079,7 @@
               prNumber={session.sessionInfo.linkedPrNumber}
               planUuid={session.sessionInfo.planUuid ?? session.sessionInfo.linkedPlanUuid}
               active={diffActive}
-              onClose={() => setPrDiffOpen(uiState, session.connectionId, false)}
+              onClose={() => void togglePrDiff(false)}
             />
           {/key}
           {#snippet failed(_error: unknown, reset: () => void)}

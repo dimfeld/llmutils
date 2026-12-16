@@ -39,6 +39,34 @@ export function isToggleItemListShortcut(event: KeyboardEvent): boolean {
   );
 }
 
+/** Returns true if the event is Ctrl+D, which opens or closes the PR diff. */
+export function isTogglePrDiffShortcut(event: KeyboardEvent): boolean {
+  return (
+    event.code === 'KeyD' &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.repeat
+  );
+}
+
+/**
+ * Returns true if a Ctrl+D press is for the view with the given root element. The press is not
+ * for the view when:
+ * - The focus is in a different floating window, or the view is in a floating window without the focus.
+ * - The focus is in a terminal, where Ctrl+D sends end-of-file.
+ * - A modal dialog is open.
+ */
+export function shouldTogglePrDiff(event: KeyboardEvent, root: Element | undefined): boolean {
+  if (!root || event.defaultPrevented || !isTogglePrDiffShortcut(event)) return false;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('[data-terminal]')) return false;
+  if (document.querySelector('[aria-modal="true"]')) return false;
+  const floatingWindow = '[data-floating-window]';
+  return (target?.closest(floatingWindow) ?? null) === root.closest(floatingWindow);
+}
+
 /** Returns true if the event target is a text-entry element where Ctrl+/ would type a character. */
 export function isTypingTarget(event: KeyboardEvent): boolean {
   const target = event.target;

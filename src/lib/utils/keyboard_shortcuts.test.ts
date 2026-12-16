@@ -3,6 +3,7 @@ import {
   isClearInactiveSessionsShortcut,
   isEndSessionShortcut,
   isToggleItemListShortcut,
+  isTogglePrDiffShortcut,
   isTypingTarget,
   handleGlobalShortcuts,
 } from './keyboard_shortcuts.js';
@@ -83,6 +84,18 @@ describe('isToggleItemListShortcut', () => {
       isToggleItemListShortcut(makeKeyEvent('Backslash', { ctrlKey: true, shiftKey: true }))
     ).toBe(false);
     expect(isToggleItemListShortcut(makeKeyEvent('Slash', { ctrlKey: true }))).toBe(false);
+  });
+});
+
+describe('isTogglePrDiffShortcut', () => {
+  test('returns true only for Ctrl+D', () => {
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { ctrlKey: true }))).toBe(true);
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD'))).toBe(false);
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { metaKey: true }))).toBe(false);
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { ctrlKey: true, shiftKey: true }))).toBe(
+      false
+    );
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyE', { ctrlKey: true }))).toBe(false);
   });
 });
 

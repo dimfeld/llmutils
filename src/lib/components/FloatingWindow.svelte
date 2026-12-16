@@ -103,12 +103,16 @@
 
 <svelte:window onresize={constrain} />
 
+<!-- The tabindex keeps the focus in the window after a click on plain text, so that keyboard
+     shortcuts go to this window. -->
 <div
   bind:this={panel}
+  data-floating-window
+  tabindex="-1"
   {@attach observeSize}
   role="region"
   aria-label={title}
-  class="floating-window pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl"
+  class="floating-window pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl focus:outline-none"
   class:minimized
   style:left="{x}px"
   style:top="{y}px"

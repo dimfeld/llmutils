@@ -32,6 +32,8 @@
   import { renderMarkdown } from '$lib/utils/markdown_parser.js';
   import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { isTypingTarget, shouldTogglePrDiff } from '$lib/utils/keyboard_shortcuts.js';
   import {
     startPrAutoreview,
     startFixPrThreads,
@@ -99,6 +101,14 @@
   $effect(() => {
     if (tab === 'diff') diffOpenedFor = pr.status.pr_url;
   });
+
+  let root = $state<HTMLElement>();
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (!shouldTogglePrDiff(event, root) || isTypingTarget(event)) return;
+    event.preventDefault();
+    void goto(tab === 'diff' ? '?' : '?tab=diff', { noScroll: true, keepFocus: true });
+  }
 
   interface ChainEntry {
     pr: EnrichedProjectPr;
@@ -620,7 +630,9 @@
   }
 </script>
 
-<div class="flex h-full min-h-0 flex-col overflow-hidden">
+<svelte:window onkeydown={handleWindowKeydown} />
+
+<div bind:this={root} class="flex h-full min-h-0 flex-col overflow-hidden">
   <div class="shrink-0 space-y-2 px-6 pt-6">
     <!-- Header -->
     <div class="flex items-start gap-2">
@@ -776,6 +788,7 @@
           href={item.href}
           data-sveltekit-noscroll
           data-sveltekit-keepfocus
+          title={item.id === 'diff' ? 'Show or hide the diff (Ctrl+D)' : undefined}
           aria-current={tab === item.id ? 'page' : undefined}
           class="-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors {tab === item.id
             ? 'border-foreground font-medium text-foreground'
