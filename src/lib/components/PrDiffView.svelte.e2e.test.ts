@@ -408,18 +408,33 @@ describe('PrDiffView', () => {
     await openCommentList();
 
     await page.getByRole('button', { name: 'Submit review (1)' }).click();
-    await page.getByRole('radio', { name: 'APPROVE' }).click();
+    const body = page.getByRole('textbox', { name: 'Body' });
+    await expect.element(body).toHaveFocus();
+    // In the text field, a number alone types the number.
+    await userEvent.keyboard('LGTM 2');
+    await expect.element(body).toHaveValue('LGTM 2');
+
+    const checkbox = page.getByRole('dialog').getByRole('checkbox');
+    await checkbox.click();
+    await checkbox.click();
     // The keys that move between comments do nothing while a dialog is open.
     await userEvent.keyboard('n');
     expect(currentCard()).toBeUndefined();
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Submit to GitHub' }).click();
+    await userEvent.keyboard('3');
+    await expect.element(page.getByText('Status: Request changes')).toBeVisible();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect.element(body).toHaveFocus();
+    await userEvent.keyboard('{Alt>}2{/Alt}');
+    await expect.element(page.getByText('Status: Approve')).toBeVisible();
+    expect(mocks.submitReviewToGitHub).not.toHaveBeenCalled();
+    await expect.element(page.getByRole('button', { name: 'Submit to GitHub' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
 
     await expect.poll(() => onReviewSubmitted.mock.calls.length).toBe(1);
     expect(mocks.submitReviewToGitHub).toHaveBeenCalledWith({
       reviewId: 7,
       event: 'APPROVE',
-      body: '',
+      body: 'LGTM 2',
       issueIds: [50],
       commitSha: 'a'.repeat(40),
       fallbackCommitSha: undefined,

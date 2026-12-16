@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
+  getOptionShortcutNumber,
   isClearInactiveSessionsShortcut,
   isEndSessionShortcut,
   isToggleItemListShortcut,
@@ -29,6 +30,30 @@ function makeKeyEvent(
     preventDefault: vi.fn(),
   } as unknown as KeyboardEvent;
 }
+
+describe('getOptionShortcutNumber', () => {
+  const textarea = { tagName: 'TEXTAREA', isContentEditable: false };
+
+  test('accepts a number with or without Alt outside a text field', () => {
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1'))).toBe(1);
+    expect(getOptionShortcutNumber(makeKeyEvent('Numpad3'))).toBe(3);
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit2', { altKey: true }))).toBe(2);
+  });
+
+  test('needs Alt in a text field, but not on a checkbox', () => {
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1', {}, textarea))).toBe(null);
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1', { altKey: true }, textarea))).toBe(1);
+    const checkbox = { tagName: 'INPUT', type: 'checkbox' } as Partial<HTMLElement>;
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1', {}, checkbox))).toBe(1);
+  });
+
+  test('ignores other keys and modifiers', () => {
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit0'))).toBe(null);
+    expect(getOptionShortcutNumber(makeKeyEvent('KeyA', { altKey: true }))).toBe(null);
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1', { ctrlKey: true }))).toBe(null);
+    expect(getOptionShortcutNumber(makeKeyEvent('Digit1', { shiftKey: true }))).toBe(null);
+  });
+});
 
 describe('isEndSessionShortcut', () => {
   test('returns true for Cmd+E', () => {
@@ -88,14 +113,15 @@ describe('isToggleItemListShortcut', () => {
 });
 
 describe('isTogglePrDiffShortcut', () => {
-  test('returns true only for Ctrl+D', () => {
-    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { ctrlKey: true }))).toBe(true);
+  test('returns true only for Alt+D', () => {
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { altKey: true }))).toBe(true);
     expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD'))).toBe(false);
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { ctrlKey: true }))).toBe(false);
     expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { metaKey: true }))).toBe(false);
-    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { ctrlKey: true, shiftKey: true }))).toBe(
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyD', { altKey: true, shiftKey: true }))).toBe(
       false
     );
-    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyE', { ctrlKey: true }))).toBe(false);
+    expect(isTogglePrDiffShortcut(makeKeyEvent('KeyE', { altKey: true }))).toBe(false);
   });
 });
 

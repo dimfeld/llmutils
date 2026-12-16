@@ -324,7 +324,6 @@
       toast.error('The reply is empty');
       return;
     }
-    if (!confirm(`Post this reply to "${thread.title}" in Boardflow?`)) return;
     void runAction(thread, 'send the reply', async () => {
       const { acknowledgeError } = await sendBoardflowInboxReply({
         threadId: thread.id,
@@ -385,10 +384,6 @@
 
   async function handleAcknowledgeAll(all: BoardflowInboxThreadView[]): Promise<void> {
     const count = all.length === 1 ? '1 thread' : `${all.length} threads`;
-    const unsent = all.filter((thread) => drafts.text(thread.id)?.trim()).length;
-    const warning =
-      unsent > 0 ? ` You typed a reply in ${unsent} of them and did not send it.` : '';
-    if (!confirm(`Acknowledge ${count} in Boardflow?${warning}`)) return;
     acknowledgingAll = true;
     try {
       await acknowledge(all, `Acknowledged ${count}`);

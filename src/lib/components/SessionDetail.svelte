@@ -812,7 +812,7 @@
               {/snippet}
             </Tooltip.Trigger>
             <Tooltip.Content sideOffset={8}>
-              {prDiffOpen ? 'Hide PR diff' : 'Show PR diff'} (Ctrl+D)
+              {prDiffOpen ? 'Hide PR diff' : 'Show PR diff'} (Alt+D)
             </Tooltip.Content>
           </Tooltip.Root>
         {/if}

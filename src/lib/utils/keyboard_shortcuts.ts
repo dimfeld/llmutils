@@ -62,23 +62,26 @@ export function shouldOpenTrunkChat(event: KeyboardEvent): boolean {
   return !document.querySelector('[aria-modal="true"]');
 }
 
-/** Returns true if the event is Ctrl+D, which opens or closes the PR diff. */
+/**
+ * Returns true if the event is Alt/Option+D, which opens or closes the PR diff. The check uses the
+ * physical key code, because on macOS `event.key` is "∂".
+ */
 export function isTogglePrDiffShortcut(event: KeyboardEvent): boolean {
   return (
     event.code === 'KeyD' &&
-    event.ctrlKey &&
+    event.altKey &&
     !event.metaKey &&
-    !event.altKey &&
+    !event.ctrlKey &&
     !event.shiftKey &&
     !event.repeat
   );
 }
 
 /**
- * Returns true if a Ctrl+D press is for the view with the given root element. The press is not
+ * Returns true if an Alt/Option+D press is for the view with the given root element. The press is not
  * for the view when:
  * - The focus is in a different floating window, or the view is in a floating window without the focus.
- * - The focus is in a terminal, where Ctrl+D sends end-of-file.
+ * - The focus is in a terminal, where Alt+D deletes the next word.
  * - A modal dialog is open.
  */
 export function shouldTogglePrDiff(event: KeyboardEvent, root: Element | undefined): boolean {
@@ -102,6 +105,23 @@ export function isTypingTarget(event: KeyboardEvent): boolean {
   if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true;
   if (candidate.isContentEditable === true) return true;
   return false;
+}
+
+/**
+ * Returns the number (1 to 9) of the dialog option that a key press selects, or null. Alt+number
+ * always works. A number alone works only when the focus is not in a text field, where it must
+ * type the number. The check uses the physical key code, because on macOS Alt+1 types "¡".
+ */
+export function getOptionShortcutNumber(event: KeyboardEvent): number | null {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return null;
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
+  if (!digit) return null;
+  if (!event.altKey && isTypingTarget(event)) {
+    // A checkbox or a radio button is an INPUT, but the user cannot type in it.
+    const { type } = event.target as HTMLInputElement;
+    if (type !== 'checkbox' && type !== 'radio') return null;
+  }
+  return Number(digit);
 }
 
 const DIGIT_MAP: Record<string, number> = {

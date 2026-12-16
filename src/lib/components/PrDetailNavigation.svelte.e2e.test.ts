@@ -205,16 +205,16 @@ describe('PR Diff tab navigation', () => {
     expect(shownFiles()).toBe(0);
   });
 
-  test('Ctrl+D changes between the overview and the diff', async () => {
+  test('Alt+D changes between the overview and the diff', async () => {
     mocks.goto.mockImplementation((href: string) => {
       appPage.url.search = href;
     });
     render(TooltipProviderHarness, pageProps('1'));
     await expect.poll(shownThreads, { timeout: 10_000 }).toBe(1);
     const diffTab = page.getByRole('link', { name: 'Diff', exact: true });
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffTab).not.toHaveAttribute('aria-current');
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffTab).toHaveAttribute('aria-current', 'page');
   });
 });

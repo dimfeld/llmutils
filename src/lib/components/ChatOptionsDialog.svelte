@@ -6,7 +6,8 @@
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import Loader2Icon from '@lucide/svelte/icons/loader-2';
+  import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
+  import OptionRowButton from './OptionRowButton.svelte';
 
   let {
     open,
@@ -80,20 +81,13 @@
   });
   let displayedOptions = $derived(groups.flatMap((group) => group.entries.map((e) => e.option)));
 
-  // Plain number keys start an option. Inside a text field, Alt+number does the same so that
-  // the user can type a prompt and start without leaving the keyboard.
+  // Alt+number starts an option, also from a text field, so that the user can type a prompt and
+  // start without leaving the keyboard. Outside a text field, the number alone is sufficient.
   function handleKeydown(event: KeyboardEvent): void {
-    if (startingKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) {
-      return;
-    }
-    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
-    if (!digit) return;
-    const inTextField =
-      event.target instanceof HTMLElement &&
-      event.target.closest('input, textarea, select, [contenteditable="true"]') !== null;
-    if (event.altKey !== inTextField) return;
-
-    const option = displayedOptions[Number(digit) - 1];
+    if (startingKey) return;
+    const shortcut = getOptionShortcutNumber(event);
+    if (shortcut === null) return;
+    const option = displayedOptions[shortcut - 1];
     if (!option) return;
     event.preventDefault();
     select(option);
@@ -185,19 +179,13 @@
               </h3>
               <div class="overflow-hidden rounded-lg border border-border">
                 {#each group.entries as { option, shortcut } (chatOptionKey(option))}
-                  {@const isStarting = startingKey === chatOptionKey(option)}
-                  <button
-                    type="button"
-                    onclick={() => select(option)}
+                  <OptionRowButton
+                    {shortcut}
+                    loading={startingKey === chatOptionKey(option)}
+                    loadingText="Starting…"
                     disabled={!!startingKey}
-                    aria-label={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
-                    class={[
-                      'group flex w-full items-center gap-3 px-3 py-2 text-left transition-colors',
-                      'not-first:border-t not-first:border-border',
-                      'hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
-                      'disabled:cursor-not-allowed',
-                      isStarting ? 'bg-accent' : 'disabled:opacity-50',
-                    ]}
+                    ariaLabel={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
+                    onclick={() => select(option)}
                   >
                     <span
                       class={[
@@ -209,19 +197,7 @@
                     >
                       {option.model ?? 'Default model'}
                     </span>
-                    {#if isStarting}
-                      <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <Loader2Icon class="size-3.5 animate-spin" />
-                        Starting…
-                      </span>
-                    {:else if shortcut <= 9}
-                      <kbd
-                        class="flex size-5 items-center justify-center rounded border border-border bg-muted font-mono text-[11px] text-muted-foreground group-hover:bg-background"
-                      >
-                        {shortcut}
-                      </kbd>
-                    {/if}
-                  </button>
+                  </OptionRowButton>
                 {/each}
               </div>
             </section>

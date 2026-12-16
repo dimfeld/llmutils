@@ -175,30 +175,30 @@ describe('PR diff in a session', () => {
     expect(transcript().element()).toBe(transcriptElement);
   });
 
-  test('Ctrl+D opens and closes the diff, also from the message input', async () => {
+  test('Alt+D opens and closes the diff, also from the message input', async () => {
     renderSession({ interactive: true });
     await expect.element(diffButton()).toBeVisible();
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffPane()).toBeVisible();
     await page.getByRole('textbox').click();
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffPane()).not.toBeInTheDocument();
   });
 
-  test('Ctrl+D shows an open diff that the transcript hides, and keeps the focus', async () => {
+  test('Alt+D shows an open diff that the transcript hides, and keeps the focus', async () => {
     await page.viewport(640, 800);
     renderSession();
     await diffButton().click();
     await page.getByRole('button', { name: 'Transcript', exact: true }).click();
     (transcript().element() as HTMLElement).focus();
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffPane()).toBeVisible();
     await expect.element(diffButton()).toHaveFocus();
-    await userEvent.keyboard('{Control>}d{/Control}');
+    await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffPane()).not.toBeInTheDocument();
   });
 
-  test('Ctrl+D does nothing while a dialog is open or the focus is in a terminal or other window', async () => {
+  test('Alt+D does nothing while a dialog is open or the focus is in a terminal or other window', async () => {
     renderSession();
     await expect.element(diffButton()).toBeVisible();
     for (const attributes of [
@@ -211,7 +211,7 @@ describe('PR diff in a session', () => {
       for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
       document.body.append(element);
       element.focus();
-      await userEvent.keyboard('{Control>}d{/Control}');
+      await userEvent.keyboard('{Alt>}d{/Alt}');
       element.remove();
       await expect.element(diffPane()).not.toBeInTheDocument();
     }

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 
+  import OptionRowButton from '$lib/components/OptionRowButton.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
@@ -10,9 +12,23 @@
     submitReviewToGitHub,
   } from '$lib/remote/pr_review_submission.remote.js';
   import type { ReviewIssueRow } from '$tim/db/review.js';
+  import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
 
   type SubmitEvent = 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES';
+
+  interface StatusOption {
+    event: SubmitEvent;
+    label: string;
+    dotClass: string;
+  }
+
+  // The order sets the number keys.
+  const STATUS_OPTIONS: StatusOption[] = [
+    { event: 'COMMENT', label: 'Comment', dotClass: 'bg-sky-500' },
+    { event: 'APPROVE', label: 'Approve', dotClass: 'bg-green-500' },
+    { event: 'REQUEST_CHANGES', label: 'Request changes', dotClass: 'bg-red-500' },
+  ];
 
   interface SubmitResult {
     submissionId: number;
@@ -61,6 +77,11 @@
 
   let event = $state<SubmitEvent>('COMMENT');
   let body = $state('');
+  let loadingPreview = $state(false);
+  let statusOptions = $derived(
+    submitAsCommentOnly ? STATUS_OPTIONS.filter((o) => o.event === 'COMMENT') : STATUS_OPTIONS
+  );
+  let statusLabel = $derived(STATUS_OPTIONS.find((o) => o.event === event)?.label ?? event);
 
   type Step = 'compose' | 'preview' | 'submitting' | 'result' | 'error';
   let step = $state<Step>('compose');
@@ -100,13 +121,15 @@
     return submittableIssues.filter((i) => selectedIds.has(i.id)).map((i) => i.id);
   }
 
-  async function handleContinue(e: Event) {
-    e.preventDefault();
+  async function handleSelectStatus(status: SubmitEvent): Promise<void> {
+    if (loadingPreview) return;
+    event = status;
     if (!commitSha) {
       errorMessage = 'No commit SHA available for this review.';
       return;
     }
     errorMessage = null;
+    loadingPreview = true;
     const issueIds = selectedIssueIds();
     try {
       const preview = await getSubmissionPartition({
@@ -119,6 +142,8 @@
       step = 'preview';
     } catch (err) {
       errorMessage = extractRemoteErrorMessage(err);
+    } finally {
+      loadingPreview = false;
     }
   }
 
@@ -187,8 +212,28 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') handleClose();
+    if (e.key === 'Escape') {
+      handleClose();
+      return;
+    }
+    // Each step moves the focus to its main button. A held Enter key must not press that button.
+    if (e.repeat && e.key === 'Enter' && step !== 'compose') {
+      e.preventDefault();
+      return;
+    }
+    if (step !== 'compose') return;
+    const shortcut = getOptionShortcutNumber(e);
+    if (shortcut === null) return;
+    const option = statusOptions[shortcut - 1];
+    if (!option) return;
+    e.preventDefault();
+    void handleSelectStatus(option.event);
   }
+
+  /** Keeps the focus in the dialog when a step replaces the focused element. */
+  const focusOnMount: Attachment<HTMLElement> = (element) => {
+    element.focus();
+  };
 
   let truncate = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n)}…` : s);
 </script>
@@ -213,7 +258,7 @@
       </div>
 
       {#if step === 'compose'}
-        <form class="flex flex-1 flex-col overflow-hidden" onsubmit={handleContinue}>
+        <div class="flex flex-1 flex-col overflow-hidden">
           <div class="flex-1 space-y-4 overflow-y-auto p-4">
             {#if hasStaleSha}
               <div
@@ -228,31 +273,12 @@
               </div>
             {/if}
 
-            {#if !submitAsCommentOnly}
-              <fieldset class="space-y-2">
-                <legend class="text-xs font-medium text-foreground">Status</legend>
-                <div class="flex flex-wrap gap-3 text-sm">
-                  {#each ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as opt (opt)}
-                    <label class="inline-flex cursor-pointer items-center gap-1.5">
-                      <input
-                        type="radio"
-                        name="submit-review-event"
-                        value={opt}
-                        checked={event === opt}
-                        onchange={() => (event = opt as SubmitEvent)}
-                      />
-                      <span>{opt.replaceAll('_', ' ')}</span>
-                    </label>
-                  {/each}
-                </div>
-              </fieldset>
-            {/if}
-
             <div class="space-y-1">
               <Label for="submit-review-body" class="text-xs text-muted-foreground">Body</Label>
               <Textarea
                 id="submit-review-body"
                 bind:value={body}
+                {@attach focusOnMount}
                 class="min-h-24 text-xs"
                 placeholder="Optional review body…"
               />
@@ -303,11 +329,34 @@
             {/if}
           </div>
 
-          <div class="flex items-center justify-end gap-2 border-t border-border p-4">
-            <Button type="button" size="sm" variant="outline" onclick={handleClose}>Cancel</Button>
-            <Button type="submit" size="sm">Continue</Button>
+          <div class="space-y-3 border-t border-border p-4">
+            <div class="overflow-hidden rounded-lg border border-border">
+              {#each statusOptions as option, index (option.event)}
+                <OptionRowButton
+                  shortcut={index + 1}
+                  loading={loadingPreview && event === option.event}
+                  loadingText="Loading preview…"
+                  disabled={loadingPreview}
+                  ariaLabel={option.label}
+                  onclick={() => handleSelectStatus(option.event)}
+                >
+                  <span class={['size-1.5 shrink-0 rounded-full', option.dotClass]}></span>
+                  <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                    {option.label}
+                  </span>
+                </OptionRowButton>
+              {/each}
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs text-muted-foreground">
+                Choose a status to see the preview. Press Alt+number from the text field, or the
+                number alone elsewhere.
+              </p>
+              <Button type="button" size="sm" variant="outline" onclick={handleClose}>Cancel</Button
+              >
+            </div>
           </div>
-        </form>
+        </div>
       {:else if step === 'preview' && partition}
         <div class="flex-1 space-y-4 overflow-y-auto p-4">
           {#if partition.fellBackToHead}
@@ -323,6 +372,9 @@
               </span>
             </div>
           {/if}
+          <p class="text-xs text-muted-foreground">
+            Status: <span class="font-medium text-foreground">{statusLabel}</span>
+          </p>
           <p class="text-xs text-muted-foreground">
             <span class="font-medium text-foreground">{partition.inlineable.length}</span>
             {partition.inlineable.length === 1 ? 'comment' : 'comments'} will be posted inline,
@@ -370,7 +422,9 @@
         </div>
         <div class="flex items-center justify-end gap-2 border-t border-border p-4">
           <Button type="button" size="sm" variant="outline" onclick={handleBack}>Back</Button>
-          <Button type="button" size="sm" onclick={handleSubmit}>Submit to GitHub</Button>
+          <Button type="button" size="sm" onclick={handleSubmit} {@attach focusOnMount}>
+            Submit to GitHub
+          </Button>
         </div>
       {:else if step === 'submitting'}
         <div class="flex-1 p-6 text-center text-sm text-muted-foreground">
@@ -397,7 +451,8 @@
           {/if}
         </div>
         <div class="flex items-center justify-end gap-2 border-t border-border p-4">
-          <Button type="button" size="sm" onclick={handleClose}>Close</Button>
+          <Button type="button" size="sm" onclick={handleClose} {@attach focusOnMount}>Close</Button
+          >
         </div>
       {:else if step === 'error'}
         <div class="flex-1 space-y-3 p-4">
@@ -418,7 +473,13 @@
           {/if}
         </div>
         <div class="flex items-center justify-end gap-2 border-t border-border p-4">
-          <Button type="button" size="sm" variant="outline" onclick={handleClose}>Close</Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onclick={handleClose}
+            {@attach focusOnMount}>Close</Button
+          >
           {#if !persistenceFailed}
             <Button type="button" size="sm" onclick={handleRetry}>Retry</Button>
           {/if}

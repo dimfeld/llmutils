@@ -788,7 +788,7 @@
           href={item.href}
           data-sveltekit-noscroll
           data-sveltekit-keepfocus
-          title={item.id === 'diff' ? 'Show or hide the diff (Ctrl+D)' : undefined}
+          title={item.id === 'diff' ? 'Show or hide the diff (Alt+D)' : undefined}
           aria-current={tab === item.id ? 'page' : undefined}
           class="-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors {tab === item.id
             ? 'border-foreground font-medium text-foreground'

@@ -38,25 +38,25 @@ function defaultProps(issues: ReviewIssueRow[], overrides: Partial<Record<string
 }
 
 describe('SubmitReviewDialog', () => {
-  test('renders status radio options and body field', () => {
+  test('renders status options and body field', () => {
     const issues = [makeIssue()];
     const { body } = render(SubmitReviewDialog, { props: defaultProps(issues) });
     expect(body).toContain('Submit review to GitHub');
-    expect(body).toContain('COMMENT');
-    expect(body).toContain('APPROVE');
-    expect(body).toContain('REQUEST CHANGES');
+    expect(body).toContain('aria-label="Comment"');
+    expect(body).toContain('aria-label="Approve"');
+    expect(body).toContain('aria-label="Request changes"');
     expect(body).toContain('submit-review-body');
   });
 
-  test('omits status radio options in comment-only mode', () => {
+  test('omits status options in comment-only mode', () => {
     const issues = [makeIssue()];
     const { body } = render(SubmitReviewDialog, {
       props: defaultProps(issues, { submitAsCommentOnly: true }),
     });
     expect(body).toContain('Submit review to GitHub');
-    expect(body).not.toContain('Status');
-    expect(body).not.toContain('APPROVE');
-    expect(body).not.toContain('REQUEST CHANGES');
+    expect(body).toContain('aria-label="Comment"');
+    expect(body).not.toContain('aria-label="Approve"');
+    expect(body).not.toContain('aria-label="Request changes"');
     expect(body).toContain('submit-review-body');
   });
 

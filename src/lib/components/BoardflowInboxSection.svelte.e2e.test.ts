@@ -190,7 +190,6 @@ function renderSection(response: BoardflowInboxResponse): void {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -680,11 +679,6 @@ describe('BoardflowInboxSection', () => {
     const update = renderReactiveSection(response);
     const textbox = page.getByRole('textbox', { name: 'Reply' });
     await textbox.fill('My own text');
-
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
-    await page.getByRole('button', { name: 'Ack All', exact: true }).click();
-    expect(vi.mocked(window.confirm).mock.lastCall![0]).toMatch(/2 threads.*1 of them/);
-    expect(mocks.acknowledgeBoardflowInboxItems).not.toHaveBeenCalled();
 
     await page.getByRole('button', { name: 'Ack All', exact: true }).click();
     expect(mocks.acknowledgeBoardflowInboxItems).toHaveBeenCalledWith({ itemIds: [10, 20] });
