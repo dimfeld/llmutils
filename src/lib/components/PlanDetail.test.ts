@@ -17,6 +17,7 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   startAgent: vi.fn(),
   startChat: vi.fn(),
   startRebase: vi.fn(),
+  startMerge: vi.fn(),
   startReview: vi.fn(),
   startAutoreview: vi.fn(),
   startShell: vi.fn(),

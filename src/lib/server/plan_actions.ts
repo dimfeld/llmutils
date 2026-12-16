@@ -371,6 +371,15 @@ export async function spawnRebaseProcess(planId: number, cwd: string): Promise<S
   );
 }
 
+export async function spawnMergeProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
+  return spawnPlanTimProcess(
+    describeTarget('plan', planId),
+    planId,
+    ['merge', String(planId), '--auto-workspace', '--no-terminal-input'],
+    cwd
+  );
+}
+
 export interface PrFixExecutorSelection {
   executor?: string;
   model?: string;

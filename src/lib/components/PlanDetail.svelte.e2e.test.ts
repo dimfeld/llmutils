@@ -2,13 +2,14 @@ import { describe, expect, test, vi, type Mock } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
+import type { ComponentProps } from 'svelte';
 import type { PlanDetail } from '$lib/server/db_queries.js';
 import type { PrStatusRow } from '$tim/db/pr_status.js';
 import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
 import { invalidateAll } from '$app/navigation';
 import { updatePlanMetadata } from '$lib/remote/plan_metadata.remote.js';
 import { convertAllReviewIssuesToTasks } from '$lib/remote/review_issue_actions.remote.js';
-import { startGenerate } from '$lib/remote/plan_actions.remote.js';
+import { startGenerate, startMerge } from '$lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 
 vi.mock('$app/navigation', () => ({
@@ -22,6 +23,7 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   startAgent: vi.fn(),
   startChat: vi.fn(),
   startRebase: vi.fn(),
+  startMerge: vi.fn(),
   startReview: vi.fn(),
   startAutoreview: vi.fn(),
   startShell: vi.fn(),
@@ -196,7 +198,10 @@ function makeArtifact(deletedAt: string | null): PlanDetail['artifacts'][number]
   };
 }
 
-function renderPlan(plan: PlanDetail, props: { mediaHostConfigured?: boolean } = {}) {
+function renderPlan(
+  plan: PlanDetail,
+  props: Partial<ComponentProps<typeof PlanDetailComponent>> = {}
+) {
   return render(PlanDetailComponent, {
     props: {
       plan,
@@ -284,6 +289,55 @@ describe('PlanDetail action selection', () => {
           'All saved review issues have a disposition. Turn off “Hide dispositioned” to show them.'
         )
       )
+      .not.toBeInTheDocument();
+  });
+
+  test.each([
+    { status: 'needs_review', displayStatus: 'needs_review', canUpdateDocs: false },
+    { status: 'needs_review', displayStatus: 'needs_review', canUpdateDocs: true },
+    { status: 'done', displayStatus: 'recently_done', canUpdateDocs: false },
+  ] as const)(
+    'starts a merge for a trunk-based plan: $displayStatus, canUpdateDocs $canUpdateDocs',
+    async (overrides) => {
+      (startMerge as unknown as Mock).mockReset();
+      (startMerge as unknown as Mock).mockResolvedValueOnce({ status: 'started', planId: 1 });
+      renderPlan(makePlanDetail({ ...overrides, prStatuses: [] }), {
+        developmentWorkflow: 'trunk-based',
+      });
+
+      await page.getByRole('button', { name: 'Actions' }).click();
+      await page.getByRole('menuitem', { name: 'Merge to Main' }).click();
+
+      await vi.waitFor(() => {
+        expect(startMerge).toHaveBeenCalledWith({ planUuid: 'plan-1' });
+      });
+      await expect.element(page.getByText('Merge started')).toBeInTheDocument();
+    }
+  );
+
+  test.each([
+    { name: 'pr-based projects', workflow: 'pr-based', overrides: {} },
+    {
+      name: 'reviewed plans',
+      workflow: 'trunk-based',
+      overrides: { status: 'reviewed', displayStatus: 'reviewed' },
+    },
+    { name: 'epics', workflow: 'trunk-based', overrides: { epic: true } },
+  ] as const)('hides Merge to Main for $name', async ({ workflow, overrides }) => {
+    renderPlan(
+      makePlanDetail({
+        status: 'needs_review',
+        displayStatus: 'needs_review',
+        prStatuses: [],
+        ...overrides,
+      }),
+      { developmentWorkflow: workflow }
+    );
+
+    await page.getByRole('button', { name: 'Actions' }).click();
+    await expect.element(page.getByRole('menuitem', { name: 'Rebase' })).toBeInTheDocument();
+    await expect
+      .element(page.getByRole('menuitem', { name: 'Merge to Main' }))
       .not.toBeInTheDocument();
   });
 

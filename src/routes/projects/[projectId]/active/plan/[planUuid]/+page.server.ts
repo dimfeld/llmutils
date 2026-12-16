@@ -4,6 +4,7 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
+  loadDevelopmentWorkflowForProject,
   loadProofConfiguredForProject,
 } from '$lib/server/plans_browser.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
@@ -17,6 +18,9 @@ export const load: PageServerLoad = async ({ params }) => {
   const mediaHostConfigured = plan
     ? await loadMediaHostConfiguredForProject(db, plan.project_id)
     : false;
+  const developmentWorkflow = plan
+    ? await loadDevelopmentWorkflowForProject(db, plan.project_id)
+    : undefined;
   const chatExecutorOptions = plan
     ? await loadChatExecutorOptionsForProject(db, plan.project_id)
     : undefined;
@@ -28,6 +32,7 @@ export const load: PageServerLoad = async ({ params }) => {
   return {
     proofConfigured,
     mediaHostConfigured,
+    developmentWorkflow,
     chatExecutorOptions,
     chatPrompts,
     prFixExecutorOptions,

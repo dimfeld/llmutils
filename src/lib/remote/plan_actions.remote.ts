@@ -20,6 +20,7 @@ import {
   spawnUpdateDocsProcess,
   spawnGenerateProcess,
   spawnRebaseProcess,
+  spawnMergeProcess,
   spawnPrCreateProcess,
   spawnPrStackProcess,
   spawnPlanReviewGuideProcess,
@@ -29,6 +30,7 @@ import {
   spawnAutoreviewProcess,
   spawnShellProcess,
 } from '$lib/server/plan_actions.js';
+import { isPlanEligibleForMerge } from '$lib/utils/merge_eligibility.js';
 import { isPlanEligibleForProof, isProofConfigured } from '$lib/utils/proof_eligibility.js';
 import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
@@ -418,6 +420,33 @@ export const startRebase = command(startRebaseSchema, async ({ planUuid }) => {
     isPlanEligibleForRebase,
     'Plan is not eligible for rebase',
     spawnRebaseProcess
+  );
+});
+
+const startMergeSchema = z.object({
+  planUuid: z.string().min(1),
+});
+
+export const startMerge = command(startMergeSchema, async ({ planUuid }) => {
+  const { db } = await getServerContext();
+  const planRow = getPlanByUuid(db, planUuid);
+  if (!planRow) {
+    error(404, 'Plan not found');
+  }
+
+  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
+  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
+  if (projectConfig?.developmentWorkflow !== 'trunk-based') {
+    error(400, 'Merge to main is available only for trunk-based projects');
+  }
+
+  return launchTimCommand(
+    'merge',
+    planUuid,
+    (plan): plan is PlanDetailResult =>
+      isPlanEligibleForMerge(plan, projectConfig.developmentWorkflow),
+    'Plan is not eligible for merge',
+    spawnMergeProcess
   );
 });
 

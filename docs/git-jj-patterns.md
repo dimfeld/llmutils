@@ -31,6 +31,19 @@ Patterns and gotchas for working with Git and JJ in `src/common/git.ts` and rela
 - A squash rewrites commits that may already be on `origin`, so the push after it must allow a non-fast-forward update (`pushWorkspaceRefToRemote({ forceWithLease: true })` in Git; `jj git push` allows it when the remote bookmark has not changed).
 - Do not squash when `resolveEffectivePlanBaseWithSource` falls back to trunk because the base plan branch is gone from the remote. The branch can still contain the merged base plan's commits, and a squash makes them impossible to separate.
 
+`squashPlanBranch` returns a `code` when it does not squash. Use the code, not the reason text, to decide what to do.
+
+## Merging a Plan Branch to Trunk
+
+`tim merge` (`src/tim/commands/merge.ts`) squashes a plan branch, rebases it onto origin's trunk, and pushes it as the new trunk. It shares the conflict helpers in `src/tim/commands/rebase_shared.ts` with `tim rebase`.
+
+- The rebase target is origin's trunk (`main@origin` or `origin/main`), not the local pointer.
+- Only commits after the base revision move. The base revision is the recorded `baseCommit` when the base plan was squash-merged, and the merge base with origin's trunk in all other cases.
+- The jj steps use `--ignore-immutable`. jj makes a commit immutable when an untracked remote bookmark contains it, which occurs when a stacked plan's branch is on `origin`.
+- After a failed trunk push, tim fetches trunk and compares it with the expected commit to find out if trunk moved. It does not read the error text.
+- A failure restores the plan branch (`jj op restore`, or a forced checkout of the original commit in Git). Without this, a second run in Git fails because the rewritten branch is different from `origin`.
+- `jj git push --bookmark <name>` also pushes the deletion of a bookmark that was deleted locally, and only for that bookmark. `--deleted` pushes all deleted bookmarks.
+
 ## Git Checkouts in Colocated JJ Workspaces
 
 PR review commands check out the PR head with `git checkout --detach` (`checkoutPrBranch` in `src/tim/utils/pr_context_gathering.ts`) because jj cannot fetch `refs/pull/*`. In a colocated repository, the next jj command imports the fetched Git refs. If a fetched remote bookmark was rewritten (for example, a stacked PR's base was rebased and pushed without its children), that import rebases the checked-out commits onto the new base. This makes local-only commits and moves Git HEAD to them, so SHAs sent to GitHub (compare API, review `commit_id`) do not exist there. `checkoutPrBranch` runs `jj git import` at once, and if HEAD moved, runs `jj new <original head>` to restore it. It returns the original head SHA. Use that return value instead of reading HEAD later.

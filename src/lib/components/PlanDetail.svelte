@@ -24,6 +24,7 @@
     startAgent,
     startChat,
     startRebase,
+    startMerge,
     startReview,
     startAutoreview,
     startShell,
@@ -35,6 +36,10 @@
     startUploadArtifacts,
     finishPlanQuick,
   } from '$lib/remote/plan_actions.remote.js';
+  import {
+    isPlanEligibleForMerge,
+    type DevelopmentWorkflow,
+  } from '$lib/utils/merge_eligibility.js';
   import { isPlanEligibleForProofWithConfigured } from '$lib/utils/proof_eligibility.js';
   import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
   import { isProofArtifact } from '$tim/artifacts/proof.js';
@@ -74,6 +79,7 @@
     tab = 'plans',
     proofConfigured = false,
     mediaHostConfigured = false,
+    developmentWorkflow = 'pr-based',
     chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     chatPrompts = [],
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
@@ -86,6 +92,7 @@
     tab?: string;
     proofConfigured?: boolean;
     mediaHostConfigured?: boolean;
+    developmentWorkflow?: DevelopmentWorkflow;
     chatExecutorOptions?: ChatExecutorOption[];
     chatPrompts?: ChatPrompt[];
     prFixExecutorOptions?: ChatExecutorOption[];
@@ -205,6 +212,13 @@
       colorClass: '',
       starting: startingRebase,
     };
+    const mergeItem: ActionItem = {
+      label: 'Merge to Main',
+      startingLabel: 'Starting Merge…',
+      onclick: handleMerge,
+      colorClass: '',
+      starting: startingMerge,
+    };
     const reviewItem: ActionItem = {
       label: 'Review',
       startingLabel: 'Starting Review…',
@@ -270,6 +284,7 @@
       // Show "Update Docs" as primary, with "Finish" in dropdown
       primary = finishNoMarkDoneItem;
       if (isEligibleForRebase) menuItems.push(rebaseItem);
+      if (isEligibleForMerge) menuItems.push(mergeItem);
       if (isEligibleForCreatePr) menuItems.push(createPrItem);
       if (isEligibleForPrStack) menuItems.push(prStackItem);
       if (isEligibleForReview) menuItems.push(reviewItem);
@@ -280,6 +295,7 @@
       // Show "Finish" as primary (marks plan as done)
       primary = finishItem;
       if (isEligibleForRebase) menuItems.push(rebaseItem);
+      if (isEligibleForMerge) menuItems.push(mergeItem);
       if (isEligibleForCreatePr) menuItems.push(createPrItem);
       if (isEligibleForPrStack) menuItems.push(prStackItem);
       if (isEligibleForReview) menuItems.push(reviewItem);
@@ -316,6 +332,7 @@
       primary = shellItem;
       fixedActions = [autoreviewItem];
       if (isEligibleForRebase) menuItems.push(rebaseItem);
+      if (isEligibleForMerge) menuItems.push(mergeItem);
       if (isEligibleForCreatePr) menuItems.push(createPrItem);
       if (isEligibleForPrStack) menuItems.push(prStackItem);
       if (showUpdateDocsInDropdown) {
@@ -358,6 +375,8 @@
   const REBASE_ELIGIBLE_STATUSES = new Set(['in_progress', 'needs_review', 'reviewed', 'done']);
   let isEligibleForRebase = $derived(REBASE_ELIGIBLE_STATUSES.has(plan.status));
 
+  let isEligibleForMerge = $derived(isPlanEligibleForMerge(plan, developmentWorkflow));
+
   let isEligibleForReview = $derived(plan.status === 'needs_review');
 
   const CREATE_PR_ELIGIBLE_STATUSES = new Set(['in_progress', 'needs_review', 'reviewed', 'done']);
@@ -378,6 +397,7 @@
   let startingGenerate = $state(false);
   let startingAgent = $state(false);
   let startingRebase = $state(false);
+  let startingMerge = $state(false);
   let startingReview = $state(false);
   let startingAutoreview = $state(false);
   let startingShell = $state(false);
@@ -621,6 +641,7 @@
       startingGenerate = false;
       startingAgent = false;
       startingRebase = false;
+      startingMerge = false;
       startingReview = false;
       startingAutoreview = false;
       startingShell = false;
@@ -800,6 +821,7 @@
     startingGenerate ||
       startingAgent ||
       startingRebase ||
+      startingMerge ||
       startingReview ||
       startingAutoreview ||
       startingShell ||
@@ -841,6 +863,21 @@
       applyStartError(actionPlanUuid, err);
     } finally {
       startingRebase = false;
+    }
+  }
+
+  async function handleMerge() {
+    const actionPlanUuid = plan.uuid;
+    startingMerge = true;
+    errorMessage = null;
+    successMessage = null;
+    try {
+      const result = await startMerge({ planUuid: actionPlanUuid });
+      applyStartResult(actionPlanUuid, result, 'Merge started');
+    } catch (err) {
+      applyStartError(actionPlanUuid, err);
+    } finally {
+      startingMerge = false;
     }
   }
 

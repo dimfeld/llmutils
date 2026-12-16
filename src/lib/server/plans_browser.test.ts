@@ -19,6 +19,7 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
+  loadDevelopmentWorkflowForProject,
   loadProofConfiguredForProject,
   toPlanDetailView,
   toPlanReviewListItems,
@@ -316,6 +317,19 @@ describe('lib/server/plans_browser', () => {
     vi.mocked(loadEffectiveConfig).mockResolvedValue({ proofGeneration: {} } as any);
 
     await expect(loadProofConfiguredForProject(db, projectId)).resolves.toBe(false);
+  });
+
+  test('loadDevelopmentWorkflowForProject reads the workflow and defaults to pr-based', async () => {
+    vi.mocked(loadEffectiveConfig).mockResolvedValueOnce({
+      developmentWorkflow: 'trunk-based',
+    } as any);
+    await expect(loadDevelopmentWorkflowForProject(db, projectId)).resolves.toBe('trunk-based');
+    expect(loadEffectiveConfig).toHaveBeenCalledWith(undefined, {
+      cwd: '/tmp/repo-plans-browser-1',
+    });
+
+    vi.mocked(loadEffectiveConfig).mockResolvedValueOnce({} as any);
+    await expect(loadDevelopmentWorkflowForProject(db, projectId)).resolves.toBe('pr-based');
   });
 
   test('loadChatExecutorOptionsForProject reads choices from the project git root', async () => {

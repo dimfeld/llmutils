@@ -16,11 +16,18 @@ export interface SquashPlanBranchOptions {
   baseRevision: string;
   /** The first line of the squashed commit message. */
   title: string;
+  /**
+   * Let jj rewrite commits that it protects because an untracked remote bookmark contains them,
+   * for example when the branch of a stacked plan is on the remote. Has no effect in Git.
+   */
+  ignoreImmutable?: boolean;
 }
+
+export type NotSquashedCode = 'not-on-branch' | 'too-few-commits' | 'non-linear';
 
 export type SquashPlanBranchResult =
   | { squashed: true; commitCount: number }
-  | { squashed: false; reason: string };
+  | { squashed: false; code: NotSquashedCode; reason: string };
 
 interface RangeCommit {
   commitId: string;
@@ -70,7 +77,7 @@ export async function squashPlanBranch(
       refName: options.refName,
     });
   } catch (err) {
-    return { squashed: false, reason: (err as Error).message };
+    return { squashed: false, code: 'not-on-branch', reason: (err as Error).message };
   }
 
   if (await getUsingJj(options.workspacePath)) {
@@ -132,7 +139,11 @@ async function squashJj(options: SquashPlanBranchOptions): Promise<SquashPlanBra
     )
   );
   if (commits.length < 2) {
-    return { squashed: false, reason: `The branch has ${commits.length} commit(s).` };
+    return {
+      squashed: false,
+      code: 'too-few-commits',
+      reason: `The branch has ${commits.length} commit(s).`,
+    };
   }
 
   const merges = await runChecked(
@@ -147,7 +158,7 @@ async function squashJj(options: SquashPlanBranchOptions): Promise<SquashPlanBra
   );
   const rootIds = roots.split('\n').filter((line) => line.trim().length > 0);
   if (merges.trim() || rootIds.length !== 1) {
-    return { squashed: false, reason: 'The branch history is not linear.' };
+    return { squashed: false, code: 'non-linear', reason: 'The branch history is not linear.' };
   }
 
   const rootId = rootIds[0].trim();
@@ -159,7 +170,17 @@ async function squashJj(options: SquashPlanBranchOptions): Promise<SquashPlanBra
 
   try {
     await runChecked(
-      ['jj', 'squash', '--from', `(${range}) ~ ${rootId}`, '--into', rootId, '-m', message],
+      [
+        'jj',
+        'squash',
+        ...(options.ignoreImmutable ? ['--ignore-immutable'] : []),
+        '--from',
+        `(${range}) ~ ${rootId}`,
+        '--into',
+        rootId,
+        '-m',
+        message,
+      ],
       cwd,
       'squash the plan branch commits'
     );
@@ -203,7 +224,11 @@ async function squashGit(options: SquashPlanBranchOptions): Promise<SquashPlanBr
     )
   );
   if (commits.length < 2) {
-    return { squashed: false, reason: `The branch has ${commits.length} commit(s).` };
+    return {
+      squashed: false,
+      code: 'too-few-commits',
+      reason: `The branch has ${commits.length} commit(s).`,
+    };
   }
 
   const merges = await runChecked(
@@ -212,7 +237,7 @@ async function squashGit(options: SquashPlanBranchOptions): Promise<SquashPlanBr
     'check the plan branch for merge commits'
   );
   if (merges.trim()) {
-    return { squashed: false, reason: 'The branch history is not linear.' };
+    return { squashed: false, code: 'non-linear', reason: 'The branch history is not linear.' };
   }
 
   const originalHead = (await runChecked(['git', 'rev-parse', 'HEAD'], cwd, 'read HEAD')).trim();

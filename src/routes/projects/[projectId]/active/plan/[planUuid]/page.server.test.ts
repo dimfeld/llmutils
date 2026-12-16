@@ -9,6 +9,7 @@ const testContext = vi.hoisted(() => ({
   db: null as Database | null,
   loadProofConfiguredForProject: vi.fn(),
   loadMediaHostConfiguredForProject: vi.fn(),
+  loadDevelopmentWorkflowForProject: vi.fn(),
   loadChatExecutorOptionsForProject: vi.fn(),
   loadChatPromptsForProject: vi.fn(),
   loadPrFixExecutorOptionsForProject: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('$lib/server/init.js', () => ({
 vi.mock('$lib/server/plans_browser.js', () => ({
   loadProofConfiguredForProject: testContext.loadProofConfiguredForProject,
   loadMediaHostConfiguredForProject: testContext.loadMediaHostConfiguredForProject,
+  loadDevelopmentWorkflowForProject: testContext.loadDevelopmentWorkflowForProject,
   loadChatExecutorOptionsForProject: testContext.loadChatExecutorOptionsForProject,
   loadChatPromptsForProject: testContext.loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject: testContext.loadPrFixExecutorOptionsForProject,
@@ -44,6 +46,8 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
     testContext.loadProofConfiguredForProject.mockResolvedValue(true);
     testContext.loadMediaHostConfiguredForProject.mockReset();
     testContext.loadMediaHostConfiguredForProject.mockResolvedValue(true);
+    testContext.loadDevelopmentWorkflowForProject.mockReset();
+    testContext.loadDevelopmentWorkflowForProject.mockResolvedValue('trunk-based');
     testContext.loadChatExecutorOptionsForProject.mockReset();
     testContext.loadChatExecutorOptionsForProject.mockResolvedValue([
       { executor: 'claude-code', model: 'claude-opus-4.6' },
@@ -85,6 +89,7 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
     ).resolves.toEqual({
       proofConfigured: true,
       mediaHostConfigured: true,
+      developmentWorkflow: 'trunk-based',
       chatExecutorOptions: [{ executor: 'claude-code', model: 'claude-opus-4.6' }],
       chatPrompts: [{ name: 'Review', prompt: 'Review it.' }],
       prFixExecutorOptions: [{ executor: 'codex-cli', model: 'gpt-5-codex' }],
@@ -92,6 +97,7 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
 
     expect(testContext.loadProofConfiguredForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadMediaHostConfiguredForProject).toHaveBeenCalledWith(db, projectId);
+    expect(testContext.loadDevelopmentWorkflowForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadChatExecutorOptionsForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadChatPromptsForProject).toHaveBeenCalledWith(db, projectId);
     expect(testContext.loadPrFixExecutorOptionsForProject).toHaveBeenCalledWith(db, projectId);
@@ -105,6 +111,7 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
     ).resolves.toEqual({
       proofConfigured: false,
       mediaHostConfigured: false,
+      developmentWorkflow: undefined,
       chatExecutorOptions: undefined,
       chatPrompts: undefined,
       prFixExecutorOptions: undefined,

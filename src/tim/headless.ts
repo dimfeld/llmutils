@@ -49,6 +49,7 @@ export type HeadlessCommand =
   | 'chat'
   | 'autoreview'
   | 'rebase'
+  | 'merge'
   | 'update-docs'
   | 'proof'
   | 'pr-create'

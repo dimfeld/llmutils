@@ -886,12 +886,13 @@ Components use ARIA attributes to support screen readers and assistive technolog
 
 ## Plan Actions
 
-The plan detail view supports triggering CLI commands directly from the web UI. Four actions are available:
+The plan detail view supports triggering CLI commands directly from the web UI. These actions are available:
 
 - **Generate**: For stub plans (no tasks) — spawns `tim generate` to flesh out the plan
 - **Run Agent**: For plans with incomplete tasks — spawns `tim agent` to execute the plan
 - **Chat**: For any plan regardless of status — spawns `tim chat` with an executor selection dialog
 - **Rebase**: For plans with a branch — spawns `tim rebase` to update the branch onto the latest trunk
+- **Merge to Main**: For completed plans in trunk-based projects — spawns `tim merge` to squash the branch, push it as the new trunk, and set the plan to `done`
 
 ### Eligibility
 
@@ -899,6 +900,7 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 - **Agent** (`isPlanEligibleForAgent`): Plan is not `done`, `needs_review`, `reviewed`, or `cancelled`. If the plan has tasks, at least one must be incomplete (not all done). Plans without tasks are also eligible (simple/stub plans).
 - **Chat** (`isPlanEligibleForChat`): Any existing plan is eligible, including plans in terminal statuses (done, cancelled, deferred).
 - **Rebase** (`isPlanEligibleForRebase`): Plan status must be `in_progress`, `needs_review`, `reviewed`, or `done` (states where a branch is expected to exist).
+- **Merge to Main** (`isPlanEligibleForMerge` in `src/lib/utils/merge_eligibility.ts`, used by the server and the client): The project has `developmentWorkflow: trunk-based`, the plan status is `needs_review` or `done`, and the plan is not an epic.
 - **Queue Plan**: When project automatic execution is enabled, pending non-epic plans with complete dependencies can be queued. A taskless plan prompts for confirmation and is marked simple when queued.
 
 ### Executor Selection Dialog

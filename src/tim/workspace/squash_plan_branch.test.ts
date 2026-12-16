@@ -98,7 +98,11 @@ describe('squashPlanBranch', () => {
         title: 'Plan title',
       });
 
-      expect(result).toEqual({ squashed: false, reason: 'The branch has 1 commit(s).' });
+      expect(result).toEqual({
+        squashed: false,
+        code: 'too-few-commits',
+        reason: 'The branch has 1 commit(s).',
+      });
       expect(await jjLog('feature', 'commit_id')).toBe(before);
     });
 
@@ -114,7 +118,7 @@ describe('squashPlanBranch', () => {
         title: 'Plan title',
       });
 
-      expect(result.squashed).toBe(false);
+      expect(result).toMatchObject({ squashed: false, code: 'not-on-branch' });
       expect(await jjLog('feature', 'commit_id')).toBe(before);
     });
   });
@@ -179,7 +183,7 @@ describe('squashPlanBranch', () => {
         title: 'Plan title',
       });
 
-      expect(result.squashed).toBe(false);
+      expect(result).toMatchObject({ squashed: false, code: 'not-on-branch' });
       expect(await git('rev-parse', 'feature')).toBe(before);
     });
 
@@ -200,7 +204,11 @@ describe('squashPlanBranch', () => {
         title: 'Plan title',
       });
 
-      expect(result).toEqual({ squashed: false, reason: 'The branch history is not linear.' });
+      expect(result).toEqual({
+        squashed: false,
+        code: 'non-linear',
+        reason: 'The branch history is not linear.',
+      });
       expect(await git('rev-parse', 'HEAD')).toBe(before);
     });
   });

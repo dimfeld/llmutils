@@ -8,6 +8,7 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
+  loadDevelopmentWorkflowForProject,
   loadProofConfiguredForProject,
   toPlanDetailView,
   toPlanReviewListItems,
@@ -33,6 +34,10 @@ export const load: PageServerLoad = async ({ params, url }) => {
     db,
     result.planDetail.projectId
   );
+  const developmentWorkflow = await loadDevelopmentWorkflowForProject(
+    db,
+    result.planDetail.projectId
+  );
   const chatExecutorOptions = await loadChatExecutorOptionsForProject(
     db,
     result.planDetail.projectId
@@ -51,6 +56,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
     reviews: toPlanReviewListItems(result.reviews),
     proofConfigured,
     mediaHostConfigured,
+    developmentWorkflow,
     chatExecutorOptions,
     chatPrompts,
     prFixExecutorOptions,

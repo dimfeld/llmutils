@@ -395,6 +395,7 @@ describe('runWithHeadlessAdapterIfEnabled', () => {
       'generate',
       'autoreview',
       'rebase',
+      'merge',
       'update-docs',
       'proof',
       'pr-create',

@@ -15,6 +15,7 @@ import {
   type EnrichedPlan,
   type PlanListItem,
 } from './db_queries.js';
+import type { DevelopmentWorkflow } from '$lib/utils/merge_eligibility.js';
 import { isProofConfigured } from '$lib/utils/proof_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
 import type { DashboardPlan } from '$lib/utils/dashboard_attention.js';
@@ -67,6 +68,27 @@ export async function loadProofConfiguredForProject(
       `Failed to load tim config for project ${projectId} when checking proofGeneration: ${err as Error}`
     );
     return false;
+  }
+}
+
+/** Loads the project's development workflow. Uses the default, `pr-based`, on errors. */
+export async function loadDevelopmentWorkflowForProject(
+  db: Database,
+  projectId: number
+): Promise<DevelopmentWorkflow> {
+  const cwd = getPreferredProjectGitRoot(db, projectId);
+  if (!cwd) {
+    return 'pr-based';
+  }
+
+  try {
+    const config = await loadEffectiveConfig(undefined, { cwd });
+    return config.developmentWorkflow ?? 'pr-based';
+  } catch (err) {
+    console.warn(
+      `Failed to load tim config for project ${projectId} when checking developmentWorkflow: ${err as Error}`
+    );
+    return 'pr-based';
   }
 }
 

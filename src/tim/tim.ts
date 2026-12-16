@@ -1384,6 +1384,29 @@ program
   });
 
 program
+  .command('merge <planId>')
+  .description(
+    'Squash a completed plan branch, rebase it onto the latest main/trunk branch, push it as the new trunk, and mark the plan done (trunk-based workflow only)'
+  )
+  .option('-x, --executor <name>', 'Executor to use for conflict resolution')
+  .option('-m, --model <model>', 'Model to use for conflict resolution')
+  .option('--no-terminal-input', 'Disable terminal input forwarding')
+  .option('-w, --workspace <workspace>', 'Workspace to use')
+  .option(
+    '--aw, --auto-workspace',
+    'Automatically select an available workspace or create a new one'
+  )
+  .option(
+    '--nw, --new-workspace',
+    'Allow creating a new workspace. When used with --workspace, creates a new workspace with the specified ID. When used with --auto-workspace, always creates a new workspace instead of reusing existing ones.'
+  )
+  .action(async (planIdArg, options, command) => {
+    const { handleMergeCommand } = await import('./commands/merge.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleMergeCommand(planId, options, command).catch(handleCommandError);
+  });
+
+program
   .command('edit <planId>')
   .description('Open a plan in your editor.')
   .option('--editor <editor>', 'Editor to use (defaults to $EDITOR or nano)')

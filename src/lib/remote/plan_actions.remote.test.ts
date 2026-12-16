@@ -20,6 +20,7 @@ const spawnAgentProcessMock = vi.fn();
 const spawnAgentMultiProcessMock = vi.fn();
 const spawnChatProcessMock = vi.fn();
 const spawnRebaseProcessMock = vi.fn();
+const spawnMergeProcessMock = vi.fn();
 const spawnPrCreateProcessMock = vi.fn();
 const spawnPrStackProcessMock = vi.fn();
 const spawnUpdateDocsProcessMock = vi.fn();
@@ -53,6 +54,8 @@ vi.mock('$lib/server/plan_actions.js', () => ({
     spawnChatProcessMock(...args),
   spawnRebaseProcess: (...args: Parameters<typeof spawnRebaseProcessMock>) =>
     spawnRebaseProcessMock(...args),
+  spawnMergeProcess: (...args: Parameters<typeof spawnMergeProcessMock>) =>
+    spawnMergeProcessMock(...args),
   spawnPrCreateProcess: (...args: Parameters<typeof spawnPrCreateProcessMock>) =>
     spawnPrCreateProcessMock(...args),
   spawnPrStackProcess: (...args: Parameters<typeof spawnPrStackProcessMock>) =>
@@ -85,6 +88,7 @@ import {
   startUpdateDocs,
   startGenerate,
   startRebase,
+  startMerge,
   startPlanReviewGuide,
   startProof,
   startAutoreview,
@@ -108,6 +112,7 @@ describe('plan remote actions', () => {
     spawnAgentMultiProcessMock.mockReset();
     spawnChatProcessMock.mockReset();
     spawnRebaseProcessMock.mockReset();
+    spawnMergeProcessMock.mockReset();
     spawnPrCreateProcessMock.mockReset();
     spawnPrStackProcessMock.mockReset();
     spawnUpdateDocsProcessMock.mockReset();
@@ -1687,6 +1692,65 @@ describe('plan remote actions', () => {
         connectionId: 'conn-shell-running',
       });
       expect(spawnShellProcessMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('startMerge', () => {
+    beforeEach(() => {
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      loadEffectiveConfigMock.mockResolvedValue({ developmentWorkflow: 'trunk-based' });
+      spawnMergeProcessMock.mockImplementation(async (planId: number) => ({
+        success: true,
+        planId,
+      }));
+    });
+
+    test('rejects missing plans', async () => {
+      await expect(invokeCommand(startMerge, { planUuid: 'missing-plan' })).rejects.toMatchObject({
+        status: 404,
+        body: { message: 'Plan not found' },
+      });
+    });
+
+    test.each(['needs_review', 'done'] as const)('starts for a %s plan', async (status) => {
+      seedPlan({ uuid: 'merge-plan', planId: 3100, status });
+
+      await expect(invokeCommand(startMerge, { planUuid: 'merge-plan' })).resolves.toEqual({
+        status: 'started',
+        planId: 3100,
+      });
+      expect(spawnMergeProcessMock).toHaveBeenCalledWith(3100, '/tmp/primary-workspace');
+    });
+
+    test('rejects other statuses and epics', async () => {
+      seedPlan({ uuid: 'merge-in-progress', planId: 3101, status: 'in_progress' });
+      seedPlan({ uuid: 'merge-reviewed', planId: 3102, status: 'reviewed' });
+      seedPlan({ uuid: 'merge-epic', planId: 3103, status: 'needs_review', epic: true });
+
+      for (const planUuid of ['merge-in-progress', 'merge-reviewed', 'merge-epic']) {
+        await expect(invokeCommand(startMerge, { planUuid })).rejects.toMatchObject({
+          status: 400,
+          body: { message: 'Plan is not eligible for merge' },
+        });
+      }
+      expect(spawnMergeProcessMock).not.toHaveBeenCalled();
+    });
+
+    test('rejects projects that are not trunk-based', async () => {
+      seedPlan({ uuid: 'merge-pr-based', planId: 3104, status: 'needs_review' });
+      loadEffectiveConfigMock.mockResolvedValue({ developmentWorkflow: 'pr-based' });
+
+      await expect(invokeCommand(startMerge, { planUuid: 'merge-pr-based' })).rejects.toMatchObject(
+        {
+          status: 400,
+          body: { message: 'Merge to main is available only for trunk-based projects' },
+        }
+      );
+      expect(spawnMergeProcessMock).not.toHaveBeenCalled();
     });
   });
 
