@@ -21,11 +21,23 @@ const mocks = vi.hoisted(() => ({
     },
   })),
   markBoardflowInboxSeen: vi.fn(async (): Promise<void> => undefined),
-  dismissBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
+  acknowledgeBoardflowInboxItems: vi.fn(async ({ itemIds }: { itemIds: number[] }) => ({
+    itemIds,
+  })),
+  reopenBoardflowInboxItems: vi.fn(async (): Promise<void> => undefined),
+  snoozeBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
+  markBoardflowInboxPrepSeen: vi.fn(async (): Promise<void> => undefined),
+  recordBoardflowInboxChat: vi.fn(async (): Promise<void> => undefined),
+  startTrunkChat: vi.fn(async () => ({ status: 'started', chatId: 'chat-1' })),
   prepareBoardflowInboxThread: vi.fn(async (): Promise<void> => undefined),
   refreshBoardflowInbox: vi.fn(async (): Promise<void> => undefined),
-  sendBoardflowInboxReply: vi.fn(async (): Promise<{ url: string }> => ({ url: 'u' })),
-  toast: { error: vi.fn(), success: vi.fn() },
+  sendBoardflowInboxReply: vi.fn(
+    async (): Promise<{ url: string; acknowledgeError: string | null }> => ({
+      url: 'u',
+      acknowledgeError: null,
+    })
+  ),
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
   getTriageItemDetail: vi.fn(async () => ({
     source: 'boardflow',
     itemKey: 'BF-4',
@@ -46,7 +58,11 @@ vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   getBoardflowInbox: mocks.getBoardflowInbox,
   getBoardflowInboxChatOptions: mocks.getBoardflowInboxChatOptions,
   markBoardflowInboxSeen: mocks.markBoardflowInboxSeen,
-  dismissBoardflowInboxThread: mocks.dismissBoardflowInboxThread,
+  acknowledgeBoardflowInboxItems: mocks.acknowledgeBoardflowInboxItems,
+  reopenBoardflowInboxItems: mocks.reopenBoardflowInboxItems,
+  snoozeBoardflowInbox: mocks.snoozeBoardflowInbox,
+  markBoardflowInboxPrepSeen: mocks.markBoardflowInboxPrepSeen,
+  recordBoardflowInboxChat: mocks.recordBoardflowInboxChat,
   prepareBoardflowInboxThread: mocks.prepareBoardflowInboxThread,
   refreshBoardflowInbox: mocks.refreshBoardflowInbox,
   sendBoardflowInboxReply: mocks.sendBoardflowInboxReply,
@@ -62,7 +78,9 @@ vi.mock('$lib/remote/triage_bot.remote.js', () => ({
   prepareTriageItemWork: mocks.prepareTriageItemWork,
 }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
+  startTrunkChat: mocks.startTrunkChat,
+}));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
@@ -98,6 +116,8 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     draftReply: 'Yes, three times.',
     contextNotes: 'src/http/retry.ts',
     needsReply: true,
+    hasNewerMessages: false,
+    prepUnseen: false,
     hasMessages: true,
     chatId: null,
     replySentAt: null,
@@ -106,6 +126,7 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     unseen: true,
     linkedPlan: null,
     pullRequest: null,
+    snoozedUntil: null,
     replyTargetMessageIds: ['m_1'],
     items: [
       {
@@ -132,6 +153,7 @@ function makeResponse(overrides: Partial<BoardflowInboxResponse> = {}): Boardflo
     lastPollAt: new Date().toISOString(),
     lastError: null,
     threads: [makeThread()],
+    snoozed: [],
     unseenCount: 1,
     ...overrides,
   };
@@ -170,6 +192,7 @@ function renderSection(response: BoardflowInboxResponse): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
@@ -246,6 +269,7 @@ describe('BoardflowInboxSection', () => {
       threadId: 1,
       body: 'Yes, with backoff.',
       replyToMessageId: 'm_1',
+      itemIds: expect.any(Array),
     });
   });
 
@@ -288,6 +312,7 @@ describe('BoardflowInboxSection', () => {
       threadId: 1,
       body: 'Yes, three times.',
       replyToMessageId: 'm_2',
+      itemIds: expect.any(Array),
     });
 
     await select.selectOptions('m_1');
@@ -296,6 +321,7 @@ describe('BoardflowInboxSection', () => {
       threadId: 1,
       body: 'Yes, three times.',
       replyToMessageId: 'm_1',
+      itemIds: expect.any(Array),
     });
   });
 
@@ -331,6 +357,7 @@ describe('BoardflowInboxSection', () => {
       threadId: 1,
       body: 'Yes, with backoff.',
       replyToMessageId: 'm_1',
+      itemIds: expect.any(Array),
     });
   });
 
@@ -344,6 +371,7 @@ describe('BoardflowInboxSection', () => {
         threadId: 1,
         body: 'On it.',
         replyToMessageId: 'm_1',
+        itemIds: expect.any(Array),
       });
     }
   );
@@ -421,7 +449,7 @@ describe('BoardflowInboxSection', () => {
     expect(selected()).toBe('');
   });
 
-  test('dismisses a thread and asks for a preparation of an issue', async () => {
+  test('acknowledges a thread and asks for a preparation of an issue', async () => {
     renderSection(
       makeResponse({
         threads: [
@@ -440,8 +468,8 @@ describe('BoardflowInboxSection', () => {
     );
     await page.getByRole('button', { name: 'Prepare a draft reply' }).click();
     expect(mocks.prepareBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
-    await page.getByRole('button', { name: 'Dismiss' }).click();
-    expect(mocks.dismissBoardflowInboxThread).toHaveBeenCalledWith({ threadId: 1 });
+    await page.getByRole('button', { name: 'Ack', exact: true }).click();
+    expect(mocks.acknowledgeBoardflowInboxItems).toHaveBeenCalledWith({ itemIds: [10] });
   });
 
   test('does not offer a preparation for a thread without messages', async () => {
@@ -479,7 +507,9 @@ describe('BoardflowInboxSection', () => {
       })
     );
     await expect.element(page.getByText('In review → Ready to release')).toBeInTheDocument();
-    await expect.element(page.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', { name: 'Ack', exact: true }))
+      .toBeInTheDocument();
     expect(page.getByRole('button', { name: 'Prepare a draft reply' }).elements()).toHaveLength(0);
     expect(page.getByText('Reply', { exact: true }).elements()).toHaveLength(0);
   });
@@ -505,6 +535,19 @@ describe('BoardflowInboxSection', () => {
                 number: 42,
                 githubUrl: 'https://github.com/Acme/App/pull/42',
                 href,
+                status: href
+                  ? {
+                      state: 'open',
+                      draft: false,
+                      checkRollupState: 'success',
+                      hasConflicts: false,
+                      reviewDecision: 'APPROVED',
+                      approvedBy: ['bob'],
+                      onlyReviewer: false,
+                      currentUserReview: 'requested',
+                      pushedAfterReview: false,
+                    }
+                  : null,
               },
               items: [
                 {
@@ -532,8 +575,12 @@ describe('BoardflowInboxSection', () => {
       const prPage = page.getByRole('link', { name: 'Open PR page' });
       if (href) {
         await expect.element(prPage).toHaveAttribute('href', href);
+        await expect
+          .element(page.getByTestId('boardflow-pr-status'))
+          .toHaveTextContent('Approved by bob');
       } else {
         expect(prPage.elements()).toHaveLength(0);
+        expect(page.getByTestId('boardflow-pr-status').elements()).toHaveLength(0);
       }
     }
   );
@@ -600,5 +647,172 @@ describe('BoardflowInboxSection', () => {
     renderSection(makeResponse());
     await expect.element(page.getByRole('heading', { name: 'Boardflow' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Start...' })).not.toBeInTheDocument();
+  });
+
+  /** The options of the last success toast. */
+  function lastToastAction(): { label: string; onClick: () => void } {
+    return mocks.toast.success.mock.calls.at(-1)![1].action;
+  }
+
+  const updateThread = (): BoardflowInboxThreadView =>
+    makeThread({
+      ...EMPTY_PREPARATION,
+      id: 2,
+      title: 'Weekly update',
+      kind: 'update',
+      prepStatus: 'none',
+      hasMessages: false,
+      threadId: null,
+      replyTargetMessageIds: [],
+      items: [{ ...makeThread().items[0], id: 20, messageId: null, reason: 'subscribed_update' }],
+    });
+
+  test('shows updates collapsed, after the threads that need the user', async () => {
+    renderSection(makeResponse({ threads: [updateThread(), makeThread()] }));
+    await expect.element(page.getByText('Needs your reply or review (1)')).toBeVisible();
+    expect(page.getByText('Weekly update').elements()).toHaveLength(0);
+    await page.getByRole('button', { name: 'Updates (1)' }).click();
+    await expect.element(page.getByText('Weekly update')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Ack all updates' }).click();
+    expect(mocks.acknowledgeBoardflowInboxItems).toHaveBeenCalledWith({ itemIds: [20] });
+  });
+
+  test('Ack All acknowledges every thread, and the undo brings back the typed reply', async () => {
+    const response = makeResponse({ threads: [makeThread(), updateThread()] });
+    const update = renderReactiveSection(response);
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await textbox.fill('My own text');
+
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await page.getByRole('button', { name: 'Ack All', exact: true }).click();
+    expect(vi.mocked(window.confirm).mock.lastCall![0]).toMatch(/2 threads.*1 of them/);
+    expect(mocks.acknowledgeBoardflowInboxItems).not.toHaveBeenCalled();
+
+    await page.getByRole('button', { name: 'Ack All', exact: true }).click();
+    expect(mocks.acknowledgeBoardflowInboxItems).toHaveBeenCalledWith({ itemIds: [10, 20] });
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
+    update(makeResponse({ threads: [] }));
+    await expect.element(page.getByText('No open Boardflow items.')).toBeVisible();
+
+    mocks.reopenBoardflowInboxItems.mockImplementationOnce(async () => update(response));
+    lastToastAction().onClick();
+    expect(mocks.reopenBoardflowInboxItems).toHaveBeenCalledWith({ itemIds: [10, 20] });
+    await expect.element(textbox).toHaveValue('My own text');
+  });
+
+  test('keeps a typed reply after a reload, but not after the thread is gone', async () => {
+    renderReactiveSection(makeResponse());
+    await page.getByRole('textbox', { name: 'Reply' }).fill('My own text');
+    unmount?.();
+    const reload = renderReactiveSection(makeResponse());
+    await expect.element(page.getByRole('textbox', { name: 'Reply' })).toHaveValue('My own text');
+
+    // A snoozed thread keeps its text.
+    reload(makeResponse({ threads: [], snoozed: [makeThread()] }));
+    await expect.element(page.getByText('No open Boardflow items.')).toBeVisible();
+    reload(makeResponse());
+    await expect.element(page.getByRole('textbox', { name: 'Reply' })).toHaveValue('My own text');
+
+    reload(makeResponse({ threads: [] }));
+    await expect.element(page.getByText('No open Boardflow items.')).toBeVisible();
+    reload(makeResponse());
+    await expect
+      .element(page.getByRole('textbox', { name: 'Reply' }))
+      .toHaveValue('Yes, three times.');
+  });
+
+  test('drops a loaded draft when its message was handled and a new one came in', async () => {
+    const update = renderReactiveSection(makeResponse());
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await expect.element(textbox).toHaveValue('Yes, three times.');
+    update(makeResponse({ threads: [makeThread({ ...EMPTY_PREPARATION, prepStatus: 'none' })] }));
+    await expect.element(textbox).toHaveValue('');
+  });
+
+  test('says that the reply is posted when only the acknowledgement failed', async () => {
+    mocks.sendBoardflowInboxReply.mockResolvedValueOnce({ url: 'u', acknowledgeError: 'down' });
+    renderSection(makeResponse());
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    await vi.waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+    expect(mocks.toast.warning.mock.calls[0][0]).toMatch(/is posted.*down/);
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  test('sends instructions for a new draft', async () => {
+    renderSection(makeResponse());
+    await page.getByRole('textbox', { name: 'Instructions for the draft' }).fill('Say no');
+    await page.getByRole('button', { name: 'Prepare again' }).click();
+    expect(mocks.prepareBoardflowInboxThread).toHaveBeenCalledWith({
+      threadId: 1,
+      instructions: 'Say no',
+    });
+    await expect
+      .element(page.getByRole('textbox', { name: 'Instructions for the draft' }))
+      .toHaveValue('');
+  });
+
+  test('snoozes a thread, and shows snoozed threads again', async () => {
+    const update = renderReactiveSection(makeResponse());
+    await page.getByRole('button', { name: 'Snooze' }).click();
+    await page.getByRole('menuitem', { name: '1 hour' }).click();
+    const [{ threadId, until }] = mocks.snoozeBoardflowInbox.mock.calls[0] as unknown as [
+      { threadId: number; until: string },
+    ];
+    expect(threadId).toBe(1);
+    expect(Date.parse(until) - Date.now()).toBeGreaterThan(59 * 60 * 1000);
+
+    update(makeResponse({ threads: [], snoozed: [makeThread({ snoozedUntil: until })] }));
+    await page.getByRole('button', { name: 'Snoozed (1)' }).click();
+    await page.getByRole('button', { name: 'Show now' }).click();
+    expect(mocks.snoozeBoardflowInbox).toHaveBeenLastCalledWith({ threadId: 1, until: null });
+  });
+
+  test('lists finished preparations, and loads one when the user selects it', async () => {
+    const update = renderReactiveSection(
+      makeResponse({ threads: [makeThread({ ...EMPTY_PREPARATION, prepStatus: 'running' })] })
+    );
+    const banner = page.getByTestId('boardflow-finished-preparations');
+    await expect.element(page.getByRole('textbox', { name: 'Reply' })).toHaveValue('');
+    expect(banner.elements()).toHaveLength(0);
+
+    update(makeResponse({ threads: [makeThread({ prepUnseen: true })] }));
+    await banner.getByRole('button', { name: 'How do retries work?' }).click();
+    await expect
+      .element(page.getByRole('textbox', { name: 'Reply' }))
+      .toHaveValue('Yes, three times.');
+    expect(mocks.markBoardflowInboxPrepSeen).toHaveBeenCalledWith({ threadId: 1 });
+  });
+
+  test('opens the thread of a notification, also in the collapsed updates', async () => {
+    const onFocused = vi.fn();
+    mocks.query.current = makeResponse({ threads: [makeThread(), updateThread()] });
+    mocks.getBoardflowInbox.mockReturnValue(mocks.query);
+    unmount = render(BoardflowInboxSection, {
+      props: { projectId: '7', focusThreadId: 2, onFocused },
+    }).unmount;
+    await expect.element(page.getByText('Weekly update')).toBeVisible();
+    await expect.element(page.getByTestId('boardflow-thread').nth(1)).toHaveClass(/ring-2/);
+    expect(onFocused).toHaveBeenCalled();
+  });
+
+  test('records the chat that the user starts', async () => {
+    renderSection(makeResponse());
+    await page.getByRole('button', { name: 'Discuss...' }).click();
+    await page.getByRole('button', { name: 'opus-configured, Claude', exact: false }).click();
+    await vi.waitFor(() =>
+      expect(mocks.recordBoardflowInboxChat).toHaveBeenCalledWith({ threadId: 1, chatId: 'chat-1' })
+    );
+  });
+
+  test('marks the items as seen one time, although the command changes reactive state', async () => {
+    // A real remote command keeps a reactive count of its pending calls.
+    const pending = new SvelteMap([['count', 0]]);
+    mocks.markBoardflowInboxSeen.mockImplementation(async () => {
+      pending.set('count', pending.get('count')! + 1);
+    });
+    renderSection(makeResponse({ unseenCount: 1, threads: [makeThread({ unseen: true })] }));
+    await expect.element(page.getByTestId('boardflow-thread')).toBeVisible();
+    expect(mocks.markBoardflowInboxSeen).toHaveBeenCalledTimes(1);
   });
 });

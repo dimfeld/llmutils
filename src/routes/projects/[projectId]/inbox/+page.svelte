@@ -29,12 +29,25 @@
     formatAbsoluteTime,
   } from './inbox_page_state.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { BOARDFLOW_INBOX_THREAD_PARAM } from '$lib/stores/boardflow_notifications.js';
   import BoardflowInboxSection from '$lib/components/BoardflowInboxSection.svelte';
 
   const sessionManager = useSessionManager();
 
   let projectId = $derived(page.params.projectId ?? 'all');
   let showReadNotifications = $state(false);
+  // A notification about a Boardflow thread opens this page with `?thread=<id>`.
+  let focusBoardflowThreadId = $derived.by(() => {
+    const id = Number(page.url.searchParams.get(BOARDFLOW_INBOX_THREAD_PARAM));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  });
+
+  /** Remove the thread from the URL, so that a later notification for it works again. */
+  function clearFocusedThread(): void {
+    const url = new URL(page.url);
+    url.searchParams.delete(BOARDFLOW_INBOX_THREAD_PARAM);
+    void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+  }
 
   let inboxQuery = $derived(
     getInboxItems({
@@ -240,7 +253,11 @@
       </div>
     </div>
 
-    <BoardflowInboxSection {projectId} />
+    <BoardflowInboxSection
+      {projectId}
+      focusThreadId={focusBoardflowThreadId}
+      onFocused={clearFocusedThread}
+    />
 
     {#if showLoading}
       <div class="rounded-lg border border-dashed border-border px-6 py-10 text-center">

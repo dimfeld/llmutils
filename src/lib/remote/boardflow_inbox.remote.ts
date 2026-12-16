@@ -4,13 +4,15 @@ import * as z from 'zod';
 
 import { getGitHubUsername } from '$common/github/user.js';
 import {
-  dismissBoardflowInboxThread as dismissThread,
+  acknowledgeBoardflowInboxItems as acknowledgeItems,
   getBoardflowInboxPullRequest,
   getBoardflowLinkedPlans,
-  getBoardflowPullRequestHref,
+  getBoardflowPullRequestDetails,
   listBoardflowReplyTargets,
   type BoardflowInboxPullRequest,
   type BoardflowLinkedPlan,
+  type BoardflowPullRequestDetails,
+  reopenBoardflowItems,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
 } from '$lib/server/boardflow_inbox.js';
@@ -23,10 +25,15 @@ import { getBoardflowInboxRunner, getSessionManager } from '$lib/server/session_
 import {
   countOpenBoardflowInboxMessageItems,
   countUnseenBoardflowInboxItems,
+  countUnseenBoardflowInboxPreparations,
   getBoardflowInboxThread,
   listOpenBoardflowInboxThreads,
   markBoardflowInboxItemsSeen,
+  markBoardflowInboxPreparationSeen,
   requestBoardflowInboxPreparation,
+  resolveBoardflowInboxPreparation,
+  setBoardflowInboxThreadChatId,
+  snoozeBoardflowInboxThread,
   type BoardflowInboxPrepStatus,
   type BoardflowInboxThreadKind,
   type BoardflowInboxThreadWithItems,
@@ -68,12 +75,16 @@ export interface BoardflowInboxThreadView {
   draftReply: string | null;
   contextNotes: string | null;
   needsReply: boolean | null;
+  /** True when a message arrived after the agent made the results. */
+  hasNewerMessages: boolean;
+  /** True when a preparation finished or failed, and the user did not look at it yet. */
+  prepUnseen: boolean;
   /**
    * True when an open item has a message. Only these threads get an agent preparation. For a
    * thread with only items such as status changes, the preparation fields are empty.
    */
   hasMessages: boolean;
-  /** The trunk chat ID of a chat that the inbox started, when there is one. */
+  /** The trunk chat ID of the last chat about the thread, when there is one. */
   chatId: string | null;
   replySentAt: string | null;
   replyUrl: string | null;
@@ -89,9 +100,12 @@ export interface BoardflowInboxThreadView {
   linkedPlan: BoardflowLinkedPlan | null;
   /**
    * The pull request of a review request. `url` of the thread is then its review page in
-   * Boardflow. `href` is its tim page, or null when tim cannot show the PR.
+   * Boardflow. `href` is its tim page, or null when tim cannot show the PR. `status` is null when
+   * tim does not track the PR.
    */
-  pullRequest: (BoardflowInboxPullRequest & { href: string | null }) | null;
+  pullRequest: (BoardflowInboxPullRequest & BoardflowPullRequestDetails) | null;
+  /** The thread is hidden until this time. Only set for the threads in `snoozed`. */
+  snoozedUntil: string | null;
 }
 
 export interface BoardflowInboxResponse {
@@ -104,13 +118,15 @@ export interface BoardflowInboxResponse {
   lastPollAt: string | null;
   lastError: string | null;
   threads: BoardflowInboxThreadView[];
+  /** The threads that the user snoozed. They are not in `threads`. */
+  snoozed: BoardflowInboxThreadView[];
   unseenCount: number;
 }
 
 function toThreadView(
   { thread, items, lastEventAt }: BoardflowInboxThreadWithItems,
   linkedPlans: ReadonlyMap<string, BoardflowLinkedPlan>,
-  getPullRequestHref: (pr: BoardflowInboxPullRequest) => string | null
+  getPullRequestDetails: (pr: BoardflowInboxPullRequest) => BoardflowPullRequestDetails
 ) {
   const pullRequest = getBoardflowInboxPullRequest(thread);
   const itemViews: BoardflowInboxItemView[] = items.map((item) => ({
@@ -128,6 +144,7 @@ function toThreadView(
   // A preparation of earlier messages, which are acknowledged now, does not apply to items
   // without a message, such as a status change.
   const hasMessages = items.some((item) => item.message_id !== null);
+  const { status, error, ...results } = resolveBoardflowInboxPreparation(thread, items);
   return {
     id: thread.id,
     title: thread.title,
@@ -138,15 +155,12 @@ function toThreadView(
     issueIdentifier: thread.issue_identifier,
     issueStatus: thread.issue_status,
     boardProjectName: thread.board_project_name,
-    prepStatus: hasMessages ? thread.prep_status : 'none',
-    prepError: hasMessages ? thread.prep_error : null,
-    summary: hasMessages ? thread.summary : null,
-    question: hasMessages ? thread.question : null,
-    draftReply: hasMessages ? thread.draft_reply : null,
-    contextNotes: hasMessages ? thread.context_notes : null,
-    needsReply: !hasMessages || thread.needs_reply === null ? null : thread.needs_reply === 1,
+    prepStatus: status,
+    prepError: error,
+    ...results,
+    prepUnseen: thread.prep_unseen === 1 && (status === 'ready' || status === 'failed'),
     hasMessages,
-    chatId: thread.chat_id === 'failed' ? null : thread.chat_id,
+    chatId: thread.chat_id,
     replySentAt: thread.reply_sent_at,
     replyUrl: thread.reply_url,
     lastEventAt,
@@ -156,7 +170,8 @@ function toThreadView(
     linkedPlan: thread.issue_identifier
       ? (linkedPlans.get(thread.issue_identifier.toUpperCase()) ?? null)
       : null,
-    pullRequest: pullRequest ? { ...pullRequest, href: getPullRequestHref(pullRequest) } : null,
+    pullRequest: pullRequest ? { ...pullRequest, ...getPullRequestDetails(pullRequest) } : null,
+    snoozedUntil: thread.snoozed_until,
   } satisfies BoardflowInboxThreadView;
 }
 
@@ -182,29 +197,33 @@ export const getBoardflowInbox = query(
         lastPollAt: null,
         lastError: null,
         threads: [],
+        snoozed: [],
         unseenCount: 0,
       };
     }
     const linkedPlans = getBoardflowLinkedPlans(getPlansByProject(db, target.projectId));
     const threads = listOpenBoardflowInboxThreads(db, target.projectId);
-    const username = threads.some(({ thread }) => getBoardflowInboxPullRequest(thread))
+    const snoozed = listOpenBoardflowInboxThreads(db, target.projectId, { snoozed: true });
+    const username = [...threads, ...snoozed].some(({ thread }) =>
+      getBoardflowInboxPullRequest(thread)
+    )
       ? await getGitHubUsername({ githubUsername: config.githubUsername })
       : null;
+    const toView = (thread: BoardflowInboxThreadWithItems): BoardflowInboxThreadView =>
+      toThreadView(thread, linkedPlans, (pr) => getBoardflowPullRequestDetails(db, pr, username));
     return {
       configured: true,
       handlingProjectId: target.projectId,
       visible: true,
       lastPollAt: status?.lastPollAt ?? null,
       lastError: status?.lastError ?? null,
-      threads: threads.map((thread) =>
-        toThreadView(thread, linkedPlans, (pr) => getBoardflowPullRequestHref(db, pr, username))
-      ),
+      threads: threads.map(toView),
+      snoozed: snoozed.map(toView),
       unseenCount: countUnseenBoardflowInboxItems(db, target.projectId),
     };
   }
 );
 
-/** For the dot on the Inbox tab. */
 /** The chat models and named prompts that the inbox's "Discuss" dialog shows. */
 export const getBoardflowInboxChatOptions = query(
   z.object({ handlingProjectId: z.number().int().positive() }),
@@ -219,6 +238,7 @@ export const getBoardflowInboxChatOptions = query(
   }
 );
 
+/** For the dot on the Inbox tab: new items, or agent results that the user did not look at. */
 export const getBoardflowInboxDot = query(
   z.object({ projectId: z.string().regex(/^(\d+|all)$/) }),
   async ({ projectId }): Promise<{ hasNew: boolean }> => {
@@ -226,7 +246,11 @@ export const getBoardflowInboxDot = query(
     if (!target || !isVisibleIn(projectId, target.projectId)) {
       return { hasNew: false };
     }
-    return { hasNew: countUnseenBoardflowInboxItems(db, target.projectId) > 0 };
+    return {
+      hasNew:
+        countUnseenBoardflowInboxItems(db, target.projectId) > 0 ||
+        countUnseenBoardflowInboxPreparations(db, target.projectId) > 0,
+    };
   }
 );
 
@@ -269,16 +293,61 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export const dismissBoardflowInboxThread = command(
-  threadSchema,
-  async ({ threadId }): Promise<void> => {
-    const { db } = await requireTargetProject();
+/**
+ * The local IDs of the inbox items that the page showed. The server acknowledges only these, so
+ * an item that came in later stays in the inbox.
+ */
+const itemIdsSchema = z.array(z.number().int().positive()).max(5_000);
+
+/** Acknowledge items. Returns the IDs of the items that were open, for an undo. */
+export const acknowledgeBoardflowInboxItems = command(
+  z.object({ itemIds: itemIdsSchema.min(1) }),
+  async ({ itemIds }): Promise<{ itemIds: number[] }> => {
+    const { db, projectId } = await requireTargetProject();
     try {
-      const { projectId } = await dismissThread(db, threadId);
+      const acknowledged = await acknowledgeItems(db, projectId, itemIds);
+      await afterChange(projectId);
+      return { itemIds: acknowledged };
+    } catch (err) {
+      error(502, `Could not acknowledge in Boardflow: ${errorMessage(err)}`);
+    }
+  }
+);
+
+/** Undo an acknowledgement. */
+export const reopenBoardflowInboxItems = command(
+  z.object({ itemIds: itemIdsSchema.min(1) }),
+  async ({ itemIds }): Promise<void> => {
+    const { db, projectId } = await requireTargetProject();
+    try {
+      await reopenBoardflowItems(db, projectId, itemIds);
       await afterChange(projectId);
     } catch (err) {
-      error(502, `Could not dismiss the thread: ${errorMessage(err)}`);
+      error(502, `Could not reopen the items in Boardflow: ${errorMessage(err)}`);
     }
+  }
+);
+
+const MAX_SNOOZE_MS = 366 * 24 * 60 * 60 * 1000;
+
+/** Hide a thread until a time, or until it gets a new item. Null ends the snooze. */
+export const snoozeBoardflowInbox = command(
+  threadSchema.extend({ until: z.iso.datetime().nullable() }),
+  async ({ threadId, until }): Promise<void> => {
+    const { db, projectId } = await requireTargetProject();
+    let snoozedUntil: string | null = null;
+    if (until !== null) {
+      const time = Date.parse(until);
+      if (time <= Date.now() || time > Date.now() + MAX_SNOOZE_MS) {
+        error(400, 'The snooze time must be in the next year');
+      }
+      // The same format as the times in the DB, because SQLite compares them as text.
+      snoozedUntil = new Date(time).toISOString();
+    }
+    if (!snoozeBoardflowInboxThread(db, projectId, threadId, snoozedUntil)) {
+      error(404, 'Boardflow inbox thread not found');
+    }
+    await afterChange(projectId);
   }
 );
 
@@ -286,13 +355,22 @@ export const sendBoardflowInboxReply = command(
   threadSchema.extend({
     body: z.string().trim().min(1).max(65_536),
     replyToMessageId: z.string().min(1).max(64).optional(),
+    itemIds: itemIdsSchema,
   }),
-  async ({ threadId, body, replyToMessageId }): Promise<{ url: string }> => {
+  async ({
+    threadId,
+    body,
+    replyToMessageId,
+    itemIds,
+  }): Promise<{ url: string; acknowledgeError: string | null }> => {
     const { db } = await requireTargetProject();
     try {
-      const { projectId, url } = await sendReply(db, threadId, body, { replyToMessageId });
+      const { projectId, url, acknowledgeError } = await sendReply(db, threadId, body, {
+        replyToMessageId,
+        itemIds,
+      });
       await afterChange(projectId);
-      return { url };
+      return { url, acknowledgeError };
     } catch (err) {
       error(502, `Could not send the reply: ${errorMessage(err)}`);
     }
@@ -300,8 +378,8 @@ export const sendBoardflowInboxReply = command(
 );
 
 export const prepareBoardflowInboxThread = command(
-  threadSchema,
-  async ({ threadId }): Promise<void> => {
+  threadSchema.extend({ instructions: z.string().trim().max(4_000).optional() }),
+  async ({ threadId, instructions }): Promise<void> => {
     const { db } = await requireTargetProject();
     const thread = getBoardflowInboxThread(db, threadId);
     if (!thread) {
@@ -310,7 +388,7 @@ export const prepareBoardflowInboxThread = command(
     if (countOpenBoardflowInboxMessageItems(db, threadId) === 0) {
       error(400, 'This thread has no open messages to prepare a reply for');
     }
-    if (!requestBoardflowInboxPreparation(db, threadId)) {
+    if (!requestBoardflowInboxPreparation(db, threadId, instructions)) {
       error(409, 'A preparation already runs for this thread');
     }
     getBoardflowInboxRunner()?.kick();
@@ -318,12 +396,34 @@ export const prepareBoardflowInboxThread = command(
   }
 );
 
+/** The user looked at the results of a preparation. This clears the dot and the banner. */
+export const markBoardflowInboxPrepSeen = command(threadSchema, async ({ threadId }) => {
+  const { db, projectId } = await requireTargetProject();
+  if (markBoardflowInboxPreparationSeen(db, projectId, threadId)) {
+    await afterChange(projectId);
+  }
+});
+
+/** Record a chat that the user started about a thread, so that the inbox can link to it. */
+export const recordBoardflowInboxChat = command(
+  threadSchema.extend({ chatId: z.uuid() }),
+  async ({ threadId, chatId }): Promise<void> => {
+    const { db, projectId } = await requireTargetProject();
+    if (getBoardflowInboxThread(db, threadId)?.project_id !== projectId) {
+      error(404, 'Boardflow inbox thread not found');
+    }
+    setBoardflowInboxThreadChatId(db, threadId, chatId);
+    await afterChange(projectId);
+  }
+);
+
+/** Poll Boardflow now. Returns when the poll is done. The inbox shows a poll error. */
 export const refreshBoardflowInbox = command(z.object({}), async (): Promise<void> => {
   const { projectId } = await requireTargetProject();
   const runner = getBoardflowInboxRunner();
   if (!runner) {
     error(503, 'The Boardflow inbox runner is not running');
   }
-  runner.kick();
+  await runner.refresh();
   await afterChange(projectId);
 });

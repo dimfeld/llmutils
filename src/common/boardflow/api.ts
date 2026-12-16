@@ -194,8 +194,14 @@ export class BoardflowApiError extends Error {
 
 type QueryValue = string | number | boolean | string[] | undefined;
 
+/** A request that takes longer than this fails, so that it does not block a poll loop. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 export class BoardflowApi {
-  constructor(private readonly credentials: BoardflowCredentials) {}
+  constructor(
+    private readonly credentials: BoardflowCredentials,
+    private readonly options: { timeoutMs?: number } = {}
+  ) {}
 
   get baseUrl(): string {
     return this.credentials.baseUrl;
@@ -277,6 +283,17 @@ export class BoardflowApi {
       acknowledged += result.acknowledged ?? 0;
     }
     return acknowledged;
+  }
+
+  /** Put acknowledged inbox items back in the inbox. */
+  async unacknowledgeInboxItems(ids: readonly string[]): Promise<void> {
+    // One request takes an item and up to 500 others.
+    for (let start = 0; start < ids.length; start += 500) {
+      const [first, ...others] = ids.slice(start, start + 500);
+      await this.request('PATCH', `/inbox/${encodeURIComponent(first)}`, {
+        body: { acknowledged: false, ...(others.length > 0 ? { others } : {}) },
+      });
+    }
   }
 
   /** All pending items of the KB integration queue. */
@@ -379,12 +396,27 @@ export class BoardflowApi {
     if (options.body !== undefined) headers['content-type'] = 'application/json';
     Object.assign(headers, options.headers);
 
-    const response = await fetch(url, {
-      method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      redirect: 'manual',
-    });
+    const timeoutMs = this.options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(url, {
+        method,
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      text = await response.text();
+    } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        throw new Error(
+          `Boardflow API ${method} ${apiPath} did not answer in ${timeoutMs / 1000} seconds`,
+          { cause: err }
+        );
+      }
+      throw err;
+    }
 
     if (response.status >= 300 && response.status < 400) {
       throw new BoardflowApiError(
@@ -394,7 +426,6 @@ export class BoardflowApi {
       );
     }
 
-    const text = await response.text();
     let payload: any;
     try {
       payload = text ? JSON.parse(text) : {};

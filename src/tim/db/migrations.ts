@@ -2086,6 +2086,40 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 80,
+    // Boardflow inbox: snooze, finished preparations that the user did not see, instructions for
+    // a preparation, and the items that the stored results and the last chat cover.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'boardflow_inbox_thread') || !tableExists(db, 'boardflow_inbox_item')) {
+        return;
+      }
+      const columns = tableColumns(db, 'boardflow_inbox_thread');
+      for (const [column, type] of [
+        ['prep_instructions', 'TEXT'],
+        ['result_item_id', 'INTEGER'],
+        ['prep_unseen', 'INTEGER NOT NULL DEFAULT 0'],
+        ['prep_notify', 'INTEGER NOT NULL DEFAULT 0'],
+        ['chat_item_id', 'INTEGER'],
+        ['snoozed_until', 'TEXT'],
+      ]) {
+        if (!columns.has(column)) {
+          db.exec(`ALTER TABLE boardflow_inbox_thread ADD COLUMN ${column} ${type}`);
+        }
+      }
+      if (!tableColumns(db, 'boardflow_inbox_item').has('reopened_at')) {
+        db.exec('ALTER TABLE boardflow_inbox_item ADD COLUMN reopened_at TEXT');
+      }
+      db.exec(`
+        UPDATE boardflow_inbox_thread SET result_item_id = prepared_item_id
+          WHERE summary IS NOT NULL AND prep_status != 'failed';
+        UPDATE boardflow_inbox_thread SET chat_item_id = prepared_item_id
+          WHERE chat_id IS NOT NULL;
+        UPDATE boardflow_inbox_thread SET chat_id = NULL WHERE chat_id = 'failed';
+      `);
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

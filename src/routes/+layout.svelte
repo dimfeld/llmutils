@@ -10,6 +10,7 @@
   import { setSessionManager } from '$lib/stores/session_state.svelte.js';
   import { setUIState } from '$lib/stores/ui_state.svelte.js';
   import { initSessionNotifications } from '$lib/stores/session_notifications.js';
+  import { initBoardflowNotifications } from '$lib/stores/boardflow_notifications.js';
   import { requestNotificationPermission } from '$lib/utils/browser_notifications.js';
   import { clearAppBadge, setAppBadge } from '$lib/utils/pwa_badge.js';
   import { handleGlobalShortcuts } from '$lib/utils/keyboard_shortcuts.js';
@@ -24,6 +25,7 @@
   import InboxIndicator from '$lib/components/InboxIndicator.svelte';
   import { getBoardflowInboxDot } from '$lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '$lib/components/RateLimitIndicator.svelte';
+  import TrunkChatButton from '$lib/components/TrunkChatButton.svelte';
   import SyncIndicator from '$lib/components/SyncIndicator.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -180,12 +182,16 @@
       }
     });
     const boardflowDotInterval = setInterval(refreshBoardflowDot, 60_000);
+    const cleanupBoardflowNotifications = initBoardflowNotifications(sessionManager, (url) =>
+      goto(url)
+    );
     const cleanupNotifications = initSessionNotifications(sessionManager, (url) => goto(url));
     return () => {
       unsubscribeInbox();
       clearInterval(boardflowDotInterval);
       removeControllerChangeListener?.();
       removeEventListener();
+      cleanupBoardflowNotifications();
       cleanupNotifications();
       clearAppBadge();
       sessionManager.disconnect();
@@ -217,6 +223,7 @@
         <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
       </div>
       <div class="ml-auto flex items-center gap-2 md:ml-0">
+        <TrunkChatButton {projectId} />
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props })}

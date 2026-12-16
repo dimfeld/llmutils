@@ -702,7 +702,7 @@ export const timConfigSchema = z
           .boolean()
           .optional()
           .describe(
-            'Start a background agent that reads each new conversation and drafts a reply (default true)'
+            'Start a background agent automatically for each new conversation, to read it and draft a reply (default false: only when you ask for it)'
           ),
         executor: z
           .enum(['codex-cli', 'claude-code'])

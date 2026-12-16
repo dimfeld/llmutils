@@ -39,6 +39,20 @@ function makeThread(messageCount: number): BoardflowThreadDetail {
 }
 
 describe('buildBoardflowInboxPrompt', () => {
+  test('has the instructions of the user and the last draft, but no draft without instructions', () => {
+    const context = {
+      repository: 'owner/repo',
+      trunkRef: 'origin/main',
+      thread: makeThread(1),
+      items: [],
+      previousDraft: 'Yes, we can do it this week.',
+    };
+    const prompt = buildBoardflowInboxPrompt({ ...context, instructions: ' Offer next week ' });
+    expect(prompt).toContain('\nOffer next week\n');
+    expect(prompt).toContain('Yes, we can do it this week.');
+    expect(buildBoardflowInboxPrompt(context)).not.toContain('Yes, we can do it this week.');
+  });
+
   test('marks the messages of the inbox items as new and keeps only the newest messages', () => {
     const prompt = buildBoardflowInboxPrompt({
       repository: 'owner/repo',

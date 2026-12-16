@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Database } from 'bun:sqlite';
 
 import { BoardflowApi, type BoardflowInboxItem } from '$common/boardflow/api.js';
@@ -21,9 +21,11 @@ import {
   BoardflowInboxRunner,
   boardflowReplyIdempotencyKey,
   listBoardflowReplyTargets,
-  dismissBoardflowInboxThread,
+  type BoardflowInboxFinishedPreparation,
+  acknowledgeBoardflowInboxItems,
   getBoardflowLinkedPlans,
-  getBoardflowPullRequestHref,
+  getBoardflowPullRequestDetails,
+  reopenBoardflowItems,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply,
 } from './boardflow_inbox.js';
@@ -42,6 +44,9 @@ describe('Boardflow inbox server', () => {
   let requests: RecordedRequest[];
   let inbox: BoardflowInboxItem[];
   let pageSize: number;
+  let acknowledgeFails: boolean;
+  /** The inbox request waits for this, to test what happens during a poll. */
+  let inboxGate: Promise<void> | undefined;
   let threadMessages: Array<{ id: string; body: string }>;
   let db: Database;
   let projectId: number;
@@ -72,14 +77,19 @@ describe('Boardflow inbox server', () => {
           });
         }
         if (url.pathname === '/api/v1/inbox') {
+          await inboxGate;
           const offset = Number(url.searchParams.get('cursor') ?? 0);
           const page = inbox.slice(offset, offset + pageSize);
           const next = offset + pageSize < inbox.length ? String(offset + pageSize) : null;
           return json({ data: page, next_cursor: next, counts: { unread: 0, unacknowledged: 0 } });
         }
         if (url.pathname === '/api/v1/inbox/acknowledge') {
+          if (acknowledgeFails) return json({ error: { code: 'internal', message: 'down' } }, 500);
           inbox = inbox.filter((item) => !body.ids.includes(item.id));
           return json({ data: { acknowledged: body.ids.length } });
+        }
+        if (req.method === 'PATCH' && url.pathname.startsWith('/api/v1/inbox/')) {
+          return json({ data: {} });
         }
         if (req.method === 'POST' && url.pathname === '/api/v1/threads/t_q1/messages') {
           return json({
@@ -124,6 +134,8 @@ describe('Boardflow inbox server', () => {
     requests = [];
     inbox = [];
     pageSize = 200;
+    acknowledgeFails = false;
+    inboxGate = undefined;
     threadMessages = [];
     db = openDatabase(':memory:');
     projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
@@ -142,7 +154,7 @@ describe('Boardflow inbox server', () => {
     const chats: Array<{ chatId: string; executor: string; prompt: string }> = [];
     const changes: number[][] = [];
     const runner = new BoardflowInboxRunner(db, {
-      config: { boardflowInbox: { project: 'github.com__owner__repo' } },
+      config: { boardflowInbox: { project: 'github.com__owner__repo', prepare: true } },
       createApi,
       spawnPrepare: async (threadRowId, cwd) => {
         spawned.push({ threadRowId, cwd });
@@ -254,10 +266,10 @@ describe('Boardflow inbox server', () => {
     ).toEqual(['/api/v1/threads/t_down']);
   });
 
-  test('does not prepare when preparation is off, but runs one that the user asked for', async () => {
+  test('does not prepare by default, but runs one that the user asked for', async () => {
     inbox = [makeInboxItem('in_1')];
     const { runner, spawned } = makeRunner({
-      config: { boardflowInbox: { project: projectId, prepare: false } },
+      config: { boardflowInbox: { project: projectId } },
     });
     await runner.tick();
     expect(spawned).toEqual([]);
@@ -344,7 +356,7 @@ describe('Boardflow inbox server', () => {
     inbox = [makeInboxItem('in_1')];
     const { runner, chats } = makeRunner({
       config: {
-        boardflowInbox: { project: projectId, autoStartChatForMentions: true },
+        boardflowInbox: { project: projectId, prepare: true, autoStartChatForMentions: true },
       },
     });
     await runner.tick();
@@ -368,35 +380,184 @@ describe('Boardflow inbox server', () => {
     expect(chats).toHaveLength(1);
   });
 
-  test('dismiss acknowledges the open items in Boardflow and locally', async () => {
+  function openItemIds(threadKey = 't_q1'): number[] {
+    const entry = listOpenBoardflowInboxThreads(db, projectId).find(
+      (candidate) => candidate.thread.thread_key === threadKey
+    );
+    return entry?.items.map((item) => item.id) ?? [];
+  }
+
+  test('acknowledges only the given items, in Boardflow and locally, and can undo it', async () => {
     inbox = [
       makeInboxItem('in_1'),
       makeInboxItem('in_2'),
       makeInboxItem('in_3', { threadId: 't_q2' }),
     ];
     syncBoardflowInboxItems(db, projectId, inbox, { complete: true });
-    const thread = listOpenBoardflowInboxThreads(db, projectId).find(
-      (t) => t.thread.thread_key === 't_q1'
-    )!.thread;
+    const shown = [...openItemIds('t_q1'), ...openItemIds('t_q2')];
+    // This message arrives after the page showed the inbox.
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [...inbox, makeInboxItem('in_4', { createdAt: '2026-12-01T12:00:00Z' })],
+      { complete: true }
+    );
 
-    const result = await dismissBoardflowInboxThread(db, thread.id, { createApi });
-    expect(result).toEqual({ projectId, acknowledged: 2 });
-    const ack = requests.find((r) => r.path === '/api/v1/inbox/acknowledge');
-    expect(ack?.body).toEqual({ ids: ['in_1', 'in_2'] });
-    expect(listOpenBoardflowInboxThreads(db, projectId).map((t) => t.thread.thread_key)).toEqual([
-      't_q2',
+    // Items of another project and unknown IDs are ignored.
+    expect(await acknowledgeBoardflowInboxItems(db, projectId + 1, shown, { createApi })).toEqual(
+      []
+    );
+    const acknowledged = await acknowledgeBoardflowInboxItems(db, projectId, [...shown, 999], {
+      createApi,
+    });
+    expect(acknowledged.toSorted()).toEqual(shown.toSorted());
+    const acks = requests.filter((r) => r.path === '/api/v1/inbox/acknowledge');
+    expect(acks).toHaveLength(1);
+    expect(acks[0].body.ids.toSorted()).toEqual(['in_1', 'in_2', 'in_3']);
+    const open = listOpenBoardflowInboxThreads(db, projectId);
+    expect(open.map((t) => t.items.map((i) => i.board_item_id))).toEqual([['in_4']]);
+
+    await reopenBoardflowItems(db, projectId, acknowledged, { createApi });
+    const patches = requests.filter((r) => r.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body.acknowledged).toBe(false);
+    expect([patches[0].path.split('/').at(-1), ...patches[0].body.others].toSorted()).toEqual([
+      'in_1',
+      'in_2',
+      'in_3',
     ]);
+    expect(openItemIds('t_q1')).toHaveLength(3);
+    expect(openItemIds('t_q2')).toHaveLength(1);
   });
 
   test('a failed acknowledge keeps the thread in the inbox', async () => {
     syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
-    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
     await expect(
-      dismissBoardflowInboxThread(db, thread.id, {
+      acknowledgeBoardflowInboxItems(db, projectId, openItemIds(), {
         createApi: async () => new BoardflowApi({ baseUrl: 'http://127.0.0.1:1' }),
       })
     ).rejects.toThrow();
     expect(listOpenBoardflowInboxThreads(db, projectId)).toHaveLength(1);
+  });
+
+  test('a reply leaves messages open that the user did not see', async () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    const itemIds = openItemIds();
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1'), makeInboxItem('in_2')], {
+      complete: true,
+    });
+    await sendBoardflowInboxReply(db, thread.id, 'Yes.', { createApi, itemIds });
+    expect(
+      listOpenBoardflowInboxThreads(db, projectId)[0].items.map((i) => i.board_item_id)
+    ).toEqual(['in_2']);
+  });
+
+  test('a reply that posts but is not acknowledged says so, and a retry has the same key', async () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    const options = { createApi, itemIds: openItemIds(), replyToMessageId: 'm_in_1' };
+    acknowledgeFails = true;
+    const result = await sendBoardflowInboxReply(db, thread.id, 'Yes.', options);
+    expect(result.url).toBe(`${baseUrl}/threads/t_q1#m_reply`);
+    expect(result.acknowledgeError).toMatch(/down/);
+    expect(getBoardflowInboxThread(db, thread.id)?.reply_url).toBe(result.url);
+    expect(openItemIds()).toHaveLength(1);
+
+    acknowledgeFails = false;
+    expect(
+      (await sendBoardflowInboxReply(db, thread.id, 'Yes.', options)).acknowledgeError
+    ).toBeNull();
+    const keys = requests
+      .filter((r) => r.path.endsWith('/messages') && r.method === 'POST')
+      .map((r) => r.headers.get('idempotency-key'));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  test('announces a finished preparation one time', async () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    inbox = [makeInboxItem('in_1')];
+    const finished: BoardflowInboxFinishedPreparation[] = [];
+    const { runner, changes } = makeRunner({
+      onPreparationFinished: (preparation) => finished.push(preparation),
+    });
+    await runner.tick();
+    expect(finished).toEqual([]);
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    completeBoardflowInboxPreparation(db, thread.id, {
+      summary: 'Alice asks about retries.',
+      question: 'Do we retry?',
+      draftReply: 'Yes.',
+      contextNotes: null,
+      needsReply: true,
+    });
+    changes.length = 0;
+    await runner.tick();
+    await runner.tick();
+    expect(finished).toEqual([
+      {
+        projectId,
+        threadId: thread.id,
+        title: 'Thread t_q1',
+        failed: false,
+        text: 'Do we retry?',
+      },
+    ]);
+    expect(changes).toEqual([[projectId]]);
+  });
+
+  test('a kick during a poll starts one more poll, not a second timer loop', async () => {
+    let release = (): void => {};
+    inboxGate = new Promise((resolve) => (release = resolve));
+    const polls = (): number => requests.filter((r) => r.path === '/api/v1/inbox').length;
+    const { runner } = makeRunner({ initialDelayMs: 0, intervalMs: 40 });
+    let ticks = 0;
+    const reconcile = runner.reconcilePreparations.bind(runner);
+    vi.spyOn(runner, 'reconcilePreparations').mockImplementation(() => {
+      ticks += 1;
+      return reconcile();
+    });
+    runner.start();
+    try {
+      await vi.waitFor(() => expect(polls()).toBe(1));
+      for (let i = 0; i < 5; i += 1) runner.kick();
+      release();
+      await vi.waitFor(() => expect(polls()).toBe(2));
+      ticks = 0;
+      await Bun.sleep(400);
+      expect(polls()).toBe(2);
+      // One loop makes at most 10 ticks in this time. Two loops make up to 20.
+      expect(ticks).toBeGreaterThan(0);
+      expect(ticks).toBeLessThanOrEqual(11);
+    } finally {
+      runner.stop();
+    }
+  });
+
+  test('refresh waits for a poll that starts after the request, and reports a changed error', async () => {
+    const { runner, changes } = makeRunner();
+    await runner.tick();
+    changes.length = 0;
+
+    let release = (): void => {};
+    inboxGate = new Promise((resolve) => (release = resolve));
+    const first = runner.refresh();
+    await vi.waitFor(() =>
+      expect(requests.filter((r) => r.path === '/api/v1/inbox')).toHaveLength(2)
+    );
+    // This one must see an item that is newer than the poll that runs now.
+    const second = runner.refresh();
+    release();
+    await first;
+    await second;
+    expect(requests.filter((r) => r.path === '/api/v1/inbox')).toHaveLength(3);
+    expect(changes).toEqual([]);
+
+    const broken = makeRunner({ createApi: async () => null });
+    await broken.runner.refresh();
+    await broken.runner.refresh();
+    expect(broken.changes).toEqual([[projectId]]);
   });
 
   test('send posts the reply with an idempotency key, then acknowledges the thread', async () => {
@@ -404,16 +565,25 @@ describe('Boardflow inbox server', () => {
     syncBoardflowInboxItems(db, projectId, inbox, { complete: true });
     const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
 
+    const itemIds = openItemIds();
     const result = await sendBoardflowInboxReply(db, thread.id, '  Yes, three times.  ', {
       createApi,
+      itemIds,
       replyToMessageId: 'm_in_1',
     });
-    expect(result).toEqual({ projectId, url: `${baseUrl}/threads/t_q1#m_reply` });
+    expect(result).toEqual({
+      projectId,
+      url: `${baseUrl}/threads/t_q1#m_reply`,
+      acknowledgeError: null,
+    });
 
     const post = requests.find((r) => r.method === 'POST' && r.path.endsWith('/messages'))!;
     expect(post.body).toEqual({ body: 'Yes, three times.', reply_to_id: 'm_in_1' });
     expect(post.headers.get('idempotency-key')).toBe(
-      boardflowReplyIdempotencyKey(thread.id, 'Yes, three times.')
+      boardflowReplyIdempotencyKey(thread.id, 'Yes, three times.', {
+        replyToMessageId: 'm_in_1',
+        itemIds,
+      })
     );
     expect(requests.at(-1)?.path).toBe('/api/v1/inbox/acknowledge');
     expect(getBoardflowInboxThread(db, thread.id)?.reply_url).toBe(result.url);
@@ -432,7 +602,7 @@ describe('Boardflow inbox server', () => {
     );
     const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
 
-    await sendBoardflowInboxReply(db, thread.id, 'On it.', { createApi });
+    await sendBoardflowInboxReply(db, thread.id, 'On it.', { createApi, itemIds: openItemIds() });
 
     const post = requests.find((r) => r.method === 'POST' && r.path.endsWith('/messages'))!;
     expect(post.body).toEqual({ body: 'On it.' });
@@ -453,6 +623,7 @@ describe('Boardflow inbox server', () => {
 
     await sendBoardflowInboxReply(db, thread.id, 'Done.', {
       createApi,
+      itemIds: openItemIds(),
       replyToMessageId: 'm_in_1',
     });
 
@@ -477,7 +648,11 @@ describe('Boardflow inbox server', () => {
 
     for (const replyToMessageId of ['m_unknown', 'm_in_2', 'm_in_9']) {
       await expect(
-        sendBoardflowInboxReply(db, thread.id, 'Done.', { createApi, replyToMessageId })
+        sendBoardflowInboxReply(db, thread.id, 'Done.', {
+          createApi,
+          replyToMessageId,
+          itemIds: [],
+        })
       ).rejects.toThrow(/not a message of this inbox thread/);
     }
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
@@ -501,19 +676,25 @@ describe('Boardflow inbox server', () => {
       complete: true,
     });
     const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
-    await expect(sendBoardflowInboxReply(db, thread.id, '   ', { createApi })).rejects.toThrow(
-      /empty/
-    );
-    await expect(sendBoardflowInboxReply(db, thread.id, 'Hi', { createApi })).rejects.toThrow(
-      /archived/
-    );
+    await expect(
+      sendBoardflowInboxReply(db, thread.id, '   ', { createApi, itemIds: [] })
+    ).rejects.toThrow(/empty/);
+    await expect(
+      sendBoardflowInboxReply(db, thread.id, 'Hi', { createApi, itemIds: openItemIds('t_fail') })
+    ).rejects.toThrow(/archived/);
     expect(requests.some((r) => r.path === '/api/v1/inbox/acknowledge')).toBe(false);
     expect(listOpenBoardflowInboxThreads(db, projectId)).toHaveLength(1);
   });
 
-  test('idempotency keys differ for different text', () => {
-    expect(boardflowReplyIdempotencyKey(1, 'a')).not.toBe(boardflowReplyIdempotencyKey(1, 'b'));
-    expect(boardflowReplyIdempotencyKey(1, 'a')).toBe(boardflowReplyIdempotencyKey(1, 'a'));
+  test('the idempotency key depends on the text and on what the reply answers', () => {
+    const key = boardflowReplyIdempotencyKey;
+    expect(key(1, 'a', { itemIds: [1, 2] })).toBe(key(1, 'a', { itemIds: [2, 1] }));
+    expect(key(1, 'a', { itemIds: [1] })).not.toBe(key(1, 'b', { itemIds: [1] }));
+    expect(key(1, 'a', { itemIds: [1] })).not.toBe(key(1, 'a', { itemIds: [2] }));
+    // The same text can answer two messages. New items do not change the key of a retry.
+    const toM1 = key(1, 'Thanks!', { replyToMessageId: 'm_1', itemIds: [1] });
+    expect(toM1).not.toBe(key(1, 'Thanks!', { replyToMessageId: 'm_2', itemIds: [1] }));
+    expect(toM1).toBe(key(1, 'Thanks!', { replyToMessageId: 'm_1', itemIds: [1, 2] }));
   });
 });
 
@@ -548,16 +729,16 @@ describe('getBoardflowLinkedPlans', () => {
   });
 });
 
-describe('getBoardflowPullRequestHref', () => {
+describe('getBoardflowPullRequestDetails', () => {
   const pr = { repository: 'acme/app', number: 42 };
 
   test('links to the project of the PR only when the PR page can show it', () => {
     const db = openDatabase(':memory:');
-    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBeNull();
+    expect(getBoardflowPullRequestDetails(db, pr, 'me').href).toBeNull();
 
     // Boardflow sends the repository in lowercase.
     const prProjectId = getOrCreateProject(db, 'github.com__Acme__App').id;
-    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBeNull();
+    expect(getBoardflowPullRequestDetails(db, pr, 'me').href).toBeNull();
 
     upsertPrStatus(db, {
       prUrl: 'https://github.com/Acme/App/pull/42',
@@ -572,9 +753,22 @@ describe('getBoardflowPullRequestHref', () => {
       lastFetchedAt: '2026-12-01T10:00:00.000Z',
     });
     const href = `/projects/${prProjectId}/prs/42`;
-    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBe(href);
-    expect(getBoardflowPullRequestHref(db, pr, 'alice')).toBe(href);
-    expect(getBoardflowPullRequestHref(db, pr, null)).toBe(href);
-    expect(getBoardflowPullRequestHref(db, pr, 'other')).toBeNull();
+    expect(getBoardflowPullRequestDetails(db, pr, 'me').href).toBe(href);
+    expect(getBoardflowPullRequestDetails(db, pr, 'alice').href).toBe(href);
+    expect(getBoardflowPullRequestDetails(db, pr, null).href).toBe(href);
+    expect(getBoardflowPullRequestDetails(db, pr, 'other').href).toBeNull();
+
+    // The status also shows when the PR page does not, for example for a team request.
+    expect(getBoardflowPullRequestDetails(db, pr, 'other').status).toMatchObject({
+      state: 'open',
+      currentUserReview: null,
+    });
+    expect(getBoardflowPullRequestDetails(db, pr, 'me').status).toMatchObject({
+      currentUserReview: 'requested',
+      onlyReviewer: true,
+    });
+    expect(
+      getBoardflowPullRequestDetails(db, { repository: 'acme/app', number: 43 }, 'me')
+    ).toEqual({ href: null, status: null });
   });
 });

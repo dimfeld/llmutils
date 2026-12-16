@@ -6,6 +6,11 @@ import * as z from 'zod';
 import { formatWebhookIngestErrors } from '$common/github/webhook_ingest.js';
 import { getWebhookServerUrl } from '$common/github/webhook_client.js';
 import { parseOwnerRepoFromRepositoryId } from '$common/github/pull_requests.js';
+import {
+  getCurrentUserPushedAfterReview,
+  getCurrentUserReviewRequestLabel,
+  getLatestSubmittedReviewAt,
+} from '$common/github/current_user_review.js';
 import { getReviewerPredicate, parseRequestedReviewers } from '$common/github/pr_relevance.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
 import {
@@ -131,17 +136,6 @@ interface ResolvedProjectRepoContext {
   config: Awaited<ReturnType<typeof getServerContext>>['config'];
   parsedProjectId: number;
   ownerRepo: ReturnType<typeof parseOwnerRepoFromRepositoryId>;
-}
-
-function getCurrentUserPushedAfterReview(pr: PrStatusDetail, username: string | null): boolean {
-  if (!username || !pr.status.latest_commit_pushed_at) {
-    return false;
-  }
-  const latestReviewAt = getLatestSubmittedReviewAt(pr, username);
-  if (latestReviewAt === null) {
-    return false;
-  }
-  return pr.status.latest_commit_pushed_at > latestReviewAt;
 }
 
 function getCurrentUserNeedsReviewRequest(pr: PrStatusDetail, username: string | null): boolean {
@@ -295,68 +289,6 @@ function sortReviewingProjectPrs(prs: EnrichedProjectPr[]): EnrichedProjectPr[] 
 function reviewRequestedSortKey(requestedAt: string | null): number {
   const time = requestedAt ? Date.parse(requestedAt) : NaN;
   return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
-}
-
-function getLatestSubmittedReviewAt(pr: PrStatusDetail, username: string): string | null {
-  const normalizedUsername = normalizeGitHubUsername(username);
-  let latest: string | null = null;
-
-  for (const review of pr.reviews) {
-    if (review.state === 'PENDING') {
-      continue;
-    }
-    if (normalizeGitHubUsername(review.author) !== normalizedUsername) {
-      continue;
-    }
-    if (review.submitted_at == null) {
-      continue;
-    }
-    if (latest === null || review.submitted_at > latest) {
-      latest = review.submitted_at;
-    }
-  }
-
-  return latest;
-}
-
-function getCurrentUserReviewRequestLabel(
-  pr: PrStatusDetail,
-  username: string | null
-): string | null {
-  if (!username) {
-    return null;
-  }
-
-  const normalizedUsername = normalizeGitHubUsername(username);
-  const request = pr.reviewRequests.find(
-    (row) => normalizeGitHubUsername(row.reviewer) === normalizedUsername
-  );
-  const lastReviewAt = getLatestSubmittedReviewAt(pr, username);
-  if (!request) {
-    const snapshotRequested = parseRequestedReviewers(pr.status.requested_reviewers).some(
-      (reviewer) => normalizeGitHubUsername(reviewer) === normalizedUsername
-    );
-    if (snapshotRequested && lastReviewAt === null) {
-      return 'Review Requested';
-    }
-    return null;
-  }
-
-  if (request.requested_at === null) {
-    return null;
-  }
-
-  const isCurrentlyRequested =
-    request.removed_at === null || request.requested_at > request.removed_at;
-  if (!isCurrentlyRequested) {
-    return null;
-  }
-
-  if (lastReviewAt === null) {
-    return 'Review Requested';
-  }
-
-  return request.requested_at > lastReviewAt ? 'Review Requested' : null;
 }
 
 function getCurrentUserReviewRequestedAt(

@@ -293,7 +293,7 @@
           "maximum": 3600
         },
         "prepare": {
-          "description": "Start a background agent that reads each new conversation and drafts a reply (default true)",
+          "description": "Start a background agent automatically for each new conversation, to read it and draft a reply (default false: only when you ask for it)",
           "type": "boolean"
         },
         "executor": {
@@ -377,6 +377,26 @@
             ],
             "additionalProperties": false
           }
+        },
+        "kbIntegration": {
+          "description": "The agent that handles the Boardflow KB integration queue. It runs in boardflowDelegation.project.",
+          "type": "object",
+          "properties": {
+            "executor": {
+              "description": "Executor for KB integration runs (default claude-code)",
+              "type": "string",
+              "enum": [
+                "claude-code",
+                "codex-cli"
+              ]
+            },
+            "model": {
+              "description": "Model for KB integration runs (default opus for claude-code)",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

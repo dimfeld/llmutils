@@ -15,6 +15,7 @@ import {
   getBoardflowInboxThread,
   heartbeatBoardflowInboxPreparation,
   listBoardflowInboxItemsForThread,
+  resolveBoardflowInboxPreparation,
 } from '../db/boardflow_inbox.js';
 import { getDatabase } from '../db/database.js';
 import { getProjectById } from '../db/project.js';
@@ -147,6 +148,8 @@ export async function handleBoardflowInboxPrepareCommand(
           items,
           userName: me?.person?.display_name ?? null,
           issuePullRequests,
+          instructions: threadRow.prep_instructions,
+          previousDraft: resolveBoardflowInboxPreparation(threadRow, items).draftReply,
         });
 
         const executor = buildExecutorAndLog(

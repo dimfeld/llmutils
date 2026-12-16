@@ -29,6 +29,7 @@
     label = undefined,
     dialogTitle = undefined,
     buildInitialPrompt = undefined,
+    onTrunkChatStarted = undefined,
   }: {
     target: ChatTarget;
     returnTo?: string;
@@ -46,6 +47,8 @@
      * the item that the chat is about.
      */
     buildInitialPrompt?: (request: string | undefined) => string;
+    /** Called with the chat ID when a trunk chat started. */
+    onTrunkChatStarted?: (chatId: string) => void;
   } = $props();
 
   let subject = $derived('planUuid' in target ? 'plan' : 'trunkChat' in target ? 'trunk' : 'PR');
@@ -139,6 +142,7 @@
                 ? { prUrl: result.prUrl }
                 : null;
         chatDialogOpen = false;
+        if ('trunkChat' in launchTarget && 'chatId' in result) onTrunkChatStarted?.(result.chatId);
       }
     } catch (err) {
       error = extractRemoteErrorMessage(err);

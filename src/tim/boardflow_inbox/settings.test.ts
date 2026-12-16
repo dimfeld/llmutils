@@ -32,7 +32,7 @@ describe('resolveBoardflowInboxSettings', () => {
     expect(resolveBoardflowInboxSettings({ boardflowInbox: { project: 3 } })).toEqual({
       project: 3,
       pollIntervalMs: 120_000,
-      prepare: true,
+      prepare: false,
       executor: 'codex-cli',
       model: DEFAULT_SHEPHERD_BOT_MODEL,
       autoStartChatForMentions: false,

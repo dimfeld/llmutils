@@ -287,6 +287,16 @@ export interface InboxUpdatedEvent {
   projectIds: number[];
 }
 
+/** A Boardflow inbox preparation that finished or failed. */
+export interface BoardflowPreparationFinishedEvent {
+  projectId: number;
+  /** The local ID of the inbox thread. */
+  threadId: number;
+  title: string;
+  failed: boolean;
+  text: string | null;
+}
+
 export type RateLimitProvider = 'claude' | 'codex';
 
 export interface RateLimitEntry {
@@ -323,6 +333,7 @@ export interface SessionClientEventMap {
   'session:dismissed': SessionDismissedEvent;
   'pr:updated': PrUpdatedEvent;
   'inbox:updated': InboxUpdatedEvent;
+  'boardflow:prep-finished': BoardflowPreparationFinishedEvent;
   'rate-limit:updated': RateLimitUpdatedEvent;
 }
 

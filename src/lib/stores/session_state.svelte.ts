@@ -431,6 +431,7 @@ export class SessionManager {
       'session:dismissed',
       'pr:updated',
       'inbox:updated',
+      'boardflow:prep-finished',
       'rate-limit:updated',
     ];
 

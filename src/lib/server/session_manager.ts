@@ -16,6 +16,7 @@ import {
 import type {
   SessionExecutorTerminationResult,
   SessionExecutorTerminationStatus,
+  BoardflowPreparationFinishedEvent,
 } from '$lib/types/session.js';
 import type {
   FileChangeItem,
@@ -186,6 +187,7 @@ export interface SessionManagerEvents {
   'session:dismissed': { connectionId: string };
   'pr:updated': { prUrls: string[]; projectIds: number[] };
   'inbox:updated': { projectIds: number[] };
+  'boardflow:prep-finished': BoardflowPreparationFinishedEvent;
   'rate-limit:updated': { state: RateLimitState };
 }
 
@@ -219,6 +221,7 @@ const SESSION_EVENT_NAMES: SessionEventName[] = [
   'session:dismissed',
   'pr:updated',
   'inbox:updated',
+  'boardflow:prep-finished',
   'rate-limit:updated',
 ];
 
@@ -1281,6 +1284,11 @@ export class SessionManager {
     }
 
     this.emit('inbox:updated', { projectIds });
+  }
+
+  /** Tell the web clients that the agent finished a Boardflow inbox preparation. */
+  emitBoardflowPreparationFinished(event: BoardflowPreparationFinishedEvent): void {
+    this.emit('boardflow:prep-finished', event);
   }
 
   private emit<T extends SessionEventName>(eventName: T, payload: SessionManagerEvents[T]): void {

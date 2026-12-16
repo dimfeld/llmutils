@@ -11,6 +11,7 @@ export const DEFAULT_BOARDFLOW_INBOX_CHAT_EXECUTOR = 'claude-code';
 export interface BoardflowInboxSettings {
   project: number | string;
   pollIntervalMs: number;
+  /** Start a preparation for each new conversation. When false, only the user starts one. */
   prepare: boolean;
   executor: 'codex-cli' | 'claude-code';
   /** Undefined means the executor's default model. */
@@ -31,7 +32,7 @@ export function resolveBoardflowInboxSettings(
   return {
     project: inbox.project,
     pollIntervalMs: (inbox.pollIntervalSeconds ?? DEFAULT_BOARDFLOW_INBOX_POLL_SECONDS) * 1000,
-    prepare: inbox.prepare ?? true,
+    prepare: inbox.prepare ?? false,
     executor,
     // The shepherd bot default is a Codex model, so use it only for Codex.
     model: inbox.model ?? (executor === 'codex-cli' ? DEFAULT_SHEPHERD_BOT_MODEL : undefined),

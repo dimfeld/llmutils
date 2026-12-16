@@ -26,9 +26,14 @@ const mocks = vi.hoisted(() => {
     startCiFix: vi.fn(),
     goto: vi.fn(async (): Promise<void> => undefined),
     toast: {
+      info: vi.fn(),
       error: vi.fn(),
     },
-    pageState: { params: { projectId: '7' } },
+    pageState: {
+      params: { projectId: '7' },
+      url: new URL('http://localhost/projects/7/inbox'),
+    },
+    boardflowInbox: { visible: false, threads: [], snoozed: [] },
     sessionCallbacks,
     unsubscribe,
     sessionManager: {
@@ -85,15 +90,22 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
 // The Boardflow section is not configured in these tests, so it renders nothing.
 vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
   getBoardflowInbox: () => ({
-    current: { visible: false, threads: [] },
+    current: mocks.boardflowInbox,
     refresh: async (): Promise<void> => undefined,
   }),
   getBoardflowInboxChatOptions: () => ({ current: undefined }),
   markBoardflowInboxSeen: async (): Promise<void> => undefined,
-  dismissBoardflowInboxThread: async (): Promise<void> => undefined,
+  acknowledgeBoardflowInboxItems: async (): Promise<{ itemIds: number[] }> => ({ itemIds: [] }),
+  reopenBoardflowInboxItems: async (): Promise<void> => undefined,
+  snoozeBoardflowInbox: async (): Promise<void> => undefined,
+  markBoardflowInboxPrepSeen: async (): Promise<void> => undefined,
+  recordBoardflowInboxChat: async (): Promise<void> => undefined,
   prepareBoardflowInboxThread: async (): Promise<void> => undefined,
   refreshBoardflowInbox: async (): Promise<void> => undefined,
-  sendBoardflowInboxReply: async (): Promise<{ url: string }> => ({ url: '' }),
+  sendBoardflowInboxReply: async (): Promise<{ url: string; acknowledgeError: string | null }> => ({
+    url: '',
+    acknowledgeError: null,
+  }),
 }));
 
 vi.mock('svelte-sonner', () => ({
@@ -160,6 +172,7 @@ beforeEach(() => {
   mocks.toast.error.mockReset();
   mocks.sessionCallbacks.length = 0;
   mocks.pageState.params.projectId = '7';
+  mocks.pageState.url = new URL('http://localhost/projects/7/inbox');
 });
 
 afterEach(() => {
@@ -599,5 +612,21 @@ describe('inbox full page', () => {
     await expect.poll(() => mocks.startPrCiFix.mock.calls.length).toBe(2);
     await expect.element(page.getByText('Started', { exact: true })).toBeVisible();
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('removes the thread of a notification from the URL after the inbox handled it', async () => {
+    mocks.pageState.url = new URL('http://localhost/projects/7/inbox?thread=3&x=1');
+    mocks.boardflowInbox.visible = true;
+    try {
+      renderPage(null);
+      await vi.waitFor(() => expect(mocks.goto).toHaveBeenCalled());
+      const [url, options] = mocks.goto.mock.calls[0] as unknown as [URL, unknown];
+      expect(url.search).toBe('?x=1');
+      expect(options).toMatchObject({ replaceState: true });
+      // The thread is not in the inbox any more.
+      expect(mocks.toast.info).toHaveBeenCalled();
+    } finally {
+      mocks.boardflowInbox.visible = false;
+    }
   });
 });

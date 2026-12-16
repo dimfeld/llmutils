@@ -299,6 +299,7 @@ export function applySessionEvent<TEventName extends SessionClientEventName>(
     case 'pr:updated': {
       break;
     }
+    case 'boardflow:prep-finished':
     case 'inbox:updated': {
       break;
     }

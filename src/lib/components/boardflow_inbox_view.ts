@@ -118,3 +118,87 @@ export function hasNewBoardflowPreparation(
       thread.needsReply !== shown.needsReply)
   );
 }
+
+/**
+ * The parts of the inbox, in the order that they show:
+ * - `action`: conversations that can need a reply, and review requests.
+ * - `issue`: assignments and status changes of issues.
+ * - `update`: everything that needs nothing from the user. This part starts collapsed.
+ */
+export type BoardflowInboxGroup = 'action' | 'issue' | 'update';
+
+export const BOARDFLOW_INBOX_GROUPS: readonly BoardflowInboxGroup[] = ['action', 'issue', 'update'];
+
+export const BOARDFLOW_INBOX_GROUP_LABELS: Record<BoardflowInboxGroup, string> = {
+  action: 'Needs your reply or review',
+  issue: 'Issues',
+  update: 'Updates',
+};
+
+/** The part of the inbox that a thread belongs to. */
+export function groupBoardflowInboxThread(
+  thread: Pick<BoardflowInboxThreadView, 'kind' | 'needsReply' | 'prepUnseen' | 'pullRequest'>
+): BoardflowInboxGroup {
+  // The user asked for these results, so they must not be in the collapsed part.
+  if (thread.prepUnseen) return 'action';
+  switch (thread.kind) {
+    case 'review': {
+      const status = thread.pullRequest?.status;
+      const reviewed =
+        status?.currentUserReview === 'approved' || status?.currentUserReview === 'reviewed';
+      return status && (status.state !== 'open' || reviewed) ? 'update' : 'action';
+    }
+    case 'conversation':
+      return thread.needsReply === false ? 'update' : 'action';
+    case 'issue':
+      return 'issue';
+    default:
+      return 'update';
+  }
+}
+
+/**
+ * The part that shows a thread during one visit. A conversation can move up, but not down: a
+ * thread must not go into the collapsed part while the user looks at it.
+ */
+export function stableBoardflowInboxGroup(
+  thread: Parameters<typeof groupBoardflowInboxThread>[0],
+  previous: BoardflowInboxGroup | undefined
+): BoardflowInboxGroup {
+  const group = groupBoardflowInboxThread(thread);
+  if (previous === undefined || thread.kind === 'review') return group;
+  return BOARDFLOW_INBOX_GROUPS.indexOf(previous) < BOARDFLOW_INBOX_GROUPS.indexOf(group)
+    ? previous
+    : group;
+}
+
+export interface BoardflowSnoozeOption {
+  label: string;
+  until: Date;
+}
+
+const MORNING_HOUR = 9;
+
+/** The times that the Snooze menu offers, in the time zone of the browser. */
+export function getBoardflowSnoozeOptions(now: Date): BoardflowSnoozeOption[] {
+  const morningIn = (days: number): Date =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, MORNING_HOUR);
+  // Sunday is 0. On a Monday, the next Monday is in seven days.
+  const daysToMonday = (8 - now.getDay()) % 7 || 7;
+  return [
+    { label: '1 hour', until: new Date(now.getTime() + 60 * 60 * 1000) },
+    { label: '4 hours', until: new Date(now.getTime() + 4 * 60 * 60 * 1000) },
+    { label: 'Tomorrow morning', until: morningIn(1) },
+    { label: 'Next Monday', until: morningIn(daysToMonday) },
+  ];
+}
+
+export function formatBoardflowSnoozeTime(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}

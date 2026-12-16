@@ -171,6 +171,13 @@ function ensureBoardflowInboxRunner(db: Database, config: TimConfig): boolean {
         // The session manager may not be initialized yet.
       }
     },
+    onPreparationFinished: (preparation) => {
+      try {
+        getSessionManager().emitBoardflowPreparationFinished(preparation);
+      } catch {
+        // The session manager may not be initialized yet.
+      }
+    },
   });
   runner.start();
   setBoardflowInboxRunner(runner);

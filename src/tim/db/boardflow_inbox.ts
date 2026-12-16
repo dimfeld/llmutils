@@ -55,7 +55,19 @@ export interface BoardflowInboxThreadRow {
   draft_reply: string | null;
   context_notes: string | null;
   needs_reply: number | null;
+  /** The highest local item ID that the stored results (summary, draft, ...) cover. */
+  result_item_id: number | null;
+  /** What the user asked for in the draft, such as "say no, but offer next week". */
+  prep_instructions: string | null;
+  /** 1 when a preparation finished or failed, and the user did not look at it yet. */
+  prep_unseen: number;
+  /** 1 when a preparation finished or failed, and the web server did not announce it yet. */
+  prep_notify: number;
   chat_id: string | null;
+  /** The highest local item ID that was open when the last chat started. */
+  chat_item_id: number | null;
+  /** The thread is not in the inbox until this time, or until it gets a new item. */
+  snoozed_until: string | null;
   reply_sent_at: string | null;
   reply_url: string | null;
   created_at: string;
@@ -85,6 +97,8 @@ export interface BoardflowInboxItemRow {
   /** When the user saw the item in the tim inbox. Unseen items show a dot on the Inbox tab. */
   seen_at: string | null;
   acknowledged_at: string | null;
+  /** When the user undid the acknowledgement in tim. */
+  reopened_at: string | null;
   created_at: string;
 }
 
@@ -137,12 +151,15 @@ export interface SyncBoardflowInboxResult {
  * Store the open inbox items that Boardflow returned. When `complete` is true, the list has
  * all open items, so local items that are not in it are marked as acknowledged (the user
  * handled them somewhere else). Items from the user are skipped except assignments.
+ *
+ * `listedAt` is the time when the request to Boardflow started. The list can miss what the user
+ * did in tim after that time, so an item that was acknowledged or reopened later keeps its state.
  */
 export function syncBoardflowInboxItems(
   db: Database,
   projectId: number,
   items: readonly BoardflowInboxItem[],
-  options: { complete: boolean; selfPersonId?: string | null }
+  options: { complete: boolean; selfPersonId?: string | null; listedAt?: string }
 ): SyncBoardflowInboxResult {
   return db
     .transaction((): SyncBoardflowInboxResult => {
@@ -171,6 +188,9 @@ export function syncBoardflowInboxItems(
       const findItem = db.prepare(
         `SELECT id, thread_row_id, acknowledged_at, board_read_at, detail, actor_label
          FROM boardflow_inbox_item WHERE project_id = ? AND board_item_id = ?`
+      );
+      const wakeThread = db.prepare(
+        'UPDATE boardflow_inbox_thread SET snoozed_until = NULL WHERE id = ?'
       );
       const insertItem = db.prepare(`
         INSERT INTO boardflow_inbox_item (
@@ -248,10 +268,14 @@ export function syncBoardflowInboxItems(
             item.created_at,
             item.read_at
           );
+          wakeThread.run(threadRow.id);
           newItems += 1;
           changed = true;
           touchedThreads.add(threadRow.id);
         } else if (existing.acknowledged_at !== null) {
+          if (options.listedAt && existing.acknowledged_at >= options.listedAt) {
+            continue;
+          }
           // Boardflow lists the item as open again, for example after an undo.
           db.prepare(
             'UPDATE boardflow_inbox_item SET acknowledged_at = NULL, board_read_at = ? WHERE id = ?'
@@ -272,7 +296,7 @@ export function syncBoardflowInboxItems(
       let acknowledgedItems = 0;
       const open = db
         .prepare(
-          `SELECT id, board_item_id, thread_row_id FROM boardflow_inbox_item
+          `SELECT id, board_item_id, thread_row_id, reopened_at FROM boardflow_inbox_item
            WHERE project_id = ? AND acknowledged_at IS NULL
              AND ?`
         )
@@ -280,12 +304,15 @@ export function syncBoardflowInboxItems(
         id: number;
         board_item_id: string;
         thread_row_id: number;
+        reopened_at: string | null;
       }>;
       const acknowledge = db.prepare(
         `UPDATE boardflow_inbox_item SET acknowledged_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
       );
       for (const row of open) {
-        if (!openIds.has(row.board_item_id)) {
+        const reopenedLater =
+          !!options.listedAt && row.reopened_at !== null && row.reopened_at >= options.listedAt;
+        if (!openIds.has(row.board_item_id) && !reopenedLater) {
           acknowledge.run(row.id);
           acknowledgedItems += 1;
           touchedThreads.add(row.thread_row_id);
@@ -400,17 +427,24 @@ export interface BoardflowInboxThreadWithItems {
   lastEventAt: string;
 }
 
-/** The threads that have open items, newest activity first. */
+/** SQL condition: the thread `t` is snoozed now. */
+const IS_SNOOZED = `(t.snoozed_until IS NOT NULL AND t.snoozed_until > ${SQL_NOW_ISO_UTC})`;
+
+/**
+ * The threads that have open items, newest activity first. Snoozed threads are not included,
+ * unless `snoozed` is true. Then only the snoozed threads are.
+ */
 export function listOpenBoardflowInboxThreads(
   db: Database,
-  projectId: number
+  projectId: number,
+  options: { snoozed?: boolean } = {}
 ): BoardflowInboxThreadWithItems[] {
   const threads = db
     .prepare(
       `SELECT t.*, MAX(i.board_created_at) AS last_event_at
        FROM boardflow_inbox_thread t
        JOIN boardflow_inbox_item i ON i.thread_row_id = t.id AND i.acknowledged_at IS NULL
-       WHERE t.project_id = ?
+       WHERE t.project_id = ? AND ${options.snoozed ? '' : 'NOT '}${IS_SNOOZED}
        GROUP BY t.id
        ORDER BY last_event_at DESC, t.id DESC`
     )
@@ -422,48 +456,123 @@ export function listOpenBoardflowInboxThreads(
   }));
 }
 
-/** Open items that the user did not see yet. All projects when `projectId` is omitted. */
+/**
+ * Open items that the user did not see yet, without those of snoozed threads. All projects when
+ * `projectId` is omitted.
+ */
 export function countUnseenBoardflowInboxItems(db: Database, projectId?: number): number {
   const row = db
     .prepare(
-      `SELECT COUNT(*) AS count FROM boardflow_inbox_item
-       WHERE acknowledged_at IS NULL AND seen_at IS NULL
-       ${projectId === undefined ? '' : 'AND project_id = ?'}`
+      `SELECT COUNT(*) AS count FROM boardflow_inbox_item i
+       JOIN boardflow_inbox_thread t ON t.id = i.thread_row_id
+       WHERE i.acknowledged_at IS NULL AND i.seen_at IS NULL AND NOT ${IS_SNOOZED}
+       ${projectId === undefined ? '' : 'AND i.project_id = ?'}`
     )
     .get(...(projectId === undefined ? [] : [projectId])) as { count: number };
   return row.count;
 }
 
-/** Mark all open items of the project as seen. Returns the number of changed items. */
+/**
+ * Mark the open items of the project as seen, without those of snoozed threads. Returns the
+ * number of changed items.
+ */
 export function markBoardflowInboxItemsSeen(db: Database, projectId: number): number {
   return db
     .prepare(
       `UPDATE boardflow_inbox_item SET seen_at = ${SQL_NOW_ISO_UTC}
-       WHERE project_id = ? AND seen_at IS NULL AND acknowledged_at IS NULL`
+       WHERE project_id = ? AND seen_at IS NULL AND acknowledged_at IS NULL
+         AND thread_row_id NOT IN (SELECT t.id FROM boardflow_inbox_thread t WHERE ${IS_SNOOZED})`
     )
     .run(projectId).changes;
 }
 
-/** Mark the open items of a thread as acknowledged. Returns their Boardflow IDs. */
-export function markBoardflowInboxThreadAcknowledged(
+/**
+ * Hide a thread until the given time (ISO 8601, UTC). Its items count as not seen, so the dot
+ * shows when the thread comes back. Null ends the snooze. Returns false for an unknown thread.
+ */
+export function snoozeBoardflowInboxThread(
   db: Database,
+  projectId: number,
   threadRowId: number,
-  boardItemIds?: readonly string[]
-): string[] {
+  until: string | null
+): boolean {
   return db
-    .transaction((): string[] => {
-      const open = listBoardflowInboxItemsForThread(db, threadRowId, { openOnly: true }).filter(
-        (item) => !boardItemIds || boardItemIds.includes(item.board_item_id)
-      );
-      const update = db.prepare(
-        `UPDATE boardflow_inbox_item SET acknowledged_at = ${SQL_NOW_ISO_UTC}, seen_at = COALESCE(seen_at, ${SQL_NOW_ISO_UTC}) WHERE id = ?`
-      );
-      for (const item of open) {
-        update.run(item.id);
+    .transaction((): boolean => {
+      const found =
+        db
+          .prepare(
+            `UPDATE boardflow_inbox_thread SET snoozed_until = ?, updated_at = ${SQL_NOW_ISO_UTC}
+             WHERE id = ? AND project_id = ?`
+          )
+          .run(until, threadRowId, projectId).changes > 0;
+      if (found && until !== null) {
+        db.prepare(
+          `UPDATE boardflow_inbox_item SET seen_at = NULL
+           WHERE thread_row_id = ? AND acknowledged_at IS NULL`
+        ).run(threadRowId);
       }
-      return open.map((item) => item.board_item_id);
+      return found;
     })
     .immediate();
+}
+
+/** The given items (local IDs) of the project, oldest first. Unknown IDs are ignored. */
+export function getBoardflowInboxItemsByIds(
+  db: Database,
+  projectId: number,
+  itemIds: readonly number[]
+): BoardflowInboxItemRow[] {
+  return db
+    .prepare(
+      `SELECT * FROM boardflow_inbox_item
+       WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))
+       ORDER BY board_created_at, id`
+    )
+    .all(projectId, JSON.stringify(itemIds)) as BoardflowInboxItemRow[];
+}
+
+/** Mark items (local IDs) as acknowledged. */
+export function markBoardflowInboxItemsAcknowledged(
+  db: Database,
+  itemIds: readonly number[]
+): void {
+  db.transaction((): void => {
+    const update = db.prepare(
+      `UPDATE boardflow_inbox_item
+       SET acknowledged_at = ${SQL_NOW_ISO_UTC}, seen_at = COALESCE(seen_at, ${SQL_NOW_ISO_UTC})
+       WHERE id = ? AND acknowledged_at IS NULL`
+    );
+    for (const id of itemIds) {
+      update.run(id);
+    }
+    updateThreadKindsOfItems(db, itemIds);
+  }).immediate();
+}
+
+/** Put acknowledged items (local IDs) back in the inbox. */
+export function reopenBoardflowInboxItems(db: Database, itemIds: readonly number[]): void {
+  db.transaction((): void => {
+    const update = db.prepare(
+      `UPDATE boardflow_inbox_item SET acknowledged_at = NULL, reopened_at = ${SQL_NOW_ISO_UTC}
+       WHERE id = ?`
+    );
+    for (const id of itemIds) {
+      update.run(id);
+    }
+    updateThreadKindsOfItems(db, itemIds);
+  }).immediate();
+}
+
+function updateThreadKindsOfItems(db: Database, itemIds: readonly number[]): void {
+  const threads = db
+    .prepare(
+      `SELECT DISTINCT thread_row_id AS id FROM boardflow_inbox_item
+       WHERE id IN (SELECT value FROM json_each(?))`
+    )
+    .all(JSON.stringify(itemIds)) as Array<{ id: number }>;
+  for (const { id } of threads) {
+    updateThreadKind(db, id);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +589,114 @@ const OPEN_MESSAGE_ITEM_EXISTS = `EXISTS (
     AND mi.message_id IS NOT NULL
 )`;
 
+/** What the inbox shows of the preparation of a thread. */
+export interface BoardflowInboxPreparationState {
+  status: BoardflowInboxPrepStatus;
+  error: string | null;
+  summary: string | null;
+  question: string | null;
+  draftReply: string | null;
+  contextNotes: string | null;
+  needsReply: boolean | null;
+  /** True when a message arrived after the results were made. */
+  hasNewerMessages: boolean;
+}
+
+/**
+ * The preparation of a thread for its open items. The row keeps the results after the thread is
+ * handled, so that an undo brings them back. Thus the results apply only while a message that
+ * they cover is open. Without this check, a new message would show the draft for an old one.
+ */
+export function resolveBoardflowInboxPreparation(
+  thread: BoardflowInboxThreadRow,
+  openItems: ReadonlyArray<Pick<BoardflowInboxItemRow, 'id' | 'message_id'>>
+): BoardflowInboxPreparationState {
+  const messageItemIds = openItems.filter((item) => item.message_id !== null).map(({ id }) => id);
+  const covers = (itemId: number | null): boolean =>
+    itemId !== null && messageItemIds.some((id) => id <= itemId);
+  const hasResults = covers(thread.result_item_id);
+
+  let status: BoardflowInboxPrepStatus = thread.prep_status;
+  if (
+    messageItemIds.length === 0 ||
+    (status === 'ready' && !hasResults) ||
+    (status === 'failed' && !covers(thread.prepared_item_id))
+  ) {
+    status = 'none';
+  }
+  return {
+    status,
+    error: status === 'failed' ? thread.prep_error : null,
+    summary: hasResults ? thread.summary : null,
+    question: hasResults ? thread.question : null,
+    draftReply: hasResults ? thread.draft_reply : null,
+    contextNotes: hasResults ? thread.context_notes : null,
+    needsReply: !hasResults || thread.needs_reply === null ? null : thread.needs_reply === 1,
+    hasNewerMessages: hasResults && messageItemIds.some((id) => id > thread.result_item_id!),
+  };
+}
+
+/**
+ * SQL condition: the last finished preparation of the thread `t` covers a message that is open.
+ */
+const FINISHED_PREPARATION_APPLIES = `(t.prep_status IN ('ready', 'failed') AND EXISTS (
+  SELECT 1 FROM boardflow_inbox_item fi
+  WHERE fi.thread_row_id = t.id AND fi.acknowledged_at IS NULL AND fi.message_id IS NOT NULL
+    AND fi.id <= t.prepared_item_id
+))`;
+
+/** Threads whose preparation finished or failed, and that the user did not look at yet. */
+export function countUnseenBoardflowInboxPreparations(db: Database, projectId: number): number {
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM boardflow_inbox_thread t
+         WHERE t.project_id = ? AND t.prep_unseen = 1 AND ${FINISHED_PREPARATION_APPLIES}`
+      )
+      .get(projectId) as { count: number }
+  ).count;
+}
+
+export function markBoardflowInboxPreparationSeen(
+  db: Database,
+  projectId: number,
+  threadRowId: number
+): boolean {
+  return (
+    db
+      .prepare(
+        `UPDATE boardflow_inbox_thread SET prep_unseen = 0
+         WHERE id = ? AND project_id = ? AND prep_unseen = 1`
+      )
+      .run(threadRowId, projectId).changes > 0
+  );
+}
+
+/**
+ * The threads whose preparation finished or failed since the last call. Each one is returned
+ * one time, so that the user gets one notification.
+ */
+export function takeFinishedBoardflowInboxPreparations(
+  db: Database,
+  projectId: number
+): BoardflowInboxThreadRow[] {
+  return db
+    .transaction((): BoardflowInboxThreadRow[] => {
+      const threads = db
+        .prepare(
+          `SELECT t.* FROM boardflow_inbox_thread t
+           WHERE t.project_id = ? AND t.prep_notify = 1 AND ${FINISHED_PREPARATION_APPLIES}
+           ORDER BY t.id`
+        )
+        .all(projectId) as BoardflowInboxThreadRow[];
+      db.prepare(
+        `UPDATE boardflow_inbox_thread SET prep_notify = 0 WHERE project_id = ? AND prep_notify = 1`
+      ).run(projectId);
+      return threads;
+    })
+    .immediate();
+}
+
 /**
  * Queue a preparation for each conversation thread that has open message items that the last
  * preparation did not cover. Items without a message, such as status changes or assignments,
@@ -488,7 +705,8 @@ const OPEN_MESSAGE_ITEM_EXISTS = `EXISTS (
 export function queueBoardflowInboxPreparations(db: Database, projectId: number): number {
   return db
     .prepare(
-      `UPDATE boardflow_inbox_thread SET prep_status = 'pending', updated_at = ${SQL_NOW_ISO_UTC}
+      `UPDATE boardflow_inbox_thread SET prep_status = 'pending', prep_instructions = NULL,
+         updated_at = ${SQL_NOW_ISO_UTC}
        WHERE project_id = ?
          AND kind = 'conversation'
          AND thread_id IS NOT NULL
@@ -506,18 +724,23 @@ export function queueBoardflowInboxPreparations(db: Database, projectId: number)
 
 /**
  * Ask for a preparation of one thread, for example from the UI. False when it is running or
- * when the thread has no open message items (nothing for the agent to answer).
+ * when the thread has no open message items (nothing for the agent to answer). `instructions`
+ * tell the agent what the user wants in the reply.
  */
-export function requestBoardflowInboxPreparation(db: Database, threadRowId: number): boolean {
+export function requestBoardflowInboxPreparation(
+  db: Database,
+  threadRowId: number,
+  instructions: string | null = null
+): boolean {
   return (
     db
       .prepare(
         `UPDATE boardflow_inbox_thread SET prep_status = 'pending', prep_error = NULL,
-           updated_at = ${SQL_NOW_ISO_UTC}
+           prep_instructions = ?, prep_unseen = 0, updated_at = ${SQL_NOW_ISO_UTC}
          WHERE id = ? AND thread_id IS NOT NULL AND prep_status != 'running'
            AND ${OPEN_MESSAGE_ITEM_EXISTS}`
       )
-      .run(threadRowId).changes > 0
+      .run(instructions?.trim() || null, threadRowId).changes > 0
   );
 }
 
@@ -600,7 +823,10 @@ export interface BoardflowInboxPreparationResult {
   needsReply: boolean;
 }
 
-/** Store the result of a preparation. Returns false when the preparation is not running. */
+/**
+ * Store the result of a preparation. It ends a snooze, because the user asked for the result.
+ * Returns false when the preparation is not running.
+ */
 export function completeBoardflowInboxPreparation(
   db: Database,
   threadRowId: number,
@@ -610,7 +836,8 @@ export function completeBoardflowInboxPreparation(
     db
       .prepare(
         `UPDATE boardflow_inbox_thread SET prep_status = 'ready', prep_pid = NULL,
-           prepared_item_id = prep_item_id, prep_error = NULL,
+           prepared_item_id = prep_item_id, result_item_id = prep_item_id, prep_error = NULL,
+           prep_unseen = 1, prep_notify = 1, snoozed_until = NULL,
            summary = ?, question = ?, draft_reply = ?, context_notes = ?, needs_reply = ?,
            updated_at = ${SQL_NOW_ISO_UTC}
          WHERE id = ? AND prep_status = 'running'`
@@ -639,23 +866,36 @@ export function failBoardflowInboxPreparation(
     db
       .prepare(
         `UPDATE boardflow_inbox_thread SET prep_status = 'failed', prep_pid = NULL,
-           prepared_item_id = prep_item_id, prep_error = ?, updated_at = ${SQL_NOW_ISO_UTC}
+           prepared_item_id = prep_item_id, prep_error = ?,
+           prep_unseen = 1, prep_notify = 1, snoozed_until = NULL, updated_at = ${SQL_NOW_ISO_UTC}
          WHERE id = ? AND prep_status = 'running'`
       )
       .run(error, threadRowId).changes > 0
   );
 }
 
+/**
+ * Record that a chat about the open items of the thread started. Null means that it could not
+ * start: then tim does not try again for these items, and keeps the link to the last chat.
+ */
 export function setBoardflowInboxThreadChatId(
   db: Database,
   threadRowId: number,
-  chatId: string
+  chatId: string | null
 ): void {
   db.prepare(
-    `UPDATE boardflow_inbox_thread SET chat_id = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
+    `UPDATE boardflow_inbox_thread SET chat_id = COALESCE(?, chat_id),
+       chat_item_id = (SELECT MAX(i.id) FROM boardflow_inbox_item i
+                       WHERE i.thread_row_id = boardflow_inbox_thread.id),
+       updated_at = ${SQL_NOW_ISO_UTC}
+     WHERE id = ?`
   ).run(chatId, threadRowId);
 }
 
+/**
+ * Record a reply that was posted. The results of the preparation are removed, because the draft
+ * was used: it must not show again as a suggestion.
+ */
 export function recordBoardflowInboxReply(
   db: Database,
   threadRowId: number,
@@ -663,6 +903,9 @@ export function recordBoardflowInboxReply(
 ): void {
   db.prepare(
     `UPDATE boardflow_inbox_thread SET reply_sent_at = ${SQL_NOW_ISO_UTC}, reply_url = ?,
+       prep_status = CASE WHEN prep_status IN ('ready', 'failed') THEN 'none' ELSE prep_status END,
+       result_item_id = NULL, summary = NULL, question = NULL, draft_reply = NULL,
+       context_notes = NULL, needs_reply = NULL, prep_error = NULL, prep_unseen = 0,
        updated_at = ${SQL_NOW_ISO_UTC}
      WHERE id = ?`
   ).run(replyUrl, threadRowId);
@@ -694,8 +937,8 @@ export function countOpenBoardflowInboxMessageItems(db: Database, threadRowId: n
 }
 
 /**
- * Threads whose preparation is ready, that have an open direct mention and need a reply, and
- * that have no chat yet. The runner starts a chat for them when the setting is on.
+ * Threads whose ready preparation says that a direct mention needs a reply, when no chat started
+ * since that mention came in. The runner starts a chat for them when the setting is on.
  */
 export function listBoardflowInboxThreadsNeedingChat(
   db: Database,
@@ -704,11 +947,11 @@ export function listBoardflowInboxThreadsNeedingChat(
   return db
     .prepare(
       `SELECT * FROM boardflow_inbox_thread t
-       WHERE t.project_id = ? AND t.prep_status = 'ready' AND t.chat_id IS NULL
-         AND t.needs_reply = 1 AND t.reply_sent_at IS NULL
+       WHERE t.project_id = ? AND t.prep_status = 'ready' AND t.needs_reply = 1
          AND EXISTS (
            SELECT 1 FROM boardflow_inbox_item i
            WHERE i.thread_row_id = t.id AND i.acknowledged_at IS NULL AND i.reason = 'mention'
+             AND i.id <= t.result_item_id AND i.id > COALESCE(t.chat_item_id, 0)
          )
        ORDER BY t.id`
     )

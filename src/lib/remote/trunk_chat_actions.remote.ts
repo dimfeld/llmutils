@@ -1,11 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import { command } from '$app/server';
+import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { getServerContext } from '$lib/server/init.js';
+import {
+  loadChatExecutorOptionsForProject,
+  loadChatPromptsForProject,
+} from '$lib/server/plans_browser.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { spawnTrunkChatProcess } from '$lib/server/plan_actions.js';
+
+/** The data for the Trunk Chat button. A project without a primary workspace has no trunk chats. */
+export const getTrunkChatOptions = query(
+  z.object({ projectId: z.number().int().positive() }),
+  async ({ projectId }) => {
+    const { db } = await getServerContext();
+    if (!getPrimaryWorkspacePath(db, projectId)) {
+      return { available: false, chatExecutorOptions: [], chatPrompts: [] };
+    }
+    const [chatExecutorOptions, chatPrompts] = await Promise.all([
+      loadChatExecutorOptionsForProject(db, projectId),
+      loadChatPromptsForProject(db, projectId),
+    ]);
+    return { available: true, chatExecutorOptions, chatPrompts };
+  }
+);
 
 const startTrunkChatSchema = z.object({
   projectId: z.number().int().positive(),

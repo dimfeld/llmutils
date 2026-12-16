@@ -8,16 +8,24 @@ import {
   completeBoardflowInboxPreparation,
   countOpenBoardflowInboxMessageItems,
   countUnseenBoardflowInboxItems,
+  countUnseenBoardflowInboxPreparations,
   failBoardflowInboxPreparation,
   getBoardflowInboxThread,
+  listBoardflowInboxItemsForThread,
   listBoardflowInboxThreadsNeedingChat,
   listOpenBoardflowInboxThreads,
   markBoardflowInboxItemsSeen,
-  markBoardflowInboxThreadAcknowledged,
+  markBoardflowInboxItemsAcknowledged,
+  markBoardflowInboxPreparationSeen,
   queueBoardflowInboxPreparations,
+  recordBoardflowInboxReply,
+  reopenBoardflowInboxItems,
   requestBoardflowInboxPreparation,
+  resolveBoardflowInboxPreparation,
   setBoardflowInboxThreadChatId,
+  snoozeBoardflowInboxThread,
   syncBoardflowInboxItems,
+  takeFinishedBoardflowInboxPreparations,
 } from './boardflow_inbox.js';
 import { makeInboxItem, makeReviewRequestItem } from './boardflow_inbox_test_fixtures.js';
 import { openDatabase } from './database.js';
@@ -227,7 +235,10 @@ describe('Boardflow inbox DB', () => {
     expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);
 
     const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
-    expect(markBoardflowInboxThreadAcknowledged(db, thread.id)).toEqual(['in_1', 'in_2']);
+    markBoardflowInboxItemsAcknowledged(
+      db,
+      listBoardflowInboxItemsForThread(db, thread.id).map((item) => item.id)
+    );
     expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(0);
     expect(listOpenBoardflowInboxThreads(db, projectId)).toEqual([]);
   });
@@ -437,5 +448,177 @@ describe('Boardflow inbox DB', () => {
 
     setBoardflowInboxThreadChatId(db, needing[0].id, 'chat-1');
     expect(listBoardflowInboxThreadsNeedingChat(db, projectId)).toEqual([]);
+
+    // A chat that could not start keeps the link to the last one.
+    setBoardflowInboxThreadChatId(db, needing[0].id, null);
+    expect(getBoardflowInboxThread(db, needing[0].id)?.chat_id).toBe('chat-1');
+
+    // A later mention in the same thread needs a chat again, also after a reply.
+    recordBoardflowInboxReply(db, needing[0].id, 'https://board.example.com/r');
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_3')], { complete: true });
+    prepare(needing[0].id, 'A new draft');
+    expect(listBoardflowInboxThreadsNeedingChat(db, projectId).map((t) => t.thread_key)).toEqual([
+      't_q1',
+    ]);
+  });
+
+  /** Run a preparation of the thread to the end. */
+  function prepare(threadRowId: number, draftReply: string): void {
+    expect(requestBoardflowInboxPreparation(db, threadRowId)).toBe(true);
+    expect(claimNextBoardflowInboxPreparation(db, projectId)?.id).toBe(threadRowId);
+    completeBoardflowInboxPreparation(db, threadRowId, {
+      summary: 's',
+      question: 'q',
+      draftReply,
+      contextNotes: null,
+      needsReply: true,
+    });
+  }
+
+  function shownPreparation(
+    threadRowId: number
+  ): ReturnType<typeof resolveBoardflowInboxPreparation> {
+    return resolveBoardflowInboxPreparation(
+      getBoardflowInboxThread(db, threadRowId)!,
+      listBoardflowInboxItemsForThread(db, threadRowId, { openOnly: true })
+    );
+  }
+
+  test('results show only while a message that they cover is open', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const { thread, items } = listOpenBoardflowInboxThreads(db, projectId)[0];
+    prepare(thread.id, 'Draft for in_1');
+    expect(shownPreparation(thread.id)).toMatchObject({
+      status: 'ready',
+      draftReply: 'Draft for in_1',
+      hasNewerMessages: false,
+    });
+
+    // A second message while the first one is open: the draft can still be useful.
+    const second = makeInboxItem('in_2', { createdAt: '2026-12-01T11:00:00Z' });
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1'), second], { complete: true });
+    expect(shownPreparation(thread.id)).toMatchObject({ status: 'ready', hasNewerMessages: true });
+
+    // After the first message is handled, the draft does not answer anything that is open.
+    markBoardflowInboxItemsAcknowledged(db, [items[0].id]);
+    expect(shownPreparation(thread.id)).toMatchObject({
+      status: 'none',
+      summary: null,
+      draftReply: null,
+    });
+
+    // An undo brings it back.
+    reopenBoardflowInboxItems(db, [items[0].id]);
+    expect(shownPreparation(thread.id).draftReply).toBe('Draft for in_1');
+
+    // A failed second preparation does not make the old draft valid for the new message.
+    requestBoardflowInboxPreparation(db, thread.id);
+    claimNextBoardflowInboxPreparation(db, projectId);
+    failBoardflowInboxPreparation(db, thread.id, 'agent crashed');
+    markBoardflowInboxItemsAcknowledged(db, [items[0].id]);
+    expect(shownPreparation(thread.id)).toMatchObject({
+      status: 'failed',
+      error: 'agent crashed',
+      draftReply: null,
+    });
+  });
+
+  test('a reply removes the draft, also when the items stay open', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    prepare(thread.id, 'Draft');
+    recordBoardflowInboxReply(db, thread.id, 'https://board.example.com/r');
+    expect(shownPreparation(thread.id)).toMatchObject({ status: 'none', draftReply: null });
+    expect(countUnseenBoardflowInboxPreparations(db, projectId)).toBe(0);
+  });
+
+  test('a finished preparation is announced one time and stays unseen until the user looks', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    requestBoardflowInboxPreparation(db, thread.id, '  Say no  ');
+    expect(getBoardflowInboxThread(db, thread.id)?.prep_instructions).toBe('Say no');
+    expect(takeFinishedBoardflowInboxPreparations(db, projectId)).toEqual([]);
+    prepare(thread.id, 'Draft');
+
+    expect(takeFinishedBoardflowInboxPreparations(db, projectId).map((t) => t.id)).toEqual([
+      thread.id,
+    ]);
+    expect(takeFinishedBoardflowInboxPreparations(db, projectId)).toEqual([]);
+
+    expect(countUnseenBoardflowInboxPreparations(db, projectId)).toBe(1);
+    expect(markBoardflowInboxPreparationSeen(db, projectId + 1, thread.id)).toBe(false);
+    expect(markBoardflowInboxPreparationSeen(db, projectId, thread.id)).toBe(true);
+    expect(countUnseenBoardflowInboxPreparations(db, projectId)).toBe(0);
+
+    // The user handled the thread before tim announced the result.
+    prepare(thread.id, 'Draft 2');
+    syncBoardflowInboxItems(db, projectId, [], { complete: true });
+    expect(takeFinishedBoardflowInboxPreparations(db, projectId)).toEqual([]);
+    expect(countUnseenBoardflowInboxPreparations(db, projectId)).toBe(0);
+  });
+
+  test('a snoozed thread comes back at the time, on a new item, or when the agent is done', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    markBoardflowInboxItemsSeen(db, projectId);
+    const thread = listOpenBoardflowInboxThreads(db, projectId)[0].thread;
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const open = (): number => listOpenBoardflowInboxThreads(db, projectId).length;
+    const snoozed = (): number =>
+      listOpenBoardflowInboxThreads(db, projectId, { snoozed: true }).length;
+
+    expect(snoozeBoardflowInboxThread(db, projectId + 1, thread.id, later)).toBe(false);
+    expect(snoozeBoardflowInboxThread(db, projectId, thread.id, later)).toBe(true);
+    expect([open(), snoozed()]).toEqual([0, 1]);
+    // No dot while it is snoozed, and a visit to the inbox does not mark it as seen.
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(0);
+    expect(markBoardflowInboxItemsSeen(db, projectId)).toBe(0);
+
+    // The time is over: the thread and the dot are back.
+    const past = new Date(Date.now() - 1000).toISOString();
+    db.prepare('UPDATE boardflow_inbox_thread SET snoozed_until = ?').run(past);
+    expect([open(), snoozed()]).toEqual([1, 0]);
+    expect(countUnseenBoardflowInboxItems(db, projectId)).toBe(1);
+
+    // The same items do not end a snooze, but a new one does.
+    snoozeBoardflowInboxThread(db, projectId, thread.id, later);
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    expect(snoozed()).toBe(1);
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1'), makeInboxItem('in_2')], {
+      complete: true,
+    });
+    expect(open()).toBe(1);
+
+    snoozeBoardflowInboxThread(db, projectId, thread.id, later);
+    prepare(thread.id, 'Draft');
+    expect(open()).toBe(1);
+
+    snoozeBoardflowInboxThread(db, projectId, thread.id, later);
+    snoozeBoardflowInboxThread(db, projectId, thread.id, null);
+    expect(open()).toBe(1);
+  });
+
+  test('a list that Boardflow made before a user action does not undo the action', () => {
+    syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
+    const { items } = listOpenBoardflowInboxThreads(db, projectId)[0];
+    const before = new Date(Date.now() - 1000).toISOString();
+    const after = new Date(Date.now() + 1000).toISOString();
+
+    markBoardflowInboxItemsAcknowledged(db, [items[0].id]);
+    const sync = (listed: string[], listedAt: string): number => {
+      syncBoardflowInboxItems(
+        db,
+        projectId,
+        listed.map((id) => makeInboxItem(id)),
+        { complete: true, listedAt }
+      );
+      return listOpenBoardflowInboxThreads(db, projectId).length;
+    };
+    expect(sync(['in_1'], before)).toBe(0);
+    expect(sync(['in_1'], after)).toBe(1);
+
+    markBoardflowInboxItemsAcknowledged(db, [items[0].id]);
+    reopenBoardflowInboxItems(db, [items[0].id]);
+    expect(sync([], before)).toBe(1);
+    expect(sync([], after)).toBe(0);
   });
 });
