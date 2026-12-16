@@ -146,6 +146,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     pullRequests: [],
     invalidPrUrls: [],
     issues: [],
+    linkedIssueUrls: [],
     prSummaryStatus: 'none',
     hasPlanPrLinks: false,
     docsUpdatedAt: null,
