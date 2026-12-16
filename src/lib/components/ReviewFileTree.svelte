@@ -11,8 +11,10 @@
     /** The file that the diff list shows at the top. */
     currentPath: string;
     onSelect: (path: string) => void;
+    /** Added and deleted line counts to show on the file rows. */
+    lineStatsByPath?: ReadonlyMap<string, { added: number; deleted: number }>;
     fileTitle?: (path: string) => string;
-    /** Extra content at the end of a file row. */
+    /** Extra content of a file row, before the line counts. */
     fileBadge?: Snippet<[string]>;
   }
 
@@ -21,6 +23,7 @@
     viewedFiles,
     currentPath,
     onSelect,
+    lineStatsByPath,
     fileTitle = (path) => path,
     fileBadge,
   }: Props = $props();
@@ -69,6 +72,7 @@
       </li>
     {:else}
       {@const viewed = viewedFiles.has(node.path)}
+      {@const stats = lineStatsByPath?.get(node.path)}
       <li>
         <button
           type="button"
@@ -88,6 +92,17 @@
               : ''}">{node.name}</span
           >
           {@render fileBadge?.(node.path)}
+          {#if stats && stats.added + stats.deleted > 0}
+            <!-- The tree is narrow, so a side without changes does not show. -->
+            <span class="flex shrink-0 gap-1 font-mono text-[10px] font-normal tabular-nums">
+              {#if stats.added > 0}
+                <span class="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
+              {/if}
+              {#if stats.deleted > 0}
+                <span class="text-red-600 dark:text-red-400">-{stats.deleted}</span>
+              {/if}
+            </span>
+          {/if}
         </button>
       </li>
     {/if}

@@ -104,4 +104,37 @@ describe('ReviewGuideView diff layout toggle', () => {
 
     await expect.element(page.getByTestId('diff-stub')).toHaveAttribute('data-virtualize', 'false');
   });
+
+  test('shows line counts in the file tree of the Files tab', async () => {
+    render(ReviewGuideView, {
+      props: {
+        review: makeReview(),
+        issues: [],
+        projectId: '1',
+        backHref: '/projects/1/plans/plan-uuid-1',
+        backLabel: 'Back to plan #7001',
+        reviewFiles: [
+          {
+            path: 'src/app.ts',
+            oldPath: null,
+            kind: 'changed',
+            changeType: 'modified',
+            patch: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,2 @@\n-old\n+new\n+more\n',
+            oldContent: null,
+            newContent: null,
+          },
+        ],
+      },
+    });
+
+    await page.getByText('Files (1)').click();
+    await expect
+      .poll(() =>
+        document
+          .querySelector('[data-tree-file-path="src/app.ts"]')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim()
+      )
+      .toBe('app.ts +2 -1');
+  });
 });

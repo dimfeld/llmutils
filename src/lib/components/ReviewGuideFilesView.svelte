@@ -4,11 +4,11 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { tick, type Snippet } from 'svelte';
   import Diff from '$lib/components/Diff.svelte';
-  import { collectChangedLines } from '$common/review_guide_patch.js';
   import type { TocEntry } from '$lib/utils/markdown_parser.js';
   import type { FileTreeGroup } from '$lib/utils/review_file_tree.js';
   import {
     buildFullFileDiff,
+    lineStats,
     type FileCoverage,
     type ReviewFileEntry,
   } from '$lib/utils/review_guide_files.js';
@@ -206,12 +206,6 @@
 
   function isOpen(path: string): boolean {
     return openOverrides[path] ?? !(viewedFiles.has(path) || closedByDefault?.has(path));
-  }
-
-  function lineStats(entry: ReviewFileEntry): { added: number; deleted: number } {
-    if (!entry.patchFile) return { added: 0, deleted: 0 };
-    const { added, deleted } = collectChangedLines(entry.patchFile.hunks);
-    return { added: added.size, deleted: deleted.size };
   }
 
   function changeLabel(entry: ReviewFileEntry): string {

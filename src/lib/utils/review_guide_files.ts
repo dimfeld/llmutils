@@ -44,6 +44,13 @@ export class ReviewFileIndex {
   }
 }
 
+/** The number of added and deleted lines of a file. Both are 0 without a text diff. */
+export function lineStats(entry: ReviewFileEntry): { added: number; deleted: number } {
+  if (!entry.patchFile) return { added: 0, deleted: 0 };
+  const { added, deleted } = collectChangedLines(entry.patchFile.hunks);
+  return { added: added.size, deleted: deleted.size };
+}
+
 function hasFullContents(entry: ReviewFileEntry): boolean {
   const { row } = entry;
   return (

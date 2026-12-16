@@ -129,6 +129,24 @@ describe('PrDiffView', () => {
     mocks.openPrDraftReview.mockResolvedValue({ reviewId: 7 });
   });
 
+  test('shows the added and deleted line counts in the file tree', async () => {
+    const diff = makeDiff();
+    const [added, mixed] = diff.files;
+    mixed.changeType = 'modified';
+    mixed.patch = `--- a/${mixed.path}\n+++ b/${mixed.path}\n@@ -1,2 +1,3 @@\n-old\n+one\n+two\n same\n`;
+    const binary = { ...added, path: 'src/c.png', patch: null };
+    renderView({ diff: { ...diff, files: [added, mixed, binary] }, threads: [] });
+
+    const row = (path: string): string | undefined =>
+      document
+        .querySelector(`[data-tree-file-path="${path}"]`)
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    await expect.poll(() => row('src/a.ts')).toBe('a.ts +3');
+    expect(row('src/b.ts')).toBe('b.ts +2 -1');
+    expect(row('src/c.png')).toBe('c.png');
+  });
+
   test('shows threads in the diff and goes between them with the keyboard', async () => {
     renderView();
     await openCommentList();

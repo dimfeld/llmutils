@@ -28,6 +28,7 @@
     buildExcerptDiff,
     buildExpandableGuideDiff,
     computeGuideCoverage,
+    lineStats,
     ReviewFileIndex,
   } from '$lib/utils/review_guide_files.js';
   import type { ReviewFileRow, ReviewViewedItemRow } from '$tim/db/review_file.js';
@@ -213,6 +214,9 @@
 
   let reviewGuideText = $derived(review.review_guide ?? '');
   let fileIndex = $derived(new ReviewFileIndex(reviewFiles));
+  let lineStatsByPath = $derived(
+    new Map(fileIndex.changed.map((entry) => [entry.row.path, lineStats(entry)]))
+  );
   let hasReviewFiles = $derived(fileIndex.changed.length > 0);
   let fileTree = $derived(buildReviewFileTree(fileIndex.changed.map((entry) => entry.row.path)));
   let parsedGuide = $derived(
@@ -1532,6 +1536,7 @@
               groups={fileTree}
               {viewedFiles}
               currentPath={visibleFilePath}
+              {lineStatsByPath}
               onSelect={handleFileTreeSelect}
               fileTitle={(path) => {
                 const uncovered = guideCoverage.get(path)?.uncoveredLineCount ?? 0;

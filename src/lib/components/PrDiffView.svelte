@@ -23,7 +23,7 @@
   } from '$lib/utils/pr_diff_threads.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { buildReviewFileTree } from '$lib/utils/review_file_tree.js';
-  import { ReviewFileIndex } from '$lib/utils/review_guide_files.js';
+  import { lineStats, ReviewFileIndex } from '$lib/utils/review_guide_files.js';
   import {
     threadDisplayLine,
     threadGithubLink,
@@ -101,6 +101,9 @@
   let fileIndex = $derived(new ReviewFileIndex(diff.files));
   let fileTree = $derived(buildReviewFileTree(diff.files.map((file) => file.path)));
   let patchHashes = $derived(new Map(diff.files.map((file) => [file.path, file.patchHash])));
+  let lineStatsByPath = $derived(
+    new Map(fileIndex.changed.map((entry) => [entry.row.path, lineStats(entry)]))
+  );
   let largeFiles = $derived(
     new Set(fileIndex.changed.filter(isLargeDiff).map((entry) => entry.row.path))
   );
@@ -490,6 +493,7 @@
             groups={fileTree}
             {viewedFiles}
             currentPath={visibleFilePath}
+            {lineStatsByPath}
             onSelect={selectFile}
           >
             {#snippet fileBadge(path)}
