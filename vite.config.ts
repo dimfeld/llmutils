@@ -69,6 +69,7 @@ export default defineConfig({
             instances: [{ browser: 'chromium', headless: true }],
           },
           env: playwrightTestEnv,
+          globalSetup: ['src/vitest-global-setup.ts'],
           include: ['src/**/*.svelte.e2e.{test,spec}.{js,ts}'],
           exclude: ['src/lib/server/**'],
         },
@@ -79,6 +80,7 @@ export default defineConfig({
         test: {
           name: 'server',
           environment: 'node',
+          globalSetup: ['src/vitest-global-setup.ts'],
           setupFiles: ['src/vitest-setup.ts'],
           env: {
             PATH: `${path.join(import.meta.dirname, 'test', 'mocks')}:${process.env.PATH || ''}`,

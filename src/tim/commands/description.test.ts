@@ -1,5 +1,5 @@
 import { expect, test, beforeEach, afterEach, vi, describe } from 'vitest';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { handleDescriptionCommand } from './description.js';
@@ -142,8 +142,9 @@ beforeEach(async () => {
   testDir = await mkdtemp(join(tmpdir(), 'tim-description-test-'));
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.clearAllMocks();
+  await rm(testDir, { recursive: true, force: true });
 });
 
 // Mock dependencies for description command tests

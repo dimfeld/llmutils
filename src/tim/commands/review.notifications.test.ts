@@ -1,5 +1,5 @@
 import { vi, describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runWithLogger } from '../../logging.js';
@@ -261,6 +261,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.clearAllMocks();
   delete process.env.TIM_INTERACTIVE;
+  await rm(tempDir, { recursive: true, force: true });
 });
 
 describe('review notifications', () => {

@@ -1,5 +1,5 @@
 import { vi, expect, test, beforeEach, afterEach, describe } from 'vitest';
-import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -279,6 +279,7 @@ afterEach(async () => {
   closeDatabaseForTesting();
   clearPlanSyncContext();
   process.chdir(originalCwd);
+  await rm(testDir, { recursive: true, force: true });
   if (originalXdgConfigHome === undefined) {
     delete process.env.XDG_CONFIG_HOME;
   } else {
