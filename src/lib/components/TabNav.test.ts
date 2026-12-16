@@ -81,10 +81,10 @@ describe('TabNav', () => {
       'active',
       'shepherd',
       'triage',
+      'inbox',
       'plans',
       'prs',
       'activity',
-      'inbox',
       'settings',
     ]);
   });

@@ -7,14 +7,14 @@ export const BASE_TABS: readonly TabDescriptor[] = [
   { label: 'Sessions', slug: 'sessions' },
   { label: 'Active Work', slug: 'active' },
   { label: 'Shepherd', slug: 'shepherd' },
+  { label: 'Inbox', slug: 'inbox' },
   { label: 'Plans', slug: 'plans' },
   { label: 'Pull Requests', slug: 'prs' },
   { label: 'Activity', slug: 'activity' },
-  { label: 'Inbox', slug: 'inbox' },
 ] as const;
 
 const SETTINGS_TAB: TabDescriptor = { label: 'Settings', slug: 'settings' };
-/** Numeric projects only. It goes between Shepherd and Plans. */
+/** Numeric projects only. It goes between Shepherd and Inbox. */
 const TRIAGE_TAB: TabDescriptor = { label: 'Triage', slug: 'triage' };
 
 function withTriageAfterShepherd(tabs: readonly TabDescriptor[]): TabDescriptor[] {

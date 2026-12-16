@@ -447,9 +447,9 @@ describe('handleGlobalShortcuts', () => {
       expect(event.preventDefault).toHaveBeenCalledOnce();
     });
 
-    test('Ctrl+8 reaches the Inbox tab end-to-end via resolveTabSlugForIndex', () => {
+    test('Ctrl+5 reaches the Inbox tab end-to-end via resolveTabSlugForIndex', () => {
       let resolvedSlug: string | undefined;
-      const event = makeKeyEvent('Digit8', { ctrlKey: true });
+      const event = makeKeyEvent('Digit5', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
           resolvedSlug = resolveTabSlugForIndex('1', tabIndex);
@@ -486,9 +486,9 @@ describe('handleGlobalShortcuts', () => {
       expect(event.preventDefault).not.toHaveBeenCalled();
     });
 
-    test('Ctrl+4 reaches the Plans tab in the all-projects context (no triage tab)', () => {
+    test('Ctrl+5 reaches the Plans tab in the all-projects context (no triage tab)', () => {
       let resolvedSlug: string | undefined = 'unset';
-      const event = makeKeyEvent('Digit4', { ctrlKey: true });
+      const event = makeKeyEvent('Digit5', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
           resolvedSlug = resolveTabSlugForIndex('all', tabIndex);

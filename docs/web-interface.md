@@ -371,7 +371,7 @@ Pure display and state helpers are extracted to `src/routes/projects/[projectId]
 
 Tab descriptors are defined once in `src/lib/utils/tab_navigation.ts` as `BASE_TABS` and `PROJECT_TABS` (base tabs plus Settings). Both `TabNav.svelte` and the keyboard shortcut layer import from this single source of truth. **To add a tab, add a `{ label, slug }` entry to `BASE_TABS`** — rendering order, `Ctrl+1..N` shortcuts, and `Ctrl+Shift+N` project-switch preservation all derive from it automatically.
 
-The current order for a numeric project is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Triage (Ctrl+4), Plans (Ctrl+5), Pull Requests (Ctrl+6), Activity (Ctrl+7), Inbox (Ctrl+8), Settings (Ctrl+9). All Projects has no Triage or Settings tab, so there Plans is Ctrl+4 through Inbox at Ctrl+7, and Ctrl+8 and Ctrl+9 do nothing.
+The current order for a numeric project is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Triage (Ctrl+4), Inbox (Ctrl+5), Plans (Ctrl+6), Pull Requests (Ctrl+7), Activity (Ctrl+8), Settings (Ctrl+9). All Projects has no Triage or Settings tab, so there Inbox is Ctrl+4 through Activity at Ctrl+7, and Ctrl+8 and Ctrl+9 do nothing.
 
 `handleGlobalShortcuts` forwards **all** of Ctrl+1..9 to the tab callback (`TAB_DIGIT_MAX = 9`) and lets `resolveTabSlugForIndex()` decide validity — it returns `undefined` for an out-of-range index and for Settings on the all-projects pseudo-project. A digit cap in the key handler is a second, easy-to-forget copy of the tab count: the cap used to be 5, which silently made the Settings tab unreachable by keyboard once the list grew past five entries.
 
@@ -794,24 +794,24 @@ Row components (`SessionRow`, `PlanRow`, `ActivePlanRow`) have `data-list-item-i
 
 The root layout (`+layout.svelte`) registers a `<svelte:window onkeydown>` handler for global keyboard shortcuts:
 
-| Shortcut                       | Action                                     | Context                                                                                                                 |
-| ------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project | Always active, even in text inputs                                                                                      |
-| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects    | Always active; when on "All Projects", behaves same as Cmd+K                                                            |
-| **Ctrl+/**                     | Focus the search input on the Plans tab    | Suppressed when focus is in a text input, textarea, select, or contenteditable element                                  |
-| **Cmd+E**                      | Open the End Session confirmation          | Session detail page for an active session; Enter confirms, Escape cancels                                               |
-| **Ctrl+D**                     | Open or close the PR diff                  | Sessions with a PR, and the PR detail page (Overview / Diff tabs). See `shouldTogglePrDiff` for which view gets the key |
-| **Alt/Option+C**               | Clear inactive sessions                    | Sessions page, also in text fields (it never types "ç")                                                                 |
-| `Ctrl+\`                       | Collapse or expand the item list           | Sessions, Active Work, Plans, and Pull Requests; `CollapsibleItemSidebar`, wide screens                                 |
-| **Ctrl+1**                     | Navigate to Sessions tab                   | Always active, even in text inputs                                                                                      |
-| **Ctrl+2**                     | Navigate to Active Work tab                | Always active                                                                                                           |
-| **Ctrl+3**                     | Navigate to Shepherd tab                   | Always active                                                                                                           |
-| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)  | Plans tab on All Projects                                                                                               |
-| **Ctrl+5**                     | Navigate to Plans tab (numeric projects)   | Pull Requests tab on All Projects                                                                                       |
-| **Ctrl+6**                     | Navigate to Pull Requests tab              | Activity tab on All Projects                                                                                            |
-| **Ctrl+7**                     | Navigate to Activity tab                   | Inbox tab on All Projects                                                                                               |
-| **Ctrl+8**                     | Navigate to Inbox tab                      | Numeric projects only; does nothing on All Projects                                                                     |
-| **Ctrl+9**                     | Navigate to Settings tab                   | Numeric projects only; does nothing on All Projects                                                                     |
+| Shortcut                       | Action                                           | Context                                                                                                                 |
+| ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project       | Always active, even in text inputs                                                                                      |
+| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects          | Always active; when on "All Projects", behaves same as Cmd+K                                                            |
+| **Ctrl+/**                     | Focus the search input on the Plans tab          | Suppressed when focus is in a text input, textarea, select, or contenteditable element                                  |
+| **Cmd+E**                      | Open the End Session confirmation                | Session detail page for an active session; Enter confirms, Escape cancels                                               |
+| **Ctrl+D**                     | Open or close the PR diff                        | Sessions with a PR, and the PR detail page (Overview / Diff tabs). See `shouldTogglePrDiff` for which view gets the key |
+| **Alt/Option+C**               | Clear inactive sessions                          | Sessions page, also in text fields (it never types "ç")                                                                 |
+| `Ctrl+\`                       | Collapse or expand the item list                 | Sessions, Active Work, Plans, and Pull Requests; `CollapsibleItemSidebar`, wide screens                                 |
+| **Ctrl+1**                     | Navigate to Sessions tab                         | Always active, even in text inputs                                                                                      |
+| **Ctrl+2**                     | Navigate to Active Work tab                      | Always active                                                                                                           |
+| **Ctrl+3**                     | Navigate to Shepherd tab                         | Always active                                                                                                           |
+| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)        | Inbox tab on All Projects                                                                                               |
+| **Ctrl+5**                     | Navigate to Inbox tab (numeric projects)         | Plans tab on All Projects                                                                                               |
+| **Ctrl+6**                     | Navigate to Plans tab (numeric projects)         | Pull Requests tab on All Projects                                                                                       |
+| **Ctrl+7**                     | Navigate to Pull Requests tab (numeric projects) | Activity tab on All Projects                                                                                            |
+| **Ctrl+8**                     | Navigate to Activity tab                         | Numeric projects only; does nothing on All Projects                                                                     |
+| **Ctrl+9**                     | Navigate to Settings tab                         | Numeric projects only; does nothing on All Projects                                                                     |
 
 Tab navigation uses `goto()` with `projectUrl()` to build the correct route for the current project context.
 
