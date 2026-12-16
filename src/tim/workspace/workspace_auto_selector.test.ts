@@ -92,6 +92,7 @@ describe('WorkspaceAutoSelector', () => {
       workspaceCreation: {
         repositoryId: 'github.com/test/repo',
         cloneLocation: testDir,
+        requireAutoType: false,
       },
     };
 
@@ -443,6 +444,7 @@ describe('WorkspaceAutoSelector', () => {
       },
       workspaceCreation: {
         cloneLocation: testDir,
+        requireAutoType: false,
       },
     });
 
@@ -602,6 +604,31 @@ describe('WorkspaceAutoSelector', () => {
     expect(result).not.toBeNull();
     expect(result?.workspace.workspacePath).toBe(autoPath);
     expect(result?.workspace.workspaceType).toBe('auto');
+  });
+
+  test('selectWorkspace creates an auto workspace by default when only standard workspaces exist', async () => {
+    const standardPath = path.join(testDir, 'workspace-standard-only');
+    await fs.mkdir(standardPath, { recursive: true });
+    await seedWorkspace('github.com/test/repo', standardPath, 'task-standard', 'task-standard');
+
+    const defaultConfig: TimConfig = {
+      ...config,
+      workspaceCreation: { ...config.workspaceCreation, requireAutoType: undefined },
+    };
+    const defaultSelector = new WorkspaceAutoSelector(testDir, defaultConfig);
+    const createWorkspaceSpy = vi
+      .spyOn(await import('./workspace_manager.js'), 'createWorkspace')
+      .mockResolvedValue(null);
+
+    await defaultSelector.selectWorkspace('task-new', '/test/plan-new.yml', { interactive: false });
+
+    expect(createWorkspaceSpy).toHaveBeenCalledWith(
+      testDir,
+      'task-new',
+      '/test/plan-new.yml',
+      defaultConfig,
+      expect.objectContaining({ workspaceType: 'auto' })
+    );
   });
 
   test('selectWorkspace creates new auto workspace when all auto workspaces are locked', async () => {

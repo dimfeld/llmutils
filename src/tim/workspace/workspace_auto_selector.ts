@@ -142,7 +142,7 @@ export class WorkspaceAutoSelector {
     // Check for 'auto' workspaces before cleanup so that deleting the last old 'auto'
     // workspace does not make standard workspaces eligible.
     const requireAutoType =
-      this.config.workspaceCreation?.requireAutoType ||
+      (this.config.workspaceCreation?.requireAutoType ?? true) ||
       existingWorkspaces.some((workspace) => workspace.workspaceType === 'auto');
     const remainingWorkspaces = await this.runCleanup(existingWorkspaces);
     const eligibleWorkspaces = remainingWorkspaces.filter(

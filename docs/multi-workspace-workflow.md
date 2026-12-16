@@ -95,19 +95,19 @@ tim assignments release docs-uuid --reset-status
 
 Each workspace has a type that controls how it participates in auto-selection:
 
-| Type       | DB Value | Description                                                                                                                  |
-| ---------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `standard` | 0        | Default type. Eligible for auto-selection only when no `auto` workspaces exist.                                              |
-| `primary`  | 1        | The main checkout. Branches are pulled here from origin after execution. Never auto-selected.                                |
-| `auto`     | 2        | Dedicated pool for `--auto-workspace`. When any auto workspace exists, only auto workspaces are eligible for auto-selection. |
+| Type       | DB Value | Description                                                                                                                      |
+| ---------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `standard` | 0        | Default type. Eligible for auto-selection only if `workspaceCreation.requireAutoType` is `false` and no `auto` workspaces exist. |
+| `primary`  | 1        | The main checkout. Branches are pulled here from origin after execution. Never auto-selected.                                    |
+| `auto`     | 2        | Dedicated pool for `--auto-workspace`. The default type for automatic selection and creation.                                    |
 
 ### Auto-Selection Behavior
 
 When `--auto-workspace` needs to pick a workspace:
 
-1. If any workspace for the repository has type `auto`, restrict candidates to auto workspaces only.
-2. Otherwise, all non-primary workspaces are candidates (preserving the original behavior).
-3. If all eligible workspaces are locked, a new workspace is created and automatically tagged as `auto` so it remains in the pool for future runs.
+1. By default, only workspaces of type `auto` are eligible.
+2. Set `workspaceCreation.requireAutoType` to `false` to allow standard workspaces when the repository has no auto workspaces.
+3. If no eligible workspace is available, tim creates one. The new workspace has type `auto` when selection is limited to auto workspaces.
 
 This lets you carve out a dedicated set of workspaces for automated use while keeping other workspaces available for manual work.
 

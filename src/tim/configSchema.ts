@@ -193,10 +193,8 @@ export const workspaceCreationConfigSchema = z.object({
    */
   copyAdditionalGlobs: z.array(z.string()).optional(),
   /**
-   * When true, auto-workspace selection will only consider workspaces with type 'auto'.
-   * By default, this behavior is implicit: if any 'auto' workspace exists, only 'auto'
-   * workspaces are eligible. This option forces that behavior even when no 'auto' workspaces
-   * exist yet, ensuring newly created workspaces are always typed 'auto'.
+   * Defaults to true. Auto-selection only uses and creates workspaces of type 'auto'.
+   * Set to false to allow standard workspaces when the repository has no auto workspaces.
    */
   requireAutoType: z.boolean().optional(),
 });
