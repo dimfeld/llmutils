@@ -105,6 +105,7 @@ function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): Boardflo
     lastEventAt: new Date().toISOString(),
     unseen: true,
     linkedPlan: null,
+    pullRequest: null,
     replyTargetMessageIds: ['m_1'],
     items: [
       {
@@ -482,6 +483,60 @@ describe('BoardflowInboxSection', () => {
     expect(page.getByRole('button', { name: 'Prepare a draft reply' }).elements()).toHaveLength(0);
     expect(page.getByText('Reply', { exact: true }).elements()).toHaveLength(0);
   });
+
+  test.each(['/projects/30/prs/42', null])(
+    'shows a review request with its links (tim page: %s)',
+    async (href) => {
+      const base = makeThread();
+      renderSection(
+        makeResponse({
+          threads: [
+            makeThread({
+              ...EMPTY_PREPARATION,
+              title: 'Fix login',
+              url: 'https://board.example.com/reviews/acme/app/42',
+              threadId: null,
+              kind: 'review',
+              prepStatus: 'none',
+              hasMessages: false,
+              replyTargetMessageIds: [],
+              pullRequest: {
+                repository: 'acme/app',
+                number: 42,
+                githubUrl: 'https://github.com/Acme/App/pull/42',
+                href,
+              },
+              items: [
+                {
+                  ...base.items[0],
+                  reason: 'review_request',
+                  actorLabel: 'alice-gh',
+                  detail: 'For the team Backend',
+                  excerpt: null,
+                  messageId: null,
+                },
+              ],
+            }),
+          ],
+        })
+      );
+      await expect
+        .element(page.getByRole('link', { name: 'Review in Boardflow' }))
+        .toHaveAttribute('href', 'https://board.example.com/reviews/acme/app/42');
+      await expect
+        .element(page.getByRole('link', { name: 'acme/app#42' }))
+        .toHaveAttribute('href', 'https://github.com/Acme/App/pull/42');
+      await expect
+        .element(page.getByText('alice-gh requested your review: For the team Backend'))
+        .toBeVisible();
+      const prPage = page.getByRole('link', { name: 'Open PR page' });
+      if (href) {
+        await expect.element(prPage).toHaveAttribute('href', href);
+      } else {
+        expect(prPage.elements()).toHaveLength(0);
+      }
+    }
+  );
 
   test('shows a poll error and a failed preparation', async () => {
     renderSection(

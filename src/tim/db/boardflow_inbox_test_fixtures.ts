@@ -13,6 +13,7 @@ export function makeInboxItem(
     messageId?: string | null;
     eventType?: string;
     payload?: Record<string, unknown>;
+    url?: string;
   } = {}
 ): BoardflowInboxItem {
   const threadId = options.threadId === undefined ? 't_q1' : options.threadId;
@@ -56,6 +57,40 @@ export function makeInboxItem(
       ? null
       : { id: 'p_1', name: 'Platform', url: 'https://board.example.com/projects/p_1' },
     excerpt: `Excerpt of ${id}`,
-    url: `https://board.example.com/threads/${threadId ?? 'x'}#m_${id}`,
+    url: options.url ?? `https://board.example.com/threads/${threadId ?? 'x'}#m_${id}`,
   };
+}
+
+/** A request to review `acme/app#42`, as Boardflow returns it: no thread, project, or message. */
+export function makeReviewRequestItem(
+  id: string,
+  options: { team?: { org: string; slug: string; name: string } } = {}
+): BoardflowInboxItem {
+  const item = makeInboxItem(id, {
+    reason: 'review_request',
+    threadId: null,
+    messageId: null,
+    eventType: 'review.requested',
+    url: 'https://board.example.com/reviews/acme/app/42',
+    payload: {
+      pull_request: {
+        repository: 'acme/app',
+        number: 42,
+        title: 'Fix login',
+        url: 'https://github.com/Acme/App/pull/42',
+      },
+      reviewer: options.team ? null : 'me-gh',
+      reviewer_id: options.team ? null : 7,
+      team: options.team ?? null,
+      requested_by: 'alice-gh',
+    },
+  });
+  item.event.actor = {
+    ...item.event.actor,
+    type: 'automation',
+    display_name: 'GitHub',
+    person: null,
+    label: 'GitHub',
+  };
+  return { ...item, project: null, excerpt: null };
 }

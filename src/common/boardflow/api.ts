@@ -125,7 +125,8 @@ export type BoardflowInboxReason =
   | 'assignment'
   | 'subscribed_reply'
   | 'status_change'
-  | 'subscribed_update';
+  | 'subscribed_update'
+  | 'review_request';
 
 export type BoardflowThreadCategory =
   | 'discussion'

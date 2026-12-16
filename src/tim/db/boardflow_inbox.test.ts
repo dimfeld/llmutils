@@ -19,7 +19,7 @@ import {
   setBoardflowInboxThreadChatId,
   syncBoardflowInboxItems,
 } from './boardflow_inbox.js';
-import { makeInboxItem } from './boardflow_inbox_test_fixtures.js';
+import { makeInboxItem, makeReviewRequestItem } from './boardflow_inbox_test_fixtures.js';
 import { openDatabase } from './database.js';
 import { getOrCreateProject } from './project.js';
 
@@ -112,6 +112,47 @@ describe('Boardflow inbox DB', () => {
     expect(
       listOpenBoardflowInboxThreads(db, projectId)[0].items.map((i) => i.board_item_id)
     ).toEqual(['in_2']);
+  });
+
+  test('groups review requests by pull request and shows who asked', () => {
+    syncBoardflowInboxItems(
+      db,
+      projectId,
+      [
+        makeReviewRequestItem('in_1'),
+        makeReviewRequestItem('in_2', { team: { org: 'Acme', slug: 'backend', name: 'Backend' } }),
+      ],
+      { complete: true }
+    );
+    const open = listOpenBoardflowInboxThreads(db, projectId);
+    expect(open).toHaveLength(1);
+    expect(open[0].thread).toMatchObject({
+      title: 'Fix login',
+      url: 'https://board.example.com/reviews/acme/app/42',
+      thread_id: null,
+      pr_repository: 'acme/app',
+      pr_number: 42,
+      pr_github_url: 'https://github.com/Acme/App/pull/42',
+    });
+    expect(open[0].items.map((item) => [item.actor_label, item.detail])).toEqual([
+      ['alice-gh', null],
+      ['alice-gh', 'For the team Backend'],
+    ]);
+  });
+
+  test('updates review requests that were stored without their pull request', () => {
+    const item = makeReviewRequestItem('in_1');
+    const old = { ...item, event: { ...item.event, payload: {} } };
+    syncBoardflowInboxItems(db, projectId, [old], { complete: true });
+    expect(listOpenBoardflowInboxThreads(db, projectId)[0].thread.thread_key).toBe('item:in_1');
+
+    const result = syncBoardflowInboxItems(db, projectId, [item], { complete: true });
+    expect(result).toEqual({ newItems: 0, acknowledgedItems: 0, changed: true });
+    const open = listOpenBoardflowInboxThreads(db, projectId);
+    expect(open).toHaveLength(1);
+    expect(open[0].thread).toMatchObject({ title: 'Fix login', pr_number: 42 });
+    expect(open[0].items[0].actor_label).toBe('alice-gh');
+    expect(syncBoardflowInboxItems(db, projectId, [item], { complete: true }).changed).toBe(false);
   });
 
   test('stores review requests and restores requests closed by earlier suppression', () => {

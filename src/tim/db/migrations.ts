@@ -2066,6 +2066,26 @@ const migrations: Migration[] = [
       );
     },
   },
+  {
+    version: 79,
+    // Boardflow inbox: the pull request of a review request.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'boardflow_inbox_thread')) {
+        return;
+      }
+      const columns = tableColumns(db, 'boardflow_inbox_thread');
+      for (const [column, type] of [
+        ['pr_repository', 'TEXT'],
+        ['pr_number', 'INTEGER'],
+        ['pr_github_url', 'TEXT'],
+      ]) {
+        if (!columns.has(column)) {
+          db.exec(`ALTER TABLE boardflow_inbox_thread ADD COLUMN ${column} ${type}`);
+        }
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

@@ -143,6 +143,12 @@ export function describeBoardflowEventDetail(
       const name = str(payload.name);
       return name ? `New project: ${name}` : 'New project';
     }
+    case 'review.requested': {
+      // A request to the person directly has no team, and the reason says enough.
+      const team = payload.team as Record<string, unknown> | null | undefined;
+      const name = team && typeof team === 'object' ? (str(team.name) ?? str(team.slug)) : null;
+      return name ? `For the team ${name}` : null;
+    }
     case 'message.created':
     case 'message.edited':
       return null;

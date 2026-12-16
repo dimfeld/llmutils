@@ -3,6 +3,9 @@ import type { Database } from 'bun:sqlite';
 
 import { BoardflowApi, BoardflowApiError } from '$common/boardflow/api.js';
 import { getBoardflowCredentials } from '$common/boardflow/credentials.js';
+import { getReviewerPredicate, parseRequestedReviewers } from '$common/github/pr_relevance.js';
+import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
+import { normalizeGitHubUsername } from '$common/github/username.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import {
   cancelBoardflowInboxPreparation,
@@ -23,6 +26,8 @@ import {
   type BoardflowInboxItemRow,
   type BoardflowInboxThreadRow,
 } from '$tim/db/boardflow_inbox.js';
+import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
+import { getProjectByRepositoryIdIgnoreCase } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { PlanRow } from '$tim/db/plan.js';
 import { parseIssueUrls } from '$tim/triage_bot/sources.js';
@@ -450,7 +455,57 @@ export function boardflowInboxChatThread(
     question: thread.question,
     draftReply: thread.draft_reply,
     contextNotes: thread.context_notes,
+    pullRequest: getBoardflowInboxPullRequest(thread),
   };
+}
+
+export interface BoardflowInboxPullRequest {
+  /** `owner/repo`, in lowercase. */
+  repository: string;
+  number: number;
+  githubUrl: string;
+}
+
+/** The pull request of a review request, or null for other threads. */
+export function getBoardflowInboxPullRequest(
+  thread: Pick<BoardflowInboxThreadRow, 'pr_repository' | 'pr_number' | 'pr_github_url'>
+): BoardflowInboxPullRequest | null {
+  if (!thread.pr_repository || thread.pr_number === null || !thread.pr_github_url) return null;
+  return {
+    repository: thread.pr_repository,
+    number: thread.pr_number,
+    githubUrl: thread.pr_github_url,
+  };
+}
+
+/**
+ * The tim page of a pull request, or null when tim cannot show it. The PR page shows only the
+ * stored PRs that the user wrote, reviewed, or is asked directly to review. The project of the PR
+ * can be different from the project that handles the inbox.
+ */
+export function getBoardflowPullRequestHref(
+  db: Database,
+  pr: Pick<BoardflowInboxPullRequest, 'repository' | 'number'>,
+  username: string | null
+): string | null {
+  const [owner, repo] = pr.repository.split('/');
+  const project = getProjectByRepositoryIdIgnoreCase(db, constructGitHubRepositoryId(owner, repo));
+  if (!project) return null;
+  const detail = getPrStatusByProjectAndNumber(db, project.id, pr.number);
+  if (!detail) return null;
+  if (username) {
+    const isAuthor =
+      detail.status.author !== null &&
+      normalizeGitHubUsername(detail.status.author) === normalizeGitHubUsername(username);
+    const { isRequestedReviewer, hasSubmittedReview } = getReviewerPredicate(
+      parseRequestedReviewers(detail.status.requested_reviewers),
+      detail.reviewRequests,
+      detail.reviews,
+      username
+    );
+    if (!isAuthor && !isRequestedReviewer && !hasSubmittedReview) return null;
+  }
+  return `/projects/${project.id}/prs/${pr.number}`;
 }
 
 /** Start an interactive trunk chat about a thread and record its chat ID. */

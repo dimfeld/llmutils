@@ -283,6 +283,7 @@
       question: thread.question,
       draftReply: drafts.get(thread.id) ?? thread.draftReply,
       contextNotes: thread.contextNotes,
+      pullRequest: thread.pullRequest,
     };
   }
 </script>
@@ -357,6 +358,17 @@
                         : ''}
                     </span>
                   {/if}
+                  {#if thread.pullRequest}
+                    <a
+                      href={thread.pullRequest.githubUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-xs text-muted-foreground hover:underline"
+                      title="Open the pull request on GitHub"
+                    >
+                      {thread.pullRequest.repository}#{thread.pullRequest.number}
+                    </a>
+                  {/if}
                   {#if thread.boardProjectName}
                     <span class="text-xs text-muted-foreground">{thread.boardProjectName}</span>
                   {/if}
@@ -382,8 +394,17 @@
                   class="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
                 >
                   <ExternalLinkIcon class="size-3" aria-hidden="true" />
-                  Open in Boardflow
+                  {thread.pullRequest ? 'Review in Boardflow' : 'Open in Boardflow'}
                 </a>
+                {#if thread.pullRequest?.href}
+                  <a
+                    href={thread.pullRequest.href}
+                    class="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
+                    title="Open the tim page of the pull request"
+                  >
+                    Open PR page
+                  </a>
+                {/if}
                 {#if chatHref}
                   <a
                     href={chatHref}

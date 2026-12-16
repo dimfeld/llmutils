@@ -13,6 +13,7 @@ import {
   syncBoardflowInboxItems,
 } from '$tim/db/boardflow_inbox.js';
 import { makeInboxItem } from '$tim/db/boardflow_inbox_test_fixtures.js';
+import { upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 
@@ -22,6 +23,7 @@ import {
   listBoardflowReplyTargets,
   dismissBoardflowInboxThread,
   getBoardflowLinkedPlans,
+  getBoardflowPullRequestHref,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply,
 } from './boardflow_inbox.js';
@@ -543,5 +545,36 @@ describe('getBoardflowLinkedPlans', () => {
       { plan_id: 5, uuid: 'u5', title: 'Bad JSON', issue: 'not json' },
     ]);
     expect([...linked.entries()]).toEqual([['BF-12', { planId: 1, uuid: 'u1', title: 'First' }]]);
+  });
+});
+
+describe('getBoardflowPullRequestHref', () => {
+  const pr = { repository: 'acme/app', number: 42 };
+
+  test('links to the project of the PR only when the PR page can show it', () => {
+    const db = openDatabase(':memory:');
+    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBeNull();
+
+    // Boardflow sends the repository in lowercase.
+    const prProjectId = getOrCreateProject(db, 'github.com__Acme__App').id;
+    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBeNull();
+
+    upsertPrStatus(db, {
+      prUrl: 'https://github.com/Acme/App/pull/42',
+      owner: 'Acme',
+      repo: 'App',
+      prNumber: 42,
+      author: 'alice',
+      title: 'Fix login',
+      state: 'open',
+      draft: false,
+      requestedReviewers: ['Me'],
+      lastFetchedAt: '2026-12-01T10:00:00.000Z',
+    });
+    const href = `/projects/${prProjectId}/prs/42`;
+    expect(getBoardflowPullRequestHref(db, pr, 'me')).toBe(href);
+    expect(getBoardflowPullRequestHref(db, pr, 'alice')).toBe(href);
+    expect(getBoardflowPullRequestHref(db, pr, null)).toBe(href);
+    expect(getBoardflowPullRequestHref(db, pr, 'other')).toBeNull();
   });
 });

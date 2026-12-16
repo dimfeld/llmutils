@@ -2,10 +2,14 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
+import { getGitHubUsername } from '$common/github/user.js';
 import {
   dismissBoardflowInboxThread as dismissThread,
+  getBoardflowInboxPullRequest,
   getBoardflowLinkedPlans,
+  getBoardflowPullRequestHref,
   listBoardflowReplyTargets,
+  type BoardflowInboxPullRequest,
   type BoardflowLinkedPlan,
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
@@ -51,7 +55,8 @@ export interface BoardflowInboxThreadView {
   title: string;
   url: string;
   threadId: string | null;
-  kind: BoardflowInboxThreadKind;
+  /** `review` is a request to review a pull request. */
+  kind: BoardflowInboxThreadKind | 'review';
   category: string | null;
   issueIdentifier: string | null;
   issueStatus: string | null;
@@ -82,6 +87,11 @@ export interface BoardflowInboxThreadView {
   replyTargetMessageIds: string[];
   /** The plan of the handling project that links to the thread's issue, when there is one. */
   linkedPlan: BoardflowLinkedPlan | null;
+  /**
+   * The pull request of a review request. `url` of the thread is then its review page in
+   * Boardflow. `href` is its tim page, or null when tim cannot show the PR.
+   */
+  pullRequest: (BoardflowInboxPullRequest & { href: string | null }) | null;
 }
 
 export interface BoardflowInboxResponse {
@@ -99,8 +109,10 @@ export interface BoardflowInboxResponse {
 
 function toThreadView(
   { thread, items, lastEventAt }: BoardflowInboxThreadWithItems,
-  linkedPlans: ReadonlyMap<string, BoardflowLinkedPlan>
+  linkedPlans: ReadonlyMap<string, BoardflowLinkedPlan>,
+  getPullRequestHref: (pr: BoardflowInboxPullRequest) => string | null
 ) {
+  const pullRequest = getBoardflowInboxPullRequest(thread);
   const itemViews: BoardflowInboxItemView[] = items.map((item) => ({
     id: item.id,
     reason: item.reason,
@@ -121,7 +133,7 @@ function toThreadView(
     title: thread.title,
     url: thread.url,
     threadId: thread.thread_id,
-    kind: thread.kind,
+    kind: pullRequest ? 'review' : thread.kind,
     category: thread.category,
     issueIdentifier: thread.issue_identifier,
     issueStatus: thread.issue_status,
@@ -144,12 +156,13 @@ function toThreadView(
     linkedPlan: thread.issue_identifier
       ? (linkedPlans.get(thread.issue_identifier.toUpperCase()) ?? null)
       : null,
+    pullRequest: pullRequest ? { ...pullRequest, href: getPullRequestHref(pullRequest) } : null,
   } satisfies BoardflowInboxThreadView;
 }
 
 async function getTarget() {
   const { db, config } = await getServerContext();
-  return { db, target: resolveBoardflowInboxTarget(db, config) };
+  return { db, config, target: resolveBoardflowInboxTarget(db, config) };
 }
 
 function isVisibleIn(projectId: string, handlingProjectId: number): boolean {
@@ -159,7 +172,7 @@ function isVisibleIn(projectId: string, handlingProjectId: number): boolean {
 export const getBoardflowInbox = query(
   z.object({ projectId: z.string().regex(/^(\d+|all)$/) }),
   async ({ projectId }): Promise<BoardflowInboxResponse> => {
-    const { db, target } = await getTarget();
+    const { db, config, target } = await getTarget();
     const status = getBoardflowInboxRunner()?.getStatus();
     if (!target || !isVisibleIn(projectId, target.projectId)) {
       return {
@@ -173,14 +186,18 @@ export const getBoardflowInbox = query(
       };
     }
     const linkedPlans = getBoardflowLinkedPlans(getPlansByProject(db, target.projectId));
+    const threads = listOpenBoardflowInboxThreads(db, target.projectId);
+    const username = threads.some(({ thread }) => getBoardflowInboxPullRequest(thread))
+      ? await getGitHubUsername({ githubUsername: config.githubUsername })
+      : null;
     return {
       configured: true,
       handlingProjectId: target.projectId,
       visible: true,
       lastPollAt: status?.lastPollAt ?? null,
       lastError: status?.lastError ?? null,
-      threads: listOpenBoardflowInboxThreads(db, target.projectId).map((thread) =>
-        toThreadView(thread, linkedPlans)
+      threads: threads.map((thread) =>
+        toThreadView(thread, linkedPlans, (pr) => getBoardflowPullRequestHref(db, pr, username))
       ),
       unseenCount: countUnseenBoardflowInboxItems(db, target.projectId),
     };

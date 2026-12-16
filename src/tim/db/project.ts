@@ -51,6 +51,18 @@ export function getProject(db: Database, repositoryId: string): Project | null {
   return mapRowToProject(row);
 }
 
+/** For repository names from GitHub or Boardflow, which can differ in case from the stored ID. */
+export function getProjectByRepositoryIdIgnoreCase(
+  db: Database,
+  repositoryId: string
+): Project | null {
+  const row = db
+    .prepare('SELECT * FROM project WHERE repository_id = ? COLLATE NOCASE')
+    .get(repositoryId);
+
+  return mapRowToProject(row);
+}
+
 export function getProjectById(db: Database, projectId: number): Project | null {
   const row = db.prepare('SELECT * FROM project WHERE id = ?').get(projectId) as Record<
     string,

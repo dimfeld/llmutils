@@ -2,6 +2,10 @@ import type { Database } from 'bun:sqlite';
 
 import type { BoardflowInboxItem, BoardflowInboxReason } from '../../common/boardflow/api.js';
 import { describeBoardflowEventDetail } from '../../common/boardflow/inbox_detail.js';
+import {
+  boardflowPullRequestLabel,
+  parseBoardflowReviewRequest,
+} from '../../common/boardflow/review_request.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -9,7 +13,8 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
  * each node polls Boardflow itself.
  *
  * - `boardflow_inbox_thread`: one row for each Boardflow thread that has inbox items. Items
- *   without a thread (project updates) get a row of their own, with the key `item:<id>`. The
+ *   without a thread (project updates) get a row of their own, with the key `item:<id>`. Review
+ *   requests also have no thread. They get one row for each pull request (`pr:<repo>#<n>`). The
  *   row also holds the result of the background preparation (summary, question, draft reply).
  * - `boardflow_inbox_item`: one row for each Boardflow inbox item.
  *
@@ -31,6 +36,10 @@ export interface BoardflowInboxThreadRow {
   issue_identifier: string | null;
   issue_status: string | null;
   board_project_name: string | null;
+  /** The pull request of a review request: `owner/repo` in lowercase. */
+  pr_repository: string | null;
+  pr_number: number | null;
+  pr_github_url: string | null;
   kind: BoardflowInboxThreadKind;
   prep_status: BoardflowInboxPrepStatus;
   prep_pid: number | null;
@@ -105,8 +114,14 @@ export function classifyBoardflowInboxThread(
   return 'update';
 }
 
-export function boardflowInboxThreadKey(item: Pick<BoardflowInboxItem, 'id' | 'thread'>): string {
-  return item.thread ? item.thread.id : `item:${item.id}`;
+export function boardflowInboxThreadKey(
+  item: Pick<BoardflowInboxItem, 'id' | 'thread' | 'event'>
+): string {
+  if (item.thread) {
+    return item.thread.id;
+  }
+  const pr = parseBoardflowReviewRequest(item.event);
+  return pr ? `pr:${boardflowPullRequestLabel(pr)}` : `item:${item.id}`;
 }
 
 export interface SyncBoardflowInboxResult {
@@ -139,19 +154,23 @@ export function syncBoardflowInboxItems(
       const upsertThread = db.prepare(`
         INSERT INTO boardflow_inbox_thread (
           project_id, thread_key, thread_id, title, url, category, issue_identifier,
-          issue_status, board_project_name, kind
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'update')
+          issue_status, board_project_name, pr_repository, pr_number, pr_github_url, kind
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'update')
         ON CONFLICT(project_id, thread_key) DO UPDATE SET
           title = excluded.title,
           url = excluded.url,
           category = excluded.category,
           issue_identifier = excluded.issue_identifier,
           issue_status = excluded.issue_status,
-          board_project_name = excluded.board_project_name
+          board_project_name = excluded.board_project_name,
+          pr_repository = excluded.pr_repository,
+          pr_number = excluded.pr_number,
+          pr_github_url = excluded.pr_github_url
         RETURNING id
       `);
       const findItem = db.prepare(
-        'SELECT id, acknowledged_at, board_read_at, detail FROM boardflow_inbox_item WHERE project_id = ? AND board_item_id = ?'
+        `SELECT id, thread_row_id, acknowledged_at, board_read_at, detail, actor_label
+         FROM boardflow_inbox_item WHERE project_id = ? AND board_item_id = ?`
       );
       const insertItem = db.prepare(`
         INSERT INTO boardflow_inbox_item (
@@ -169,8 +188,15 @@ export function syncBoardflowInboxItems(
           continue;
         }
         openIds.add(item.id);
-        const threadUrl = item.thread?.url ?? item.project?.url ?? item.url;
-        const title = item.thread?.title ?? item.project?.name ?? 'Boardflow update';
+        const pr = item.thread ? null : parseBoardflowReviewRequest(item.event);
+        // The URL of a review request is the review page of the pull request in Boardflow.
+        const threadUrl = pr ? item.url : (item.thread?.url ?? item.project?.url ?? item.url);
+        const title = pr
+          ? (pr.title ?? boardflowPullRequestLabel(pr))
+          : (item.thread?.title ?? item.project?.name ?? 'Boardflow update');
+        // Boardflow records review requests as the GitHub automation. Show who asked.
+        const actorLabel =
+          pr?.requestedBy ?? (item.event.actor.label || item.event.actor.display_name);
         const threadRow = upsertThread.get(
           projectId,
           boardflowInboxThreadKey(item),
@@ -180,16 +206,33 @@ export function syncBoardflowInboxItems(
           item.thread?.category ?? null,
           item.thread?.issue?.identifier ?? null,
           item.thread?.issue?.status ?? null,
-          item.project?.name ?? null
+          item.project?.name ?? null,
+          pr?.repository ?? null,
+          pr?.number ?? null,
+          pr?.githubUrl ?? null
         ) as { id: number };
 
         const detail = describeBoardflowEventDetail(item.event.type, item.event.payload);
         const existing = findItem.get(projectId, item.id) as {
           id: number;
+          thread_row_id: number;
           acknowledged_at: string | null;
           board_read_at: string | null;
           detail: string | null;
+          actor_label: string | null;
         } | null;
+        if (
+          existing &&
+          pr &&
+          (existing.thread_row_id !== threadRow.id || existing.actor_label !== actorLabel)
+        ) {
+          // Review requests that tim stored before it read the pull request from the event.
+          db.prepare(
+            'UPDATE boardflow_inbox_item SET thread_row_id = ?, actor_label = ? WHERE id = ?'
+          ).run(threadRow.id, actorLabel, existing.id);
+          changed = true;
+          touchedThreads.add(threadRow.id);
+        }
         if (!existing) {
           insertItem.run(
             projectId,
@@ -197,7 +240,7 @@ export function syncBoardflowInboxItems(
             item.id,
             item.reason,
             item.event.type,
-            item.event.actor.label || item.event.actor.display_name,
+            actorLabel,
             item.event.message_id,
             item.excerpt,
             detail,

@@ -5,12 +5,14 @@ export const BOARDFLOW_KIND_LABELS: Record<BoardflowInboxThreadView['kind'], str
   conversation: 'Conversation',
   issue: 'Issue',
   update: 'Update',
+  review: 'Review request',
 };
 
 export const BOARDFLOW_KIND_CLASSES: Record<BoardflowInboxThreadView['kind'], string> = {
   conversation: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300',
   issue: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
   update: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+  review: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
 };
 
 /**
@@ -44,6 +46,8 @@ function describeBoardflowInboxReason(item: { reason: string; actorLabel: string
       return `${actor} changed the status`;
     case 'subscribed_update':
       return `${actor} posted an update`;
+    case 'review_request':
+      return `${actor} requested your review`;
     default:
       return `${actor}: ${item.reason}`;
   }
