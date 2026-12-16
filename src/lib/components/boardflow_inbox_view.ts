@@ -88,3 +88,29 @@ export function describeBoardflowReplyTarget(
   const short = text.length > 80 ? `${text.slice(0, 79)}…` : text;
   return `${sentence} · ${short}`;
 }
+
+/** The results of an agent preparation that the inbox shows. */
+export type BoardflowPreparation = Pick<
+  BoardflowInboxThreadView,
+  'summary' | 'question' | 'draftReply' | 'contextNotes' | 'needsReply'
+>;
+
+export function toBoardflowPreparation(thread: BoardflowPreparation): BoardflowPreparation {
+  const { summary, question, draftReply, contextNotes, needsReply } = thread;
+  return { summary, question, draftReply, contextNotes, needsReply };
+}
+
+/** True when the agent finished and its results are not the ones that the inbox shows. */
+export function hasNewBoardflowPreparation(
+  thread: BoardflowPreparation & Pick<BoardflowInboxThreadView, 'prepStatus'>,
+  shown: BoardflowPreparation
+): boolean {
+  return (
+    thread.prepStatus === 'ready' &&
+    (thread.summary !== shown.summary ||
+      thread.question !== shown.question ||
+      thread.draftReply !== shown.draftReply ||
+      thread.contextNotes !== shown.contextNotes ||
+      thread.needsReply !== shown.needsReply)
+  );
+}

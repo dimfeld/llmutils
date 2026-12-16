@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { toast } from 'svelte-sonner';
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -28,7 +29,10 @@
     describeBoardflowReplyTarget,
     formatBoardflowIssueStatus,
     describeBoardflowPrepStatus,
+    hasNewBoardflowPreparation,
     isLongBoardflowMessage,
+    toBoardflowPreparation,
+    type BoardflowPreparation,
   } from './boardflow_inbox_view.js';
 
   let { projectId }: { projectId: string } = $props();
@@ -51,6 +55,14 @@
   let drafts = new SvelteMap<number, string>();
   /** The message that the reply of each thread answers, after the user changed it. */
   let replyTargets = new SvelteMap<number, string>();
+  /**
+   * The agent results that each thread shows. A thread starts with the results that it has when
+   * it first appears. Later results wait until the user loads them, so that the text and the
+   * layout do not change while the user types.
+   */
+  let loadedPreparations = new SvelteMap<number, BoardflowPreparation>();
+  /** Threads where the user loaded a suggested reply, but had already typed their own. */
+  let offeredSuggestions = new SvelteSet<number>();
   let busy = new SvelteSet<number>();
   /** Items whose full message text is shown. */
   let expandedItems = new SvelteSet<number>();
@@ -80,6 +92,22 @@
     }
   });
 
+  $effect(() => {
+    if (!data?.visible) return;
+    const current = data.threads;
+    untrack(() => {
+      const ids = new Set(current.map((thread) => thread.id));
+      for (const id of loadedPreparations.keys()) {
+        if (!ids.has(id)) loadedPreparations.delete(id);
+      }
+      for (const thread of current) {
+        if (!loadedPreparations.has(thread.id)) {
+          loadedPreparations.set(thread.id, toBoardflowPreparation(thread));
+        }
+      }
+    });
+  });
+
   let visible = $derived(data?.visible === true);
 
   // Refresh on inbox events and on a timer, but only when this view shows the inbox.
@@ -97,8 +125,65 @@
     };
   });
 
+  function preparationFor(thread: BoardflowInboxThreadView): BoardflowPreparation {
+    // The results apply to messages only. See `hasMessages`.
+    if (!thread.hasMessages) return toBoardflowPreparation(thread);
+    return loadedPreparations.get(thread.id) ?? toBoardflowPreparation(thread);
+  }
+
   function draftFor(thread: BoardflowInboxThreadView): string {
-    return drafts.get(thread.id) ?? thread.draftReply ?? '';
+    return drafts.get(thread.id) ?? preparationFor(thread).draftReply ?? '';
+  }
+
+  /** Show the new agent results. Text that the user typed stays in the reply field. */
+  function loadPreparation(thread: BoardflowInboxThreadView): void {
+    const typed = drafts.get(thread.id);
+    const keepTyped = !!typed?.trim() && typed !== preparationFor(thread).draftReply;
+    if (!keepTyped) drafts.delete(thread.id);
+    if (keepTyped && thread.draftReply) offeredSuggestions.add(thread.id);
+    else offeredSuggestions.delete(thread.id);
+    loadedPreparations.set(thread.id, toBoardflowPreparation(thread));
+  }
+
+  function replaceWithSuggestion(thread: BoardflowInboxThreadView): void {
+    drafts.delete(thread.id);
+    offeredSuggestions.delete(thread.id);
+  }
+
+  /** True when the reply field shows the agent's suggestion and the user did not change it. */
+  function showsSuggestion(thread: BoardflowInboxThreadView): boolean {
+    return !drafts.has(thread.id) && draftFor(thread) !== '';
+  }
+
+  /** The reply field that the current mouse click moves the focus to. */
+  let clickFocusTarget: HTMLTextAreaElement | null = null;
+
+  function handleReplyMouseDown(element: HTMLTextAreaElement): void {
+    clickFocusTarget = document.activeElement === element ? null : element;
+  }
+
+  /**
+   * A mouse click puts the cursor at the click position after the focus event, which removes
+   * the selection. Select again, unless the user dragged to select a part of the text.
+   */
+  function handleReplyClick(thread: BoardflowInboxThreadView, element: HTMLTextAreaElement): void {
+    const focusedByClick = clickFocusTarget === element;
+    clickFocusTarget = null;
+    if (
+      focusedByClick &&
+      showsSuggestion(thread) &&
+      element.selectionStart === element.selectionEnd
+    ) {
+      element.select();
+    }
+  }
+
+  function prepareLabel(thread: BoardflowInboxThreadView): string {
+    const preparation = preparationFor(thread);
+    if (thread.prepStatus === 'ready' || preparation.summary || preparation.draftReply) {
+      return 'Prepare again';
+    }
+    return thread.prepStatus === 'failed' ? 'Try again' : 'Prepare a draft reply';
   }
 
   /**
@@ -160,6 +245,7 @@
       });
       drafts.delete(thread.id);
       replyTargets.delete(thread.id);
+      offeredSuggestions.delete(thread.id);
       toast.success('Reply posted to Boardflow');
     });
   }
@@ -244,6 +330,7 @@
         {#each threads as thread (thread.id)}
           {@const isBusy = busy.has(thread.id)}
           {@const prepText = describeBoardflowPrepStatus(thread)}
+          {@const preparation = preparationFor(thread)}
           {@const chatHref = chatSessionHref(thread)}
           <li
             class={[
@@ -411,29 +498,43 @@
               </p>
             {/if}
 
-            {#if thread.summary}
+            {#if hasNewBoardflowPreparation(thread, preparation)}
+              <div class="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                The agent is done.
+                <button
+                  type="button"
+                  class="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted disabled:opacity-50"
+                  disabled={isBusy}
+                  onclick={() => loadPreparation(thread)}
+                >
+                  {thread.draftReply ? 'Load context and suggested reply' : 'Load context'}
+                </button>
+              </div>
+            {/if}
+
+            {#if preparation.summary}
               <div class="mt-3 space-y-2 border-t border-border pt-3 text-sm">
-                <p class="whitespace-pre-wrap text-foreground">{thread.summary}</p>
-                {#if thread.question}
+                <p class="whitespace-pre-wrap text-foreground">{preparation.summary}</p>
+                {#if preparation.question}
                   <p
                     class="rounded-md bg-amber-50 px-3 py-2 whitespace-pre-wrap text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
                   >
-                    {thread.question}
+                    {preparation.question}
                   </p>
                 {/if}
-                {#if thread.contextNotes}
+                {#if preparation.contextNotes}
                   <details class="text-muted-foreground">
                     <summary class="cursor-pointer text-xs">Context from the repository</summary>
-                    <p class="mt-1 whitespace-pre-wrap">{thread.contextNotes}</p>
+                    <p class="mt-1 whitespace-pre-wrap">{preparation.contextNotes}</p>
                   </details>
                 {/if}
-                {#if thread.needsReply === false && !thread.draftReply}
+                {#if preparation.needsReply === false && !preparation.draftReply}
                   <p class="text-xs text-muted-foreground">The agent thinks no reply is needed.</p>
                 {/if}
               </div>
             {/if}
 
-            {#if thread.threadId && (thread.summary || thread.draftReply)}
+            {#if thread.threadId && thread.hasMessages}
               <div class="mt-3">
                 <label class="text-xs font-medium text-muted-foreground" for="reply-{thread.id}">
                   Reply
@@ -459,6 +560,23 @@
                     </select>
                   </div>
                 {/if}
+                {#if offeredSuggestions.has(thread.id) && preparation.draftReply}
+                  <div
+                    class="mt-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm"
+                    data-testid="boardflow-suggested-reply"
+                  >
+                    <p class="text-xs font-medium text-muted-foreground">Suggested reply</p>
+                    <p class="mt-1 whitespace-pre-wrap text-foreground">{preparation.draftReply}</p>
+                    <button
+                      type="button"
+                      class="mt-1 text-xs text-primary hover:underline disabled:opacity-50"
+                      disabled={isBusy}
+                      onclick={() => replaceWithSuggestion(thread)}
+                    >
+                      Replace my text with this reply
+                    </button>
+                  </div>
+                {/if}
                 <Textarea
                   id="reply-{thread.id}"
                   class="mt-1"
@@ -467,6 +585,11 @@
                     drafts.set(thread.id, event.currentTarget.value);
                     pinReplyTarget(thread);
                   }}
+                  onfocus={(event) => {
+                    if (showsSuggestion(thread)) event.currentTarget.select();
+                  }}
+                  onmousedown={(event) => handleReplyMouseDown(event.currentTarget)}
+                  onclick={(event) => handleReplyClick(thread, event.currentTarget)}
                   disabled={isBusy}
                 />
                 <div class="mt-2 flex items-center gap-2">
@@ -478,27 +601,18 @@
                   >
                     {isBusy ? 'Working...' : 'Send reply'}
                   </button>
-                  {#if thread.threadId && thread.prepStatus !== 'running' && thread.prepStatus !== 'pending'}
+                  {#if thread.prepStatus !== 'running' && thread.prepStatus !== 'pending'}
                     <button
                       type="button"
                       class="text-xs text-primary hover:underline disabled:opacity-50"
                       disabled={isBusy}
                       onclick={() => handlePrepare(thread)}
                     >
-                      Prepare again
+                      {prepareLabel(thread)}
                     </button>
                   {/if}
                 </div>
               </div>
-            {:else if thread.threadId && thread.hasMessages && (thread.prepStatus === 'none' || thread.prepStatus === 'failed')}
-              <button
-                type="button"
-                class="mt-3 text-xs text-primary hover:underline disabled:opacity-50"
-                disabled={isBusy}
-                onclick={() => handlePrepare(thread)}
-              >
-                {thread.prepStatus === 'failed' ? 'Try again' : 'Prepare a draft reply'}
-              </button>
             {/if}
 
             {#if thread.replyUrl}

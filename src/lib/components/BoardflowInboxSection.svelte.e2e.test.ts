@@ -136,7 +136,30 @@ function makeResponse(overrides: Partial<BoardflowInboxResponse> = {}): Boardflo
   };
 }
 
+const EMPTY_PREPARATION = {
+  summary: null,
+  question: null,
+  draftReply: null,
+  contextNotes: null,
+  needsReply: null,
+} satisfies Partial<BoardflowInboxThreadView>;
+
 let unmount: (() => void) | null = null;
+
+/** Render with a reactive query. The returned function simulates a refresh of the inbox. */
+function renderReactiveSection(
+  response: BoardflowInboxResponse
+): (next: BoardflowInboxResponse) => void {
+  const store = new SvelteMap<'current', BoardflowInboxResponse>([['current', response]]);
+  mocks.getBoardflowInbox.mockReturnValue({
+    get current() {
+      return store.get('current');
+    },
+    refresh: mocks.query.refresh,
+  });
+  unmount = render(BoardflowInboxSection, { props: { projectId: '7' } }).unmount;
+  return (next) => void store.set('current', next);
+}
 
 function renderSection(response: BoardflowInboxResponse): void {
   mocks.query.current = response;
@@ -276,21 +299,12 @@ describe('BoardflowInboxSection', () => {
   });
 
   test('keeps the reply target that the user saw when a newer message arrives', async () => {
-    // A reactive query, so that the test can simulate a refresh of the inbox.
-    const store = new SvelteMap<'current', BoardflowInboxResponse>([['current', makeResponse()]]);
-    mocks.getBoardflowInbox.mockReturnValue({
-      get current() {
-        return store.get('current');
-      },
-      refresh: mocks.query.refresh,
-    });
-    unmount = render(BoardflowInboxSection, { props: { projectId: '7' } }).unmount;
+    const update = renderReactiveSection(makeResponse());
 
     await page.getByRole('textbox', { name: 'Reply' }).fill('Yes, with backoff.');
 
     const base = makeThread();
-    store.set(
-      'current',
+    update(
       makeResponse({
         threads: [
           makeThread({
@@ -317,6 +331,93 @@ describe('BoardflowInboxSection', () => {
       body: 'Yes, with backoff.',
       replyToMessageId: 'm_1',
     });
+  });
+
+  test.each(['pending', 'running'] as const)(
+    'lets the user send a reply while the preparation is %s',
+    async (prepStatus) => {
+      renderSection(makeResponse({ threads: [makeThread({ ...EMPTY_PREPARATION, prepStatus })] }));
+      await page.getByRole('textbox', { name: 'Reply' }).fill('On it.');
+      await page.getByRole('button', { name: 'Send reply' }).click();
+      expect(mocks.sendBoardflowInboxReply).toHaveBeenCalledWith({
+        threadId: 1,
+        body: 'On it.',
+        replyToMessageId: 'm_1',
+      });
+    }
+  );
+
+  test('waits for the user to load results that arrive later', async () => {
+    const update = renderReactiveSection(
+      makeResponse({ threads: [makeThread({ ...EMPTY_PREPARATION, prepStatus: 'running' })] })
+    );
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await expect.element(textbox).toHaveValue('');
+    expect(page.getByRole('button', { name: /^Load context/ }).elements()).toHaveLength(0);
+
+    update(makeResponse());
+    const load = page.getByRole('button', { name: 'Load context and suggested reply' });
+    await expect.element(load).toBeVisible();
+    await expect.element(textbox).toHaveValue('');
+    expect(page.getByText('Do we retry on 503?').elements()).toHaveLength(0);
+
+    await load.click();
+    await expect.element(textbox).toHaveValue('Yes, three times.');
+    await expect.element(page.getByText('Do we retry on 503?')).toBeVisible();
+    await expect.element(load).not.toBeInTheDocument();
+  });
+
+  test('keeps typed text when the user loads the results', async () => {
+    const update = renderReactiveSection(
+      makeResponse({ threads: [makeThread({ ...EMPTY_PREPARATION, prepStatus: 'running' })] })
+    );
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await textbox.fill('My own text');
+    update(makeResponse());
+    await page.getByRole('button', { name: 'Load context and suggested reply' }).click();
+
+    await expect.element(textbox).toHaveValue('My own text');
+    const suggestion = page.getByTestId('boardflow-suggested-reply');
+    await expect.element(suggestion).toHaveTextContent(/Yes, three times\./);
+    await page.getByRole('button', { name: 'Replace my text with this reply' }).click();
+    await expect.element(textbox).toHaveValue('Yes, three times.');
+    await expect.element(suggestion).not.toBeInTheDocument();
+  });
+
+  test('keeps the shown results until the user loads those of a second preparation', async () => {
+    const update = renderReactiveSection(makeResponse());
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await expect.element(textbox).toHaveValue('Yes, three times.');
+    update(makeResponse({ threads: [makeThread({ draftReply: 'Yes, five times.' })] }));
+    const load = page.getByRole('button', { name: 'Load context and suggested reply' });
+    await expect.element(load).toBeVisible();
+    await expect.element(textbox).toHaveValue('Yes, three times.');
+    await load.click();
+    await expect.element(textbox).toHaveValue('Yes, five times.');
+  });
+
+  test('selects the suggested reply on focus, but not text that the user typed', async () => {
+    renderSection(makeResponse());
+    const textbox = page.getByRole('textbox', { name: 'Reply' });
+    await expect.element(textbox).toBeVisible();
+    const element = textbox.element() as HTMLTextAreaElement;
+    const selected = (): string =>
+      element.value.slice(element.selectionStart, element.selectionEnd);
+
+    await textbox.click();
+    expect(selected()).toBe('Yes, three times.');
+    // A second click puts the cursor in the text.
+    await textbox.click();
+    expect(selected()).toBe('');
+
+    element.blur();
+    element.focus();
+    expect(selected()).toBe('Yes, three times.');
+
+    await textbox.fill('My own text');
+    element.blur();
+    await textbox.click();
+    expect(selected()).toBe('');
   });
 
   test('dismisses a thread and asks for a preparation of an issue', async () => {
