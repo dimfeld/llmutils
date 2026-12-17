@@ -20,9 +20,7 @@ export const INBOX_ITEM_KINDS = [
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
 
 /**
- * The kinds that the web inbox shows. The PR shepherd covers the state of a PR (checks, conflicts,
- * approvals, merges), so the inbox shows only comments from people. Items of the other kinds are
- * still stored. To show a kind again, add it here.
+ * The kinds that the web inbox shows in full. The web inbox also includes PR decision notices.
  */
 export const VISIBLE_INBOX_ITEM_KINDS: readonly InboxItemKind[] = [
   'pr_comment',
@@ -62,18 +60,21 @@ export interface UpsertInboxItemInput {
   eventAt?: string | null;
 }
 
-export interface ListRecentInboxItemsOptions {
+interface InboxItemFilter {
+  /** Include these kinds. If omitted, include all kinds. */
+  kinds?: readonly InboxItemKind[];
+  /** Include PR decision notices in addition to the specified kinds. */
+  includePrDecisions?: boolean;
+}
+
+export interface ListRecentInboxItemsOptions extends InboxItemFilter {
   projectId: number | 'all';
   limit?: number;
   includeRead?: boolean;
-  /** Only items of these kinds. Default: all kinds. */
-  kinds?: readonly InboxItemKind[];
 }
 
-export interface CountInboxItemsOptions {
+export interface CountInboxItemsOptions extends InboxItemFilter {
   projectId: number | 'all';
-  /** Only items of these kinds. Default: all kinds. */
-  kinds?: readonly InboxItemKind[];
 }
 
 export interface MarkAllReadBeforeOptions {
@@ -86,23 +87,31 @@ function isInboxItemKind(value: unknown): value is InboxItemKind {
 }
 
 function addKindCondition(
-  kinds: readonly InboxItemKind[] | undefined,
+  { kinds, includePrDecisions }: InboxItemFilter,
   conditions: string[],
   parameters: Array<number | string>
 ): void {
   if (kinds === undefined) {
     return;
   }
-  conditions.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
+  const kindCondition = `kind IN (${kinds.map(() => '?').join(', ')})`;
   parameters.push(...kinds);
+  if (includePrDecisions) {
+    conditions.push(`(${kindCondition} OR (kind = 'shepherd_bot' AND dedupe_key = ? || pr_url))`);
+    parameters.push(PR_DECISIONS_DEDUPE_PREFIX);
+  } else {
+    conditions.push(kindCondition);
+  }
 }
+
+const PR_DECISIONS_DEDUPE_PREFIX = 'pr_decisions:';
 
 /**
  * The dedupe key of the inbox item for new open decisions of a PR. It is different from the
  * default key, so that this item and the messages of the shepherd bot do not replace each other.
  */
 export function getPrDecisionsDedupeKey(prUrl: string): string {
-  return `pr_decisions:${canonicalizePrUrl(prUrl)}`;
+  return `${PR_DECISIONS_DEDUPE_PREFIX}${canonicalizePrUrl(prUrl)}`;
 }
 
 export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): InboxItemRow {
@@ -183,7 +192,7 @@ export function listRecentInboxItems(
   if (!options.includeRead) {
     conditions.push('read_at IS NULL');
   }
-  addKindCondition(options.kinds, conditions, parameters);
+  addKindCondition(options, conditions, parameters);
 
   parameters.push(limit);
   return db
@@ -207,7 +216,7 @@ export function countUnreadInboxItems(db: Database, options: CountInboxItemsOpti
     conditions.push('project_id = ?');
     parameters.push(options.projectId);
   }
-  addKindCondition(options.kinds, conditions, parameters);
+  addKindCondition(options, conditions, parameters);
 
   const row = db
     .prepare(
@@ -230,7 +239,7 @@ export function countTotalInboxItems(db: Database, options: CountInboxItemsOptio
     conditions.push('project_id = ?');
     parameters.push(options.projectId);
   }
-  addKindCondition(options.kinds, conditions, parameters);
+  addKindCondition(options, conditions, parameters);
 
   const row = db
     .prepare(

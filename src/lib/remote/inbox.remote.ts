@@ -43,19 +43,21 @@ export const getInboxItems = query(
   inboxQuerySchema,
   async ({ projectId, includeRead }): Promise<InboxItemsResponse> => {
     const { db } = await getServerContext();
-    const scope = projectId === 'all' ? 'all' : Number(projectId);
-    const kinds = VISIBLE_INBOX_ITEM_KINDS;
+    const filter = {
+      projectId: projectId === 'all' ? ('all' as const) : Number(projectId),
+      kinds: VISIBLE_INBOX_ITEM_KINDS,
+      includePrDecisions: true,
+    };
     const rows = listRecentInboxItems(db, {
-      projectId: scope,
-      kinds,
+      ...filter,
       limit: includeRead ? 100 : 50,
       includeRead: includeRead ?? false,
     });
 
     return {
       items: enrichInboxItems(db, rows),
-      unreadCount: countUnreadInboxItems(db, { projectId: scope, kinds }),
-      totalCount: countTotalInboxItems(db, { projectId: scope, kinds }),
+      unreadCount: countUnreadInboxItems(db, filter),
+      totalCount: countTotalInboxItems(db, filter),
     };
   }
 );

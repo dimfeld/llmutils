@@ -267,20 +267,34 @@ describe('inbox remote functions', () => {
     });
   });
 
-  test('returns and counts only the visible kinds', async () => {
+  test('returns and counts comments, replies, and PR decisions', async () => {
     const comment = seedInboxItem({ kind: 'pr_comment', prNumber: 501 });
     const reply = seedInboxItem({ kind: 'review_thread_reply', prNumber: 502 });
+    const prUrl = 'https://github.com/example/repo/pull/503';
+    const decision = seedInboxItem({
+      kind: 'shepherd_bot',
+      prNumber: 503,
+      prUrl,
+      dedupeKey: getPrDecisionsDedupeKey(prUrl),
+    });
+    seedInboxItem({ kind: 'shepherd_bot', prNumber: 503, prUrl });
     const hiddenKinds = INBOX_ITEM_KINDS.filter(
-      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply'
+      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply' && kind !== 'shepherd_bot'
     );
     hiddenKinds.forEach((kind, index) => seedInboxItem({ kind, prNumber: 510 + index }));
 
     const { getInboxItems } = await import('./inbox.remote.js');
     for (const includeRead of [false, true]) {
       const result = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
-      expect(result.items.map((item) => item.id).sort()).toEqual([comment.id, reply.id].sort());
-      expect(result.unreadCount).toBe(2);
-      expect(result.totalCount).toBe(2);
+      expect(result.items.map((item) => item.id).sort()).toEqual(
+        [comment.id, reply.id, decision.id].sort()
+      );
+      expect(result.items.find((item) => item.id === decision.id)?.viewHref).toEqual({
+        href: `/projects/${projectId}/shepherd#decisions`,
+        external: false,
+      });
+      expect(result.unreadCount).toBe(3);
+      expect(result.totalCount).toBe(3);
     }
   });
 

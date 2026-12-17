@@ -334,7 +334,7 @@ The component subscribes to `sessionManager.onEvent()` in `onMount()` and calls 
 
 Route `src/routes/projects/[projectId]/inbox/+page.svelte` renders the full inbox. It has no `+page.server.ts` — data loads via `getInboxItems({ projectId, includeRead: true })` from the remote layer, so both read and unread items appear with distinct styling. The `projectId` comes from the route param and may be `'all'` or a numeric project ID.
 
-The page and the toolbar bell show only the kinds in `VISIBLE_INBOX_ITEM_KINDS` (`src/tim/db/inbox_item.ts`): `pr_comment` and `review_thread_reply`. The badges and actions of the other kinds stay in the code, so that a kind can be shown again.
+The page and the toolbar bell show PR comments, replies in review threads, and notices about new review decisions. Decision notices use the `shepherd_bot` kind and the PR decision dedupe key.
 
 Layout follows the Activity page: `max-w-6xl` container, header with "Inbox" title plus `{unread} unread · {total} total` counts and a "Mark all read" button (rendered only when something is unread), a bordered table with `hover:bg-muted/40` rows, and a dashed-border empty state.
 
