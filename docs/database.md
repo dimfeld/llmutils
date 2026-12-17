@@ -567,6 +567,19 @@ The triage bot ranks open work items (tim plans, GitHub issues, Linear issues) f
 
 **Starting work**: `getTriageItemDetail()` fetches the issue (with `fetchIssueForImport()` and a tracker override, so one project can use both GitHub and Linear) or reads the plan. `prepareTriageWork()` imports an issue with `createPlansFromIssue()` (mode `single`, all comments, `simple` from the user's choice), or uses the tim plan as it is. It then writes the user's title, content, and additional context with `updatePlanMetadataFromWeb()`, which goes through the sync write router. It removes the item from the candidate list and returns `nextStep`: `agent` for simple mode or a plan with tasks, else `generate`. The web page then calls `startGenerate` or `startAgent`.
 
+### Proof Runs
+
+The `proof_run` table (migration v84) stores the structured result of each proof run. It is local-only and has no sync support. The generated `report.md` and `results.json` sync as plan artifacts.
+
+- One row for each run. The newest row of a plan (by `created_at`, then `id`) is the result of the plan.
+- `plan_uuid` has no foreign key, because a projection rebuild can delete and insert a `plan` row, and a cascade would delete the results. `project_id` has a foreign key with CASCADE delete.
+- `overall` is `failed`, `not_verified`, `passed_with_gaps`, or `passed`. tim calculates it from the checks.
+- `result_json` is a `StoredProofResult` (`src/tim/proof/results_schema.ts`). `run_error` is the error that ended the executor, or NULL.
+- `checked_commit` is the last commit when the run started, and `base_commit` is its merge base with the effective base of the plan. Both can be NULL.
+- `patch_files_json` is a map of file path to patch hash. No code fills it yet.
+
+Helpers are in `src/tim/db/proof_run.ts`: `insertProofRun()`, `getLatestProofRun()`, and `getPreviousProofRun()`. `runProofGeneration()` is the only writer. Before it saves a row, it joins the new result with the newest row, so that an earlier failure is not lost. See [Proof Generation](proof-generation.md#earlier-failures).
+
 ### Project Settings
 
 Per-project key-value settings stored in the database (migration v16). Used by the web UI for project-level configuration that doesn't belong in YAML config files.

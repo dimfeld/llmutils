@@ -5,6 +5,7 @@ import {
   parsePlanScenarios,
   type PlanScenario,
 } from './acceptance_scenarios.js';
+import { isProofCheckFinished } from './outcome.js';
 import {
   agentProofResultsSchema,
   PROOF_RESULTS_FILENAME,
@@ -21,6 +22,7 @@ export interface BuildStoredProofResultOptions {
   /** The text of `results.json`, or undefined when the agent did not write the file. */
   agentFileText: string | undefined;
   planDetails: string;
+  runId: string;
   /** The error message when the executor failed. */
   executorError?: string;
 }
@@ -49,8 +51,11 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** Changes an `outdated` check to `fail` when the plan does not record its decision. */
-function verifyDecision(check: StoredProofCheck, recordedChanges: string): StoredProofCheck {
+/** Changes a state that the agent gave without the information that it needs. */
+function verifyCheckState(check: StoredProofCheck, recordedChanges: string): StoredProofCheck {
+  if (check.state === 'not_verified' && !check.reason) {
+    return { ...check, reason: 'inconclusive' };
+  }
   if (check.state !== 'outdated') {
     return check;
   }
@@ -70,9 +75,12 @@ function verifyDecision(check: StoredProofCheck, recordedChanges: string): Store
   };
 }
 
-function notAttemptedCheck(observed: string): StoredProofCheck {
+/** Title of the check that tim adds when the agent gave no checks for a scenario. */
+export const PLACEHOLDER_CHECK_TITLE = 'Run the scenario';
+
+export function notAttemptedCheck(observed: string): StoredProofCheck {
   return {
-    title: 'Run the scenario',
+    title: PLACEHOLDER_CHECK_TITLE,
     state: 'not_verified',
     reason: 'not_attempted',
     observed,
@@ -80,7 +88,7 @@ function notAttemptedCheck(observed: string): StoredProofCheck {
   };
 }
 
-function scenarioIdKey(id: string): string {
+export function scenarioIdKey(id: string): string {
   return id.toUpperCase();
 }
 
@@ -98,7 +106,11 @@ function planScenarioFields(
   };
 }
 
-/** Makes the stored result from the file that the agent wrote and the scenarios in the plan. */
+/**
+ * Makes the stored result from the file that the agent wrote and the scenarios in the plan. Each
+ * scenario with a finished check gets the run ID. `mergeProofResults()` uses this to find the
+ * scenarios that ran.
+ */
 export function buildStoredProofResult(options: BuildStoredProofResultOptions): StoredProofResult {
   const planScenarios = parsePlanScenarios(options.planDetails);
   const agentFile = parseAgentFile(options.agentFileText);
@@ -110,7 +122,7 @@ export function buildStoredProofResult(options: BuildStoredProofResultOptions): 
         ...planScenarioFields(planScenario),
         checks: [
           {
-            title: 'Run the scenario',
+            title: PLACEHOLDER_CHECK_TITLE,
             state: 'not_verified',
             reason: 'environment',
             observed: 'The proof run did not give a valid results file.',
@@ -138,10 +150,17 @@ export function buildStoredProofResult(options: BuildStoredProofResultOptions): 
     );
   }
 
-  function buildChecks(scenario: AgentProofScenario): StoredProofCheck[] {
-    return scenario.checks.length > 0
-      ? scenario.checks.map((check) => verifyDecision(check, recordedChanges))
-      : [notAttemptedCheck('The results file has no checks for this scenario.')];
+  function buildChecks(
+    scenario: AgentProofScenario
+  ): Pick<StoredProofScenario, 'checks' | 'checkedByRunId'> {
+    const checks =
+      scenario.checks.length > 0
+        ? scenario.checks.map((check) => verifyCheckState(check, recordedChanges))
+        : [notAttemptedCheck('The results file has no checks for this scenario.')];
+    return {
+      checks,
+      checkedByRunId: checks.some(isProofCheckFinished) ? options.runId : undefined,
+    };
   }
 
   const scenarios = planScenarios.map((planScenario): StoredProofScenario => {
@@ -155,7 +174,7 @@ export function buildStoredProofResult(options: BuildStoredProofResultOptions): 
     return {
       ...planScenarioFields(planScenario, agentScenario),
       steps: agentScenario.steps,
-      checks: buildChecks(agentScenario),
+      ...buildChecks(agentScenario),
     };
   });
 
@@ -168,7 +187,7 @@ export function buildStoredProofResult(options: BuildStoredProofResultOptions): 
         title: agentScenario.title,
         expected: agentScenario.expected,
         steps: agentScenario.steps,
-        checks: buildChecks(agentScenario),
+        ...buildChecks(agentScenario),
       });
     }
   }

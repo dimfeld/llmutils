@@ -11,7 +11,10 @@
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 
   import { Button } from '$lib/components/ui/button/index.js';
-  import { createArtifactImageUrlResolver } from '$lib/utils/artifact_markdown_images.js';
+  import {
+    createArtifactImageUrlResolver,
+    createArtifactUrlResolver,
+  } from '$lib/utils/artifact_markdown_images.js';
   import { renderMarkdown } from '$lib/utils/markdown_parser.js';
   import type { PageData } from './$types';
 
@@ -42,10 +45,14 @@
   );
   let selectedArtifact = $derived(data.artifacts[selectedIndex] ?? null);
   let resolveArtifactImageUrl = $derived(createArtifactImageUrlResolver(data.artifacts));
+  let resolveArtifactLinkUrl = $derived(createArtifactUrlResolver(data.artifacts));
 
   function renderedFor(artifact: ArtifactViewFile | null): string {
     return artifact?.viewKind === 'markdown' && artifact.content !== null
-      ? renderMarkdown(artifact.content, { resolveImageUrl: resolveArtifactImageUrl })
+      ? renderMarkdown(artifact.content, {
+          resolveImageUrl: resolveArtifactImageUrl,
+          resolveLinkUrl: resolveArtifactLinkUrl,
+        })
       : '';
   }
 

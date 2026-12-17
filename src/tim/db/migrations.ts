@@ -2199,6 +2199,27 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 84,
+    // The structured result of each proof run. Local-only (no sync). `plan_uuid` has no foreign
+    // key, because a projection rebuild can delete and insert the plan row.
+    up: `
+      CREATE TABLE IF NOT EXISTS proof_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        plan_uuid TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        overall TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        run_error TEXT,
+        checked_commit TEXT,
+        base_commit TEXT,
+        patch_files_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_proof_run_plan ON proof_run(plan_uuid, created_at DESC, id DESC);
+    `,
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

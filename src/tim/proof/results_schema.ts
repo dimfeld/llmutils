@@ -33,35 +33,20 @@ const agentTextList = z
   .nullish()
   .transform((value) => (value?.length ? value : undefined));
 
-const agentProofCheckSchema = z
-  .object({
-    title: z.string().trim().min(1),
-    state: proofCheckStateSchema,
-    observed: agentText,
-    reproduction: agentText,
-    reason: proofGapReasonSchema.nullish().transform((value) => value ?? undefined),
-    service: agentText,
-    unblock: agentText,
-    simulated: agentTextList,
-    decision: agentText,
-    evidence: agentTextList,
-  })
-  .superRefine((check, context) => {
-    if (check.state === 'fail' && !check.reproduction) {
-      context.addIssue({
-        code: 'custom',
-        path: ['reproduction'],
-        message: 'A check with the state "fail" must have a reproduction',
-      });
-    }
-    if (check.state === 'not_verified' && !check.reason) {
-      context.addIssue({
-        code: 'custom',
-        path: ['reason'],
-        message: 'A check with the state "not_verified" must have a reason',
-      });
-    }
-  });
+// `reproduction` and `reason` are optional here, although the prompt asks for them. A file that is
+// rejected because one field is absent would hide the failures that it reports.
+const agentProofCheckSchema = z.object({
+  title: z.string().trim().min(1),
+  state: proofCheckStateSchema,
+  observed: agentText,
+  reproduction: agentText,
+  reason: proofGapReasonSchema.nullish().transform((value) => value ?? undefined),
+  service: agentText,
+  unblock: agentText,
+  simulated: agentTextList,
+  decision: agentText,
+  evidence: agentTextList,
+});
 
 /** The `results.json` file that the proof agent writes. */
 export const agentProofResultsSchema = z.object({
@@ -77,6 +62,8 @@ export const agentProofResultsSchema = z.object({
   ),
 });
 export type AgentProofResults = z.infer<typeof agentProofResultsSchema>;
+/** The file as the agent writes it, before validation. */
+export type AgentProofResultsInput = z.input<typeof agentProofResultsSchema>;
 export type AgentProofScenario = AgentProofResults['scenarios'][number];
 
 export const storedProofCheckSchema = z.object({
@@ -95,10 +82,12 @@ export const storedProofCheckSchema = z.object({
   decision: z.string().optional(),
   /** Evidence files, relative to the proof directory. */
   evidence: z.array(z.string()).optional(),
-  /** The entries of `evidence` that do not exist. */
+  /** The entries of `evidence` that are not files in the proof directory. */
   missingEvidence: z.array(z.string()).optional(),
   /** Set when tim did not accept the state that the agent gave. */
   stateChange: z.object({ from: proofCheckStateSchema, explanation: z.string() }).optional(),
+  /** Set on a failure from an earlier run that no later run decided. */
+  carriedOver: z.object({ fromRunId: z.string(), explanation: z.string() }).optional(),
   /** Why a fix agent concluded that this failure is not a defect. The check stays `fail`. */
   notDefectReason: z.string().optional(),
 });
@@ -113,7 +102,7 @@ export const storedProofScenarioSchema = z.object({
   steps: z.array(z.string()).optional(),
   /** Never empty when tim made the result. */
   checks: z.array(storedProofCheckSchema),
-  /** The proof run that last checked this scenario. */
+  /** The proof run that last checked this scenario. Absent when no run finished a check of it. */
   checkedByRunId: z.string().optional(),
 });
 export type StoredProofScenario = z.infer<typeof storedProofScenarioSchema>;

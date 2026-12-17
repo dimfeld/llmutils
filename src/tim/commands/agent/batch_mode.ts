@@ -710,7 +710,7 @@ Available tasks:\n\n${taskDescriptions}`,
               log('Skipping proof generation: plan already has proof artifacts.');
             } else {
               const logger = getLoggerAdapter() ?? new ConsoleAdapter();
-              await runProofGeneration({
+              const proofResult = await runProofGeneration({
                 planUuid: updatedPlanData.uuid,
                 gitRoot: baseDir,
                 workspacePath: baseDir,
@@ -719,6 +719,9 @@ Available tasks:\n\n${taskDescriptions}`,
                 logger,
                 terminalInput,
               });
+              if (proofResult.runError) {
+                throw proofResult.runError;
+              }
               proofGenerated = true;
             }
           } catch (err) {

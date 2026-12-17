@@ -2,15 +2,26 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { clearManagedDirectoryContentsSafely } from '../../common/fs.js';
-import { getChangedFilesOnBranch } from '../../common/git.js';
+import {
+  getChangedFilesOnBranch,
+  getCurrentCommitHash,
+  getMergeBase,
+  getUsingJj,
+} from '../../common/git.js';
 import type { LoggerAdapter } from '../../logging/adapter.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
+import { buildProofArtifactMessage, isProofArtifact } from '../artifacts/proof.js';
 import {
   addArtifactByPlanUuid,
   listArtifactsForPlanUuid,
   softDeleteArtifact,
+  type PlanArtifactWithTransferState,
 } from '../artifacts/service.js';
 import type { TimConfig } from '../configSchema.js';
+import { getDatabase } from '../db/database.js';
+import { getLatestProofRun, insertProofRun, type ProofRun } from '../db/proof_run.js';
+import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
+import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import {
   buildExecutorAndLog,
   DEFAULT_EXECUTOR,
@@ -20,12 +31,29 @@ import { CodexCliExecutorName } from '../executors/schemas.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
 import { ensureMaterializeDir, resolveProjectContext } from '../plan_materialize.js';
 import { resolvePlanByUuid } from '../plans.js';
-import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
+import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
+import { parsePlanScenarios, type PlanScenario } from './acceptance_scenarios.js';
+import { mergeProofResults } from './merge_results.js';
+import { getProofOverallResult } from './outcome.js';
+import {
+  buildProofPrompt,
+  type EarlierProofFailure,
+  type ProofScenarioSelection,
+} from './prompt.js';
+import { buildProofReport, PROOF_REPORT_FILENAME } from './report.js';
+import { PROOF_RESULTS_FILENAME, type StoredProofResult } from './results_schema.js';
+import { buildStoredProofResult, scenarioIdKey } from './stored_result.js';
 
 const DEFAULT_PROOF_ARTIFACTS_DIR = '.tim/proofs';
+/** Keeps the text of an agent file that tim could not use. */
+const INVALID_RESULTS_FILENAME = 'results.invalid.txt';
 
 export interface ProofResult {
   runId: string;
+  /** The stored run, with the overall result and the structured result. */
+  proofRun: ProofRun;
+  /** Set when the executor failed. The result is saved also in this case. */
+  runError?: ProofRunError;
   attachedArtifactUuids: string[];
   skippedFiles: { path: string; size: number }[];
 }
@@ -42,6 +70,11 @@ export interface RunProofGenerationOptions {
   /** CLI model override; takes precedence over config values. */
   model?: string;
   terminalInput?: boolean;
+  /**
+   * Checks only these scenarios and the ones that the agent adds, and keeps the other results.
+   * The run is complete when the plan has no earlier result.
+   */
+  selection?: ProofScenarioSelection;
 }
 
 export class ProofNotConfiguredError extends Error {
@@ -94,78 +127,135 @@ async function walkFiles(directory: string): Promise<string[]> {
   return files.flat().toSorted((a, b) => a.localeCompare(b));
 }
 
-function formatTasks(tasks: Array<{ title: string; done?: boolean }>): string {
-  if (tasks.length === 0) {
-    return '(none)';
-  }
-
-  return tasks.map((task) => `- [${task.done ? 'x' : ' '}] ${task.title}`).join('\n');
-}
-
-function buildProofPrompt(options: {
-  absoluteArtifactsDir: string;
-  artifactsDir: string;
-  goal: string;
-  details: string;
-  tasks: Array<{ title: string; done?: boolean }>;
-  changedFiles: string[];
-  instructions: string;
-  sandboxedShell: boolean;
-}): string {
-  const sandboxNote = options.sandboxedShell
-    ? `
-
-Your shell commands run inside a sandbox. Browsers such as Chrome cannot start their own sandbox inside it. Commands that are allowed by approval rules (for example \`agent-browser\`) run outside the sandbox only when the complete command matches the rule. Thus, run each browser automation command (\`agent-browser\`, Playwright, etc.) as its own command. Do not combine it with other commands, pipes, redirects, or environment variable prefixes. To run several \`agent-browser\` steps in one command, use \`agent-browser batch "open <url>" "screenshot <path>" ...\`. If the browser still fails with a sandbox error, report the blocker. Do not disable the browser sandbox.`
-    : '';
-
-  return `# Proof Generation Task
-You are generating proof artifacts for a completed plan in this repository. These proof artifacts serve two purposes: to show that the plan is completed properly, and to help other developers understand how to use the new features.
-
-Tests, type checking, linting, formatting, and other automated quality gates do not count as proof artifacts. Do not spend time running them just to show they pass; automation already covers that. Proof should demonstrate the feature doing what the plan says it should do, using user-visible behavior, API/CLI behavior, backend state changes, integration behavior, or other direct evidence of the feature in action.
-
-Decide what to demonstrate based on the plan goal, details, task list, and changed files below. First look for "Manual Testing Runbooks" sections in the plan details. Treat those runbooks as the primary instructions for what to demo, and create proof for each runbook. If there are subplans with their own runbook sections in the details, produce proof for each subplan runbook as well. You are encouraged to also create proof for valuable behavior or risks that the runbooks do not cover, especially when changed files or task details reveal additional user-facing behavior, backend behavior, integrations, edge cases, or regressions. Use whatever tools are appropriate (Playwright, scripts, curl, the dev server and database, etc.) to capture screenshots, videos, command transcripts, logs, generated files, or other evidence. Write or copy all output files into ${options.absoluteArtifactsDir}. If you create or use any scripts to generate seed data for the proof run, copy those scripts into ${options.absoluteArtifactsDir} as proof artifacts too. Do not commit or stage files under .tim/proofs; the agent harness handles uploading them as proof artifacts, and they do not belong in Git.
-
-Finish by writing report.md in that directory. The top of report.md must state whether the proof matched the plan expectations, failed to match them, or had mixed results, since that success/failure verdict is the most important thing to the reader. After that verdict, summarize what you did, map each runbook to the proof you produced, note any additional proof beyond the runbooks, and list each file you produced. Do not modify source files outside ${options.artifactsDir}.
-
-You must always attempt a real runtime demonstration. Do not stop after only reading the plan, even if the plan is short, has no runbooks, or has no user-facing surface. If there are no runbooks, design your own demonstration from the goal, tasks, and changed files. For backend-only changes, exercise the changed code directly: for example, run the CLI or API that reaches it, write a small script that calls the changed functions against real data or a temporary database, or show the backend state, logs, or output before and after the change. Copy any such scripts into ${options.absoluteArtifactsDir}. Report that no proof was possible only if you tried and every reasonable approach failed; in that case, list each approach you tried and why it failed.
-
-When you capture an important screenshot or other image, also call the ShowImage tool with its absolute path and a short caption. This shows the image to the user in the tim web interface while you work. It does not replace writing the file into ${options.absoluteArtifactsDir}.${sandboxNote}
-
-
-## Plan
-### Goal
-${options.goal}
-### Details
-${options.details}
-### Tasks
-${formatTasks(options.tasks)}
-
-## Changed files on this branch
-${options.changedFiles.length > 0 ? options.changedFiles.join('\n') : '(none)'}
-
-## Project instructions
-${options.instructions}`;
-}
-
-async function softDeletePriorProofArtifacts(planUuid: string, config: TimConfig): Promise<void> {
+async function listProofArtifacts(
+  planUuid: string,
+  config: TimConfig
+): Promise<PlanArtifactWithTransferState[]> {
   const artifacts = await listArtifactsForPlanUuid({ planUuid, config });
-  const priorProofArtifacts = artifacts.filter((artifact) =>
-    artifact.message?.startsWith('tim-proof:')
-  );
-
-  for (const artifact of priorProofArtifacts) {
-    await softDeleteArtifact(artifact.uuid, { config });
-  }
+  return artifacts.filter((artifact) => isProofArtifact(artifact.message));
 }
 
 export async function hasExistingProofArtifacts(
   planUuid: string,
   config: TimConfig
 ): Promise<boolean> {
-  const artifacts = await listArtifactsForPlanUuid({ planUuid, config });
-  return artifacts.some((artifact) => artifact.message?.startsWith('tim-proof:'));
+  return (await listProofArtifacts(planUuid, config)).length > 0;
 }
 
+/** Finds the merge base with the base branch, also when the branch exists only locally or remotely. */
+async function findBaseCommit(gitRoot: string, baseBranch: string): Promise<string | null> {
+  return (
+    (await getMergeBase(gitRoot, baseBranch)) ??
+    ((await getUsingJj(gitRoot))
+      ? await getMergeBase(gitRoot, `${baseBranch}@origin`)
+      : await getMergeBase(gitRoot, baseBranch, 'HEAD', { useRemoteRef: false }))
+  );
+}
+
+/**
+ * Makes evidence paths relative to the proof directory, and records the paths that are not in
+ * `availableFiles`. It only compares names, so a path outside the directory is never read.
+ */
+function resolveEvidence(
+  result: StoredProofResult,
+  proofDir: string,
+  availableFiles: ReadonlySet<string>
+): StoredProofResult {
+  return {
+    ...result,
+    scenarios: result.scenarios.map((scenario) => ({
+      ...scenario,
+      checks: scenario.checks.map((check) => {
+        if (!check.evidence) {
+          return check;
+        }
+        const evidence = check.evidence.map((filename) => {
+          const relative = path.relative(proofDir, path.resolve(proofDir, filename));
+          return availableFiles.has(relative) ? relative : filename;
+        });
+        const missing = evidence.filter((filename) => !availableFiles.has(filename));
+        return {
+          ...check,
+          evidence,
+          missingEvidence: missing.length > 0 ? missing : undefined,
+        };
+      }),
+    })),
+  };
+}
+
+/** Selects the earlier artifacts that belong to scenarios or failures that this run kept. */
+function findRetainedArtifacts(
+  priorArtifacts: PlanArtifactWithTransferState[],
+  result: StoredProofResult,
+  runId: string,
+  newFiles: string[]
+): PlanArtifactWithTransferState[] {
+  const directories = new Set<string>();
+  const evidence = new Set<string>();
+  for (const scenario of result.scenarios) {
+    const isEarlier = scenario.checkedByRunId !== undefined && scenario.checkedByRunId !== runId;
+    const earlierChecks = scenario.checks.filter((check) => isEarlier || check.carriedOver);
+    if (earlierChecks.length > 0) {
+      directories.add(scenario.id.toLowerCase());
+      for (const filename of earlierChecks.flatMap((check) => check.evidence ?? [])) {
+        evidence.add(filename);
+      }
+    }
+  }
+  const replaced = new Set(newFiles);
+  return priorArtifacts.filter(({ filename }) => {
+    const [directory, ...rest] = filename.split('/');
+    return (
+      !replaced.has(filename) &&
+      (evidence.has(filename) || (rest.length > 0 && directories.has(directory.toLowerCase())))
+    );
+  });
+}
+
+/** Replaces a file that the agent could have made, also when it is a link to a different file. */
+async function replaceProofFile(proofDir: string, name: string, content: string): Promise<void> {
+  const filePath = path.join(proofDir, name);
+  await fs.rm(filePath, { force: true, recursive: true });
+  await fs.writeFile(filePath, content, { flag: 'wx' });
+}
+
+function validateSelection(
+  selection: ProofScenarioSelection,
+  planScenarios: PlanScenario[],
+  earlier: StoredProofResult
+): void {
+  const knownIds = new Set(
+    [...planScenarios, ...earlier.scenarios].map((scenario) => scenarioIdKey(scenario.id))
+  );
+  const unknownIds = selection.scenarioIds.filter((id) => !knownIds.has(scenarioIdKey(id)));
+  if (unknownIds.length > 0) {
+    throw new Error(`Unknown proof scenarios: ${unknownIds.join(', ')}`);
+  }
+}
+
+function listEarlierFailures(
+  planScenarios: PlanScenario[],
+  earlier: StoredProofResult | undefined
+): EarlierProofFailure[] {
+  const planIds = new Set(planScenarios.map((scenario) => scenarioIdKey(scenario.id)));
+  return (earlier?.scenarios ?? [])
+    .filter((scenario) => scenario.source === 'added' || planIds.has(scenarioIdKey(scenario.id)))
+    .flatMap((scenario) =>
+      scenario.checks
+        .filter((check) => check.state === 'fail')
+        .map((check) => ({
+          scenarioId: scenario.id,
+          scenarioTitle: scenario.title,
+          checkTitle: check.title,
+        }))
+    );
+}
+
+/**
+ * Runs proof for a plan and stores the result. An executor error does not throw: the result is
+ * saved, and `runError` contains the error.
+ */
 export async function runProofGeneration(options: RunProofGenerationOptions): Promise<ProofResult> {
   const proofConfig = options.config.proofGeneration;
   const rawInstructions = proofConfig?.instructions;
@@ -175,10 +265,20 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   const configuredProof: NonNullable<TimConfig['proofGeneration']> = proofConfig;
   const instructions = rawInstructions;
 
+  const db = getDatabase();
   const context = await resolveProjectContext(options.gitRoot);
   const { plan, planPath } = await resolvePlanByUuid(options.planUuid, options.gitRoot, {
     context,
   });
+
+  const planDetails = plan.details ?? '';
+  const planScenarios = parsePlanScenarios(planDetails);
+  const earlierRun = getLatestProofRun(db, options.planUuid);
+  // Without an earlier result, there is nothing to keep for the other scenarios.
+  const selection = earlierRun ? options.selection : undefined;
+  if (earlierRun && selection) {
+    validateSelection(selection, planScenarios, earlierRun.result);
+  }
 
   const artifactsDir = DEFAULT_PROOF_ARTIFACTS_DIR;
 
@@ -195,8 +295,16 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   });
   const absoluteArtifactsDir = path.resolve(await fs.realpath(options.workspacePath), artifactsDir);
 
-  const changedFiles = await getChangedFilesOnBranch(options.gitRoot);
-  await softDeletePriorProofArtifacts(options.planUuid, options.config);
+  const { baseBranch } = await resolveEffectivePlanBaseWithSource({
+    plan,
+    config: options.config,
+    baseDir: options.gitRoot,
+  });
+  const baseCommit = await findBaseCommit(options.gitRoot, baseBranch);
+  const checkedCommit = await getCurrentCommitHash(options.gitRoot);
+  const changedFiles = await getChangedFilesOnBranch(options.gitRoot, {
+    baseBranch: baseCommit ?? baseBranch,
+  });
 
   const executorName =
     options.executor ||
@@ -207,8 +315,16 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     absoluteArtifactsDir,
     artifactsDir,
     goal: plan.goal ?? '',
-    details: plan.details ?? '',
+    details: planDetails,
     tasks: plan.tasks ?? [],
+    scenarios: planScenarios,
+    earlierAddedScenarios: (earlierRun?.result.scenarios ?? []).filter(
+      (scenario) => scenario.source === 'added'
+    ),
+    earlierFailures: listEarlierFailures(planScenarios, earlierRun?.result),
+    selection,
+    baseBranch,
+    baseCommit,
     changedFiles,
     instructions,
     sandboxedShell: executorName === CodexCliExecutorName,
@@ -238,7 +354,8 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   };
   const executor = buildExecutorAndLog(executorName, sharedExecutorOptions, options.config);
 
-  let executorError: unknown;
+  let runError: ProofRunError | undefined;
+  let executorError: string | undefined;
   try {
     await executor.execute(prompt, {
       planId: plan.id?.toString() ?? 'unknown',
@@ -248,18 +365,28 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
       captureOutput: 'none',
     });
   } catch (error) {
-    executorError = error;
+    runError = new ProofRunError(error);
+    executorError = error instanceof Error ? error.message : String(error);
   }
 
-  const attachedArtifactUuids: string[] = [];
-  const skippedFiles: { path: string; size: number }[] = [];
   const artifactFiles = await walkFiles(absoluteArtifactsDir);
-
   if (artifactFiles.length === 0) {
     options.logger.warn(`Proof generation produced no artifacts in ${absoluteArtifactsDir}`);
   }
 
+  const agentFilePath = path.join(absoluteArtifactsDir, PROOF_RESULTS_FILENAME);
+  const agentFileText = artifactFiles.includes(agentFilePath)
+    ? await fs.readFile(agentFilePath, 'utf8')
+    : undefined;
+
+  // The files that the agent made, without the two files that tim writes.
+  const skippedFiles: { path: string; size: number }[] = [];
+  const agentFiles: string[] = [];
   for (const filePath of artifactFiles) {
+    const filename = path.relative(absoluteArtifactsDir, filePath);
+    if (filename === PROOF_RESULTS_FILENAME || filename === PROOF_REPORT_FILENAME) {
+      continue;
+    }
     const stat = await fs.stat(filePath);
     if (stat.size > MAX_ARTIFACT_BYTES) {
       options.logger.warn(
@@ -268,26 +395,111 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
       skippedFiles.push({ path: filePath, size: stat.size });
       continue;
     }
-
-    const artifact = await addArtifactByPlanUuid({
-      planUuid: options.planUuid,
-      sourcePath: filePath,
-      // Retain the subpath relative to the proofs directory so grouped proof
-      // files (e.g. per-runbook subdirectories) stay together.
-      originalFilename: path.relative(absoluteArtifactsDir, filePath),
-      message: `tim-proof:${options.runId}`,
-      config: options.config,
-    });
-    attachedArtifactUuids.push(artifact.uuid);
+    agentFiles.push(filename);
   }
 
-  if (executorError) {
-    throw new ProofRunError(executorError);
-  }
+  const runResult = resolveEvidence(
+    buildStoredProofResult({
+      agentFileText,
+      planDetails,
+      runId: options.runId,
+      executorError,
+    }),
+    absoluteArtifactsDir,
+    new Set(agentFiles)
+  );
+  const result = earlierRun
+    ? mergeProofResults({
+        runId: options.runId,
+        current: runResult,
+        earlier: earlierRun,
+        selectedScenarioIds: selection?.scenarioIds,
+      })
+    : runResult;
 
-  return {
+  // Save the result before the artifacts, so that a problem with a file cannot lose it.
+  const proofRun = await retryOnSqliteBusy(
+    () =>
+      insertProofRun(db, {
+        runId: options.runId,
+        planUuid: options.planUuid,
+        projectId: context.projectId,
+        overall: getProofOverallResult(result),
+        result,
+        checkedCommit,
+        baseCommit,
+      }),
+    { label: 'save proof result' }
+  );
+
+  const proofResult: ProofResult = {
     runId: options.runId,
-    attachedArtifactUuids,
+    proofRun,
+    runError,
+    attachedArtifactUuids: [],
     skippedFiles,
   };
+
+  if (runResult.validationError !== undefined && agentFileText !== undefined) {
+    await replaceProofFile(absoluteArtifactsDir, INVALID_RESULTS_FILENAME, agentFileText);
+    if (!agentFiles.includes(INVALID_RESULTS_FILENAME)) {
+      agentFiles.push(INVALID_RESULTS_FILENAME);
+    }
+  }
+
+  const priorArtifacts = await listProofArtifacts(options.planUuid, options.config);
+  const retainedArtifacts = findRetainedArtifacts(
+    priorArtifacts,
+    result,
+    options.runId,
+    agentFiles
+  );
+  await replaceProofFile(
+    absoluteArtifactsDir,
+    PROOF_RESULTS_FILENAME,
+    `${JSON.stringify(result, null, 2)}\n`
+  );
+  await replaceProofFile(
+    absoluteArtifactsDir,
+    PROOF_REPORT_FILENAME,
+    buildProofReport(
+      result,
+      [...agentFiles, ...retainedArtifacts.map((artifact) => artifact.filename)].toSorted((a, b) =>
+        a.localeCompare(b)
+      )
+    )
+  );
+
+  const finishedAnyCheck = runResult.scenarios.some(
+    (scenario) => scenario.checkedByRunId === options.runId
+  );
+  if (!finishedAnyCheck && priorArtifacts.length > 0) {
+    options.logger.warn(
+      `No proof check finished in this run. tim saved the result and kept the earlier proof artifacts. The files of this run are in ${absoluteArtifactsDir}`
+    );
+    return proofResult;
+  }
+
+  for (const filename of [...agentFiles, PROOF_RESULTS_FILENAME, PROOF_REPORT_FILENAME]) {
+    const artifact = await addArtifactByPlanUuid({
+      planUuid: options.planUuid,
+      sourcePath: path.join(absoluteArtifactsDir, filename),
+      // Retain the subpath relative to the proofs directory so grouped proof
+      // files (e.g. per-scenario subdirectories) stay together.
+      originalFilename: filename,
+      message: buildProofArtifactMessage(options.runId),
+      config: options.config,
+    });
+    proofResult.attachedArtifactUuids.push(artifact.uuid);
+  }
+
+  // Delete the earlier artifacts last, so that a crash does not lose proof.
+  const retainedUuids = new Set(retainedArtifacts.map((artifact) => artifact.uuid));
+  for (const artifact of priorArtifacts) {
+    if (!retainedUuids.has(artifact.uuid)) {
+      await softDeleteArtifact(artifact.uuid, { config: options.config });
+    }
+  }
+
+  return proofResult;
 }

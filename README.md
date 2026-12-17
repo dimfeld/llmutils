@@ -1356,9 +1356,18 @@ lifecycle:
 
 ## Proof Generation
 
-The optional `proofGeneration` block opts a project into a phase that captures demo evidence (screenshots, videos, written walkthroughs, …) of a completed plan and attaches it to the plan as artifacts. It applies to all plans, including backend-only plans, where the executor demonstrates the changed code directly (for example, with the CLI, an API call, or a small script). If the block is not configured, the phase is skipped.
+The optional `proofGeneration` block adds a phase that finds out if a completed plan works. An executor runs the product in named scenarios and records a result for each one. tim calculates the overall result, writes a report, and attaches the report and the evidence (screenshots, videos, transcripts) to the plan. The phase applies to all plans, also to backend-only plans. If the block is not configured, the phase is skipped.
 
-The `instructions` field is **prompt material, not a command**. The configured LLM executor reads the plan goal, details, task list, the changed-file list for the current branch, and your `instructions`, then drives whatever tooling makes sense (Playwright, curl, scripts, dev server, …) on its own to produce evidence files under `.tim/proofs`. When plan details include `Manual Testing Runbooks`, proof generation follows those runbooks first, including per-subplan runbooks, and maps each runbook to evidence in `report.md`. If the executor creates or uses scripts to generate seed data for the proof run, it must copy those scripts into the proof artifacts directory too. The runner only sets up the directory, runs the executor, and attaches every file it finds underneath when the executor is done. The executor finishes by writing a `report.md` that summarizes what was demonstrated.
+The scenarios come from the `## Acceptance Scenarios` section of the plan. The executor adds its own scenarios for risks that it sees in the diff. Older plans use their `Manual Testing Runbooks` instead. Each scenario has one or more checks, and each check has one state:
+
+- **pass** - the expected result occurred. The report names each service that was simulated.
+- **fail** - the observed result contradicts the expected result. The report shows the steps to reproduce it.
+- **not verified** - the check did not run or did not decide the question. The report shows the reason and the action that would make the check possible.
+- **outdated** - the expectation was changed on purpose, and the plan records the decision.
+
+The overall result is **Failed**, **Not verified**, **Passed with gaps**, or **Passed**. A crashed run or an invalid results file never gives a pass. An earlier failure stays in the result until a later run checks it again and it passes.
+
+The `instructions` field is **prompt material, not a command**. The executor reads the plan, the changed-file list, and your `instructions`, and then uses the tools that make sense (Playwright, curl, scripts, dev server, …). It writes its files in `.tim/proofs`.
 
 ```yaml
 proofGeneration:
@@ -1383,7 +1392,7 @@ Three entry points trigger proof generation:
 
 When final review saves open findings, the plan stays in `needs_review`. The agent still generates proof and creates a PR according to the project settings. If the project normally sets completed plans to `done`, `prCreation.autoCreatePr: done` also applies to this run.
 
-Reruns are idempotent: prior proof artifacts (marked with a `tim-proof:` prefix) are soft-deleted before the new run begins, and `.tim/proofs` is cleared so leftover files from a previous run are not re-attached. If the executor errors mid-run, whatever files it has already written are still attached and the failure is surfaced to the caller. Files exceeding the 100 MB artifact size cap are skipped with a warning. `.tim/proofs` is added to the tim-managed `.tim/.gitignore`.
+You can run proof again at any time. tim clears `.tim/proofs` before the run, and replaces the earlier proof artifacts (marked with a `tim-proof:` prefix) only after it saved the new result and attached the new files. If no check finished, the earlier artifacts stay. If the executor stops with an error, tim still saves the result and `tim proof` exits with an error. A **Failed** result is a completed run, so `tim proof` exits with 0. Files that are larger than the 100 MB artifact limit are skipped with a warning. `.tim/proofs` is in the tim-managed `.tim/.gitignore`.
 
 Before the proof executor runs, `tim proof` starts configured `lifecycle.commands` in the `proof` context after workspace setup, so proof-specific setup can use `runIn: [proof]`.
 

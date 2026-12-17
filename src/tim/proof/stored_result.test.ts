@@ -35,6 +35,7 @@ const RUNBOOK_PLAN = `## Manual Testing Runbooks
 1. Save the order. Expected: it is stored.
 `;
 
+const RUN_ID = 'run-1';
 const pass = { title: 'Check', state: 'pass', observed: 'It worked.' };
 
 function scenario(id: string, checks: unknown[], fields: Record<string, unknown> = {}) {
@@ -52,6 +53,7 @@ function build(scenarios: unknown[], planDetails = PLAN, executorError?: string)
   return buildStoredProofResult({
     agentFileText: JSON.stringify({ scenarios }),
     planDetails,
+    runId: RUN_ID,
     executorError,
   });
 }
@@ -71,6 +73,7 @@ describe('buildStoredProofResult', () => {
         expected: 'The order is stored.',
         steps: ['Run the command.'],
         checks: [pass],
+        checkedByRunId: RUN_ID,
       },
       {
         id: 'AS-2',
@@ -78,6 +81,7 @@ describe('buildStoredProofResult', () => {
         title: 'Notify the channel',
         expected: 'Slack shows a message.',
         checks: [pass],
+        checkedByRunId: RUN_ID,
       },
     ]);
     expect(getProofOverallResult(result)).toBe('passed');
@@ -141,6 +145,31 @@ describe('buildStoredProofResult', () => {
     expect(getProofOverallResult(result)).toBe('passed_with_gaps');
   });
 
+  test('keeps a failure without a reproduction, and makes a gap without a reason inconclusive', () => {
+    const result = build([
+      scenario('AS-1', [{ title: 'Broken', state: 'fail' }]),
+      scenario('AS-2', [{ title: 'Gap', state: 'not_verified' }]),
+    ]);
+    expect(result.validationError).toBeUndefined();
+    expect(result.scenarios[0].checks).toEqual([{ title: 'Broken', state: 'fail' }]);
+    expect(result.scenarios[1].checks).toEqual([
+      { title: 'Gap', state: 'not_verified', reason: 'inconclusive' },
+    ]);
+    expect(getProofOverallResult(result)).toBe('failed');
+  });
+
+  test('gives the run ID only to scenarios with a finished check', () => {
+    const notAttempted = { title: 'Later', state: 'not_verified', reason: 'not_attempted' };
+    const result = build([
+      scenario('AS-1', [notAttempted]),
+      scenario('AS-2', [
+        notAttempted,
+        { title: 'Gap', state: 'not_verified', reason: 'environment' },
+      ]),
+    ]);
+    expect(result.scenarios.map((entry) => entry.checkedByRunId)).toEqual([undefined, RUN_ID]);
+  });
+
   test('accepts an outdated check only when the plan records its decision', () => {
     const outdated = { title: 'Message', state: 'outdated' };
     const result = build([
@@ -169,17 +198,16 @@ describe('buildStoredProofResult', () => {
     ['not JSON', '{"scenarios": [', 'not valid JSON'],
     ['a different shape', '{"results": []}', 'scenarios'],
     [
-      'a failure without a reproduction',
-      JSON.stringify({ scenarios: [scenario('AS-1', [{ title: 'Broken', state: 'fail' }])] }),
-      'must have a reproduction',
-    ],
-    [
-      'a gap without a reason',
-      JSON.stringify({ scenarios: [scenario('AS-1', [{ title: 'Gap', state: 'not_verified' }])] }),
-      'must have a reason',
+      'a file with an unknown state',
+      JSON.stringify({ scenarios: [scenario('AS-1', [{ title: 'Check', state: 'mixed' }])] }),
+      'state',
     ],
   ])('gives only gaps when the file is %s', (_name, agentFileText, message) => {
-    const result = buildStoredProofResult({ agentFileText, planDetails: PLAN });
+    const result = buildStoredProofResult({
+      agentFileText,
+      planDetails: PLAN,
+      runId: RUN_ID,
+    });
 
     expect(result.validationError).toContain(message);
     expect(result.scenarios).toEqual([
@@ -224,6 +252,7 @@ describe('buildStoredProofResult', () => {
         title: 'Runbook 1: Save an order',
         expected: 'Agent expectation RB-1',
         checks: [pass],
+        checkedByRunId: RUN_ID,
       },
     ]);
   });
@@ -235,7 +264,11 @@ describe('buildStoredProofResult', () => {
     ]);
     expect(getProofOverallResult(result)).toBe('passed');
 
-    const absent = buildStoredProofResult({ agentFileText: undefined, planDetails: '' });
+    const absent = buildStoredProofResult({
+      agentFileText: undefined,
+      planDetails: '',
+      runId: RUN_ID,
+    });
     expect(absent.scenarios).toEqual([]);
     expect(getProofOverallResult(absent)).toBe('not_verified');
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseMarkdownWithDiffs, parsePatchFilename } from './markdown_parser.js';
+import { parseMarkdownWithDiffs, parsePatchFilename, renderMarkdown } from './markdown_parser.js';
 
 describe('parsePatchFilename', () => {
   it('returns the filename from a +++ b/<file> header', () => {
@@ -106,4 +106,14 @@ describe('parseMarkdownWithDiffs openExternalLinksInNewTab', () => {
       expect(segment.content).toContain('target="_blank"');
     }
   });
+});
+
+it('renderMarkdown opens resolved links in a new tab and leaves other links unchanged', () => {
+  const html = renderMarkdown('[log](AS-1/run.log) and [docs](https://example.com)', {
+    resolveLinkUrl: (url) => (url === 'AS-1/run.log' ? '/api/artifacts/1?view=1' : url),
+  });
+  expect(html).toContain(
+    '<a href="/api/artifacts/1?view=1" target="_blank" rel="noopener noreferrer">log</a>'
+  );
+  expect(html).toContain('<a href="https://example.com">docs</a>');
 });

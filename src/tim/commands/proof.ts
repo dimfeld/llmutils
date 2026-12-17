@@ -13,6 +13,11 @@ import { LifecycleManager } from '../lifecycle.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { parsePlanIdFromCliArg, resolvePlanByUuid } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
+import {
+  countProofChecks,
+  formatProofCheckCounts,
+  PROOF_OVERALL_LABELS,
+} from '../proof/outcome.js';
 import { ProofNotConfiguredError, runProofGeneration } from '../proof/runner.js';
 import { getWorkspaceInfoByPath } from '../workspace/workspace_info.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
@@ -144,11 +149,21 @@ export async function handleProofCommand(
           terminalInput: options.terminalInput,
         });
 
+        const { overall, result: storedResult } = result.proofRun;
+        log(
+          `Proof result: ${PROOF_OVERALL_LABELS[overall]} (${formatProofCheckCounts(countProofChecks(storedResult))})`
+        );
+        if (storedResult.validationError) {
+          error(storedResult.validationError);
+        }
         log(
           `Proof generation complete: attached ${result.attachedArtifactUuids.length} artifact(s).`
         );
         if (result.skippedFiles.length > 0) {
           error(`Skipped ${result.skippedFiles.length} oversized proof artifact(s).`);
+        }
+        if (result.runError) {
+          throw result.runError;
         }
       } catch (err) {
         if (err instanceof ProofNotConfiguredError) {

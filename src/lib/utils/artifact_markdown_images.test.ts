@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   createArtifactImageUrlResolver,
+  createArtifactUrlResolver,
   type MarkdownImageArtifact,
 } from './artifact_markdown_images.js';
 
@@ -69,4 +70,11 @@ describe('createArtifactImageUrlResolver', () => {
     const resolve = createArtifactImageUrlResolver(artifacts);
     expect(resolve('chart.md')).toBe('chart.md');
   });
+});
+
+test('createArtifactUrlResolver resolves artifacts of each kind', () => {
+  const resolve = createArtifactUrlResolver(artifacts);
+  expect(resolve('notes/chart.md')).toBe('/api/artifacts/chart-md?view=1');
+  expect(resolve('images/chart.png')).toBe('/api/artifacts/chart?view=1');
+  expect(resolve('https://example.com/chart.md')).toBe('https://example.com/chart.md');
 });

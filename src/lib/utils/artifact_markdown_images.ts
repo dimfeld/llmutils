@@ -35,13 +35,18 @@ function imageUrlFragment(imageUrl: string): string {
 export function createArtifactImageUrlResolver(
   artifacts: readonly MarkdownImageArtifact[]
 ): (imageUrl: string) => string {
+  return createArtifactUrlResolver(artifacts.filter((artifact) => artifact.viewKind === 'image'));
+}
+
+/** Resolves a relative path in a report to the URL of the artifact with that name. */
+export function createArtifactUrlResolver(
+  artifacts: readonly MarkdownImageArtifact[]
+): (url: string) => string {
   const exact = new Map<string, string>();
   const basenameCounts = new Map<string, number>();
   const basenameUrls = new Map<string, string>();
 
   for (const artifact of artifacts) {
-    if (artifact.viewKind !== 'image') continue;
-
     const normalized = artifact.filename.replace(/^\.?\//, '').toLowerCase();
     const base = normalized.slice(normalized.lastIndexOf('/') + 1);
     exact.set(normalized, artifact.url);

@@ -1,22 +1,85 @@
 # Proof Generation
 
-Proof generation is an optional phase that captures demo evidence of a completed plan — screenshots, short videos, written walkthroughs, anything else the project can produce — and attaches the captured files to the plan as artifacts that show up in the tim web UI. It applies to all plans, including backend-only plans: for those, the executor demonstrates the changed code directly (for example, with the CLI, an API call, or a small script). If you do not configure it, the phase is skipped silently.
+Proof generation is an optional phase that finds out if a completed plan works. One executor session runs the product in named scenarios. tim validates the results, calculates the overall result, stores it, and attaches a report and the evidence to the plan. The phase applies to all plans, also to backend-only plans. If you do not configure it, tim skips it.
 
 ## How it works
 
-A single LLM executor session is the orchestrator. The runner does **not** drive Playwright, run shell commands, or otherwise script the demo itself. Instead it:
+`runProofGeneration()` in `src/tim/proof/runner.ts` does these steps:
 
-1. Reads the plan from the database (goal, details, task list with completion state).
-2. Lists changed files on the current branch via the same helper that powers the summary phase.
-3. Splices your project-specific `instructions` verbatim into a prompt that also includes the plan context and changed-file list. If the plan details include `Manual Testing Runbooks`, the executor is directed to use those runbooks as the primary demo checklist and produce proof for each runbook. The executor must always attempt a runtime demonstration, even for short or backend-only plans with no runbooks: it designs its own demo from the goal, tasks, and changed files (for example, a script that calls the changed code). It reports that no proof was possible only after every reasonable approach fails, and it lists those approaches.
-4. Prepares `.tim/proofs` inside the workspace. If the directory already exists, its contents are cleared so stale files from a previous run are not re-attached.
-5. Soft-deletes any prior proof artifacts on the plan (matched by a `tim-proof:` message marker) so reruns do not leave duplicates behind.
-6. Runs the configured executor end-to-end. The executor has full Bash, Write, and Read access — it decides which features to demonstrate, drives whatever tooling makes sense, writes media files into the artifacts directory, copies in any scripts used to generate seed data for the proof run, and finishes by writing a `report.md` summarizing what it did.
-7. Walks the artifacts directory and attaches every file as a plan artifact, marking each with a `tim-proof:{runId}` message. Files exceeding the 100 MB artifact size cap are skipped with a warning logged to stderr.
+1. Reads the plan, its scenarios, and the newest stored result of the plan.
+2. Clears `.tim/proofs` in the workspace.
+3. Finds the effective base of the plan (also for stacked plans) and lists the changed files.
+4. Starts the executor with the prompt from `src/tim/proof/prompt.ts`. The executor writes `results.json` and the evidence files. It does not write a report or a verdict.
+5. Reads and validates `results.json`, and makes the stored result.
+6. Joins the stored result with the earlier result (see [Earlier failures](#earlier-failures)).
+7. Saves a row in the `proof_run` table. See [Database](database.md#proof-runs).
+8. Writes the stored result to `results.json`, makes `report.md` from it, and attaches all files to the plan with a `tim-proof:{runId}` message. Files above the 100 MB limit are skipped with a warning.
+9. Deletes the earlier proof artifacts.
 
-The proof executor also has the `ShowImage` tool. The prompt tells it to show important screenshots with that tool, so they appear in the session transcript in the web UI while the run is still in progress. This is in addition to writing the files into the artifacts directory.
+The executor can show important screenshots in the session transcript with the `ShowImage` tool. This does not replace the evidence files.
 
-If the executor errors mid-session, whatever files it has already written are still attached on a best-effort basis and the failure is surfaced to the caller.
+## Scenarios
+
+The scenarios come from the plan:
+
+- `## Acceptance Scenarios`: one scenario for each `### AS-<number>: <title>` heading. See [Planning](planning.md#acceptance-scenarios) for the format. tim always takes the title and the expected result from the plan, and not from the executor.
+- `## Manual Testing Runbooks`, only when the plan has no acceptance scenarios: one scenario for each `###` heading, with the IDs `RB-1`, `RB-2`, and so on. The expected outcomes in a runbook are requirements. The steps are hints.
+
+The executor also adds its own scenarios for risks that it sees in the diff. It must write all scenarios to `results.json` before it runs anything, with each check as `not_attempted`. Thus, the expected results are recorded first, and an interrupted run leaves correct gaps.
+
+## Check states
+
+| State          | Meaning                                                | Necessary information                                     |
+| -------------- | ------------------------------------------------------ | --------------------------------------------------------- |
+| `pass`         | The check ran, and the expected result occurred.       | `simulated`, if a stand-in was used                       |
+| `fail`         | The observed result contradicts the expected result.   | `reproduction`                                            |
+| `not_verified` | The check did not run, or did not decide the question. | `reason`, `unblock`, and `service` for `external_service` |
+| `outdated`     | The expectation was changed on purpose.                | `decision`                                                |
+
+The reasons are `external_service`, `missing_access`, `environment`, `not_attempted`, and `inconclusive`.
+
+tim changes some states:
+
+- A scenario of the plan that is absent from the file is `not_verified` with the reason `not_attempted`.
+- An `outdated` check is `fail` when its `decision` is not a quote from `## Changes Made During Implementation` in the plan.
+- A `not_verified` check without a reason gets the reason `inconclusive`. A `fail` check without a reproduction stays `fail`, and the report says that the reproduction is absent.
+- When the file is absent or invalid, all scenarios of the plan are `not_verified` with the reason `environment`. The report shows the error, and tim keeps the text of the file as `results.invalid.txt`.
+
+## Overall result
+
+tim applies these rules in this order. The executor does not choose the result.
+
+1. **Failed**: one or more checks are `fail`.
+2. **Not verified**: no check is `pass`, or the executor stopped with an error, or the results file was not valid.
+3. **Passed with gaps**: one or more checks are `not_verified`.
+4. **Passed**: all other cases.
+
+## Earlier failures
+
+An earlier failure stays `fail` until a run without an executor error decides it. `mergeProofResults()` in `src/tim/proof/merge_results.ts` applies these rules:
+
+- A check with the same title in the same scenario is now `pass` or `outdated`: the failure is decided.
+- No check has that title, but all checks of the scenario are `pass` or `outdated`: the failure is decided.
+- In all other cases, the failure stays, with a text that a later run did not confirm a fix.
+
+A failure leaves the result when its acceptance scenario is no longer in the plan. A failure that a later run decided with a `pass` stays in the history of fixed failures.
+
+## Runs of selected scenarios
+
+`runProofGeneration()` accepts a `selection` with the scenario IDs that the run must check and an optional context text, for example the diff of a fix. The executor can add scenarios that the change affects. Other scenarios keep their earlier result, their evidence, and the ID of the run that checked them. Without an earlier result, the run is complete.
+
+## Artifacts
+
+- `report.md` starts with the overall result and the counts. Then it shows failures, gaps, passes, outdated expectations, fixed failures, and files.
+- `results.json` contains the stored result.
+- The evidence of each scenario is in a directory with the scenario ID.
+
+tim deletes the earlier proof artifacts only after it attached the new ones. These earlier artifacts stay:
+
+- All of them, when no check finished in the new run. tim then attaches no files of that run. It saves the result and writes a warning.
+- The files of a scenario that kept an earlier result or an earlier failure. A new file with the same path replaces the old one.
+
+tim only links evidence files that are in the proof directory. The report lists other evidence paths as not available.
 
 ## Configuration
 
@@ -27,7 +90,6 @@ proofGeneration:
   mode: after-completion # or 'never' to disable the automatic agent phase
   executor: claude-code # optional override; falls back to defaultExecutor
   model: opus # optional model override
-  artifactsDir: .tim/proofs # optional; must be a strict descendant of .tim/
   instructions: |
     To demo this SvelteKit app:
     1. Start the dev server with `bun run dev` (it will be on localhost:5173).
@@ -42,10 +104,8 @@ Field notes:
 
 - `mode` controls the automatic agent batch-mode trigger only. `after-completion` runs the phase after final review and documentation updates, and before parent cascade, but only when the plan does not already have active proof artifacts. `never` (or omitting `mode`) disables the automatic trigger; the manual CLI and web UI entry points still work as long as `instructions` is present.
 - `instructions` is **prompt material, not a command**. Write it as if you were briefing a new contributor on how proofs work in this repo: what to start, what tooling is available, what conventions to follow, what to demonstrate.
-- Generated plans should include small `Manual Testing Runbooks` in their details. Proof generation will follow those runbooks first, including per-subplan runbook sections, then add any extra proof it finds valuable from the tasks or changed files.
 - If proof setup uses generated seed data, copy any scripts used to create that data into the proof artifacts directory so reviewers can reproduce the setup.
-- `artifactsDir` defaults to `.tim/proofs`. If overridden it must be a workspace-relative path that is a strict descendant of `.tim/`, and must not be one of the reserved tim-managed children (`config`, `plans`, `logs`, `tmp`, `reviews`, `workspaces`, `workspace`, `cache`, `sessions`, `artifacts`). The runner refuses absolute paths, paths that escape the workspace, and symlinked path components when clearing the directory.
-- `.tim/proofs` is added to the tim-managed `.tim/.gitignore` so generated media do not sneak into commits. Custom `artifactsDir` values must still live under `.tim/`, so they inherit the same gitignore.
+- `.tim/proofs` is added to the tim-managed `.tim/.gitignore` so generated media do not sneak into commits.
 
 To publish artifacts to GitHub PR comments, also configure a media host:
 
@@ -73,6 +133,9 @@ There are three ways to trigger the phase:
   - `--auto-workspace` — use the plan's assigned workspace (mirrors `tim chat` / `tim review`).
   - `--executor <name>` and `--model <model>` — override the configured executor/model.
   - `--no-terminal-input` — non-interactive mode used by detached web-UI launches.
+
+  The command prints the overall result and the counts. It exits with an error when the executor failed. A **Failed** result is a completed run, so the exit code is 0.
+
 - **PR artifact upload.** `tim pr upload-artifacts <planId>` uploads the plan's current non-deleted artifacts to the configured media host, uploads a rendered `index.html` full report, and posts or updates a PR comment with the report markdown and full-report links. It does not run proof generation; run `tim proof` first when you want fresh generated proof artifacts.
 - **Web UI.** Plans whose project has `proofGeneration.instructions` configured show a **Generate Proof** action on the plan detail page when the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`. Clicking it detaches a `tim proof` process whose output streams back through the normal session-discovery infrastructure. A separate **Upload artifacts to PR** action on the same page detaches a `tim pr upload-artifacts` process; it is shown only when the project has a configured media host, the plan has at least one non-deleted artifact, and the plan has a linked PR. See [Web Interface](web-interface.md#upload-artifacts-to-pr-action) for the gating details.
 
@@ -80,7 +143,7 @@ If you run `tim proof` against a project that does not have `proofGeneration` co
 
 ## Trust model and cost
 
-The proof executor has the same tool access as other post-completion phases (`simplify`, `update-docs`). The provided prompt explicitly scopes it to "only generate proofs; do not modify source files outside the artifacts directory," but you should not configure proof generation for projects whose executor session you would not otherwise trust with Bash.
+The proof executor has the same tool access as other post-completion phases (`simplify`, `update-docs`). The prompt tells it not to modify source files, but you should not configure proof generation for projects whose executor session you would not otherwise trust with Bash.
 
 Proof generation can be more expensive than the implementation phase itself when Playwright iteration takes many tool calls. Setting `executor` / `model` to a cheaper combination is the usual escape hatch.
 
