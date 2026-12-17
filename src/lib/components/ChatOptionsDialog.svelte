@@ -13,7 +13,6 @@
     open,
     options,
     prompts = [],
-    startingKey,
     onOpenChange,
     onselect,
     title = 'Start Chat Session',
@@ -22,12 +21,11 @@
     options: ChatExecutorOption[];
     /** Named prompts shown on the left. Choosing one replaces the initial prompt text. */
     prompts?: ChatPrompt[];
-    /** Key of the option that is starting, from chatOptionKey, or false when idle. */
-    startingKey: string | false;
     onOpenChange: (open: boolean) => void;
     /**
      * Called with the chosen option, the trimmed initial prompt, and the trimmed custom session
-     * title. Each text value is undefined when the user left it empty.
+     * title. Each text value is undefined when the user left it empty. The parent must close the
+     * dialog in this callback and show the launch progress itself.
      */
     onselect: (
       option: ChatExecutorOption,
@@ -56,6 +54,8 @@
   }
 
   function select(option: ChatExecutorOption): void {
+    // The content stays mounted during the close animation. Do not start a second chat from it.
+    if (!open) return;
     onselect(option, initialPrompt.trim() || undefined, sessionTitle.trim() || undefined);
   }
 
@@ -84,7 +84,6 @@
   // Alt+number starts an option, also from a text field, so that the user can type a prompt and
   // start without leaving the keyboard. Outside a text field, the number alone is sufficient.
   function handleKeydown(event: KeyboardEvent): void {
-    if (startingKey) return;
     const shortcut = getOptionShortcutNumber(event);
     if (shortcut === null) return;
     const option = displayedOptions[shortcut - 1];
@@ -98,13 +97,7 @@
   }
 </script>
 
-<Dialog.Root
-  {open}
-  onOpenChange={(next) => {
-    if (!next && startingKey) return;
-    onOpenChange(next);
-  }}
->
+<Dialog.Root {open} {onOpenChange}>
   <Dialog.Content
     class={['gap-3', prompts.length > 0 ? 'sm:max-w-3xl' : 'sm:max-w-md']}
     onkeydown={handleKeydown}
@@ -136,7 +129,6 @@
             <button
               type="button"
               onclick={() => choosePrompt(prompt)}
-              disabled={!!startingKey}
               title={prompt.prompt}
               aria-pressed={active}
               class={[
@@ -157,7 +149,6 @@
           aria-label="Chat title"
           placeholder="Chat title (optional)"
           maxlength={200}
-          disabled={!!startingKey}
           class="text-sm"
         />
         <Textarea
@@ -165,7 +156,6 @@
           bind:value={initialPrompt}
           aria-label="Initial prompt"
           placeholder="Initial prompt (optional)"
-          disabled={!!startingKey}
           class="max-h-48 text-sm"
         />
         <div class="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
@@ -181,9 +171,6 @@
                 {#each group.entries as { option, shortcut } (chatOptionKey(option))}
                   <OptionRowButton
                     {shortcut}
-                    loading={startingKey === chatOptionKey(option)}
-                    loadingText="Starting…"
-                    disabled={!!startingKey}
                     ariaLabel={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
                     onclick={() => select(option)}
                   >

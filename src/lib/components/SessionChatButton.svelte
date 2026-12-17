@@ -8,10 +8,7 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import {
-    DEFAULT_CHAT_EXECUTOR_OPTIONS,
-    chatOptionKey,
-  } from '$lib/utils/chat_executor_options.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
   import { Button, type ButtonVariant } from '$lib/components/ui/button/index.js';
   import ChatOptionsDialog from './ChatOptionsDialog.svelte';
 
@@ -67,7 +64,7 @@
   const sessions = useSessionManager();
   const windows = useSessionWindows();
   let chatDialogOpen = $state(false);
-  let startingChat = $state<string | false>(false);
+  let startingChat = $state(false);
   let pending = $state<{ planUuid: string } | { prUrl: string } | { projectChatId: string } | null>(
     null
   );
@@ -112,8 +109,8 @@
     initialPrompt: string | undefined,
     title: string | undefined
   ): Promise<void> {
-    const optionKey = chatOptionKey(option);
-    startingChat = optionKey;
+    chatDialogOpen = false;
+    startingChat = true;
     error = null;
     if (buildInitialPrompt) {
       initialPrompt = buildInitialPrompt(initialPrompt);
@@ -168,13 +165,11 @@
               : 'prUrl' in result
                 ? { prUrl: result.prUrl }
                 : null;
-        chatDialogOpen = false;
       }
     } catch (err) {
       error = extractRemoteErrorMessage(err);
     } finally {
       startingChat = false;
-      chatDialogOpen = false;
     }
   }
 </script>
@@ -187,11 +182,13 @@
       class={buttonClass}
       title={buttonTitle}
       onclick={openDialog}
-      disabled={!!startingChat}
+      disabled={startingChat}
       aria-label={label ?? (subject === 'trunk' ? 'Start trunk chat' : `Chat with ${subject}`)}
       >{buttonLabel}</Button
     >
-    {#if pending}
+    {#if startingChat}
+      <span role="status" class="text-sm text-muted-foreground">Starting chat…</span>
+    {:else if pending}
       <span role="status" class="text-sm text-muted-foreground">Waiting for session…</span>
     {/if}
     {#if error}<span role="alert" class="text-sm text-red-600 dark:text-red-400">{error}</span>{/if}
@@ -201,7 +198,6 @@
     open={chatDialogOpen}
     options={chatExecutorOptions}
     prompts={chatPrompts}
-    startingKey={startingChat}
     title={dialogTitle ?? (subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
     onOpenChange={(open) => (chatDialogOpen = open)}
     onselect={start}

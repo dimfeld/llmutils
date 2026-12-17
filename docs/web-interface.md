@@ -910,7 +910,7 @@ When launching a Chat session, a dialog opens with the executor/model choices fr
 `chat` configuration. Each choice uses the configured executor and optional model. If `chat` is not
 configured, the dialog shows Claude Code and Codex CLI with their default models.
 
-The dialog stays open with per-button spinners during launch. Dismissal is prevented while a launch is in flight.
+The dialog closes immediately when the user selects a choice. The page shows the launch progress: the Chat action on the plan page shows its starting state, and `SessionChatButton` is disabled and shows a status message. The page also shows launch errors.
 
 ### Button States
 

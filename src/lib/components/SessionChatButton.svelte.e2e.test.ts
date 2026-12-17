@@ -128,6 +128,33 @@ describe('review guide chat button', () => {
     expect(open).toHaveBeenCalledWith('existing');
   });
 
+  test('closes the dialog at once and starts only one chat', async () => {
+    let finishStart!: (result: { status: 'started'; planId: number }) => void;
+    vi.mocked(startChat).mockReturnValue(
+      new Promise((resolve) => {
+        finishStart = resolve;
+      }) as ReturnType<typeof startChat>
+    );
+    render(SessionChatButton, { props: { target: { planUuid: 'plan-uuid' } } });
+    const chatButton = page.getByRole('button', { name: 'Chat with plan' });
+    await chatButton.click();
+    const option = page.getByRole('button', { name: /Claude Code/ });
+    await expect.element(option).toBeVisible();
+    const optionElement = option.element() as HTMLElement;
+    optionElement.click();
+    // The dialog can still be mounted for its close animation.
+    optionElement.click();
+    expect(startChat).toHaveBeenCalledTimes(1);
+
+    await expect.poll(() => page.getByRole('dialog').elements()).toHaveLength(0);
+    await expect.element(page.getByRole('status')).toHaveTextContent('Starting chat');
+    await expect.element(chatButton).toBeDisabled();
+
+    finishStart({ status: 'started', planId: 42 });
+    await expect.element(page.getByRole('status')).toHaveTextContent('Waiting for session');
+    await expect.element(chatButton).toBeEnabled();
+  });
+
   test('shows a launch error and permits retry', async () => {
     vi.mocked(startChat).mockRejectedValueOnce(new Error('Workspace is unavailable'));
     render(SessionChatButton, { props: { target: { planUuid: 'plan-uuid' } } });

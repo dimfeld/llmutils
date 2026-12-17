@@ -5,7 +5,7 @@
   let {
     shortcut,
     loading = false,
-    loadingText,
+    loadingText = 'Loading…',
     disabled = false,
     ariaLabel = undefined,
     onclick,
@@ -14,7 +14,7 @@
     /** Number key that activates the row. The key hint shows only for 1 to 9. */
     shortcut: number;
     loading?: boolean;
-    loadingText: string;
+    loadingText?: string;
     disabled?: boolean;
     ariaLabel?: string;
     onclick: () => void;

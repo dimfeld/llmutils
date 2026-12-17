@@ -7,10 +7,7 @@
 
   import type { PlanDetailView } from '$lib/server/db_queries.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
-  import {
-    DEFAULT_CHAT_EXECUTOR_OPTIONS,
-    chatOptionKey,
-  } from '$lib/utils/chat_executor_options.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
   import type { PlanReviewListItem } from '$lib/server/plans_browser.js';
   import type { PrStatusRow } from '$tim/db/pr_status.js';
   import { renderMarkdown } from '$lib/utils/markdown_parser.js';
@@ -173,7 +170,7 @@
       onclick: () => (chatDialogOpen = true),
       colorClass:
         'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600',
-      starting: !!startingChat,
+      starting: startingChat,
     };
     const reviewDeferralItem: ActionItem = {
       label: plan.status === 'review_deferred' ? 'Resume review' : 'Defer review',
@@ -401,7 +398,7 @@
   let startingReview = $state(false);
   let startingAutoreview = $state(false);
   let startingShell = $state(false);
-  let startingChat: string | false = $state(false);
+  let startingChat = $state(false);
   let startingFinish = $state(false);
   let startingCreatePr = $state(false);
   let startingPrStack = $state(false);
@@ -962,8 +959,8 @@
     title: string | undefined
   ): Promise<void> {
     const actionPlanUuid = plan.uuid;
-    const optionKey = chatOptionKey(option);
-    startingChat = optionKey;
+    chatDialogOpen = false;
+    startingChat = true;
     errorMessage = null;
     successMessage = null;
     try {
@@ -980,7 +977,6 @@
       applyStartError(actionPlanUuid, err);
     } finally {
       startingChat = false;
-      chatDialogOpen = false;
     }
   }
 
@@ -2103,7 +2099,6 @@
   open={chatDialogOpen}
   options={chatExecutorOptions}
   prompts={chatPrompts}
-  startingKey={startingChat}
   onOpenChange={(open) => (chatDialogOpen = open)}
   onselect={handleChat}
 />
