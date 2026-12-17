@@ -372,6 +372,31 @@ describe('createApprovalHandler', () => {
     expect(vi.mocked(promptSelect)).toHaveBeenCalledTimes(1);
   });
 
+  test('declines each request without a prompt in a noninteractive session', async () => {
+    const handler = createApprovalHandler({
+      allowedTools: [],
+      sandboxAllowsFileWrites: false,
+      writableRoots: ['/repo'],
+      noninteractive: true,
+    });
+    expect(
+      await handler('item/commandExecution/requestApproval', 1, { command: 'curl example.com' })
+    ).toEqual({ decision: 'decline' });
+    expect(
+      await handler('item/fileChange/requestApproval', 2, {
+        changes: [{ path: 'src/a.ts', kind: 'modify' }],
+      })
+    ).toEqual({ decision: 'decline' });
+    expect(
+      await handler('item/permissions/requestApproval', 3, {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        permissions: { fileSystem: { write: ['/repo', '/outside'] } },
+      })
+    ).toEqual({ permissions: { fileSystem: { write: ['/repo'] } } });
+    expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
+  });
+
   test('throws AppServerRequestError for unknown method', async () => {
     const handler = createApprovalHandler();
 

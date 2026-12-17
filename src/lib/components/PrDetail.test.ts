@@ -50,6 +50,10 @@ vi.mock('$lib/remote/pr_reviews.remote.js', async () => {
   };
 });
 
+vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+  getPrFixItems: vi.fn(async () => null),
+}));
+
 vi.mock('$lib/remote/review_thread_actions.remote.js', async () => {
   const actual = await vi.importActual<
     typeof import('$lib/remote/review_thread_actions.remote.js')

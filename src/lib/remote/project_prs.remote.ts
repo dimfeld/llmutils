@@ -42,6 +42,12 @@ import {
   type PrStatusRow,
 } from '$tim/db/pr_status.js';
 import {
+  listActivePrDraftPreparations,
+  type PrDraftPreparationRow,
+  type PrDraftPreparationState,
+} from '$tim/db/pr_draft_preparation.js';
+import { listOpenPrDecisions } from '$tim/db/pr_fix_item.js';
+import {
   getActivePrShepherdsByPrStatusIds,
   type PrShepherdRow,
   type PrShepherdSource,
@@ -89,6 +95,8 @@ export interface EnrichedProjectPr extends PrStatusDetailWithRequiredChecks {
   currentUserIsOnlyReviewer: boolean;
   /** Set when the PR is in the shepherd list. */
   shepherd: PrShepherdSummary | null;
+  /** Set for an open draft whose automatic review and fix session did not end. */
+  draftPreparation: PrDraftPreparationSummary | null;
   /**
    * The project's `ciFix.ignoredChecks` patterns. The UI does not offer a CI fix when only
    * checks that match them fail.
@@ -101,6 +109,12 @@ export interface PrShepherdSummary {
   enrolledAt: string;
   /** True while the shepherd bot watches the PR. */
   botEnabled: boolean;
+}
+
+export interface PrDraftPreparationSummary {
+  state: Exclude<PrDraftPreparationState, 'ended'>;
+  error: string | null;
+  openDecisionCount: number;
 }
 
 /** PRs that merged recently, most recently merged first. */
@@ -160,6 +174,9 @@ function enrichProjectPrs(
     db,
     prs.map((pr) => pr.status.id)
   );
+  const preparations = new Map(
+    listActivePrDraftPreparations(db).map((preparation) => [preparation.pr_status_id, preparation])
+  );
   return prs.map((pr) => ({
     ...pr,
     projectId,
@@ -172,6 +189,7 @@ function enrichProjectPrs(
     currentUserNeedsReviewRequest: getCurrentUserNeedsReviewRequest(pr, username),
     currentUserIsOnlyReviewer: username !== null && isOnlyHumanReviewer(pr, username),
     shepherd: toShepherdSummary(shepherds.get(pr.status.id)),
+    draftPreparation: toDraftPreparationSummary(db, pr.status, preparations.get(pr.status.id)),
     ignoredCheckPatterns,
   }));
 }
@@ -180,6 +198,22 @@ function toShepherdSummary(row: PrShepherdRow | undefined): PrShepherdSummary | 
   return row
     ? { source: row.source, enrolledAt: row.enrolled_at, botEnabled: row.bot_enabled_at !== null }
     : null;
+}
+
+function toDraftPreparationSummary(
+  db: Database,
+  status: PrStatusRow,
+  row: PrDraftPreparationRow | undefined
+): PrDraftPreparationSummary | null {
+  // The runner ends the preparation of a PR that became ready only at its next tick.
+  if (!row || row.state === 'ended' || status.state !== 'open' || status.draft === 0) {
+    return null;
+  }
+  return {
+    state: row.state,
+    error: row.error,
+    openDecisionCount: listOpenPrDecisions(db, status.pr_url).length,
+  };
 }
 
 /**

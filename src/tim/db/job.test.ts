@@ -9,6 +9,7 @@ import {
   getJobById,
   LEGACY_RUNNING_JOB_MAX_AGE_MS,
   listRecentJobs,
+  listRunningJobsForPrUrls,
   markJobFinished,
   reconcileDeadJobs,
   recordJobStart,
@@ -185,6 +186,21 @@ describe('tim db/job', () => {
       plan_uuid: PLAN_UUID,
       plan_title: 'Linked plan',
     });
+  });
+
+  test('lists the running jobs of a set of PRs', () => {
+    const otherUrl = 'https://github.com/example/repo/pull/8';
+    const start = (jobType: string, prUrl: string): number =>
+      recordJobStart(db, { projectId, jobType, prUrl });
+    const decide = start('pr-decide', otherUrl);
+    const fix = start('pr-fix', PR_URL);
+    start('chat', PR_URL);
+    start('pr-fix', 'https://github.com/example/repo/pull/9');
+    markJobFinished(db, start('pr-fix', PR_URL), 'completed');
+
+    const jobs = listRunningJobsForPrUrls(db, [PR_URL, otherUrl], ['pr-fix', 'pr-decide']);
+    expect(jobs.map((job) => job.id)).toEqual([decide, fix]);
+    expect(listRunningJobsForPrUrls(db, [], ['pr-fix'])).toEqual([]);
   });
 
   describe('reconcileDeadJobs', () => {

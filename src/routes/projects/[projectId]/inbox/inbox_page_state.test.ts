@@ -47,6 +47,8 @@ describe('getKindBadge', () => {
     'merge_queue_removed',
     'pr_conflicts',
     'pr_ready_to_merge',
+    'shepherd_bot',
+    'pr_draft_prepared',
   ];
 
   test.each(ALL_KINDS)('returns a label and dark-mode color classes for %s', (kind) => {

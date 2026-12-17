@@ -7,12 +7,16 @@
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
-  import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+  import type {
+    EnrichedProjectPr,
+    PrDraftPreparationSummary,
+  } from '$lib/remote/project_prs.remote.js';
   import {
     addPrStackToShepherdBot,
     markPrReadyForReview,
     removePrStackFromShepherdBot,
     rerunCancelledPrChecks,
+    retryPrDraftPreparation,
     setPrShepherded,
     updateShepherdedPrBranch,
   } from '$lib/remote/pr_shepherd.remote.js';
@@ -31,6 +35,7 @@
   import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
   import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
   import {
+    PR_DRAFT_PREPARATION_LABELS,
     PR_SHEPHERD_STATUS_LABELS,
     evaluatePrShepherd,
     type PrShepherdStatus,
@@ -63,6 +68,8 @@
     inStack && !shepherded && pr.status.state === 'open' && !pr.status.draft
   );
   let evaluation = $derived(evaluatePrShepherd(pr));
+  let preparation = $derived(pr.draftPreparation);
+  let openDecisionCount = $derived(preparation?.openDecisionCount ?? 0);
   let attentionKinds = $derived(new Set(evaluation.attention.map((item) => item.kind)));
   // Show approval even when checks, conflicts, or other problems block the merge. The
   // "Ready to merge" status already includes approval, so skip the badge there.
@@ -82,6 +89,7 @@
   let updatingBranch = $state<'rebase' | 'merge' | null>(null);
   let rerunningChecks = $state(false);
   let markingReady = $state(false);
+  let retryingPreparation = $state(false);
   let actionMessage = $state<string | null>(null);
   let togglingShepherd = $state(false);
   let togglingBot = $state(false);
@@ -256,6 +264,25 @@
     }
   }
 
+  async function handleRetryPreparation(): Promise<void> {
+    if (retryingPreparation) {
+      return;
+    }
+    actionError = null;
+    actionMessage = null;
+    retryingPreparation = true;
+    try {
+      await retryPrDraftPreparation({
+        projectId: pr.projectId,
+        prNumber: pr.status.pr_number,
+      });
+    } catch (err) {
+      actionError = extractRemoteErrorMessage(err);
+    } finally {
+      retryingPreparation = false;
+    }
+  }
+
   async function handleToggleShepherd(): Promise<void> {
     if (togglingShepherd) {
       return;
@@ -311,11 +338,23 @@
     }
   }
 
+  function preparationBadgeClass(state: PrDraftPreparationSummary['state']): string {
+    switch (state) {
+      case 'prepared':
+        return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
+      case 'failed':
+        return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300';
+      default:
+        return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300';
+    }
+  }
+
   const actionButtonClass =
     'rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50';
   const redAction = `${actionButtonClass} border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30`;
   const amberAction = `${actionButtonClass} border-amber-200 text-amber-700 hover:bg-amber-50 dark:border-amber-900/60 dark:text-amber-400 dark:hover:bg-amber-950/30`;
   const neutralAction = `${actionButtonClass} border-border text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800`;
+  const primaryAction = `${actionButtonClass} border-green-600 bg-green-600 text-white hover:bg-green-700 dark:border-green-700 dark:bg-green-700 dark:hover:bg-green-600`;
   const skyAction = `${actionButtonClass} border-sky-400 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-700 dark:bg-sky-950/30 dark:text-sky-300 dark:hover:bg-sky-900/40`;
 </script>
 
@@ -329,12 +368,22 @@
     {/if}
     {#if shepherded}
       <span
-        class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium {statusBadgeClass(
-          evaluation.status
-        )}"
+        class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium {preparation
+          ? preparationBadgeClass(preparation.state)
+          : statusBadgeClass(evaluation.status)}"
       >
-        {PR_SHEPHERD_STATUS_LABELS[evaluation.status]}
+        {preparation
+          ? PR_DRAFT_PREPARATION_LABELS[preparation.state]
+          : PR_SHEPHERD_STATUS_LABELS[evaluation.status]}
       </span>
+      {#if openDecisionCount > 0}
+        <a
+          href="#decisions"
+          class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:underline dark:bg-amber-900/30 dark:text-amber-300"
+        >
+          {openDecisionCount} open {openDecisionCount === 1 ? 'decision' : 'decisions'}
+        </a>
+      {/if}
     {:else}
       <span
         class="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-400"
@@ -442,8 +491,24 @@
     </div>
   {/if}
 
+  {#if shepherded && preparation?.error}
+    <p class="pl-1 text-xs break-words text-red-700 dark:text-red-400">{preparation.error}</p>
+  {/if}
+
   <div class="flex flex-wrap items-center gap-1.5 pl-1">
     {#if shepherded}
+      {#if preparation?.state === 'failed'}
+        <button
+          type="button"
+          class={redAction}
+          disabled={retryingPreparation}
+          onclick={handleRetryPreparation}
+          aria-label={`Retry the preparation of PR #${pr.status.pr_number}`}
+        >
+          {retryingPreparation ? 'Retrying...' : 'Retry'}
+        </button>
+      {/if}
+
       {#each evaluation.attention as item (item.kind)}
         <span
           class="rounded px-1.5 py-0.5 text-[11px] {item.blocking
@@ -590,7 +655,7 @@
     {#if pr.status.state === 'open' && pr.status.draft}
       <button
         type="button"
-        class={neutralAction}
+        class={preparation?.state === 'prepared' ? primaryAction : neutralAction}
         disabled={markingReady}
         onclick={handleMarkReady}
         title="Mark this draft PR as ready for review on GitHub"

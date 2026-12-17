@@ -20,6 +20,8 @@ export async function executeBareMode(
   options?: {
     appServerMode?: CodexAppServerMode;
     terminalInput?: boolean;
+    /** Decline permission requests, because no one can answer them. */
+    noninteractive?: boolean;
     reasoningLevel?: CodexReasoningLevel;
     timEnvironment?: TimWorkspaceCommandEnvironmentOptions;
     /** Offer the EndTimSession tool. Ignored unless app-server chat-session input stays open. */
@@ -41,6 +43,7 @@ export async function executeBareMode(
     timEnvironment: options?.timEnvironment,
     ...(options?.appServerMode ? { appServerMode: options.appServerMode } : {}),
     ...(options?.terminalInput !== undefined ? { terminalInput: options.terminalInput } : {}),
+    ...(options?.noninteractive === true ? { noninteractive: true } : {}),
     // The app-server runner offers the tool only in an interactive chat session.
     ...(options?.endSessionTool === true ? { endSessionTool: true } : {}),
     ...(options?.showImageTool === true ? { showImageTool: true } : {}),

@@ -13,6 +13,7 @@ import { getServerContext } from '$lib/server/init.js';
 import { AutoRunScheduler } from '$lib/server/auto_run.js';
 import { PrShepherdMonitor } from '$lib/server/pr_shepherd.js';
 import { ShepherdBotRunner } from '$lib/server/shepherd_bot.js';
+import { DraftPreparationRunner } from '$lib/server/draft_preparation.js';
 import { TriageBotRunner } from '$lib/server/triage_bot.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
@@ -22,6 +23,7 @@ import {
   getAutoRunScheduler,
   getPrShepherdMonitor,
   getShepherdBotRunner,
+  getDraftPreparationRunner,
   getTriageBotRunner,
   getBoardflowInboxRunner,
   getBoardflowKbRunner,
@@ -37,6 +39,7 @@ import {
   setAutoRunScheduler,
   setPrShepherdMonitor,
   setShepherdBotRunner,
+  setDraftPreparationRunner,
   setTriageBotRunner,
   setBoardflowInboxRunner,
   setBoardflowKbRunner,
@@ -99,6 +102,7 @@ function registerCurrentShutdownHandlers(): void {
     getAutoRunScheduler()?.stop();
     getPrShepherdMonitor()?.stop();
     getShepherdBotRunner()?.stop();
+    getDraftPreparationRunner()?.stop();
     getTriageBotRunner()?.stop();
     getBoardflowInboxRunner()?.stop();
     getBoardflowKbRunner()?.stop();
@@ -152,6 +156,22 @@ function ensureShepherdBotRunner(db: Database, config: TimConfig): boolean {
   return true;
 }
 
+function ensureDraftPreparationRunner(db: Database): boolean {
+  if (getDraftPreparationRunner()) return false;
+  const runner = new DraftPreparationRunner(db, {
+    getSessionManager: () => {
+      try {
+        return getSessionManager();
+      } catch {
+        return null;
+      }
+    },
+  });
+  runner.start();
+  setDraftPreparationRunner(runner);
+  return true;
+}
+
 function ensureTriageBotRunner(db: Database): boolean {
   if (getTriageBotRunner()) return false;
   const runner = new TriageBotRunner(db);
@@ -200,6 +220,7 @@ export const init: ServerInit = async () => {
     ensureAutoRunScheduler(db, config);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
+    ensureDraftPreparationRunner(db);
     ensureTriageBotRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
@@ -263,6 +284,7 @@ export const init: ServerInit = async () => {
     ensureAutoRunScheduler(db, config);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
+    ensureDraftPreparationRunner(db);
     ensureTriageBotRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
@@ -309,6 +331,7 @@ export const init: ServerInit = async () => {
     autoRunScheduler: false,
     prShepherdMonitor: false,
     shepherdBotRunner: false,
+    draftPreparationRunner: false,
     triageBotRunner: false,
     boardflowInboxRunner: false,
     boardflowKbRunner: false,
@@ -320,6 +343,7 @@ export const init: ServerInit = async () => {
     createdResources.autoRunScheduler = ensureAutoRunScheduler(db, config);
     createdResources.prShepherdMonitor = ensurePrShepherdMonitor(db);
     createdResources.shepherdBotRunner = ensureShepherdBotRunner(db, config);
+    createdResources.draftPreparationRunner = ensureDraftPreparationRunner(db);
     createdResources.triageBotRunner = ensureTriageBotRunner(db);
     createdResources.boardflowInboxRunner = ensureBoardflowInboxRunner(db, config);
     createdResources.boardflowKbRunner = ensureBoardflowKbRunner(db);
@@ -407,6 +431,10 @@ export const init: ServerInit = async () => {
     if (createdResources.shepherdBotRunner) {
       getShepherdBotRunner()?.stop();
       setShepherdBotRunner(null);
+    }
+    if (createdResources.draftPreparationRunner) {
+      getDraftPreparationRunner()?.stop();
+      setDraftPreparationRunner(null);
     }
     if (createdResources.triageBotRunner) {
       getTriageBotRunner()?.stop();

@@ -5,6 +5,7 @@ import type { WebSocketServerHandle } from './ws_server.js';
 import type { AutoRunScheduler } from './auto_run.js';
 import type { PrShepherdMonitor } from './pr_shepherd.js';
 import type { ShepherdBotRunner } from './shepherd_bot.js';
+import type { DraftPreparationRunner } from './draft_preparation.js';
 import type { TriageBotRunner } from './triage_bot.js';
 import type { BoardflowInboxRunner } from './boardflow_inbox.js';
 import type { BoardflowKbRunner } from './boardflow_kb.js';
@@ -33,6 +34,7 @@ interface SessionContextState {
   autoRunScheduler: AutoRunScheduler | null;
   prShepherdMonitor: PrShepherdMonitor | null;
   shepherdBotRunner: ShepherdBotRunner | null;
+  draftPreparationRunner: DraftPreparationRunner | null;
   triageBotRunner: TriageBotRunner | null;
   boardflowInboxRunner: BoardflowInboxRunner | null;
   boardflowKbRunner: BoardflowKbRunner | null;
@@ -57,6 +59,7 @@ function getState(): SessionContextState {
     autoRunScheduler: null,
     prShepherdMonitor: null,
     shepherdBotRunner: null,
+    draftPreparationRunner: null,
     triageBotRunner: null,
     boardflowInboxRunner: null,
     boardflowKbRunner: null,
@@ -89,6 +92,14 @@ export function getShepherdBotRunner(): ShepherdBotRunner | null {
 
 export function setShepherdBotRunner(runner: ShepherdBotRunner | null): void {
   getState().shepherdBotRunner = runner;
+}
+
+export function getDraftPreparationRunner(): DraftPreparationRunner | null {
+  return getState().draftPreparationRunner ?? null;
+}
+
+export function setDraftPreparationRunner(runner: DraftPreparationRunner | null): void {
+  getState().draftPreparationRunner = runner;
 }
 
 export function getTriageBotRunner(): TriageBotRunner | null {

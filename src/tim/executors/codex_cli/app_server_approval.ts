@@ -22,6 +22,12 @@ export interface AppServerApprovalOptions {
   sandboxAllowsFileWrites?: boolean;
   writableRoots?: string[];
   defaultResponse?: 'yes' | 'no';
+  /** Decline each request that is not allowed automatically, instead of a prompt for the user. */
+  noninteractive?: boolean;
+}
+
+function logAutomaticDecline(request: string): void {
+  log(chalk.yellow(`Declined because this session has no user input: ${request}`));
 }
 
 type PermissionLeaf = boolean | string[];
@@ -299,6 +305,10 @@ async function promptForCommandApproval(
   allowedToolsMap: AllowedToolsMap,
   options: AppServerApprovalOptions
 ): Promise<{ decision: 'accept' | 'decline'; acceptSettings?: { forSession: boolean } }> {
+  if (options.noninteractive) {
+    logAutomaticDecline(command);
+    return { decision: 'decline' };
+  }
   process.stdout.write('\x07');
   try {
     const userChoice = await promptSelect({
@@ -352,6 +362,10 @@ async function promptForFileChangeApproval(
   params: unknown,
   options: AppServerApprovalOptions
 ): Promise<{ decision: 'accept' | 'decline' }> {
+  if (options.noninteractive) {
+    logAutomaticDecline('file changes');
+    return { decision: 'decline' };
+  }
   process.stdout.write('\x07');
   const detail = params ? JSON.stringify(params, null, 2) : '';
 
@@ -379,6 +393,10 @@ async function promptForPermissionsApproval(
   request: PermissionRequestParams,
   options: AppServerApprovalOptions
 ): Promise<'accept' | 'session' | 'decline'> {
+  if (options.noninteractive) {
+    logAutomaticDecline(`additional permissions ${JSON.stringify(request.permissions ?? {})}`);
+    return 'decline';
+  }
   process.stdout.write('\x07');
   const reason = request.reason ? `${request.reason}\n\n` : '';
   const detail = request.permissions ? JSON.stringify(request.permissions, null, 2) : '{}';

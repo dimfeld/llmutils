@@ -397,7 +397,11 @@ export const startFixThreads = command(
 
     let result;
     try {
-      result = await spawnPrFixProcess(plan.plan_id, primaryWorkspacePath, { executor, model });
+      result = await spawnPrFixProcess(plan.plan_id, primaryWorkspacePath, {
+        unattended: true,
+        executor,
+        model,
+      });
     } catch (e) {
       clearLaunchLock(planUuid);
       throw e;
@@ -530,6 +534,7 @@ export const startFixPrThreads = command(
     let result;
     try {
       result = await spawnPrFixForPrProcess(canonicalPrUrl, primaryWorkspacePath, {
+        unattended: true,
         executor,
         model,
       });

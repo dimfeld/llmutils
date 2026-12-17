@@ -56,6 +56,7 @@ export type HeadlessCommand =
   | 'pr-split'
   | 'pr-stack'
   | 'pr-fix'
+  | 'pr-decide'
   | 'ci-fix'
   | 'pr-rebase'
   | 'shepherd-bot'
@@ -337,6 +338,12 @@ export async function createHeadlessAdapterForCommand({
   }
 
   return headlessAdapter;
+}
+
+/** The job log entry of the current session, or undefined when the session has none. */
+export function getCurrentHeadlessJobId(): number | undefined {
+  const adapter = getLoggerAdapter();
+  return adapter instanceof HeadlessAdapter ? jobIdsByAdapter.get(adapter) : undefined;
 }
 
 export function updateHeadlessSessionInfo(patch: Partial<HeadlessSessionInfo>): void {

@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
+import { formatPrFixSourceKey, type PrFixItemInput } from '../db/pr_fix_item.js';
 import { upsertPrStatus, type UpsertPrStatusInput } from '../db/pr_status.js';
 
 export const FIXTURE_OWNER = 'example';
@@ -60,5 +61,32 @@ export function unresolvedThread(
     isResolved: false,
     isOutdated: false,
     comments: [{ commentId: `${threadId}-c1`, author: 'reviewer', body: 'Please rename this.' }],
+  };
+}
+
+/** An item that needs a decision of the user, for a review thread. */
+export function fixtureDecision(
+  threadId: string,
+  overrides: Partial<PrFixItemInput> = {}
+): PrFixItemInput {
+  return {
+    sourceKey: formatPrFixSourceKey({ kind: 'thread', threadId }),
+    itemNumber: 1,
+    outcome: 'needs_decision',
+    title: 'Choose a name',
+    fixBranch: 'feature-1',
+    jobId: null,
+    sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
+    author: 'reviewer',
+    path: 'src/index.ts',
+    line: 10,
+    originalText: 'Please rename this.',
+    action: null,
+    behaviorChange: false,
+    options: ['A: Rename it', 'B: Keep it'],
+    recommendation: 'A',
+    context: null,
+    duplicateOf: null,
+    ...overrides,
   };
 }

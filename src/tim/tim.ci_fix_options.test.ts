@@ -42,8 +42,13 @@ describe('tim pr fix-ci Commander registration', () => {
     const ciFix = findCommand('pr', 'fix-ci');
 
     expect(ciFix.options.map((option) => option.flags).sort()).toEqual(
-      prFix.options.map((option) => option.flags).sort()
+      // Only pr fix has the hidden unattended mode.
+      prFix.options
+        .filter((option) => option.long !== '--unattended')
+        .map((option) => option.flags)
+        .sort()
     );
+    expect(prFix.options.find((option) => option.long === '--unattended')?.hidden).toBe(true);
 
     await runTimCli([
       'pr',

@@ -157,3 +157,22 @@ export function getStackedBranchesAbovePr<T extends StackablePr>(
   }
   return result;
 }
+
+/**
+ * The branches of the stack that are not on the path from the root to `prNumber`: the branches
+ * above that PR, and the sibling branches with all branches above them. A change on the path can
+ * make a restack of these branches necessary. Each branch comes after the branch it is based on.
+ */
+export function getStackedBranchesOutsidePath<T extends StackablePr>(
+  stack: readonly PrStackEntry<T>[],
+  prNumber: number
+): StackedBranch[] {
+  const path = getStackPathToPr(stack, prNumber);
+  if (path.length === 0) {
+    return [];
+  }
+  const pathBranches = new Set(path.map((pr) => pr.status.head_branch));
+  return getStackedBranchesAbovePr(stack, path[0].status.pr_number).filter(
+    ({ headBranch }) => !pathBranches.has(headBranch)
+  );
+}

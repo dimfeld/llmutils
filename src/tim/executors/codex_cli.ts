@@ -71,10 +71,12 @@ export class CodexCliExecutor implements Executor {
           appServerMode:
             planInfo.interactiveSession === true ||
             planInfo.planId === 'chat' ||
-            planInfo.executionMode === 'planning'
+            (planInfo.executionMode === 'planning' &&
+              this.sharedOptions.closeTerminalInputOnResult !== true)
               ? 'chat-session'
               : 'single-turn',
           terminalInput: this.sharedOptions.terminalInput,
+          noninteractive: this.sharedOptions.noninteractive,
           timEnvironment: this.sharedOptions.timEnvironment,
           endSessionTool: this.sharedOptions.endSessionTool,
           showImageTool: this.sharedOptions.showImageTool,

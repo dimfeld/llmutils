@@ -7,6 +7,7 @@ import { getEffectiveReviewDecision } from '../../common/github/review_requests.
 import { classifyCheckRun } from '../../common/github/required_check_rollup.js';
 import { evaluatePrShepherd, PR_SHEPHERD_STATUS_LABELS } from '../../lib/utils/pr_shepherd.js';
 import { listJobsForPrUrls, type JobRow } from '../db/job.js';
+import { getHeldThreadIds } from '../db/pr_fix_item.js';
 import { getActivePrShepherdsByPrStatusIds } from '../db/pr_shepherd.js';
 import { getProjectById } from '../db/project.js';
 import {
@@ -28,6 +29,8 @@ export interface ShepherdBotStackEntry {
   pr: StackPr;
   depth: number;
   botEnabled: boolean;
+  /** The unresolved review threads that wait for a decision of the user. */
+  openDecisionThreadIds: ReadonlySet<string>;
 }
 
 export interface ShepherdBotContext {
@@ -70,6 +73,7 @@ export function loadShepherdBotContext(
         pr: { ...entry.pr, ignoredCheckPatterns: options.ignoredCheckPatterns ?? [] },
         depth: entry.depth,
         botEnabled: shepherds.get(entry.pr.status.id)?.bot_enabled_at != null,
+        openDecisionThreadIds: getHeldThreadIds(db, entry.pr),
       }))
     )
     .filter((group) => group.some((entry) => entry.botEnabled));
@@ -458,12 +462,20 @@ function formatPr(
     field(`A \`${job.job_type}\` session is reported as running since ${job.started_at}`);
   }
   if (unresolved.length > 0) {
-    field(`Unresolved review threads: ${unresolved.length}`);
+    const decisionCount = entry.openDecisionThreadIds.size;
+    field(
+      `Unresolved review threads: ${unresolved.length}${
+        decisionCount > 0 ? ` (${decisionCount} open for a decision of the user)` : ''
+      }`
+    );
     for (const thread of unresolved.slice(0, MAX_THREADS_PER_PR)) {
+      const decision = entry.openDecisionThreadIds.has(thread.thread.thread_id)
+        ? '[open decision] '
+        : '';
       const first = thread.comments[0];
       const location = `${thread.thread.path}${thread.thread.line ? `:${thread.thread.line}` : ''}`;
       lines.push(
-        `${indent}  - ${location} (${first?.author ?? 'unknown'}, ${thread.comments.length} comment${
+        `${indent}  - ${decision}${location} (${first?.author ?? 'unknown'}, ${thread.comments.length} comment${
           thread.comments.length === 1 ? '' : 's'
         }): ${truncate(first?.body ?? '', THREAD_COMMENT_PREVIEW_CHARS)}`
       );
@@ -570,7 +582,7 @@ ${state.json.trim() || '{}'}
 ## Available actions
 
 - \`ci_fix\`: start a CI fix session for a PR with failing required checks. The session reads the CI logs, fixes the code, and pushes. Do not start \`ci_fix\` when only optional checks fail, or when the only failing required checks are checks that \`ci_fix\` ignores. In the \`reason\`, name the failing required checks. A cancelled check is not a failing check. The system reruns cancelled required checks by itself, at most twice for each head SHA, so do not start \`ci_fix\` for them. If a required check is still cancelled after the system reran it twice, tell the user with \`notify\`.
-- \`pr_fix\`: start a review-comment fix session for a PR with unresolved review threads. The session fixes or declines the clear items by itself, and asks the user to decide the other items. The system notifies the user.
+- \`pr_fix\`: start a review-comment fix session for a PR with unresolved review threads. The session does not ask the user. It fixes or declines the clear items, and records each item that needs a decision as an open decision. The user decides these items in tim, and the system tells the user about them. A thread with an open decision stays unresolved and has the mark "[open decision]" below its PR. Do not \`notify\` the user about open decisions.
 - \`pr_rebase\`: start a session that rebases a PR onto the latest version of its base branch, resolves merge conflicts, and pushes. The session also rebases and pushes the PRs stacked on top of that PR. When the PR is stacked on other PRs and the stack is behind the trunk branch, the session rebases the whole stack onto the trunk branch. When the PR already contains the latest base branch and has no conflicts, the session does nothing. The system accepts \`pr_rebase\` only when the PR has merge conflicts, is behind its base branch, or was removed from the merge queue without merging.
 - \`notify\`: write a message to the user about a PR. It shows in the bot's activity list on the Shepherd page. Use this when a problem needs a human decision, when you stop retrying something, or when you see a problem that you cannot fix with the other actions.
 - \`recheck\`: ask to be woken again after some minutes, for example to look again at checks that are still running. You are woken anyway when a watched PR changes or a session ends, so do not schedule a recheck only to wait for that.
@@ -583,7 +595,7 @@ ${state.json.trim() || '{}'}
 4. Ignore failing optional checks. Do not start a session for them, do not \`notify\` the user about them, and do not let them stop you from telling the user that a stack is ready to merge.
 5. Running checks delay only \`ci_fix\`. Do not start \`ci_fix\` while required checks are still running or have no result yet, unless a required check already failed and the failure is clear. Do not wait for optional checks. All other actions do not wait for the checks, because the checks cannot change what those actions are for. For example, start \`pr_fix\` for unresolved review threads and \`pr_rebase\` for merge conflicts without waiting for the checks to finish.
 6. Do not start the same fix for the same head SHA more than twice. If a fix did not work twice, stop and \`notify\` the user. The system also enforces this limit.
-7. Start \`pr_fix\` only for review threads that a previous \`pr_fix\` did not already handle. The system rejects a \`pr_fix\` for the same set of unresolved threads.
+7. Start \`pr_fix\` only for review threads that a previous \`pr_fix\` did not already handle. The system rejects a \`pr_fix\` for the same set of unresolved threads. Threads with the mark "[open decision]" wait for the user. When all unresolved threads of a PR have this mark, do not start \`pr_fix\` for it. When a person adds a comment to such a thread, the mark goes away, and \`pr_fix\` can handle the thread again.
 8. Never merge PRs or add them to the merge queue. Tell the user with \`notify\` when a stack is ready to merge, but only once for each stack state: use your saved state to remember what you already told the user.
 9. Ignore PRs that are drafts, unless the user added them on purpose and they have a clear problem to fix.
 10. When a PR was removed from the merge queue without merging, find out why, and try to make it ready to merge again. See "PRs removed from the merge queue" below.

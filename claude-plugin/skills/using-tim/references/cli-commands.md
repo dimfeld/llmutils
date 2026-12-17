@@ -373,7 +373,7 @@ tim pr description 123 --copy
 
 ### tim pr fix
 
-Fix unresolved PR review threads by spawning an agent session. The agent receives review thread context (file paths, line numbers, diff hunks, comment bodies, and PRRT thread IDs). Agents should batch addressed review-thread replies with GitHub GraphQL by creating one pending review per PR, adding `addPullRequestReviewThreadReply` replies with `pullRequestReviewId`, and submitting the review with `submitPullRequestReview(event: COMMENT)`. Use `tim pr comment` only for feedback that is not represented as a review thread, and do not resolve review threads.
+Fix unresolved PR review threads by spawning an agent session. The agent receives review thread context (file paths, line numbers, diff hunks, comment bodies, and PRRT thread IDs). Agents should batch addressed review-thread replies with GitHub GraphQL by creating one pending review per PR, adding `addPullRequestReviewThreadReply` replies with `pullRequestReviewId`, and submitting the review with `submitPullRequestReview(event: COMMENT)`. Use `tim pr comment` only for feedback that is not represented as a review thread. After the replies are published, the agent resolves each thread that is fully handled. Threads with an item that needs a decision stay unresolved.
 
 ```bash
 tim pr fix 123                                 # Interactive thread selection
@@ -381,15 +381,24 @@ tim pr fix 123 --all                           # Fix all unresolved threads
 tim pr fix 123 --executor claude-code          # Specify executor
 tim pr fix 123 --model sonnet                 # Model override
 tim pr fix 123 --auto-workspace                # Auto-select workspace
-tim pr fix 123 --all --no-terminal-input       # Non-interactive (web UI mode)
+tim pr fix 123 --all --no-terminal-input       # No terminal input
 tim pr fix --pr 456 --auto-workspace           # No linked plan: fix a PR by URL/number
 ```
 
 The numeric positional (`tim pr fix 123`) always means plan ID 123. Pass `--pr <pr-url-or-number>` to fix review threads on a PR that has no linked plan; the agent receives a Pull Request Context prompt (no plan context) and is told not to modify plan files, tasks, status, or assignments. No-plan PR fix always prepares a managed workspace on the PR head branch — it never switches your current checkout, never runs detached, and fails clearly for fork PRs whose head branch is not on `origin`. Because its source material is unresolved GitHub review threads, `pr fix` requires a PR target and rejects `--current`/`--branch` (those belong to `tim review`).
 
+### tim pr decide
+
+Start one interactive session for the review items that earlier `tim pr fix` sessions recorded as "needs decision". The scope is the PR and all open PRs below it in its stack. The number is always a PR number, not a plan ID.
+
+```bash
+tim pr decide                                  # The PR of the current branch
+tim pr decide 456 --auto-workspace             # PR #456 and the PRs below it
+```
+
 ### tim pr resolve
 
-Resolve a PR review thread via the GitHub API. This is a manual command; `tim pr fix` agents are instructed not to resolve threads.
+Resolve a PR review thread via the GitHub API. `tim pr fix` and `tim pr decide` agents also use it after they publish their replies.
 
 ```bash
 tim pr resolve <threadId>

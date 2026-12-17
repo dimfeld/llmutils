@@ -26,3 +26,12 @@ export function prHref(
 
   return null;
 }
+
+export function shepherdHref(projectId: number): ObjectHref {
+  return { href: `/projects/${projectId}/shepherd`, external: false };
+}
+
+/** The section of the shepherd page with the review items that need a decision. */
+export function decisionsHref(projectId: number): ObjectHref {
+  return { href: `/projects/${projectId}/shepherd#decisions`, external: false };
+}

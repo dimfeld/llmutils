@@ -317,6 +317,37 @@ describe('CodexCliExecutor - planning mode routing', () => {
     });
   });
 
+  test('uses one turn and no prompts for a planning session that must end by itself', async () => {
+    const executeBareModeMock = vi.fn(async () => ({ content: 'planning flow' }));
+
+    vi.doMock('./codex_cli/bare_mode.ts', () => ({
+      executeBareMode: executeBareModeMock,
+    }));
+
+    const { CodexCliExecutor } = await import('./codex_cli.js');
+    const executor = new CodexCliExecutor(
+      {},
+      {
+        baseDir: tempDir,
+        terminalInput: false,
+        noninteractive: true,
+        closeTerminalInputOnResult: true,
+      },
+      {} as any
+    );
+
+    await executor.execute('CTX', {
+      planId: '304',
+      planTitle: 'PR Fix',
+      planFilePath: `${tempDir}/plan.md`,
+      executionMode: 'planning',
+    });
+
+    expect(executeBareModeMock.mock.calls[0]?.[5]).toEqual(
+      expect.objectContaining({ appServerMode: 'single-turn', noninteractive: true })
+    );
+  });
+
   test('passes the endSessionTool shared option to bare mode for planning execution', async () => {
     const executeBareModeMock = vi.fn(async () => ({ content: 'planning flow' }));
 

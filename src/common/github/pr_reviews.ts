@@ -1,5 +1,6 @@
 import { parsePrOrIssueNumber } from './identifiers.js';
 import { getOctokit } from './octokit.js';
+import { AUTO_REVIEW_MARKER } from './review_guide_comment_marker.js';
 import { parseLineRange } from '../review_line_range.js';
 
 export type DiffSide = 'LEFT' | 'RIGHT';
@@ -365,6 +366,9 @@ export function buildReviewComments<T extends ReviewIssueForSubmission>(
   return comments;
 }
 
+/** Heading of the part of a review body that has the issues without an inline comment. */
+const UNLINKED_ISSUES_HEADING = '## Comments not linked to a diff line';
+
 export function appendIssuesToBody<T extends ReviewIssueForSubmission>(
   body: string,
   appendToBody: T[]
@@ -379,7 +383,15 @@ export function appendIssuesToBody<T extends ReviewIssueForSubmission>(
     return `### ${location}\n\n${issue.content}${suggestionLine}`;
   });
 
-  return `${body}\n\n## Comments not linked to a diff line\n\n_These comments could not be matched to a specific line in the diff._\n\n${noteSections.join('\n\n')}`;
+  return `${body}\n\n${UNLINKED_ISSUES_HEADING}\n\n_These comments could not be matched to a specific line in the diff._\n\n${noteSections.join('\n\n')}`;
+}
+
+/**
+ * True for the body of an automatic review that has only the issue counts or "No issues found".
+ * All of the issues of such a review are in review threads.
+ */
+export function isAutoReviewBodyWithoutIssues(body: string | null | undefined): boolean {
+  return body?.includes(AUTO_REVIEW_MARKER) === true && !body.includes(UNLINKED_ISSUES_HEADING);
 }
 
 /**

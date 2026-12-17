@@ -99,6 +99,7 @@ import { clearTmpDir } from '../../batch_review_cache.js';
 import { autoCreatePrForPlan, detectExistingPrUrl } from '../create_pr.js';
 import { autoUploadArtifactsToPr } from '../upload_artifacts.js';
 import { runPrStacking } from '../../pr_stacking/runner.js';
+import { requestDraftPreparation } from '../../draft_preparation/request.js';
 import { withPlanAutoSync } from '../../plan_materialize.js';
 import {
   CollaborativeAgentSession,
@@ -1709,6 +1710,7 @@ export async function timAgent(
       config.developmentWorkflow !== 'squash-rebase'
     ) {
       let mainPrUrl: string | null = null;
+      let splitPrUrls: string[] | null = null;
       const autoCreateSetting = config.prCreation?.autoCreatePr ?? 'never';
       const completionStatus = lastKnownPlan.status;
       const shouldAutoCreate =
@@ -1758,7 +1760,7 @@ export async function timAgent(
           if (!mainPrUrl) {
             log('Skipping PR split: no pull request exists for the plan branch.');
           } else {
-            await runPrStacking({
+            const stackingResult = await runPrStacking({
               plan: lastKnownPlan,
               planFilePath: currentPlanFile,
               mainPrUrl,
@@ -1767,10 +1769,20 @@ export async function timAgent(
               config,
               terminalInput: false,
             });
+            splitPrUrls = stackingResult.prUrls;
           }
         } catch (err) {
           warn(`Failed to split pull request into a stack: ${err as Error}`);
         }
+      }
+
+      // After the split, so that the review and the fix session see the final branches.
+      if (!isShuttingDown()) {
+        await requestDraftPreparation({
+          plan: lastKnownPlan,
+          prUrls: splitPrUrls ?? (mainPrUrl ? [mainPrUrl] : null),
+          baseDir: currentBaseDir,
+        });
       }
     }
 

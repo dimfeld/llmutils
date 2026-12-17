@@ -95,6 +95,8 @@ vi.mock('../../logging.js', () => ({
   log: vi.fn(),
 }));
 
+const MAIN_PR_URL = 'https://github.com/acme/repo/pull/20';
+
 const plan: PlanSchema = {
   id: 12,
   uuid: 'plan-uuid',
@@ -151,7 +153,12 @@ describe('runPrStacking', () => {
       config: { ...config(), prStacking: { autoStack: true, executor: 'codex-cli' } },
     });
 
-    expect(result).toEqual({ ran: false, changedLines: 0, reason: 'not-configured' });
+    expect(result).toEqual({
+      ran: false,
+      changedLines: 0,
+      reason: 'not-configured',
+      prUrls: [MAIN_PR_URL],
+    });
     expect(resolveEffectivePrBaseSpy).not.toHaveBeenCalled();
     expect(executeSpy).not.toHaveBeenCalled();
   });
@@ -166,7 +173,12 @@ describe('runPrStacking', () => {
         baseDir: '/repo',
         config: { ...config(), prStacking: { autoStack, minChangedLines: 400 } },
       });
-      expect(result).toEqual({ ran: false, changedLines: 0, reason: 'not-configured' });
+      expect(result).toEqual({
+        ran: false,
+        changedLines: 0,
+        reason: 'not-configured',
+        prUrls: [MAIN_PR_URL],
+      });
       expect(resolveEffectivePrBaseSpy).not.toHaveBeenCalled();
       expect(executeSpy).not.toHaveBeenCalled();
     }
@@ -183,7 +195,12 @@ describe('runPrStacking', () => {
       config: config(),
     });
 
-    expect(result).toEqual({ ran: false, changedLines: 399, reason: 'below-threshold' });
+    expect(result).toEqual({
+      ran: false,
+      changedLines: 399,
+      reason: 'below-threshold',
+      prUrls: [MAIN_PR_URL],
+    });
     expect(executeSpy).not.toHaveBeenCalled();
   });
 
@@ -199,7 +216,7 @@ describe('runPrStacking', () => {
         config: { ...config(), prStacking: { autoStack, minChangedLines: 400 } },
         manual: true,
       });
-      expect(result).toEqual({ ran: true, changedLines: 20 });
+      expect(result).toEqual({ ran: true, changedLines: 20, prUrls: [MAIN_PR_URL] });
       expect(executeSpy).toHaveBeenCalledWith(
         expect.stringContaining('keep each slice below 400 changed lines'),
         expect.anything()
@@ -219,7 +236,7 @@ describe('runPrStacking', () => {
       manual: true,
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 20 });
+    expect(result).toEqual({ ran: true, changedLines: 20, prUrls: [MAIN_PR_URL] });
     expect(executeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -234,7 +251,7 @@ describe('runPrStacking', () => {
       config: config(),
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 400 });
+    expect(result).toEqual({ ran: true, changedLines: 400, prUrls: [MAIN_PR_URL] });
     expect(countChangedLinesSpy).toHaveBeenCalledWith('/repo', 'abc1234', 'git');
     expect(executeSpy).toHaveBeenCalledWith(
       expect.stringContaining(
@@ -254,7 +271,7 @@ describe('runPrStacking', () => {
       config: config(),
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 500 });
+    expect(result).toEqual({ ran: true, changedLines: 500, prUrls: [MAIN_PR_URL] });
     expect(resolveEffectivePrBaseSpy).not.toHaveBeenCalled();
     expect(generateDiffForReviewSpy).toHaveBeenCalledWith('/repo', {
       baseBranch: 'feature/previous-slice',
@@ -279,7 +296,7 @@ describe('runPrStacking', () => {
       config: config(),
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 400 });
+    expect(result).toEqual({ ran: true, changedLines: 400, prUrls: [MAIN_PR_URL] });
     expect(executeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -327,9 +344,46 @@ describe('runPrStacking', () => {
       config: config(),
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 500 });
+    expect(result).toEqual({
+      ran: true,
+      changedLines: 500,
+      prUrls: [20, 19, 18].map((prNumber) => `https://github.com/acme/repo/pull/${prNumber}`),
+    });
     expect(refreshPrStatusSpy).toHaveBeenCalledTimes(3);
     expect(linkPlanToPrsSpy).toHaveBeenCalledWith({}, 'plan-uuid', [20, 19, 18], 'auto');
+  });
+
+  test('refreshes the cached original PR, because the split changed its base branch', async () => {
+    fetchOpenPullRequestsSpy.mockResolvedValue([
+      {
+        number: 20,
+        title: 'Top PR',
+        headRefName: 'feature/stack-review',
+        baseRefName: 'feature/slice-one',
+        html_url: MAIN_PR_URL,
+        user: { login: 'dimfeld' },
+      },
+      {
+        number: 18,
+        title: 'Slice one',
+        headRefName: 'feature/slice-one',
+        baseRefName: 'main',
+        html_url: 'https://github.com/acme/repo/pull/18',
+        user: { login: 'dimfeld' },
+      },
+    ] as never);
+    getPrStatusByUrlSpy.mockReturnValue({ status: { id: 18 } } as never);
+
+    await runPrStacking({
+      plan,
+      planFilePath: '/repo/.tim/plans/12.yml',
+      mainPrUrl: MAIN_PR_URL,
+      baseDir: '/repo',
+      config: config(),
+    });
+
+    expect(refreshPrStatusSpy.mock.calls.map(([, prUrl]) => prUrl)).toEqual([MAIN_PR_URL]);
+    expect(linkPlanToPrsSpy).toHaveBeenCalledWith({}, 'plan-uuid', [20, 18], 'auto');
   });
 
   test('prompt requires vertical slices, draft lower PRs, stack metadata, and tree preservation', () => {
@@ -449,7 +503,7 @@ describe('runPrStacking', () => {
       config: { ...config(), branchPrefix: 'feature' },
     });
 
-    expect(result).toEqual({ ran: true, changedLines: 500 });
+    expect(result).toEqual({ ran: true, changedLines: 500, prUrls: [MAIN_PR_URL] });
     expect(executeSpy).toHaveBeenCalledWith(
       expect.stringContaining(
         'If the branch being split starts with the configured branch prefix `feature/`, every new lower-slice branch name must also start with that branch prefix followed by the plan number'

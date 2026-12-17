@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { $ } from 'bun';
+import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -39,7 +40,8 @@ vi.mock('../configLoader.js', () => ({
   loadEffectiveConfig: vi.fn(),
 }));
 
-vi.mock('../db/database.js', () => ({
+vi.mock('../db/database.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db/database.js')>()),
   getDatabase: vi.fn(),
 }));
 
@@ -111,7 +113,12 @@ import {
   updatePullRequestComment,
 } from '../../common/github/pull_requests.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { getDatabase } from '../db/database.js';
+import { getDatabase, openDatabase } from '../db/database.js';
+import {
+  createPrReviewGuideRun,
+  getPrReviewGuideRun,
+  type PrReviewGuideRunRow,
+} from '../db/pr_review_guide_run.js';
 import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
 import { getProjectSetting } from '../db/project_settings.js';
 import { withReviewQueue } from './review_queue.js';
@@ -165,6 +172,7 @@ function makeCommand(config?: string) {
 
 describe('review_guide_comment', () => {
   let tempDir: string;
+  let db: Database;
   const originalConfigHome = process.env.XDG_CONFIG_HOME;
   let mergeBaseSha: string;
   let mainTipSha: string;
@@ -193,7 +201,8 @@ describe('review_guide_comment', () => {
     mainTipSha = (await $`git rev-parse HEAD`.cwd(tempDir).text()).trim();
     await $`git update-ref refs/remotes/origin/main ${mainTipSha}`.cwd(tempDir);
 
-    mockGetDatabase.mockReturnValue({} as any);
+    db = openDatabase(':memory:');
+    mockGetDatabase.mockReturnValue(db);
     mockGetGitRoot.mockResolvedValue(tempDir);
     mockGetUsingJj.mockResolvedValue(true);
     mockIsTunnelActive.mockReturnValue(false);
@@ -275,6 +284,7 @@ describe('review_guide_comment', () => {
     if (originalConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = originalConfigHome;
     spawnSpy.mockRestore();
+    db.close(false);
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -505,7 +515,7 @@ describe('review_guide_comment', () => {
   test('does not post a review when the project setting does not enable it', async () => {
     await handlePrReviewGuideCommentCommand('42', { executor: 'codex-cli' }, makeCommand());
 
-    expect(mockGetProjectSetting).toHaveBeenCalledWith({}, 7, 'reviewGuideComment');
+    expect(mockGetProjectSetting).toHaveBeenCalledWith(db, 7, 'reviewGuideComment');
     expect(mockRunAutomaticPrReview).not.toHaveBeenCalled();
     expect(mockPostPullRequestComment).toHaveBeenCalled();
   });
@@ -555,14 +565,245 @@ describe('review_guide_comment', () => {
     expect(mockPostPullRequestComment).not.toHaveBeenCalled();
   });
 
-  test('skips the review when the guide comment already exists', async () => {
-    mockGetProjectSetting.mockReturnValue({ enabled: true, postReview: true });
-    mockFindPullRequestCommentByMarker.mockResolvedValue({ id: 456, htmlUrl: 'https://c/456' });
+  describe('run records and existing parts', () => {
+    const PR_URL = 'https://github.com/acme/repo/pull/42';
 
-    await handlePrReviewGuideCommentCommand('42', { executor: 'codex-cli' }, makeCommand());
+    function listRuns(): PrReviewGuideRunRow[] {
+      return db
+        .query<PrReviewGuideRunRow, []>('SELECT * FROM pr_review_guide_run ORDER BY id')
+        .all();
+    }
 
-    expect(mockRunAutomaticPrReview).not.toHaveBeenCalled();
-    expect(mockPostPullRequestComment).not.toHaveBeenCalled();
+    function addRun(
+      guideStatus: PrReviewGuideRunRow['guide_status'],
+      reviewStatus: PrReviewGuideRunRow['review_status'],
+      pid: number | null = null
+    ): number {
+      return createPrReviewGuideRun(db, { prUrl: PR_URL, guideStatus, reviewStatus, pid }).id;
+    }
+
+    function setGuideOnGitHub(): void {
+      mockFindPullRequestCommentByMarker.mockResolvedValue({ id: 456, htmlUrl: 'https://c/456' });
+    }
+
+    test('writes the row before the checkout and updates it at each change', async () => {
+      const states: Record<string, unknown> = {};
+      const record = (name: string): void => {
+        const { guide_status, review_status, pid } = listRuns()[0];
+        states[name] = [guide_status, review_status, pid];
+      };
+      const checkout = mockCheckoutPrBranch.getMockImplementation()!;
+      mockCheckoutPrBranch.mockImplementation(async (...args) => {
+        record('checkout');
+        return checkout(...args);
+      });
+      mockRunAutomaticPrReview.mockImplementation(async () => {
+        await vi.waitFor(() => expect(listRuns()[0].guide_status).toBe('posted'));
+        record('review');
+        return {
+          reviewId: 1,
+          issueCount: 0,
+          githubReviewUrl: null,
+          inlineCount: 0,
+          appendedCount: 0,
+        };
+      });
+      mockPostPullRequestComment.mockImplementation(async () => {
+        states.guide = listRuns()[0].guide_status;
+        return { id: 123, htmlUrl: null };
+      });
+
+      await handlePrReviewGuideCommentCommand('42', { postReview: true }, makeCommand());
+      record('end');
+
+      expect(states).toEqual({
+        checkout: ['queued', 'queued', process.pid],
+        guide: 'running',
+        review: ['posted', 'running', process.pid],
+        end: ['posted', 'posted', process.pid],
+      });
+      expect(listRuns()).toHaveLength(1);
+    });
+
+    test('takes over the row from --run-id and does not count it as an existing part', async () => {
+      const runId = addRun('queued', 'queued');
+
+      await handlePrReviewGuideCommentCommand('42', { runId }, makeCommand());
+
+      expect(mockPostPullRequestComment).toHaveBeenCalledTimes(1);
+      // The row wants the review, although the project setting does not.
+      expect(mockRunAutomaticPrReview).toHaveBeenCalledTimes(1);
+      expect(listRuns()).toEqual([
+        expect.objectContaining({
+          id: runId,
+          pid: process.pid,
+          guide_status: 'posted',
+          review_status: 'posted',
+        }),
+      ]);
+    });
+
+    test('makes a new row when the --run-id row does not exist', async () => {
+      await handlePrReviewGuideCommentCommand('42', { runId: 999 }, makeCommand());
+
+      expect(listRuns()).toEqual([
+        expect.objectContaining({ guide_status: 'posted', review_status: null, pid: process.pid }),
+      ]);
+    });
+
+    test('a dry run writes no row', async () => {
+      await handlePrReviewGuideCommentCommand(
+        '42',
+        { dryRun: true, postReview: true },
+        makeCommand()
+      );
+      expect(listRuns()).toEqual([]);
+    });
+
+    test('a failure of only the guide keeps the posted review', async () => {
+      mockPostPullRequestComment.mockRejectedValue(new Error('comment exploded'));
+
+      await expect(
+        handlePrReviewGuideCommentCommand('42', { postReview: true }, makeCommand())
+      ).rejects.toThrow('comment exploded');
+
+      expect(listRuns()[0]).toMatchObject({
+        guide_status: 'failed',
+        review_status: 'posted',
+        error: 'comment exploded',
+      });
+    });
+
+    test('a failure of only the review keeps the posted guide', async () => {
+      mockRunAutomaticPrReview.mockRejectedValue(new Error('review exploded'));
+
+      await expect(
+        handlePrReviewGuideCommentCommand('42', { postReview: true }, makeCommand())
+      ).rejects.toThrow('review exploded');
+
+      expect(listRuns()[0]).toMatchObject({ guide_status: 'posted', review_status: 'failed' });
+    });
+
+    test('a checkout failure marks all wanted parts as failed', async () => {
+      mockCheckoutPrBranch.mockRejectedValue(new Error('checkout exploded'));
+
+      await expect(
+        handlePrReviewGuideCommentCommand('42', { postReview: true }, makeCommand())
+      ).rejects.toThrow('checkout exploded');
+
+      expect(listRuns()[0]).toMatchObject({
+        guide_status: 'failed',
+        review_status: 'failed',
+        error: 'checkout exploded',
+      });
+    });
+
+    test('the error of the review has priority when both parts fail', async () => {
+      mockPostPullRequestComment.mockRejectedValue(new Error('comment exploded'));
+      mockRunAutomaticPrReview.mockRejectedValue(new Error('review exploded'));
+
+      await expect(
+        handlePrReviewGuideCommentCommand('42', { postReview: true }, makeCommand())
+      ).rejects.toThrow('comment exploded');
+
+      expect(listRuns()[0]).toMatchObject({
+        guide_status: 'failed',
+        review_status: 'failed',
+        error: 'review exploded',
+      });
+    });
+
+    test('a missing App token marks the --run-id row as failed', async () => {
+      mockGetGitHubAppInstallationTokenForOwner.mockResolvedValue(null as never);
+      const runId = addRun(null, 'queued');
+
+      await expect(
+        handlePrReviewGuideCommentCommand('42', { runId, reviewOnly: true }, makeCommand())
+      ).rejects.toThrow('GitHub App installation token is not configured');
+
+      expect(getPrReviewGuideRun(db, runId)).toMatchObject({
+        guide_status: null,
+        review_status: 'failed',
+        error: expect.stringContaining('GitHub App installation token is not configured'),
+      });
+    });
+
+    test.each([
+      { name: 'the project setting', postReview: undefined },
+      { name: '--post-review', postReview: true },
+    ])(
+      'runs only the review when GitHub has the guide and $name wants a review',
+      async ({ postReview }) => {
+        mockGetProjectSetting.mockReturnValue({ enabled: true, postReview: true });
+        setGuideOnGitHub();
+
+        await handlePrReviewGuideCommentCommand('42', { postReview }, makeCommand());
+
+        expect(mockRunAutomaticPrReview).toHaveBeenCalledTimes(1);
+        expect(mockBuildExecutorAndLog).not.toHaveBeenCalled();
+        expect(mockPostPullRequestComment).not.toHaveBeenCalled();
+        expect(mockUpdatePullRequestComment).not.toHaveBeenCalled();
+        expect(listRuns()[0]).toMatchObject({ guide_status: 'posted', review_status: 'posted' });
+      }
+    );
+
+    test('runs only the guide when the review exists', async () => {
+      mockGetProjectSetting.mockReturnValue({ enabled: true, postReview: true });
+      addRun(null, 'posted');
+
+      await handlePrReviewGuideCommentCommand('42', {}, makeCommand());
+
+      expect(mockPostPullRequestComment).toHaveBeenCalledTimes(1);
+      expect(mockRunAutomaticPrReview).not.toHaveBeenCalled();
+      expect(listRuns()[1]).toMatchObject({ guide_status: 'posted', review_status: null });
+    });
+
+    test('stops before the checkout when both exist, and does not leave its row queued', async () => {
+      setGuideOnGitHub();
+      addRun(null, 'running', process.pid);
+      const runId = addRun('queued', 'queued');
+
+      await handlePrReviewGuideCommentCommand('42', { runId }, makeCommand());
+
+      expect(mockCheckoutPrBranch).not.toHaveBeenCalled();
+      expect(getPrReviewGuideRun(db, runId)).toMatchObject({
+        guide_status: 'posted',
+        review_status: null,
+      });
+    });
+
+    test('skips a guide that another live run generates', async () => {
+      addRun('running', null, process.pid);
+
+      await handlePrReviewGuideCommentCommand('42', {}, makeCommand());
+
+      expect(mockCheckoutPrBranch).not.toHaveBeenCalled();
+      expect(listRuns()).toHaveLength(1);
+    });
+
+    test('posts the guide again when a run posted it but GitHub does not have it', async () => {
+      addRun('posted', null);
+
+      await handlePrReviewGuideCommentCommand('42', {}, makeCommand());
+
+      expect(mockPostPullRequestComment).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      { name: '--review-only', options: { reviewOnly: true }, guideUpdates: 0 },
+      { name: '--post-review', options: { postReview: true }, guideUpdates: 0 },
+      { name: '--force', options: { force: true }, guideUpdates: 1 },
+    ])('$name makes a new review when one exists', async ({ options, guideUpdates }) => {
+      mockGetProjectSetting.mockReturnValue({ enabled: true, postReview: true });
+      setGuideOnGitHub();
+      addRun('posted', 'posted');
+
+      await handlePrReviewGuideCommentCommand('42', options, makeCommand());
+
+      expect(mockRunAutomaticPrReview).toHaveBeenCalledTimes(1);
+      expect(mockBuildExecutorAndLog).toHaveBeenCalledTimes(guideUpdates);
+      expect(listRuns()[1]).toMatchObject({ review_status: 'posted' });
+    });
   });
 
   test('still posts the comment when the review fails, then reports the review error', async () => {

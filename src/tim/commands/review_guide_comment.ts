@@ -32,6 +32,16 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import { getProject, type Project } from '../db/project.js';
 import { getProjectSetting } from '../db/project_settings.js';
+import {
+  createPrReviewGuideRun,
+  failUnfinishedReviewParts,
+  getActiveReviewParts,
+  getExistingReviewParts,
+  getPrReviewGuideRun,
+  updatePrReviewGuideRun,
+  type PrReviewGuideRunRow,
+  type ReviewPartStatus,
+} from '../db/pr_review_guide_run.js';
 import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
 import {
   buildExecutorAndLog,
@@ -95,7 +105,77 @@ export interface PrReviewGuideCommentOptions {
    * it again requests another review. It stays on the PR if the review fails.
    */
   triggerLabel?: string;
+  /**
+   * The `pr_review_guide_run` row that the process that started this command made. The command
+   * takes over the row. The row also decides if a review is wanted when no option does.
+   */
+  runId?: number;
   verbose?: boolean;
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Records the progress of this command in its `pr_review_guide_run` row. */
+class ReviewRunRecorder {
+  /** The row from --run-id, or null when there is none. */
+  readonly claimedRun: PrReviewGuideRunRow | null;
+  private runId: number | undefined;
+
+  constructor(
+    private readonly db: Database,
+    private readonly options: { runId: number | undefined; dryRun: boolean }
+  ) {
+    this.claimedRun =
+      options.runId !== undefined && !options.dryRun
+        ? updatePrReviewGuideRun(db, options.runId, { pid: process.pid, error: null })
+        : null;
+    this.runId = this.claimedRun?.id;
+  }
+
+  get id(): number | undefined {
+    return this.runId;
+  }
+
+  /** Write the first state of both parts, in a new row when there is no claimed one. */
+  start(
+    prUrl: string,
+    statuses: { guideStatus: ReviewPartStatus | null; reviewStatus: ReviewPartStatus | null }
+  ): void {
+    if (this.options.dryRun) {
+      return;
+    }
+    if (this.runId === undefined) {
+      this.runId = createPrReviewGuideRun(this.db, { prUrl, ...statuses, pid: process.pid }).id;
+    } else {
+      updatePrReviewGuideRun(this.db, this.runId, statuses);
+    }
+  }
+
+  update(statuses: {
+    guideStatus?: ReviewPartStatus;
+    reviewStatus?: ReviewPartStatus;
+    error?: string;
+  }): void {
+    if (this.runId !== undefined) {
+      updatePrReviewGuideRun(this.db, this.runId, statuses);
+    }
+  }
+
+  /** The error of the guide must not replace the error of the review. */
+  failGuide(err: unknown): void {
+    const row = this.runId === undefined ? null : getPrReviewGuideRun(this.db, this.runId);
+    if (row) {
+      this.update({ guideStatus: 'failed', error: row.error ?? getErrorMessage(err) });
+    }
+  }
+
+  failUnfinished(err: unknown): void {
+    if (this.runId !== undefined) {
+      failUnfinishedReviewParts(this.db, this.runId, getErrorMessage(err));
+    }
+  }
 }
 
 function getRootOptions(command: RootCommandLike | undefined): { config?: string } {
@@ -488,6 +568,30 @@ export async function handlePrReviewGuideCommentCommand(
   options: PrReviewGuideCommentOptions,
   command: RootCommandLike
 ): Promise<void> {
+  if (options.runId !== undefined && (!Number.isInteger(options.runId) || options.runId <= 0)) {
+    throw new Error('--run-id must be a positive integer.');
+  }
+
+  const db = getDatabase();
+  const run = new ReviewRunRecorder(db, {
+    runId: options.runId,
+    dryRun: options.dryRun === true,
+  });
+  try {
+    await runPrReviewGuideComment(db, run, prArg, options, command);
+  } catch (err) {
+    run.failUnfinished(err);
+    throw err;
+  }
+}
+
+async function runPrReviewGuideComment(
+  db: Database,
+  run: ReviewRunRecorder,
+  prArg: string | undefined,
+  options: PrReviewGuideCommentOptions,
+  command: RootCommandLike
+): Promise<void> {
   if (!prArg) {
     throw new Error('Provide a PR URL or number.');
   }
@@ -505,7 +609,6 @@ export async function handlePrReviewGuideCommentCommand(
   }
 
   const globalOpts = getRootOptions(command);
-  const db: Database = getDatabase();
   const initialRepoRoot = await getGitRoot(process.cwd());
   const config = { ...(await loadEffectiveConfig(globalOpts.config, { cwd: initialRepoRoot })) };
   const modelProvider = config.reviewGuideComments?.modelProvider;
@@ -588,7 +691,8 @@ export async function handlePrReviewGuideCommentCommand(
           );
         }
 
-        // Idempotency: post at most one guide comment per PR unless --force is given.
+        // The search on GitHub decides if a guide comment exists, because the cached state can be
+        // old and the comment can be deleted.
         const existingComment =
           options.dryRun === true || options.reviewOnly === true
             ? null
@@ -599,10 +703,54 @@ export async function handlePrReviewGuideCommentCommand(
                 REVIEW_GUIDE_COMMENT_MARKER,
                 { authToken: appToken }
               );
-        if (!options.force && existingComment) {
-          log(
-            `Review guide comment already exists for ${prContext.prUrl} (${existingComment.htmlUrl ?? `#${existingComment.id}`}); skipping. Pass --force to update it.`
-          );
+        let runGuide = options.reviewOnly !== true;
+        let runReview =
+          options.reviewOnly === true ||
+          (options.postReview ??
+            (run.claimedRun
+              ? run.claimedRun.review_status !== null
+              : isReviewGuideCommentPostReviewEnabled(
+                  getProjectSetting(db, projectId, REVIEW_GUIDE_COMMENT_PROJECT_SETTING_KEY)
+                )));
+
+        // Skip each part that exists, unless the user asked for it explicitly. This does not
+        // compare the head commit: a changed PR does not get a second guide or review.
+        if (options.dryRun !== true && options.force !== true) {
+          if (runGuide && existingComment) {
+            log(
+              `Review guide comment already exists for ${prContext.prUrl} (${existingComment.htmlUrl ?? `#${existingComment.id}`}); skipping it. Pass --force to update it.`
+            );
+            runGuide = false;
+          } else if (
+            runGuide &&
+            getActiveReviewParts(db, prContext.prUrl, { excludeRunId: run.id }).guide
+          ) {
+            log(
+              `Another process is generating the review guide comment for ${prContext.prUrl}; skipping it.`
+            );
+            runGuide = false;
+          }
+          if (
+            runReview &&
+            options.reviewOnly !== true &&
+            options.postReview !== true &&
+            getExistingReviewParts(db, prContext.prUrl, { excludeRunId: run.id }).review
+          ) {
+            log(
+              `An automatic review already exists or is in progress for ${prContext.prUrl}; skipping it. Pass --review-only to post a new one.`
+            );
+            runReview = false;
+          }
+        }
+
+        const nothingToDo = !runGuide && !runReview;
+        if (!nothingToDo || run.id !== undefined) {
+          run.start(prContext.prUrl, {
+            guideStatus: runGuide ? 'queued' : existingComment ? 'posted' : null,
+            reviewStatus: runReview ? 'queued' : null,
+          });
+        }
+        if (nothingToDo) {
           return;
         }
 
@@ -661,25 +809,42 @@ export async function handlePrReviewGuideCommentCommand(
           );
         }
 
-        if (options.reviewOnly === true) {
-          await withReviewQueue({
-            concurrency: config.reviewGuideComments?.reviewConcurrency ?? 2,
-            run: async (): Promise<AutomaticPrReviewResult> =>
-              runAutomaticPrReview({
-                db,
-                config,
-                baseDir,
-                projectId,
-                prStatusId: prContext.prStatus.id,
-                metadata: buildPrMetadata(prContext, baseSha),
-                baseSha,
-                reviewedSha,
-                customInstructions: await loadCustomReviewInstructions(config, baseDir),
-                authToken: appToken,
-                dryRun: options.dryRun,
-                filesReviewed: prContext.prStatus.changed_files ?? 0,
-              }),
-          });
+        const metadata = buildPrMetadata(prContext, baseSha);
+        const customInstructions = await loadCustomReviewInstructions(config, baseDir);
+        const runQueuedReview = async (onStart?: () => void): Promise<AutomaticPrReviewResult> => {
+          try {
+            const result = await withReviewQueue({
+              concurrency: config.reviewGuideComments?.reviewConcurrency ?? 2,
+              onStart: (): void => {
+                run.update({ reviewStatus: 'running' });
+                onStart?.();
+              },
+              run: async (): Promise<AutomaticPrReviewResult> =>
+                runAutomaticPrReview({
+                  db,
+                  config,
+                  baseDir,
+                  projectId,
+                  prStatusId: prContext.prStatus.id,
+                  metadata,
+                  baseSha,
+                  reviewedSha,
+                  customInstructions,
+                  authToken: appToken,
+                  dryRun: options.dryRun,
+                  filesReviewed: prContext.prStatus.changed_files ?? 0,
+                }),
+            });
+            run.update({ reviewStatus: 'posted' });
+            return result;
+          } catch (err) {
+            run.update({ reviewStatus: 'failed', error: getErrorMessage(err) });
+            throw err;
+          }
+        };
+
+        if (!runGuide) {
+          await runQueuedReview();
           if (options.triggerLabel !== undefined && options.dryRun !== true) {
             try {
               await removeIssueLabel(
@@ -699,14 +864,6 @@ export async function handlePrReviewGuideCommentCommand(
         }
 
         const nonTestChangeStats = await loadJjNonTestChangeStats(baseDir, baseSha);
-        const customInstructions = await loadCustomReviewInstructions(config, baseDir);
-        const metadata = buildPrMetadata(prContext, baseSha);
-
-        const postReview =
-          options.postReview ??
-          isReviewGuideCommentPostReviewEnabled(
-            getProjectSetting(db, projectId, REVIEW_GUIDE_COMMENT_PROJECT_SETTING_KEY)
-          );
 
         let reviewState: AutoReviewState | null = null;
         let reviewPromise: Promise<unknown> | null = null;
@@ -744,29 +901,11 @@ export async function handlePrReviewGuideCommentCommand(
             }
           });
         };
-        if (postReview) {
+        if (runReview) {
           reviewState = { kind: 'queued' };
-          reviewPromise = withReviewQueue({
-            concurrency: config.reviewGuideComments?.reviewConcurrency ?? 2,
-            onStart: (): void => {
-              reviewState = { kind: 'running' };
-              updateCommentStatus();
-            },
-            run: async (): Promise<AutomaticPrReviewResult> =>
-              runAutomaticPrReview({
-                db,
-                config,
-                baseDir,
-                projectId,
-                prStatusId: prContext.prStatus.id,
-                metadata,
-                baseSha,
-                reviewedSha,
-                customInstructions,
-                authToken: appToken,
-                dryRun: options.dryRun,
-                filesReviewed: prContext.prStatus.changed_files ?? 0,
-              }),
+          reviewPromise = runQueuedReview((): void => {
+            reviewState = { kind: 'running' };
+            updateCommentStatus();
           }).then(
             (result: AutomaticPrReviewResult): void => {
               reviewState = { kind: 'posted', result };
@@ -782,6 +921,7 @@ export async function handlePrReviewGuideCommentCommand(
 
         let commentError: unknown;
         try {
+          run.update({ guideStatus: 'running' });
           postedComment = await generateAndPostGuideComment({
             config,
             options,
@@ -795,8 +935,10 @@ export async function handlePrReviewGuideCommentCommand(
             appToken,
             getReviewState: () => reviewState,
           });
+          run.update({ guideStatus: 'posted' });
           updateCommentStatus();
         } catch (err) {
+          run.failGuide(err);
           commentError = err;
         }
 

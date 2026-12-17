@@ -91,7 +91,7 @@ approval is disabled, or session control is enabled. Like agent tools,
 
 The main Claude executor (`claude_code.ts`) passes an `endSessionHandler` when
 `endSessionTool` is set. Interactive top-level sessions such as `tim pr fix`,
-`tim pr fix-ci`, and `tim pr rebase` use it. The handler logs the reason and
+`tim pr decide`, `tim pr fix-ci`, and `tim pr rebase` use it. The handler logs the reason and
 calls `requestEndAfterCurrentTurn()` on the terminal-input lifecycle. It does
 **not** close stdin. The MCP call happens inside the turn, so the turn must
 continue: Claude receives the tool result, writes its final message, and emits

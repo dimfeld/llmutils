@@ -29,6 +29,7 @@
     'update-docs': 'Update docs',
     'pr-create': 'Create PR',
     'pr-fix': 'Fix PR',
+    'pr-decide': 'Decide review items',
     'ci-fix': 'Fix CI',
     'run-prompt': 'Run prompt',
     shell: 'Shell',
@@ -41,7 +42,9 @@
   function prefersPrTarget(job: ActivityJob): boolean {
     return (
       job.pr_url != null &&
-      ['review-guide', 'autoreview', 'pr-create', 'pr-fix', 'ci-fix'].includes(job.job_type)
+      ['review-guide', 'autoreview', 'pr-create', 'pr-fix', 'pr-decide', 'ci-fix'].includes(
+        job.job_type
+      )
     );
   }
 

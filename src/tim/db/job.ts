@@ -318,3 +318,23 @@ export function listJobsForPrUrls(
     )
     .all(...prUrls, sinceIso, limit) as JobRow[];
 }
+
+/** The jobs of the given types that are recorded as running for one of the PRs, oldest first. */
+export function listRunningJobsForPrUrls(
+  db: Database,
+  prUrls: readonly string[],
+  jobTypes: readonly string[]
+): JobRow[] {
+  const placeholders = (values: readonly string[]): string => values.map(() => '?').join(', ');
+  return db
+    .prepare(
+      `
+        SELECT * FROM job
+        WHERE status = 'running'
+          AND pr_url IN (${placeholders(prUrls)})
+          AND job_type IN (${placeholders(jobTypes)})
+        ORDER BY id
+      `
+    )
+    .all(...prUrls, ...jobTypes) as JobRow[];
+}

@@ -10,6 +10,7 @@ import {
 import { buildWorkspaceCommandEnv } from '$common/env.js';
 import { TIM_LINKED_PR_URL_ENV } from '$tim/headless.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
+import type { ReviewParts } from '$tim/db/pr_review_guide_run.js';
 import type { ReviewCommandTrigger } from '$common/github/review_command.js';
 import {
   createLogFile as createLogFileImpl,
@@ -417,13 +418,15 @@ export async function spawnMergeProcess(planId: number, cwd: string): Promise<Sp
   );
 }
 
-export interface PrFixExecutorSelection {
+export interface PrFixSpawnOptions {
+  /** End without user input, and record the items that need a decision of the user. */
+  unattended: boolean;
   executor?: string;
   model?: string;
 }
 
-function prFixExecutorArgs(selection: PrFixExecutorSelection): string[] {
-  const args: string[] = [];
+function prFixArgs(selection: PrFixSpawnOptions): string[] {
+  const args: string[] = selection.unattended ? ['--unattended'] : [];
   if (selection.executor !== undefined) args.push('--executor', selection.executor);
   if (selection.model !== undefined) args.push('--model', selection.model);
   return args;
@@ -432,7 +435,7 @@ function prFixExecutorArgs(selection: PrFixExecutorSelection): string[] {
 export async function spawnPrFixProcess(
   planId: number,
   cwd: string,
-  selection: PrFixExecutorSelection = {}
+  selection: PrFixSpawnOptions
 ): Promise<SpawnProcessResult> {
   return spawnPlanTimProcess(
     describeTarget('plan', planId),
@@ -441,7 +444,7 @@ export async function spawnPrFixProcess(
       'pr',
       'fix',
       String(planId),
-      ...prFixExecutorArgs(selection),
+      ...prFixArgs(selection),
       '--auto-workspace',
       '--no-terminal-input',
     ],
@@ -461,7 +464,7 @@ export async function spawnCiFixProcess(planId: number, cwd: string): Promise<Sp
 export async function spawnPrFixForPrProcess(
   prUrlOrNumber: string,
   cwd: string,
-  selection: PrFixExecutorSelection = {}
+  selection: PrFixSpawnOptions
 ): Promise<SpawnTargetProcessResult> {
   return spawnTimProcess(
     describeTarget('pr', prUrlOrNumber),
@@ -471,7 +474,7 @@ export async function spawnPrFixForPrProcess(
       'fix',
       '--pr',
       prUrlOrNumber,
-      ...prFixExecutorArgs(selection),
+      ...prFixArgs(selection),
       '--auto-workspace',
       '--no-terminal-input',
     ],
@@ -490,6 +493,19 @@ export async function spawnCiFixForPrProcess(
     ['pr', 'fix-ci', '--pr', prUrlOrNumber, '--auto-workspace', '--no-terminal-input'],
     cwd,
     { [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
+  );
+}
+
+export async function spawnPrDecideProcess(
+  prUrl: string,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    describeTarget('pr', prUrl),
+    null,
+    ['pr', 'decide', prUrl, '--auto-workspace', '--no-terminal-input'],
+    cwd,
+    { [TIM_LINKED_PR_URL_ENV]: prUrl }
   );
 }
 
@@ -706,10 +722,13 @@ export async function spawnPlanReviewGuideProcess(
   return spawnPlanTimProcess(describeTarget('plan', planId), planId, args, cwd);
 }
 
+/** Start the review guide command for a `pr_review_guide_run` row. At least one part is wanted. */
 export async function spawnPrReviewGuideCommentProcess(
   prNumber: number,
-  cwd: string
+  cwd: string,
+  options: { runId: number; parts: ReviewParts }
 ): Promise<SpawnProcessResult> {
+  const { runId, parts } = options;
   return spawnPlanTimProcess(
     describeTarget('pr', prNumber),
     prNumber,
@@ -717,6 +736,10 @@ export async function spawnPrReviewGuideCommentProcess(
       'pr',
       'review-guide-comment',
       String(prNumber),
+      ...(parts.guide ? [] : ['--review-only']),
+      ...(parts.review ? [] : ['--no-post-review']),
+      '--run-id',
+      String(runId),
       '--auto-workspace',
       '--no-terminal-input',
       '--non-interactive',

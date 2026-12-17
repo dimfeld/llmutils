@@ -211,6 +211,18 @@ describe('lib/server/pr_shepherd', () => {
       expect(listRecentInboxItems(db, { projectId })[0]?.event_count).toBe(2);
     });
 
+    test('writes nothing for a draft with conflicts or failing checks', () => {
+      const id = addPr(1, {
+        draft: true,
+        mergeable: 'CONFLICTING',
+        checkRollupState: 'failure',
+        checks: [{ name: 'test', source: 'check_run', status: 'completed', conclusion: 'failure' }],
+      });
+      enrollPrShepherd(db, id, 'auto');
+      expect(updatePrShepherdNotifications(db)).toEqual([]);
+      expect(inboxKinds()).toEqual([]);
+    });
+
     test('ignores PRs that are not shepherded and PRs outside the filter', () => {
       addPr(1);
       const filtered = addPr(2);

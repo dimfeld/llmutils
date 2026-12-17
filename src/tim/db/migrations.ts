@@ -2120,6 +2120,85 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 81,
+    // Runs of `tim pr review-guide-comment`, so that a queued or running guide comment or
+    // review is known to other processes. Local-only (no sync).
+    up: `
+      CREATE TABLE IF NOT EXISTS pr_review_guide_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        pr_url TEXT NOT NULL,
+        guide_status TEXT CHECK(guide_status IN ('queued', 'running', 'posted', 'failed')),
+        review_status TEXT CHECK(review_status IN ('queued', 'running', 'posted', 'failed')),
+        pid INTEGER,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_pr_review_guide_run_pr_url ON pr_review_guide_run(pr_url);
+    `,
+  },
+  {
+    version: 82,
+    // The review feedback that `tim pr fix` sessions handled. Local-only (no sync).
+    up: `
+      CREATE TABLE IF NOT EXISTS pr_fix_item (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        pr_url TEXT NOT NULL,
+        job_id INTEGER REFERENCES job(id) ON DELETE SET NULL,
+        outcome TEXT NOT NULL
+          CHECK(outcome IN ('fixed', 'declined', 'needs_decision', 'duplicate')),
+        source_key TEXT NOT NULL,
+        item_number INTEGER NOT NULL,
+        source_updated_at TEXT,
+        thread_id TEXT,
+        fix_branch TEXT NOT NULL,
+        author TEXT,
+        path TEXT,
+        line INTEGER,
+        title TEXT NOT NULL,
+        original_text TEXT,
+        action TEXT,
+        behavior_change INTEGER NOT NULL DEFAULT 0,
+        options TEXT,
+        recommendation TEXT,
+        context TEXT,
+        duplicate_of TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        UNIQUE(pr_url, source_key, item_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pr_fix_item_fix_branch ON pr_fix_item(fix_branch);
+    `,
+  },
+  {
+    version: 83,
+    // The automatic review and fix session of a draft PR after an agent run, and the reason why
+    // a review run failed. Local-only (no sync).
+    up: `
+      CREATE TABLE IF NOT EXISTS pr_draft_preparation (
+        pr_status_id INTEGER PRIMARY KEY REFERENCES pr_status(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        plan_uuid TEXT,
+        batch_id TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'requested'
+          CHECK(state IN ('requested', 'reviewing', 'fixing', 'prepared', 'failed', 'ended')),
+        error TEXT,
+        agent_ended_at TEXT NOT NULL,
+        review_attempts INTEGER NOT NULL DEFAULT 0,
+        fix_started_at TEXT,
+        prepared_at TEXT,
+        ready_at TEXT,
+        merged_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_pr_draft_preparation_batch ON pr_draft_preparation(batch_id);
+    `,
+    afterUp: (db: Database): void => {
+      if (!tableColumns(db, 'pr_review_guide_run').has('error')) {
+        db.run('ALTER TABLE pr_review_guide_run ADD COLUMN error TEXT');
+      }
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

@@ -1,8 +1,18 @@
 import type { Database } from 'bun:sqlite';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
-import { planHref, prHref, type ObjectHref } from '$lib/server/object_hrefs.js';
-import { type InboxItemKind, type InboxItemRow } from '$tim/db/inbox_item.js';
+import {
+  decisionsHref,
+  planHref,
+  prHref,
+  shepherdHref,
+  type ObjectHref,
+} from '$lib/server/object_hrefs.js';
+import {
+  getPrDecisionsDedupeKey,
+  type InboxItemKind,
+  type InboxItemRow,
+} from '$tim/db/inbox_item.js';
 import {
   getLinkedPlansByPrUrl,
   listExistingPrStatusProjectNumbers,
@@ -42,6 +52,7 @@ function getActionType(kind: InboxItemKind): InboxActionType | null {
     case 'pr_merged':
     case 'pr_approved':
     case 'shepherd_bot':
+    case 'pr_draft_prepared':
       return null;
     default:
       return null;
@@ -89,11 +100,18 @@ export function enrichInboxItems(db: Database, rows: InboxItemRow[]): EnrichedIn
       row.pr_number !== null &&
       existingPrKeys.has(`${row.project_id}:${row.pr_number}`);
 
+    const isDecisionsItem = row.dedupe_key === getPrDecisionsDedupeKey(row.pr_url);
+
     return {
       ...row,
-      viewHref: hasLocalPr
-        ? prHref(row.project_id, row.pr_number, row.pr_url)
-        : prHref(null, null, row.pr_url),
+      viewHref:
+        isDecisionsItem && row.project_id !== null
+          ? decisionsHref(row.project_id)
+          : row.kind === 'pr_draft_prepared' && row.project_id !== null
+            ? shepherdHref(row.project_id)
+            : hasLocalPr
+              ? prHref(row.project_id, row.pr_number, row.pr_url)
+              : prHref(null, null, row.pr_url),
       planHref: planHref(row.project_id, planUuid ?? null),
       action: {
         type: getActionType(row.kind),

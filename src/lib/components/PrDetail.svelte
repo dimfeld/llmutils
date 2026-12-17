@@ -18,6 +18,7 @@
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
   import PrDiffTab from './PrDiffTab.svelte';
+  import PrFixItemsSection from './PrFixItemsSection.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { normalizeGitHubUsername } from '$common/github/username.js';
   import {
@@ -1097,6 +1098,8 @@
         </ul>
       </div>
     {/if}
+
+    <PrFixItemsSection prUrl={pr.status.pr_url} headBranch={pr.status.head_branch} />
 
     <!-- Description -->
     {#if prContent.body}

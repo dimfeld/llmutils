@@ -9,6 +9,17 @@ import { getOrCreateProject } from '$tim/db/project.js';
 import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements.js';
 import { upsertPrReviewRequestByReviewer, upsertPrStatus } from '$tim/db/pr_status.js';
 import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import {
+  requestPrDraftPreparations,
+  updatePrDraftPreparation,
+} from '$tim/db/pr_draft_preparation.js';
+import { storePrFixItems } from '$tim/db/pr_fix_item.js';
+import {
+  addFixturePr,
+  fixtureDecision,
+  fixturePrUrl,
+  unresolvedThread,
+} from '$tim/shepherd_bot/test_fixtures.js';
 import { upsertPrReviewGuideComment } from '$tim/db/pr_status_content.js';
 import { REVIEW_GUIDE_COMMENT_MARKER } from '$common/github/review_guide_comment_marker.js';
 
@@ -281,6 +292,44 @@ describe('project_prs remote functions', () => {
     expect(ingestWebhookEvents).not.toHaveBeenCalled();
     expect(refreshProjectPrsService).toHaveBeenCalledWith(currentDb, projectId, 'dimfeld');
     expect(result).toEqual({ newLinks: [] });
+  });
+
+  test('getShepherdPrs has the draft preparation of open drafts', async () => {
+    const add = (prNumber: number, draft = true): number =>
+      addFixturePr(currentDb, prNumber, {
+        draft,
+        author: 'dimfeld',
+        reviewThreads: [unresolvedThread(`t${prNumber}`)],
+      });
+    const ids = [add(1), add(2), add(3), add(4, false)];
+    add(5);
+    requestPrDraftPreparations(currentDb, {
+      prStatusIds: ids,
+      projectId,
+      planUuid: null,
+      batchId: 'batch',
+      agentEndedAt: '2026-01-01T00:00:00.000Z',
+    });
+    updatePrDraftPreparation(currentDb, ids[0], { state: 'prepared' });
+    updatePrDraftPreparation(currentDb, ids[1], { state: 'failed', error: 'No review' });
+    updatePrDraftPreparation(currentDb, ids[2], { state: 'ended' });
+    updatePrDraftPreparation(currentDb, ids[3], { state: 'prepared' });
+    storePrFixItems(currentDb, fixturePrUrl(1), [fixtureDecision('t1')]);
+
+    const { getShepherdPrs } = await import('./project_prs.remote.js');
+    const { authored } = await invokeQuery(getShepherdPrs, { projectId: String(projectId) });
+
+    expect(
+      new Map(authored.map((pr) => [pr.status.pr_number, pr.draftPreparation])).entries().toArray()
+    ).toEqual(
+      expect.arrayContaining([
+        [1, { state: 'prepared', error: null, openDecisionCount: 1 }],
+        [2, { state: 'failed', error: 'No review', openDecisionCount: 0 }],
+        [3, null],
+        [4, null],
+        [5, null],
+      ])
+    );
   });
 
   test('getProjectPrs reports webhookConfigured when webhook mode is enabled', async () => {

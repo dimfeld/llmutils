@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as identifiersModule from './identifiers.js';
 import * as octokitModule from './octokit.js';
+import { AUTO_REVIEW_MARKER } from './review_guide_comment_marker.js';
 import {
   appendIssuesToBody,
   buildDiffIndex,
   buildReviewComments,
   filterReviewIssuesForSubmission,
+  isAutoReviewBodyWithoutIssues,
   partitionIssuesForSubmission,
   submitPrReview,
   type ReviewIssueForSubmission,
@@ -595,6 +597,24 @@ describe('common/github/pr_reviews', () => {
         },
       ])
     ).toThrow('Issue 2 is missing required inline comment field (side)');
+  });
+
+  test('isAutoReviewBodyWithoutIssues is true only for an automatic review without issues', () => {
+    const body = `${AUTO_REVIEW_MARKER}\nNo issues found`;
+    const issue: ReviewIssueForSubmission = {
+      id: 1,
+      severity: 'minor',
+      file: null,
+      line: null,
+      start_line: null,
+      side: 'RIGHT',
+      content: 'An issue without a file',
+      suggestion: null,
+    };
+    expect(isAutoReviewBodyWithoutIssues(body)).toBe(true);
+    expect(isAutoReviewBodyWithoutIssues(appendIssuesToBody(body, [issue]))).toBe(false);
+    expect(isAutoReviewBodyWithoutIssues('No issues found')).toBe(false);
+    expect(isAutoReviewBodyWithoutIssues(null)).toBe(false);
   });
 
   test('appendIssuesToBody returns unchanged text when there are no extras', () => {

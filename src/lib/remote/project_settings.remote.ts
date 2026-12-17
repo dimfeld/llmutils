@@ -6,6 +6,7 @@ import { getServerContext } from '$lib/server/init.js';
 import { PROJECT_COLOR_PALETTE } from '$lib/stores/project.svelte.js';
 import { branchPrefixSchema } from '$tim/branch_prefix.js';
 import { autoRunSettingSchema } from '$tim/auto_run/settings.js';
+import { draftPreparationSettingSchema } from '$tim/draft_preparation/settings.js';
 import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import { getProjectById } from '$tim/db/project.js';
@@ -26,6 +27,7 @@ const settingValueSchemas: Record<string, z.ZodType> = {
   branchPrefix: branchPrefixSchema,
   autoRun: autoRunSettingSchema,
   triageBot: triageBotSettingSchema,
+  draftPreparation: draftPreparationSettingSchema,
 };
 
 const updateSettingSchema = z.object({

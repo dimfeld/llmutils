@@ -58,6 +58,8 @@ export interface PrStackingResult {
   ran: boolean;
   changedLines: number;
   reason?: 'not-configured' | 'no-changes' | 'below-threshold';
+  /** The PRs of the split, from the original PR down. Only the original PR without a split. */
+  prUrls: string[];
 }
 
 export interface PrStackingPromptOptions {
@@ -193,22 +195,23 @@ export function findStackPullRequests(
   return stack;
 }
 
+/** Associate the PRs of the split with the plan. Returns their URLs, the original PR first. */
 async function linkStackPullRequests(options: {
   planUuid: string | undefined;
   mainPrUrl: string;
   baseDir: string;
   baseBranch: string;
-}): Promise<void> {
+}): Promise<string[]> {
   if (!options.planUuid) {
     log('Cannot associate stacked pull requests: the plan has no UUID.');
-    return;
+    return [options.mainPrUrl];
   }
 
   const repository = await getGitRepository(options.baseDir);
   const [owner, repo] = repository.split('/');
   if (!owner || !repo) {
     log(`Cannot associate stacked pull requests: invalid GitHub repository "${repository}".`);
-    return;
+    return [options.mainPrUrl];
   }
 
   const openPullRequests = await fetchOpenPullRequests(owner, repo);
@@ -219,30 +222,33 @@ async function linkStackPullRequests(options: {
   );
   if (stackPullRequests.length === 0) {
     log(`Cannot associate stacked pull requests: could not find ${options.mainPrUrl} in GitHub.`);
-    return;
+    return [options.mainPrUrl];
   }
 
   const db = getDatabase();
   const prStatusIds: number[] = [];
   for (const pullRequest of stackPullRequests) {
-    const detail =
-      getPrStatusByUrl(db, pullRequest.html_url) ??
-      (await refreshPrStatus(db, pullRequest.html_url));
+    // The split changed the base branch of the original PR, so its cached state is old.
+    const cached =
+      pullRequest === stackPullRequests[0] ? null : getPrStatusByUrl(db, pullRequest.html_url);
+    const detail = cached ?? (await refreshPrStatus(db, pullRequest.html_url));
     prStatusIds.push(detail.status.id);
   }
 
   linkPlanToPrs(db, options.planUuid, prStatusIds, 'auto');
   log(`Associated ${prStatusIds.length} stacked pull requests with plan ${options.planUuid}.`);
+  return stackPullRequests.map((pullRequest) => pullRequest.html_url);
 }
 
 export async function runPrStacking(options: RunPrStackingOptions): Promise<PrStackingResult> {
+  const prUrls = [options.mainPrUrl];
   const stackingConfig = options.config.prStacking;
   const minChangedLines = stackingConfig?.minChangedLines;
   if (
     options.manual !== true &&
     (stackingConfig?.autoStack !== true || minChangedLines === undefined)
   ) {
-    return { ran: false, changedLines: 0, reason: 'not-configured' };
+    return { ran: false, changedLines: 0, reason: 'not-configured', prUrls };
   }
   if (!options.plan.branch) {
     throw new Error(`Plan ${options.plan.id ?? '(unknown)'} has no branch to split`);
@@ -263,7 +269,7 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
   if (!diffResult.mergeBaseCommit) {
     if (!diffResult.hasChanges) {
       log('Skipping PR split: no changes against the PR base.');
-      return { ran: false, changedLines: 0, reason: 'no-changes' };
+      return { ran: false, changedLines: 0, reason: 'no-changes', prUrls };
     }
     throw new Error(`Could not resolve the comparison ref for the PR split against ${baseBranch}`);
   }
@@ -277,13 +283,13 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
   );
   if (changedLines === 0) {
     log('Skipping PR split: no changed lines against the PR base.');
-    return { ran: false, changedLines: 0, reason: 'no-changes' };
+    return { ran: false, changedLines: 0, reason: 'no-changes', prUrls };
   }
   if (options.manual !== true && minChangedLines !== undefined && changedLines < minChangedLines) {
     log(
       `Skipping PR split: ${changedLines} changed lines is below the configured ${minChangedLines}-line threshold.`
     );
-    return { ran: false, changedLines, reason: 'below-threshold' };
+    return { ran: false, changedLines, reason: 'below-threshold', prUrls };
   }
 
   const executorName =
@@ -347,11 +353,11 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
     executionMode: 'bare',
     captureOutput: 'none',
   });
-  await linkStackPullRequests({
+  const splitPrUrls = await linkStackPullRequests({
     planUuid: options.plan.uuid,
     mainPrUrl: options.mainPrUrl,
     baseDir: options.baseDir,
     baseBranch,
   });
-  return { ran: true, changedLines };
+  return { ran: true, changedLines, prUrls: splitPrUrls };
 }

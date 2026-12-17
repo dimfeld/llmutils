@@ -8,6 +8,7 @@ import { setSessionManager } from '$lib/server/session_context.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   INBOX_ITEM_KINDS,
+  getPrDecisionsDedupeKey,
   markInboxItemsRead as markInboxItemsReadRows,
   type InboxItemKind,
   type InboxItemRow,
@@ -190,6 +191,35 @@ describe('inbox remote functions', () => {
 
     const orphanItem = items.find((item) => item.pr_number === 108);
     expect(orphanItem?.viewHref).toEqual({ href: orphanUrl, external: true });
+  });
+
+  test('links only the item for new decisions to the Decisions section', () => {
+    const prUrl = 'https://github.com/example/repo/pull/301';
+    const notify = seedInboxItem({ kind: 'shepherd_bot', prNumber: 301, prUrl });
+    const decisions = seedInboxItem({
+      kind: 'shepherd_bot',
+      prNumber: 301,
+      prUrl,
+      dedupeKey: getPrDecisionsDedupeKey(prUrl),
+    });
+    expect(decisions.id).not.toBe(notify.id);
+
+    const hrefOf = (row: InboxItemRow): string | undefined =>
+      enrichInboxItems(currentDb, [row])[0].viewHref?.href;
+    expect(hrefOf(decisions)).toBe(`/projects/${projectId}/shepherd#decisions`);
+    expect(hrefOf(notify)).not.toContain('#decisions');
+  });
+
+  test('links the result of a draft preparation to the shepherd page', () => {
+    const row = seedInboxItem({
+      kind: 'pr_draft_prepared',
+      prNumber: 302,
+      prUrl: 'https://github.com/example/repo/pull/302',
+    });
+    expect(enrichInboxItems(currentDb, [row])[0]).toMatchObject({
+      viewHref: { href: `/projects/${projectId}/shepherd`, external: false },
+      action: { type: null },
+    });
   });
 
   test('scopes query results to one project or all projects and returns unread count', async () => {

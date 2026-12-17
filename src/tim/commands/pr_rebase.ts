@@ -213,15 +213,22 @@ export function buildPrRebasePrompt(
   return prompt.join('\n');
 }
 
+/** Make the local branch match origin. The branch must not be checked out. */
+async function resetLocalGitBranch(workspacePath: string, branch: string): Promise<void> {
+  await $`git branch -f ${branch} ${`origin/${branch}`}`.cwd(workspacePath).quiet();
+}
+
 /**
  * Fetch the branches of the PRs stacked on top of the PR, so that the rebase can move and push
- * them too. In jj, also track them so that they have local bookmarks that the rebase moves.
+ * them too. In jj, also track them so that they have local bookmarks that the rebase moves. In
+ * git, `createGitBranches` makes local branches that match origin.
  * A branch that cannot be fetched is left out, together with the branches stacked on it.
  */
-async function prepareStackedBranches(
+export async function prepareStackedBranches(
   workspacePath: string,
   stackedBranches: StackedBranch[],
-  usingJj: boolean
+  usingJj: boolean,
+  options: { createGitBranches?: boolean } = {}
 ): Promise<StackedBranch[]> {
   const skipped = new Set<string>();
   const prepared: StackedBranch[] = [];
@@ -236,11 +243,13 @@ async function prepareStackedBranches(
       }
       if (usingJj) {
         await ensureLocalJjBookmark(workspacePath, branch.headBranch);
+      } else if (options.createGitBranches) {
+        await resetLocalGitBranch(workspacePath, branch.headBranch);
       }
       prepared.push(branch);
     } catch (err) {
       warn(
-        `Could not fetch stacked branch ${branch.headBranch}; it will not be rebased: ${err as Error}`
+        `Could not prepare stacked branch ${branch.headBranch}; it will not be rebased: ${err as Error}`
       );
       skipped.add(branch.headBranch);
     }
@@ -315,9 +324,7 @@ async function isStackBehindTrunk(
     if (usingJj) {
       await ensureLocalJjBookmark(workspacePath, stackRootTarget.headBranch);
     } else {
-      await $`git branch -f ${stackRootTarget.headBranch} ${`origin/${stackRootTarget.headBranch}`}`
-        .cwd(workspacePath)
-        .quiet();
+      await resetLocalGitBranch(workspacePath, stackRootTarget.headBranch);
     }
     return true;
   } catch (err) {

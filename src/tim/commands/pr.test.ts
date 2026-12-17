@@ -1,7 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { beforeAll, afterAll, beforeEach, describe, expect, vi, test } from 'vitest';
+import type { Database } from 'bun:sqlite';
+import { beforeAll, afterAll, afterEach, beforeEach, describe, expect, vi, test } from 'vitest';
 
 import { clearGitHubTokenCache } from '../../common/github/token.js';
 import {
@@ -236,6 +237,11 @@ vi.mock('../plans.js', async (importOriginal) => {
   };
 });
 
+vi.mock('../plan_materialize.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../plan_materialize.js')>()),
+  ensureMaterializeDir: vi.fn(async () => ''),
+}));
+
 vi.mock('../configLoader.js', () => ({
   loadEffectiveConfig: vi.fn(async (..._args: unknown[]) => ({})),
 }));
@@ -249,6 +255,7 @@ vi.mock('../headless.js', () => ({
     options.callback()
   ),
   updateHeadlessSessionInfo: vi.fn(),
+  getCurrentHeadlessJobId: vi.fn(() => undefined),
 }));
 
 vi.mock('../../logging/adapter.js', () => ({
@@ -426,7 +433,8 @@ const mockMaterializePlansForExecution = vi.mocked(mockMaterializePlansForExecut
 const mockRunPostExecutionWorkspaceSync = vi.mocked(mockRunPostExecutionWorkspaceSyncFn);
 
 let logs: string[] = [];
-let dbHandle: AnyObject;
+let dbHandle: Database;
+let openDatabase: typeof import('../db/database.js').openDatabase;
 let currentPlan: AnyObject;
 let currentPlanPath: string;
 let currentWorkspaceInfo: AnyObject | null;
@@ -457,6 +465,8 @@ describe('tim/commands/pr', () => {
     originalCwd = process.cwd();
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-pr-command-test-'));
     tempDir = await fs.realpath(tempDir);
+    ({ openDatabase } =
+      await vi.importActual<typeof import('../db/database.js')>('../db/database.js'));
     prModule = await import('./pr.js');
   });
 
@@ -470,6 +480,10 @@ describe('tim/commands/pr', () => {
     });
   });
 
+  afterEach(() => {
+    dbHandle.close(false);
+  });
+
   beforeEach(() => {
     originalStdinIsTTY = process.stdin.isTTY;
     Object.defineProperty(process.stdin, 'isTTY', {
@@ -479,7 +493,7 @@ describe('tim/commands/pr', () => {
     clearGitHubTokenCache();
     vi.clearAllMocks();
     logs = [];
-    dbHandle = { name: 'db-handle' };
+    dbHandle = openDatabase(':memory:');
     currentPlan = {
       id: 248,
       uuid: 'plan-248',
@@ -1669,7 +1683,9 @@ describe('tim/commands/pr', () => {
     await handlePrFixCommand(248, {}, createNestedCommand());
 
     expect(mockExecutorExecute).not.toHaveBeenCalled();
-    expect(logs).toContain('Plan 248 has no unresolved PR review threads.');
+    expect(logs).toContain(
+      'Plan 248 has no unresolved PR review threads, and no comments or review summaries that are not handled.'
+    );
   });
 
   test('pr fix runs with resolved threads as context when a reviewer still requests changes', async () => {
@@ -1718,7 +1734,9 @@ describe('tim/commands/pr', () => {
     expect(prompt).toContain('Validate the token expiry.');
     // Only the threads that the requesting reviewer took part in are given when there are any.
     expect(prompt).not.toContain('thread-resolved-other');
-    expect(logs).not.toContain('Plan 248 has no unresolved PR review threads.');
+    expect(logs).not.toContain(
+      'Plan 248 has no unresolved PR review threads, and no comments or review summaries that are not handled.'
+    );
   });
 
   test('pr fix fetches and forwards unresolved review thread details without prompting', async () => {
@@ -2003,6 +2021,7 @@ describe('tim/commands/pr', () => {
     currentPlan.branch = 'feature/pr-status-monitoring';
     currentWorkspaceInfo = {
       workspaceType: 'auto',
+      workspacePath: '/tmp/workspace',
     };
     currentAutoLinkedDetails = [
       {
@@ -2775,7 +2794,9 @@ describe('tim/commands/pr', () => {
         }
       );
       expect(mockExecutorExecute.mock.calls[0]?.[1]).not.toHaveProperty('planFilePath');
-      expect(logs).not.toContain('Plan 248 has no unresolved PR review threads.');
+      expect(logs).not.toContain(
+        'Plan 248 has no unresolved PR review threads, and no comments or review summaries that are not handled.'
+      );
       expect(mockIsBranchBehindRemoteBase).toHaveBeenCalledWith('/tmp/workspace', 'main');
       expect(String(mockExecutorExecute.mock.calls[0]?.[0])).not.toContain(
         '## Base Branch Updates'

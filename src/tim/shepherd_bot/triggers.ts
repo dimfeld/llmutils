@@ -12,23 +12,13 @@ import {
 import { getPrStatusByUrl, type PrStatusRow } from '../db/pr_status.js';
 import { getProject } from '../db/project.js';
 import { insertShepherdBotTrigger, isShepherdBotRunning } from '../db/shepherd_bot.js';
+import { SHEPHERD_BOT_FIX_COMMANDS } from './fix_commands.js';
 import {
   buildShepherdBotSnapshot,
   describeShepherdBotSnapshotChanges,
   parseShepherdBotSnapshot,
   serializeShepherdBotSnapshot,
 } from './snapshot.js';
-
-/**
- * Session commands whose end wakes the bot. Interactive `chat` and `shell` sessions are not
- * included, and neither is the bot's own `shepherd-bot` session.
- */
-export const SHEPHERD_BOT_FIX_COMMANDS: readonly string[] = [
-  'pr-fix',
-  'ci-fix',
-  'pr-rebase',
-  'autoreview',
-];
 
 /** Wait for this long without new PR changes before a run, so that bursts become one run. */
 export const SHEPHERD_BOT_PR_CHANGE_DEBOUNCE_MS = 60_000;

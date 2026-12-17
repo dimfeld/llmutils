@@ -209,6 +209,18 @@ describe('shepherd bot triggers', () => {
       });
     });
 
+    test('a pr-decide session also wakes the bot', () => {
+      enableBot(1, addFixturePr(db, 1));
+      setShepherdBotRunning(db, projectId, true);
+      expect(
+        enqueueShepherdBotSessionEnded(
+          db,
+          { command: 'pr-decide', prUrl: fixturePrUrl(1), outcome: 'completed' },
+          NOW
+        )
+      ).toBe(true);
+    });
+
     test('ignores other commands, unwatched or removed PRs, and a stopped bot', () => {
       const watched = addFixturePr(db, 1);
       addFixturePr(db, 2);

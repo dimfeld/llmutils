@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   getProjectPrs: vi.fn(),
   getPrReviewThreads: vi.fn(),
 }));
+vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+  getPrFixItems: vi.fn(async () => null),
+}));
+
 vi.mock('$app/navigation', () => ({ goto: mocks.goto, invalidateAll: vi.fn() }));
 vi.mock('$app/state', async () => {
   const { SvelteURL } = await import('svelte/reactivity');

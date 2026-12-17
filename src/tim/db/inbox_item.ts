@@ -14,6 +14,7 @@ export const INBOX_ITEM_KINDS = [
   'pr_conflicts',
   'pr_ready_to_merge',
   'shepherd_bot',
+  'pr_draft_prepared',
 ] as const;
 
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
@@ -94,6 +95,14 @@ function addKindCondition(
   }
   conditions.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
   parameters.push(...kinds);
+}
+
+/**
+ * The dedupe key of the inbox item for new open decisions of a PR. It is different from the
+ * default key, so that this item and the messages of the shepherd bot do not replace each other.
+ */
+export function getPrDecisionsDedupeKey(prUrl: string): string {
+  return `pr_decisions:${canonicalizePrUrl(prUrl)}`;
 }
 
 export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): InboxItemRow {

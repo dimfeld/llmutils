@@ -32,6 +32,8 @@ export interface CodexStepOptions {
   appServerMode?: CodexAppServerMode;
   /** Enable local terminal input forwarding for app-server interactive modes. */
   terminalInput?: boolean;
+  /** Decline permission requests, because no one can answer them. */
+  noninteractive?: boolean;
   /** Project environment rendering options for Codex subprocesses. */
   timEnvironment?: TimWorkspaceCommandEnvironmentOptions;
   /** Trusted agent identity applied after all workspace environment layers. */

@@ -21,7 +21,11 @@ const {
   resolvePlanByBranchSpy: vi.fn(),
   resolvePlanByNumericIdSpy: vi.fn(),
   resolveRepoRootSpy: vi.fn(async () => '/repo'),
-  runPrStackingSpy: vi.fn(async () => ({ ran: true, changedLines: 500 })),
+  runPrStackingSpy: vi.fn(async () => ({
+    ran: true,
+    changedLines: 500,
+    prUrls: ['https://github.com/acme/repo/pull/42'],
+  })),
   runWithHeadlessAdapterIfEnabledSpy: vi.fn(
     async ({ callback }: { callback: () => Promise<void> }) => callback()
   ),
@@ -84,7 +88,11 @@ describe('handlePrStackCommand', () => {
     resolveRepoRootSpy.mockClear();
     resolveRepoRootSpy.mockResolvedValue('/repo');
     runPrStackingSpy.mockClear();
-    runPrStackingSpy.mockResolvedValue({ ran: true, changedLines: 500 });
+    runPrStackingSpy.mockResolvedValue({
+      ran: true,
+      changedLines: 500,
+      prUrls: ['https://github.com/acme/repo/pull/42'],
+    });
     runWithHeadlessAdapterIfEnabledSpy.mockClear();
     runWithHeadlessAdapterIfEnabledSpy.mockImplementation(
       async ({ callback }: { callback: () => Promise<void> }) => callback()

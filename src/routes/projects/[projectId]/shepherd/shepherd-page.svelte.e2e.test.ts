@@ -46,6 +46,7 @@ vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
   markPrReadyForReview: mocks.markPrReadyForReview,
   updateShepherdedPrBranch: vi.fn(),
   rerunCancelledPrChecks: vi.fn(),
+  retryPrDraftPreparation: vi.fn(),
   addPrStackToShepherdBot: vi.fn(),
   removePrStackFromShepherdBot: vi.fn(),
   setShepherdBotRunning: vi.fn(),
@@ -69,6 +70,11 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   startFixPrThreads: vi.fn(),
   startPrCiFix: vi.fn(),
   startPrRebase: vi.fn(),
+}));
+
+vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+  getStackDecisions: vi.fn(() => Object.assign(Promise.resolve([]), { refresh: vi.fn() })),
+  startPrDecide: vi.fn(),
 }));
 
 vi.mock('$lib/stores/session_state.svelte.js', () => ({
@@ -433,5 +439,26 @@ describe('shepherd page', () => {
 
     await expect.element(page.getByText('PR number 1')).toBeVisible();
     await expect.element(page.getByText(/Recently merged/)).not.toBeInTheDocument();
+  });
+
+  test('loads the PRs again when a session that records decisions ends', async () => {
+    setPrs([makePr(1, { shepherded: true })]);
+    unmount = render(ShepherdPage, {
+      props: {
+        data: { projectId: '7', projects: [], currentUsername: 'me', prFixExecutorOptions: [] },
+      } as never,
+    }).unmount;
+    await expect.element(page.getByText('PR number 1')).toBeVisible();
+
+    const version = shepherdPageTestState.version;
+    const endSession = (command: string): void => {
+      for (const listener of mocks.listeners) {
+        listener('session:disconnect', { session: { sessionInfo: { command } } });
+      }
+    };
+    endSession('agent');
+    expect(shepherdPageTestState.version).toBe(version);
+    endSession('pr-decide');
+    expect(shepherdPageTestState.version).toBe(version + 1);
   });
 });

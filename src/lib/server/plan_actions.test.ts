@@ -53,9 +53,11 @@ import {
   spawnTrunkChatProcess,
   spawnGenerateProcess,
   spawnPlanReviewGuideProcess,
+  spawnPrDecideProcess,
   spawnPrFixForPrProcess,
   spawnPrFixProcess,
   spawnPrRebaseForPrProcess,
+  spawnPrReviewGuideCommentProcess,
   spawnPrReviewGuideProcess,
   spawnRebaseProcess,
   spawnMergeProcess,
@@ -295,6 +297,35 @@ describe('lib/server/plan_actions', () => {
       'review-guide',
       '42',
       '--auto-workspace',
+    ]);
+  });
+
+  test.each([
+    { parts: { guide: true, review: true }, flags: [] },
+    { parts: { guide: false, review: true }, flags: ['--review-only'] },
+    { parts: { guide: true, review: false }, flags: ['--no-post-review'] },
+  ])('spawnPrReviewGuideCommentProcess passes $flags and the run ID', async ({ parts, flags }) => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+
+    const resultPromise = spawnPrReviewGuideCommentProcess(42, '/tmp/primary-workspace', {
+      runId: 9,
+      parts,
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await resultPromise;
+
+    expect(daemonPayload(spawnSpy.mock.calls[0]![1] as never).workerCommand).toEqual([
+      'tim',
+      'pr',
+      'review-guide-comment',
+      '42',
+      ...flags,
+      '--run-id',
+      '9',
+      '--auto-workspace',
+      '--no-terminal-input',
+      '--non-interactive',
     ]);
   });
 
@@ -1023,7 +1054,9 @@ describe('lib/server/plan_actions', () => {
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
 
     const prUrl = 'https://github.com/owner/repo/pull/5';
-    const resultPromise = spawnPrFixForPrProcess(prUrl, '/tmp/primary-workspace');
+    const resultPromise = spawnPrFixForPrProcess(prUrl, '/tmp/primary-workspace', {
+      unattended: true,
+    });
     await vi.advanceTimersByTimeAsync(2000);
     const result = await resultPromise;
 
@@ -1036,6 +1069,7 @@ describe('lib/server/plan_actions', () => {
       'fix',
       '--pr',
       prUrl,
+      '--unattended',
       '--auto-workspace',
       '--no-terminal-input',
     ]);
@@ -1048,12 +1082,32 @@ describe('lib/server/plan_actions', () => {
     expect((result as { planId?: number }).planId).toBeUndefined();
   });
 
+  test('spawnPrDecideProcess spawns tim pr decide with the PR URL', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+
+    const prUrl = 'https://github.com/owner/repo/pull/5';
+    const resultPromise = spawnPrDecideProcess(prUrl, '/tmp/primary-workspace');
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(await resultPromise).toEqual({ success: true });
+    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).toEqual([
+      'tim',
+      'pr',
+      'decide',
+      prUrl,
+      '--auto-workspace',
+      '--no-terminal-input',
+    ]);
+  });
+
   test('spawnPrFixForPrProcess passes the selected executor and model', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
 
     const prUrl = 'https://github.com/owner/repo/pull/5';
     const resultPromise = spawnPrFixForPrProcess(prUrl, '/tmp/primary-workspace', {
+      unattended: false,
       executor: 'codex-cli',
       model: 'gpt-5-codex',
     });
@@ -1081,6 +1135,7 @@ describe('lib/server/plan_actions', () => {
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
 
     const resultPromise = spawnPrFixProcess(205, '/tmp/primary-workspace', {
+      unattended: true,
       executor: 'claude-code',
     });
     await vi.advanceTimersByTimeAsync(2000);
@@ -1092,6 +1147,7 @@ describe('lib/server/plan_actions', () => {
       'pr',
       'fix',
       '205',
+      '--unattended',
       '--executor',
       'claude-code',
       '--auto-workspace',
@@ -1182,7 +1238,8 @@ describe('lib/server/plan_actions', () => {
 
     const resultPromise = spawnPrFixForPrProcess(
       'https://github.com/owner/repo/pull/5',
-      '/tmp/primary-workspace'
+      '/tmp/primary-workspace',
+      { unattended: true }
     );
     await vi.advanceTimersByTimeAsync(2000);
     const result = await resultPromise;
@@ -1198,7 +1255,8 @@ describe('lib/server/plan_actions', () => {
 
     const resultPromise = spawnPrFixForPrProcess(
       'https://github.com/owner/repo/pull/5',
-      '/tmp/primary-workspace'
+      '/tmp/primary-workspace',
+      { unattended: true }
     );
     await vi.advanceTimersByTimeAsync(2000);
     const result = await resultPromise;
@@ -1214,7 +1272,8 @@ describe('lib/server/plan_actions', () => {
 
     const result = await spawnPrFixForPrProcess(
       'https://github.com/owner/repo/pull/5',
-      '/tmp/primary-workspace'
+      '/tmp/primary-workspace',
+      { unattended: true }
     );
 
     expect(result).toEqual({

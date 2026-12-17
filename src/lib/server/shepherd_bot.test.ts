@@ -5,6 +5,7 @@ import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
 import { openDatabase } from '$tim/db/database.js';
 import { listRecentInboxItems } from '$tim/db/inbox_item.js';
 import { getJobById, recordJobStart } from '$tim/db/job.js';
+import { storePrFixItems } from '$tim/db/pr_fix_item.js';
 import { getPrShepherd, setPrShepherdBotEnabled } from '$tim/db/pr_shepherd.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import {
@@ -26,6 +27,7 @@ import {
   FAILING_CHECKS,
   FIXTURE_OWNER,
   FIXTURE_REPO,
+  fixtureDecision,
   fixturePrUrl,
   unresolvedThread,
 } from '$tim/shepherd_bot/test_fixtures.js';
@@ -560,7 +562,7 @@ describe('lib/server/shepherd_bot', () => {
       expect(refreshMergeable).not.toHaveBeenCalled();
     });
 
-    test('starts a PR fix once for each set of threads and tells the user', async () => {
+    test('starts a PR fix once for each set of threads', async () => {
       addWatchedStack();
       addFixturePr(db, 1, { head: 'stack-1', reviewThreads: [unresolvedThread('t1')] });
       const runner = createRunner();
@@ -569,10 +571,9 @@ describe('lib/server/shepherd_bot', () => {
       await runner.tick();
       expect(actionStatus(first)[0]).toBe('launched');
       expect(launchFix).toHaveBeenCalledWith('pr_fix', fixturePrUrl(1), '/tmp/workspace');
-      const inbox = listRecentInboxItems(db, { projectId, includeRead: true });
-      expect(inbox.map((item) => item.kind)).toEqual(['shepherd_bot']);
-      expect(inbox[0].summary).toContain('waiting for your input');
-      expect(emitInboxUpdate).toHaveBeenCalledWith([projectId]);
+      // The session does not wait for the user, so there is nothing to tell.
+      expect(listRecentInboxItems(db, { projectId, includeRead: true })).toEqual([]);
+      expect(emitInboxUpdate).not.toHaveBeenCalled();
 
       endSessions();
       const repeat = requestAction('pr_fix', 1);
@@ -590,6 +591,64 @@ describe('lib/server/shepherd_bot', () => {
       const newThreads = requestAction('pr_fix', 1);
       await runner.tick();
       expect(actionStatus(newThreads)[0]).toBe('launched');
+    });
+
+    test('does not start a PR fix for threads that wait for a decision of the user', async () => {
+      const thread = (
+        threadId: string,
+        createdAt: string[]
+      ): ReturnType<typeof unresolvedThread> => ({
+        ...unresolvedThread(threadId),
+        comments: createdAt.map((time, index) => ({
+          commentId: `${threadId}-c${index}`,
+          author: 'reviewer',
+          body: 'Please rename this.',
+          createdAt: time,
+        })),
+      });
+      let pushes = 0;
+      const setThreads = (...threads: ReturnType<typeof unresolvedThread>[]): void => {
+        // A new head SHA, so that the limit for each SHA does not apply.
+        pushes += 1;
+        addFixturePr(db, 1, {
+          head: 'stack-1',
+          headSha: `push-${pushes}`,
+          reviewThreads: threads,
+        });
+      };
+      const request = async (): Promise<(string | null)[]> => {
+        endSessions();
+        const action = requestAction('pr_fix', 1);
+        await createRunner().tick();
+        return actionStatus(action);
+      };
+      const asked = '2026-01-01T00:00:00.000Z';
+      addWatchedStack();
+      setThreads(thread('t1', [asked]), thread('t2', [asked]));
+      expect((await request())[0]).toBe('launched');
+
+      storePrFixItems(db, fixturePrUrl(1), [fixtureDecision('t1', { sourceUpdatedAt: asked })]);
+      // The key has only the thread that is not held.
+      expect((await request())[0]).toBe('launched');
+      expect((await request())[0]).toBe('rejected');
+
+      setThreads(thread('t1', [asked]), thread('t2', [asked]));
+      storePrFixItems(db, fixturePrUrl(1), [fixtureDecision('t2', { sourceUpdatedAt: asked })]);
+      expect(await request()).toEqual([
+        'rejected',
+        'All unresolved review threads wait for a decision of the user',
+      ]);
+
+      // Each new comment of a person opens the thread again, one time.
+      const threadTwo = thread('t2', [asked]);
+      setThreads(thread('t1', [asked, '2026-01-02T00:00:00.000Z']), threadTwo);
+      expect((await request())[0]).toBe('launched');
+      expect((await request())[0]).toBe('rejected');
+      setThreads(
+        thread('t1', [asked, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z']),
+        threadTwo
+      );
+      expect((await request())[0]).toBe('launched');
     });
 
     test('records a failed launch', async () => {
@@ -669,6 +728,19 @@ describe('lib/server/shepherd_bot', () => {
       expect(triggers).toHaveLength(1);
       expect(JSON.parse(triggers[0].details!)).toMatchObject({ outcome: 'unknown' });
     });
+  });
+
+  test('refreshes the inbox when a PR fix session ends', () => {
+    addFixturePr(db, 1);
+    const runner = createRunner();
+    runner.handleSessionDisconnect({
+      sessionInfo: { command: 'ci-fix', linkedPrUrl: fixturePrUrl(1) },
+    });
+    expect(emitInboxUpdate).not.toHaveBeenCalled();
+    runner.handleSessionDisconnect({
+      sessionInfo: { command: 'pr-fix', linkedPrUrl: fixturePrUrl(1) },
+    });
+    expect(emitInboxUpdate).toHaveBeenCalledWith([projectId]);
   });
 
   describe('rerunning cancelled checks', () => {

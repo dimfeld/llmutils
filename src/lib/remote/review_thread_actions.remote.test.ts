@@ -1513,6 +1513,7 @@ describe('startFixThreads', () => {
     });
 
     expect(spawnPrFixProcessMock).toHaveBeenCalledWith(403, '/tmp/primary-workspace', {
+      unattended: true,
       executor: 'codex-cli',
       model: 'gpt-5-codex',
     });
@@ -1606,7 +1607,7 @@ describe('startFixPrThreads', () => {
     expect(spawnPrFixForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
       '/tmp/pr-primary-workspace',
-      { executor: undefined, model: undefined }
+      { unattended: true, executor: undefined, model: undefined }
     );
     expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
   });
@@ -1631,7 +1632,7 @@ describe('startFixPrThreads', () => {
     expect(spawnPrFixForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
       '/tmp/pr-primary-workspace',
-      { executor: 'claude-code', model: 'opus' }
+      { unattended: true, executor: 'claude-code', model: 'opus' }
     );
   });
 
@@ -2226,6 +2227,7 @@ describe('startFixPrThreads', () => {
     const result = await invokeCommand(startFixThreads, { planUuid: 'plan-alongside-pr' });
 
     expect(spawnPrFixProcessMock).toHaveBeenCalledWith(500, '/tmp/plan-alongside-workspace', {
+      unattended: true,
       executor: undefined,
       model: undefined,
     });

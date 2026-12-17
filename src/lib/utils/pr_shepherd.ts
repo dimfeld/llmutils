@@ -3,6 +3,7 @@
 import { classifyCheckRun } from '../../common/github/check_classification.js';
 import { compileCheckNamePatterns } from '../../common/github/check_name_patterns.js';
 import { getEffectiveReviewDecision, isPrApproved } from '../../common/github/review_requests.js';
+import type { PrDraftPreparationState } from '../../tim/db/pr_draft_preparation.js';
 import type { PrStatusDetail } from '../../tim/db/pr_status.js';
 
 /**
@@ -273,6 +274,17 @@ export const PR_SHEPHERD_STATUS_LABELS: Record<PrShepherdStatus, string> = {
   waiting_review: 'Waiting for review',
   ready: 'Ready to merge',
   in_merge_queue: 'In merge queue',
+};
+
+export const PR_DRAFT_PREPARATION_LABELS: Record<
+  Exclude<PrDraftPreparationState, 'ended'>,
+  string
+> = {
+  requested: 'Preparation queued',
+  reviewing: 'Reviewing',
+  fixing: 'Fixing',
+  prepared: 'Prepared',
+  failed: 'Preparation failed',
 };
 
 export interface StackablePr {

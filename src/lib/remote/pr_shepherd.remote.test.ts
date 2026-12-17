@@ -5,9 +5,16 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { clearGitHubTokenCache } from '$common/github/token.js';
+import type { DraftPreparationRunner } from '$lib/server/draft_preparation.js';
+import { setDraftPreparationRunner } from '$lib/server/session_context.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
-import { getPrShepherd } from '$tim/db/pr_shepherd.js';
+import {
+  getPrDraftPreparation,
+  requestPrDraftPreparations,
+  updatePrDraftPreparation,
+} from '$tim/db/pr_draft_preparation.js';
+import { enrollPrShepherd, getPrShepherd } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 
@@ -44,7 +51,7 @@ vi.mock('$lib/remote/project_prs.remote.js', () => ({
   getShepherdPrs: () => ({ refresh: shepherdPrsRefresh }),
 }));
 
-describe('markPrReadyForReview', () => {
+describe('pr_shepherd remote functions', () => {
   const originalToken = process.env.GITHUB_TOKEN;
   let tempDir: string;
   let projectId: number;
@@ -164,5 +171,39 @@ describe('markPrReadyForReview', () => {
     await expect(markReady(404)).rejects.toMatchObject({ status: 404 });
 
     expect(setPullRequestDraftState).not.toHaveBeenCalled();
+  });
+
+  test('retries a failed draft preparation and wakes the runner', async () => {
+    addPr(1);
+    const id = getPrStatusByUrl(currentDb, 'https://github.com/example/repo/pull/1')!.status.id;
+    enrollPrShepherd(currentDb, id, 'auto');
+    requestPrDraftPreparations(currentDb, {
+      prStatusIds: [id],
+      projectId,
+      planUuid: null,
+      batchId: 'batch',
+      agentEndedAt: new Date().toISOString(),
+    });
+    const kick = vi.fn();
+    setDraftPreparationRunner({ kick } as unknown as DraftPreparationRunner);
+    const { retryPrDraftPreparation } = await import('./pr_shepherd.remote.js');
+    const retry = (): Promise<void> =>
+      invokeCommand(retryPrDraftPreparation, { projectId, prNumber: 1 });
+
+    try {
+      await expect(retry()).rejects.toMatchObject({ status: 400 });
+      expect(kick).not.toHaveBeenCalled();
+
+      updatePrDraftPreparation(currentDb, id, { state: 'failed', error: 'No review' });
+      await retry();
+      expect(getPrDraftPreparation(currentDb, id)).toMatchObject({
+        state: 'requested',
+        error: null,
+      });
+      expect(kick).toHaveBeenCalledTimes(1);
+      expect(shepherdPrsRefresh).toHaveBeenCalled();
+    } finally {
+      setDraftPreparationRunner(null);
+    }
   });
 });

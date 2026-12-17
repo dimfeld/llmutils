@@ -4,6 +4,7 @@ import type { Database } from 'bun:sqlite';
 import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { openDatabase } from '../db/database.js';
 import { recordJobStart } from '../db/job.js';
+import { storePrFixItems } from '../db/pr_fix_item.js';
 import { setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
 import { setPrMergeQueueDequeue } from '../db/pr_status.js';
 import { getOrCreateProject } from '../db/project.js';
@@ -21,6 +22,7 @@ import {
   FAILING_CHECKS,
   FIXTURE_OWNER,
   FIXTURE_REPO,
+  fixtureDecision,
   fixturePrUrl,
   unresolvedThread,
 } from './test_fixtures.js';
@@ -315,6 +317,26 @@ describe('shepherd bot prompt', () => {
     expect(removalLines).toHaveLength(1);
     expect(removalLines[0]).toContain('2026-10-29T12:30:00.000Z');
     expect(removalLines[0]).toContain('CI_FAILURE');
+  });
+
+  test('marks the unresolved threads that wait for a decision of the user', () => {
+    const root = addFixturePr(db, 1, {
+      reviewThreads: [unresolvedThread('thread-a'), unresolvedThread('thread-b')],
+    });
+    setPrShepherdBotEnabled(db, root, true, null);
+    storePrFixItems(db, fixturePrUrl(1), [fixtureDecision('thread-a')]);
+
+    const prompt = buildShepherdBotPrompt(
+      loadShepherdBotContext(db, projectId, []),
+      { markdown: '', json: '' },
+      { dir: '/state', markdown: '/state/state.md', json: '/state/state.json' }
+    );
+    expect(prompt).toContain('Unresolved review threads: 2 (1 open for a decision of the user)');
+    expect(prompt.match(/- \[open decision\] src\/index\.ts:10/g)).toHaveLength(1);
+    expect(prompt).toContain('- src/index.ts:10 (reviewer');
+    expect(prompt).toContain('do not start `pr_fix` for it');
+    expect(prompt).toContain('Do not `notify` the user about open decisions.');
+    expect(prompt).not.toContain('asks the user to decide');
   });
 
   test('throws for a project that is not a GitHub repository', () => {

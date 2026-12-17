@@ -47,6 +47,7 @@ import {
   type PrStatusDetail,
   type PrStatusRow,
 } from '../db/pr_status.js';
+import { formatPrFixSourceKey } from '../db/pr_fix_item.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
   parsePlanIdFromCliArg,
@@ -76,23 +77,45 @@ import {
   type CodexReasoningLevel,
 } from '../executors/schemas.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
-import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
+import {
+  getCurrentHeadlessJobId,
+  runWithHeadlessAdapterIfEnabled,
+  updateHeadlessSessionInfo,
+} from '../headless.js';
+import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
 import { LifecycleManager } from '../lifecycle.js';
 import { isShuttingDown } from '../shutdown_state.js';
 import { gatherPrContext } from '../utils/pr_context_gathering.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
 import {
-  buildEndSessionInstructions,
   buildJjBookmarkConflictInstructions,
   buildRebaseInstructions,
   detectPrFixRebaseStatus,
   findKnownStackedBranches,
+  buildPushAfterRebaseDeferredRule,
   buildPushRebasedBranchesInstructions,
   buildRestackDescendantsInstructions,
-  PUSH_AFTER_REBASE_DEFERRED_RULE,
   RESTACK_AFTER_CHANGE_RULE,
   type PrFixRebaseStatus,
 } from './pr_fix_rebase.js';
+import {
+  getIssueCommentSourceKey,
+  getIssueCommentUpdatedAt,
+  getPrFixAuthorType,
+  getPrFixThreadAuthorType,
+  getPrFixThreadUpdatedAt,
+  getReviewSourceKey,
+  notifyNewPrDecisions,
+  selectPrFixWork,
+  type PrAdditionalFeedback,
+  type PrFixMode,
+  type PrFixWork,
+} from './pr_fix_items.js';
+import {
+  buildPrFixModeSections,
+  buildReviewReplyInstructions,
+  type PrFixRecordTarget,
+} from './pr_fix_mode_prompt.js';
 import type { StackedBranch } from '../shepherd_bot/stack.js';
 
 interface RootCommandLike {
@@ -121,6 +144,11 @@ export interface PrFixCommandOptions {
   workspaceSync?: boolean;
   nonInteractive?: boolean;
   terminalInput?: boolean;
+  /**
+   * Handle the clear items, record the unclear items as open decisions, and end. No one answers
+   * questions during the session. Implies `nonInteractive`.
+   */
+  unattended?: boolean;
 }
 
 export interface PlanPrFixTarget {
@@ -256,7 +284,7 @@ export async function handlePrRefreshCommand(
   );
 }
 
-function buildPrFixExecutorOptions(
+export function buildPrFixExecutorOptions(
   executorName: string,
   effort: string | undefined,
   config: Awaited<ReturnType<typeof loadEffectiveConfig>>
@@ -466,7 +494,7 @@ function normalizeStoredPullRequests(pullRequests: string[]): string[] {
 }
 
 /** Look up a GitHub PR URL by matching the plan's branch name against open PRs. */
-async function findPrUrlForBranch(branch: string): Promise<string | null> {
+export async function findPrUrlForBranch(branch: string): Promise<string | null> {
   const repoInfo = await getGitRepository();
   if (!repoInfo) {
     return null;
@@ -927,7 +955,10 @@ export async function handlePrResolveCommand(threadId: string): Promise<void> {
   log(chalk.green(`Resolved review thread ${threadId}`));
 }
 
-function formatNullableLine(label: string, value: string | number | null | undefined): string {
+export function formatNullableLine(
+  label: string,
+  value: string | number | null | undefined
+): string {
   return `- ${label}: ${value ?? 'n/a'}`;
 }
 
@@ -943,7 +974,7 @@ function formatReviewThreadLocation(thread: PrReviewThreadDetail): string {
   return line ? `${thread.thread.path}:${line}` : thread.thread.path;
 }
 
-function indentBlock(value: string, spaces: number): string {
+export function indentBlock(value: string, spaces: number): string {
   const prefix = ' '.repeat(spaces);
   return value
     .split('\n')
@@ -951,21 +982,12 @@ function indentBlock(value: string, spaces: number): string {
     .join('\n');
 }
 
-/**
- * PR-level feedback that is not represented as a review thread: review summary
- * bodies and conversation (issue) comments. These are fetched at fix time and
- * embedded in the prompt so the agent can act on issues raised there too.
- */
-export interface PrAdditionalFeedback {
-  prUrl: string;
-  reviewSummaries: PrReviewRow[];
-  issueComments: PrIssueComment[];
+function hasFeedback(entry: PrAdditionalFeedback): boolean {
+  return entry.reviewSummaries.length > 0 || entry.issueComments.length > 0;
 }
 
 function hasAdditionalFeedback(feedback: PrAdditionalFeedback[]): boolean {
-  return feedback.some(
-    (entry) => entry.reviewSummaries.length > 0 || entry.issueComments.length > 0
-  );
+  return feedback.some(hasFeedback);
 }
 
 function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): string[] {
@@ -981,6 +1003,12 @@ function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): st
     return lines;
   }
 
+  lines.push(...formatFeedbackEntries(feedback));
+  return lines;
+}
+
+function formatFeedbackEntries(feedback: PrAdditionalFeedback[], labelPrefix = ''): string[] {
+  const lines: string[] = [];
   feedback.forEach((entry) => {
     if (entry.reviewSummaries.length === 0 && entry.issueComments.length === 0) {
       return;
@@ -990,11 +1018,14 @@ function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): st
 
     entry.reviewSummaries.forEach((review, reviewIndex) => {
       lines.push(
-        `#### Review Summary ${reviewIndex + 1}`,
+        `#### ${labelPrefix}Review Summary ${reviewIndex + 1}`,
         '',
         formatNullableLine('Author', review.author),
+        formatNullableLine('Author type', getPrFixAuthorType(review.author)),
         formatNullableLine('State', review.state),
         formatNullableLine('Submitted at', review.submitted_at),
+        formatNullableLine('Source key', getReviewSourceKey(review)),
+        formatNullableLine('Updated at', review.submitted_at),
         '',
         'Body:',
         '',
@@ -1005,11 +1036,14 @@ function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): st
 
     entry.issueComments.forEach((comment, commentIndex) => {
       lines.push(
-        `#### Conversation Comment ${commentIndex + 1}`,
+        `#### ${labelPrefix}Conversation Comment ${commentIndex + 1}`,
         '',
         formatNullableLine('Author', comment.author),
+        formatNullableLine('Author type', getPrFixAuthorType(comment.author)),
         formatNullableLine('Created at', comment.createdAt),
         formatNullableLine('URL', comment.url),
+        formatNullableLine('Source key', getIssueCommentSourceKey(comment)),
+        formatNullableLine('Updated at', getIssueCommentUpdatedAt(comment)),
         '',
         'Body:',
         '',
@@ -1020,6 +1054,23 @@ function formatAdditionalFeedbackForPrompt(feedback: PrAdditionalFeedback[]): st
   });
 
   return lines;
+}
+
+/** Feedback that the agent can read, but must not handle. Empty when there is none. */
+function formatContextOnlySection(context: PrFixWork['context']): string[] {
+  if (context.threads.length === 0 && !hasAdditionalFeedback(context.feedback)) {
+    return [];
+  }
+  return [
+    '## Feedback for Context Only',
+    '',
+    'An earlier session already handled the feedback in this section, or it is a reply of an agent. The unresolved threads in this section wait for a decision of the user, which the user makes in a different session. Use this section only to understand the other feedback. Do not act on it, do not reply to it, do not resolve it, and do not record it.',
+    '',
+    ...context.threads.flatMap((thread, index) =>
+      formatReviewThreadForPrompt(thread, index, 'Context Thread')
+    ),
+    ...formatFeedbackEntries(context.feedback, 'Context '),
+  ];
 }
 
 function formatReviewThreadForPrompt(
@@ -1039,6 +1090,12 @@ function formatReviewThreadForPrompt(
     formatNullableLine('Start line', thread.thread.start_line),
     formatNullableLine('Original start line', thread.thread.original_start_line),
     formatNullableLine('Outdated', thread.thread.is_outdated ? 'yes' : 'no'),
+    formatNullableLine('Author type', getPrFixThreadAuthorType(thread)),
+    formatNullableLine(
+      'Source key',
+      formatPrFixSourceKey({ kind: 'thread', threadId: thread.thread.thread_id })
+    ),
+    formatNullableLine('Updated at', getPrFixThreadUpdatedAt(thread)),
     '',
     'Related comments in this review thread:',
   ];
@@ -1081,7 +1138,9 @@ export function buildReviewThreadFixPrompt(
   knownStackedBranches?: StackedBranch[],
   options: ReviewThreadFixPromptOptions = {}
 ): string {
-  const prUrls = [...new Set(threads.map(({ prUrl }) => prUrl))];
+  const prUrls = [
+    ...new Set([...threads, ...additionalFeedback.filter(hasFeedback)].map(({ prUrl }) => prUrl)),
+  ];
   const branch = planData.branch?.trim() || 'Current working branch';
   const prompt = [
     '# Address Pull Request Review Comments',
@@ -1174,6 +1233,12 @@ export function buildPrReviewThreadFixPrompt(
 }
 
 export interface ReviewThreadFixPromptOptions {
+  /** Default: `interactive`. */
+  mode?: PrFixMode;
+  /** Feedback that the agent must not handle. */
+  context?: PrFixWork['context'];
+  /** Where the agent records the items of each PR. */
+  recordTargets?: readonly PrFixRecordTarget[];
   /** Set when the agent has the `EndTimSession` tool. */
   endSessionTool?: boolean;
   /**
@@ -1235,7 +1300,10 @@ export function getChangesRequestedContext(
   return { reviewers, resolvedThreads };
 }
 
-function formatChangesRequestedSection(context: ChangesRequestedContext): string[] {
+function formatChangesRequestedSection(
+  context: ChangesRequestedContext,
+  doneInstructions: readonly string[]
+): string[] {
   const reviewerText =
     context.reviewers.length > 0
       ? context.reviewers.map((reviewer) => `\`${reviewer}\``).join(', ')
@@ -1253,7 +1321,7 @@ function formatChangesRequestedSection(context: ChangesRequestedContext): string
     '',
     'When you fix an issue from a resolved thread, reply on that thread with what you changed. The thread is already resolved, so you do not need to resolve it again.',
     '',
-    'If you find that all of the requested changes are done, say so in the report, and give the evidence for each reviewer request. Then add a **Needs decision** item that recommends to request a new review from the reviewers who requested changes. If the user agrees, request the review with `gh pr edit <PR URL> --add-reviewer <login>`. Do not request a review without the agreement of the user.',
+    ...doneInstructions,
     '',
     '## Resolved Review Threads (Context)',
     '',
@@ -1281,6 +1349,12 @@ export function buildReviewThreadFixInstructions(
   knownStackedBranches?: StackedBranch[],
   options: ReviewThreadFixPromptOptions = {}
 ): string[] {
+  const mode = options.mode ?? 'interactive';
+  const sections = buildPrFixModeSections({
+    mode,
+    endSessionTool: options.endSessionTool === true,
+    recordTargets: options.recordTargets ?? [],
+  });
   const prompt = [
     '## Unresolved Review Threads',
     '',
@@ -1298,22 +1372,27 @@ export function buildReviewThreadFixInstructions(
 
   prompt.push(...formatAdditionalFeedbackForPrompt(additionalFeedback));
 
+  if (options.context) {
+    prompt.push(...formatContextOnlySection(options.context));
+  }
+
   if (options.changesRequested) {
-    prompt.push(...formatChangesRequestedSection(options.changesRequested));
+    prompt.push(
+      ...formatChangesRequestedSection(options.changesRequested, sections.changesRequestedDone)
+    );
   }
 
   prompt.push(
     '## Additional PR Feedback',
     '',
-    'The review summaries and conversation comments above, plus the review threads, are the feedback to act on. When you address or decide not to fix feedback that is not represented as a review thread, leave a standalone PR comment using:',
-    '   `tim pr comment <PR URL or owner/repo#number> "explanation of fix or reason for not fixing"`',
+    ...sections.additionalFeedback,
     '',
     'Do not use standalone PR comments for review-thread replies. Use GraphQL review-thread replies for review threads, and `tim pr comment` only for feedback that is not represented as a review thread.',
     ''
   );
 
   if (rebaseStatus) {
-    prompt.push(...buildRebaseInstructions(rebaseStatus));
+    prompt.push(...buildRebaseInstructions(rebaseStatus, 'review', mode));
   }
 
   prompt.push(
@@ -1325,159 +1404,30 @@ export function buildReviewThreadFixInstructions(
     '',
     'Skip items that were already resolved. This includes resolved review threads, and issues in review summaries or conversation comments that a later comment shows were already fixed, resolved, or withdrawn. The only exception is an issue that was resolved but then raised again, for example in a newer comment or review; handle that issue, and say in the report that it was raised again.',
     '',
-    'Different items often report the same issue, for example when several reviewers reviewed the PR. When two or more items describe the same underlying issue, treat them as one item. In the report, show each source of the item with its author, file, and line. When you reply about a duplicated issue, reply on each of the duplicate threads or comments.',
+    ...sections.tiers,
     '',
-    'Research each item before you decide about it: read the referenced code, trace the relevant call paths, check the stacked branches (see "Stacked Branches" below), and check related code or history as needed. Then put each item into one of these tiers:',
-    '',
-    '- **Auto-fix**: You are confident that the item is correct, and the fix is clear and local. There is only one reasonable way to fix it. Examples: a real bug with an obvious fix, a missing null or error check, a typo, an incorrect comment or doc, a small naming or style nit, a missing test for code that this PR adds, a formatting or lint issue.',
-    '- **Auto-decline**: You are confident that the item is incorrect or does not apply, and you can give a specific reason that you verified. Examples: the reported bug cannot occur and you verified why, code that the comment calls unused is used by a stacked branch, the issue is already fixed in the current code, the suggestion would break a requirement that the PR description or plan states.',
-    '- **Needs decision**: All other items. Always use this tier when one of these conditions is true:',
-    '  - The fix changes a public API, a data format, a database schema, configuration, or user-visible behavior in a way that the reviewer did not specify exactly.',
-    '  - There are two or more reasonable ways to fix the item, or the item is about design, architecture, scope, or a trade-off.',
-    '  - The fix is large, or it changes code outside of the changes in this PR.',
-    '  - A human reviewer (not a bot) wrote the item and you do not agree with it, or the item is a question to the author.',
-    '  - You are not confident about the tier.',
-    '',
-    'When you are not sure which tier is correct, use **Needs decision**. If the user already gave clear instructions about an item, follow those instructions instead of the tiers.',
-    '',
-    '## Automatic Items',
-    '',
-    'Before you change code for the automatic items, write a short message that lists each auto-fix and auto-decline item. For each item, first state the problem that you are responding to, then the action. Give enough detail that the user can identify the item without other context:',
-    '',
-    '- The source: the author and `<file>:<line>` (or "PR comment" or "review summary" when the item has no file).',
-    '- The problem: what the reviewer reported, in specific terms. Name the function, variable, or behavior, and the condition that causes the problem. Quote a short part of the original complaint when it helps. Do not write only a general label such as "fix null check" or "address review comment".',
-    '- The action: the change that you will make, or the reason that you decline the item.',
-    '',
-    'For example: "`src/foo.ts:42` (reviewer-bot): `parseConfig` throws when `options.path` is undefined, because it calls `path.resolve` before the check. Fix: move the undefined check before the call." Do the same when you start work on each item, so that the progress messages also say which problem each change responds to.',
-    '',
-    'Handle the auto-fix and auto-decline items first, without asking the user. Fix the auto-fix items, run the checks, and commit. Do not push yet, and do not reply to or resolve review threads yet. Then write the report. If there are no automatic items, go directly to the report.',
-    '',
-    'Do not push anything until all of the review feedback is handled. This includes the PR branch, the stacked branches, and branches that you rebased. Push only one time, as described in "Pushing the Fixes" below.',
-    '',
-    'If a fix that you thought was automatic turns out to be not clear, larger than expected, or it breaks other code, stop that fix, undo it, and move the item to **Needs decision**.',
-    '',
-    '## Report',
-    '',
-    'After you handle the automatic items, write one report message for the user with these sections:',
-    '',
-    '### Done automatically',
-    '',
-    'Do not use a markdown table for these items. Give each item its own heading section, and use the same format for every item.',
-    '',
-    'Put the items in this order, in separate groups with a `####` heading for each group: first the auto-fix items with `Behavior change: no`, then the auto-decline items, and last the auto-fix items with `Behavior change: yes`. Show the behavior-change group last so that the user can examine those fixes in more detail. Do not show an empty group.',
-    '',
-    'In each group, give each item a `#####` heading with a short title for the issue. Under the heading, use this format:',
-    '',
-    '```',
-    '##### <short title of the issue>',
-    '',
-    '- **Source:** <author>, `<file>:<line>` (one line for each source if several items report the same issue)',
-    '- **Reviewer said:**',
-    '  > <quote of the original complaint>',
-    '- **Fixed:** <what you changed>  OR  **Declined:** <the specific reason>',
-    '- **Behavior change:** yes | no  (auto-fix items only)',
-    '- **Before:** <what the code did before the fix>  (behavior-change items only)',
-    '- **Now:** <what the code does now>  (behavior-change items only)',
-    '```',
-    '',
-    'Quote the original complaint of the reviewer. If the original text is long, quote the sentences that state the problem. Do not replace the complaint with only your summary or with only the action that you took: the user must be able to see what the reviewer asked for and compare it with what you did.',
-    '',
-    'A fix that changes what the code does at runtime, for example a bug fix or new error handling, is a behavior change. A change to comments, docs, names, formatting, types only, or tests only is not a behavior change.',
-    '',
-    'If there are no automatic items, say so in one line.',
-    '',
-    'If there are items that need a decision, also say in the report that the automatic fixes are committed locally, and that you will push them and post the replies after the user decides.',
-    '',
-    '### Needs your decision',
-    '',
-    'Do not use a markdown table for these items. Give each item its own `####` heading with its number and a short title, for example `#### 1. <short title>`. Under the heading, use the same format for every item:',
-    '',
-    '1. Show the whole original text of the item, unchanged, with its author, file, and line.',
-    '2. If your research found information that is necessary to make the decision, put it under a separate label such as "**Additional context (from research):**". Do not mix your findings into the original text.',
-    '3. List the options, with letters (A, B, ...). Usually the options are to fix the item in a specific way, or not to fix it with a reason.',
-    '4. Give your recommendation, for example `Recommendation: A`, with a short reason.',
-    '',
-    'At the end of the report, tell the user that they can reply "lgtm" to accept all of your recommendations, or give an answer for each item by its number. If there are no items that need a decision, say so in one line and do not ask the user a question.',
-    '',
-    '## After the User Decides',
-    '',
-    'Wait for the answer of the user before you change code for an item that needs a decision. Then apply the decisions as described in "Responsibilities" below. When all decisions are applied and committed, push and publish the replies, as described in "Pushing the Fixes" below.',
-    '',
-    '## Pushing the Fixes',
-    '',
-    'Push only after all of the review feedback is handled:',
-    '',
-    '- If the report has no items that need a decision, push after you write the report.',
-    '- If the report has items that need a decision, push after the user decides and you apply and commit all of the decisions.',
-    '',
-    'Then push the PR branch together with each stacked branch that you rebased or changed, in one step. After the push, reply to every handled item (the automatic items and the decided items) and resolve their review threads, as described in "Responsibilities" below.',
-    '',
-    'Always reply to and resolve every outstanding issue, unless the user explicitly tells you to leave a specific issue unresolved. When the user says to "ignore", "skip", or "not fix" an issue, that does not mean to leave it alone. It means that you do not change the code for that issue, but you still reply that it will not be fixed, give the reason, and resolve the thread. If the user does not give a reason, use the reason that you can infer from the conversation, for example that the user chose not to address it.',
-    '',
-    'A reply alone is not sufficient. After you publish the replies for the decided items, you must also run `tim pr resolve <PRRT thread ID>` for each of those review threads. This applies to items that you fixed and to items that the user chose not to fix. Before you finish, examine each review thread from the "Needs your decision" section and make sure that it is resolved.',
-    '',
-    ...(options.endSessionTool
-      ? buildEndSessionInstructions([
-          'The report has no items that need a decision, or the user already decided all of them and you applied the decisions.',
-          'One of these is true: every fix that you made without a decision from the user has `Behavior change: no`, or the report had items that needed a decision and the user answered them. In the second case, the user saw the behavior-changing automatic fixes in the same report when they gave their decisions, so those fixes do not prevent you from ending the session. Auto-decline items also do not prevent you from ending the session.',
-          'You pushed all of the fixes (see "Pushing the Fixes" above).',
-          'Every review thread that you replied to is resolved (see "Resolving Review Threads" below), unless the user told you to leave it unresolved.',
-          'The user is not in a conversation with you that is still continuing.',
-        ])
-      : []),
+    ...sections.workflow,
     '## Stacked Branches',
     '',
     'This PR branch can have other branches stacked on top of it. Before you evaluate the feedback, check for descendant branches. With jj, use `jj log -r "descendants(<PR bookmark>) & bookmarks()"`. With git, use `git branch --contains <PR branch>`. If these commands do not show descendant branches, stacked branches can still exist on an older version of this branch. See "Restacking Descendant Branches" below for how to find them. If stacked branches exist, consider their changes when you evaluate and fix each issue:',
     '',
     '- Code, exports, parameters, or features that appear unused in this PR can be used by a branch further up the stack. Before you agree that something is unused or should be removed, search the stacked branches for uses. If a stacked branch uses it, keep it, and say so in your reply.',
-    '- A fix in this branch can affect the code in the stacked branches. For example, a renamed or changed function signature, changed behavior, or moved code can break callers or cause conflicts upstack. Choose the correct fix, even if it is not compatible with the stacked branches. It is easy to change the code upstack, but you must make sure that it gets changed. When a fix requires changes upstack, tell the user which branches and code are affected. After you commit the fix, rebase the stacked branches onto it, update the affected upstack code so that it continues to work, and run the checks on those branches. When you push this branch, also push each stacked branch that you rebased or changed.',
+    '- A fix in this branch can affect the code in the stacked branches. For example, a renamed or changed function signature, changed behavior, or moved code can break callers or cause conflicts upstack. Choose the correct fix, even if it is not compatible with the stacked branches. It is easy to change the code upstack, but you must make sure that it gets changed. When a fix requires changes upstack, say in the report which branches and code are affected. After you commit the fix, rebase the stacked branches onto it, update the affected upstack code so that it continues to work, and run the checks on those branches. When you push this branch, also push each stacked branch that you rebased or changed.',
     `- ${RESTACK_AFTER_CHANGE_RULE}`,
-    `- ${PUSH_AFTER_REBASE_DEFERRED_RULE}`,
+    `- ${buildPushAfterRebaseDeferredRule(mode)}`,
     '',
     ...buildRestackDescendantsInstructions(knownStackedBranches),
-    ...buildPushRebasedBranchesInstructions({ deferUntilFeedbackHandled: true }),
-    ...buildJjBookmarkConflictInstructions(),
+    ...buildPushRebasedBranchesInstructions({ reviewFixMode: mode }),
+    ...buildJjBookmarkConflictInstructions(mode),
     '## Responsibilities',
     '',
     '1. Read the fetched PR comments, review comments, review threads, and reviews, then identify the actionable AI feedback. A single comment may enumerate several distinct issues; treat each listed issue as its own actionable item.',
     '2. Inspect the surrounding code to understand the intent behind each comment. When additional context is needed, diff against the base branch, which is probably `main`.',
     '   When a comment lists one or more issues, scan all later comments on the same thread and PR to determine whether each issue was already addressed (for example, acknowledged as fixed, resolved, or withdrawn in a subsequent comment). Skip issues that later comments indicate were already handled, and address the remaining issues that no later comment resolves.',
-    '3. Put each item into a tier, as described in "Triage" above. Do steps 4 to 6 for the automatic items before the report, and again for the items that the user decided after the report. Do steps 7 to 11 only one time, after all of the items are handled (see "Pushing the Fixes" above).',
-    '4. Apply focused changes that resolve the raised concerns without altering unrelated code.',
-    "5. Run the repository's formatter, type checking, linting, tests, and any other checks that CI runs, as appropriate to the files you changed. Make sure all of them pass before you commit, so the push does not fail CI. Add tests only when necessary to cover the fixes.",
-    '6. Commit the code changes. If the repository uses jj, update the current bookmark to the commit you created before pushing, for example `jj bookmark set <current-bookmark> -r @-` after `jj commit` creates the new empty working-copy commit.',
-    '7. When all of the items are handled, push the branch/bookmark changes to the PR before replying to review comments. At the same time, push any stacked branches that you rebased or changed (see "Stacked Branches" above). Do not push before all of the items are handled.',
-    '8. Reply to each addressed review thread (automatic and decided items) with a concise explanation of what changed using one pending GraphQL review per PR, then submit that pending review with event `COMMENT`.',
-    '9. For addressed feedback that was not a review-thread comment, leave an appropriate PR comment describing the change using:',
-    '   `tim pr comment <PR URL or owner/repo#number> "explanation of fix"`',
-    '10. For each actionable issue that you decide not to fix, or that the user tells you not to fix, also leave a reply that gives the reason. Use the same pending GraphQL review for review threads, and `tim pr comment` for other feedback. Give the specific reason, for example: the suggestion is incorrect, the behavior is intentional, the issue is out of scope for this PR, or the user chose to defer it. When one comment lists several issues, a single reply can cover both the fixed issues and the issues not fixed. You do not need to reply about issues that later comments show were already handled, or about purely informational items.',
-    '11. After the replies are published, resolve each review thread that you replied to, but only when every issue in that thread was actually fixed or was intentionally not fixed (with the reason given in your reply). Do not resolve a thread when any of its issues is still open, for example because you are waiting for the user to decide, or because a fix failed or was not pushed. See "Resolving Review Threads" below.',
-    '12. Before finishing, make sure you have reviewed all provided AI comments, that each actionable issue has a reply that says it was fixed or why it was not fixed, and that each fully handled review thread is resolved. Do this check for the automatic items and for the items that the user decided. A thread that has a reply but is not resolved is not finished.',
+    ...sections.responsibilities,
     '',
-    'Every comment posted to the PR, including review-thread replies and standalone PR comments, must start with `AI Response: ` so it is clear the message came from the bot and not the actual user.',
-    '',
-    '## GraphQL Review Reply Workflow',
-    '',
-    'Batch review-thread replies through GitHub GraphQL instead of a tim CLI command:',
-    '',
-    '1. Group the threads that need a reply (addressed threads and threads with issues you decided not to fix) by PR URL.',
-    '2. For each PR, get its PR node ID. You can query the PR by owner/repo/number from the PR URL:',
-    "   `gh api graphql -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id}}}' -f owner=OWNER -f repo=REPO -F number=NUMBER`",
-    '3. Create one pending review for that PR and save the returned `pullRequestReview.id`:',
-    '   `mutation($pr:ID!){addPullRequestReview(input:{pullRequestId:$pr}){pullRequestReview{id}}}`',
-    '4. Add each thread reply to that pending review with the provided PRRT thread ID:',
-    '   `mutation($review:ID!,$thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,pullRequestReviewThreadId:$thread,body:$body}){comment{id url}}}`',
-    '5. Submit the pending review so the replies are published:',
-    '   `mutation($review:ID!){submitPullRequestReview(input:{pullRequestReviewId:$review,event:COMMENT}){pullRequestReview{id url state}}}`',
-    '',
-    'Do not leave a pending review unsubmitted. If a GraphQL mutation fails, report the failing PR URL, thread ID, and mutation step.',
-    '',
-    '## Resolving Review Threads',
-    '',
-    'After the pending review is submitted, resolve each fully handled review thread with its PRRT thread ID:',
-    '   `tim pr resolve <PRRT thread ID>`',
-    '',
-    'Resolve a thread only after its reply was published successfully. Do not resolve threads that you did not reply to. Do not stop after the reply: each fully handled thread that you replied to must also be resolved, including threads for items that the user decided. PR-level review summaries and conversation comments are not review threads and cannot be resolved.',
+    ...buildReviewReplyInstructions(sections.newThreadSteps),
+    ...sections.resolving,
     '',
     'Do not update the status of the issue or PR.',
     'Do not request or re-request reviews.',
@@ -1490,11 +1440,17 @@ export function buildReviewThreadFixInstructions(
   return prompt;
 }
 
-/** Get the single base branch shared by the plan's PRs, or null when there is none or several. */
-function getPlanPrFixBaseBranch(prStatuses: PrStatusDetail[]): string | null {
+/**
+ * Get the single base branch shared by the plan's PRs that have work, or null when there is none
+ * or several.
+ */
+function getPlanPrFixBaseBranch(
+  prStatuses: PrStatusDetail[],
+  prUrlsWithWork: ReadonlySet<string>
+): string | null {
   const baseBranches = new Set(
     prStatuses
-      .filter((detail) => detail.reviewThreads?.some((t) => !t.thread.is_resolved))
+      .filter((detail) => prUrlsWithWork.has(detail.status.pr_url))
       .map((detail) => detail.status.base_branch)
       .filter((branch): branch is string => Boolean(branch))
   );
@@ -1538,7 +1494,7 @@ async function refreshPrFixStatuses(
   return refreshedStatuses;
 }
 
-function validatePrMatchesCurrentRepository(
+export function validatePrMatchesCurrentRepository(
   target: { canonicalPrUrl: string; owner: string; repo: string },
   repositoryId: string
 ): void {
@@ -1589,20 +1545,6 @@ async function collectPrAdditionalFeedback(
     feedback.push({ prUrl: prStatus.status.pr_url, reviewSummaries, issueComments });
   }
   return feedback;
-}
-
-function getUnresolvedReviewThreads(
-  prStatuses: PrStatusDetail[]
-): Array<{ thread: PrReviewThreadDetail; prUrl: string }> {
-  const unresolvedThreads: Array<{ thread: PrReviewThreadDetail; prUrl: string }> = [];
-  for (const prStatus of prStatuses) {
-    for (const reviewThread of prStatus.reviewThreads ?? []) {
-      if (!reviewThread.thread.is_resolved) {
-        unresolvedThreads.push({ thread: reviewThread, prUrl: prStatus.status.pr_url });
-      }
-    }
-  }
-  return unresolvedThreads;
 }
 
 export async function resolvePrFixTarget(
@@ -1689,7 +1631,8 @@ export async function handlePrFixCommand(
   const target = await resolvePrFixTarget(intent, command);
   const globalOptions = getRootOptions(command);
   const config = await loadEffectiveConfig(globalOptions.config);
-  const noninteractive = options.nonInteractive === true;
+  const unattended = options.unattended === true;
+  const noninteractive = unattended || options.nonInteractive === true;
   const terminalInputEnabled =
     !noninteractive &&
     process.stdin.isTTY === true &&
@@ -1717,15 +1660,38 @@ export async function handlePrFixCommand(
           }
         : undefined,
     callback: async () => {
-      await executePrFixCommand({
-        target,
-        options,
-        config,
-        noninteractive,
-        terminalInputEnabled,
-      });
+      const startedAt = new Date();
+      try {
+        await executePrFixCommand({
+          target,
+          options,
+          config,
+          mode: unattended ? 'unattended' : 'interactive',
+          noninteractive,
+          terminalInputEnabled,
+        });
+      } finally {
+        // Do this also after an error, because the session can fail after it recorded items.
+        if (unattended) {
+          await notifyDecisionsAfterSession(target, startedAt);
+        }
+      }
     },
   });
+}
+
+/** Tell the user about new open decisions. A failure must not hide the result of the session. */
+async function notifyDecisionsAfterSession(target: PrFixTarget, startedAt: Date): Promise<void> {
+  const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
+  try {
+    await notifyNewPrDecisions(
+      getDatabase(),
+      prStatuses.map((detail) => detail.status.pr_url),
+      startedAt
+    );
+  } catch (err) {
+    warn(`Could not write the inbox item for the open decisions: ${err as Error}`);
+  }
 }
 
 export interface PrFixHeadBranchValidationDependencies {
@@ -1785,32 +1751,65 @@ function updatePrFixHeadlessSessionInfo(
   });
 }
 
+/** The executor, model, and effort from the command line options and the `prFix` config. */
+export function resolvePrFixExecutorSettings(
+  options: Pick<PrFixCommandOptions, 'executor' | 'orchestrator' | 'model' | 'effort'>,
+  config: Awaited<ReturnType<typeof loadEffectiveConfig>>
+): { executorName: string; model: string | undefined; effort: string | undefined } {
+  const configured = config.prFix;
+  const executorName =
+    resolveStringOption(options.executor) ??
+    resolveStringOption(options.orchestrator) ??
+    configured?.executor ??
+    config.defaultExecutor ??
+    DEFAULT_EXECUTOR;
+  // A configured prFix model belongs to the configured prFix executor, so do not apply it
+  // when the caller picked a different executor.
+  const configuredModel =
+    !configured?.executor || configured.executor === executorName ? configured?.model : undefined;
+  return {
+    executorName,
+    model:
+      resolveStringOption(options.model) ??
+      configuredModel ??
+      config.models?.execution ??
+      defaultModelForExecutor(executorName, 'execution'),
+    effort: resolveStringOption(options.effort) ?? configured?.effort,
+  };
+}
+
 async function executePrFixCommand({
   target,
   options,
   config,
+  mode,
   noninteractive,
   terminalInputEnabled,
 }: {
   target: PrFixTarget;
   options: PrFixCommandOptions;
   config: Awaited<ReturnType<typeof loadEffectiveConfig>>;
+  mode: PrFixMode;
   noninteractive: boolean;
   terminalInputEnabled: boolean;
 }): Promise<void> {
   const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
-  const unresolvedThreads = getUnresolvedReviewThreads(prStatuses);
+  const hasUnresolvedThreads = prStatuses.some((detail) =>
+    detail.reviewThreads?.some((thread) => !thread.thread.is_resolved)
+  );
+  const additionalFeedback = await collectPrAdditionalFeedback(prStatuses);
+  const work = selectPrFixWork(getDatabase(), prStatuses, additionalFeedback, mode);
 
   // Without unresolved threads, still run when a reviewer requests changes: the resolved
   // threads and the reviews then show what is left to do.
-  const changesRequested =
-    unresolvedThreads.length === 0 ? getChangesRequestedContext(prStatuses) : null;
-  if (unresolvedThreads.length === 0 && !changesRequested) {
-    if (target.kind === 'plan') {
-      log(`Plan ${target.plan.id} has no unresolved PR review threads.`);
-    } else {
-      log(`PR ${target.canonicalPrUrl} has no unresolved PR review threads.`);
-    }
+  const changesRequested = hasUnresolvedThreads ? null : getChangesRequestedContext(prStatuses);
+  if (!work.hasWork && !changesRequested) {
+    const label = target.kind === 'plan' ? `Plan ${target.plan.id}` : `PR ${target.canonicalPrUrl}`;
+    log(
+      hasUnresolvedThreads
+        ? `${label} has no review feedback to handle. All ${work.context.threads.length} unresolved review threads wait for a decision of the user.`
+        : `${label} has no unresolved PR review threads, and no comments or review summaries that are not handled.`
+    );
     return;
   }
   if (changesRequested) {
@@ -1820,8 +1819,6 @@ async function executePrFixCommand({
       `No review threads are unresolved, but ${who} still requests changes. Giving the agent ${changesRequested.resolvedThreads.length} resolved threads as context.`
     );
   }
-
-  const additionalFeedback = await collectPrAdditionalFeedback(prStatuses);
 
   if (target.kind === 'pr') {
     await ensurePrFixHeadBranchPushableOnOrigin(target);
@@ -1836,27 +1833,9 @@ async function executePrFixCommand({
     });
   }
 
+  const unattended = mode === 'unattended';
   const repoRoot = target.repoRoot;
-  const configuredPrFix = config.prFix;
-
-  const executorName =
-    resolveStringOption(options.executor) ??
-    resolveStringOption(options.orchestrator) ??
-    configuredPrFix?.executor ??
-    config.defaultExecutor ??
-    DEFAULT_EXECUTOR;
-  // A configured prFix model belongs to the configured prFix executor, so do not apply it
-  // when the caller picked a different executor.
-  const configuredPrFixModel =
-    !configuredPrFix?.executor || configuredPrFix.executor === executorName
-      ? configuredPrFix?.model
-      : undefined;
-  const model =
-    resolveStringOption(options.model) ??
-    configuredPrFixModel ??
-    config.models?.execution ??
-    defaultModelForExecutor(executorName, 'execution');
-  const effort = resolveStringOption(options.effort) ?? configuredPrFix?.effort;
+  const { executorName, model, effort } = resolvePrFixExecutorSettings(options, config);
 
   let currentBaseDir = repoRoot;
   let currentPlanFile = target.kind === 'plan' ? (target.planPath ?? '') : '';
@@ -1980,9 +1959,11 @@ async function executePrFixCommand({
       model,
       noninteractive: noninteractive ? true : undefined,
       terminalInput: terminalInputEnabled,
-      closeTerminalInputOnResult: false,
-      endSessionTool: true,
-      disableInactivityTimeout: true,
+      // An unattended session has one turn. It must end also when the agent does not call a tool
+      // for that, and when the agent stops to respond.
+      closeTerminalInputOnResult: unattended,
+      endSessionTool: !unattended,
+      disableInactivityTimeout: !unattended,
       timEnvironment,
     };
 
@@ -2000,12 +1981,15 @@ async function executePrFixCommand({
       buildPrFixExecutorOptions(executorName, effort, config)
     );
 
+    const prUrlsWithWork = new Set(
+      [...work.threads, ...work.feedback.filter(hasFeedback)].map(({ prUrl }) => prUrl)
+    );
     let rebaseStatus: PrFixRebaseStatus | undefined;
     if (target.kind === 'pr') {
       // The base branch was already fetched during workspace setup.
       rebaseStatus = await detectPrFixRebaseStatus(currentBaseDir, target.baseBranch);
     } else {
-      const planBaseBranch = getPlanPrFixBaseBranch(target.prStatuses);
+      const planBaseBranch = getPlanPrFixBaseBranch(target.prStatuses, prUrlsWithWork);
       if (planBaseBranch && (await fetchRemoteBranch(currentBaseDir, planBaseBranch))) {
         rebaseStatus = await detectPrFixRebaseStatus(currentBaseDir, planBaseBranch);
       }
@@ -2015,23 +1999,43 @@ async function executePrFixCommand({
       getDatabase(),
       target.kind === 'plan' ? target.prStatuses : [target.prStatus]
     );
+    if (!shouldUseWorkspace) {
+      // Workspace setup does this for workspaces. It keeps the record files out of commits.
+      await ensureMaterializeDir(currentBaseDir);
+    }
+    const jobId = getCurrentHeadlessJobId();
+    const promptOptions: ReviewThreadFixPromptOptions = {
+      mode,
+      context: work.context,
+      recordTargets: prStatuses.map(({ status }) => ({
+        prUrl: status.pr_url,
+        inputPath: path.join(
+          currentBaseDir,
+          TMP_DIR,
+          `pr-fix-items-${status.pr_number}-${jobId ?? process.pid}.json`
+        ),
+        jobId,
+      })),
+      endSessionTool: !unattended,
+      changesRequested: changesRequested ?? undefined,
+    };
     const fixPrompt =
       target.kind === 'plan'
         ? buildReviewThreadFixPrompt(
             target.plan,
-            unresolvedThreads,
-            additionalFeedback,
+            work.threads,
+            work.feedback,
             rebaseStatus,
             knownStackedBranches,
-            { endSessionTool: true, changesRequested: changesRequested ?? undefined }
+            promptOptions
           )
         : buildPrReviewThreadFixPrompt(
             target,
-            unresolvedThreads,
-            additionalFeedback,
+            work.threads,
+            work.feedback,
             rebaseStatus,
             knownStackedBranches,
-            { endSessionTool: true, changesRequested: changesRequested ?? undefined }
+            promptOptions
           );
 
     if (target.kind === 'plan') {

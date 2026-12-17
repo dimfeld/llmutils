@@ -15,7 +15,7 @@ export interface ActivityJob extends JobRow {
 /** Job types whose natural output is a generated review guide. */
 const REVIEW_JOB_TYPES = new Set(['review', 'review-guide', 'autoreview']);
 /** Job types whose natural output is the created/updated pull request. */
-const PR_JOB_TYPES = new Set(['pr-create', 'pr-fix', 'ci-fix']);
+const PR_JOB_TYPES = new Set(['pr-create', 'pr-fix', 'pr-decide', 'ci-fix']);
 
 function reviewHref(job: JobRow, reviewId: number): string | null {
   if (job.project_id == null) {

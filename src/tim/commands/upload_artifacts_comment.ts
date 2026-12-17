@@ -8,6 +8,7 @@ import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 
 import { formatByteSize } from '../../common/formatting.js';
+import { PLAN_ARTIFACTS_MARKER_PREFIX } from '../../common/github/comment_markers.js';
 
 const GITHUB_COMMENT_BODY_LIMIT = 65_536;
 const TRUNCATION_NOTICE =
@@ -50,7 +51,7 @@ interface PreparedReportMarkdown {
 }
 
 export function buildPlanArtifactsCommentMarker(planUuid: string): string {
-  return `<!-- tim:plan-artifacts:${planUuid} -->`;
+  return `${PLAN_ARTIFACTS_MARKER_PREFIX}${planUuid} -->`;
 }
 
 export function isReportArtifactFilename(filename: string): boolean {

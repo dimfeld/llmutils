@@ -2127,9 +2127,71 @@ prCommand
   .option('--no-workspace-sync', 'Disable automatic workspace round-trip sync')
   .option('--non-interactive', 'No user prompts')
   .option('--no-terminal-input', 'Disable terminal input')
+  .addOption(
+    new Option(
+      '--unattended',
+      'Handle the clear items, record the items that need a decision, and end without user input'
+    ).hideHelp()
+  )
   .action(async (planIdOrPr, options, command) => {
     const { handlePrFixCommand } = await import('./commands/pr.js');
     await handlePrFixCommand(planIdOrPr, options, command).catch(handleCommandError);
+  });
+
+prCommand
+  .command('decide [pr]')
+  .description(
+    'Decide the open review items of a PR and of the PRs below it in its stack, and apply the decisions with an AI agent. Without an argument, use the PR of the current branch.'
+  )
+  .addOption(
+    new Option('-x, --executor <name>', 'The executor to use').choices(['claude-code', 'codex-cli'])
+  )
+  .option('-m, --model <model>', 'Model override')
+  .addOption(
+    new Option('--effort <level>', 'Reasoning effort override').choices([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+  )
+  .option('--aw, --auto-workspace', 'Auto-select or create a workspace')
+  .option('-w, --workspace <name>', 'Use a specific workspace')
+  .option('--nw, --new-workspace', 'Create a new workspace instead of reusing an existing one')
+  .option('--no-workspace-sync', 'Disable automatic workspace round-trip sync')
+  .option('--no-terminal-input', 'Disable terminal input')
+  .action(async (pr, options, command) => {
+    const { handlePrDecideCommand } = await import('./commands/pr_decide.js');
+    await handlePrDecideCommand(pr, options, command).catch(handleCommandError);
+  });
+
+prCommand
+  .command('draft-prep-stats')
+  .description('Show how long draft PRs take from the agent run to prepared, ready, and merged')
+  .action(async () => {
+    const { handlePrDraftPrepStatsCommand } = await import('./commands/pr_draft_prep_stats.js');
+    try {
+      handlePrDraftPrepStatsCommand();
+    } catch (err) {
+      handleCommandError(err);
+    }
+  });
+
+prCommand
+  .command('record-fix-items <pr>', { hidden: true })
+  .description('Store the review items that a PR fix session handled')
+  .requiredOption('--input <file>', 'JSON file with the items')
+  .option(
+    '--update-items',
+    'Replace only the items with the same source key and number, and keep the other items'
+  )
+  .option('--job-id <id>', 'Job of the session that handled the items', (value: string) =>
+    Number(value)
+  )
+  .action(async (pr, options) => {
+    const { handlePrRecordFixItemsCommand } = await import('./commands/pr_fix_items.js');
+    await handlePrRecordFixItemsCommand(pr, options).catch(handleCommandError);
   });
 
 prCommand
@@ -2256,6 +2318,11 @@ const prReviewGuideCommentCommand = prCommand
       '--trigger-label <name>',
       'PR label that requested the review; it is removed when the review is posted'
     ).hideHelp()
+  )
+  .addOption(
+    new Option('--run-id <id>', 'Run record that the process that started this command made')
+      .argParser((value: string) => Number(value))
+      .hideHelp()
   )
   .option('--no-terminal-input', 'Disable terminal input')
   .option('--non-interactive', 'No user prompts')

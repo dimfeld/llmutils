@@ -275,6 +275,7 @@ async function executeCodexStepViaAppServerInternal(
   const approvalHandler = createApprovalHandler({
     sandboxAllowsFileWrites: !allowAllTools,
     writableRoots,
+    ...(options?.noninteractive === true ? { noninteractive: true } : {}),
   });
 
   let connection: CodexAppServerConnection | undefined;

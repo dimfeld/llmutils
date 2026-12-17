@@ -117,11 +117,22 @@ transport, and later replacement-thread failures keep their real errors, so a
 crashed or unreachable app-server is not misreported as an out-of-date Codex
 CLI. The original error is preserved as the `cause` for diagnostics.
 
+### Sessions without user input
+
+A planning-mode run normally uses the app-server mode `chat-session`, which stays open
+after a turn while the web UI or a terminal can send input. When
+`ExecutorCommonOptions.closeTerminalInputOnResult` is `true`, the run uses
+`single-turn` and ends after its first turn. `tim pr fix --unattended` uses this.
+
+When `ExecutorCommonOptions.noninteractive` is `true`, bare and planning runs decline
+each approval request that is not allowed automatically, and log the request. Without
+this, the prompt would wait forever.
+
 ### Runner-owned `EndTimSession` tool
 
 `CodexStepOptions.endSessionTool` (set from `ExecutorCommonOptions.endSessionTool`
 and passed through bare/planning mode) lets the agent of an interactive top-level
-session (`tim pr fix`, `tim pr fix-ci`, `tim pr rebase`) end its own session. The
+session (`tim pr fix`, `tim pr decide`, `tim pr fix-ci`, `tim pr rebase`) end its own session. The
 shared contract (name, description, strict `{ reason }` schema, and result text)
 is in `src/tim/executors/shared/end_session_tool.ts`; the Codex provider is in
 `src/tim/executors/codex_cli/end_session_dynamic_tool.ts`.

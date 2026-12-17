@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import PrDecisionsSection from '$lib/components/PrDecisionsSection.svelte';
   import PrMergedBadge from '$lib/components/PrMergedBadge.svelte';
   import ShepherdBotActivity from '$lib/components/ShepherdBotActivity.svelte';
   import ShepherdBotPanel from '$lib/components/ShepherdBotPanel.svelte';
@@ -9,6 +10,7 @@
   import { getShepherdPrs, refreshProjectPrs } from '$lib/remote/project_prs.remote.js';
   import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { isPrFixSessionChange } from '$lib/utils/pr_fix_events.js';
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
   import { buildShepherdList, groupPrsByMergedDay } from '$lib/utils/pr_shepherd.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
@@ -75,7 +77,11 @@
 
   onMount(() => {
     return sessionManager.onEvent((eventName, event) => {
-      if (eventName === 'pr:updated' && shouldRefreshProjectPrs(event, projectId)) {
+      // A fix session changes the number of open decisions of a prepared draft.
+      if (
+        (eventName === 'pr:updated' && shouldRefreshProjectPrs(event, projectId)) ||
+        isPrFixSessionChange(eventName, event)
+      ) {
         getShepherdPrs({ projectId }).refresh();
       }
     });
@@ -99,7 +105,7 @@
           <h1 class="text-lg font-semibold text-foreground">PR Shepherd</h1>
           <p class="text-xs text-muted-foreground">
             {watchedCount} watched PR{watchedCount === 1 ? '' : 's'}. Your PRs are added when they
-            become ready for review.
+            become ready for review. Drafts are added when their preparation starts.
           </p>
         </div>
         <button
@@ -115,6 +121,8 @@
       {#if refreshError}
         <p class="text-xs text-amber-600 dark:text-amber-400">{refreshError}</p>
       {/if}
+
+      <PrDecisionsSection {projectId} {projectNamesById} />
 
       {#if !isAllProjects}
         <ShepherdBotPanel projectId={Number(projectId)} />

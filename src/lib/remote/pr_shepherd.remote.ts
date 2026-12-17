@@ -20,7 +20,12 @@ import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
 import { spawnPrRebaseForPrProcess } from '$lib/server/plan_actions.js';
 import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '$lib/server/pr_shepherd.js';
 import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
-import { getSessionManager, getShepherdBotRunner } from '$lib/server/session_context.js';
+import { retryDraftPreparation } from '$lib/server/draft_preparation.js';
+import {
+  getDraftPreparationRunner,
+  getSessionManager,
+  getShepherdBotRunner,
+} from '$lib/server/session_context.js';
 import {
   addStackPathToShepherdBot,
   removeStackFromShepherdBot,
@@ -213,6 +218,21 @@ export const markPrReadyForReview = command(
     }
     notifyPrChanged(db, projectId, pr.status.pr_url);
     return { draft: false };
+  }
+);
+
+/** Continue a failed draft preparation. */
+export const retryPrDraftPreparation = command(
+  prTargetSchema,
+  async ({ projectId, prNumber }): Promise<void> => {
+    const { db } = await getServerContext();
+    const pr = await loadOwnOpenPr(projectId, prNumber);
+    const result = retryDraftPreparation(db, pr.status.id);
+    if (!result.success) {
+      error(400, result.error);
+    }
+    getDraftPreparationRunner()?.kick();
+    notifyPrChanged(db, projectId, pr.status.pr_url);
   }
 );
 

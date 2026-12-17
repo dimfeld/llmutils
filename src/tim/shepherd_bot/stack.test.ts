@@ -4,7 +4,11 @@ import type { Database } from 'bun:sqlite';
 import type { PrStackEntry, StackablePr } from '../../lib/utils/pr_shepherd.js';
 import { upsertBranchMergeRequirements } from '../db/branch_merge_requirements.js';
 import { openDatabase } from '../db/database.js';
-import { getStackedBranchesAbovePr, loadOpenStacksForRepo } from './stack.js';
+import {
+  getStackedBranchesAbovePr,
+  getStackedBranchesOutsidePath,
+  loadOpenStacksForRepo,
+} from './stack.js';
 import { addFixturePr, FIXTURE_OWNER, FIXTURE_REPO } from './test_fixtures.js';
 
 function entry(
@@ -46,6 +50,39 @@ describe('getStackedBranchesAbovePr', () => {
     expect(getStackedBranchesAbovePr(stack, 3)).toEqual([]);
     expect(getStackedBranchesAbovePr(stack, 99)).toEqual([]);
     expect(getStackedBranchesAbovePr([], 1)).toEqual([]);
+  });
+});
+
+describe('getStackedBranchesOutsidePath', () => {
+  test('returns the branches above the PR and the siblings with their branches', () => {
+    // main <- a (1) <- b (2) <- e (5), and a <- c (3) <- c2 (4)
+    const stack = [
+      entry(1, 'a', 'main', 0),
+      entry(2, 'b', 'a', 1),
+      entry(5, 'e', 'b', 2),
+      entry(3, 'c', 'a', 1),
+      entry(4, 'c2', 'c', 2),
+    ];
+    expect(getStackedBranchesOutsidePath(stack, 2)).toEqual([
+      { headBranch: 'c', baseBranch: 'a' },
+      { headBranch: 'e', baseBranch: 'b' },
+      { headBranch: 'c2', baseBranch: 'c' },
+    ]);
+    expect(getStackedBranchesOutsidePath(stack, 99)).toEqual([]);
+  });
+
+  test('returns only the branches above the PR in a linear stack', () => {
+    const stack = [
+      entry(1, 'a', 'main', 0),
+      entry(2, 'b', 'a', 1),
+      entry(3, 'c', 'b', 2),
+      entry(4, 'd', 'c', 3),
+    ];
+    for (const prNumber of [1, 2, 3, 4]) {
+      expect(getStackedBranchesOutsidePath(stack, prNumber)).toEqual(
+        getStackedBranchesAbovePr(stack, prNumber)
+      );
+    }
   });
 });
 

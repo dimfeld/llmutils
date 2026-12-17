@@ -18,6 +18,7 @@
   import type { PageData } from './$types';
   import type { ProjectSidebarVisibility } from '$lib/server/db_queries.js';
   import ProjectVisibilityManager from '$lib/components/ProjectVisibilityManager.svelte';
+  import { isDraftPreparationEnabled } from '$tim/draft_preparation/settings.js';
   import SidebarVisibilityControl from '$lib/components/SidebarVisibilityControl.svelte';
   import {
     readReviewGuideVirtualizationPreference,
@@ -49,6 +50,7 @@
       maxConcurrent: null,
     }
   );
+  let serverDraftPreparation = $derived(isDraftPreparationEnabled(data.settings.draftPreparation));
   let baseRevisions = $derived({
     featured: data.settingMetadata.featured?.revision ?? 0,
     sidebarVisibility: data.settingMetadata.sidebarVisibility?.revision ?? 0,
@@ -56,6 +58,7 @@
     color: data.settingMetadata.color?.revision ?? 0,
     branchPrefix: data.settingMetadata.branchPrefix?.revision ?? 0,
     autoRun: data.settingMetadata.autoRun?.revision ?? 0,
+    draftPreparation: data.settingMetadata.draftPreparation?.revision ?? 0,
   });
 
   let featured = $derived(serverFeatured);
@@ -64,6 +67,7 @@
   let color = $derived(serverColor);
   let branchPrefix = $derived(serverBranchPrefix);
   let autoRunEnabled = $derived(serverAutoRun.enabled);
+  let draftPreparation = $derived(serverDraftPreparation);
   let autoRunMaxConcurrent = $derived(
     serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent)
   );
@@ -87,6 +91,7 @@
       abbreviation !== serverAbbreviation ||
       color !== serverColor ||
       branchPrefix !== serverBranchPrefix ||
+      draftPreparation !== serverDraftPreparation ||
       autoRunEnabled !== serverAutoRun.enabled ||
       autoRunMaxConcurrent !==
         (serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent))
@@ -168,6 +173,14 @@
           setting: 'autoRun',
           value: { enabled: autoRunEnabled, maxConcurrent },
           baseRevision: baseRevisions.autoRun,
+        });
+      }
+
+      if (draftPreparation !== serverDraftPreparation) {
+        updates.push({
+          setting: 'draftPreparation',
+          value: { enabled: draftPreparation },
+          baseRevision: baseRevisions.draftPreparation,
         });
       }
 
@@ -353,6 +366,22 @@
               class="w-40"
             />
           </div>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-border p-4">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <Label for="draft-preparation-toggle" class="text-sm font-medium text-foreground"
+              >Draft Preparation</Label
+            >
+            <p class="text-sm text-muted-foreground">
+              When an agent run ends with a draft PR, tim posts one review and runs one unattended
+              fix session for it. Review items that need your decision stay open. This runs on the
+              machine that ran the agent, while its web server runs.
+            </p>
+          </div>
+          <Switch id="draft-preparation-toggle" bind:checked={draftPreparation} />
         </div>
       </div>
 

@@ -16,8 +16,8 @@ import {
 import { resolveGitHubToken } from '$common/github/token.js';
 import { getGitHubUsername } from '$common/github/user.js';
 import type { TimConfig } from '$tim/configSchema.js';
-import { upsertInboxItem } from '$tim/db/inbox_item.js';
 import { reconcileDeadJobs } from '$tim/db/job.js';
+import { getUnresolvedPrFixThreadStates } from '$tim/db/pr_fix_item.js';
 import { getPrShepherd, listBotEnabledShepherdPrs } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl, type PrStatusDetail, type PrStatusRow } from '$tim/db/pr_status.js';
 import {
@@ -42,12 +42,11 @@ import {
 } from '$tim/db/shepherd_bot.js';
 import { resolveShepherdBotSettings } from '$tim/shepherd_bot/settings.js';
 import { getActiveMergeQueueRemoval } from '$tim/shepherd_bot/snapshot.js';
-import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
+import { SHEPHERD_BOT_FIX_COMMANDS } from '$tim/shepherd_bot/fix_commands.js';
 import {
   enqueueShepherdBotSessionEnded,
   enqueueShepherdBotTriggerForJob,
   getProjectIdForPrStatus,
-  SHEPHERD_BOT_FIX_COMMANDS,
 } from '$tim/shepherd_bot/triggers.js';
 import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
 import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
@@ -55,7 +54,7 @@ import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
 import { isCiFixEligibleForUsername } from './ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from './ci_ignored_checks.js';
 import { getPrimaryWorkspacePath } from './db_queries.js';
-import { clearPrLaunchLock, isPrLaunching, setPrLaunchLock } from './launch_lock.js';
+import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
 import {
   spawnCiFixForPrProcess,
   spawnPrFixForPrProcess,
@@ -64,6 +63,7 @@ import {
   type SpawnTargetProcessResult,
 } from './plan_actions.js';
 import type { SessionData, SessionManager } from './session_manager.js';
+import { isStackBusy, stackUrlsForPr } from './stack_sessions.js';
 
 const TICK_INTERVAL_MS = 15_000;
 const INITIAL_DELAY_MS = 10_000;
@@ -151,7 +151,7 @@ async function defaultLaunchFix(
     case 'ci_fix':
       return spawnCiFixForPrProcess(prUrl, cwd);
     case 'pr_fix':
-      return spawnPrFixForPrProcess(prUrl, cwd);
+      return spawnPrFixForPrProcess(prUrl, cwd, { unattended: true });
     case 'pr_rebase':
       return spawnPrRebaseForPrProcess(prUrl, cwd);
     default: {
@@ -165,16 +165,17 @@ function isFixKind(kind: string): kind is ShepherdBotFixKind {
   return kind === 'ci_fix' || kind === 'pr_fix' || kind === 'pr_rebase';
 }
 
-/** The PR URLs of the open stack that contains the PR, or only the PR when it is not open. */
-function stackUrlsForPr(db: Database, detail: PrStatusDetail): string[] {
-  const stack = findOpenStackForPr(db, detail.status);
-  return stack.length > 0 ? stack.map((entry) => entry.pr.status.pr_url) : [detail.status.pr_url];
-}
-
-function unresolvedThreadKey(detail: PrStatusDetail): string {
-  return (detail.reviewThreads ?? [])
-    .filter((thread) => !thread.thread.is_resolved)
-    .map((thread) => thread.thread.thread_id)
+/**
+ * The unresolved threads that a PR fix session can handle, as a key. Threads that wait for a
+ * decision of the user are not in the key. A new comment on a thread that a session handled
+ * before gives a new key, so that the thread can be handled again.
+ */
+function actionableThreadKey(db: Database, detail: PrStatusDetail): string {
+  return getUnresolvedPrFixThreadStates(db, detail)
+    .filter((state) => !state.held)
+    .map((state) =>
+      state.newCommentAt ? `${state.threadId}@${state.newCommentAt}` : state.threadId
+    )
     .sort()
     .join(',');
 }
@@ -272,6 +273,9 @@ export class ShepherdBotRunner {
     if (!prUrl) {
       return;
     }
+    if (command === 'pr-fix') {
+      this.emitInboxUpdateForPr(prUrl);
+    }
     try {
       const now = this.now();
       const since = new Date(now.getTime() - SESSION_END_BACKUP_WINDOW_MS).toISOString();
@@ -281,6 +285,19 @@ export class ShepherdBotRunner {
       enqueueShepherdBotSessionEnded(this.db, { command, prUrl, outcome: 'unknown' }, now);
     } catch (err) {
       console.warn(`[shepherd_bot] Failed to handle the end of a session for ${prUrl}`, err);
+    }
+  }
+
+  /**
+   * An unattended PR fix session writes its inbox item in its own process, so the web UI does
+   * not know about it. Refresh the inbox when the session ends.
+   */
+  private emitInboxUpdateForPr(prUrl: string): void {
+    const sessionManager = this.getSessionManager();
+    const status = getPrStatusByUrl(this.db, prUrl)?.status;
+    const projectId = status ? getProjectIdForPrStatus(this.db, status) : null;
+    if (projectId !== null && sessionManager?.hasInboxUpdateListeners()) {
+      sessionManager.emitInboxUpdate([projectId]);
     }
   }
 
@@ -349,7 +366,7 @@ export class ShepherdBotRunner {
         );
         if (
           cancelled.length === 0 ||
-          this.isStackBusy([status.pr_url], sessionManager) ||
+          isStackBusy([status.pr_url], sessionManager) ||
           countLaunchedShepherdBotActions(this.db, {
             prStatusId: status.id,
             kind: 'rerun_checks',
@@ -447,17 +464,6 @@ export class ShepherdBotRunner {
     }
   }
 
-  private isStackBusy(
-    urls: readonly string[],
-    sessionManager: ShepherdBotSessionManager | null
-  ): boolean {
-    return urls.some(
-      (url) =>
-        isPrLaunching(url) ||
-        sessionManager?.hasActiveSessionForPr(url, [...SHEPHERD_BOT_FIX_COMMANDS]).active === true
-    );
-  }
-
   /** Hold a trigger while a fix session runs in its PR's stack. The session end wakes the bot. */
   private isTriggerHeld(
     trigger: ShepherdBotTriggerRow,
@@ -470,7 +476,7 @@ export class ShepherdBotRunner {
     if (!detail) {
       return false;
     }
-    return this.isStackBusy(stackUrlsForPr(this.db, detail), sessionManager);
+    return isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager);
   }
 
   private async maybeStartRun(
@@ -564,13 +570,9 @@ export class ShepherdBotRunner {
       return username;
     };
 
-    const inboxProjectIds = new Set<number>();
     for (const action of actions) {
       try {
-        const projectId = await this.executeAction(action, sessionManager, resolveUsername);
-        if (projectId !== null) {
-          inboxProjectIds.add(projectId);
-        }
+        await this.executeAction(action, sessionManager, resolveUsername);
       } catch (err) {
         console.warn(`[shepherd_bot] Failed to execute action ${action.id}`, err);
         updateShepherdBotAction(this.db, action.id, {
@@ -579,21 +581,15 @@ export class ShepherdBotRunner {
         });
       }
     }
-
-    if (inboxProjectIds.size > 0 && sessionManager?.hasInboxUpdateListeners()) {
-      sessionManager.emitInboxUpdate([...inboxProjectIds].sort((a, b) => a - b));
-    }
   }
 
-  /** Returns the project ID when the action wrote an inbox item. */
   private async executeAction(
     action: ShepherdBotActionRow,
     sessionManager: ShepherdBotSessionManager | null,
     resolveUsername: () => Promise<string | null>
-  ): Promise<number | null> {
-    const reject = (result: string): null => {
+  ): Promise<void> {
+    const reject = (result: string): void => {
       updateShepherdBotAction(this.db, action.id, { status: 'rejected', result });
-      return null;
     };
 
     if (!isFixKind(action.kind)) {
@@ -615,7 +611,7 @@ export class ShepherdBotRunner {
 
     // One session for each stack at a time. Fixes in different levels of one stack at the
     // same time would make the branches diverge.
-    if (this.isStackBusy(stackUrlsForPr(this.db, detail), sessionManager)) {
+    if (isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager)) {
       return reject('A session is already running in this stack');
     }
 
@@ -692,9 +688,12 @@ export class ShepherdBotRunner {
         break;
       }
       case 'pr_fix':
-        dedupeKey = unresolvedThreadKey(detail);
-        if (!dedupeKey) {
+        if (!detail.reviewThreads?.some((thread) => !thread.thread.is_resolved)) {
           return reject('The PR has no unresolved review threads');
+        }
+        dedupeKey = actionableThreadKey(this.db, detail);
+        if (!dedupeKey) {
+          return reject('All unresolved review threads wait for a decision of the user');
         }
         if (
           countLaunchedShepherdBotActions(this.db, {
@@ -727,7 +726,7 @@ export class ShepherdBotRunner {
     if (!result.success) {
       clearPrLaunchLock(prUrl);
       updateShepherdBotAction(this.db, action.id, { status: 'failed', result: result.error });
-      return null;
+      return;
     }
     if (result.earlyExit) {
       clearPrLaunchLock(prUrl);
@@ -737,22 +736,6 @@ export class ShepherdBotRunner {
       result: 'Session started',
       dedupeKey,
     });
-
-    if (action.kind !== 'pr_fix') {
-      return null;
-    }
-    // The PR fix session asks the user about each comment, so the user must know about it.
-    upsertInboxItem(this.db, {
-      projectId: action.project_id,
-      kind: 'shepherd_bot',
-      prUrl,
-      prNumber: detail.status.pr_number,
-      repo: `${detail.status.owner}/${detail.status.repo}`,
-      prTitle: detail.status.title,
-      actor: 'tim',
-      summary: `The shepherd bot started a PR fix session for #${detail.status.pr_number}. It is waiting for your input on the review comments.`,
-    });
-    return action.project_id;
   }
 }
 

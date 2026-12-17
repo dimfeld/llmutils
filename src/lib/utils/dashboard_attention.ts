@@ -128,6 +128,7 @@ const AGENT_FINISHED_COMMANDS = new Set([
   'pr-split',
   'pr-stack',
   'pr-fix',
+  'pr-decide',
   'ci-fix',
   'pr-rebase',
 ]);
@@ -141,6 +142,7 @@ const RUNNING_NOW_INCLUDED_NONINTERACTIVE_COMMANDS = new Set([
   'pr-split',
   'pr-stack',
   'pr-fix',
+  'pr-decide',
   'ci-fix',
   'pr-rebase',
 ]);

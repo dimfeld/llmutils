@@ -8,6 +8,7 @@ import {
   partitionIssuesForSubmission,
   submitPrReview,
 } from '../../common/github/pr_reviews.js';
+import { AUTO_REVIEW_MARKER } from '../../common/github/review_guide_comment_marker.js';
 import { log, warn } from '../../logging.js';
 import type { TimConfig } from '../configSchema.js';
 import {
@@ -21,9 +22,6 @@ import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { formatReviewIssuesMarkdown } from './review_pr.js';
 import type { PrReviewMetadata } from './review_pr_prompt.js';
 import { runReviewGuideWorkflow } from './review_workflow.js';
-
-/** Hidden marker on automatic reviews so they can be told apart from human reviews. */
-export const AUTO_REVIEW_MARKER = '<!-- tim:pr-auto-review -->';
 
 const SEVERITY_ORDER = ['critical', 'major', 'minor', 'info'] as const;
 

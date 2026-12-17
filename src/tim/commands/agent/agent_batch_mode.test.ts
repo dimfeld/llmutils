@@ -39,6 +39,7 @@ const {
   detectExistingPrUrlSpy,
   autoUploadArtifactsToPrSpy,
   runPrStackingSpy,
+  requestDraftPreparationSpy,
 } = vi.hoisted(() => {
   const executorExecuteSpy = vi.fn(async () => {});
   return {
@@ -79,7 +80,12 @@ const {
     autoCreatePrForPlanSpy: vi.fn(async () => null),
     detectExistingPrUrlSpy: vi.fn(async () => null),
     autoUploadArtifactsToPrSpy: vi.fn(async () => null),
-    runPrStackingSpy: vi.fn(async () => ({ ran: true, changedLines: 500 })),
+    runPrStackingSpy: vi.fn(async () => ({
+      ran: true,
+      changedLines: 500,
+      prUrls: ['https://github.com/acme/repo/pull/20'],
+    })),
+    requestDraftPreparationSpy: vi.fn(async () => {}),
   };
 });
 
@@ -199,6 +205,10 @@ vi.mock('../upload_artifacts.js', () => ({
 
 vi.mock('../../pr_stacking/runner.js', () => ({
   runPrStacking: runPrStackingSpy,
+}));
+
+vi.mock('../../draft_preparation/request.js', () => ({
+  requestDraftPreparation: requestDraftPreparationSpy,
 }));
 
 vi.mock('../../plans.js', () => {
@@ -356,7 +366,12 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     autoUploadArtifactsToPrSpy.mockClear();
     autoUploadArtifactsToPrSpy.mockResolvedValue(null);
     runPrStackingSpy.mockClear();
-    runPrStackingSpy.mockResolvedValue({ ran: true, changedLines: 500 });
+    runPrStackingSpy.mockResolvedValue({
+      ran: true,
+      changedLines: 500,
+      prUrls: ['https://github.com/acme/repo/pull/20'],
+    });
+    requestDraftPreparationSpy.mockClear();
     (removePlanAssignment as ReturnType<typeof vi.fn>).mockClear();
     resetShutdownState();
 
@@ -2996,6 +3011,66 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
       expect(detectExistingPrUrlSpy).toHaveBeenCalledWith('feature/my-branch', tempDir);
       expect(runPrStackingSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe('draft preparation request', () => {
+      const MAIN_PR = 'https://github.com/acme/repo/pull/20';
+      const LOWER_PR = 'https://github.com/acme/repo/pull/21';
+
+      async function runFinishedPlan(config: Record<string, unknown>): Promise<void> {
+        await createPlanFile({
+          status: 'needs_review',
+          branch: 'feature/my-branch',
+          tasks: [donePlanTask],
+        });
+        loadEffectiveConfigSpy.mockResolvedValue({
+          models: { execution: 'test-model' },
+          postApplyCommands: [],
+          ...config,
+        });
+        await timAgent(1, { log: false, nonInteractive: true, finalReview: false } as any, {});
+      }
+
+      function expectRequest(prUrls: string[] | null): void {
+        expect(requestDraftPreparationSpy).toHaveBeenCalledTimes(1);
+        expect(requestDraftPreparationSpy).toHaveBeenCalledWith({
+          plan: expect.objectContaining({ status: 'needs_review', branch: 'feature/my-branch' }),
+          prUrls,
+          baseDir: tempDir,
+        });
+      }
+
+      test('has all PRs of the split, after the split', async () => {
+        detectExistingPrUrlSpy.mockResolvedValue(MAIN_PR);
+        runPrStackingSpy.mockResolvedValue({
+          ran: true,
+          changedLines: 500,
+          prUrls: [MAIN_PR, LOWER_PR],
+        });
+        await runFinishedPlan({ prStacking: { autoStack: true, minChangedLines: 400 } });
+
+        expectRequest([MAIN_PR, LOWER_PR]);
+        expect(runPrStackingSpy.mock.invocationCallOrder[0]).toBeLessThan(
+          requestDraftPreparationSpy.mock.invocationCallOrder[0]!
+        );
+      });
+
+      test('has only the original PR when the split fails', async () => {
+        detectExistingPrUrlSpy.mockResolvedValue(MAIN_PR);
+        runPrStackingSpy.mockRejectedValueOnce(new Error('force push failed'));
+        await runFinishedPlan({ prStacking: { autoStack: true, minChangedLines: 400 } });
+        expectRequest([MAIN_PR]);
+      });
+
+      test('has no PR when the run did not find one', async () => {
+        await runFinishedPlan({});
+        expectRequest(null);
+      });
+
+      test('is not made in the squash-rebase workflow', async () => {
+        await runFinishedPlan({ developmentWorkflow: 'squash-rebase' });
+        expect(requestDraftPreparationSpy).not.toHaveBeenCalled();
+      });
     });
 
     test('treats PR stacking failure as non-fatal', async () => {

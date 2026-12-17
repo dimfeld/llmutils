@@ -51,7 +51,8 @@ vi.mock('./review_workflow.js', () => ({
   ),
 }));
 
-import { AUTO_REVIEW_MARKER, runAutomaticPrReview } from './review_guide_auto_review.js';
+import { AUTO_REVIEW_MARKER } from '../../common/github/review_guide_comment_marker.js';
+import { runAutomaticPrReview } from './review_guide_auto_review.js';
 
 const PR_URL = 'https://github.com/acme/repo/pull/42';
 

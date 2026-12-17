@@ -93,6 +93,19 @@ describe('project settings remote actions', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  test('saves the draftPreparation setting and rejects an invalid value', async () => {
+    const save = (value: unknown): Promise<unknown> =>
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'draftPreparation',
+        value,
+        baseRevision: 0,
+      });
+    await expect(save({ enabled: 'yes' })).rejects.toMatchObject({ status: 400 });
+    await save({ enabled: true });
+    expect(getProjectSetting(currentDb, projectId, 'draftPreparation')).toEqual({ enabled: true });
+  });
+
   test('stores the local runner node with an enabled automatic queue', async () => {
     currentConfig = { sync: { nodeId: 'node-a' } } as TimConfig;
     await invokeCommand(updateProjectSetting, {

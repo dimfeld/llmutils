@@ -9,6 +9,7 @@ import {
   getStackedBranchesAbovePr,
   type StackedBranch,
 } from '../shepherd_bot/stack.js';
+import type { PrFixMode } from './pr_fix_items.js';
 
 export interface PrFixRebaseStatus {
   /** Base branch that has commits the PR branch does not contain. */
@@ -32,23 +33,29 @@ const REBASE_FIX_KIND_TEXT = {
 export const PUSH_AFTER_REBASE_RULE =
   'Push every branch that you rebase, including stacked branches, without asking for confirmation. See "Pushing Rebased Branches" below.';
 
-/**
- * Variant of PUSH_AFTER_REBASE_RULE for review fixes, where the agent pushes only one time,
- * after it handles all of the review feedback.
- */
-export const PUSH_AFTER_REBASE_DEFERRED_RULE =
-  'Push every branch that you rebase, including stacked branches, without asking for confirmation, but only when you push the review fixes after all of the review feedback is handled. See "Pushing Rebased Branches" below.';
+/** When the review fixes are pushed. The agent pushes them only one time. */
+const REVIEW_FIX_PUSH_TIME: Record<PrFixMode, string> = {
+  interactive: 'after all of the review feedback is handled',
+  unattended: 'after all of the automatic fixes are committed',
+};
+
+/** Variant of PUSH_AFTER_REBASE_RULE for review fixes, where the agent pushes only one time. */
+export function buildPushAfterRebaseDeferredRule(mode: PrFixMode): string {
+  return `Push every branch that you rebase, including stacked branches, without asking for confirmation, but only when you push the review fixes ${REVIEW_FIX_PUSH_TIME[mode]}. See "Pushing Rebased Branches" below.`;
+}
 
 /**
  * Instructions to push every branch that the agent rebases. Skills that help with stack
  * rebases can say not to push, so this section explicitly overrides them in PR fix
  * commands, where the user wants all rebased branches pushed.
+ *
+ * With `reviewFixMode`, the agent pushes the branches together with the review fixes.
  */
 export function buildPushRebasedBranchesInstructions(
-  options: { deferUntilFeedbackHandled?: boolean } = {}
+  options: { reviewFixMode?: PrFixMode } = {}
 ): string[] {
-  const when = options.deferUntilFeedbackHandled
-    ? 'When you push the review fixes, after all of the review feedback is handled, also push all of the branches that your rebases changed. Do not push them earlier. Do not ask the user for confirmation before you push them. This includes:'
+  const when = options.reviewFixMode
+    ? `When you push the review fixes, ${REVIEW_FIX_PUSH_TIME[options.reviewFixMode]}, also push all of the branches that your rebases changed. Do not push them earlier. Do not ask the user for confirmation before you push them. This includes:`
     : 'Each time that you rebase one or more branches, push all of the branches that the rebase changed. Do not ask the user for confirmation before you push them. This includes:';
   return [
     '## Pushing Rebased Branches',
@@ -150,7 +157,8 @@ export function buildRestackDescendantsInstructions(
 
 export function buildRebaseInstructions(
   { baseBranch }: PrFixRebaseStatus,
-  fixKind: keyof typeof REBASE_FIX_KIND_TEXT = 'review'
+  fixKind: keyof typeof REBASE_FIX_KIND_TEXT = 'review',
+  mode: PrFixMode = 'interactive'
 ): string[] {
   const { fixes, staleNote } = REBASE_FIX_KIND_TEXT[fixKind];
   return [
@@ -161,10 +169,14 @@ export function buildRebaseInstructions(
     `Before you apply any ${fixes}, rebase this branch onto the latest \`${baseBranch}\` from origin and fix any conflicts. You do not need to ask the user before you rebase.`,
     '',
     `1. Rebase the branch onto the latest remote \`${baseBranch}\`. With jj, use a command such as \`jj rebase -b @ -d ${baseBranch}@origin\`. With git, use \`git rebase origin/${baseBranch}\`.`,
-    '2. Resolve all conflicts. Look at both sides of each conflict and keep the intent of both changes. If the correct resolution is not clear, ask the user.',
+    `2. Resolve all conflicts. Look at both sides of each conflict and keep the intent of both changes. ${
+      mode === 'unattended'
+        ? `If the correct resolution is not clear, undo the rebase, continue with the ${fixes} on the branch as it was, and describe the conflict in the report.`
+        : 'If the correct resolution is not clear, ask the user.'
+    }`,
     '3. Run type checking, linting, and tests appropriate to the changed files to make sure that the rebased branch works.',
     fixKind === 'review'
-      ? `4. Do not push yet. ${PUSH_AFTER_REBASE_DEFERRED_RULE}`
+      ? `4. Do not push yet. ${buildPushAfterRebaseDeferredRule(mode)}`
       : `4. Push the rebased branch and all stacked branches that the rebase changed. ${PUSH_AFTER_REBASE_RULE}`,
     `5. Continue with the ${fixes} on top of the rebased branch.`,
     '',
@@ -198,7 +210,8 @@ export function buildEndSessionInstructions(conditions: string[]): string[] {
  * the two targets with a whole-tree diff, which includes the differences between their
  * bases and makes the two versions look much more different than they are.
  */
-export function buildJjBookmarkConflictInstructions(): string[] {
+export function buildJjBookmarkConflictInstructions(mode: PrFixMode = 'interactive'): string[] {
+  const unattended = mode === 'unattended';
   return [
     '## jj Bookmark Conflicts',
     '',
@@ -207,8 +220,8 @@ export function buildJjBookmarkConflictInstructions(): string[] {
     "1. Find the base of each version's branch-specific work. Use the ancestry (`jj log`) and the evolution history (`jj evolog`) to find out if one version was rebased or rewritten from the other, or if the two versions were developed separately. Use the commit before the first commit of the branch work as the base. When the work has more than one commit, do not use the immediate parent of the target.",
     '2. Do not use a whole-tree comparison between the two targets as the first measure of their differences. `jj diff --from TARGET_A --to TARGET_B` includes the differences that come from their different bases. The common ancestor of the two targets can also be too old to isolate the branch work.',
     '3. Compare the complete branch-specific patch of each version against its own base: `jj diff --from BASE_A --to TARGET_A` and `jj diff --from BASE_B --to TARGET_B`. Compare the lists of changed files and the patches first. Then compare the target file contents for those files only. For each difference in a file that both versions changed, find out if it came from the branch work or from the base history.',
-    '4. Put the differences into three categories: equivalent changes, changes that come from different bases, and changes that occur in only one version. Tell the user the meaningful differences before you propose a resolution. Large whole-tree statistics alone are not evidence of competing work, removed features, or lost tests.',
-    '5. Combine the unique fixes, documentation, and tests from the two versions. Where the changes overlap, keep one shared implementation, and keep all permission checks. Validate the result before you set the bookmark to it and push. Ask the user only when a specific behavior conflict is not clear.',
+    `4. Put the differences into three categories: equivalent changes, changes that come from different bases, and changes that occur in only one version. ${unattended ? 'Write the meaningful differences in the report.' : 'Tell the user the meaningful differences before you propose a resolution.'} Large whole-tree statistics alone are not evidence of competing work, removed features, or lost tests.`,
+    `5. Combine the unique fixes, documentation, and tests from the two versions. Where the changes overlap, keep one shared implementation, and keep all permission checks. Validate the result before you set the bookmark to it and push. ${unattended ? 'If a specific behavior conflict is not clear, do not change or push that bookmark, and describe the conflict in the report.' : 'Ask the user only when a specific behavior conflict is not clear.'}`,
     '',
   ];
 }

@@ -29,6 +29,8 @@ export interface ExecutorCommonOptions {
   /**
    * When false, keep terminal input open after the first Claude "result" message
    * and only close stdin when the user sends EOF (Ctrl+D) or process exit cleanup runs.
+   * When true, a Codex session in the `planning` mode also ends after its first turn, where it
+   * otherwise stays open while a web or terminal client can send input.
    */
   closeTerminalInputOnResult?: boolean;
   /**

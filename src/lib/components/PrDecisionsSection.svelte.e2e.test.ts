@@ -1,0 +1,325 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+
+import type {
+  PrDecisionsSummary,
+  PrDecisionSummary,
+  PrFixItemGroups,
+  PrFixItemSummary,
+  StackDecisionsSummary,
+} from '$lib/server/pr_decisions.js';
+import { prDecisionsTestState as state } from './pr_decisions_test_state.svelte.js';
+
+const mocks = vi.hoisted(() => ({
+  listeners: new Set<(eventName: string, event: unknown) => void>(),
+  startPrDecide: vi.fn(),
+  goto: vi.fn(),
+}));
+
+vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+
+vi.mock('$lib/remote/pr_decisions.remote.js', async () => {
+  const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
+  // Like a SvelteKit query: refresh() loads the data again.
+  const query = (read: () => unknown) => () => {
+    void prDecisionsTestState.version;
+    const value = read();
+    return Object.assign(Promise.resolve(value), {
+      refresh: () => {
+        prDecisionsTestState.version += 1;
+      },
+    });
+  };
+  return {
+    getStackDecisions: query(() => prDecisionsTestState.stacks),
+    getPrFixItems: query(() => prDecisionsTestState.items),
+    startPrDecide: mocks.startPrDecide,
+  };
+});
+
+vi.mock('$lib/stores/session_state.svelte.js', async () => {
+  const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
+  return {
+    useSessionManager: () => ({
+      onEvent: (listener: (eventName: string, event: unknown) => void) => {
+        mocks.listeners.add(listener);
+        return () => mocks.listeners.delete(listener);
+      },
+      hasActiveSessionForPr: (prUrl: string, command: string | string[]) => {
+        const session = prDecisionsTestState.activeSession;
+        return session?.prUrl === prUrl && [command].flat().includes(session.command)
+          ? { active: true, connectionId: session.connectionId }
+          : { active: false };
+      },
+    }),
+  };
+});
+
+import PrDecisionsSection from './PrDecisionsSection.svelte';
+import PrFixItemsSection from './PrFixItemsSection.svelte';
+
+const prUrl = (prNumber: number): string => `https://github.com/example/repo/pull/${prNumber}`;
+
+let nextId = 1;
+
+function makeItem(title: string, overrides: Partial<PrFixItemSummary> = {}): PrFixItemSummary {
+  return {
+    id: nextId++,
+    outcome: 'needs_decision',
+    title,
+    author: 'bot[bot]',
+    path: 'src/limit.ts',
+    line: 12,
+    fixBranch: 'feature-1',
+    originalText: 'The **original** comment',
+    action: null,
+    behaviorChange: false,
+    options: ['A: Use 3', 'B: Use 5'],
+    recommendation: 'A, because it is the limit of the API.',
+    context: null,
+    sourceUrl: `${prUrl(1)}#discussion_r100`,
+    ...overrides,
+  };
+}
+
+function makeDecision(title: string, feedbackPrNumber: number): PrDecisionSummary {
+  return { ...makeItem(title), feedbackPrNumber, duplicateCount: 0 };
+}
+
+function makePr(
+  prNumber: number,
+  decisions: PrDecisionSummary[],
+  scopeCount: number
+): PrDecisionsSummary {
+  return {
+    prUrl: prUrl(prNumber),
+    prNumber,
+    title: `PR number ${prNumber}`,
+    branch: `feature-${prNumber}`,
+    decisions,
+    scopeCount,
+    stacked: prNumber > 1,
+  };
+}
+
+function makeStack(): StackDecisionsSummary {
+  return {
+    projectId: 7,
+    stackPrUrls: [prUrl(1), prUrl(2)],
+    prs: [
+      makePr(1, [makeDecision('Choose the limit', 2)], 1),
+      makePr(2, [makeDecision('Choose a name', 2)], 2),
+    ],
+  };
+}
+
+function emitSession(eventName: string, prNumber = 2, connectionId = 'conn-1'): void {
+  const sessionInfo = { command: 'pr-decide', linkedPrUrl: prUrl(prNumber) };
+  for (const listener of mocks.listeners) {
+    listener(eventName, { session: { connectionId, sessionInfo } });
+  }
+}
+
+let unmount: (() => void) | null = null;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.listeners.clear();
+  state.stacks = [];
+  state.items = null;
+  state.activeSession = null;
+});
+
+afterEach(() => {
+  unmount?.();
+  unmount = null;
+});
+
+describe('PrDecisionsSection', () => {
+  const section = page.getByRole('region', { name: 'Decisions' });
+  const decideRoot = page.getByRole('button', { name: 'Decide 1', exact: true });
+  const decideTip = page.getByRole('button', { name: 'Decide 2 (from root)' });
+
+  function renderSection(): void {
+    unmount = render(PrDecisionsSection, { props: { projectId: '7' } }).unmount;
+  }
+
+  test('is hidden without decisions, and shows when a session records one', async () => {
+    renderSection();
+    await expect.poll(() => mocks.listeners.size).toBe(1);
+    await expect.element(section).not.toBeInTheDocument();
+
+    state.stacks = [makeStack()];
+    emitSession('session:disconnect');
+    await expect.element(page.getByRole('heading', { name: 'Decisions (2)' })).toBeVisible();
+    expect(document.getElementById('decisions')).not.toBeNull();
+  });
+
+  test('shows the details of each decision under the PR that gets the change', async () => {
+    state.stacks = [makeStack()];
+    renderSection();
+    await expect.element(section).toBeVisible();
+
+    const root = section.getByRole('listitem').filter({ hasText: 'PR number 1' }).first();
+    await expect.element(root).toHaveTextContent('Choose the limit');
+    await expect.element(root).toHaveTextContent('src/limit.ts:12');
+    await expect.element(root).toHaveTextContent('Feedback on #2');
+    await expect.element(root).toHaveTextContent('B: Use 5');
+    await expect.element(root).toHaveTextContent('A, because it is the limit of the API.');
+    await expect
+      .element(root.getByRole('link', { name: 'View "Choose the limit" in GitHub' }))
+      .toHaveAttribute('href', `${prUrl(1)}#discussion_r100`);
+
+    const original = root.getByText('The original comment');
+    await expect.element(original).not.toBeVisible();
+    await root.getByText('Original text').click();
+    await expect.element(original).toBeVisible();
+  });
+
+  test('starts a session for the selected PR, and blocks the other buttons of the stack', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    state.stacks = [makeStack()];
+    renderSection();
+
+    await decideTip.click();
+    expect(mocks.startPrDecide).toHaveBeenCalledWith({ projectId: 7, prNumber: 2 });
+    await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeDisabled();
+    await expect.element(decideRoot).toBeDisabled();
+
+    // A session of a different stack does not change the state.
+    emitSession('session:disconnect', 9);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(decideRoot).toBeDisabled();
+
+    emitSession('session:disconnect');
+    await expect.element(decideTip).toBeEnabled();
+    expect(mocks.goto).not.toHaveBeenCalled();
+  });
+
+  test('opens the session that the button started', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    state.stacks = [makeStack()];
+    renderSection();
+    await decideTip.click();
+    await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
+    expect(mocks.goto).not.toHaveBeenCalled();
+
+    state.activeSession = { prUrl: prUrl(2), connectionId: 'conn 1', command: 'pr-decide' };
+    await expect.poll(() => mocks.goto.mock.calls).toEqual([['/projects/7/sessions/conn%201']]);
+  });
+
+  test('does not open a session after the component is removed', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    state.stacks = [makeStack()];
+    renderSection();
+    await decideTip.click();
+    await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
+    unmount?.();
+    unmount = null;
+
+    state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.goto).not.toHaveBeenCalled();
+  });
+
+  test('does not open a session after the launch timeout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+      state.stacks = [makeStack()];
+      renderSection();
+      await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
+      (decideTip.element() as HTMLButtonElement).click();
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
+
+      state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
+      await vi.waitFor(() => expect(decideTip.element()).toBeDisabled());
+      expect(mocks.goto).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('links to a session that this page did not start, and enables the buttons after it', async () => {
+    state.stacks = [makeStack()];
+    state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
+    renderSection();
+
+    await expect.element(decideRoot).toBeDisabled();
+    await expect.element(decideTip).toBeDisabled();
+    await expect
+      .element(page.getByRole('link', { name: 'Session Active' }))
+      .toHaveAttribute('href', '/projects/7/sessions/conn-1');
+    expect(mocks.goto).not.toHaveBeenCalled();
+
+    state.activeSession = null;
+    await expect.element(decideRoot).toBeEnabled();
+  });
+
+  test('shows why a session did not start', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'already_running', connectionId: 'conn-1' });
+    state.stacks = [makeStack()];
+    renderSection();
+    await decideRoot.click();
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('A session is already running in this stack');
+    await expect.element(decideRoot).toBeEnabled();
+    const link = page.getByRole('link', { name: 'Session Active' });
+    await expect.element(link).toHaveAttribute('href', '/projects/7/sessions/conn-1');
+    expect(mocks.goto).not.toHaveBeenCalled();
+
+    emitSession('session:disconnect');
+    await expect.element(link).not.toBeInTheDocument();
+  });
+});
+
+describe('PrFixItemsSection', () => {
+  function renderItems(): void {
+    unmount = render(PrFixItemsSection, {
+      props: { prUrl: prUrl(1), headBranch: 'feature-1' },
+    }).unmount;
+  }
+
+  test('is hidden when tim recorded nothing', async () => {
+    renderItems();
+    await expect.poll(() => mocks.listeners.size).toBe(1);
+    await expect.element(page.getByText(/Review items handled by tim/)).not.toBeInTheDocument();
+  });
+
+  test('shows the groups in order, and the options only for open decisions', async () => {
+    const groups: PrFixItemGroups = {
+      behaviorFixes: [
+        makeItem('Retry limit', { outcome: 'fixed', action: 'Set it to 3', behaviorChange: true }),
+      ],
+      openDecisions: [makeItem('Choose a name', { fixBranch: 'feature-2' })],
+      otherFixes: [],
+      declined: [
+        makeItem('Remove the test', { outcome: 'declined', action: 'It is used', options: [] }),
+      ],
+      duplicates: [],
+      closedDecisions: [makeItem('Old question', { options: ['A: Old option'] })],
+    };
+    state.items = groups;
+    renderItems();
+
+    await expect.element(page.getByText('Review items handled by tim (4)')).toBeVisible();
+    const labels = [...document.querySelectorAll('section[aria-label]')].map((element) =>
+      element.getAttribute('aria-label')
+    );
+    expect(labels).toEqual([
+      'Fixes that changed behavior',
+      'Open decisions',
+      'Declined',
+      'Resolved on GitHub without a decision in tim',
+    ]);
+    await expect.element(page.getByText('Set it to 3')).toBeVisible();
+    const open = page.getByRole('region', { name: 'Open decisions' });
+    await expect.element(open).toHaveTextContent('on feature-2');
+    await expect.element(open).toHaveTextContent('B: Use 5');
+    await expect.element(page.getByText('A: Old option')).not.toBeInTheDocument();
+  });
+});
