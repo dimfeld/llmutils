@@ -40,6 +40,7 @@
   import { isPlanEligibleForProofWithConfigured } from '$lib/utils/proof_eligibility.js';
   import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
   import { isProofArtifact } from '$tim/artifacts/proof.js';
+  import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import {
     removeReviewIssue,
     convertReviewIssueToTask,
@@ -410,6 +411,7 @@
   let activeArtifactCount = $derived(
     (plan.artifacts ?? []).filter((a) => a.deletedAt === null).length
   );
+  let proofHref = $derived(`/projects/${projectId}/plans/${plan.uuid}/artifacts`);
   let proofArtifactCount = $derived(
     (plan.artifacts ?? []).filter((a) => a.deletedAt === null && isProofArtifact(a.message)).length
   );
@@ -2027,10 +2029,19 @@
 
     <!-- Artifacts -->
     <div class="space-y-2">
+      {#if plan.proofSummary}
+        <div class="space-y-1" data-testid="plan-proof-summary">
+          <ProofSummaryLine
+            summary={plan.proofSummary}
+            href={plan.proofSummary.kind === 'old_artifacts' ? undefined : proofHref}
+            title="View proof"
+          />
+        </div>
+      {/if}
       <div class="flex justify-end gap-2">
-        {#if proofArtifactCount > 0}
+        {#if proofArtifactCount > 0 && plan.proofSummary?.kind !== 'result'}
           <Button
-            href={`/projects/${projectId}/plans/${plan.uuid}/artifacts`}
+            href={proofHref}
             variant="outline"
             size="xs"
             aria-label="View proof"

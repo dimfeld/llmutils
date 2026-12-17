@@ -7,6 +7,8 @@ import { getProjectById } from './project.js';
 import { setPrBody } from './pr_status_content.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import { PROOF_ARTIFACT_PREFIX } from '../artifacts/proof.js';
+import { buildProofSummary, type ProofSummary } from '../proof/summary.js';
+import { readLatestProofRuns } from './proof_run.js';
 
 export interface PrStatusRow {
   id: number;
@@ -269,6 +271,8 @@ export interface LinkedPlanSummary {
   branch?: string | null;
   /** True when the plan has at least one non-deleted proof artifact. */
   hasProof?: boolean;
+  /** The newest proof result. Absent when the plan has no proof run and no proof artifact. */
+  proof?: ProofSummary;
   /** Issue tracker URLs of the plan, or of its parent plan when the plan has none. */
   issueUrls?: string[];
 }
@@ -1660,13 +1664,19 @@ export function getLinkedPlansByPrUrl(
     linkedPlans.set(prUrl, []);
   }
 
+  const proofRuns = readLatestProofRuns(
+    db,
+    rows.map((row) => row.plan_uuid)
+  );
   for (const row of rows) {
+    const proof = buildProofSummary(proofRuns.get(row.plan_uuid), row.has_proof === 1);
     linkedPlans.get(row.pr_url)?.push({
       planUuid: row.plan_uuid,
       planId: row.plan_id,
       title: row.title,
       branch: row.branch,
       hasProof: row.has_proof === 1,
+      ...(proof ? { proof } : {}),
       issueUrls: resolvePlanIssueUrls(row.issue, row.parent_issue),
     });
   }

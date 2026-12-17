@@ -10,7 +10,13 @@
   import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 
+  import ProofResultLabel from '$lib/components/proof/ProofResultLabel.svelte';
+  import ProofResultView from '$lib/components/proof/ProofResultView.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
+  import { startProofFix } from '$lib/remote/plan_actions.remote.js';
+  import { canFixProofFailures } from '$lib/utils/proof_eligibility.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { invalidateAll } from '$app/navigation';
   import {
     createArtifactImageUrlResolver,
     createArtifactUrlResolver,
@@ -60,6 +66,32 @@
   let reportRenderedMarkdown = $derived(renderedFor(reportArtifact));
   let planHref = $derived(`/projects/${data.projectId}/plans/${data.plan.uuid}`);
 
+  let canFix = $derived(
+    canFixProofFailures(data.proofEligibility, data.proofConfigured, data.proofSummary)
+  );
+  let startingFix = $state(false);
+  let fixMessage: { text: string; connectionId?: string; error?: boolean } | null = $state(null);
+
+  async function handleFixFailures(): Promise<void> {
+    startingFix = true;
+    fixMessage = null;
+    try {
+      const result = await startProofFix({ planUuid: data.plan.uuid });
+      fixMessage =
+        result.status === 'already_running'
+          ? {
+              text: 'A session is already running for this plan',
+              connectionId: result.connectionId,
+            }
+          : { text: 'The fix session started' };
+      await invalidateAll();
+    } catch (err) {
+      fixMessage = { text: extractRemoteErrorMessage(err), error: true };
+    } finally {
+      startingFix = false;
+    }
+  }
+
   function iconFor(viewKind: string) {
     if (viewKind === 'image') return FileImage;
     if (viewKind === 'video') return FileVideo;
@@ -104,7 +136,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="flex h-full min-h-0 flex-col overflow-y-auto">
   <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
     <div class="min-w-0">
       <div class="mb-1 flex items-center gap-2">
@@ -131,12 +163,60 @@
     {/if}
   </header>
 
+  <div class="shrink-0 space-y-3 border-b border-border px-4 py-4" data-testid="proof-result-panel">
+    {#if data.proofSummary && data.proofResult && data.proofSummary.kind === 'result'}
+      <ProofResultView
+        result={data.proofResult}
+        summary={data.proofSummary}
+        artifacts={data.artifacts}
+      />
+    {:else if data.proofSummary?.kind === 'unreadable'}
+      <ProofResultLabel summary={data.proofSummary} />
+      <p class="text-sm text-muted-foreground">
+        tim stored a proof result for this plan, but it cannot read it. Run proof again to make a
+        new result.
+      </p>
+    {:else if data.proofSummary}
+      <ProofResultLabel summary={data.proofSummary} />
+      <p class="text-sm text-muted-foreground">
+        These proof files are from before tim stored structured results. The files and the report
+        are below.
+      </p>
+    {:else}
+      <p class="text-sm text-muted-foreground">This plan has no proof result.</p>
+    {/if}
+
+    {#if canFix}
+      <Button variant="outline" size="xs" onclick={handleFixFailures} disabled={startingFix}>
+        {startingFix ? 'Starting fix…' : 'Fix failures'}
+      </Button>
+    {/if}
+    {#if fixMessage}
+      <div
+        class={[
+          'rounded-md px-3 py-2 text-sm',
+          fixMessage.error
+            ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+            : 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300',
+        ]}
+      >
+        {fixMessage.text}
+        {#if fixMessage.connectionId}
+          — <a
+            href="/projects/{data.projectId}/sessions/{fixMessage.connectionId}"
+            class="underline hover:no-underline">View session</a
+          >
+        {/if}
+      </div>
+    {/if}
+  </div>
+
   {#if data.artifacts.length === 0}
     <div class="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
       This plan has no active artifacts.
     </div>
   {:else}
-    <div class="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)]">
+    <div class="grid h-[85vh] min-h-0 shrink-0 grid-cols-[18rem_minmax(0,1fr)]">
       <aside class="min-h-0 overflow-y-auto border-r border-border bg-muted/20">
         <div
           class="border-b border-border px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"

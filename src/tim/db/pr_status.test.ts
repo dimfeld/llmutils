@@ -34,6 +34,7 @@ import {
 } from './pr_status.js';
 import { nonSyncedUpsertPlan } from './plan.js';
 import { insertArtifact } from './artifact.js';
+import { insertProofRun } from './proof_run.js';
 import { buildProofArtifactMessage } from '../artifacts/proof.js';
 import { getOrCreateProject } from './project.js';
 
@@ -2098,6 +2099,7 @@ describe('tim db/pr_status', () => {
         title: 'Plan 1',
         branch: null,
         hasProof: true,
+        proof: { kind: 'old_artifacts' },
         issueUrls: [],
       },
       {
@@ -2108,6 +2110,54 @@ describe('tim db/pr_status', () => {
         hasProof: false,
         issueUrls: [],
       },
+    ]);
+  });
+
+  test('getLinkedPlansByPrUrl adds the newest proof result of each plan', () => {
+    nonSyncedUpsertPlan(db, projectId, { uuid: 'plan-1', planId: 1, title: 'Plan 1' });
+    nonSyncedUpsertPlan(db, projectId, { uuid: 'plan-2', planId: 2, title: 'Plan 2' });
+    nonSyncedUpsertPlan(db, projectId, { uuid: 'plan-3', planId: 3, title: 'Plan 3' });
+    const pr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/7',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 7,
+      state: 'open',
+      draft: false,
+      lastFetchedAt: '2026-03-20T00:00:00.000Z',
+    });
+    for (const uuid of ['plan-1', 'plan-2', 'plan-3']) {
+      linkPlanToPr(db, uuid, pr.status.id);
+    }
+    const store = (planUuid: string, runId: string): number =>
+      insertProofRun(db, {
+        runId,
+        planUuid,
+        projectId,
+        overall: 'passed',
+        result: {
+          scenarios: [
+            {
+              id: 'AS-1',
+              source: 'acceptance',
+              title: 'One',
+              checks: [{ title: 'A', state: 'pass' }],
+            },
+          ],
+        },
+        checkedCommit: null,
+        baseCommit: null,
+      }).id;
+    store('plan-1', 'old');
+    store('plan-1', 'new');
+    const broken = store('plan-2', 'broken');
+    db.prepare("UPDATE proof_run SET result_json = 'not json' WHERE id = ?").run(broken);
+
+    const plans = getLinkedPlansByPrUrl(db, [pr.status.pr_url]).get(pr.status.pr_url)!;
+    expect(plans.map((plan) => plan.proof)).toEqual([
+      expect.objectContaining({ kind: 'result', runId: 'new', overall: 'passed' }),
+      expect.objectContaining({ kind: 'unreadable', runId: 'broken' }),
+      undefined,
     ]);
   });
 

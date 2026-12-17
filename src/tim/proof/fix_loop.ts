@@ -27,10 +27,10 @@ import {
 import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { applyNotDefectReasons, buildProofFixPrompt, type ProofFixStack } from './fix_prompt.js';
-import { listProofFailures, type ProofFailure } from './outcome.js';
+import { listFixableProofFailures, listProofFailures, type ProofFailure } from './outcome.js';
 import { updatePlanProofNote } from './plan_note.js';
 import type { ProofScenarioSelection } from './prompt.js';
-import type { ProofFixStopReason, StoredProofResult } from './results_schema.js';
+import type { ProofFixStopReason } from './results_schema.js';
 import {
   isProofConfigured,
   ProofNotConfiguredError,
@@ -97,10 +97,6 @@ async function getContentId(gitRoot: string): Promise<string | undefined> {
     return undefined;
   }
   return `${tree.stdout.toString().trim()}:${usingJj ? '' : (status.diffHash ?? '')}`;
-}
-
-function listOpenFailures(result: StoredProofResult): ProofFailure[] {
-  return listProofFailures(result).filter(({ check }) => !check.notDefectReason);
 }
 
 function listScenarioIds(failures: ProofFailure[]): string[] {
@@ -252,7 +248,7 @@ export async function runProofWithFixes(
       if (!fix) {
         return { stopReason: 'report_only' };
       }
-      const failures = listOpenFailures(run.result);
+      const failures = listFixableProofFailures(run.result);
       if (failures.length === 0) {
         return { stopReason: 'not_a_defect' };
       }
@@ -307,7 +303,7 @@ export async function runProofWithFixes(
         return { stopReason: 'fix_error', error: session.error };
       }
 
-      const remaining = listOpenFailures(run.result);
+      const remaining = listFixableProofFailures(run.result);
       if (remaining.length === 0) {
         return { stopReason: 'not_a_defect' };
       }

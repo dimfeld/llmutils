@@ -1,0 +1,69 @@
+import type { ProofRun, ProofRunReadResult } from '../db/proof_run.js';
+import {
+  countProofChecks,
+  getProofFailureSentence,
+  getProofOverallResult,
+  listFixableProofFailures,
+  type ProofCheckCounts,
+  type ProofOverallResult,
+} from './outcome.js';
+
+/** The newest proof result of a plan, for the plan and PR pages. */
+export interface ProofResultSummary {
+  kind: 'result';
+  runId: string;
+  overall: ProofOverallResult;
+  counts: ProofCheckCounts;
+  /** The time of the run. */
+  createdAt: string;
+  /** The number of fix sessions for this result. */
+  fixSessions: number;
+  /** What occurred to the failures. Absent when no check failed. */
+  failureSentence?: string;
+  /** The failures that a fix session can work on. */
+  fixableFailures: number;
+}
+
+/** The newest run has a stored result that tim cannot read. */
+export interface ProofUnreadableSummary {
+  kind: 'unreadable';
+  runId: string;
+  createdAt: string;
+}
+
+/** The plan has proof artifacts from before tim stored structured results. */
+export interface ProofOldArtifactsSummary {
+  kind: 'old_artifacts';
+}
+
+export type ProofSummary = ProofResultSummary | ProofUnreadableSummary | ProofOldArtifactsSummary;
+
+export function summarizeProofRun(
+  run: Pick<ProofRun, 'runId' | 'result' | 'createdAt'>
+): ProofResultSummary {
+  const failureSentence = getProofFailureSentence(run.result);
+  return {
+    kind: 'result',
+    runId: run.runId,
+    overall: getProofOverallResult(run.result),
+    counts: countProofChecks(run.result),
+    createdAt: run.createdAt,
+    fixSessions: run.result.fixLoop?.sessions ?? 0,
+    ...(failureSentence ? { failureSentence } : {}),
+    fixableFailures: listFixableProofFailures(run.result).length,
+  };
+}
+
+/** Returns undefined when the plan has no proof run and no proof artifact. */
+export function buildProofSummary(
+  read: ProofRunReadResult | null | undefined,
+  hasProofArtifacts: boolean
+): ProofSummary | undefined {
+  if (read && 'run' in read) {
+    return summarizeProofRun(read.run);
+  }
+  if (read) {
+    return { kind: 'unreadable', runId: read.runId, createdAt: read.createdAt };
+  }
+  return hasProofArtifacts ? { kind: 'old_artifacts' } : undefined;
+}

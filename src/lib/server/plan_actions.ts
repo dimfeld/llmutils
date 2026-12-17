@@ -671,6 +671,19 @@ export async function spawnProofProcess(planId: number, cwd: string): Promise<Sp
   );
 }
 
+/** Starts `tim proof --fix --only-failed`, which begins with a fix session for the stored failures. */
+export async function spawnProofFixProcess(
+  planId: number,
+  cwd: string
+): Promise<SpawnProcessResult> {
+  return spawnPlanTimProcess(
+    describeTarget('plan', planId),
+    planId,
+    ['proof', String(planId), '--fix', '--only-failed', '--auto-workspace', '--no-terminal-input'],
+    cwd
+  );
+}
+
 export async function spawnUploadArtifactsProcess(
   planId: number,
   cwd: string

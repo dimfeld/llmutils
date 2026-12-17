@@ -68,6 +68,11 @@ export function listProofFailures(result: StoredProofResult): ProofFailure[] {
   );
 }
 
+/** The failures that a fix session can work on: the fix agent did not say that they are not defects. */
+export function listFixableProofFailures(result: StoredProofResult): ProofFailure[] {
+  return listProofFailures(result).filter(({ check }) => !check.notDefectReason);
+}
+
 const FIX_STOP_TEXT: Partial<Record<ProofFixStopReason, string>> = {
   limit: 'the limit for fix sessions was reached',
   not_a_defect: 'the fix agent says that the remaining failures are not defects',

@@ -130,6 +130,23 @@ Gating follows the affordance-equals-eligibility rule: the action is shown **onl
 
 After a successful launch the handler shows a success toast and calls `invalidateAll()`; structured remote errors surface as an error toast.
 
+### Proof Results
+
+The plan page, the proof page, and the PR page show the newest stored proof result of a plan. The web code reads the result only through `src/tim/db/proof_run.ts` and the pure modules in `src/tim/proof/`. It does not copy the outcome rules.
+
+- **Summary type.** `ProofSummary` in `src/tim/proof/summary.ts` is a union with a `kind` field:
+  - `result`: the overall result, the check counts, the run time, the number of fix sessions, the failure sentence, and the number of failures that a fix session can work on.
+  - `unreadable`: the newest row has a `result_json` that tim cannot parse or validate. The page shows "Proof: Result not readable" and does not fail.
+  - `old_artifacts`: the plan has proof artifacts but no stored result. The page shows "Proof: No structured result" and keeps the **View proof** link.
+
+  `buildProofSummary()` makes the summary from `readLatestProofRun()` / `readLatestProofRuns()`. These functions return `{ run }` or `{ error, runId, createdAt }` and do not throw for a broken row. `getPlanDetail()` returns the summary as `proofSummary` (`null` when the plan has no proof). `getLinkedPlansByPrUrl()` adds it as `proof` to each linked plan, with one query for all plans.
+
+- **Label.** `src/lib/components/proof/ProofResultLabel.svelte` is the one result label. It has one color for each overall state: red for **Failed**, gray for **Not verified**, amber for **Passed with gaps**, and green for **Passed**. Other kinds use a neutral border. With `href`, the label is a link to the proof page. `ProofSummaryLine.svelte` adds the counts, the relative run time, and the failure sentence. Use the `compact` prop to show only the label and the time, for example in the PR page list of linked plans. When you add a new state (for example the currency of the result), extend `ProofSummary` and the label together.
+- **Plan page.** `PlanDetail.svelte` shows the summary line in the Artifacts area. The label links to the proof page. The **View proof** button stays only when the summary is not a `result`.
+- **PR page.** `PrDetail.svelte` shows the compact summary line in place of the **View proof** link text. For old artifacts, it shows the label next to the **View proof** link.
+- **Proof page.** The route `/projects/[projectId]/plans/[planId]/artifacts` loads the full stored result. `ProofResultView.svelte` shows the scenarios in this order: failures, gaps (reason, service, and the action to verify), passes (with the simulated stand-ins), and outdated expectations. It also shows the fix history, the failures that a fix session corrected, the not-a-defect reasons, the carried-over and state-change explanations, the run error, and the validation error. Agent Markdown goes through `renderMarkdown()` with the artifact URL resolvers. An evidence file that is not an attached artifact (or that is in `missingEvidence`) shows as text with "(not available)", not as a broken link. The file list and the report viewer stay below the result.
+- **Fix failures.** The proof page shows a **Fix failures** button when `canFixProofFailures()` (`src/lib/utils/proof_eligibility.ts`) is true: the plan is eligible for proof, proof is configured, and the stored result has a failure without a not-a-defect reason. The button calls the `startProofFix` remote command in `src/lib/remote/plan_actions.remote.ts`. The command does the same configuration and eligibility checks as `startProof`, reads the stored result again, and then starts `tim proof <planId> --fix --only-failed --auto-workspace --no-terminal-input` through `spawnProofFixProcess()` and the shared `launchTimCommand` path. The arguments are an array, not shell text.
+
 ## Deferred Review
 
 The `review_deferred` status means implementation is complete and review is set aside.

@@ -99,6 +99,49 @@ export function updateProofRunResult(
   return toProofRun(row);
 }
 
+/** A stored run, or the error when its stored result is not readable. */
+export type ProofRunReadResult =
+  | { run: ProofRun }
+  | { error: string; runId: string; createdAt: string };
+
+function readRow(row: ProofRunRow): ProofRunReadResult {
+  try {
+    return { run: toProofRun(row) };
+  } catch (err) {
+    return { error: String(err), runId: row.run_id, createdAt: row.created_at };
+  }
+}
+
+/** Like getLatestProofRun(), but a row with a broken result does not throw. */
+export function readLatestProofRun(db: Database, planUuid: string): ProofRunReadResult | null {
+  return readLatestProofRuns(db, [planUuid]).get(planUuid) ?? null;
+}
+
+/** The newest run of each plan, by plan UUID. Plans without a run are absent. */
+export function readLatestProofRuns(
+  db: Database,
+  planUuids: readonly string[]
+): Map<string, ProofRunReadResult> {
+  const unique = [...new Set(planUuids)];
+  const results = new Map<string, ProofRunReadResult>();
+  if (unique.length === 0) {
+    return results;
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM proof_run
+       WHERE plan_uuid IN (${unique.map(() => '?').join(', ')})
+       ORDER BY created_at DESC, id DESC`
+    )
+    .all(...unique) as ProofRunRow[];
+  for (const row of rows) {
+    if (!results.has(row.plan_uuid)) {
+      results.set(row.plan_uuid, readRow(row));
+    }
+  }
+  return results;
+}
+
 export function getLatestProofRun(db: Database, planUuid: string): ProofRun | null {
   const row = db
     .prepare(

@@ -6,6 +6,8 @@ import {
   getLatestProofRun,
   getPreviousProofRun,
   insertProofRun,
+  readLatestProofRun,
+  readLatestProofRuns,
   type ProofRun,
 } from './proof_run.js';
 import { getOrCreateProject } from './project.js';
@@ -61,4 +63,22 @@ test('uses the insert order for runs with the same time', () => {
   const previous = getPreviousProofRun(db, latest!);
   expect(previous?.runId).toBe('run-2');
   expect(getPreviousProofRun(db, { ...previous!, id: runs[0].id })).toBeNull();
+});
+
+test('readLatestProofRuns returns the newest run of each plan and an error for a broken row', () => {
+  insert('a-old', 'plan-a');
+  insert('a-new', 'plan-a');
+  const broken = insert('b-new', 'plan-b');
+  db.prepare("UPDATE proof_run SET result_json = '{' WHERE id = ?").run(broken.id);
+
+  const runs = readLatestProofRuns(db, ['plan-a', 'plan-b', 'plan-c']);
+  expect(runs.get('plan-a')).toEqual({ run: expect.objectContaining({ runId: 'a-new' }) });
+  expect(runs.get('plan-b')).toEqual({
+    error: expect.any(String),
+    runId: 'b-new',
+    createdAt: broken.createdAt,
+  });
+  expect(runs.has('plan-c')).toBe(false);
+  expect(readLatestProofRun(db, 'plan-c')).toBeNull();
+  expect(readLatestProofRuns(db, []).size).toBe(0);
 });
