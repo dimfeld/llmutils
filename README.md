@@ -916,6 +916,8 @@ tim agent --next
 tim agent --next-ready 120 --auto-workspace
 ```
 
+A generated plan contains a `## Acceptance Scenarios` section. Each scenario has an ID and says what must be true when the work is complete: the starting state, the action, the expected result, and the external services that it needs. Review these scenarios before you run the plan, because they are the requirements for the work. The implementing agents must not change them to match the code. Older plans can have `Manual Testing Runbooks` instead. See [Planning](docs/planning.md#acceptance-scenarios).
+
 Inspect and edit:
 
 ```bash

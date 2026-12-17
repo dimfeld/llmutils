@@ -365,7 +365,7 @@ If the user approves the split, the main agent should create each child plan usi
 - A child plan may depend on at most one other child plan. Never give a child plan two or more sibling dependencies: if a later plan would otherwise need both of two independent siblings, chain those siblings into a single linear sequence instead (e.g. make the second depend on the first, and the later plan depend only on the second) so every plan has exactly one predecessor branch to base on that already contains everything it needs.
 - For child plans intended to ship as **stacked PRs** on top of an earlier sibling, also pass \`--base-plan <previous-sibling-plan-id>\` so the new plan's branch is based on its predecessor's branch instead of trunk. The first plan in the stack does not need \`--base-plan\` (it branches from trunk). \`--base-plan\` and \`--depends-on\` are independent: the former stacks the branch, the latter orders the work; for stacked PRs you typically want both pointing at the same predecessor.
 - After creating the child plans and wiring relationships, invoke a subagent for each child plan. Each subagent must edit its assigned child plan file to insert the relevant details and implementation guidance from plan ${parentPlanLabel}, then call \`tim tools update-plan-tasks\` for that child plan. The subagent should make those changes directly; it should not merely return plan details or task content for the main agent to apply. Give each subagent the task rules from the Add Tasks step.
-- If the parent plan has a "## Manual Testing Runbooks" section, each child plan must have its own "## Manual Testing Runbooks" section in its details that covers only the changes delivered by that child plan.
+- Each child plan must have its own "## Acceptance Scenarios" section in its details that covers only the changes delivered by that child plan, with its own scenario IDs that start at AS-1. Give each subagent the acceptance scenario rules and the format example from the earlier step.
 - Document the stacking/dependency relationship in each child plan's details section
 - Each child plan should be independently implementable and testable, and should deliver real, demonstrable functionality that works end-to-end${linearGuidance?.childIssues ?? ''}`,
   };
@@ -480,7 +480,7 @@ export async function loadResearchPrompt(
     {
       title: 'Implementation Guide',
       summary:
-        'write the Research, Implementation Guide, and Manual Testing Runbooks sections to the plan file',
+        'write the Research, Implementation Guide, and Acceptance Scenarios sections to the plan file',
       body: generateResearchOutputInstructions(),
     },
     {
@@ -494,7 +494,7 @@ export async function loadResearchPrompt(
         'describe in your own words what will be implemented and iterate until the user approves',
       body: `Write a few paragraphs that describe in your own words what is going to be implemented. Do not copy text from the plan file. Explain the intended behavior, the main changes, and any important decisions or boundaries of scope that came out of the research and the questions. Then ask the user to approve this summary or to request changes.
 
-If the user requests changes, ask more clarifying questions if the requested changes are unclear or raise new decisions. Then update the plan file so that its details, research, implementation guide, and manual testing runbooks all agree with the revised understanding, write a revised summary, and ask for approval again. Continue this cycle until the user approves. Do not continue to the next step until the user explicitly approves the summary.`,
+If the user requests changes, ask more clarifying questions if the requested changes are unclear or raise new decisions. Then update the plan file so that its details, research, implementation guide, and acceptance scenarios all agree with the revised understanding, write a revised summary, and ask for approval again. Continue this cycle until the user approves. Do not continue to the next step until the user explicitly approves the summary.`,
     },
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
     buildAddTasksStep(allowMultiplePlans),

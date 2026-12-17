@@ -47,6 +47,9 @@ const SUBAGENT_RUNTIME_GUIDANCE = `Subagents may take a very long time to comple
 const OWNER_DECISION_BLOCKER_GUIDANCE = `- If a new finding blocks the task and requires an owner decision, update the \`### Risks / Blockers\` section with a clear description of the finding and the decision needed.
 - Print the finding with a first line starting \`FAILED:\`. This is required to notify the owner; without it, the run looks like a normal successful exit.`;
 
+const ACCEPTANCE_SCENARIO_GUIDANCE =
+  'Do not edit the `## Acceptance Scenarios` section to match the code. The scenarios are the requirements that proof tests after the implementation. If a planned change makes a scenario incorrect, leave the scenario as it is and record the decision in `## Changes Made During Implementation`, with the scenario ID and the reason.';
+
 const BRANCH_SETUP_GUIDANCE =
   '- **The git branch for this task has already been set up.** Do not create, switch, or check out any branches. Do not use git worktrees. Work in the current directory as-is.';
 
@@ -418,7 +421,9 @@ function buildPlanDocumentationGuidance(): string {
   return `
 ## Plan Documentation During Implementation
 
-If you or an agent discover that the plan needs to change during implementation, update the plan text so it reflects the current approach. Add a \`## Changes Made During Implementation\` section before \`## Current Progress\` and record what changed and why. Ask agents to report proposed plan changes rather than editing plan state on their own.`;
+If you or an agent discover that the plan needs to change during implementation, update the plan text so it reflects the current approach. Add a \`## Changes Made During Implementation\` section before \`## Current Progress\` and record what changed and why. Ask agents to report proposed plan changes rather than editing plan state on their own.
+
+${ACCEPTANCE_SCENARIO_GUIDANCE}`;
 }
 
 function buildCollaborativeSimplePrompt(
@@ -729,6 +734,8 @@ If you or a subagent discover that the plan needs to change during implementatio
 1. **Update the plan text itself** to reflect the change. Modify the relevant task descriptions, details, or add new tasks as needed so the plan file always represents the current state of the work.
 2. **Document the change** in a \`## Changes Made During Implementation\` section at the bottom of the plan file's markdown body (before any \`## Current Progress\` section). Each entry should briefly explain what changed and why. This prevents reviewers from getting confused by discrepancies between the plan and the actual implementation.
 
+${ACCEPTANCE_SCENARIO_GUIDANCE}
+
 Instruct subagents to report any plan changes they believe are necessary in their output, so you can make the updates.`;
 
   const failureProtocol = `
@@ -824,7 +831,9 @@ You are the orchestrator for plan ${planId}. ${batchGuidance}
 - Do not start tester, TDD test, or reviewer subagents. The implementer owns both code and tests; you own the light correctness review. Do not run the formal review command, a structural review, or the production review iteration policy.
 ${BRANCH_SETUP_GUIDANCE}${buildJjGuidance(options)}
 
-${dynamicExecutorGuidance}${progressSectionGuidance(options.planFilePath, { useAtPrefix: options.useAtPrefix })}
+${dynamicExecutorGuidance}
+${buildPlanDocumentationGuidance()}
+${progressSectionGuidance(options.planFilePath, { useAtPrefix: options.useAtPrefix })}
 
 ## Task Context
 
@@ -1005,6 +1014,8 @@ If you or a subagent discover that the plan needs to change during implementatio
 
 1. **Update the plan text itself** to reflect the change so the plan file always represents the current state of the work.
 2. **Document the change** in a \`## Changes Made During Implementation\` section at the bottom of the plan file's markdown body (before any \`## Current Progress\` section). Each entry should briefly explain what changed and why.
+
+${ACCEPTANCE_SCENARIO_GUIDANCE}
 
 Instruct subagents to report any plan changes they believe are necessary in their output, so you can make the updates.
 
@@ -1254,6 +1265,8 @@ If you or a subagent discover that the plan needs to change during implementatio
 
 1. **Update the plan text itself** to reflect the change so the plan file always represents the current state of the work.
 2. **Document the change** in a \`## Changes Made During Implementation\` section at the bottom of the plan file's markdown body (before any \`## Current Progress\` section). Each entry should briefly explain what changed and why.
+
+${ACCEPTANCE_SCENARIO_GUIDANCE}
 
 Instruct subagents to report any plan changes they believe are necessary in their output, so you can make the updates.
 
