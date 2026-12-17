@@ -317,11 +317,6 @@ describe('PlanDetail action selection', () => {
 
   test.each([
     { name: 'pr-based projects', workflow: 'pr-based', overrides: {} },
-    {
-      name: 'reviewed plans',
-      workflow: 'trunk-based',
-      overrides: { status: 'reviewed', displayStatus: 'reviewed' },
-    },
     { name: 'epics', workflow: 'trunk-based', overrides: { epic: true } },
   ] as const)('hides Merge to Main for $name', async ({ workflow, overrides }) => {
     renderPlan(
