@@ -6,13 +6,12 @@ import type { ProofCurrency } from '$tim/proof/currency.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const mocks = vi.hoisted(() => ({
-  currency: null as ProofCurrency | null,
-  getProofCurrency: vi.fn(),
+  getProofStatus: vi.fn(),
   startProof: vi.fn(),
 }));
 
 vi.mock('$lib/remote/proof_currency.remote.js', () => ({
-  getProofCurrency: mocks.getProofCurrency,
+  getProofStatus: mocks.getProofStatus,
   getProofChanges: vi.fn(),
 }));
 vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
@@ -27,10 +26,11 @@ const summary: ProofResultSummary = {
   createdAt: new Date().toISOString(),
   fixSessions: 0,
   fixableFailures: 0,
+  manualChecks: 0,
 };
 
 function renderStatus(currency: ProofCurrency | null, canRunProof = true): void {
-  mocks.getProofCurrency.mockReturnValue({ current: currency });
+  mocks.getProofStatus.mockReturnValue({ current: currency ? { ...summary, currency } : null });
   render(ProofCurrencyStatus, {
     props: { planUuid: 'plan-1', projectId: 1, summary, prUrl: 'https://x/pull/1', canRunProof },
   });
@@ -38,7 +38,7 @@ function renderStatus(currency: ProofCurrency | null, canRunProof = true): void 
 
 describe('ProofCurrencyStatus (browser)', () => {
   beforeEach(() => {
-    mocks.getProofCurrency.mockReset();
+    mocks.getProofStatus.mockReset();
     mocks.startProof.mockReset();
   });
 
@@ -53,7 +53,7 @@ describe('ProofCurrencyStatus (browser)', () => {
     await expect
       .element(page.getByRole('button', { name: 'Run proof again' }))
       .not.toBeInTheDocument();
-    expect(mocks.getProofCurrency).toHaveBeenCalledWith({
+    expect(mocks.getProofStatus).toHaveBeenCalledWith({
       planUuid: 'plan-1',
       prUrl: 'https://x/pull/1',
     });

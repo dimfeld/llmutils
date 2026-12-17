@@ -7,6 +7,7 @@ import type { PrStatusRow } from '../db/pr_status.js';
 import { setPrBody } from '../db/pr_status_content.js';
 import { getLatestProofRun } from '../db/proof_run.js';
 import type { PlanSchema } from '../planSchema.js';
+import { loadProofDisplay } from './display.js';
 import { removeProofBlocks, setProofBlocks } from './pr_body.js';
 import { findPlanPrStack } from './push_target.js';
 
@@ -30,7 +31,7 @@ async function editPrBody(
 }
 
 /**
- * Makes the PR body of a plan agree with its newest proof result. In a split stack, only the top PR
+ * Makes the PR body of a plan agree with its newest proof result and the valid manual checks. In a split stack, only the top PR
  * shows the result, because only it has the complete plan. Does nothing without a stored result or
  * an open linked PR. An error is only a warning.
  */
@@ -41,10 +42,13 @@ export async function updateProofResultInPr(
     const db = getDatabase();
     const run = plan.uuid ? getLatestProofRun(db, plan.uuid) : null;
     const stack = run ? findPlanPrStack(db, plan) : undefined;
-    if (!run || !stack) {
+    if (!run || !stack || !plan.uuid) {
       return;
     }
-    await editPrBody(db, stack.tip, (body) => setProofBlocks(body, run.result));
+    // The manual checks of the user count, when they are valid for the head of the top PR.
+    const display = await loadProofDisplay(db, { planUuid: plan.uuid, prUrl: stack.tip.pr_url });
+    const result = display?.result ?? run.result;
+    await editPrBody(db, stack.tip, (body) => setProofBlocks(body, result));
     for (const pr of stack.lower) {
       await editPrBody(db, pr, removeProofBlocks);
     }

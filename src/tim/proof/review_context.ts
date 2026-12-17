@@ -4,6 +4,7 @@ import type { TimConfig } from '../configSchema.js';
 import { getLatestProofRun, type ProofRun } from '../db/proof_run.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getWorkspaceProofCurrency, type ProofCurrency } from './currency.js';
+import { loadWorkspaceProofDisplay } from './display.js';
 import {
   renderProofFailures,
   renderProofGaps,
@@ -24,6 +25,7 @@ const REVIEW_RULES = [
   '- A check that is not verified is a gap in the proof. It is information and not automatically a finding.',
   '- An outdated expectation was changed on purpose. The table shows the recorded decision.',
   '- A check that names a simulated service did not use the real service.',
+  '- A manual check is a decision of the user. Do not report an accepted failure again as a finding, unless the code has a different defect.',
 ].join('\n');
 
 /** The scenarios with a check that passed, without the observed results. */
@@ -35,6 +37,24 @@ function renderPassList(result: StoredProofResult): string | undefined {
     return checks.length > 0 ? [`- ${scenarioLabel(scenario)} — ${checks.join('; ')}`] : [];
   });
   return renderSection('Passed', lines.length > 0 ? [lines.join('\n')] : []);
+}
+
+/** The valid manual checks of the user, from applyManualChecks(). */
+function renderManualChecks(result: StoredProofResult): string | undefined {
+  const lines = result.scenarios.flatMap((scenario) =>
+    scenario.checks.flatMap((check) =>
+      check.manualCheck
+        ? [
+            `- ${scenarioLabel(scenario)} — ${toInlineMarkdown(check.title)}: ${
+              check.manualCheck.kind === 'accepted'
+                ? 'the user accepted this failure by hand'
+                : 'the user checked this gap by hand'
+            }. Note: ${toInlineMarkdown(check.manualCheck.note)}`,
+          ]
+        : []
+    )
+  );
+  return renderSection('Manual checks', lines.length > 0 ? [lines.join('\n')] : []);
 }
 
 function renderFixedList(result: StoredProofResult): string | undefined {
@@ -70,6 +90,7 @@ export function buildProofReviewContext(
     renderProofSummary(result),
     currencyText(run.createdAt, currency),
     REVIEW_RULES,
+    renderManualChecks(result),
     renderProofFailures(result, { evidence: false }),
     renderProofGaps(result, { evidence: false }),
     renderProofOutdated(result),
@@ -102,12 +123,14 @@ export async function loadProofReviewContext(
     return undefined;
   }
   let currency: ProofCurrency | undefined;
+  let result = run.result;
   if (workspace) {
     try {
       currency = await getWorkspaceProofCurrency({ run, plan, ...workspace });
+      result = (await loadWorkspaceProofDisplay(getDatabase(), run, { plan, ...workspace })).result;
     } catch (err) {
       warn(`Could not compare the proof result with the current code: ${err as Error}`);
     }
   }
-  return buildProofReviewContext(run, currency);
+  return buildProofReviewContext({ ...run, result }, currency);
 }

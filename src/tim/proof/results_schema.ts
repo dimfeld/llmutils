@@ -92,6 +92,17 @@ export const storedProofCheckSchema = z.object({
   carriedOver: z.object({ fromRunId: z.string(), explanation: z.string() }).optional(),
   /** Why a fix agent concluded that this failure is not a defect. The check stays `fail`. */
   notDefectReason: z.string().optional(),
+  /**
+   * A valid manual check of the user. `applyManualChecks()` adds it for display only. tim never
+   * stores it in a result.
+   */
+  manualCheck: z
+    .object({
+      kind: z.enum(['checked', 'accepted']),
+      note: z.string(),
+      createdAt: z.string(),
+    })
+    .optional(),
 });
 export type StoredProofCheck = z.infer<typeof storedProofCheckSchema>;
 

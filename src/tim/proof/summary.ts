@@ -3,17 +3,19 @@ import type { ProofCurrency } from './currency.js';
 import {
   countProofChecks,
   getProofFailureSentence,
-  getProofOverallResult,
+  countManualChecks,
+  getProofDisplayResult,
   listFixableProofFailures,
   type ProofCheckCounts,
-  type ProofOverallResult,
+  type ProofDisplayResult,
 } from './outcome.js';
 
 /** The newest proof result of a plan, for the plan and PR pages. */
 export interface ProofResultSummary {
   kind: 'result';
   runId: string;
-  overall: ProofOverallResult;
+  /** The result with the valid manual checks, when the caller applied them. */
+  overall: ProofDisplayResult;
   counts: ProofCheckCounts;
   /** The time of the run. */
   createdAt: string;
@@ -23,6 +25,8 @@ export interface ProofResultSummary {
   failureSentence?: string;
   /** The failures that a fix session can work on. */
   fixableFailures: number;
+  /** The number of valid manual checks. */
+  manualChecks: number;
   /** Is the result valid for the current code? Absent until the web server compared it. */
   currency?: ProofCurrency;
 }
@@ -48,12 +52,13 @@ export function summarizeProofRun(
   return {
     kind: 'result',
     runId: run.runId,
-    overall: getProofOverallResult(run.result),
+    overall: getProofDisplayResult(run.result),
     counts: countProofChecks(run.result),
     createdAt: run.createdAt,
     fixSessions: run.result.fixLoop?.sessions ?? 0,
     ...(failureSentence ? { failureSentence } : {}),
     fixableFailures: listFixableProofFailures(run.result).length,
+    manualChecks: countManualChecks(run.result),
   };
 }
 

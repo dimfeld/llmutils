@@ -48,7 +48,8 @@ import {
   type ProofCurrency,
 } from './currency.js';
 import { mergeProofResults } from './merge_results.js';
-import { getProofOverallResult } from './outcome.js';
+import { loadWorkspaceProofDisplay } from './display.js';
+import { getProofDisplayResult, getProofOverallResult } from './outcome.js';
 import {
   buildProofPrompt,
   type EarlierProofFailure,
@@ -179,12 +180,20 @@ export async function decideAutomaticProof(options: {
   if (!run) {
     return { skip: false, reason: 'the plan has no proof result' };
   }
-  if (run.overall === 'failed') {
-    return { skip: false, reason: 'the stored result is Failed' };
-  }
   let currency: ProofCurrency;
   try {
     const { plan } = await resolvePlanByUuid(options.planUuid, options.gitRoot);
+    if (run.overall === 'failed') {
+      // A failure that the user accepted by hand, for the current code, is not open.
+      const display = await loadWorkspaceProofDisplay(getDatabase(), run, {
+        plan,
+        gitRoot: options.gitRoot,
+        config: options.config,
+      });
+      if (getProofDisplayResult(display.result) === 'failed') {
+        return { skip: false, reason: 'the stored result is Failed' };
+      }
+    }
     currency = await getWorkspaceProofCurrency({
       run,
       plan,
@@ -195,7 +204,13 @@ export async function decideAutomaticProof(options: {
     return { skip: false, reason: `the result is unknown: ${err as Error}` };
   }
   if (currency.state === 'current') {
-    return { skip: true, reason: 'the result is current and not Failed' };
+    return {
+      skip: true,
+      reason:
+        run.overall === 'failed'
+          ? 'the result is current, and the user accepted each failure by hand'
+          : 'the result is current and not Failed',
+    };
   }
   return { skip: false, reason: `the result is ${describeProofCurrency(currency)}` };
 }

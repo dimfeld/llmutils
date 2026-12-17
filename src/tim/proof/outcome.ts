@@ -6,13 +6,21 @@ import type {
   StoredProofScenario,
 } from './results_schema.js';
 
+/** The result of the agent checks. tim stores it in `proof_run.overall`. */
 export type ProofOverallResult = 'failed' | 'not_verified' | 'passed_with_gaps' | 'passed';
 
-export const PROOF_OVERALL_LABELS: Record<ProofOverallResult, string> = {
+/**
+ * The result that tim shows and acts on. It adds the manual checks of the user: when the user
+ * accepted each failed check, the result is `accepted_by_hand`, and never `passed`.
+ */
+export type ProofDisplayResult = ProofOverallResult | 'accepted_by_hand';
+
+export const PROOF_OVERALL_LABELS: Record<ProofDisplayResult, string> = {
   failed: 'Failed',
   not_verified: 'Not verified',
   passed_with_gaps: 'Passed with gaps',
   passed: 'Passed',
+  accepted_by_hand: 'Accepted by hand',
 };
 
 export type ProofCheckCounts = Record<ProofCheckState, number>;
@@ -50,6 +58,30 @@ export function getProofOverallResult(result: StoredProofResult): ProofOverallRe
   return counts.not_verified > 0 ? 'passed_with_gaps' : 'passed';
 }
 
+/**
+ * The overall result with the manual checks of `applyManualChecks()`. Without manual checks, it is
+ * the same as getProofOverallResult(). A gap that the user checked by hand does not make the
+ * result `passed`.
+ */
+export function getProofDisplayResult(result: StoredProofResult): ProofDisplayResult {
+  const failures = listProofFailures(result);
+  if (
+    failures.length > 0 &&
+    failures.every(({ check }) => check.manualCheck?.kind === 'accepted')
+  ) {
+    return 'accepted_by_hand';
+  }
+  return getProofOverallResult(result);
+}
+
+/** The number of valid manual checks in a result from `applyManualChecks()`. */
+export function countManualChecks(result: StoredProofResult): number {
+  return result.scenarios.reduce(
+    (total, scenario) => total + scenario.checks.filter((check) => check.manualCheck).length,
+    0
+  );
+}
+
 /** For example "1 failed, 2 not verified, 3 passed". */
 export function formatProofCheckCounts(counts: ProofCheckCounts): string {
   const parts = [
@@ -68,9 +100,17 @@ export function listProofFailures(result: StoredProofResult): ProofFailure[] {
   );
 }
 
-/** The failures that a fix session can work on: the fix agent did not say that they are not defects. */
+/** The failures that the user did not accept by hand. */
+export function listOpenProofFailures(result: StoredProofResult): ProofFailure[] {
+  return listProofFailures(result).filter(({ check }) => check.manualCheck?.kind !== 'accepted');
+}
+
+/**
+ * The failures that a fix session can work on: the user did not accept them, and the fix agent did
+ * not say that they are not defects.
+ */
 export function listFixableProofFailures(result: StoredProofResult): ProofFailure[] {
-  return listProofFailures(result).filter(({ check }) => !check.notDefectReason);
+  return listOpenProofFailures(result).filter(({ check }) => !check.notDefectReason);
 }
 
 const FIX_STOP_TEXT: Partial<Record<ProofFixStopReason, string>> = {
@@ -85,10 +125,10 @@ const FIX_STOP_TEXT: Partial<Record<ProofFixStopReason, string>> = {
 
 /**
  * Says what occurred to the failures of a result, for the report, the plan note, the PR, and the
- * web page. Returns undefined when no check failed.
+ * web page. Returns undefined when no failure is open (each failure passed or was accepted by hand).
  */
 export function getProofFailureSentence(result: StoredProofResult): string | undefined {
-  if (listProofFailures(result).length === 0) {
+  if (listOpenProofFailures(result).length === 0) {
     return undefined;
   }
   if (!result.fixLoop) {
@@ -101,7 +141,7 @@ export function getProofFailureSentence(result: StoredProofResult): string | und
 
 /** The line that the CLI prints after a run. */
 export function formatProofResultLine(result: StoredProofResult): string {
-  return `Proof result: ${PROOF_OVERALL_LABELS[getProofOverallResult(result)]} (${formatProofCheckCounts(countProofChecks(result))})`;
+  return `Proof result: ${PROOF_OVERALL_LABELS[getProofDisplayResult(result)]} (${formatProofCheckCounts(countProofChecks(result))})`;
 }
 
 /** True when the check ran, or when the agent found out why it cannot run. */

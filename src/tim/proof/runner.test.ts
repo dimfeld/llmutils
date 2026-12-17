@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getLatestProofRun } from '../db/proof_run.js';
+import { upsertProofManualCheck } from '../db/proof_manual_check.js';
 import { getDefaultConfig } from '../configSchema.js';
 import type { PlanSchemaInput } from '../planSchema.js';
 import { writePlanToDb } from '../plans.js';
@@ -435,6 +436,42 @@ describe('runProofGeneration', () => {
       expect(await decideAutomaticProof(options)).toEqual({
         skip: false,
         reason: 'the result is stale: src/widget.ts',
+      });
+    });
+
+    test('the automatic proof phase skips a current result when the user accepted each failure', async () => {
+      const options = { planUuid: PLAN_UUID, gitRoot: tempDir, config: makeConfig() };
+      await commitFile('src/widget.ts', 'widget\n');
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [FAIL])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+      const run = getLatestProofRun(getDatabase(), PLAN_UUID)!;
+      upsertProofManualCheck(getDatabase(), {
+        planUuid: PLAN_UUID,
+        projectId: run.projectId,
+        scenarioId: 'RB-1',
+        checkTitle: FAIL.title,
+        kind: 'accepted',
+        note: 'The widget is not in this release.',
+        runId: run.runId,
+        scenarioCheckedByRunId: run.result.scenarios[0].checkedByRunId ?? null,
+        headCommit: run.checkedCommit,
+        baseCommit: run.baseCommit,
+        patchFiles: run.patchFiles,
+      });
+
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: true,
+        reason: 'the result is current, and the user accepted each failure by hand',
+      });
+
+      // A code change makes the manual check stale, so the failure is open again.
+      await commitFile('src/widget.ts', 'widget changed\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the stored result is Failed',
       });
     });
   });

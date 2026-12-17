@@ -27,10 +27,12 @@ import {
 import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { applyNotDefectReasons, buildProofFixPrompt, type ProofFixStack } from './fix_prompt.js';
-import { listFixableProofFailures, listProofFailures, type ProofFailure } from './outcome.js';
+import { listProofManualChecks } from '../db/proof_manual_check.js';
+import { loadWorkspaceProofDisplay } from './display.js';
+import { listFixableProofFailures, listOpenProofFailures, type ProofFailure } from './outcome.js';
 import { updatePlanProofNote } from './plan_note.js';
 import type { ProofScenarioSelection } from './prompt.js';
-import type { ProofFixStopReason } from './results_schema.js';
+import type { ProofFixStopReason, StoredProofResult } from './results_schema.js';
 import {
   isProofConfigured,
   ProofNotConfiguredError,
@@ -232,6 +234,23 @@ export async function runProofWithFixes(
   let fixSessions = 0;
   let codeChanged = false;
 
+  /** The result with the manual checks that are valid for the committed code of the workspace. */
+  const withManualChecks = async (current: ProofRun): Promise<StoredProofResult> => {
+    const db = getDatabase();
+    if (listProofManualChecks(db, options.planUuid).length === 0) {
+      return current.result;
+    }
+    try {
+      const { plan } = await resolvePlanByUuid(options.planUuid, options.gitRoot);
+      return (
+        await loadWorkspaceProofDisplay(db, current, { plan, gitRoot: options.gitRoot, config })
+      ).result;
+    } catch (err) {
+      logger.warn(`tim was not able to read the manual checks: ${toError(err).message}`);
+      return current.result;
+    }
+  };
+
   const runRounds = async (): Promise<
     Pick<ProofWithFixesResult, 'stopReason' | 'error' | 'failedPostApplyCommand'>
   > => {
@@ -242,13 +261,15 @@ export async function runProofWithFixes(
       if (lastProof && (lastProof.runError || run.result.validationError !== undefined)) {
         return { stopReason: 'proof_error', error: lastProof.runError };
       }
-      if (listProofFailures(run.result).length === 0) {
+      // A failure that the user accepted by hand does not start a fix session.
+      const shown = await withManualChecks(run);
+      if (listOpenProofFailures(shown).length === 0) {
         return { stopReason: 'passed_or_gaps' };
       }
       if (!fix) {
         return { stopReason: 'report_only' };
       }
-      const failures = listFixableProofFailures(run.result);
+      const failures = listFixableProofFailures(shown);
       if (failures.length === 0) {
         return { stopReason: 'not_a_defect' };
       }
@@ -303,7 +324,7 @@ export async function runProofWithFixes(
         return { stopReason: 'fix_error', error: session.error };
       }
 
-      const remaining = listFixableProofFailures(run.result);
+      const remaining = listFixableProofFailures(await withManualChecks(run));
       if (remaining.length === 0) {
         return { stopReason: 'not_a_defect' };
       }
@@ -348,7 +369,7 @@ export async function runProofWithFixes(
     }
   }
   try {
-    await updatePlanProofNote(options.planUuid, options.gitRoot, run.result);
+    await updatePlanProofNote(options.planUuid, options.gitRoot, await withManualChecks(run));
   } catch (err) {
     logger.warn(`tim was not able to update the plan note: ${toError(err).message}`);
   }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button/index.js';
   import { startProof } from '$lib/remote/plan_actions.remote.js';
-  import { getProofCurrency } from '$lib/remote/proof_currency.remote.js';
+  import { getProofStatus } from '$lib/remote/proof_currency.remote.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import type { ProofResultSummary } from '$tim/proof/summary.js';
   import ProofSummaryLine from './ProofSummaryLine.svelte';
@@ -28,9 +28,10 @@
     canRunProof?: boolean;
   } = $props();
 
-  let currencyQuery = $derived(getProofCurrency({ planUuid, prUrl }));
-  let currency = $derived(currencyQuery.current ?? undefined);
-  let shownSummary = $derived<ProofResultSummary>(currency ? { ...summary, currency } : summary);
+  // The page summary has no manual checks and no currency. The query adds them.
+  let statusQuery = $derived(getProofStatus({ planUuid, prUrl }));
+  let shownSummary = $derived<ProofResultSummary>(statusQuery.current ?? summary);
+  let currency = $derived(shownSummary.currency);
   let showRunAgain = $derived(
     canRunProof && currency !== undefined && currency.state !== 'current'
   );

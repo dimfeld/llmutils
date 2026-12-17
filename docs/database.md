@@ -580,6 +580,18 @@ The `proof_run` table (migration v84) stores the structured result of each proof
 
 Helpers are in `src/tim/db/proof_run.ts`: `insertProofRun()`, `updateProofRunResult()`, `getLatestProofRun()`, and `getPreviousProofRun()`. `runProofGeneration()` is the only code that adds a row. The fix loop changes the result of the newest row: it adds the reasons of the fix agent, the number of fix sessions, and the stop reason. Before it saves a row, it joins the new result with the newest row, so that an earlier failure is not lost. See [Proof Generation](proof-generation.md#earlier-failures).
 
+### Proof Manual Checks
+
+The `proof_manual_check` table (migration v85) stores the gaps that the user checked by hand and the failures that the user accepted. It is local-only and has no sync support. The plan note, which syncs, gets the result through the normal web write path.
+
+- One row for each `(plan_uuid, scenario_id, check_title)` (UNIQUE). A new manual check replaces the row. Removal deletes the row.
+- `plan_uuid` has no foreign key, for the same reason as `proof_run`. `project_id` has a foreign key with CASCADE delete.
+- `kind` is `checked` (a gap) or `accepted` (a failure). `note` is NOT NULL, and a CHECK constraint rejects a note that is empty after trim.
+- `run_id` is the proof run of the result that the user saw. `scenario_checked_by_run_id` is the `checkedByRunId` of the scenario at that time, or NULL.
+- `head_commit`, `base_commit`, and `patch_files_json` are the code that the user checked: the head of the comparison target, its merge base, and the patch map. They are NULL when tim could not compute them.
+
+Helpers are in `src/tim/db/proof_manual_check.ts`: `upsertProofManualCheck()`, `deleteProofManualCheck()`, and `listProofManualChecks()`. The validity rules are in [Proof Generation](proof-generation.md#manual-checks).
+
 ### Project Settings
 
 Per-project key-value settings stored in the database (migration v16). Used by the web UI for project-level configuration that doesn't belong in YAML config files.

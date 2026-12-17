@@ -14,6 +14,10 @@
   import ProofResultView from '$lib/components/proof/ProofResultView.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { startProofFix } from '$lib/remote/plan_actions.remote.js';
+  import {
+    addProofManualCheck,
+    removeProofManualCheck,
+  } from '$lib/remote/proof_manual_checks.remote.js';
   import { canFixProofFailures } from '$lib/utils/proof_eligibility.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { invalidateAll } from '$app/navigation';
@@ -27,6 +31,23 @@
   let { data }: { data: PageData } = $props();
 
   type ArtifactViewFile = PageData['artifacts'][number];
+
+  // A manual check changes the result, the plan note, and the PR description. Load the page again.
+  const manualCheckActions = {
+    add: async (input: {
+      scenarioId: string;
+      checkTitle: string;
+      kind: 'checked' | 'accepted';
+      note: string;
+    }): Promise<void> => {
+      await addProofManualCheck({ planUuid: data.plan.uuid, ...input });
+      await invalidateAll();
+    },
+    remove: async (input: { scenarioId: string; checkTitle: string }): Promise<void> => {
+      await removeProofManualCheck({ planUuid: data.plan.uuid, ...input });
+      await invalidateAll();
+    },
+  };
 
   function isReport(filename: string): boolean {
     return filename.slice(filename.lastIndexOf('/') + 1).toLowerCase() === 'report.md';
@@ -169,6 +190,8 @@
         result={data.proofResult}
         summary={data.proofSummary}
         artifacts={data.artifacts}
+        manualChecks={data.manualChecks}
+        actions={manualCheckActions}
       />
     {:else if data.proofSummary?.kind === 'unreadable'}
       <ProofResultLabel summary={data.proofSummary} />

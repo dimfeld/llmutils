@@ -151,6 +151,7 @@ describe('canFixProofFailures', () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     fixSessions: 0,
     fixableFailures,
+    manualChecks: 0,
   });
   const plan = { status: 'needs_review' };
 

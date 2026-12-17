@@ -184,6 +184,9 @@ text from the newest stored run. It uses the parts of the proof report:
 - The outdated expectations with their recorded decision, the failures that a fix
   session corrected, and a short list of the checks that passed.
 - The stand-ins (simulated services) of each check.
+- The valid manual checks of the user (**Checked by hand** or **Accepted by
+  hand**) with their notes. tim compares them with the committed HEAD of the
+  review workspace (see [Proof Generation](proof-generation.md#manual-checks)).
 
 The text has no evidence files or images, because the reviewer cannot open them.
 
@@ -193,6 +196,8 @@ The text tells the reviewer these rules:
 - A remaining failure is already known, and proof tracks it. The reviewer must use
   it as a reason to examine the related code, and not only repeat it.
 - A gap is information and not automatically a finding.
+- A manual check is a decision of the user. The reviewer must not report an
+  accepted failure again as a finding, unless the code has a different defect.
 
 When the plan has no stored result, the prompt does not change. When tim cannot
 load the result, the prompt says that the result is not available, and the log

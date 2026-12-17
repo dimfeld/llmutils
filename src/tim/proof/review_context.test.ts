@@ -105,3 +105,40 @@ test('buildProofReviewContext states if the result is current or stale', () => {
     })
   ).toContain('and the code can be newer');
 });
+
+test('lists the manual checks of the user with their notes', () => {
+  const createdAt = '2026-12-17T10:00:00.000Z';
+  const result: StoredProofResult = {
+    scenarios: [
+      {
+        id: 'AS-1',
+        source: 'acceptance',
+        title: 'Reply',
+        checks: [
+          {
+            title: 'Reply is sent',
+            state: 'fail',
+            observed: 'No reply.',
+            manualCheck: { kind: 'accepted', note: 'The bot is off on purpose.', createdAt },
+          },
+          {
+            title: 'Channel is found',
+            state: 'not_verified',
+            reason: 'external_service',
+            manualCheck: { kind: 'checked', note: 'I opened the channel.', createdAt },
+          },
+        ],
+      },
+    ],
+  };
+  const text = buildProofReviewContext({ result, createdAt });
+
+  expect(text).toContain('# Proof result: Accepted by hand');
+  expect(text).toContain('## Manual checks');
+  expect(text).toContain(
+    'AS-1: Reply — Reply is sent: the user accepted this failure by hand. Note: The bot is off on purpose.'
+  );
+  expect(text).toContain(
+    'AS-1: Reply — Channel is found: the user checked this gap by hand. Note: I opened the channel.'
+  );
+});

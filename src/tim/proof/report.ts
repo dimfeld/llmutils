@@ -2,7 +2,7 @@ import {
   countProofChecks,
   formatProofCheckCounts,
   getProofFailureSentence,
-  getProofOverallResult,
+  getProofDisplayResult,
   listProofGaps,
   PROOF_OVERALL_LABELS,
 } from './outcome.js';
@@ -155,7 +155,7 @@ export function renderTable(headings: string[], rows: string[][]): string {
 export function renderProofSummary(result: StoredProofResult): string {
   const failureSentence = getProofFailureSentence(result);
   return [
-    `# Proof result: ${PROOF_OVERALL_LABELS[getProofOverallResult(result)]}`,
+    `# Proof result: ${PROOF_OVERALL_LABELS[getProofDisplayResult(result)]}`,
     ...(failureSentence ? [`**${failureSentence}**`] : []),
     `Checks: ${formatProofCheckCounts(countProofChecks(result))}.`,
     ...labeledBlock('The proof run ended with an error', result.runError),

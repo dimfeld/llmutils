@@ -1,18 +1,21 @@
 import { withPlanAutoSync } from '../plan_materialize.js';
 import { resolvePlanByUuid, writePlanFile } from '../plans.js';
 import { PROOF_FAILURE_MARKERS, removeMarkedBlock, setMarkedBlockAtStart } from './marked_block.js';
-import { getProofFailureSentence, listProofFailures } from './outcome.js';
+import { getProofFailureSentence, listOpenProofFailures } from './outcome.js';
 import { scenarioLabel } from './report.js';
 import type { StoredProofResult } from './results_schema.js';
 
-/** The text of the note block, or undefined when the result has no failure. */
+/**
+ * The text of the note block, or undefined when the result has no open failure. A failure that the
+ * user accepted by hand is not open.
+ */
 export function buildProofNoteText(result: StoredProofResult): string | undefined {
   const sentence = getProofFailureSentence(result);
   if (!sentence) {
     return undefined;
   }
   const scenarios = new Set(
-    listProofFailures(result).map(({ scenario }) => scenarioLabel(scenario))
+    listOpenProofFailures(result).map(({ scenario }) => scenarioLabel(scenario))
   );
   return [
     `**Proof result: Failed.** ${sentence}`,

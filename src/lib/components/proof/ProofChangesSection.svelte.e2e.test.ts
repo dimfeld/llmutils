@@ -7,7 +7,7 @@ import type { ProofChanges } from '$lib/server/proof_currency.js';
 const mocks = vi.hoisted(() => ({ getProofChanges: vi.fn() }));
 
 vi.mock('$lib/remote/proof_currency.remote.js', () => ({
-  getProofCurrency: vi.fn(),
+  getProofStatus: vi.fn(),
   getProofChanges: mocks.getProofChanges,
 }));
 

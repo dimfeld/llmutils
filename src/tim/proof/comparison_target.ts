@@ -1,0 +1,202 @@
+import type { Database } from 'bun:sqlite';
+
+import { getTrunkBranch } from '../../common/git.js';
+import {
+  computePatchMap,
+  findMergeBase,
+  resolveBaseBranchCommit,
+  tryEnsureCommits,
+  type PatchMap,
+} from '../../common/patch_identity.js';
+import { getPlanByUuid, getPlansByProject } from '../db/plan.js';
+import { getPrStatusByUrl } from '../db/pr_status.js';
+import { readLatestProofRun, type ProofRun } from '../db/proof_run.js';
+import { resolveEffectivePlanBaseDisplay } from '../plans/base_plan_resolution.js';
+import { planRowToSchemaInput } from '../plans_db.js';
+import { getPreferredProjectGitRoot } from '../workspace/workspace_info.js';
+import {
+  getProofCurrency,
+  resolveBranchHead,
+  type ProofCurrency,
+  type ProofCurrencyInput,
+} from './currency.js';
+
+/**
+ * The code that tim compares a stored proof result with, outside a workspace: the head of a PR or
+ * of the plan branch in the primary clone. The web pages and the PR description use it.
+ */
+
+/** What tim compares the stored result with. */
+export interface ProofComparisonTarget {
+  run: ProofRun;
+  gitRoot: string;
+  headSha: string;
+  /** The effective base branch of the plan, never the base branch of a PR in a split stack. */
+  baseBranch: string;
+}
+
+export type ProofComparisonLookup =
+  | { target: ProofComparisonTarget }
+  /** There is a result, but tim has nothing to compare it with. */
+  | { unknownReason: string; run: ProofRun }
+  /** The plan has no readable result. */
+  | null;
+
+/** The head of the newest open PR that is linked to the plan. */
+function findNewestOpenPrHead(db: Database, planUuid: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT ps.head_sha
+       FROM pr_status ps
+       INNER JOIN plan_pr pp ON pp.pr_status_id = ps.id
+       WHERE pp.plan_uuid = ? AND ps.state = 'open' AND ps.head_sha IS NOT NULL
+       ORDER BY ps.pr_number DESC, ps.id DESC
+       LIMIT 1`
+    )
+    .get(planUuid) as { head_sha: string } | null;
+  return row?.head_sha ?? null;
+}
+
+/** The effective base branch, as the plan page shows it. A branch that the clone does not have gives trunk. */
+async function resolvePlanBaseBranch(
+  db: Database,
+  planUuid: string,
+  gitRoot: string
+): Promise<string> {
+  const plan = getPlanByUuid(db, planUuid);
+  if (plan) {
+    const projectPlans = getPlansByProject(db, plan.project_id);
+    const uuidToPlanId = new Map(projectPlans.map((row) => [row.uuid, row.plan_id]));
+    const byPlanId = new Map(projectPlans.map((row) => [row.plan_id, row]));
+    const { baseBranch } = resolveEffectivePlanBaseDisplay({
+      plan: planRowToSchemaInput(plan, [], [], [], uuidToPlanId),
+      resolvePlanById: (planId) => {
+        const row = byPlanId.get(planId);
+        return row ? planRowToSchemaInput(row, [], [], [], uuidToPlanId) : undefined;
+      },
+    });
+    if (baseBranch && (await resolveBaseBranchCommit(gitRoot, baseBranch))) {
+      return baseBranch;
+    }
+  }
+  return await getTrunkBranch(gitRoot);
+}
+
+/**
+ * Finds the stored result of a plan and the code to compare it with: the head of the given PR, else
+ * the head of the newest open linked PR, else the plan branch in the primary workspace.
+ */
+export async function findProofComparisonTarget(
+  db: Database,
+  options: { planUuid: string; prUrl?: string }
+): Promise<ProofComparisonLookup> {
+  const plan = getPlanByUuid(db, options.planUuid);
+  const read = plan ? readLatestProofRun(db, options.planUuid) : null;
+  if (!plan || !read || !('run' in read)) {
+    return null;
+  }
+  const gitRoot = getPreferredProjectGitRoot(db, plan.project_id);
+  if (!gitRoot) {
+    return { unknownReason: 'The project has no local clone.', run: read.run };
+  }
+  let headSha: string | null;
+  if (options.prUrl) {
+    headSha = getPrStatusByUrl(db, options.prUrl)?.status.head_sha ?? null;
+  } else {
+    headSha =
+      findNewestOpenPrHead(db, options.planUuid) ??
+      (plan.branch ? await resolveBranchHead(gitRoot, plan.branch) : null);
+  }
+  if (!headSha) {
+    return {
+      unknownReason: 'The plan has no open PR and no branch to compare with.',
+      run: read.run,
+    };
+  }
+  return {
+    target: {
+      run: read.run,
+      gitRoot,
+      headSha,
+      baseBranch: await resolvePlanBaseBranch(db, options.planUuid, gitRoot),
+    },
+  };
+}
+
+const CACHE_LIMIT = 500;
+const currencyCache = new Map<string, Promise<ProofCurrency>>();
+
+/** Computes a currency once for each key. A failed computation is not kept. */
+function cachedCurrency(key: string, input: ProofCurrencyInput): Promise<ProofCurrency> {
+  const cached = currencyCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const promise = getProofCurrency(input);
+  currencyCache.set(key, promise);
+  promise.catch(() => currencyCache.delete(key));
+  if (currencyCache.size > CACHE_LIMIT) {
+    const oldest = currencyCache.keys().next().value;
+    if (oldest !== undefined) currencyCache.delete(oldest);
+  }
+  return promise;
+}
+
+/**
+ * The currency of a result, cached by run, head commit, and base branch. A new head or a new run
+ * computes it again.
+ */
+export function getCachedProofCurrency(target: ProofComparisonTarget): Promise<ProofCurrency> {
+  return cachedCurrency(`run\0${target.run.runId}\0${target.headSha}\0${target.baseBranch}`, {
+    run: target.run,
+    gitRoot: target.gitRoot,
+    headCommit: target.headSha,
+    baseBranch: target.baseBranch,
+  });
+}
+
+/**
+ * The currency of the patch that a manual check recorded, cached by the manual check, its time,
+ * the head commit, and the base branch.
+ */
+export function getCachedPatchCurrency(
+  key: string,
+  patch: ProofCurrencyInput['run'],
+  target: Omit<ProofComparisonTarget, 'run'>
+): Promise<ProofCurrency> {
+  return cachedCurrency(`patch\0${key}\0${target.headSha}\0${target.baseBranch}`, {
+    run: patch,
+    gitRoot: target.gitRoot,
+    headCommit: target.headSha,
+    baseBranch: target.baseBranch,
+  });
+}
+
+export function clearProofCurrencyCache(): void {
+  currencyCache.clear();
+}
+
+/** The patch of the compared code, as a manual check stores it. Null when tim cannot make it. */
+export async function computeTargetPatch(
+  target: Omit<ProofComparisonTarget, 'run'>
+): Promise<{ headCommit: string; baseCommit: string; patchFiles: PatchMap } | null> {
+  try {
+    if (!(await tryEnsureCommits(target.gitRoot, [target.headSha]))) {
+      return null;
+    }
+    const baseRef = await resolveBaseBranchCommit(target.gitRoot, target.baseBranch);
+    const baseCommit = baseRef
+      ? await findMergeBase(target.gitRoot, target.headSha, baseRef)
+      : null;
+    if (!baseCommit) {
+      return null;
+    }
+    return {
+      headCommit: target.headSha,
+      baseCommit,
+      patchFiles: await computePatchMap(target.gitRoot, baseCommit, target.headSha),
+    };
+  } catch {
+    return null;
+  }
+}

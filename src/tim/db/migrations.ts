@@ -2220,6 +2220,29 @@ const migrations: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_proof_run_plan ON proof_run(plan_uuid, created_at DESC, id DESC);
     `,
   },
+  {
+    version: 85,
+    // A gap that the user checked by hand, or a failure that the user accepted. Local-only (no
+    // sync). One row for each plan, scenario, and check title; a new row replaces the earlier one.
+    up: `
+      CREATE TABLE IF NOT EXISTS proof_manual_check (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_uuid TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        scenario_id TEXT NOT NULL,
+        check_title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('checked', 'accepted')),
+        note TEXT NOT NULL CHECK (length(trim(note)) > 0),
+        run_id TEXT NOT NULL,
+        scenario_checked_by_run_id TEXT,
+        head_commit TEXT,
+        base_commit TEXT,
+        patch_files_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        UNIQUE (plan_uuid, scenario_id, check_title)
+      );
+    `,
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

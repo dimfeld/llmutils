@@ -15,7 +15,7 @@ import {
   clearProofCurrencyCache,
   findProofComparisonTarget,
   loadProofChanges,
-  loadProofCurrency,
+  loadProofStatus,
   type ProofComparisonTarget,
 } from './proof_currency.js';
 
@@ -135,7 +135,7 @@ describe('findProofComparisonTarget', () => {
     const { checkedCommit } = await storeCheckedFeature();
     const lookup = await findProofComparisonTarget(db, { planUuid: PLAN_UUID });
     expect(lookup).toMatchObject({ target: { headSha: checkedCommit } });
-    expect(await loadProofCurrency(db, { planUuid: PLAN_UUID })).toMatchObject({
+    expect((await loadProofStatus(db, { planUuid: PLAN_UUID }))?.currency).toMatchObject({
       state: 'current',
     });
   });
@@ -144,7 +144,7 @@ describe('findProofComparisonTarget', () => {
     expect(await findProofComparisonTarget(db, { planUuid: PLAN_UUID })).toBeNull();
     await storeCheckedFeature();
     nonSyncedUpsertPlan(db, projectId, { uuid: PLAN_UUID, planId: 1, title: 'Plan', branch: null });
-    expect(await loadProofCurrency(db, { planUuid: PLAN_UUID })).toMatchObject({
+    expect((await loadProofStatus(db, { planUuid: PLAN_UUID }))?.currency).toMatchObject({
       state: 'unknown',
     });
   });
@@ -153,20 +153,26 @@ describe('findProofComparisonTarget', () => {
 test('the currency is cached by run and head, and a new head computes it again', async () => {
   await storeCheckedFeature();
   setPrHead(await git('rev-parse', 'HEAD'));
-  expect(await loadProofCurrency(db, { planUuid: PLAN_UUID, prUrl: PR_URL })).toMatchObject({
+  expect(
+    (await loadProofStatus(db, { planUuid: PLAN_UUID, prUrl: PR_URL }))?.currency
+  ).toMatchObject({
     state: 'current',
   });
 
   // The same run and head give the cached answer, although a new computation gives `stale` now.
   db.prepare("UPDATE proof_run SET patch_files_json = '{}'").run();
-  expect(await loadProofCurrency(db, { planUuid: PLAN_UUID, prUrl: PR_URL })).toMatchObject({
+  expect(
+    (await loadProofStatus(db, { planUuid: PLAN_UUID, prUrl: PR_URL }))?.currency
+  ).toMatchObject({
     state: 'current',
   });
 
   await write('src/new.ts', 'new\n');
   const newHead = await commit('code');
   setPrHead(newHead);
-  expect(await loadProofCurrency(db, { planUuid: PLAN_UUID, prUrl: PR_URL })).toMatchObject({
+  expect(
+    (await loadProofStatus(db, { planUuid: PLAN_UUID, prUrl: PR_URL }))?.currency
+  ).toMatchObject({
     state: 'stale',
     changedFiles: ['src/new.ts'],
   });

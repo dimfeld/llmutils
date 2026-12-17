@@ -37,8 +37,7 @@ import {
   isPlanEligibleForProof,
   isProofConfigured,
 } from '$lib/utils/proof_eligibility.js';
-import { readLatestProofRun } from '$tim/db/proof_run.js';
-import { summarizeProofRun } from '$tim/proof/summary.js';
+import { loadProofStatus } from '$lib/server/proof_currency.js';
 import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
 import { getSessionManager } from '$lib/server/session_context.js';
@@ -657,8 +656,9 @@ export const startProofFix = command(startProofFixSchema, async ({ planUuid }) =
   if (!isProofConfigured(projectConfig)) {
     error(400, 'Proof generation is not configured for this project');
   }
-  const proof = readLatestProofRun(db, planUuid);
-  if (!proof || !('run' in proof) || !hasFixableProofFailures(summarizeProofRun(proof.run))) {
+  // A failure that the user accepted by hand does not start a fix session.
+  const proof = await loadProofStatus(db, { planUuid });
+  if (!hasFixableProofFailures(proof)) {
     error(400, 'The plan has no stored proof failures that a fix session can work on');
   }
 

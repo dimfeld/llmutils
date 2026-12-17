@@ -19,6 +19,7 @@
     not_verified: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
     passed_with_gaps: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300',
     passed: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
+    accepted_by_hand: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
   } as const;
   const NEUTRAL_CLASSES = 'border border-border bg-transparent text-muted-foreground';
 
@@ -30,9 +31,13 @@
 
   let text = $derived(
     summary.kind === 'result'
-      ? `Proof: ${PROOF_OVERALL_LABELS[summary.overall]}${
-          summary.currency ? ` · ${CURRENCY_TEXT[summary.currency.state]}` : ''
-        }`
+      ? [
+          `Proof: ${PROOF_OVERALL_LABELS[summary.overall]}`,
+          summary.manualChecks > 0 ? `${summary.manualChecks} by hand` : undefined,
+          summary.currency ? CURRENCY_TEXT[summary.currency.state] : undefined,
+        ]
+          .filter(Boolean)
+          .join(' · ')
       : summary.kind === 'unreadable'
         ? 'Proof: Result not readable'
         : 'Proof: No structured result'

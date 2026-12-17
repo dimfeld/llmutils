@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
+import type { ManualCheckInfo } from '$tim/proof/manual_checks.js';
 import { summarizeProofRun } from '$tim/proof/summary.js';
-import ProofResultView from './ProofResultView.svelte';
+import ProofResultView, { type ManualCheckActions } from './ProofResultView.svelte';
 
 const result: StoredProofResult = {
   scenarios: [
@@ -144,5 +145,142 @@ describe('ProofResultView (browser)', () => {
       .toHaveTextContent('AS-4: Delete a draft — Delete works');
     await expect.element(page.getByText('The executor stopped.')).toBeInTheDocument();
     await expect.element(page.getByText('Line 3 is not valid JSON.')).toBeInTheDocument();
+  });
+});
+
+describe('ProofResultView manual checks (browser)', () => {
+  function makeActions(): ManualCheckActions & {
+    add: ReturnType<typeof vi.fn>;
+    remove: ReturnType<typeof vi.fn>;
+  } {
+    return { add: vi.fn(async () => {}), remove: vi.fn(async () => {}) };
+  }
+
+  function renderWith(
+    shown: StoredProofResult,
+    actions: ManualCheckActions,
+    manualChecks: ManualCheckInfo[] = []
+  ): void {
+    render(ProofResultView, {
+      props: {
+        result: shown,
+        summary: summarizeProofRun({
+          runId: 'run-1',
+          result: shown,
+          createdAt: new Date().toISOString(),
+        }),
+        artifacts: [],
+        manualChecks,
+        actions,
+      },
+    });
+  }
+
+  test('accepts a failure with a note, and does not send an empty note', async () => {
+    const actions = makeActions();
+    renderWith(result, actions);
+
+    const failures = page.getByTestId('proof-section-fail');
+    await failures.getByRole('button', { name: 'Accept failure…' }).first().click();
+    const note = page.getByLabelText('Why is this failure acceptable?');
+    await expect.element(note).toBeInTheDocument();
+
+    await page.getByRole('button', { name: 'Accept failure', exact: true }).click();
+    expect(actions.add).not.toHaveBeenCalled();
+
+    await note.fill('The design changed.');
+    await page.getByRole('button', { name: 'Accept failure', exact: true }).click();
+    await vi.waitFor(() =>
+      expect(actions.add).toHaveBeenCalledWith({
+        scenarioId: 'AS-1',
+        checkTitle: 'Draft fails',
+        kind: 'accepted',
+        note: 'The design changed.',
+      })
+    );
+    await expect.element(note).not.toBeInTheDocument();
+  });
+
+  test('checks a gap by hand, and shows an error from the server', async () => {
+    const actions = makeActions();
+    actions.add.mockRejectedValueOnce(
+      new Error('The newest proof result has no gap with this title')
+    );
+    renderWith(result, actions);
+
+    await page.getByRole('button', { name: 'Checked by hand…' }).click();
+    await page.getByLabelText('How did you check this by hand?').fill('I sent a message.');
+    await page.getByRole('button', { name: 'Save manual check' }).click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The newest proof result has no gap with this title');
+    expect(actions.add).toHaveBeenCalledWith({
+      scenarioId: 'AS-2',
+      checkTitle: 'Message arrives',
+      kind: 'checked',
+      note: 'I sent a message.',
+    });
+  });
+
+  test('shows an active manual check with its note, and removes it', async () => {
+    const actions = makeActions();
+    const accepted: StoredProofResult = {
+      scenarios: [
+        {
+          id: 'AS-1',
+          source: 'acceptance',
+          title: 'Save a draft',
+          checks: [
+            {
+              title: 'Draft fails',
+              state: 'fail',
+              observed: 'Nothing happened.',
+              manualCheck: {
+                kind: 'accepted',
+                note: 'The design changed.',
+                createdAt: new Date().toISOString(),
+              },
+            },
+          ],
+        },
+      ],
+    };
+    renderWith(accepted, actions);
+
+    await expect
+      .element(page.getByTestId('proof-result-label'))
+      .toHaveTextContent('Proof: Accepted by hand');
+    const mark = page.getByTestId('proof-manual-check');
+    await expect.element(mark).toHaveTextContent('Accepted by hand');
+    await expect.element(mark).toHaveTextContent('The design changed.');
+    await expect
+      .element(page.getByRole('button', { name: 'Accept failure…' }))
+      .not.toBeInTheDocument();
+
+    await mark.getByRole('button', { name: 'Remove' }).click();
+    expect(actions.remove).toHaveBeenCalledWith({ scenarioId: 'AS-1', checkTitle: 'Draft fails' });
+  });
+
+  test('lists the manual checks that no longer apply', async () => {
+    const actions = makeActions();
+    renderWith(result, actions, [
+      {
+        scenarioId: 'AS-1',
+        checkTitle: 'Draft fails',
+        kind: 'accepted',
+        note: 'Old note.',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: 'stale',
+        reason: 'The code changed after the manual check: src/a.ts',
+      },
+    ]);
+
+    const inactive = page.getByTestId('proof-manual-checks-inactive');
+    await expect.element(inactive).toHaveTextContent('Accepted by hand: AS-1 — Draft fails');
+    await expect.element(inactive).toHaveTextContent('The code changed after the manual check');
+    await expect.element(inactive).toHaveTextContent('Note: Old note.');
+    await inactive.getByRole('button', { name: 'Remove' }).click();
+    expect(actions.remove).toHaveBeenCalledWith({ scenarioId: 'AS-1', checkTitle: 'Draft fails' });
   });
 });

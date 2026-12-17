@@ -9,7 +9,8 @@ import {
   countProofChecks,
   formatProofCheckCounts,
   getProofFailureSentence,
-  getProofOverallResult,
+  countManualChecks,
+  getProofDisplayResult,
   PROOF_OVERALL_LABELS,
 } from './outcome.js';
 import { buildProofNoteText } from './plan_note.js';
@@ -52,6 +53,10 @@ function shortText(text: string): string {
 
 function checkDetails(check: StoredProofCheck): string | undefined {
   const title = `${toInlineMarkdown(check.title)}${simulatedText(check)}`;
+  if (check.manualCheck) {
+    const label = check.manualCheck.kind === 'accepted' ? 'Accepted by hand' : 'Checked by hand';
+    return `${label}: ${title} — ${shortText(check.manualCheck.note)}`;
+  }
   switch (check.state) {
     case 'fail':
       return [
@@ -76,9 +81,20 @@ function scenarioResult(scenario: StoredProofScenario): { label: string; rank: n
   if (scenario.checks.every((check) => check.state === 'outdated')) {
     return { label: 'Outdated', rank: 3 };
   }
-  const overall = getProofOverallResult({ scenarios: [scenario] });
-  const rank = { failed: 0, not_verified: 1, passed_with_gaps: 1, passed: 2 }[overall];
+  const overall = getProofDisplayResult({ scenarios: [scenario] });
+  const rank = {
+    failed: 0,
+    not_verified: 1,
+    passed_with_gaps: 1,
+    accepted_by_hand: 1,
+    passed: 2,
+  }[overall];
   return { label: PROOF_OVERALL_LABELS[overall], rank };
+}
+
+function manualCheckText(result: StoredProofResult): string {
+  const count = countManualChecks(result);
+  return count > 0 ? `, ${count} by hand` : '';
 }
 
 /**
@@ -91,7 +107,7 @@ export function buildPrProofResults(
 ): string | undefined {
   const summary = [
     '## Proof results',
-    `**${PROOF_OVERALL_LABELS[getProofOverallResult(result)]}** (${formatProofCheckCounts(countProofChecks(result))})`,
+    `**${PROOF_OVERALL_LABELS[getProofDisplayResult(result)]}** (${formatProofCheckCounts(countProofChecks(result))}${manualCheckText(result)})`,
     ...(result.runError !== undefined ? ['The proof run ended with an error.'] : []),
     ...(result.validationError !== undefined
       ? ['tim was not able to use the results file of the proof run.']

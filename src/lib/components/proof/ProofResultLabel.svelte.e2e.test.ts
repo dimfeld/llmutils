@@ -2,12 +2,12 @@ import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { ProofOverallResult } from '$tim/proof/outcome.js';
+import type { ProofDisplayResult } from '$tim/proof/outcome.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 import ProofResultLabel from './ProofResultLabel.svelte';
 import ProofSummaryLine from './ProofSummaryLine.svelte';
 
-function resultSummary(overall: ProofOverallResult): ProofResultSummary {
+function resultSummary(overall: ProofDisplayResult, manualChecks = 0): ProofResultSummary {
   return {
     kind: 'result',
     runId: 'run-1',
@@ -16,6 +16,7 @@ function resultSummary(overall: ProofOverallResult): ProofResultSummary {
     createdAt: new Date().toISOString(),
     fixSessions: 0,
     fixableFailures: 0,
+    manualChecks,
   };
 }
 
@@ -32,6 +33,22 @@ describe('ProofResultLabel (browser)', () => {
     await expect.element(label).toHaveTextContent(text);
     await expect.element(label).toHaveClass(colorClass);
     expect(label.element().tagName).toBe('SPAN');
+  });
+
+  test('shows a result that the user accepted by hand, and the number of manual checks', async () => {
+    render(ProofResultLabel, { props: { summary: resultSummary('accepted_by_hand', 2) } });
+
+    const label = page.getByTestId('proof-result-label');
+    await expect.element(label).toHaveTextContent('Proof: Accepted by hand · 2 by hand');
+    await expect.element(label).toHaveClass('bg-blue-100');
+  });
+
+  test('shows the manual checks of a result with gaps, and not a pass', async () => {
+    render(ProofResultLabel, { props: { summary: resultSummary('passed_with_gaps', 1) } });
+
+    const label = page.getByTestId('proof-result-label');
+    await expect.element(label).toHaveTextContent('Proof: Passed with gaps · 1 by hand');
+    await expect.element(label).toHaveClass('bg-amber-100');
   });
 
   test('is a link to the proof page when it has an href', async () => {

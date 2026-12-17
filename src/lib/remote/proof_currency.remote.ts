@@ -6,10 +6,10 @@ import { getServerContext } from '$lib/server/init.js';
 import {
   findProofComparisonTarget,
   loadProofChanges,
-  loadProofCurrency,
+  loadProofStatus,
   type ProofChanges,
 } from '$lib/server/proof_currency.js';
-import type { ProofCurrency } from '$tim/proof/currency.js';
+import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const proofTargetSchema = z.object({
   planUuid: z.string().min(1),
@@ -17,21 +17,15 @@ const proofTargetSchema = z.object({
   prUrl: z.string().url().optional(),
 });
 
-/** Is the newest proof result of a plan current? Null when the plan has no readable result. */
-export const getProofCurrency = query(
+/**
+ * The newest proof result of a plan for a detail page: with the valid manual checks and the
+ * currency. Null when the plan has no readable result.
+ */
+export const getProofStatus = query(
   proofTargetSchema,
-  async ({ planUuid, prUrl }): Promise<ProofCurrency | null> => {
+  async ({ planUuid, prUrl }): Promise<ProofResultSummary | null> => {
     const { db } = await getServerContext();
-    try {
-      return await loadProofCurrency(db, { planUuid, prUrl });
-    } catch (err) {
-      return {
-        state: 'unknown',
-        changedFiles: [],
-        baseMoved: null,
-        reason: `tim could not compare the result: ${err instanceof Error ? err.message : String(err)}`,
-      };
-    }
+    return await loadProofStatus(db, { planUuid, prUrl });
   }
 );
 

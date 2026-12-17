@@ -54,6 +54,8 @@ tim applies these rules in this order. The executor does not choose the result.
 3. **Passed with gaps**: one or more checks are `not_verified`.
 4. **Passed**: all other cases.
 
+The stored `overall` is always one of these four results. A manual check of the user can change the result that tim shows to **Accepted by hand**. See [Manual checks](#manual-checks).
+
 ## Earlier failures
 
 An earlier failure stays `fail` until a run without an executor error decides it. `mergeProofResults()` in `src/tim/proof/merge_results.ts` applies these rules:
@@ -150,9 +152,30 @@ A stored result is **current**, **stale**, or **unknown** for a version of the c
 
   The result also has `baseMoved`, the number of commits that the base moved after proof, and a `reason` sentence. `git merge-tree --merge-base` needs Git 2.40 or later. With an older Git, tim uses rule 3.
 
-- **Batch mode.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
+- **Batch mode.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. A Failed result whose failures the user accepted by hand, with valid manual checks, counts as not Failed. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
 - **Reviews.** The proof text in a plan review says if the result is current or stale for the committed HEAD of the workspace, and names the stale files.
 - **Web UI.** The plan page and the PR page show the state in the result label, the changed files, and a **Run proof again** button. The PR page also shows **Changes since proof**. See [Web Interface](web-interface.md#proof-currency).
+
+## Manual checks
+
+The user can check a gap by hand (**Checked by hand**) or accept a failure (**Accepted by hand**) on the proof page. Each action needs a note. tim does not change the stored result or the `overall` column. The proof agent and the fix agent get no command and no prompt text for this action, and there is no CLI command.
+
+- **Storage.** The local `proof_manual_check` table has one row for each plan, scenario, and check title. A new manual check replaces the earlier one. Removal deletes the row. The row has the run that the user saw, the `checkedByRunId` of the scenario at that time, and the checked patch: the head commit, the merge base, and the patch map of the code that the web page compares with. See [Database](database.md#proof-manual-checks).
+- **Validity.** `resolveManualCheckViews()` in `src/tim/proof/manual_checks.ts` is a pure function for the CLI and the web. A manual check applies only when all of these are true:
+  1. The newest result has the check with the same state (`not_verified` for a gap, `fail` for a failure).
+  2. No later run checked the scenario: its `checkedByRunId` is the recorded one.
+  3. The checked patch is current for the code that tim compares with. tim uses `getProofCurrency()` with the stored patch as the run.
+
+  A check that does not apply is `replaced` (rule 1 or 2), `stale` (rule 3, with the changed files), or `unknown` (tim cannot compare). The proof page shows these in **Manual checks that no longer apply**. tim does not apply them.
+
+- **Display result.** `applyManualChecks()` puts `manualCheck` (kind, note, and time) on each check with a valid manual check. This copy is for display only. `getProofDisplayResult()` in `src/tim/proof/outcome.ts` gives **Accepted by hand** when the user accepted each failure. It never gives **Passed**. A gap that the user checked by hand does not count as an open gap, but the result stays **Passed with gaps**, and the summary has the number of manual checks (`manualChecks`). Without manual checks, nothing changes.
+- **Where tim uses it.** `loadProofDisplay()` in `src/tim/proof/display.ts` compares with the same code as the web pages (the PR head, the newest open linked PR, or the plan branch). `loadWorkspaceProofDisplay()` compares with the committed HEAD of a workspace. With the display result:
+  - The label, the proof page, and the PR page show **Accepted by hand** and "N by hand".
+  - The plan note block and the PR failure block do not list accepted failures. tim removes them when the user accepted each failure. The PR table shows "Accepted by hand" or "Checked by hand" with the note.
+  - The plan review prompt has a **Manual checks** section with the notes.
+  - The batch mode skips proof for a current result when the user accepted each failure.
+  - An accepted failure does not start a fix session, and it does not show the **Fix failures** button.
+- **Web commands.** The `addProofManualCheck` and `removeProofManualCheck` commands update the plan note and the PR description after each change. See [Web Interface](web-interface.md#proof-manual-checks).
 
 ## Artifacts
 
