@@ -57,6 +57,10 @@ vi.mock('../workspace/squash_plan_branch.js', () => ({
   })),
 }));
 
+vi.mock('../proof/pr_body_update.js', () => ({
+  updateProofResultInPr: vi.fn(async (..._args: unknown[]) => {}),
+}));
+
 vi.mock('./workspace.js', () => ({
   pushWorkspaceRefToRemote: vi.fn(async (..._args: unknown[]) => {}),
 }));
@@ -93,6 +97,7 @@ import {
   writePlanFile as mockWritePlanFileFn,
   resolvePlanByNumericId as mockResolvePlanByNumericIdFn,
 } from '../plans.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { getDatabase as mockGetDatabaseFn } from '../db/database.js';
 import { resolvePlan as mockResolvePlanFn } from '../plan_display.js';
 import { syncPlanPrLinks as mockSyncPlanPrLinksFn } from '../../common/github/pr_status_service.js';
@@ -198,14 +203,13 @@ describe('create_pr command helpers', () => {
       );
       expect(prompt).toContain("jj diff -r 'latest(ancestors(trunk()) & ancestors(@))..@' -s");
       expect(prompt).not.toContain('ancestors(@))::@');
-      expect(prompt).toContain('omit this section when the plan details do not contain');
       expect(prompt).toContain('include an "Out of scope" subsection');
       expect(prompt).toContain('Be very careful with shell quoting and backslash escaping');
       expect(prompt).toContain('not the two literal characters `\\n`');
       expect(prompt).toContain('verify the body again');
     });
 
-    test('instructs PR creation to preserve runbooks from plan details', () => {
+    test('keeps the proof result and the runbooks out of the text that the agent writes', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'git',
         baseBranch: 'main',
@@ -217,8 +221,11 @@ describe('create_pr command helpers', () => {
 2. Confirm the new widget renders.`,
       });
 
-      expect(prompt).toContain('Manual Testing Runbooks section copied from the Plan Context');
-      expect(prompt).toContain('preserve the runbook titles, steps, and expected outcomes');
+      expect(prompt).not.toContain('Runbooks section copied from the Plan Context');
+      expect(prompt).toContain(
+        'Do not write a section for acceptance scenarios, manual testing runbooks, or proof results'
+      );
+      expect(prompt).toContain('keep the markers and the text between them unchanged');
       expect(prompt).toContain('### Happy path');
     });
 
@@ -840,6 +847,9 @@ describe('create_pr command helpers', () => {
       expect(builtExecutor?.execute).toHaveBeenCalledTimes(1);
       expect(mockEnsureJjPublishedCommitsHaveDescriptions).toHaveBeenCalledWith('/tmp');
       expect(result).toBe('https://github.com/acme/repo/pull/77');
+      expect(updateProofResultInPr).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: 'plan-401' })
+      );
     });
   });
 

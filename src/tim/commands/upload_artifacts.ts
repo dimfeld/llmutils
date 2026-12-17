@@ -23,9 +23,11 @@ import {
   listArtifactsForPlanUuid,
   type PlanArtifactWithTransferState,
 } from '../artifacts/service.js';
+import { isProofArtifact } from '../artifacts/proof.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid } from '../db/plan.js';
 import { getPrStatusForPlan } from '../db/pr_status.js';
+import { PROOF_INVALID_RESULTS_FILENAME, PROOF_RESULTS_FILENAME } from '../proof/results_schema.js';
 import { gatherPrContext, type PrReviewContext } from '../utils/pr_context_gathering.js';
 import {
   buildArtifactCommentBody,
@@ -57,8 +59,21 @@ function getRootOptions(command: RootCommandLike | undefined): { config?: string
   return current?.opts?.() ?? {};
 }
 
+/** The results files are data for tim. The report shows the same result as text. */
+function isProofResultsFile(artifact: PlanArtifactWithTransferState): boolean {
+  return (
+    isProofArtifact(artifact.message) &&
+    (artifact.filename === PROOF_RESULTS_FILENAME ||
+      artifact.filename === PROOF_INVALID_RESULTS_FILENAME)
+  );
+}
+
 function isUploadableArtifact(artifact: PlanArtifactWithTransferState): boolean {
-  return artifact.deletedAt == null && artifact.transferState !== 'file-missing';
+  return (
+    artifact.deletedAt == null &&
+    artifact.transferState !== 'file-missing' &&
+    !isProofResultsFile(artifact)
+  );
 }
 
 // Detected by filename only, matching buildArtifactCommentBody's filter, so a report.md is always
@@ -395,6 +410,86 @@ async function upsertArtifactsComment(
   }
 }
 
+/** Uploads the artifacts, and puts them in the comment of each PR and Linear issue. */
+async function publishArtifacts(options: {
+  planUuid: string;
+  plan: PlanSchema;
+  config: TimConfig;
+  projectId?: number;
+  mediaHost: { baseUrl: string; apiKey: string };
+  artifacts: PlanArtifactWithTransferState[];
+  targetPrs: PrReviewContext[];
+}): Promise<void> {
+  const { planUuid, plan, config, projectId, mediaHost, artifacts, targetPrs } = options;
+  const planTitle = plan.title ?? 'Untitled plan';
+  const reportArtifact = artifacts.find(isReportArtifact);
+  const reportMarkdown = reportArtifact
+    ? await Bun.file(reportArtifact.storagePath).text()
+    : undefined;
+  // Exclude every report.md (not just the consumed one) from upload: buildArtifactCommentBody
+  // filters all report.md out of the rendered list, so uploading a duplicate would silently
+  // lose it.
+  const artifactsToUpload = artifacts.filter((artifact) => !isReportArtifact(artifact));
+  const uploadedArtifacts = await Promise.all(
+    artifactsToUpload.map((artifact) =>
+      uploadArtifact({ baseUrl: mediaHost.baseUrl, apiKey: mediaHost.apiKey, planUuid, artifact })
+    )
+  );
+  const updatedAt = new Date().toISOString();
+  const fullReportHtml = buildFullReportHtml({
+    planId: plan.id,
+    planTitle,
+    reportMarkdown,
+    artifacts: uploadedArtifacts,
+    updatedAt,
+  });
+  const fullReportUrl = await uploadFullReportHtml({
+    baseUrl: mediaHost.baseUrl,
+    apiKey: mediaHost.apiKey,
+    planUuid,
+    html: fullReportHtml,
+  });
+  const marker = buildPlanArtifactsCommentMarker(planUuid);
+  const body = buildArtifactCommentBody({
+    marker,
+    planId: plan.id,
+    planTitle,
+    reportMarkdown,
+    artifacts: uploadedArtifacts,
+    fullReportUrl,
+    updatedAt,
+  });
+
+  // Attempt every target PR even if one fails, so a single failing PR does not abort the
+  // others (the CLI error handler calls process.exit, which would kill in-flight posts).
+  const results = await Promise.allSettled(
+    targetPrs.map((prContext) => upsertArtifactsComment(prContext, marker, body))
+  );
+  const failures = results.flatMap((result, index) =>
+    result.status === 'rejected'
+      ? [
+          `${targetPrs[index]!.prUrl}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+        ]
+      : []
+  );
+  if (failures.length > 0) {
+    throw new Error(`Failed to post artifacts comment to some PRs. ${failures.join('; ')}`);
+  }
+
+  await postLinearArtifactsComments({
+    planUuid,
+    plan,
+    planTitle,
+    config,
+    projectId,
+    mediaHost,
+    reportMarkdown,
+    artifacts: artifactsToUpload,
+    fullReportUrl,
+    updatedAt,
+  });
+}
+
 export async function autoUploadArtifactsToPr(options: {
   planUuid: string;
   plan: PlanSchema;
@@ -421,67 +516,14 @@ export async function autoUploadArtifactsToPr(options: {
     return;
   }
 
-  const planTitle = plan.title ?? 'Untitled plan';
-  const marker = buildPlanArtifactsCommentMarker(planUuid);
-  const reportArtifact = artifacts.find(isReportArtifact);
-  const reportMarkdown = reportArtifact
-    ? await Bun.file(reportArtifact.storagePath).text()
-    : undefined;
-  const artifactsToUpload = artifacts.filter((artifact) => !isReportArtifact(artifact));
-  const uploadedArtifacts = await Promise.all(
-    artifactsToUpload.map((artifact) =>
-      uploadArtifact({ baseUrl: mediaHost.baseUrl, apiKey: mediaHost.apiKey, planUuid, artifact })
-    )
-  );
-  const updatedAt = new Date().toISOString();
-  const fullReportHtml = buildFullReportHtml({
-    planId: plan.id,
-    planTitle,
-    reportMarkdown,
-    artifacts: uploadedArtifacts,
-    updatedAt,
-  });
-  const fullReportUrl = await uploadFullReportHtml({
-    baseUrl: mediaHost.baseUrl,
-    apiKey: mediaHost.apiKey,
-    planUuid,
-    html: fullReportHtml,
-  });
-  const body = buildArtifactCommentBody({
-    marker,
-    planId: plan.id,
-    planTitle,
-    reportMarkdown,
-    artifacts: uploadedArtifacts,
-    fullReportUrl,
-    updatedAt,
-  });
-
-  const results = await Promise.allSettled(
-    targetPrs.map((prContext) => upsertArtifactsComment(prContext, marker, body))
-  );
-  const failures = results.flatMap((result, index) =>
-    result.status === 'rejected'
-      ? [
-          `${targetPrs[index]!.prUrl}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
-        ]
-      : []
-  );
-  if (failures.length > 0) {
-    throw new Error(`Failed to post artifacts comment to some PRs. ${failures.join('; ')}`);
-  }
-
-  await postLinearArtifactsComments({
+  await publishArtifacts({
     planUuid,
     plan,
-    planTitle,
     config,
     projectId: planRow?.project_id,
     mediaHost,
-    reportMarkdown,
-    artifacts: artifactsToUpload,
-    fullReportUrl,
-    updatedAt,
+    artifacts,
+    targetPrs,
   });
 }
 
@@ -541,77 +583,14 @@ export async function handleUploadArtifactsCommand(
       title: planTitle,
     },
     callback: async () => {
-      const marker = buildPlanArtifactsCommentMarker(planUuid);
-      const reportArtifact = artifacts.find(isReportArtifact);
-      const reportMarkdown = reportArtifact
-        ? await Bun.file(reportArtifact.storagePath).text()
-        : undefined;
-      // Exclude every report.md (not just the consumed one) from upload: buildArtifactCommentBody
-      // filters all report.md out of the rendered list, so uploading a duplicate would silently
-      // lose it.
-      const artifactsToUpload = artifacts.filter((artifact) => !isReportArtifact(artifact));
-      const uploadedArtifacts = await Promise.all(
-        artifactsToUpload.map((artifact) =>
-          uploadArtifact({
-            baseUrl: mediaHost.baseUrl,
-            apiKey: mediaHost.apiKey,
-            planUuid,
-            artifact,
-          })
-        )
-      );
-      const updatedAt = new Date().toISOString();
-      const fullReportHtml = buildFullReportHtml({
-        planId: plan.id,
-        planTitle,
-        reportMarkdown,
-        artifacts: uploadedArtifacts,
-        updatedAt,
-      });
-      const fullReportUrl = await uploadFullReportHtml({
-        baseUrl: mediaHost.baseUrl,
-        apiKey: mediaHost.apiKey,
-        planUuid,
-        html: fullReportHtml,
-      });
-
-      const body = buildArtifactCommentBody({
-        marker,
-        planId: plan.id,
-        planTitle,
-        reportMarkdown,
-        artifacts: uploadedArtifacts,
-        fullReportUrl,
-        updatedAt,
-      });
-
-      // Attempt every target PR even if one fails, so a single failing PR does not abort the
-      // others (the CLI error handler calls process.exit, which would kill in-flight posts).
-      const results = await Promise.allSettled(
-        targetPrs.map((prContext) => upsertArtifactsComment(prContext, marker, body))
-      );
-      const failures = results.flatMap((result, index) =>
-        result.status === 'rejected'
-          ? [
-              `${targetPrs[index]!.prUrl}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
-            ]
-          : []
-      );
-      if (failures.length > 0) {
-        throw new Error(`Failed to post artifacts comment to some PRs. ${failures.join('; ')}`);
-      }
-
-      await postLinearArtifactsComments({
+      await publishArtifacts({
         planUuid,
         plan,
-        planTitle,
         config,
         projectId: context.projectId,
         mediaHost,
-        reportMarkdown,
-        artifacts: artifactsToUpload,
-        fullReportUrl,
-        updatedAt,
+        artifacts,
+        targetPrs,
       });
     },
   });

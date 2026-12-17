@@ -842,7 +842,7 @@ Generate a comprehensive pull request description based on the provided plan con
 
 ## Required Sections
 
-Your pull request description must include the following sections. Sections 5 and 7 are included only when the conditions they state apply.
+Your pull request description must include the following sections. Section 5 is included only when its condition applies.
 
 ### 1. Summary of Implementation
 - Provide a clear, concise overview of what was implemented
@@ -881,11 +881,6 @@ Your pull request description must include the following sections. Sections 5 an
 - Suggest follow-up tasks or related features
 - Mention any limitations of the current implementation
 
-### 7. Manual Testing Runbooks
-- If the plan context includes a "Manual Testing Runbooks" section, copy those runbooks into the PR description
-- Preserve the runbook titles, steps, preconditions, expected outcomes, and recommended proof artifacts so reviewers can manually walk through the delivered feature
-- If no runbooks are present in the context, omit this section rather than inventing manual steps
-
 ## Output Format
 
 Structure your response as a well-formatted markdown document with:
@@ -898,6 +893,7 @@ Structure your response as a well-formatted markdown document with:
 ## Guidelines
 
 - Focus on being informative rather than promotional
+- Do not write a section for acceptance scenarios, manual testing runbooks, or proof results, and do not copy them from the plan. tim adds the proof result to the pull request
 - Use technical language appropriate for the development team
 - Reference specific files, functions, or modules when relevant
 - Explain the "why" behind decisions, not just the "what"

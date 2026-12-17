@@ -11,6 +11,7 @@ import {
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { runPrStacking, type PrStackingPlan } from '../pr_stacking/runner.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 
 interface RootCommandLike {
   parent?: RootCommandLike;
@@ -137,6 +138,8 @@ export async function handlePrStackCommand(
         manual: true,
         baseBranch,
       });
+      // The split agent edits the PR bodies.
+      await updateProofResultInPr(plan);
     },
   });
 }

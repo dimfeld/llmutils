@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import {
   handleReviewCommand,
   buildReviewPrompt,
+  buildReviewPromptFromOptions,
   buildPlanlessReviewPrompt,
   detectIssuesInReview,
   buildAutofixPrompt,
@@ -32,6 +33,9 @@ import type { PlanWithFilename } from '../utils/hierarchy.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile, writePlanToDb } from '../plans.js';
 import * as plansModule from '../plans.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { insertProofRun } from '../db/proof_run.js';
+import { getOrCreateProject } from '../db/project.js';
+import { writeBatchReviewCache } from '../batch_review_cache.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { clearAllTimCaches } from '../../testing.js';
 import * as notificationsModule from '../notifications.js';
@@ -8769,5 +8773,123 @@ describe('JSON output mode integration', () => {
     expect(result.summary.minorCount).toBe(2);
     expect(result.summary.infoCount).toBe(2);
     expect(result.summary.totalIssues).toBe(7);
+  });
+});
+
+describe('proof result in plan reviews', () => {
+  const PLAN_UUID = '55555555-5555-4555-8555-555555555555';
+  const PROOF_HEADING = '# Proof result: Failed';
+  const command = { parent: { opts: () => ({}) } };
+
+  /** The two functions that make the prompt of a plan review. Each returns the context text. */
+  const promptPaths: [string, () => Promise<string>][] = [
+    [
+      'handleReviewCommand',
+      async () => {
+        await handleReviewCommand(1, { dryRun: true }, command);
+        return vi.mocked(agentPromptsModule.getReviewerPrompt).mock.calls.at(-1)?.[0] ?? '';
+      },
+    ],
+    ['buildReviewPromptFromOptions', async () => buildReviewPromptFromOptions(1, {}, {})],
+  ];
+
+  function storeProofResult(): number {
+    const db = getDatabase();
+    const run = insertProofRun(db, {
+      runId: 'run-1',
+      planUuid: PLAN_UUID,
+      projectId: getOrCreateProject(db, 'proof-review').id,
+      overall: 'failed',
+      result: {
+        scenarios: [
+          {
+            id: 'AS-1',
+            source: 'acceptance',
+            title: 'An order is stored',
+            checks: [{ title: 'Order is in the list', state: 'fail', reproduction: 'Add it.' }],
+          },
+        ],
+      },
+      checkedCommit: null,
+      baseCommit: null,
+    });
+    return run.id;
+  }
+
+  async function storePreviousReview(): Promise<void> {
+    await writeBatchReviewCache(testDir, 1, undefined, {
+      gitSha: 'abc123',
+      issues: [{ severity: 'major', category: 'bug', content: 'Earlier finding' }] as ReviewIssue[],
+      timestamp: new Date().toISOString(),
+      planId: 1,
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(contextGatheringModule.gatherPlanContext).mockResolvedValue({
+      ...createMockPlanContext(),
+      planData: { id: 1, uuid: PLAN_UUID, title: 'Orders', goal: 'Store orders', tasks: [] },
+      parentChain: [],
+      completedChildren: [],
+      diffResult: {
+        hasChanges: true,
+        changedFiles: ['test.ts'],
+        baseBranch: 'main',
+        diffContent: 'test diff',
+      },
+    } as any);
+    vi.mocked(configLoaderModule.loadEffectiveConfig).mockResolvedValue({} as any);
+    vi.mocked(executorsModule.buildExecutorAndLog).mockReturnValue(
+      createMockReviewExecutor() as any
+    );
+    vi.mocked(agentPromptsModule.getReviewerPrompt).mockClear();
+    vi.mocked(agentPromptsModule.getReviewerPrompt).mockImplementation(
+      (contextContent: string) => ({ name: 'reviewer', prompt: contextContent }) as any
+    );
+    vi.mocked(loggingModule.warn).mockClear();
+  });
+
+  describe.each(promptPaths)('%s', (_name, buildPrompt) => {
+    test('adds only the newest result to the prompt', async () => {
+      const before = await buildPrompt();
+      expect(before).not.toContain('Proof result');
+
+      storeProofResult();
+      const after = await buildPrompt();
+      const start = after.indexOf(PROOF_HEADING);
+      expect(start).toBeGreaterThan(0);
+      expect(after).toContain('Add it.');
+      // The other text of the prompt is the same as without a result.
+      expect(before.startsWith(after.slice(0, start))).toBe(true);
+    });
+
+    test('puts the result after the previous review', async () => {
+      await storePreviousReview();
+      storeProofResult();
+      const prompt = await buildPrompt();
+      expect(prompt.indexOf('Earlier finding')).toBeGreaterThan(0);
+      expect(prompt.indexOf(PROOF_HEADING)).toBeGreaterThan(prompt.indexOf('Earlier finding'));
+    });
+
+    test('continues without the result after a loading error', async () => {
+      await storePreviousReview();
+      const id = storeProofResult();
+      getDatabase().prepare("UPDATE proof_run SET result_json = '{' WHERE id = ?").run(id);
+      const prompt = await buildPrompt();
+      expect(prompt).toContain('The proof result of this plan is not available');
+      expect(prompt).toContain('Earlier finding');
+      expect(loggingModule.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not load the proof result')
+      );
+    });
+  });
+
+  test('a structural review does not load the result', async () => {
+    const id = storeProofResult();
+    getDatabase().prepare("UPDATE proof_run SET result_json = '{' WHERE id = ?").run(id);
+    await handleReviewCommand(1, { dryRun: true, structuralOnly: true }, command);
+    expect(loggingModule.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Could not load the proof result')
+    );
   });
 });

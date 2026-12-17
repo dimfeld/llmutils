@@ -21,7 +21,7 @@ import {
   type ProofFixOptions,
   type RunProofWithFixesOptions,
 } from './fix_loop.js';
-import { PROOF_NOTE_START } from './plan_note.js';
+import { PROOF_FAILURE_MARKERS } from './marked_block.js';
 
 vi.mock('../executors/index.js', () => ({
   buildExecutorAndLog: vi.fn(),
@@ -304,7 +304,7 @@ describe('runProofWithFixes', () => {
     await expectDocumentsAgree();
 
     const note = await readNote();
-    expect(note.startsWith(PROOF_NOTE_START)).toBe(true);
+    expect(note.startsWith(PROOF_FAILURE_MARKERS.start)).toBe(true);
     expect(note).toContain(sentence);
     expect(note).toContain('- AS-1: An order is stored');
     expect(note).not.toContain('AS-2');

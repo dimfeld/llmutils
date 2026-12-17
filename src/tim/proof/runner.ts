@@ -47,12 +47,14 @@ import {
   type ProofScenarioSelection,
 } from './prompt.js';
 import { buildProofReport, PROOF_REPORT_FILENAME } from './report.js';
-import { PROOF_RESULTS_FILENAME, type StoredProofResult } from './results_schema.js';
+import {
+  PROOF_INVALID_RESULTS_FILENAME,
+  PROOF_RESULTS_FILENAME,
+  type StoredProofResult,
+} from './results_schema.js';
 import { buildStoredProofResult, scenarioIdKey } from './stored_result.js';
 
 const DEFAULT_PROOF_ARTIFACTS_DIR = '.tim/proofs';
-/** Keeps the text of an agent file that tim could not use. */
-const INVALID_RESULTS_FILENAME = 'results.invalid.txt';
 /** The files that tim makes from the stored result. */
 const PROOF_DOCUMENTS = [PROOF_RESULTS_FILENAME, PROOF_REPORT_FILENAME];
 
@@ -245,7 +247,10 @@ async function writeProofDocuments(
     PROOF_REPORT_FILENAME,
     buildProofReport(
       result,
-      files.toSorted((a, b) => a.localeCompare(b))
+      // This file is for a diagnosis of tim, and the PR comment has no link to it.
+      files
+        .filter((file) => file !== PROOF_INVALID_RESULTS_FILENAME)
+        .toSorted((a, b) => a.localeCompare(b))
     )
   );
 }
@@ -544,9 +549,9 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   };
 
   if (runResult.validationError !== undefined && agentFileText !== undefined) {
-    await replaceProofFile(absoluteArtifactsDir, INVALID_RESULTS_FILENAME, agentFileText);
-    if (!agentFiles.includes(INVALID_RESULTS_FILENAME)) {
-      agentFiles.push(INVALID_RESULTS_FILENAME);
+    await replaceProofFile(absoluteArtifactsDir, PROOF_INVALID_RESULTS_FILENAME, agentFileText);
+    if (!agentFiles.includes(PROOF_INVALID_RESULTS_FILENAME)) {
+      agentFiles.push(PROOF_INVALID_RESULTS_FILENAME);
     }
   }
 

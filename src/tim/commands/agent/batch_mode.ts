@@ -84,6 +84,11 @@ export interface BatchModeResult {
   /** Proof has failures that the fix sessions did not correct. The plan status is `needs_review`. */
   proofFailuresRemain: boolean;
   finalReviewSavedIssues: boolean;
+  /**
+   * The final review added tasks, and the user stopped. The plan is not complete, also when
+   * `proofFailuresRemain` sets its status to `needs_review`.
+   */
+  finalReviewTasksRemain: boolean;
 }
 
 export async function executeBatchMode(
@@ -162,6 +167,7 @@ export async function executeBatchMode(
     let proofFailuresRemain = false;
     let proofFixChangedCode = false;
     let finalReviewSavedIssues = false;
+    let finalReviewTasksRemain = false;
 
     // Track initial state to determine whether to skip final review
     // We skip final review if we started with no tasks completed and finished in a single iteration
@@ -720,6 +726,7 @@ Available tasks:\n\n${taskDescriptions}`,
               // New tasks were appended but execution is not continuing,
               // so the plan is no longer complete.
               planStillCompleteAfterReview = false;
+              finalReviewTasksRemain = true;
               await setPlanStatusById(updatedPlanData.id, 'in_progress', baseDir, currentPlanFile);
             }
           } catch (err) {
@@ -827,7 +834,12 @@ Available tasks:\n\n${taskDescriptions}`,
       throw new Error('Batch mode stopped due to error.');
     }
 
-    return { proofResultStored, proofFailuresRemain, finalReviewSavedIssues };
+    return {
+      proofResultStored,
+      proofFailuresRemain,
+      finalReviewSavedIssues,
+      finalReviewTasksRemain,
+    };
   } finally {
     // Logging lifecycle is managed by the caller (timAgent)
   }

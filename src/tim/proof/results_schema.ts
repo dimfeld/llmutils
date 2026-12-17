@@ -2,6 +2,8 @@ import * as z from 'zod/v4';
 
 /** Name of the file that the proof agent writes in the proof directory. */
 export const PROOF_RESULTS_FILENAME = 'results.json';
+/** Keeps the text of an agent file that tim could not use. */
+export const PROOF_INVALID_RESULTS_FILENAME = 'results.invalid.txt';
 
 export const proofCheckStateSchema = z.enum(['pass', 'fail', 'not_verified', 'outdated']);
 export type ProofCheckState = z.infer<typeof proofCheckStateSchema>;

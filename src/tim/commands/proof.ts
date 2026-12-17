@@ -22,6 +22,7 @@ import {
   getProofFailureSentence,
   listProofFailures,
 } from '../proof/outcome.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { findProofPushTarget, type ProofPushTarget } from '../proof/push_target.js';
 import { ProofNotConfiguredError } from '../proof/runner.js';
 import { isShuttingDown } from '../shutdown_state.js';
@@ -246,6 +247,8 @@ export async function handleProofCommand(
             error(`Skipped ${lastProof.skippedFiles.length} oversized proof artifact(s).`);
           }
         }
+
+        await updateProofResultInPr(plan);
 
         if (
           pushTarget &&

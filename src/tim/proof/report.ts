@@ -68,7 +68,8 @@ function missingEvidenceText(check: StoredProofCheck): string | undefined {
     : undefined;
 }
 
-function simulatedText(check: StoredProofCheck): string {
+/** Names the stand-ins of a check, or returns an empty text. */
+export function simulatedText(check: StoredProofCheck): string {
   return check.simulated?.length
     ? ` (simulated: ${check.simulated.map(toInlineMarkdown).join(', ')})`
     : '';
@@ -90,7 +91,12 @@ function labeledBlock(label: string, text: string | undefined): string[] {
   return text?.trim() ? [`**${label}:**`, quoteMarkdown(text)] : [];
 }
 
-function renderFailure(check: StoredProofCheck): string[] {
+interface RenderOptions {
+  /** With false, the text has no evidence files, for a reader that cannot open them. */
+  evidence?: boolean;
+}
+
+function renderFailure(check: StoredProofCheck, options: RenderOptions = {}): string[] {
   return [
     `#### ${toInlineMarkdown(check.title)}${simulatedText(check)}`,
     ...(check.carriedOver ? [`**${toInlineMarkdown(check.carriedOver.explanation)}**`] : []),
@@ -101,7 +107,7 @@ function renderFailure(check: StoredProofCheck): string[] {
       ? labeledBlock('Steps to reproduce', check.reproduction)
       : ['The agent gave no steps to reproduce this failure.']),
     ...labeledBlock('The fix agent says that this is not a defect', check.notDefectReason),
-    ...renderEvidence(check),
+    ...(options.evidence === false ? [] : renderEvidence(check)),
   ];
 }
 
@@ -139,7 +145,7 @@ export function scenarioLabel(
   return `${toInlineMarkdown(scenario.id)}: ${toInlineMarkdown(scenario.title)}${added}`;
 }
 
-function renderTable(headings: string[], rows: string[][]): string {
+export function renderTable(headings: string[], rows: string[][]): string {
   return [headings, headings.map(() => '---'), ...rows.map((row) => row.map(escapeTableCell))]
     .map((cells) => `| ${cells.join(' | ')} |`)
     .join('\n');
@@ -157,17 +163,27 @@ export function renderProofSummary(result: StoredProofResult): string {
   ].join('\n\n');
 }
 
-export function renderProofFailures(result: StoredProofResult): string | undefined {
-  return renderSection('Failures', renderScenarios(result, 'fail', renderFailure));
+export function renderProofFailures(
+  result: StoredProofResult,
+  options: RenderOptions = {}
+): string | undefined {
+  return renderSection(
+    'Failures',
+    renderScenarios(result, 'fail', (check) => renderFailure(check, options))
+  );
 }
 
-export function renderProofGaps(result: StoredProofResult): string | undefined {
+export function renderProofGaps(
+  result: StoredProofResult,
+  options: RenderOptions = {}
+): string | undefined {
   const rows = listProofGaps(result).map(({ scenario, check }) => {
     const reason = check.reason ? PROOF_GAP_REASON_LABELS[check.reason] : 'Unknown';
     const details = [
       check.observed,
-      availableEvidence(check).map(fileLink).join(', '),
-      missingEvidenceText(check),
+      ...(options.evidence === false
+        ? []
+        : [availableEvidence(check).map(fileLink).join(', '), missingEvidenceText(check)]),
     ];
     return [
       scenarioLabel(scenario),
@@ -213,7 +229,7 @@ function renderFixedFailures(result: StoredProofResult): string | undefined {
   );
 }
 
-function renderSection(title: string, blocks: string[]): string | undefined {
+export function renderSection(title: string, blocks: string[]): string | undefined {
   return blocks.length > 0 ? [`## ${title}`, ...blocks].join('\n\n') : undefined;
 }
 

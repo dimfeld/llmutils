@@ -13,6 +13,7 @@ import {
   runProofGeneration,
   type ProofResult,
 } from '../proof/runner.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { handleProofCommand } from './proof.js';
 
@@ -63,6 +64,8 @@ vi.mock('../../logging.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../logging.js')>()),
   log: vi.fn(),
 }));
+
+vi.mock('../proof/pr_body_update.js', () => ({ updateProofResultInPr: vi.fn(async () => {}) }));
 
 vi.mock('../workspace/workspace_setup.js', () => ({
   setupWorkspace: vi.fn(async () => ({
@@ -247,6 +250,9 @@ describe('handleProofCommand', () => {
   test('prints the result and does not fail when a check failed', async () => {
     await handleProofCommand(1, { terminalInput: false }, makeRootCommand());
     expect(log).toHaveBeenCalledWith('Proof result: Failed (1 failed, 1 passed)');
+    expect(updateProofResultInPr).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: PLAN_UUID })
+    );
   });
 
   test('prints the result and then fails when the executor failed', async () => {
@@ -256,6 +262,7 @@ describe('handleProofCommand', () => {
     await expect(
       handleProofCommand(1, { terminalInput: false }, makeRootCommand())
     ).rejects.toThrow(/executor exploded/);
+    expect(updateProofResultInPr).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith('Proof result: Failed (1 failed, 1 passed)');
   });
 

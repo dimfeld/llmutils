@@ -1,9 +1,16 @@
 import type { Database } from 'bun:sqlite';
 
 import { groupPrsIntoStacks } from '../../lib/utils/pr_shepherd.js';
-import { getPrStatusByUrls, getPrStatusForPlan } from '../db/pr_status.js';
+import { getPrStatusByUrls, getPrStatusForPlan, type PrStatusRow } from '../db/pr_status.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getStackPathToPr, type StackedBranch } from '../shepherd_bot/stack.js';
+
+export interface PlanPrStack {
+  /** The PR with the complete feature. */
+  tip: PrStatusRow;
+  /** The other PRs of a split stack, from the lowest one. Empty for a single PR. */
+  lower: PrStatusRow[];
+}
 
 export interface ProofPushTarget {
   /** The branch with the complete feature. */
@@ -14,12 +21,12 @@ export interface ProofPushTarget {
 
 /**
  * Finds the open PR of a plan from the stored PR data. Only PRs that are linked to the plan are in
- * the stack, so it does not contain a branch of other work.
+ * the stack, so it does not contain a PR of other work.
  */
-export function findProofPushTarget(
+export function findPlanPrStack(
   db: Database,
   plan: Pick<PlanSchema, 'uuid' | 'branch' | 'pullRequest'>
-): ProofPushTarget | undefined {
+): PlanPrStack | undefined {
   const linked = [
     ...getPrStatusByUrls(db, plan.pullRequest ?? []),
     ...(plan.uuid ? getPrStatusForPlan(db, plan.uuid) : []),
@@ -30,16 +37,29 @@ export function findProofPushTarget(
   const tip =
     open.find(({ status }) => plan.branch && status.head_branch === plan.branch) ??
     (open.length === 1 ? open[0] : undefined);
-  if (!tip?.status.head_branch) {
+  if (!tip) {
     return undefined;
   }
 
   const group =
     groupPrsIntoStacks(open).find((entries) => entries.some(({ pr }) => pr === tip)) ?? [];
-  const stack = getStackPathToPr(group, tip.status.pr_number).flatMap(({ status }) =>
-    status.head_branch && status.base_branch
-      ? [{ headBranch: status.head_branch, baseBranch: status.base_branch }]
-      : []
+  const lower = getStackPathToPr(group, tip.status.pr_number)
+    .map(({ status }) => status)
+    .filter((status) => status.id !== tip.status.id);
+  return { tip: tip.status, lower };
+}
+
+/** Finds the branches that a proof fix must change and push. */
+export function findProofPushTarget(
+  db: Database,
+  plan: Pick<PlanSchema, 'uuid' | 'branch' | 'pullRequest'>
+): ProofPushTarget | undefined {
+  const prs = findPlanPrStack(db, plan);
+  if (!prs?.tip.head_branch) {
+    return undefined;
+  }
+  const stack = [...prs.lower, prs.tip].flatMap(({ head_branch, base_branch }) =>
+    head_branch && base_branch ? [{ headBranch: head_branch, baseBranch: base_branch }] : []
   );
-  return { branch: tip.status.head_branch, stack: stack.length > 1 ? stack : undefined };
+  return { branch: prs.tip.head_branch, stack: stack.length > 1 ? stack : undefined };
 }

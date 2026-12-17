@@ -161,6 +161,40 @@ different reviewer subagents report the same issue. For a valid non-blocking
 finding that it decides to leave unaddressed, it adds the `--state non-blocking` option. `--input-file` remains
 available as a fallback.
 
+## Proof result in plan reviews
+
+`handleReviewCommand()` and `buildReviewPromptFromOptions()` in
+`src/tim/commands/review.ts` both call `loadReviewResultsContext()`. This function
+joins the previous review context and the newest proof result of the plan, and
+the prompt adds the text after the changed files.
+
+`loadProofReviewContext()` in `src/tim/proof/review_context.ts` makes the proof
+text from the newest stored run. It uses the parts of the proof report:
+
+- The overall result, the counts, and the time of the run. The result can be
+  older than the code.
+- The failures, with the steps to reproduce and the reason of a fix agent that
+  says that a failure is not a defect.
+- The gaps, with the reason, the service, and the action that would make the
+  check possible.
+- The outdated expectations with their recorded decision, the failures that a fix
+  session corrected, and a short list of the checks that passed.
+- The stand-ins (simulated services) of each check.
+
+The text has no evidence files or images, because the reviewer cannot open them.
+
+The text tells the reviewer these rules:
+
+- The severity rules do not change.
+- A remaining failure is already known, and proof tracks it. The reviewer must use
+  it as a reason to examine the related code, and not only repeat it.
+- A gap is information and not automatically a finding.
+
+When the plan has no stored result, the prompt does not change. When tim cannot
+load the result, the prompt says that the result is not available, and the log
+shows a warning. The review continues. A structural-only review, a planless
+review, and a PR review do not get the proof result.
+
 ## Structural-review marker
 
 A fresh orchestrator process gets fresh prompt text every iteration, so a "run

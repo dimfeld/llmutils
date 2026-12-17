@@ -43,6 +43,7 @@ const {
   autoUploadArtifactsToPrSpy,
   runPrStackingSpy,
   requestDraftPreparationSpy,
+  updateProofResultInPrSpy,
 } = vi.hoisted(() => {
   const executorExecuteSpy = vi.fn(async () => {});
   return {
@@ -86,6 +87,7 @@ const {
       prUrls: ['https://github.com/acme/repo/pull/20'],
     })),
     requestDraftPreparationSpy: vi.fn(async () => {}),
+    updateProofResultInPrSpy: vi.fn(async () => {}),
   };
 });
 
@@ -204,6 +206,10 @@ vi.mock('../upload_artifacts.js', () => ({
 
 vi.mock('../../pr_stacking/runner.js', () => ({
   runPrStacking: runPrStackingSpy,
+}));
+
+vi.mock('../../proof/pr_body_update.js', () => ({
+  updateProofResultInPr: updateProofResultInPrSpy,
 }));
 
 vi.mock('../../draft_preparation/request.js', () => ({
@@ -396,6 +402,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       prUrls: ['https://github.com/acme/repo/pull/20'],
     });
     requestDraftPreparationSpy.mockClear();
+    updateProofResultInPrSpy.mockClear();
     (removePlanAssignment as ReturnType<typeof vi.fn>).mockClear();
     resetShutdownState();
 
@@ -2430,6 +2437,15 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
       expect(runPrStackingSpy).toHaveBeenCalledTimes(1);
       expect(requestDraftPreparationSpy).toHaveBeenCalledTimes(1);
+
+      // The PR body gets the result after the PR exists, and again after the split.
+      const [firstUpdate, secondUpdate] = updateProofResultInPrSpy.mock.invocationCallOrder;
+      const [creation] = autoCreatePrForPlanSpy.mock.invocationCallOrder;
+      const [split] = runPrStackingSpy.mock.invocationCallOrder;
+      expect(updateProofResultInPrSpy).toHaveBeenCalledTimes(2);
+      expect([creation, firstUpdate, split, secondUpdate]).toEqual(
+        [creation, firstUpdate, split, secondUpdate].toSorted((a, b) => a! - b!)
+      );
     });
 
     test.each(['pass', 'fail'] as const)(
@@ -2443,8 +2459,15 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       }
     );
 
-    test('the status stays needs_review when the review adds tasks and the user stops', async () => {
-      await usePlan({ earlierTasks: true });
+    test('the status stays needs_review, and no PR is made, when the review adds tasks and the user stops', async () => {
+      await usePlan({
+        earlierTasks: true,
+        config: {
+          prCreation: { autoCreatePr: 'always' },
+          prStacking: { autoStack: true, minChangedLines: 400 },
+        },
+      });
+      detectExistingPrUrlSpy.mockResolvedValue(null as never);
       runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult('fail'));
       handleReviewCommandSpy.mockResolvedValueOnce({ tasksAppended: 1 });
       promptConfirmSpy.mockResolvedValue(false);
@@ -2461,6 +2484,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       }
       expect(promptConfirmSpy).toHaveBeenCalledTimes(1);
       expect(await readStatus()).toBe('needs_review');
+      expect(autoCreatePrForPlanSpy).not.toHaveBeenCalled();
+      expect(runPrStackingSpy).not.toHaveBeenCalled();
+      expect(requestDraftPreparationSpy).not.toHaveBeenCalled();
     });
 
     test('a run error still stores a result, so the upload runs', async () => {

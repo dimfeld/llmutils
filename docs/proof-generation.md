@@ -110,6 +110,31 @@ When more than one linked PR is in the path from the trunk to that branch, the p
 
 `updatePlanProofNote()` in `src/tim/proof/plan_note.ts` runs at the end of each `runProofWithFixes()` call. It puts the sentence and the titles of the failed scenarios between `<!-- tim:proof-failures:start -->` and `<!-- tim:proof-failures:end -->` at the start of the plan note. It replaces the block after each run, and removes it when no failure remains. It does not change other text, and it does not write the plan when the note is the same. A marker without its partner is text of the user.
 
+### Plan reviews
+
+The final review and other plan reviews get the newest result in their prompt. See [Review Iteration Policy](review-iteration-policy.md#proof-result-in-plan-reviews).
+
+### PR description
+
+`updateProofResultInPr()` in `src/tim/proof/pr_body_update.ts` writes the newest result in the description of the open PR of the plan. It needs no media host and no LLM. `src/tim/proof/pr_body.ts` makes two marked blocks:
+
+- When failures remain, a block between `<!-- tim:proof-failures:start -->` and `<!-- tim:proof-failures:end -->` at the start of the body. It has the failure sentence and the failed scenarios.
+- A block between `<!-- tim:proof-results:start -->` and `<!-- tim:proof-results:end -->` with the overall result, the counts, and a table with one row for each scenario. The details column shows what failed, the reason and the service of a gap, and the stand-ins. Failures are first. tim adds the block at the end of the body, or replaces it where it is.
+
+The other text of the body does not change. tim reads the body from GitHub and writes it only when the text changed. Then it stores the new body in the PR data. When the body would be longer than the GitHub limit of 65,536 characters, the table shows fewer rows and a sentence about the rows that it does not show.
+
+tim adds a zero-width space in agent and plan text in the blocks. Thus, `@name` does not notify a person, `#123` and `GH-123` do not make a link to an issue, and HTML does not hide other text.
+
+In a split stack, only the top PR gets the blocks. tim removes the blocks from the lower PRs if the split agent copied them. `findPlanPrStack()` in `src/tim/proof/push_target.ts` finds the PRs from the stored PR data of the plan.
+
+tim calls the function at these points:
+
+- In `tim agent`, after PR creation, also when the PR existed before, and again after a split.
+- In `tim pr create` and `tim pr split`.
+- In `tim proof`, after each run.
+
+A plan without a structured result gets no blocks, and tim makes no GitHub request for it. An error is a warning and does not stop the command. The prompts of PR creation and of the split tell the agent not to write a section for acceptance scenarios, runbooks, or proof results, and to keep the marked blocks unchanged.
+
 ## Artifacts
 
 - `report.md` starts with the overall result and the counts. Then it shows failures, gaps, passes, outdated expectations, fixed failures, and files.
@@ -208,7 +233,9 @@ tim pr upload-artifacts 123 --pr https://github.com/owner/repo/pull/456
 
 The PR comment carries a hidden per-plan marker (`<!-- tim:plan-artifacts:<planUuid> -->`). Rerunning the command finds that marker and updates the same comment instead of creating another one. Media-host paths are deterministic by plan UUID, artifact UUID, and filename, so reuploads overwrite the same hosted object and the signed URLs stay stable.
 
-If a proof artifact named `report.md` exists, its markdown becomes the main comment body and the rendered `index.html` content. `report.md` itself is not uploaded and is not listed as a downloadable artifact. Relative markdown image and link references in the report, such as `![screenshot](screenshot.png)` or `[log](run.log)`, are rewritten to the signed URLs for matching uploaded artifacts. In the rendered full report, image tags are wrapped in links that open the full object in a new tab. Plain backtick mentions are left as text, so an artifact mentioned only as `` `screenshot.png` `` is still listed after the report as a link with its file size. The PR comment includes **View on Web** links above and below the markdown body.
+tim does not publish the `results.json` and `results.invalid.txt` files of proof, because they are data for tim. The report shows the same result as text.
+
+If a proof artifact named `report.md` exists, its markdown becomes the main comment body and the rendered `index.html` content. When the comment would be longer than the GitHub limit, the comment shows the first part of the report and a link to the complete report. tim cuts the report between two top-level blocks, so that no fence, quote, or table stays open. The report puts the important parts first. `report.md` itself is not uploaded and is not listed as a downloadable artifact. Relative markdown image and link references in the report, such as `![screenshot](screenshot.png)` or `[log](run.log)`, are rewritten to the signed URLs for matching uploaded artifacts. In the rendered full report, image tags are wrapped in links that open the full object in a new tab. Plain backtick mentions are left as text, so an artifact mentioned only as `` `screenshot.png` `` is still listed after the report as a link with its file size. The PR comment includes **View on Web** links above and below the markdown body.
 
 Artifacts not already shown by rewritten report links are rendered after the report body: images use markdown image embeds, and other files use download links with sizes.
 

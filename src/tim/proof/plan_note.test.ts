@@ -1,13 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  buildProofNoteText,
-  PROOF_NOTE_END,
-  PROOF_NOTE_START,
-  setProofNoteBlock,
-} from './plan_note.js';
+import { PROOF_FAILURE_MARKERS } from './marked_block.js';
+import { buildProofNoteText, setProofNoteBlock } from './plan_note.js';
 import type { StoredProofResult } from './results_schema.js';
 
+const { start: PROOF_NOTE_START, end: PROOF_NOTE_END } = PROOF_FAILURE_MARKERS;
 const block = (text: string): string => `${PROOF_NOTE_START}\n${text}\n${PROOF_NOTE_END}`;
 
 describe('setProofNoteBlock', () => {

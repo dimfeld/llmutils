@@ -283,7 +283,7 @@ describe('agent_prompts failure protocol integration', () => {
     expect(def.prompt).toContain('If you use subagents, wait for all of them to finish');
   });
 
-  it('directs PR descriptions to copy manual testing runbooks from plan context', () => {
+  it('keeps runbooks and proof results out of PR descriptions', () => {
     const def = getPrDescriptionPrompt(`# Plan Context
 
 ## Manual Testing Runbooks
@@ -292,9 +292,10 @@ describe('agent_prompts failure protocol integration', () => {
 1. Open the dashboard.
 2. Confirm the widget renders.`);
 
-    expect(def.prompt).toContain('### 7. Manual Testing Runbooks');
-    expect(def.prompt).toContain('copy those runbooks into the PR description');
-    expect(def.prompt).toContain('Preserve the runbook titles, steps, preconditions');
+    expect(def.prompt).not.toContain('### 7. Manual Testing Runbooks');
+    expect(def.prompt).toContain(
+      'Do not write a section for acceptance scenarios, manual testing runbooks, or proof results'
+    );
     expect(def.prompt).toContain('Dashboard widget');
   });
 

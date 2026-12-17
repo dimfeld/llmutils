@@ -721,6 +721,24 @@ describe('handleUploadArtifactsCommand', () => {
     expect(uploadLogs.some((c) => (c[0] as string).includes('report.md'))).toBe(false);
   });
 
+  test('does not publish the results files of proof', async () => {
+    for (const filename of ['results.json', 'results.invalid.txt']) {
+      await createArtifact({
+        filename,
+        mimeType: 'text/plain',
+        content: '{}',
+        message: 'tim-proof:run',
+      });
+    }
+    await createArtifact({ filename: 'run.log', mimeType: 'text/plain', content: 'log' });
+
+    await handleUploadArtifactsCommand(PLAN_ID, {}, makeRootCommand());
+
+    const body = mockPostPullRequestComment.mock.calls[0]![3];
+    expect(body).toContain('run.log');
+    expect(body).not.toContain('results.');
+  });
+
   test('report.md relative image references are rewritten to signed URLs', async () => {
     const reportContent = '# Report\n\n![Screenshot](screenshot.png)\n';
     await createArtifact({

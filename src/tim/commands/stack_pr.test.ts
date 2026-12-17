@@ -13,7 +13,9 @@ const {
   runPrStackingSpy,
   runWithHeadlessAdapterIfEnabledSpy,
   setupWorkspaceSpy,
+  updateProofResultInPrSpy,
 } = vi.hoisted(() => ({
+  updateProofResultInPrSpy: vi.fn(async () => {}),
   detectExistingPrUrlSpy: vi.fn(async () => 'https://github.com/acme/repo/pull/42'),
   isTunnelActiveSpy: vi.fn(() => false),
   loadEffectiveConfigSpy: vi.fn(async () => ({ terminalInput: false })),
@@ -55,6 +57,9 @@ vi.mock('../plan_repo_root.js', () => ({
 }));
 vi.mock('../pr_stacking/runner.js', () => ({
   runPrStacking: runPrStackingSpy,
+}));
+vi.mock('../proof/pr_body_update.js', () => ({
+  updateProofResultInPr: updateProofResultInPrSpy,
 }));
 vi.mock('../headless.js', () => ({
   runWithHeadlessAdapterIfEnabled: runWithHeadlessAdapterIfEnabledSpy,
@@ -98,6 +103,7 @@ describe('handlePrStackCommand', () => {
       async ({ callback }: { callback: () => Promise<void> }) => callback()
     );
     setupWorkspaceSpy.mockClear();
+    updateProofResultInPrSpy.mockClear();
     setupWorkspaceSpy.mockResolvedValue({
       baseDir: '/workspace',
       planFile: '/workspace/12.plan.md',
@@ -120,6 +126,10 @@ describe('handlePrStackCommand', () => {
       manual: true,
       baseBranch: 'develop',
     });
+    expect(updateProofResultInPrSpy).toHaveBeenCalledWith(plan);
+    expect(updateProofResultInPrSpy.mock.invocationCallOrder[0]).toBeGreaterThan(
+      runPrStackingSpy.mock.invocationCallOrder[0]!
+    );
   });
 
   test('uses the selected workspace for the stacking run', async () => {
