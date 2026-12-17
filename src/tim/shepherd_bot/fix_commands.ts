@@ -11,4 +11,5 @@ export const SHEPHERD_BOT_FIX_COMMANDS: readonly string[] = [
   'ci-fix',
   'pr-rebase',
   'autoreview',
+  'proof',
 ];

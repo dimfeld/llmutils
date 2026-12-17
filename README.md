@@ -1410,6 +1410,8 @@ tim proof 123 --fix --max-fix-rounds 1   # Override the configured limit
 tim proof 123 --only-failed              # Run proof again for the failed scenarios, without a fix
 ```
 
+A proof session linked to a PR counts as an active fix session for its stack. When the session ends, it wakes the shepherd bot if the bot watches that PR.
+
 `tim proof --fix` commits your pending work before the first session. When the plan has an open PR, check out its branch first or use `--auto-workspace`. tim pushes the branch when a fix session changed the code. When the PR was split into a stack, the fix agent puts each fix on the branch that has the defect, and restacks and pushes the branches above it. `tim proof` does not change the plan status.
 
 When failures remain in `tim agent`, the plan gets the status `needs_review`, and tim still creates the PR according to the project settings. After each proof run, tim writes the failed scenarios in a marked block at the start of the plan note, and removes the block when no failure remains. It does not change your own text in the note.
