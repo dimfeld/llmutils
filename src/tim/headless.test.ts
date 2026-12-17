@@ -383,7 +383,14 @@ describe('runWithHeadlessAdapterIfEnabled', () => {
   });
 
   test('does not record jobs for commands excluded from the activity feed', () => {
-    for (const command of ['agent-multi', 'review', 'chat', 'run-prompt', 'shell'] as const) {
+    for (const command of [
+      'agent-multi',
+      'review',
+      'chat',
+      'run-prompt',
+      'shell',
+      'correct',
+    ] as const) {
       expect(shouldRecordHeadlessJobForTests(command)).toBe(false);
     }
   });

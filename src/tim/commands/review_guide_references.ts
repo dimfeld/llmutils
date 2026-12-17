@@ -4,6 +4,7 @@ import {
   splitContentLines,
   type PatchFile,
 } from '../../common/review_guide_patch.js';
+import { fenceFor } from '../utils/quoted_data.js';
 
 // Matches an opening fenced-code-block delimiter: 3+ backticks or tildes, with
 // an optional info string after. CommonMark allows arbitrary info-string text
@@ -100,15 +101,6 @@ function parsePositiveInt(value: string | undefined): number | null {
   if (value == null || !/^\d+$/.test(value)) return null;
   const parsed = Number(value);
   return parsed > 0 ? parsed : null;
-}
-
-/** Pick a fence of backticks longer than any backtick run inside `body`. */
-export function fenceFor(body: string): string {
-  let longest = 0;
-  for (const match of body.matchAll(/`+/g)) {
-    longest = Math.max(longest, match[0].length);
-  }
-  return '`'.repeat(Math.max(3, longest + 1));
 }
 
 /** Quote a fence info-string attribute value. JSON escaping keeps it reversible. */

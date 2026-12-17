@@ -9,8 +9,8 @@ import type { NotificationCommand, TimConfig } from './configSchema.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from './display_utils.js';
 import type { PlanSchema } from './planSchema.js';
 
-export type NotificationCommandName = 'agent' | 'review';
-export type NotificationEvent = 'agent_done' | 'review_done' | 'review_input';
+export type NotificationCommandName = 'agent' | 'review' | 'correct';
+export type NotificationEvent = 'agent_done' | 'review_done' | 'review_input' | 'correct_report';
 export type NotificationStatus = 'success' | 'error' | 'input' | 'interrupted';
 
 export interface NotificationPayload {

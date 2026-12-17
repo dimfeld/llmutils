@@ -61,6 +61,7 @@ export type HeadlessCommand =
   | 'pr-rebase'
   | 'shepherd-bot'
   | 'triage-bot'
+  | 'correct'
   | 'boardflow-inbox'
   | 'boardflow-kb'
   | 'shell';
@@ -190,6 +191,7 @@ function shouldRecordJob(command: HeadlessCommand): boolean {
     command === 'review-guide-comment' ||
     command === 'shepherd-bot' ||
     command === 'triage-bot' ||
+    command === 'correct' ||
     command === 'boardflow-inbox' ||
     command === 'boardflow-kb'
   ) {

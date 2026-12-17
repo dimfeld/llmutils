@@ -144,6 +144,34 @@ The triage bot helps you find the next piece of work. Open the **Triage** tab of
 
 The web server starts each run as `tim triage-bot run <runId>`. You do not usually run this command yourself.
 
+### Repeated review findings (`tim correct`)
+
+`tim correct` reads the review findings of your PRs in the local database, finds the mistakes that repeat in different PRs, and proposes one prevention for each: a better design or type, a lint rule, a test, or a change to the reviewer instructions. You decide, and tim creates a plan for each proposal that you accept.
+
+```bash
+tim correct run                                   # Make a report of the last 30 days
+tim correct list                                  # The classes that wait for a decision
+tim correct show 12                               # One class, with all its findings
+tim correct accept 12                             # Create a plan that adds the prevention
+tim correct reject 12 --reason "Judgment call"    # Hide it until there is new evidence
+tim correct review                                # Go through the classes with an agent
+```
+
+- **Corrections tab.** The **Corrections** tab of a project shows the latest report. Select **Run now** to make a new one, or **Review with agent** to decide on the classes in a chat.
+- **Automatic runs.** Set an interval in days on the Corrections tab, for example 7. When a scheduled run finds new classes, or classes that occur again after your decision, you get one inbox item for the project, and the `notifications` command runs.
+- **After a decision.** When a mistake occurs again after its check was added, its class returns to the report. A rejected class is shown again only after new evidence from 2 more PRs, or never with `--permanent`.
+- **Safety.** A run does not change files in your repository, and creates no plans. The report is only in the tim database, because it contains review comments.
+- **Configuration.** The run includes your PRs (`githubUsername`) and uses Claude Code with Opus by default. Change this in the config:
+
+  ```yaml
+  correct:
+    authors: [your-github-login] # or [all]
+    executor: claude-code # or codex-cli
+    model: opus
+  ```
+
+See [`docs/correct.md`](docs/correct.md) for the rules, the class states, and the known limits.
+
 ### Boardflow inbox
 
 The web server can watch your Boardflow inbox (mentions, replies, assignments, status changes, and review requests) and show it on the **Inbox** tab. One tim project handles the whole inbox. Set it in the global config (`~/.config/tim/config.yml`):
@@ -327,7 +355,7 @@ githubWebhooks:
 
 ### PR inbox
 
-The PR inbox shows a notice when an unattended PR fix session leaves new review items that need your decision. Select the notice to open **Decisions** on the Shepherd page. Webhook events also feed the PR inbox. The inbox shows comments from people: each comment on a PR you authored, and replies in review threads where you wrote a comment on a PR of another person. It does not show other comments on PRs of other people, review requests, or the state of your own PRs (approvals, merges, CI failures, conflicts, merge queue, draft preparation). Use the [PR shepherd](#pr-shepherd) and the Pull Requests tab for those. Your own comments and comments from bot accounts are ignored, and events before `githubWebhooks.ignoreSideEffectsBefore` never create items. Repeated events on the same PR update one item instead of stacking up. Items need `githubUsername` (or a logged-in `gh`) to know which PRs are yours.
+The PR inbox shows a notice when an unattended PR fix session leaves new review items that need your decision. Select the notice to open **Decisions** on the Shepherd page. It also shows the report of a scheduled [`tim correct`](#repeated-review-findings-tim-correct) run. Webhook events also feed the PR inbox. The inbox shows comments from people: each comment on a PR you authored, and replies in review threads where you wrote a comment on a PR of another person. It does not show other comments on PRs of other people, review requests, or the state of your own PRs (approvals, merges, CI failures, conflicts, merge queue, draft preparation). Use the [PR shepherd](#pr-shepherd) and the Pull Requests tab for those. Your own comments and comments from bot accounts are ignored, and events before `githubWebhooks.ignoreSideEffectsBefore` never create items. Repeated events on the same PR update one item instead of stacking up. Items need `githubUsername` (or a logged-in `gh`) to know which PRs are yours.
 
 Read the inbox in the web UI: the toolbar bell shows unread items from every project, and the **Inbox** tab (`/projects/{projectId}/inbox`, or All Projects) shows the full list with read and dismissed state. A comment on your PR has a **Fix PR** button, which launches the same session the Pull Requests tab would. Items are marked read when you click a link or an action, never by just opening the page.
 
@@ -428,6 +456,7 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 - **Inbox** - a global toolbar bell for recent PR notifications across projects, with an unread count, popup links, and read controls; plus a full inbox page (per-project or all-project) with a button that starts a PR fix session for comments on your PRs
 - **Plans** - searchable plan browser and plan detail pages
 - **Settings** - per-project settings such as branch prefix, project color, and sidebar visibility
+- **Corrections** - mistakes that repeat in code reviews, with a proposed prevention for each
 
 By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (`/projects/all/settings`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
 
@@ -1501,6 +1530,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/sync-between-nodes.md`](docs/sync-between-nodes.md) - setup guide for syncing plans between machines
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
+- [`docs/correct.md`](docs/correct.md) - repeated review findings: outcome rules, class states, decisions, and the weekly run
 - [`docs/proof-generation.md`](docs/proof-generation.md) - capturing demo artifacts for completed plans
 - [`docs/agent-messaging.md`](docs/agent-messaging.md) - central reference for collaborative orchestration: flag, tool sets, agent types, naming, capacity, delivery, lifecycle, workspace coordination, TDD ordering, advisory vs formal review, and the mailbox transport
 - [`docs/agent-manager.md`](docs/agent-manager.md) - the orchestrator-owned agent manager: naming, capacity, start, list, send, and the finish/stop/terminal lifecycle

@@ -76,6 +76,23 @@ describe('Codex CLI bare mode', () => {
     expect(result?.metadata?.phase).toBe('bare');
   });
 
+  test.each([true, undefined])(
+    'passes readOnly=%s of the plan info to the Codex step',
+    async (readOnly) => {
+      const { CodexCliExecutor } = await import('./codex_cli.js');
+      const { executeCodexStep } = await import('./codex_cli/codex_runner.js');
+
+      await new CodexCliExecutor({}, { baseDir: '/tmp/repo-bare' }, {}).execute('PROMPT', {
+        planId: 'bare-plan',
+        planTitle: 'Bare Plan',
+        executionMode: 'bare',
+        readOnly,
+      });
+
+      expect(vi.mocked(executeCodexStep).mock.calls[0]?.[3]?.readOnly).toBe(readOnly);
+    }
+  );
+
   test('passes endSessionTool into the Codex step options', async () => {
     const { executeBareMode } = await import('./codex_cli/bare_mode.js');
     const { executeCodexStep } = await import('./codex_cli/codex_runner.js');

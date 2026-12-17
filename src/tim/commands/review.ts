@@ -120,6 +120,7 @@ import {
   getReviewIssueState,
   hasReviewIssueDisposition,
   partitionReviewIssues,
+  reviewIssueKey,
 } from '../utils/review_issue_filters.js';
 
 export { isReviewFollowUpTaskTitle } from '../plans/review_follow_up_title.js';
@@ -692,22 +693,6 @@ export async function listSavedReviewIssues(
 ): Promise<NonNullable<PlanSchema['reviewIssues']>> {
   const { plan } = await resolveReviewPlanForWriteById(planId, repoRoot);
   return filterActionableReviewIssues(plan.reviewIssues ?? []).map((issue) => ({ ...issue }));
-}
-
-function reviewIssueKey(issue: ReviewIssue): string {
-  // `file` and `line` locate the finding; `category` and `content` describe what is wrong.
-  // `id` is positional per review run, so it is not stable. Severity, suggestion, and source can
-  // change without changing the finding. Rejection fields are disposition metadata, not identity.
-  const identityFields: Record<string, string | undefined> = {
-    category: issue.category,
-    content: issue.content,
-    file: issue.file,
-    line: issue.line == null ? undefined : String(issue.line),
-  };
-  const identity = Object.fromEntries(
-    Object.entries(identityFields).sort(([left], [right]) => left.localeCompare(right))
-  );
-  return JSON.stringify(identity);
 }
 
 export async function resolveSavedReviewIssues(

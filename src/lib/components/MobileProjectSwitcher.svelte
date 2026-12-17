@@ -12,6 +12,7 @@
     projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
+  import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
 
   let {
     projects,
@@ -50,11 +51,7 @@
     name: 'All projects',
     abbreviation: 'ALL',
     color: '#64748b',
-    // These two tabs are only for one project.
-    href: projectUrl(
-      'all',
-      currentTab === 'settings' || currentTab === 'triage' ? 'sessions' : currentTab
-    ),
+    href: projectUrl('all', isProjectOnlyTab(currentTab) ? 'sessions' : currentTab),
   });
   let entries = $derived([allProjects, ...getSidebarOrderedProjects(projects).map(projectEntry)]);
   // A project that is hidden from the list can still be the selected one.

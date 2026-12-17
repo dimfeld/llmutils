@@ -677,6 +677,28 @@ export const timConfigSchema = z
       .strict()
       .optional()
       .describe('Issue triage bot settings'),
+    /** `tim correct`: finds mistakes that repeat in review findings. */
+    correct: z
+      .object({
+        authors: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            'Include the PRs of these GitHub logins (default: githubUsername). The value "all" includes every author'
+          ),
+        executor: z
+          .enum(['codex-cli', 'claude-code'])
+          .optional()
+          .describe('Executor for grouping and proposals (default claude-code)'),
+        model: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Model for grouping and proposals (default Claude Opus)'),
+      })
+      .strict()
+      .optional()
+      .describe('Settings for tim correct'),
     /**
      * Boardflow inbox. The web server polls the Boardflow inbox of the user and shows the
      * items in the Inbox tab. Set it in the global config, because one tim project handles

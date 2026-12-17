@@ -11,6 +11,12 @@ export function planHref(projectId: number | null, planUuid: string | null): str
   return `/projects/${projectId}/plans/${planUuid}`;
 }
 
+export function correctionsHref(projectId: number | null): ObjectHref | null {
+  return projectId === null
+    ? null
+    : { href: `/projects/${projectId}/corrections`, external: false };
+}
+
 export function prHref(
   projectId: number | null,
   prNumber: number | null,

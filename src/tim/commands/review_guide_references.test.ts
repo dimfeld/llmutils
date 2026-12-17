@@ -6,7 +6,6 @@ import {
 } from '../../common/review_guide_patch.js';
 import {
   expandReviewGuideFileReferences,
-  fenceFor,
   MAX_EXCERPT_LINES,
   parseTagAttributes,
   quoteFenceAttribute,
@@ -15,6 +14,7 @@ import {
   type ExcerptRevision,
   type FileContentLookup,
 } from './review_guide_references.js';
+import { fenceFor } from '../utils/quoted_data.js';
 
 function numberedLines(count: number, prefix = 'line'): string[] {
   return Array.from({ length: count }, (_value, index) => `${prefix} ${index + 1}`);

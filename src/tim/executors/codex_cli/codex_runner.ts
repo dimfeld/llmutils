@@ -50,6 +50,11 @@ export interface CodexStepOptions {
   endSessionTool?: boolean;
   /** Offer the `ShowImage` dynamic tool. */
   showImageTool?: boolean;
+  /**
+   * Run in the read-only sandbox, also when ALLOW_ALL_TOOLS is set. Codex does not ask for more
+   * access, and a request that it makes is declined.
+   */
+  readOnly?: boolean;
 }
 
 /**

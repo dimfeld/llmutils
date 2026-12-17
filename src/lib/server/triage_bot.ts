@@ -24,13 +24,15 @@ import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
 import { getPrimaryWorkspacePath } from './db_queries.js';
 import { createPlansFromIssue, fetchIssueForImport } from './issue_import.js';
+import {
+  interruptDeadRuns,
+  PeriodicRunner,
+  terminateProcess,
+  type PeriodicRunnerOptions,
+} from './periodic_runner.js';
 import { spawnTriageBotRunProcess, type SpawnTargetProcessResult } from './plan_actions.js';
 import { updatePlanMetadataFromWeb } from './plan_metadata.js';
 
-const TICK_INTERVAL_MS = 60_000;
-const INITIAL_DELAY_MS = 30_000;
-/** The bot command writes a heartbeat every 30 seconds. */
-const STALE_HEARTBEAT_MS = 3 * 60 * 1000;
 /** A run that takes longer than this is stopped. */
 const MAX_RUN_DURATION_MS = 20 * 60 * 1000;
 
@@ -85,113 +87,45 @@ export async function startTriageBotRunForProject(
   return { status: 'started', runId };
 }
 
-export interface TriageBotRunnerOptions {
+export interface TriageBotRunnerOptions extends PeriodicRunnerOptions {
   spawn?: TriageBotSpawn;
   isProcessAlive?: (pid: number) => boolean;
   killProcess?: (pid: number) => void;
-  now?: () => Date;
-  intervalMs?: number;
-  initialDelayMs?: number;
-}
-
-function defaultIsProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-function defaultKillProcess(pid: number): void {
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    // The process is already gone.
-  }
 }
 
 /**
  * Marks runs whose process died as interrupted, and starts the runs of projects that have a
  * refresh interval. All of its state is in the DB.
  */
-export class TriageBotRunner {
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private running = false;
-  private stopped = false;
-
+export class TriageBotRunner extends PeriodicRunner {
   constructor(
     private readonly db: Database,
     private readonly options: TriageBotRunnerOptions = {}
-  ) {}
-
-  start(): void {
-    this.stopped = false;
-    this.schedule(this.options.initialDelayMs ?? INITIAL_DELAY_MS);
+  ) {
+    super('triage_bot', options);
   }
 
-  stop(): void {
-    this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-  }
-
-  private now(): Date {
-    return this.options.now?.() ?? new Date();
-  }
-
-  private schedule(delayMs: number): void {
-    if (this.stopped) {
-      return;
-    }
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick().finally(() => this.schedule(this.options.intervalMs ?? TICK_INTERVAL_MS));
-    }, delayMs);
-    this.timer.unref?.();
-  }
-
-  async tick(): Promise<void> {
-    if (this.running) {
-      return;
-    }
-    this.running = true;
-    try {
-      this.reconcileRuns();
-      await this.startDueRuns();
-    } catch (err) {
-      console.warn('[triage_bot] Tick failed', err);
-    } finally {
-      this.running = false;
-    }
+  protected async runTick(): Promise<void> {
+    this.reconcileRuns();
+    await this.startDueRuns();
   }
 
   reconcileRuns(): void {
-    const now = this.now();
-    const isAlive = this.options.isProcessAlive ?? defaultIsProcessAlive;
-    const kill = this.options.killProcess ?? defaultKillProcess;
-    const staleBefore = new Date(now.getTime() - STALE_HEARTBEAT_MS).toISOString();
-    const tooOldBefore = new Date(now.getTime() - MAX_RUN_DURATION_MS).toISOString();
-
-    for (const run of listRunningTriageBotRuns(this.db)) {
-      let reason: string | null = null;
-      if (run.started_at < tooOldBefore) {
+    const kill = this.options.killProcess ?? terminateProcess;
+    interruptDeadRuns(listRunningTriageBotRuns(this.db), {
+      now: this.now(),
+      maxDurationMs: MAX_RUN_DURATION_MS,
+      isProcessAlive: this.options.isProcessAlive,
+      stopRun: (run) => {
         if (run.pid !== null) {
           kill(run.pid);
         }
-        reason = 'The run took too long and was stopped';
-      } else if (run.heartbeat_at < staleBefore) {
-        reason = 'The run stopped sending heartbeats';
-      } else if (run.pid !== null && !isAlive(run.pid)) {
-        reason = 'The run process exited without finishing';
-      }
-      if (reason) {
+      },
+      interrupt: (run, reason) => {
         console.warn(`[triage_bot] Run ${run.id} interrupted: ${reason}`);
         finishTriageBotRun(this.db, run.id, 'interrupted', { error: reason });
-      }
-    }
+      },
+    });
   }
 
   /** Start a run for each project whose refresh interval has passed since its last run. */

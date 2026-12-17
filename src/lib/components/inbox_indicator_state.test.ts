@@ -115,6 +115,15 @@ describe('getInboxRowDisplay', () => {
     expect(result.kindIconKey).toBe('list-x');
   });
 
+  test('correct_report kind, which has no PR', () => {
+    const item = makeItem({ kind: 'correct_report', pr_url: null, pr_title: null, event_count: 2 });
+    expect(getInboxRowDisplay(item)).toMatchObject({
+      kindLabel: 'Corrections report',
+      title: 'Corrections report',
+      countLabel: '2 reports',
+    });
+  });
+
   test('countLabel is null when event_count is 1', () => {
     const result = getInboxRowDisplay(makeItem({ event_count: 1 }));
     expect(result.countLabel).toBeNull();

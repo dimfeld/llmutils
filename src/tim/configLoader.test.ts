@@ -291,6 +291,21 @@ reviewGuide:
     expect(config.artifactRetentionDays).toBe(9);
   });
 
+  test('loadEffectiveConfig merges the local correct settings into the main settings', async () => {
+    await fs.writeFile(
+      path.join(configDir, 'tim.yml'),
+      yaml.stringify({ correct: { authors: ['alice'], model: 'opus' } })
+    );
+    await fs.writeFile(
+      path.join(configDir, 'tim.local.yml'),
+      yaml.stringify({ correct: { model: 'sonnet' } })
+    );
+
+    const config = await loadEffectiveConfig();
+
+    expect(config.correct).toEqual({ authors: ['alice'], model: 'sonnet' });
+  });
+
   test('loadEffectiveConfig captures repository metadata from remote when using external storage', async () => {
     await fs.rm(path.join(configDir, 'tim.yml'), { force: true });
 

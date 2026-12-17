@@ -4,8 +4,7 @@ import * as path from 'node:path';
 import { spawnAndLogOutput } from '../../common/process.js';
 import { debugLog, runWithLogger, warn } from '../../logging.js';
 import type { LoggerAdapter } from '../../logging/adapter.js';
-import { formatStructuredMessage } from '../../logging/console_formatter.js';
-import type { StructuredMessage } from '../../logging/structured_messages.js';
+import { stderrLogger } from '../../logging/stderr.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { TIM_OUTPUT_SOCKET } from '../../logging/tunnel_protocol.js';
 import { createExecutorTunnelServer, type TunnelServer } from '../../logging/tunnel_server.js';
@@ -42,33 +41,6 @@ type SchemaResolverDeps = {
 type PromptResolverDeps = {
   readFile?: (filePath: string) => Promise<string>;
   readStdin?: () => Promise<string>;
-};
-
-const runPromptStderrLogger: LoggerAdapter = {
-  log: (...args: any[]) => {
-    console.error(...args);
-  },
-  warn: (...args: any[]) => {
-    console.error(...args);
-  },
-  error: (...args: any[]) => {
-    console.error(...args);
-  },
-  writeStdout: (data: string) => {
-    process.stderr.write(data);
-  },
-  writeStderr: (data: string) => {
-    process.stderr.write(data);
-  },
-  debugLog: (...args: any[]) => {
-    console.error(...args);
-  },
-  sendStructured: (message: StructuredMessage) => {
-    const formatted = formatStructuredMessage(message);
-    if (formatted.length > 0) {
-      console.error(formatted);
-    }
-  },
 };
 
 const runPromptQuietLogger: LoggerAdapter = {
@@ -422,42 +394,40 @@ export async function handleRunPromptCommand(
   const cwd = process.cwd();
   const timEnvironment = buildTimWorkspaceCommandEnvironmentOptionsForPath(config, cwd);
 
-  const output = await runWithLogger(
-    options.quiet ? runPromptQuietLogger : runPromptStderrLogger,
-    () =>
-      runWithHeadlessAdapterIfEnabledFn({
-        enabled: !isTunnelActiveFn(),
-        command: 'run-prompt',
-        interactive: false,
-        callback: async () => {
-          if (executor === 'claude') {
-            if (options.reasoningLevel) {
-              warn(
-                'Ignoring --reasoning-level for claude executor. This option only applies to codex.'
-              );
-            }
-            return executeClaudePromptFn(prompt, {
-              model: options.model,
-              jsonSchema: schema,
-              allowAllTools,
-              cwd,
-              timEnvironment,
-            });
+  const output = await runWithLogger(options.quiet ? runPromptQuietLogger : stderrLogger, () =>
+    runWithHeadlessAdapterIfEnabledFn({
+      enabled: !isTunnelActiveFn(),
+      command: 'run-prompt',
+      interactive: false,
+      callback: async () => {
+        if (executor === 'claude') {
+          if (options.reasoningLevel) {
+            warn(
+              'Ignoring --reasoning-level for claude executor. This option only applies to codex.'
+            );
           }
-
-          if (options.model) {
-            warn('Ignoring --model for codex executor. This option only applies to claude.');
-          }
-
-          return executeCodexPromptFn(prompt, {
+          return executeClaudePromptFn(prompt, {
+            model: options.model,
             jsonSchema: schema,
-            reasoningLevel,
+            allowAllTools,
             cwd,
-            config,
             timEnvironment,
           });
-        },
-      })
+        }
+
+        if (options.model) {
+          warn('Ignoring --model for codex executor. This option only applies to claude.');
+        }
+
+        return executeCodexPromptFn(prompt, {
+          jsonSchema: schema,
+          reasoningLevel,
+          cwd,
+          config,
+          timEnvironment,
+        });
+      },
+    })
   );
 
   stdoutWrite(ensureTrailingNewline(output));

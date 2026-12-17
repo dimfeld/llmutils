@@ -6,6 +6,7 @@
   import Inbox from '@lucide/svelte/icons/inbox';
   import ListTodo from '@lucide/svelte/icons/list-todo';
   import MessagesSquare from '@lucide/svelte/icons/messages-square';
+  import Repeat from '@lucide/svelte/icons/repeat';
   import Settings from '@lucide/svelte/icons/settings';
   import Shield from '@lucide/svelte/icons/shield';
   import SunMoon from '@lucide/svelte/icons/sun-moon';
@@ -42,6 +43,7 @@
     prs: GitPullRequest,
     activity: Activity,
     settings: Settings,
+    corrections: Repeat,
   };
 
   let moreOpen = $state(false);

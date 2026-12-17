@@ -1,3 +1,4 @@
+import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
 import type { SessionData } from '$lib/types/session.js';
 
 export interface NavItem {
@@ -69,15 +70,18 @@ export const ALL_NAV_ITEMS: NavItem[] = [
   { label: 'Shepherd', slug: 'shepherd', keywords: 'shepherd watched prs merge ci' },
   { label: 'Import', slug: 'import', keywords: 'import issue issues tracker clipboard paste' },
   { label: 'Triage', slug: 'triage', keywords: 'triage find work next linear boardflow' },
+  {
+    label: 'Corrections',
+    slug: 'corrections',
+    keywords: 'corrections correct repeated review findings mistakes',
+  },
   { label: 'Settings', slug: 'settings', keywords: 'settings configuration' },
 ];
 
 export function getNavigationItems(projectId: string, searchQuery: string): NavItem[] {
   let items = ALL_NAV_ITEMS;
   if (projectId === 'all') {
-    items = items.filter(
-      (item) => item.slug !== 'settings' && item.slug !== 'import' && item.slug !== 'triage'
-    );
+    items = items.filter((item) => item.slug !== 'import' && !isProjectOnlyTab(item.slug));
   }
 
   const q = searchQuery.trim().toLowerCase();

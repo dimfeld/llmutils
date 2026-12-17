@@ -216,6 +216,32 @@ describe('createApprovalHandler', () => {
     expect(vi.mocked(promptPrefixSelect)).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['false', 'true'])(
+    'declines each request without a prompt when declineAll is set (ALLOW_ALL_TOOLS=%s)',
+    async (allowAllTools: string) => {
+      process.env.ALLOW_ALL_TOOLS = allowAllTools;
+      const handler = createApprovalHandler({
+        declineAll: true,
+        allowedTools: ['Bash'],
+        sandboxAllowsFileWrites: true,
+        writableRoots: ['/repo'],
+      });
+
+      expect(
+        await handler('item/commandExecution/requestApproval', 1, { command: 'touch a' })
+      ).toEqual({ decision: 'decline' });
+      expect(await handler('item/fileChange/requestApproval', 2, {})).toEqual({
+        decision: 'decline',
+      });
+      expect(
+        await handler('item/permissions/requestApproval', 3, {
+          permissions: { fileSystem: { write: ['/repo'] } },
+        })
+      ).toEqual({ permissions: {} });
+      expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
+    }
+  );
+
   test('auto-approves file changes when sandbox allows writes', async () => {
     const handler = createApprovalHandler({ sandboxAllowsFileWrites: true });
     const result = await handler('item/fileChange/requestApproval', 1, {

@@ -548,6 +548,19 @@ export async function spawnTriageBotRunProcess(
   );
 }
 
+export async function spawnCorrectRunProcess(
+  runId: number,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    `correct run ${runId}`,
+    null,
+    ['correct', 'run', '--run-id', String(runId)],
+    cwd,
+    { TIM_HIDE_PLAN_DETAILS: '1' }
+  );
+}
+
 export async function spawnBoardflowInboxPrepareProcess(
   threadRowId: number,
   cwd: string

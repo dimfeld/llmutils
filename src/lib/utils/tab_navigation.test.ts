@@ -22,7 +22,7 @@ describe('tab_navigation', () => {
     ]);
   });
 
-  test('PROJECT_TABS puts Triage between Shepherd and Inbox, and appends Settings', () => {
+  test('PROJECT_TABS puts Triage between Shepherd and Inbox, and appends Settings and Corrections', () => {
     expect(PROJECT_TABS.map((t) => t.slug)).toEqual([
       'sessions',
       'active',
@@ -33,6 +33,7 @@ describe('tab_navigation', () => {
       'prs',
       'activity',
       'settings',
+      'corrections',
     ]);
   });
 

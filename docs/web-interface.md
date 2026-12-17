@@ -70,7 +70,7 @@ When reusing code originally written for CLI (same `process.cwd()` as the projec
 ## Architecture
 
 - Route structure: `/projects/[projectId]/{tab}` where `projectId` is a numeric ID or `all`
-- Tabs: `sessions`, `active`, `prs`, `activity`, `inbox`, `plans`, `settings` (settings tab hidden for `all` pseudo-project)
+- Tabs: `sessions`, `active`, `shepherd`, `triage`, `inbox`, `plans`, `prs`, `activity`, `settings`, `corrections`. The `all` pseudo-project does not have `triage`, `settings`, and `corrections` (`isProjectOnlyTab` in `tab_navigation.ts`)
 - `src/lib/server/plans_browser.ts` is the abstraction layer between route handlers and `db_queries.ts`
 - Display statuses (`blocked`, `recently_done`) are computed server-side in `db_queries.ts`, not stored in DB
 - Cookie-based project persistence: `src/lib/stores/project.svelte.ts` manages the last-selected project ID (httpOnly cookie, server-read only)
@@ -289,6 +289,17 @@ The Triage tab (`src/routes/projects/[projectId]/triage/`, numeric projects only
 - **Start work**: `TriageStartDialog.svelte` loads `getTriageItemDetail`, lets the user change the title and content, add context, and choose Regular or Simple. It calls `prepareTriageItemWork`, then `startGenerate` or `startAgent` from `plan_actions.remote.ts` (so the usual launch lock and active-session checks apply). Then the dialog closes and the user stays on the Triage page.
 - **Ask agent**: each item has a `SessionChatButton` with a trunk-chat target. Its `buildInitialPrompt` prop calls `buildTriageItemChatPrompt` (`src/lib/utils/triage_item_chat.ts`), which puts the item context and tool hints before the user's request. There is no separate data model: the request is an ordinary trunk chat session. The **Discuss...** button of the Boardflow inbox uses the same component with an `inboxThreadId` target. For it, the server builds the first message and selects the branch (`startBoardflowInboxChat`); see [Boardflow integration](boardflow-integration.md).
 
+## Corrections
+
+The Corrections tab (`src/routes/projects/[projectId]/corrections/`, numeric projects only) shows the report of `tim correct`: the mistakes that repeat in code reviews. It shows results and starts work, but it has no accept or reject buttons. The user records decisions with the CLI or in the review chat.
+
+- **Data**: `getCorrectOverview` (`src/lib/remote/correct.remote.ts`) returns the interval, the latest run, and the latest run that has a report. These can be different runs, because a newer run can be active or can have failed. The page polls it every 10 seconds. `getCorrectReport` returns the Markdown of one run. It is a separate query, because the report is large and does not change.
+- **Run now**: `runCorrect` calls `startCorrectRunForProject` (`src/lib/server/correct.ts`), which creates the run and starts `tim correct run --run-id <id>` in the primary workspace. The range is the last 30 days. When the process cannot start, the run is marked as failed.
+- **Review with agent**: a `SessionChatButton` with the `correctReview` target. `startCorrectReview` builds the prompt on the server and starts a trunk chat. The browser sends only the executor and the model, so the dialog hides its text fields (`modelOnly`). When no class waits for a decision, the server returns a message and starts no chat.
+- **Automatic runs**: `CorrectScheduleForm.svelte` saves the `correct` project setting (`correctSettingSchema`: `refreshIntervalDays`, a whole number from 1 to 365, or null for off) with `updateProjectSetting`.
+- **Runner**: `CorrectRunner` (`src/lib/server/correct.ts`, started from `hooks.server.ts`) does a check every minute. It starts a run when the interval has passed since the last run of any kind, also a failed or manual one. The range is at least 30 days. When the last completed run with a full range is older, the range starts at that run, so that there is no gap. The runner ends a run as `interrupted` after 3 minutes without a heartbeat, when its process is gone, or after 2 hours. `onRunEnded` is called once for each run that ended while the runner was active, and `hooks.server.ts` uses it to send `inbox:updated`. The run is a separate process that can add an inbox item but cannot send events to the browser. The timer and the check for dead runs (`periodic_runner.ts`) are shared with `TriageBotRunner`.
+- **More than one node**: the setting syncs, but runs, findings, and classes are local. Each node with a web server and a primary workspace for the project starts its own runs, as the triage bot does.
+
 ## Inbox
 
 ### Push-Based Inbox Updates via SSE
@@ -313,10 +324,11 @@ The PR inbox uses the same push model with an `inbox:updated` event whose payloa
 **Enrichment** lives in `src/lib/server/inbox_enrichment.ts` rather than in the remote file, so tests can call `enrichInboxItems(db, rows)` against an in-memory database with no SvelteKit request context. The full-screen inbox page uses the same function. Per row it adds:
 
 - `viewHref` — the internal `/projects/{projectId}/prs/{prNumber}` route, but only when a `pr_status` row for that project and PR number exists locally (batched through `listExistingPrStatusProjectNumbers()` in `src/tim/db/pr_status.ts`). Otherwise it falls back to the external GitHub URL, so a link never points at a PR page the web UI cannot render. The item for new decisions (`dedupe_key` from `getPrDecisionsDedupeKey()`) links to the Decisions section of the Shepherd page (`decisionsHref()`). A `pr_draft_prepared` item links to the Shepherd page, which has the **Retry** and **Mark Ready for Review** buttons. That lookup resolves each project's `repository_id` to `owner`/`repo` first and then matches `pr_status` rows on owner, repo, and number (case-insensitively), instead of rebuilding a repository ID inside SQL. Both stages are chunked (500 project IDs, 200 pairs) so a large inbox cannot exceed SQLite's variable limit, and the result is filtered back against the deduplicated input pairs, so a project whose `repository_id` is not a parseable GitHub one simply yields no match.
+  A `correct_report` row has no PR. Its `viewHref` is `/projects/{projectId}/corrections`.
 - `planHref` — set when exactly one plan links to the row's PR, resolved with one batched `getLinkedPlansByPrUrl()` call. A PR with several linked plans is ambiguous, so it gets no plan link.
 - `action` — a launch descriptor `{ type, projectId, prNumber, planUuid? }`. Kind maps to type: `review_requested` → `review-guide`, `pr_comment` → `pr-fix`, `ci_failure` → `ci-fix`, `merge_queue_removed` → `github` (the external link is the action), and `pr_merged` / `pr_approved` / `review_thread_reply` / `shepherd_bot` / `pr_draft_prepared` → `null` (view-only). `review_thread_reply` means someone replied in a review thread where the user wrote a comment, on a PR the user does not own — running a PR fix there would edit another person's branch, so it gets a view link only. The descriptor only names the action; it does not spawn anything.
 
-`src/lib/server/object_hrefs.ts` holds the shared `planHref(projectId, planUuid)` and `prHref(projectId, prNumber, prUrl)` helpers. They are plain functions over IDs, used by both the inbox enrichment and the activity route (`src/routes/projects/[projectId]/activity/+page.server.ts`), which keeps its own job-type-specific `viewHref` logic on top of them.
+`src/lib/server/object_hrefs.ts` holds the shared `planHref(projectId, planUuid)`, `prHref(projectId, prNumber, prUrl)`, and `correctionsHref(projectId)` helpers. They are plain functions over IDs, used by both the inbox enrichment and the activity route (`src/routes/projects/[projectId]/activity/+page.server.ts`), which keeps its own job-type-specific `viewHref` logic on top of them.
 
 ### Toolbar Inbox Indicator
 
@@ -340,7 +352,7 @@ Layout follows the Activity page: `max-w-6xl` container, header with "Inbox" tit
 
 Each row shows:
 
-- **Kind badge** with per-kind label and color pair following the `bg-{c}-100 text-{c}-800 dark:bg-{c}-900/30 dark:text-{c}-300` convention: review_requested (purple), pr_comment (blue), review_thread_reply (sky), pr_approved (green), pr_merged (violet), ci_failure (red), merge_queue_removed (amber).
+- **Kind badge** with per-kind label and color pair following the `bg-{c}-100 text-{c}-800 dark:bg-{c}-900/30 dark:text-{c}-300` convention: review_requested (purple), pr_comment (blue), review_thread_reply (sky), pr_approved (green), pr_merged (violet), ci_failure (red), merge_queue_removed (amber), correct_report (teal).
 - PR title (falling back to `pr_url`), repository, actor, and the summary excerpt.
 - Aggregated `event_count` with a per-kind noun ("3 comments", "3 failures") when greater than 1.
 - Relative time (`formatRelativeTime(last_event_at)`) with the absolute first and latest event times in an `openOnHover` Popover.
@@ -351,13 +363,13 @@ Each row shows:
 
 **Per-kind actions** reuse existing launch commands — no new spawn paths:
 
-| Kind                                                | Action           | Launch command                                                                                                         |
-| --------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `review_requested`                                  | Run Review Guide | `startPrReviewGuide({ projectId, prNumber })`                                                                          |
-| `pr_comment`                                        | Fix PR           | `startFixPrThreads({ projectId, prNumber })`; prefers `startFixThreads({ planUuid })` when enriched with a linked plan |
-| `ci_failure`                                        | Fix CI           | `startPrCiFix({ projectId, prNumber })`; prefers `startCiFix({ planUuid })` when enriched with a linked plan           |
-| `merge_queue_removed`                               | View on GitHub ↗ | No launch — a plain external link to the PR page, suppressed when the row's view link is already the same external URL |
-| `pr_approved` / `pr_merged` / `review_thread_reply` | (view only)      | No action button                                                                                                       |
+| Kind                                                                   | Action           | Launch command                                                                                                         |
+| ---------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `review_requested`                                                     | Run Review Guide | `startPrReviewGuide({ projectId, prNumber })`                                                                          |
+| `pr_comment`                                                           | Fix PR           | `startFixPrThreads({ projectId, prNumber })`; prefers `startFixThreads({ planUuid })` when enriched with a linked plan |
+| `ci_failure`                                                           | Fix CI           | `startPrCiFix({ projectId, prNumber })`; prefers `startCiFix({ planUuid })` when enriched with a linked plan           |
+| `merge_queue_removed`                                                  | View on GitHub ↗ | No launch — a plain external link to the PR page, suppressed when the row's view link is already the same external URL |
+| `pr_approved` / `pr_merged` / `review_thread_reply` / `correct_report` | (view only)      | No action button                                                                                                       |
 
 The `projectId` passed to launch commands is always the item's own numeric project ID from the enriched action descriptor, not the route param (which may be `'all'`).
 
@@ -375,7 +387,7 @@ Pure display and state helpers are extracted to `src/routes/projects/[projectId]
 
 Tab descriptors are defined once in `src/lib/utils/tab_navigation.ts` as `BASE_TABS` and `PROJECT_TABS` (base tabs plus Settings). Both `TabNav.svelte` and the keyboard shortcut layer import from this single source of truth. **To add a tab, add a `{ label, slug }` entry to `BASE_TABS`** — rendering order, `Ctrl+1..N` shortcuts, and `Ctrl+Shift+N` project-switch preservation all derive from it automatically.
 
-The current order for a numeric project is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Triage (Ctrl+4), Inbox (Ctrl+5), Plans (Ctrl+6), Pull Requests (Ctrl+7), Activity (Ctrl+8), Settings (Ctrl+9). All Projects has no Triage or Settings tab, so there Inbox is Ctrl+4 through Activity at Ctrl+7, and Ctrl+8 and Ctrl+9 do nothing.
+The current order for a numeric project is: Sessions (Ctrl+1), Active Work (Ctrl+2), Shepherd (Ctrl+3), Triage (Ctrl+4), Inbox (Ctrl+5), Plans (Ctrl+6), Pull Requests (Ctrl+7), Activity (Ctrl+8), Settings (Ctrl+9), and Corrections, which has no shortcut. Corrections is last so that the other shortcuts do not change. All Projects has no Triage, Settings, or Corrections tab, so there Inbox is Ctrl+4 through Activity at Ctrl+7, and Ctrl+8 and Ctrl+9 do nothing.
 
 `handleGlobalShortcuts` forwards **all** of Ctrl+1..9 to the tab callback (`TAB_DIGIT_MAX = 9`) and lets `resolveTabSlugForIndex()` decide validity — it returns `undefined` for an out-of-range index and for Settings on the all-projects pseudo-project. A digit cap in the key handler is a second, easy-to-forget copy of the tab count: the cap used to be 5, which silently made the Settings tab unreachable by keyboard once the list grew past five entries.
 

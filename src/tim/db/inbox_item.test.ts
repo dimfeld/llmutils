@@ -272,6 +272,31 @@ describe('tim db/inbox_item', () => {
     expect(result.count).toBe(0);
   });
 
+  test('requires a PR URL for every kind but correct_report, which requires a project', () => {
+    for (const kind of INBOX_ITEM_KINDS.filter((item) => item !== 'correct_report')) {
+      expect(() => upsertInboxItem(db, makeInput({ kind, prUrl: undefined }))).toThrow('PR URL');
+    }
+    expect(() => upsertInboxItem(db, { kind: 'correct_report' })).toThrow('needs a project');
+    expect(countTotalInboxItems(db, { projectId: 'all' })).toBe(0);
+  });
+
+  test('has one correct_report row for each project', () => {
+    const first = upsertInboxItem(db, { projectId, kind: 'correct_report', prTitle: '1 new' });
+    upsertInboxItem(db, { projectId: otherProjectId, kind: 'correct_report', prTitle: 'Other' });
+    markInboxItemsRead(db, [first.id]);
+    const second = upsertInboxItem(db, { projectId, kind: 'correct_report', prTitle: '2 new' });
+
+    expect(second).toMatchObject({
+      id: first.id,
+      dedupe_key: `correct_report:${projectId}`,
+      pr_url: null,
+      pr_title: '2 new',
+      event_count: 2,
+      read_at: null,
+    });
+    expect(listRecentInboxItems(db, { projectId })).toEqual([second]);
+  });
+
   test('lists rows by event time with limit, read filtering, dismissal filtering, and project scopes', () => {
     const oldest = upsertInboxItem(
       db,

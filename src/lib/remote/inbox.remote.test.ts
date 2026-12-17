@@ -147,7 +147,16 @@ describe('inbox remote functions', () => {
       seedInboxItem({ prNumber: 108, prUrl: orphanUrl }),
     ];
 
+    rows.push(upsertInboxItem(currentDb, { projectId, kind: 'correct_report', prTitle: '1 new' }));
+
     const items = enrichInboxItems(currentDb, rows);
+    expect(items.at(-1)).toMatchObject({
+      kind: 'correct_report',
+      pr_url: null,
+      viewHref: { href: `/projects/${projectId}/corrections`, external: false },
+      planHref: null,
+      action: { type: null },
+    });
 
     expect(items.find((item) => item.id === rows[0].id)).toMatchObject({
       viewHref: { href: `/projects/${projectId}/prs/101`, external: false },
@@ -267,7 +276,7 @@ describe('inbox remote functions', () => {
     });
   });
 
-  test('returns and counts comments, replies, and PR decisions', async () => {
+  test('returns and counts comments, replies, PR decisions, and corrections reports', async () => {
     const comment = seedInboxItem({ kind: 'pr_comment', prNumber: 501 });
     const reply = seedInboxItem({ kind: 'review_thread_reply', prNumber: 502 });
     const prUrl = 'https://github.com/example/repo/pull/503';
@@ -278,8 +287,13 @@ describe('inbox remote functions', () => {
       dedupeKey: getPrDecisionsDedupeKey(prUrl),
     });
     seedInboxItem({ kind: 'shepherd_bot', prNumber: 503, prUrl });
+    const report = seedInboxItem({ kind: 'correct_report', prNumber: null });
     const hiddenKinds = INBOX_ITEM_KINDS.filter(
-      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply' && kind !== 'shepherd_bot'
+      (kind) =>
+        kind !== 'pr_comment' &&
+        kind !== 'review_thread_reply' &&
+        kind !== 'shepherd_bot' &&
+        kind !== 'correct_report'
     );
     hiddenKinds.forEach((kind, index) => seedInboxItem({ kind, prNumber: 510 + index }));
 
@@ -287,14 +301,18 @@ describe('inbox remote functions', () => {
     for (const includeRead of [false, true]) {
       const result = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
       expect(result.items.map((item) => item.id).sort()).toEqual(
-        [comment.id, reply.id, decision.id].sort()
+        [comment.id, reply.id, decision.id, report.id].sort()
       );
       expect(result.items.find((item) => item.id === decision.id)?.viewHref).toEqual({
         href: `/projects/${projectId}/shepherd#decisions`,
         external: false,
       });
-      expect(result.unreadCount).toBe(3);
-      expect(result.totalCount).toBe(3);
+      expect(result.items.find((item) => item.id === report.id)?.viewHref).toEqual({
+        href: `/projects/${projectId}/corrections`,
+        external: false,
+      });
+      expect(result.unreadCount).toBe(4);
+      expect(result.totalCount).toBe(4);
     }
   });
 

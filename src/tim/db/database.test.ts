@@ -351,7 +351,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(83);
+    expect(version?.version).toBe(85);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -754,7 +754,7 @@ describe('tim db/database', () => {
         revision: 9,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 83 }
+        { version: 85 }
       );
       expect(
         db
@@ -872,7 +872,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(83);
+    expect(version?.version).toBe(85);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1004,7 +1004,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(83);
+      expect(schemaVersion?.version).toBe(85);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1155,7 +1155,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(83);
+      expect(schemaVersion?.version).toBe(85);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1476,7 +1476,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(83);
+      ).toBe(85);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1714,6 +1714,104 @@ describe('tim db/database', () => {
         plan_uuid: '22222222-2222-4222-8222-222222222222',
         revision: 4,
       });
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test.each([80, 83])('runMigrations adds the correct tables to a database at v%i', (version) => {
+    const db = new Database(path.join(tempDir, DATABASE_FILENAME));
+    const getTables = (): string[] =>
+      db
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'correct_%' ORDER BY name"
+        )
+        .all()
+        .map(({ name }) => name);
+
+    try {
+      runMigrations(db);
+      const tables = getTables();
+      expect(tables).toContain('correct_class');
+      db.run('PRAGMA foreign_keys = OFF');
+      for (const table of tables) {
+        db.run(`DROP TABLE ${table}`);
+      }
+      db.run('UPDATE schema_version SET version = ?', [version]);
+
+      runMigrations(db);
+
+      expect(getTables()).toEqual(tables);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 85 }]);
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test('runMigrations v85 keeps the inbox items, and allows only a report without a PR URL', () => {
+    const db = new Database(path.join(tempDir, DATABASE_FILENAME));
+    const getIndexes = (): unknown[] =>
+      db
+        .query(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'inbox_item' ORDER BY name"
+        )
+        .all();
+
+    try {
+      runMigrations(db);
+      db.exec(`
+        DROP TABLE inbox_item;
+        CREATE TABLE inbox_item (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER REFERENCES project(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          pr_url TEXT NOT NULL,
+          pr_number INTEGER,
+          repo TEXT,
+          pr_title TEXT,
+          actor TEXT,
+          event_count INTEGER NOT NULL DEFAULT 1,
+          summary TEXT,
+          dedupe_key TEXT NOT NULL UNIQUE,
+          first_event_at TEXT NOT NULL,
+          last_event_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          read_at TEXT,
+          dismissed_at TEXT
+        );
+        INSERT INTO project (id, repository_id) VALUES (1, 'repo-1');
+        INSERT INTO inbox_item VALUES
+          (3, 1, 'pr_comment', 'https://github.com/o/r/pull/1', 1, 'o/r', 'Title', 'alice', 4,
+           'Summary', 'key-1', 't1', 't2', 't3', 't4', 't5', 't6'),
+          (7, NULL, 'pr_merged', 'https://github.com/o/r/pull/2', NULL, NULL, NULL, NULL, 1,
+           NULL, 'key-2', 't1', 't2', 't3', 't4', NULL, NULL);
+        UPDATE schema_version SET version = 84;
+      `);
+      const rows = db.query('SELECT * FROM inbox_item ORDER BY id').all();
+
+      runMigrations(db);
+
+      expect(db.query('SELECT * FROM inbox_item ORDER BY id').all()).toEqual(rows);
+      expect(getIndexes()).toMatchObject([
+        { name: 'idx_inbox_item_project_last_event' },
+        { name: 'idx_inbox_item_read_at' },
+        { name: expect.stringContaining('autoindex') },
+      ]);
+
+      const insert = (kind: string, key: string): unknown =>
+        db
+          .prepare(
+            `INSERT INTO inbox_item (project_id, kind, dedupe_key, first_event_at, last_event_at)
+             VALUES (1, ?, ?, 't1', 't1') RETURNING id`
+          )
+          .get(kind, key);
+      expect(() => insert('pr_comment', 'key-3')).toThrow('CHECK constraint failed');
+      expect(() => insert('correct_report', 'key-1')).toThrow('UNIQUE constraint failed');
+      expect(insert('correct_report', 'key-3')).toEqual({ id: 8 });
+
+      db.run('DELETE FROM project');
+      expect(db.query('SELECT id FROM inbox_item').all()).toEqual([{ id: 7 }]);
     } finally {
       db.close(false);
     }
@@ -1984,7 +2082,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(83);
+      ).toBe(85);
 
       const syncOperationColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('sync_operation')")

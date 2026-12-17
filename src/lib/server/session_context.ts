@@ -7,6 +7,7 @@ import type { PrShepherdMonitor } from './pr_shepherd.js';
 import type { ShepherdBotRunner } from './shepherd_bot.js';
 import type { DraftPreparationRunner } from './draft_preparation.js';
 import type { TriageBotRunner } from './triage_bot.js';
+import type { CorrectRunner } from './correct.js';
 import type { BoardflowInboxRunner } from './boardflow_inbox.js';
 import type { BoardflowKbRunner } from './boardflow_kb.js';
 
@@ -36,6 +37,7 @@ interface SessionContextState {
   shepherdBotRunner: ShepherdBotRunner | null;
   draftPreparationRunner: DraftPreparationRunner | null;
   triageBotRunner: TriageBotRunner | null;
+  correctRunner: CorrectRunner | null;
   boardflowInboxRunner: BoardflowInboxRunner | null;
   boardflowKbRunner: BoardflowKbRunner | null;
   syncService: SyncServiceHandle | null;
@@ -61,6 +63,7 @@ function getState(): SessionContextState {
     shepherdBotRunner: null,
     draftPreparationRunner: null,
     triageBotRunner: null,
+    correctRunner: null,
     boardflowInboxRunner: null,
     boardflowKbRunner: null,
     syncService: null,
@@ -108,6 +111,14 @@ export function getTriageBotRunner(): TriageBotRunner | null {
 
 export function setTriageBotRunner(runner: TriageBotRunner | null): void {
   getState().triageBotRunner = runner;
+}
+
+export function getCorrectRunner(): CorrectRunner | null {
+  return getState().correctRunner ?? null;
+}
+
+export function setCorrectRunner(runner: CorrectRunner | null): void {
+  getState().correctRunner = runner;
 }
 
 export function getBoardflowInboxRunner(): BoardflowInboxRunner | null {

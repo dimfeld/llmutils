@@ -16,6 +16,7 @@
     onOpenChange,
     onselect,
     title = 'Start Chat Session',
+    modelOnly = false,
   }: {
     open: boolean;
     options: ChatExecutorOption[];
@@ -33,6 +34,8 @@
       sessionTitle: string | undefined
     ) => void;
     title?: string;
+    /** Hide the text fields, for a chat whose first message and title are fixed. */
+    modelOnly?: boolean;
   } = $props();
 
   let initialPrompt = $state('');
@@ -102,15 +105,21 @@
     class={['gap-3', prompts.length > 0 ? 'sm:max-w-3xl' : 'sm:max-w-md']}
     onkeydown={handleKeydown}
     onOpenAutoFocus={(event) => {
+      if (!promptRef) return;
       // Without this, the first focusable element (a saved prompt or the title) gets the focus.
       event.preventDefault();
-      promptRef?.focus();
+      promptRef.focus();
     }}
   >
     <Dialog.Header>
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Description>
-        Choose a model. Press Alt+number to start from a text field, or the number alone elsewhere.
+        {#if modelOnly}
+          Choose a model, or press its number.
+        {:else}
+          Choose a model. Press Alt+number to start from a text field, or the number alone
+          elsewhere.
+        {/if}
       </Dialog.Description>
     </Dialog.Header>
     <div class="flex min-h-0 flex-col gap-3 sm:flex-row">
@@ -144,20 +153,22 @@
         </nav>
       {/if}
       <div class="flex min-w-0 flex-1 flex-col gap-3">
-        <Input
-          bind:value={sessionTitle}
-          aria-label="Chat title"
-          placeholder="Chat title (optional)"
-          maxlength={200}
-          class="text-sm"
-        />
-        <Textarea
-          bind:ref={promptRef}
-          bind:value={initialPrompt}
-          aria-label="Initial prompt"
-          placeholder="Initial prompt (optional)"
-          class="max-h-48 text-sm"
-        />
+        {#if !modelOnly}
+          <Input
+            bind:value={sessionTitle}
+            aria-label="Chat title"
+            placeholder="Chat title (optional)"
+            maxlength={200}
+            class="text-sm"
+          />
+          <Textarea
+            bind:ref={promptRef}
+            bind:value={initialPrompt}
+            aria-label="Initial prompt"
+            placeholder="Initial prompt (optional)"
+            class="max-h-48 text-sm"
+          />
+        {/if}
         <div class="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
           {#each groups as group (group.executor)}
             <section class="flex flex-col gap-1" aria-label={chatExecutorLabel(group.executor)}>

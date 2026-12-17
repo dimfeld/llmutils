@@ -269,6 +269,23 @@ describe('inbox full page', () => {
     expect(mocks.goto).toHaveBeenCalledWith('/projects/7/prs/42');
   });
 
+  test('a corrections report has no PR, and View opens the Corrections page', async () => {
+    const item = makeItem({
+      kind: 'correct_report',
+      pr_url: null,
+      pr_number: null,
+      pr_title: 'Repeated review mistakes: 1 new',
+      viewHref: { href: '/projects/7/corrections', external: false },
+      action: { type: null, projectId: 7, prNumber: null },
+    });
+    renderPage(makeResponse({ items: [item], unreadCount: 1 }));
+
+    await expect.element(page.getByText('Corrections Report')).toBeVisible();
+    await expect.element(page.getByText('Repeated review mistakes: 1 new')).toBeVisible();
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    expect(mocks.goto).toHaveBeenCalledWith('/projects/7/corrections');
+  });
+
   test('renders an external view link with target=_blank and marks it read on click', async () => {
     const item = makeItem({
       id: 10,

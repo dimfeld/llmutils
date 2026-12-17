@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import type { CorrectRunRow } from '$tim/db/correct.js';
+import type { CorrectRunnerOptions } from './correct.js';
+
 describe('hooks.server init', () => {
   const sessionShutdownKey = Symbol.for('tim.web.sessionShutdown');
 
@@ -123,6 +126,46 @@ describe('hooks.server init', () => {
     expect(shouldStartDailyDigest).toHaveBeenCalledWith(db, config);
     expect(startDailyDigestScheduler).toHaveBeenCalledWith(db, config);
     expect(sessionContext.getDailyDigestScheduler()).toBe(schedulerHandle);
+  });
+
+  test('init starts the correct runner, and the shutdown stops it', async () => {
+    const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
+    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
+    const onSpy = vi.spyOn(process, 'on');
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+
+    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('$lib/server/ws_server.js', async () => ({
+      ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
+      startWebSocketServer: vi.fn().mockReturnValue({ port: 8123, stop: vi.fn() }),
+    }));
+
+    const sessionContext = await import('./session_context.js');
+    sessionContext.getCorrectRunner()?.stop();
+    sessionContext.setCorrectRunner(null);
+    const { CorrectRunner } = await import('./correct.js');
+    const start = vi.spyOn(CorrectRunner.prototype, 'start');
+    const stop = vi.spyOn(CorrectRunner.prototype, 'stop');
+    const hooks = await import('../../hooks.server.js');
+    await hooks.init();
+    await hooks.init();
+
+    expect(sessionContext.getCorrectRunner()).toBeInstanceOf(CorrectRunner);
+    expect(start).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+
+    const emitInboxUpdate = vi.spyOn(sessionContext.getSessionManager(), 'emitInboxUpdate');
+    const runner = sessionContext.getCorrectRunner() as unknown as {
+      options: CorrectRunnerOptions;
+    };
+    runner.options.onRunEnded?.({ project_id: 7 } as CorrectRunRow);
+    expect(emitInboxUpdate).toHaveBeenCalledWith([7]);
+
+    const shutdown = onSpy.mock.calls.findLast(([signal]) => signal === 'SIGTERM')?.[1];
+    (shutdown as () => void)();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(0);
+    sessionContext.setCorrectRunner(null);
   });
 
   test('init clears the init promise when startup fails', async () => {

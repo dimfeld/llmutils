@@ -86,6 +86,7 @@ describe('TabNav', () => {
       'prs',
       'activity',
       'settings',
+      'corrections',
     ]);
   });
 

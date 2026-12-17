@@ -24,6 +24,8 @@ export interface AppServerApprovalOptions {
   defaultResponse?: 'yes' | 'no';
   /** Decline each request that is not allowed automatically, instead of a prompt for the user. */
   noninteractive?: boolean;
+  /** Decline each request without a prompt, also when ALLOW_ALL_TOOLS is set. */
+  declineAll?: boolean;
 }
 
 function logAutomaticDecline(request: string): void {
@@ -437,6 +439,12 @@ export function createApprovalHandler(options: AppServerApprovalOptions = {}) {
   const turnPermissions = new Map<string, PermissionProfile>();
 
   return async (method: string, _id: number, params: unknown): Promise<unknown> => {
+    if (options.declineAll) {
+      return method === 'item/permissions/requestApproval'
+        ? ({ permissions: {} } satisfies PermissionApprovalResult)
+        : { decision: 'decline' };
+    }
+
     if (allowAllTools) {
       if (method === 'item/permissions/requestApproval') {
         const request = extractPermissionRequestParams(params);

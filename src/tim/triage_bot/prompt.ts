@@ -9,6 +9,7 @@ import {
 } from '../db/triage_bot.js';
 import type { TriageBotSetting } from './settings.js';
 import type { TriageItem, TriageSourceError } from './sources.js';
+import { parseJsonOutput } from '../utils/json_output.js';
 
 /** The bot recommends at most this many items. */
 export const MAX_TRIAGE_RECOMMENDATIONS = 15;
@@ -39,43 +40,9 @@ export const triageBotOutputSchema = z.object({
 
 export type TriageBotOutput = z.infer<typeof triageBotOutputSchema>;
 
-function extractJsonCandidates(text: string): string[] {
-  const trimmed = text.trim();
-  const candidates = [trimmed];
-  const fenced = [...trimmed.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((match) =>
-    match[1].trim()
-  );
-  candidates.push(...fenced.reverse());
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    candidates.push(trimmed.slice(first, last + 1));
-  }
-  return candidates;
-}
-
 /** Parse the bot's final message. Throws when no valid output object is found. */
 export function parseTriageBotOutput(text: string): TriageBotOutput {
-  let lastError: unknown = null;
-  for (const candidate of extractJsonCandidates(text)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(candidate);
-    } catch (err) {
-      lastError = err;
-      continue;
-    }
-    const result = triageBotOutputSchema.safeParse(parsed);
-    if (result.success) {
-      return result.data;
-    }
-    lastError = result.error;
-  }
-  throw new Error(
-    `The triage bot did not return a valid output object: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`
-  );
+  return parseJsonOutput(text, triageBotOutputSchema, 'The triage bot');
 }
 
 /** Display details that the web page shows for a candidate. */

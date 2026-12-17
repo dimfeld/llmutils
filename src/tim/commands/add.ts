@@ -9,7 +9,6 @@ import { needArrayOrUndefined } from '../../common/cli.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
-import { previewNextPlanId, reserveNextPlanId } from '../db/project.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
@@ -24,11 +23,10 @@ import {
   preparePlanForWrite,
   resolvePlanByNumericId,
   routePlanWriteIntoBatch,
-  writePlanFile,
 } from '../plans.js';
+import { createPlanStub, prepareNewPlan, writeNewPlan } from '../plans/new_plan.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { beginSyncBatch } from '../sync/write_router.js';
-import { resolveWriteMode, usesPlanIdReserve } from '../sync/write_mode.js';
 import { ensureReferences } from '../utils/references.js';
 import { editMaterializedPlan } from './materialized_edit.js';
 
@@ -135,38 +133,8 @@ export async function handleAddCommand(
     }
   }
 
-  const writeMode = resolveWriteMode(config);
-  const { startId: planId } = usesPlanIdReserve(writeMode)
-    ? reserveNextPlanId(
-        db,
-        projectContext.repository.repositoryId,
-        projectContext.maxNumericId,
-        1,
-        projectContext.repository.remoteUrl
-      )
-    : previewNextPlanId(
-        db,
-        projectContext.repository.repositoryId,
-        projectContext.maxNumericId,
-        1,
-        projectContext.repository.remoteUrl
-      );
-
-  if (options.basePlan !== undefined) {
-    if (options.basePlan === planId) {
-      throw new Error(`basePlan cannot refer to the plan being created (${planId})`);
-    }
-    if (!projectContext.planIdToUuid.has(options.basePlan)) {
-      throw new Error(`Base plan ${options.basePlan} not found`);
-    }
-  }
-
-  const plan: PlanSchema = {
-    id: planId,
-    uuid: crypto.randomUUID(),
+  const plan = createPlanStub(db, config, projectContext, {
     title: planTitle,
-    goal: '',
-    details: '',
     status: options.status || 'pending',
     priority: (options.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium',
     temp: options.temp || false,
@@ -176,11 +144,17 @@ export async function handleAddCommand(
     parent: referencedPlan ? referencedPlan.id : options.parent,
     basePlan: options.basePlan,
     discoveredFrom: options.discoveredFrom,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    tasks: [],
-    tags: [],
-  };
+  });
+  const planId = plan.id;
+
+  if (options.basePlan !== undefined) {
+    if (options.basePlan === planId) {
+      throw new Error(`basePlan cannot refer to the plan being created (${planId})`);
+    }
+    if (!projectContext.planIdToUuid.has(options.basePlan)) {
+      throw new Error(`Base plan ${options.basePlan} not found`);
+    }
+  }
 
   for (const dependencyId of plan.dependencies ?? []) {
     if (!projectContext.planIdToUuid.has(dependencyId)) {
@@ -233,12 +207,8 @@ export async function handleAddCommand(
     }
   }
 
-  const idToUuid = new Map(projectContext.planIdToUuid).set(planId, plan.uuid!);
-  const updatedNewPlan = preparePlanForWrite(
-    ensureReferences(plan, { planIdToUuid: idToUuid }).updatedPlan
-  );
-
   if (parentPlan) {
+    const { plan: updatedNewPlan, planIdToUuid: idToUuid } = prepareNewPlan(plan, projectContext);
     const parentNeedsDependency = !(parentPlan.dependencies ?? []).includes(planId);
     parentNeedsDependencyLog = parentNeedsDependency;
     const parentNeedsStatus = isReopenableCompletedStatus(parentPlan.status);
@@ -273,11 +243,7 @@ export async function handleAddCommand(
       await materializePlan(parentPlan.id, repoRoot, { context: freshContext });
     }
   } else {
-    await writePlanFile(null, updatedNewPlan, {
-      cwdForIdentity: repoRoot,
-      context: projectContext,
-      config,
-    });
+    await writeNewPlan(plan, { config, repoRoot, projectContext });
   }
 
   log(chalk.green('\u2713 Created plan stub:'), `plan ${planId}`);

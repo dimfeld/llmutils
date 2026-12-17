@@ -21,7 +21,8 @@ export type InboxKindIconKey =
   | 'git-merge'
   | 'check'
   | 'circle-x'
-  | 'list-x';
+  | 'list-x'
+  | 'list-checks';
 
 const KIND_CONFIG: Record<
   InboxItemKind,
@@ -46,6 +47,7 @@ const KIND_CONFIG: Record<
   pr_ready_to_merge: { label: 'Ready to merge', iconKey: 'check', countNoun: 'update' },
   shepherd_bot: { label: 'Shepherd bot', iconKey: 'message-circle', countNoun: 'message' },
   pr_draft_prepared: { label: 'Draft preparation', iconKey: 'eye', countNoun: 'result' },
+  correct_report: { label: 'Corrections report', iconKey: 'list-checks', countNoun: 'report' },
 };
 
 export function getInboxIndicatorState(
@@ -74,7 +76,7 @@ export function getInboxRowDisplay(item: EnrichedInboxItem): InboxRowDisplay {
     countLabel = `${item.event_count} ${plural}`;
   }
 
-  const title = item.pr_title ?? item.pr_url;
+  const title = item.pr_title ?? item.pr_url ?? config.label;
   const parts: string[] = [];
   if (item.repo) parts.push(item.repo);
   if (item.actor) parts.push(item.actor);

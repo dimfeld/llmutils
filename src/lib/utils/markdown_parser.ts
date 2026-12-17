@@ -111,9 +111,33 @@ function applyHeadingIds(html: string, toc: TocEntry[], cursor: { i: number }): 
   });
 }
 
+type HastRoot = Parameters<typeof htmlProcessor.stringify>[0];
+
+/** The parser percent-encodes control characters and spaces, so they cannot hide the scheme. */
+function isScriptUrl(url: string): boolean {
+  return /^(?:javascript|vbscript|data):/i.test(url);
+}
+
+/** Markdown can come from other people, so a link must not be able to run a script. */
+function removeScriptUrls(node: HastRoot | HastRoot['children'][number]): void {
+  if (
+    node.type === 'element' &&
+    node.tagName === 'a' &&
+    isScriptUrl(String(node.properties.href))
+  ) {
+    delete node.properties.href;
+  }
+  if ('children' in node) {
+    for (const child of node.children) {
+      removeScriptUrls(child);
+    }
+  }
+}
+
 function renderMarkdownTree(tree: Root, toc: TocEntry[], cursor: { i: number }): string {
   if (tree.children.length === 0) return '';
   const hast = htmlProcessor.runSync(tree);
+  removeScriptUrls(hast);
   return applyHeadingIds(String(htmlProcessor.stringify(hast)), toc, cursor);
 }
 

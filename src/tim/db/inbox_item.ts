@@ -15,23 +15,27 @@ export const INBOX_ITEM_KINDS = [
   'pr_ready_to_merge',
   'shepherd_bot',
   'pr_draft_prepared',
+  'correct_report',
 ] as const;
 
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
 
 /**
  * The kinds that the web inbox shows in full. The web inbox also includes PR decision notices.
+ * `correct_report` is about a project, not a PR, so the PR shepherd does not show it.
  */
 export const VISIBLE_INBOX_ITEM_KINDS: readonly InboxItemKind[] = [
   'pr_comment',
   'review_thread_reply',
+  'correct_report',
 ];
 
 export interface InboxItemRow {
   id: number;
   project_id: number | null;
   kind: InboxItemKind;
-  pr_url: string;
+  /** Null only for `correct_report`. */
+  pr_url: string | null;
   pr_number: number | null;
   repo: string | null;
   pr_title: string | null;
@@ -50,7 +54,8 @@ export interface InboxItemRow {
 export interface UpsertInboxItemInput {
   projectId?: number | null;
   kind: InboxItemKind;
-  prUrl: string;
+  /** Required for all kinds but `correct_report`, which is about a project. */
+  prUrl?: string | null;
   prNumber?: number | null;
   repo?: string | null;
   prTitle?: string | null;
@@ -114,13 +119,31 @@ export function getPrDecisionsDedupeKey(prUrl: string): string {
   return `${PR_DECISIONS_DEDUPE_PREFIX}${canonicalizePrUrl(prUrl)}`;
 }
 
+/** The PR URL to store, and the dedupe key for an input without its own key. */
+function resolveInboxItemTarget(input: UpsertInboxItemInput): {
+  prUrl: string | null;
+  defaultDedupeKey: string;
+} {
+  if (input.kind === 'correct_report') {
+    if (input.projectId == null) {
+      throw new Error('An inbox item of kind correct_report needs a project');
+    }
+    return { prUrl: null, defaultDedupeKey: `${input.kind}:${input.projectId}` };
+  }
+  if (!input.prUrl) {
+    throw new Error(`An inbox item of kind ${input.kind} needs a PR URL`);
+  }
+  const prUrl = canonicalizePrUrl(input.prUrl);
+  return { prUrl, defaultDedupeKey: `${input.kind}:${prUrl}` };
+}
+
 export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): InboxItemRow {
   if (!isInboxItemKind(input.kind)) {
     throw new Error(`Unknown inbox item kind: ${String(input.kind)}`);
   }
 
-  const canonicalPrUrl = canonicalizePrUrl(input.prUrl);
-  const dedupeKey = input.dedupeKey ?? `${input.kind}:${canonicalPrUrl}`;
+  const { prUrl, defaultDedupeKey } = resolveInboxItemTarget(input);
+  const dedupeKey = input.dedupeKey ?? defaultDedupeKey;
   const row = db
     .prepare(
       `
@@ -155,7 +178,7 @@ export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): Inbo
     .get(
       input.projectId ?? null,
       input.kind,
-      canonicalPrUrl,
+      prUrl,
       input.prNumber ?? null,
       input.repo ?? null,
       input.prTitle ?? null,

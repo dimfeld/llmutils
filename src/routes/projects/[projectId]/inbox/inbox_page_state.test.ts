@@ -49,6 +49,7 @@ describe('getKindBadge', () => {
     'pr_ready_to_merge',
     'shepherd_bot',
     'pr_draft_prepared',
+    'correct_report',
   ];
 
   test.each(ALL_KINDS)('returns a label and dark-mode color classes for %s', (kind) => {

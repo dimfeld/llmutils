@@ -18,6 +18,7 @@ import {
 import type { ShepherdBotState, ShepherdBotStatePaths } from './settings.js';
 import { formatMergeQueueRemovalReason, getActiveMergeQueueRemoval } from './snapshot.js';
 import { loadOpenStacksForRepo, type StackPr } from './stack.js';
+import { parseJsonOutput } from '../utils/json_output.js';
 
 const RECENT_ACTION_LIMIT = 25;
 const RECENT_JOB_LIMIT = 40;
@@ -129,43 +130,9 @@ export const shepherdBotOutputSchema = z.object({
 
 export type ShepherdBotOutput = z.infer<typeof shepherdBotOutputSchema>;
 
-function extractJsonCandidates(text: string): string[] {
-  const trimmed = text.trim();
-  const candidates = [trimmed];
-  const fenced = [...trimmed.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((match) =>
-    match[1].trim()
-  );
-  candidates.push(...fenced.reverse());
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    candidates.push(trimmed.slice(first, last + 1));
-  }
-  return candidates;
-}
-
 /** Parse the bot's final message. Throws when no valid output object is found. */
 export function parseShepherdBotOutput(text: string): ShepherdBotOutput {
-  let lastError: unknown = null;
-  for (const candidate of extractJsonCandidates(text)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(candidate);
-    } catch (err) {
-      lastError = err;
-      continue;
-    }
-    const result = shepherdBotOutputSchema.safeParse(parsed);
-    if (result.success) {
-      return result.data;
-    }
-    lastError = result.error;
-  }
-  throw new Error(
-    `The shepherd bot did not return a valid output object: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`
-  );
+  return parseJsonOutput(text, shepherdBotOutputSchema, 'The shepherd bot');
 }
 
 // ---------------------------------------------------------------------------

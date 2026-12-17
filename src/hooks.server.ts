@@ -15,6 +15,7 @@ import { PrShepherdMonitor } from '$lib/server/pr_shepherd.js';
 import { ShepherdBotRunner } from '$lib/server/shepherd_bot.js';
 import { DraftPreparationRunner } from '$lib/server/draft_preparation.js';
 import { TriageBotRunner } from '$lib/server/triage_bot.js';
+import { CorrectRunner } from '$lib/server/correct.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
@@ -25,6 +26,7 @@ import {
   getShepherdBotRunner,
   getDraftPreparationRunner,
   getTriageBotRunner,
+  getCorrectRunner,
   getBoardflowInboxRunner,
   getBoardflowKbRunner,
   getSessionDiscoveryClient,
@@ -41,6 +43,7 @@ import {
   setShepherdBotRunner,
   setDraftPreparationRunner,
   setTriageBotRunner,
+  setCorrectRunner,
   setBoardflowInboxRunner,
   setBoardflowKbRunner,
   setSessionInitPromise,
@@ -104,6 +107,7 @@ function registerCurrentShutdownHandlers(): void {
     getShepherdBotRunner()?.stop();
     getDraftPreparationRunner()?.stop();
     getTriageBotRunner()?.stop();
+    getCorrectRunner()?.stop();
     getBoardflowInboxRunner()?.stop();
     getBoardflowKbRunner()?.stop();
     getDailyDigestScheduler()?.stop();
@@ -180,6 +184,23 @@ function ensureTriageBotRunner(db: Database): boolean {
   return true;
 }
 
+function ensureCorrectRunner(db: Database): boolean {
+  if (getCorrectRunner()) return false;
+  const runner = new CorrectRunner(db, {
+    // The process of the run can add an inbox item, but it cannot send events to the browser.
+    onRunEnded: (run) => {
+      try {
+        getSessionManager().emitInboxUpdate([run.project_id]);
+      } catch {
+        // The session manager may not be initialized yet.
+      }
+    },
+  });
+  runner.start();
+  setCorrectRunner(runner);
+  return true;
+}
+
 function ensureBoardflowInboxRunner(db: Database, config: TimConfig): boolean {
   if (getBoardflowInboxRunner()) return false;
   const runner = new BoardflowInboxRunner(db, {
@@ -222,6 +243,7 @@ export const init: ServerInit = async () => {
     ensureShepherdBotRunner(db, config);
     ensureDraftPreparationRunner(db);
     ensureTriageBotRunner(db);
+    ensureCorrectRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
     registerCurrentShutdownHandlers();
@@ -286,6 +308,7 @@ export const init: ServerInit = async () => {
     ensureShepherdBotRunner(db, config);
     ensureDraftPreparationRunner(db);
     ensureTriageBotRunner(db);
+    ensureCorrectRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
     const shouldRunSync = shouldRunSyncService(config);
@@ -333,6 +356,7 @@ export const init: ServerInit = async () => {
     shepherdBotRunner: false,
     draftPreparationRunner: false,
     triageBotRunner: false,
+    correctRunner: false,
     boardflowInboxRunner: false,
     boardflowKbRunner: false,
     syncService: false,
@@ -345,6 +369,7 @@ export const init: ServerInit = async () => {
     createdResources.shepherdBotRunner = ensureShepherdBotRunner(db, config);
     createdResources.draftPreparationRunner = ensureDraftPreparationRunner(db);
     createdResources.triageBotRunner = ensureTriageBotRunner(db);
+    createdResources.correctRunner = ensureCorrectRunner(db);
     createdResources.boardflowInboxRunner = ensureBoardflowInboxRunner(db, config);
     createdResources.boardflowKbRunner = ensureBoardflowKbRunner(db);
     const sessionManager = existingServer
@@ -439,6 +464,10 @@ export const init: ServerInit = async () => {
     if (createdResources.triageBotRunner) {
       getTriageBotRunner()?.stop();
       setTriageBotRunner(null);
+    }
+    if (createdResources.correctRunner) {
+      getCorrectRunner()?.stop();
+      setCorrectRunner(null);
     }
     if (createdResources.boardflowInboxRunner) {
       getBoardflowInboxRunner()?.stop();

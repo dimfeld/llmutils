@@ -2199,6 +2199,155 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 84,
+    // `tim correct`: runs, copies of the review findings, and the mistake classes. Local-only (no
+    // sync). `correct_finding` has no foreign key to `pr_status` or `plan`, because it is the copy
+    // that stays after the PR cache cleanup deletes the review threads.
+    up: `
+      CREATE TABLE IF NOT EXISTS correct_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        status TEXT NOT NULL
+          CHECK(status IN ('running', 'completed', 'failed', 'interrupted')),
+        reason TEXT,
+        pid INTEGER,
+        started_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        heartbeat_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        finished_at TEXT,
+        since TEXT NOT NULL,
+        until TEXT,
+        summary TEXT,
+        report TEXT,
+        report_data TEXT,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_correct_run_project
+        ON correct_run(project_id, started_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_correct_run_active
+        ON correct_run(project_id) WHERE status = 'running';
+
+      CREATE TABLE IF NOT EXISTS correct_finding (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        finding_key TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('thread', 'issue', 'plan')),
+        merged_keys TEXT NOT NULL DEFAULT '[]',
+        occurrence_key TEXT NOT NULL,
+        pr_url TEXT,
+        pr_number INTEGER,
+        pr_author TEXT,
+        base_branch TEXT,
+        head_branch TEXT,
+        plan_uuid TEXT,
+        url TEXT,
+        path TEXT,
+        line TEXT,
+        reviewer TEXT NOT NULL,
+        origin TEXT NOT NULL CHECK(origin IN ('human', 'agent')),
+        origin_locked INTEGER NOT NULL,
+        severity TEXT,
+        category TEXT,
+        text TEXT NOT NULL,
+        diff_hunk TEXT,
+        replies TEXT NOT NULL DEFAULT '[]',
+        reviewed_sha TEXT,
+        fix_sha TEXT,
+        outcome TEXT NOT NULL
+          CHECK(outcome IN ('fixed', 'incorrect', 'declined', 'deferred', 'unknown')),
+        outcome_reason TEXT,
+        outcome_source TEXT NOT NULL CHECK(outcome_source IN ('rule', 'model', 'none')),
+        outcome_locked INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        label TEXT,
+        is_finding INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        UNIQUE(project_id, finding_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_correct_finding_project_created
+        ON correct_finding(project_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS correct_class (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT 'mistake'
+          CHECK(kind IN ('mistake', 'review-rule', 'needs-decision')),
+        title TEXT NOT NULL,
+        description TEXT,
+        state TEXT NOT NULL DEFAULT 'proposed'
+          CHECK(state IN ('proposed', 'accepted', 'rejected', 'completed')),
+        permanent INTEGER NOT NULL DEFAULT 0,
+        user_context TEXT,
+        prevention_level TEXT
+          CHECK(prevention_level IN ('architecture', 'types', 'lint', 'test', 'docs')),
+        proposal TEXT,
+        plan_uuid TEXT,
+        reserved_plan_uuid TEXT,
+        decision_reason TEXT,
+        decided_at TEXT,
+        completed_at TEXT,
+        first_run_id INTEGER REFERENCES correct_run(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_correct_class_project
+        ON correct_class(project_id, state);
+
+      CREATE TABLE IF NOT EXISTS correct_class_finding (
+        finding_id INTEGER PRIMARY KEY REFERENCES correct_finding(id) ON DELETE CASCADE,
+        class_id INTEGER NOT NULL REFERENCES correct_class(id) ON DELETE CASCADE,
+        repeat_of_finding_id INTEGER REFERENCES correct_finding(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_correct_class_finding_class
+        ON correct_class_finding(class_id);
+      CREATE INDEX IF NOT EXISTS idx_correct_class_finding_repeat
+        ON correct_class_finding(repeat_of_finding_id);
+    `,
+  },
+  {
+    version: 85,
+    requiresFkOff: true,
+    // The inbox item of a `tim correct` report has no PR. All other kinds still need a PR URL.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      if (!tableExists(db, 'inbox_item')) {
+        return;
+      }
+      const columns = `
+        id, project_id, kind, pr_url, pr_number, repo, pr_title, actor, event_count, summary,
+        dedupe_key, first_event_at, last_event_at, created_at, updated_at, read_at, dismissed_at
+      `;
+      db.exec(`
+        CREATE TABLE inbox_item_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER REFERENCES project(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          pr_url TEXT CHECK(pr_url IS NOT NULL OR kind = 'correct_report'),
+          pr_number INTEGER,
+          repo TEXT,
+          pr_title TEXT,
+          actor TEXT,
+          event_count INTEGER NOT NULL DEFAULT 1,
+          summary TEXT,
+          dedupe_key TEXT NOT NULL UNIQUE,
+          first_event_at TEXT NOT NULL,
+          last_event_at TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+          read_at TEXT,
+          dismissed_at TEXT
+        );
+        INSERT INTO inbox_item_new (${columns}) SELECT ${columns} FROM inbox_item;
+        DROP TABLE inbox_item;
+        ALTER TABLE inbox_item_new RENAME TO inbox_item;
+        CREATE INDEX idx_inbox_item_project_last_event
+          ON inbox_item(project_id, last_event_at);
+        CREATE INDEX idx_inbox_item_read_at
+          ON inbox_item(read_at);
+      `);
+    },
+  },
 ];
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {

@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import {
+  correctionsHref,
   decisionsHref,
   planHref,
   prHref,
@@ -53,6 +54,7 @@ function getActionType(kind: InboxItemKind): InboxActionType | null {
     case 'pr_approved':
     case 'shepherd_bot':
     case 'pr_draft_prepared':
+    case 'correct_report':
       return null;
     default:
       return null;
@@ -61,8 +63,11 @@ function getActionType(kind: InboxItemKind): InboxActionType | null {
 
 function getLinkedPlansForItem(
   linkedPlansByPrUrl: Map<string, LinkedPlanSummary[]>,
-  prUrl: string
+  prUrl: string | null
 ): LinkedPlanSummary[] {
+  if (prUrl === null) {
+    return [];
+  }
   const canonicalPrUrl = tryCanonicalizePrUrl(prUrl);
   return (
     (canonicalPrUrl ? linkedPlansByPrUrl.get(canonicalPrUrl) : undefined) ??
@@ -79,7 +84,7 @@ function getLinkedPlansForItem(
 export function enrichInboxItems(db: Database, rows: InboxItemRow[]): EnrichedInboxItem[] {
   const linkedPlansByPrUrl = getLinkedPlansByPrUrl(
     db,
-    rows.map((row) => row.pr_url)
+    rows.flatMap((row) => row.pr_url ?? [])
   );
   const existingPrKeys = new Set(
     listExistingPrStatusProjectNumbers(
@@ -100,18 +105,21 @@ export function enrichInboxItems(db: Database, rows: InboxItemRow[]): EnrichedIn
       row.pr_number !== null &&
       existingPrKeys.has(`${row.project_id}:${row.pr_number}`);
 
-    const isDecisionsItem = row.dedupe_key === getPrDecisionsDedupeKey(row.pr_url);
+    const isDecisionsItem =
+      row.pr_url !== null && row.dedupe_key === getPrDecisionsDedupeKey(row.pr_url);
 
     return {
       ...row,
       viewHref:
-        isDecisionsItem && row.project_id !== null
-          ? decisionsHref(row.project_id)
-          : row.kind === 'pr_draft_prepared' && row.project_id !== null
-            ? shepherdHref(row.project_id)
-            : hasLocalPr
-              ? prHref(row.project_id, row.pr_number, row.pr_url)
-              : prHref(null, null, row.pr_url),
+        row.kind === 'correct_report'
+          ? correctionsHref(row.project_id)
+          : isDecisionsItem && row.project_id !== null
+            ? decisionsHref(row.project_id)
+            : row.kind === 'pr_draft_prepared' && row.project_id !== null
+              ? shepherdHref(row.project_id)
+              : hasLocalPr
+                ? prHref(row.project_id, row.pr_number, row.pr_url)
+                : prHref(null, null, row.pr_url),
       planHref: planHref(row.project_id, planUuid ?? null),
       action: {
         type: getActionType(row.kind),

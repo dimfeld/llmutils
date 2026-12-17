@@ -8,6 +8,7 @@ import type {
   BoardflowInboxItemRow,
   BoardflowInboxPreparationResult,
 } from '../db/boardflow_inbox.js';
+import { parseJsonOutput } from '../utils/json_output.js';
 
 /** Long messages are cut to this many characters in the prompt. */
 const MAX_MESSAGE_CHARS = 8_000;
@@ -187,48 +188,18 @@ const boardflowInboxOutputSchema = z.object({
   needsReply: z.boolean().optional(),
 });
 
-function extractJsonCandidates(text: string): string[] {
-  const trimmed = text.trim();
-  const candidates = [trimmed];
-  const fenced = [...trimmed.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((match) =>
-    match[1].trim()
-  );
-  candidates.push(...fenced.reverse());
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    candidates.push(trimmed.slice(first, last + 1));
-  }
-  return candidates;
-}
-
 /** Parse the agent's final message. Throws when no valid output object is found. */
 export function parseBoardflowInboxOutput(text: string): BoardflowInboxPreparationResult {
-  let lastError: unknown = null;
-  for (const candidate of extractJsonCandidates(text)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(candidate);
-    } catch (err) {
-      lastError = err;
-      continue;
-    }
-    const result = boardflowInboxOutputSchema.safeParse(parsed);
-    if (result.success) {
-      const { summary, question, draftReply, contextNotes, needsReply } = result.data;
-      return {
-        summary,
-        question,
-        draftReply,
-        contextNotes,
-        needsReply: needsReply ?? draftReply !== null,
-      };
-    }
-    lastError = result.error;
-  }
-  throw new Error(
-    `The agent did not return a valid output object: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`
+  const { summary, question, draftReply, contextNotes, needsReply } = parseJsonOutput(
+    text,
+    boardflowInboxOutputSchema,
+    'The agent'
   );
+  return {
+    summary,
+    question,
+    draftReply,
+    contextNotes,
+    needsReply: needsReply ?? draftReply !== null,
+  };
 }

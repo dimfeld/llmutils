@@ -11,6 +11,7 @@
     projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
+  import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
 
   let {
     projects,
@@ -27,7 +28,7 @@
     return parts[3] ?? 'plans';
   });
 
-  let allProjectsTab = $derived(currentTab === 'settings' ? 'sessions' : currentTab);
+  let allProjectsTab = $derived(isProjectOnlyTab(currentTab) ? 'sessions' : currentTab);
   let manageProjectsSelected = $derived(selectedProjectId === 'all' && currentTab === 'settings');
   let orderedProjects = $derived(getSidebarOrderedProjects(projects));
   let featuredProjects = $derived(orderedProjects.filter((p) => p.featured));

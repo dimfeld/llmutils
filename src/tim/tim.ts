@@ -1977,6 +1977,131 @@ triageBotCommand
     );
   });
 
+const correctCommand = program
+  .command('correct')
+  .description('Find mistakes that repeat in the review findings of a project');
+
+correctCommand
+  .command('run')
+  .description(
+    'Find the mistakes that repeat in different PRs, and report them with proposed preventions'
+  )
+  .option('--since <time>', 'Start of the range: an age such as 30d, 2w, or 12h, or a date', '30d')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option(
+    '--author <login>',
+    'Include the PRs of this author. Can be repeated. "all" includes every author (default: correct.authors, then githubUsername)',
+    (value: string, previous: string[] | undefined): string[] => [...(previous ?? []), value]
+  )
+  .option('--limit <n>', 'Maximum number of new proposals', '10')
+  .option('--json', 'Print only the report data on stdout, as JSON')
+  .option('--collect-only', 'Store the findings and print their counts, without a model call')
+  .addOption(new Option('--run-id <id>', 'Use this run (for the web server)').hideHelp())
+  .action(async (options, command) => {
+    const { handleCorrectRunCommand } = await import('./commands/correct.js');
+    await handleCorrectRunCommand(options, command.parent.parent.opts()).catch(handleCommandError);
+  });
+
+correctCommand
+  .command('list')
+  .description('List the mistake classes that wait for a decision')
+  .option(
+    '--all',
+    'Include accepted, rejected, and completed classes, and classes that occur in one PR'
+  )
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--json', 'Output as structured JSON')
+  .action(async (options, command) => {
+    const { handleCorrectListCommand } = await import('./commands/correct.js');
+    await handleCorrectListCommand(options, command.parent.parent.opts()).catch(handleCommandError);
+  });
+
+correctCommand
+  .command('show <classId>')
+  .description('Show a mistake class with all its findings and its proposal')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--json', 'Output as structured JSON')
+  .action(async (classId, options, command) => {
+    const { handleCorrectShowCommand } = await import('./commands/correct.js');
+    await handleCorrectShowCommand(classId, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+correctCommand
+  .command('report [runId]')
+  .description('Print a stored report (default: the latest one)')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--json', 'Output as structured JSON')
+  .action(async (runId, options) => {
+    const { handleCorrectReportCommand } = await import('./commands/correct.js');
+    await handleCorrectReportCommand(runId, options).catch(handleCommandError);
+  });
+
+correctCommand
+  .command('accept <classId>')
+  .description('Accept a mistake class, and create a plan that prevents the mistake')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--context <text>', 'Where the rule applies. It has priority over the proposal')
+  .addOption(
+    new Option(
+      '--as <type>',
+      'Add a check (mistake), change the reviewer instructions (review-rule), or both. Required for a class that needs a decision (default: the kind of the class)'
+    ).choices(['mistake', 'review-rule', 'both'])
+  )
+  .action(async (classId, options, command) => {
+    const { handleCorrectAcceptCommand } = await import('./commands/correct.js');
+    await handleCorrectAcceptCommand(classId, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+correctCommand
+  .command('reject <classId>')
+  .description('Reject a mistake class, and hide it until there is new evidence from two PRs')
+  .requiredOption('--reason <text>', 'Why you do not want this class')
+  .option('--permanent', 'Never show the class again, also with new evidence')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (classId, options, command) => {
+    const { handleCorrectRejectCommand } = await import('./commands/correct.js');
+    await handleCorrectRejectCommand(classId, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+correctCommand
+  .command('context <classId> <text>')
+  .description('Store where a mistake class applies, without a decision. An empty text removes it')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (classId, text, options, command) => {
+    const { handleCorrectContextCommand } = await import('./commands/correct.js');
+    await handleCorrectContextCommand(classId, text, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+correctCommand
+  .command('complete <classId>')
+  .description('Record that a check for a mistake class exists, when it was added without its plan')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (classId, options, command) => {
+    const { handleCorrectCompleteCommand } = await import('./commands/correct.js');
+    await handleCorrectCompleteCommand(classId, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+correctCommand
+  .command('review')
+  .description('Go through the classes of the latest report with an agent')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (options, command) => {
+    const { handleCorrectReviewCommand } = await import('./commands/correct.js');
+    await handleCorrectReviewCommand(options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
 const boardflowInboxCommand = program
   .command('boardflow-inbox')
   .description('Boardflow inbox commands (normally started by the web server)');

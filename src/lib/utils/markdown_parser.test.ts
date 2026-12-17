@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseMarkdownWithDiffs, parsePatchFilename } from './markdown_parser.js';
+import { parseMarkdownWithDiffs, parsePatchFilename, renderMarkdown } from './markdown_parser.js';
 
 describe('parsePatchFilename', () => {
   it('returns the filename from a +++ b/<file> header', () => {
@@ -104,6 +104,37 @@ describe('parseMarkdownWithDiffs openExternalLinksInNewTab', () => {
     expect(htmlSegments).toHaveLength(2);
     for (const segment of htmlSegments) {
       expect(segment.content).toContain('target="_blank"');
+    }
+  });
+});
+
+describe('script URLs', () => {
+  it.each([
+    '[x](javascript:alert(1))',
+    '[x](JavaScript:alert(1))',
+    '[x](java&#115;cript:alert(1))',
+    '[x](vbscript:a)',
+    '[x](data:text/html,a)',
+    '[x][ref]\n\n[ref]: javascript:alert(1)',
+  ])('removes the URL of %j, and keeps the text', (markdown) => {
+    expect(renderMarkdown(markdown)).toBe('<p><a>x</a></p>');
+  });
+
+  it.each(['[x](java&#x09;script:a)', '[x](&#x01;javascript:a)', '[x](< javascript:a>)'])(
+    'encodes the characters that a browser ignores in %j',
+    (markdown) => {
+      expect(renderMarkdown(markdown)).toMatch(/href="[a-z]*%/);
+    }
+  );
+
+  it('keeps other URLs', () => {
+    for (const url of [
+      'https://example.com/javascript:a',
+      'linear://issue/A-1',
+      '#a',
+      'docs/a.md',
+    ]) {
+      expect(renderMarkdown(`[x](${url})`)).toContain(`href="${url}"`);
     }
   });
 });

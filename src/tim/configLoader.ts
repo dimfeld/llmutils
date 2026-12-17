@@ -258,6 +258,7 @@ function mergeConfigs(mainConfig: TimConfig, localConfig: TimConfig): TimConfig 
   mergeConfigKey('prStacking');
   mergeConfigKey('githubWebhooks');
   mergeConfigKey('shepherdBot');
+  mergeConfigKey('correct');
   mergeConfigKeyDeep('autoreview');
   mergeConfigKeyDeep('agents');
   mergeConfigKeyDeep('generate');

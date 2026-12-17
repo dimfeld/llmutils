@@ -14,6 +14,10 @@ export const BASE_TABS: readonly TabDescriptor[] = [
 ] as const;
 
 const SETTINGS_TAB: TabDescriptor = { label: 'Settings', slug: 'settings' };
+/**
+ * Numeric projects only. It is last, so that the Ctrl+N shortcuts of the other tabs do not change.
+ */
+const CORRECTIONS_TAB: TabDescriptor = { label: 'Corrections', slug: 'corrections' };
 /** Numeric projects only. It goes between Shepherd and Inbox. */
 const TRIAGE_TAB: TabDescriptor = { label: 'Triage', slug: 'triage' };
 
@@ -29,10 +33,16 @@ function withTriageAfterShepherd(tabs: readonly TabDescriptor[]): TabDescriptor[
 export const PROJECT_TABS: readonly TabDescriptor[] = [
   ...withTriageAfterShepherd(BASE_TABS),
   SETTINGS_TAB,
+  CORRECTIONS_TAB,
 ];
 
 export const baseTabSlugs = BASE_TABS.map((t) => t.slug);
 export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
+
+/** True for a tab that the all-projects context does not have. */
+export function isProjectOnlyTab(slug: string): boolean {
+  return projectTabSlugs.includes(slug) && !baseTabSlugs.includes(slug);
+}
 
 /**
  * Resolves the tab slug that Ctrl+`tabIndex` should navigate to for the given project
@@ -42,7 +52,7 @@ export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
 export function resolveTabSlugForIndex(projectId: string, tabIndex: number): string | undefined {
   const tabSlugs = projectId === 'all' ? baseTabSlugs : projectTabSlugs;
   const slug = tabSlugs[tabIndex - 1];
-  if (slug && !(projectId === 'all' && (slug === 'settings' || slug === 'triage'))) {
+  if (slug && !(projectId === 'all' && isProjectOnlyTab(slug))) {
     return slug;
   }
   return undefined;

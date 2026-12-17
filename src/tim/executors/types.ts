@@ -140,6 +140,11 @@ export interface ExecutePlanInfo {
    * user-paced interactive session instead of a single-turn run.
    */
   interactiveSession?: boolean;
+  /**
+   * When true, the agent can read files but cannot change them, also when all tools are allowed.
+   * Use it for prompts with untrusted text. Only bare mode of the Codex executor supports it.
+   */
+  readOnly?: boolean;
   /** When true, this review is scoped to specific tasks (not the full plan) */
   isTaskScoped?: boolean;
   /**

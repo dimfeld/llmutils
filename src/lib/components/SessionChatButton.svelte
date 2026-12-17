@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import { startBoardflowInboxChat } from '$lib/remote/boardflow_inbox.remote.js';
+  import { startCorrectReview } from '$lib/remote/correct.remote.js';
   import { startChat } from '$lib/remote/plan_actions.remote.js';
   import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
   import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
@@ -17,7 +18,9 @@
     | { projectId: string; prNumber: number }
     | { projectId: string; trunkChat: true }
     /** A Boardflow inbox thread. The server adds its context and chooses the branch. */
-    | { projectId: string; inboxThreadId: number; draftReply?: string };
+    | { projectId: string; inboxThreadId: number; draftReply?: string }
+    /** A review of the latest `tim correct` report. The server builds the first message. */
+    | { projectId: string; correctReview: true };
 
   let {
     target,
@@ -58,7 +61,9 @@
         ? 'trunk'
         : 'inboxThreadId' in target
           ? 'thread'
-          : 'PR'
+          : 'correctReview' in target
+            ? 'report'
+            : 'PR'
   );
   let buttonLabel = $derived(label ?? (subject === 'trunk' ? 'Trunk chat' : 'Chat'));
   const sessions = useSessionManager();
@@ -95,12 +100,12 @@
     chatDialogOpen = true;
   }
 
-  // Trunk and inbox chats open as a full session page, while plan and PR chats open in a floating window.
+  // Plan and PR chats open in a floating window. The other chats open as a full session page.
   function showSession(connectionId: string): void {
-    if ('trunkChat' in target || 'inboxThreadId' in target) {
-      void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
-    } else {
+    if ('planUuid' in target || 'prNumber' in target) {
       windows?.open(connectionId);
+    } else {
+      void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
     }
   }
 
@@ -135,25 +140,33 @@
                 title,
                 draftReply: launchTarget.draftReply,
               })
-            : 'planUuid' in launchTarget
-              ? await startChat({
-                  planUuid: launchTarget.planUuid,
-                  executor: option.executor,
-                  model: option.model,
-                  initialPrompt,
-                  returnTo,
-                  title,
-                })
-              : await startPrChat({
+            : 'correctReview' in launchTarget
+              ? await startCorrectReview({
                   projectId: Number(launchTarget.projectId),
-                  prNumber: launchTarget.prNumber,
                   executor: option.executor,
                   model: option.model,
-                  initialPrompt,
-                  returnTo,
-                  title,
-                });
-      if (result.status === 'already_running') {
+                })
+              : 'planUuid' in launchTarget
+                ? await startChat({
+                    planUuid: launchTarget.planUuid,
+                    executor: option.executor,
+                    model: option.model,
+                    initialPrompt,
+                    returnTo,
+                    title,
+                  })
+                : await startPrChat({
+                    projectId: Number(launchTarget.projectId),
+                    prNumber: launchTarget.prNumber,
+                    executor: option.executor,
+                    model: option.model,
+                    initialPrompt,
+                    returnTo,
+                    title,
+                  });
+      if (result.status === 'nothing_to_review') {
+        error = result.message;
+      } else if (result.status === 'already_running') {
         if (result.connectionId) showSession(result.connectionId);
         else error = 'A session is starting. Try again when it is ready.';
       } else {
@@ -198,6 +211,7 @@
     open={chatDialogOpen}
     options={chatExecutorOptions}
     prompts={chatPrompts}
+    modelOnly={subject === 'report'}
     title={dialogTitle ?? (subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
     onOpenChange={(open) => (chatDialogOpen = open)}
     onselect={start}

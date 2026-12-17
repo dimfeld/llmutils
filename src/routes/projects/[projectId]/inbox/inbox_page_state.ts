@@ -51,6 +51,10 @@ const KIND_BADGE_CONFIG: Record<InboxItemKind, KindBadgeConfig> = {
     label: 'Draft Preparation',
     colorClasses: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300',
   },
+  correct_report: {
+    label: 'Corrections Report',
+    colorClasses: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300',
+  },
 };
 
 export function getKindBadge(kind: InboxItemKind): KindBadgeConfig {
@@ -90,6 +94,7 @@ export function getEventCountLabel(item: EnrichedInboxItem): string | null {
     pr_ready_to_merge: 'update',
     shepherd_bot: 'message',
     pr_draft_prepared: 'result',
+    correct_report: 'report',
   };
   const noun = NOUNS[kind] ?? 'event';
   const plural = noun.endsWith('s') ? noun + 'es' : noun + 's';

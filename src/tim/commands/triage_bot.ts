@@ -5,8 +5,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { log, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import { getProject, getProjectById } from '../db/project.js';
-import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getProjectById } from '../db/project.js';
 import { getProjectSetting } from '../db/project_settings.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import {
@@ -40,6 +39,7 @@ import {
   type TriageItem,
   type TriageSourceFetchers,
 } from '../triage_bot/sources.js';
+import { resolveProjectIdOption } from '../utils/project_option.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -129,31 +129,6 @@ export interface TriageBotPromptCommandOptions {
   project?: string;
 }
 
-/** Resolve the project from `--project <id>`, or else from the repository of the current directory. */
-async function resolveTriageProjectId(
-  db: Database,
-  projectArg: string | undefined
-): Promise<number> {
-  if (projectArg !== undefined) {
-    const projectId = Number(projectArg);
-    if (!Number.isInteger(projectId) || projectId <= 0) {
-      throw new Error(`Invalid project ID: ${projectArg}`);
-    }
-    if (!getProjectById(db, projectId)) {
-      throw new Error(`Project ${projectId} not found`);
-    }
-    return projectId;
-  }
-  const repository = await getRepositoryIdentity();
-  const project = getProject(db, repository.repositoryId);
-  if (!project) {
-    throw new Error(
-      `No tim project exists for ${repository.repositoryId}. Use --project <id> to choose one.`
-    );
-  }
-  return project.id;
-}
-
 /**
  * Print the prompt that a triage bot run would use for the project now. This fetches the
  * items from the enabled sources, but does not start an agent or change the DB.
@@ -163,7 +138,7 @@ export async function handleTriageBotPromptCommand(
   globalOpts: TriageBotGlobalOptions = {}
 ): Promise<void> {
   const db = getDatabase();
-  const projectId = await resolveTriageProjectId(db, options.project);
+  const projectId = await resolveProjectIdOption(db, options.project);
   const config = await loadEffectiveConfig(globalOpts.config);
   const setting = parseTriageBotSetting(getProjectSetting(db, projectId, TRIAGE_BOT_SETTING_KEY));
   const { collected, prompt, sourceErrors } = await prepareTriageBotPrompt(db, projectId, setting, {

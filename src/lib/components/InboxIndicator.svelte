@@ -9,6 +9,7 @@
   import GitMerge from '@lucide/svelte/icons/git-merge';
   import Check from '@lucide/svelte/icons/check';
   import CircleX from '@lucide/svelte/icons/circle-x';
+  import ListChecks from '@lucide/svelte/icons/list-checks';
   import ListX from '@lucide/svelte/icons/list-x';
   import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
   import {
@@ -35,6 +36,7 @@
     check: Check,
     'circle-x': CircleX,
     'list-x': ListX,
+    'list-checks': ListChecks,
   };
 
   let inboxQuery = $derived(getInboxItems({ projectId: 'all' }));

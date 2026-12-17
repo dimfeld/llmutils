@@ -338,3 +338,20 @@ export function listRunningJobsForPrUrls(
     )
     .all(...prUrls, ...jobTypes) as JobRow[];
 }
+
+/** The number of jobs of one type for each PR URL that started in the time range. */
+export function countJobsByPrUrl(
+  db: Database,
+  prUrls: readonly string[],
+  jobType: string,
+  range: { since: Date; until?: Date | null }
+): Map<string, number> {
+  const until = range.until?.toISOString() ?? null;
+  const counts = new Map<string, number>();
+  for (const job of listJobsForPrUrls(db, prUrls, range.since.toISOString(), -1)) {
+    if (job.pr_url && job.job_type === jobType && (until === null || job.started_at < until)) {
+      counts.set(job.pr_url, (counts.get(job.pr_url) ?? 0) + 1);
+    }
+  }
+  return counts;
+}

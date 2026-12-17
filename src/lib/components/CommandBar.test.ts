@@ -80,6 +80,7 @@ describe('command_bar_utils', () => {
       'shepherd',
       'import',
       'triage',
+      'corrections',
       'settings',
     ]);
   });
@@ -96,6 +97,7 @@ describe('command_bar_utils', () => {
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('settings');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('import');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('triage');
+    expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('corrections');
   });
 
   test('detects clipboard values that look like import identifiers', () => {

@@ -818,6 +818,46 @@ describe('executeCodexStepViaAppServer', () => {
     }
   );
 
+  test.each([false, true])(
+    'uses the read-only sandbox for each thread with allowAllTools=%s',
+    async (allowAllTools: boolean) => {
+      const harness = await createHarness();
+      // The invalid output starts a second thread for the schema conversion.
+      harness.formatter.getFinalAgentMessage
+        .mockReturnValueOnce('not JSON')
+        .mockReturnValueOnce('not JSON')
+        .mockReturnValueOnce('{}');
+      harness.connection.turnStart.mockImplementation(async () => {
+        harness.connectionHandlers.onNotification?.('turn/completed', {
+          turn: { status: 'completed' },
+        });
+        return { turnId: 'turn-1' };
+      });
+
+      vi.stubEnv('ALLOW_ALL_TOOLS', String(allowAllTools));
+      try {
+        await harness.executeCodexStepViaAppServer(
+          'prompt',
+          '/repo',
+          {},
+          { readOnly: true, outputSchema: { type: 'object' } }
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      expect(harness.connection.threadStart).toHaveBeenCalledTimes(2);
+      for (const [params] of harness.connection.threadStart.mock.calls) {
+        expect(params).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never' });
+      }
+      expect(harness.createApprovalHandlerMock).toHaveBeenCalledWith({
+        sandboxAllowsFileWrites: false,
+        writableRoots: [],
+        declineAll: true,
+      });
+    }
+  );
+
   test('creates and cleans up tunnel server when tunnel is not active', async () => {
     const harness = await createHarness({ tunnelActive: false });
 

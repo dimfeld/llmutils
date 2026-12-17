@@ -28,6 +28,8 @@ export async function executeBareMode(
     endSessionTool?: boolean;
     /** Offer the ShowImage tool. */
     showImageTool?: boolean;
+    /** Run in the read-only sandbox, and decline all approval requests. */
+    readOnly?: boolean;
   }
 ): Promise<void | ExecutorOutput> {
   const gitRoot = await getGitRoot(baseDir);
@@ -47,6 +49,7 @@ export async function executeBareMode(
     // The app-server runner offers the tool only in an interactive chat session.
     ...(options?.endSessionTool === true ? { endSessionTool: true } : {}),
     ...(options?.showImageTool === true ? { showImageTool: true } : {}),
+    ...(options?.readOnly === true ? { readOnly: true } : {}),
   } as const;
 
   const output = await executeCodexStep(contextContent, gitRoot, timConfig, codexStepOptions);

@@ -190,8 +190,9 @@ async function executeCodexStepViaAppServerInternal(
     writableRoots.push(timConfig.externalRepositoryConfigDir);
   }
 
-  const approvalPolicy = allowAllTools ? 'never' : undefined;
-  const sandbox = allowAllTools ? 'danger-full-access' : undefined;
+  const readOnly = options?.readOnly === true;
+  const approvalPolicy = allowAllTools || readOnly ? 'never' : undefined;
+  const sandbox = readOnly ? 'read-only' : allowAllTools ? 'danger-full-access' : undefined;
 
   const reasoningLevel = options?.reasoningLevel ?? 'medium';
   const model = options?.model;
@@ -273,9 +274,10 @@ async function executeCodexStepViaAppServerInternal(
   const formatter = createAppServerFormatter(model);
   // TODO: Pass configured allowed tools from timConfig when available.
   const approvalHandler = createApprovalHandler({
-    sandboxAllowsFileWrites: !allowAllTools,
-    writableRoots,
+    sandboxAllowsFileWrites: !allowAllTools && !readOnly,
+    writableRoots: readOnly ? [] : writableRoots,
     ...(options?.noninteractive === true ? { noninteractive: true } : {}),
+    ...(readOnly ? { declineAll: true } : {}),
   });
 
   let connection: CodexAppServerConnection | undefined;

@@ -308,6 +308,7 @@
             <tbody class="divide-y divide-border">
               {#each items as item (item.id)}
                 {@const badge = getKindBadge(item.kind)}
+                {@const title = item.pr_title ?? item.pr_url ?? badge.label}
                 {@const actionConfig = getActionButtonConfig(item)}
                 {@const eventCount = getEventCountLabel(item)}
                 {@const isUnread = !item.read_at}
@@ -347,9 +348,9 @@
                             'block truncate',
                             isUnread ? 'font-semibold text-foreground' : 'text-foreground',
                           ]}
-                          title={item.pr_title ?? item.pr_url}
+                          {title}
                         >
-                          {item.pr_title ?? item.pr_url}
+                          {title}
                         </span>
                         <span class="mt-0.5 block truncate text-xs text-muted-foreground">
                           {[item.repo, item.actor].filter(Boolean).join(' · ')}
