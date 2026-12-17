@@ -1,4 +1,5 @@
 import type { ProofRun, ProofRunReadResult } from '../db/proof_run.js';
+import type { ProofCurrency } from './currency.js';
 import {
   countProofChecks,
   getProofFailureSentence,
@@ -22,6 +23,8 @@ export interface ProofResultSummary {
   failureSentence?: string;
   /** The failures that a fix session can work on. */
   fixableFailures: number;
+  /** Is the result valid for the current code? Absent until the web server compared it. */
+  currency?: ProofCurrency;
 }
 
 /** The newest run has a stored result that tim cannot read. */

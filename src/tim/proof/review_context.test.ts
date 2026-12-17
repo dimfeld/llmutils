@@ -78,3 +78,30 @@ test('has the parts of the result that a reviewer uses, without evidence files',
     expect(text).not.toContain(part);
   }
 });
+
+test('buildProofReviewContext states if the result is current or stale', () => {
+  const run = { result: { scenarios: [] }, createdAt: '2026-12-17T10:00:00.000Z' };
+  expect(
+    buildProofReviewContext(run, {
+      state: 'current',
+      changedFiles: [],
+      baseMoved: 0,
+      reason: '',
+    })
+  ).toContain('It is current');
+  const stale = buildProofReviewContext(run, {
+    state: 'stale',
+    changedFiles: ['src/a.ts'],
+    baseMoved: null,
+    reason: '',
+  });
+  expect(stale).toContain('It is stale: these files changed after proof: `src/a.ts`.');
+  expect(
+    buildProofReviewContext(run, {
+      state: 'unknown',
+      changedFiles: [],
+      baseMoved: null,
+      reason: '',
+    })
+  ).toContain('and the code can be newer');
+});

@@ -42,6 +42,8 @@ export interface InsertProofRunInput {
   result: StoredProofResult;
   checkedCommit: string | null;
   baseCommit: string | null;
+  /** The patch identity between the base commit and the checked commit. */
+  patchFiles?: Record<string, string> | null;
 }
 
 function toProofRun(row: ProofRunRow): ProofRun {
@@ -66,8 +68,9 @@ export function insertProofRun(db: Database, input: InsertProofRunInput): ProofR
   const row = db
     .prepare(
       `INSERT INTO proof_run
-         (run_id, plan_uuid, project_id, overall, result_json, run_error, checked_commit, base_commit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         (run_id, plan_uuid, project_id, overall, result_json, run_error, checked_commit, base_commit,
+          patch_files_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        RETURNING *`
     )
     .get(
@@ -78,7 +81,8 @@ export function insertProofRun(db: Database, input: InsertProofRunInput): ProofR
       JSON.stringify(input.result),
       input.result.runError ?? null,
       input.checkedCommit,
-      input.baseCommit
+      input.baseCommit,
+      input.patchFiles ? JSON.stringify(input.patchFiles) : null
     ) as ProofRunRow;
   return toProofRun(row);
 }

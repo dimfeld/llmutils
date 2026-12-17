@@ -22,9 +22,17 @@
   } as const;
   const NEUTRAL_CLASSES = 'border border-border bg-transparent text-muted-foreground';
 
+  const CURRENCY_TEXT = {
+    current: 'current',
+    stale: 'stale',
+    unknown: 'currency unknown',
+  } as const;
+
   let text = $derived(
     summary.kind === 'result'
-      ? `Proof: ${PROOF_OVERALL_LABELS[summary.overall]}`
+      ? `Proof: ${PROOF_OVERALL_LABELS[summary.overall]}${
+          summary.currency ? ` · ${CURRENCY_TEXT[summary.currency.state]}` : ''
+        }`
       : summary.kind === 'unreadable'
         ? 'Proof: Result not readable'
         : 'Proof: No structured result'
@@ -36,6 +44,10 @@
     'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium',
     colorClass,
     href && 'hover:underline',
+    // A stale result keeps the color of its result, with a dashed outline.
+    summary.kind === 'result' &&
+      summary.currency?.state === 'stale' &&
+      'border border-dashed border-current',
   ]);
 </script>
 

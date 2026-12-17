@@ -14,6 +14,7 @@ import type { ProofWithFixesResult, RunProofWithFixesOptions } from '../../proof
 import { resetShutdownState, setShuttingDown } from '../../shutdown_state.js';
 import { checkAndMarkParentDone } from './parent_plans.js';
 import { removePlanAssignment } from '../../assignments/remove_plan_assignment.js';
+import { commitAll } from '../../../common/process.js';
 
 // Mock functions — declared with vi.hoisted() so they are available inside vi.mock() factories
 const {
@@ -35,7 +36,7 @@ const {
   runUpdateDocsSpy,
   runUpdateLessonsSpy,
   handleReviewCommandSpy,
-  canSkipAutomaticProofSpy,
+  decideAutomaticProofSpy,
   runProofWithFixesSpy,
   promptConfirmSpy,
   autoCreatePrForPlanSpy,
@@ -74,7 +75,13 @@ const {
     runUpdateDocsSpy: vi.fn(async () => {}),
     runUpdateLessonsSpy: vi.fn(async () => true),
     handleReviewCommandSpy: vi.fn(async () => ({ tasksAppended: 0 })),
-    canSkipAutomaticProofSpy: vi.fn((_planUuid: string) => false),
+    decideAutomaticProofSpy: vi.fn(
+      async (_options: { planUuid: string; gitRoot: string }) =>
+        ({ skip: false, reason: 'the plan has no proof result' }) as {
+          skip: boolean;
+          reason: string;
+        }
+    ),
     runProofWithFixesSpy:
       vi.fn<(options: RunProofWithFixesOptions) => Promise<ProofWithFixesResult>>(),
     promptConfirmSpy: vi.fn(async () => false),
@@ -187,7 +194,7 @@ vi.mock('./parent_plans.js', () => ({
 }));
 
 vi.mock('../../proof/runner.js', () => ({
-  canSkipAutomaticProof: canSkipAutomaticProofSpy,
+  decideAutomaticProof: decideAutomaticProofSpy,
   isProofConfigured: (config: TimConfig): boolean => Boolean(config.proofGeneration?.instructions),
 }));
 
@@ -383,8 +390,11 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     runUpdateDocsSpy.mockClear();
     runUpdateLessonsSpy.mockClear();
     handleReviewCommandSpy.mockClear();
-    canSkipAutomaticProofSpy.mockReset();
-    canSkipAutomaticProofSpy.mockReturnValue(false);
+    decideAutomaticProofSpy.mockReset();
+    decideAutomaticProofSpy.mockResolvedValue({
+      skip: false,
+      reason: 'the plan has no proof result',
+    });
     runProofWithFixesSpy.mockReset();
     runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult());
     promptConfirmSpy.mockClear();
@@ -2530,13 +2540,39 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(await readStatus()).toBe('needs_review');
     });
 
-    test('skips proof when the plan has a result without failures', async () => {
+    test('skips proof when the result is current and not Failed', async () => {
       await usePlan({});
-      canSkipAutomaticProofSpy.mockReturnValue(true);
+      decideAutomaticProofSpy.mockResolvedValue({
+        skip: true,
+        reason: 'the result is current and not Failed',
+      });
       await runAgent();
-      expect(canSkipAutomaticProofSpy).toHaveBeenCalledWith('proof-plan');
+      expect(decideAutomaticProofSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ planUuid: 'proof-plan', gitRoot: tempDir })
+      );
+      // The decision compares with the committed code.
+      const commitOrder = vi.mocked(commitAll).mock.invocationCallOrder;
+      expect(Math.min(...commitOrder)).toBeLessThan(
+        decideAutomaticProofSpy.mock.invocationCallOrder[0]!
+      );
+      expect(logSpy).toHaveBeenCalledWith(
+        'Skipping proof generation: the result is current and not Failed.'
+      );
       expect(runProofWithFixesSpy).not.toHaveBeenCalled();
       expect(autoUploadArtifactsToPrSpy).not.toHaveBeenCalled();
+    });
+
+    test('runs proof and logs the reason when the result is stale', async () => {
+      await usePlan({});
+      decideAutomaticProofSpy.mockResolvedValue({
+        skip: false,
+        reason: 'the result is stale: src/a.ts',
+      });
+      await runAgent();
+      expect(logSpy).toHaveBeenCalledWith(
+        'Running proof generation: the result is stale: src/a.ts.'
+      );
+      expect(runProofWithFixesSpy).toHaveBeenCalledTimes(1);
     });
 
     test.each([

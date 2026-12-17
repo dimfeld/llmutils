@@ -20,7 +20,11 @@ import { runUpdateDocs } from '../update-docs.js';
 import { handleReviewCommand } from '../review.js';
 import { runProofWithFixes } from '../../proof/fix_loop.js';
 import { formatProofResultLine, getProofFailureSentence } from '../../proof/outcome.js';
-import { canSkipAutomaticProof, isProofConfigured } from '../../proof/runner.js';
+import {
+  decideAutomaticProof,
+  isProofConfigured,
+  type AutomaticProofDecision,
+} from '../../proof/runner.js';
 import { isShuttingDown } from '../../shutdown_state.js';
 import { materializePlan, syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
 import { getCompletionStatus } from '../../plans/plan_state_utils.js';
@@ -590,21 +594,31 @@ Available tasks:\n\n${taskDescriptions}`,
         // Run proof before the final review, so that the review sees the code of the proof fixes.
         proofFailuresRemain = false;
         if (config.proofGeneration?.mode === 'after-completion') {
+          let proofDecision: AutomaticProofDecision | undefined;
           if (!updatedPlanData.uuid) {
             warn(`Proof generation failed: the plan is missing a UUID: ${currentPlanFile}`);
           } else if (!isProofConfigured(config)) {
             log('Skipping proof generation: proofGeneration.instructions is not set.');
-          } else if (canSkipAutomaticProof(updatedPlanData.uuid)) {
-            log('Skipping proof generation: the plan already has a proof result without failures.');
           } else {
+            // Commit first, because the decision compares the stored result with the committed code.
+            await syncMaterializedPlan(updatedPlanData.id, baseDir);
+            await commitAll(`Plan complete: ${planData.title}`, baseDir);
+            proofDecision = await decideAutomaticProof({
+              planUuid: updatedPlanData.uuid,
+              gitRoot: baseDir,
+              config,
+            });
+          }
+          if (proofDecision?.skip) {
+            log(`Skipping proof generation: ${proofDecision.reason}.`);
+          } else if (proofDecision && updatedPlanData.uuid) {
+            log(`Running proof generation: ${proofDecision.reason}.`);
             sendStructured({
               type: 'workflow_progress',
               timestamp: timestamp(),
               phase: 'proof',
               message: 'Running proof generation',
             });
-            await syncMaterializedPlan(updatedPlanData.id, baseDir);
-            await commitAll(`Plan complete: ${planData.title}`, baseDir);
 
             let failedProofPostApplyCommand: string | undefined;
             try {

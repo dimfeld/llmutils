@@ -576,7 +576,7 @@ The `proof_run` table (migration v84) stores the structured result of each proof
 - `overall` is `failed`, `not_verified`, `passed_with_gaps`, or `passed`. tim calculates it from the checks.
 - `result_json` is a `StoredProofResult` (`src/tim/proof/results_schema.ts`). `run_error` is the error that ended the executor, or NULL.
 - `checked_commit` is the last commit when the run started, and `base_commit` is its merge base with the effective base of the plan. Both can be NULL.
-- `patch_files_json` is a map of file path to patch hash. No code fills it yet.
+- `patch_files_json` is a map of file path to patch hash from `base_commit` to `checked_commit`, without Markdown and test files. It is NULL when tim could not make it. See [Proof Generation](proof-generation.md#currency).
 
 Helpers are in `src/tim/db/proof_run.ts`: `insertProofRun()`, `updateProofRunResult()`, `getLatestProofRun()`, and `getPreviousProofRun()`. `runProofGeneration()` is the only code that adds a row. The fix loop changes the result of the newest row: it adds the reasons of the fix agent, the number of fix sessions, and the stop reason. Before it saves a row, it joins the new result with the newest row, so that an earlier failure is not lost. See [Proof Generation](proof-generation.md#earlier-failures).
 

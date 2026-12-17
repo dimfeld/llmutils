@@ -41,6 +41,7 @@
   import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
   import { isProofArtifact } from '$tim/artifacts/proof.js';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
+  import ProofCurrencyStatus from './proof/ProofCurrencyStatus.svelte';
   import {
     removeReviewIssue,
     convertReviewIssueToTask,
@@ -2031,11 +2032,22 @@
     <div class="space-y-2">
       {#if plan.proofSummary}
         <div class="space-y-1" data-testid="plan-proof-summary">
-          <ProofSummaryLine
-            summary={plan.proofSummary}
-            href={plan.proofSummary.kind === 'old_artifacts' ? undefined : proofHref}
-            title="View proof"
-          />
+          {#if plan.proofSummary.kind === 'result'}
+            <ProofCurrencyStatus
+              planUuid={plan.uuid}
+              {projectId}
+              summary={plan.proofSummary}
+              href={proofHref}
+              title="View proof"
+              canRunProof={isEligibleForProof}
+            />
+          {:else}
+            <ProofSummaryLine
+              summary={plan.proofSummary}
+              href={plan.proofSummary.kind === 'old_artifacts' ? undefined : proofHref}
+              title="View proof"
+            />
+          {/if}
         </div>
       {/if}
       <div class="flex justify-end gap-2">

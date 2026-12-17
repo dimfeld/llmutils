@@ -2901,7 +2901,13 @@ export async function handleReviewCommand(
         : undefined;
       const reviewResultsContext = options.structuralOnly
         ? undefined
-        : await loadReviewResultsContext(gitRoot, planData, resolvedTaskIndexes, taskScopeNote);
+        : await loadReviewResultsContext(
+            gitRoot,
+            config,
+            planData,
+            resolvedTaskIndexes,
+            taskScopeNote
+          );
       const buildPrompt: ReviewPromptBuilder = ({ includeDiff, useSubagents }) =>
         buildReviewPrompt(
           scopedPlanData,
@@ -3635,6 +3641,7 @@ async function loadPreviousReviewContext(
  */
 async function loadReviewResultsContext(
   gitRoot: string,
+  config: TimConfig,
   planData: PlanSchema,
   resolvedTaskIndexes: number[] | undefined,
   taskScopeNote?: string
@@ -3650,7 +3657,10 @@ async function loadReviewResultsContext(
   } catch (err) {
     warn(`Warning: Could not read batch review cache: ${err as Error}`);
   }
-  const contexts = [previousReviewContext, loadProofReviewContext(planData.uuid)].filter(Boolean);
+  const contexts = [
+    previousReviewContext,
+    await loadProofReviewContext(planData, { gitRoot, config }),
+  ].filter(Boolean);
   return contexts.length > 0 ? contexts.join('\n\n') : undefined;
 }
 
@@ -3999,6 +4009,7 @@ export async function buildReviewPromptFromOptions(
   const resolvedTaskIndexes = getResolvedTaskIndexesForScope(scopedPlanData, isScoped);
   const reviewResultsContext = await loadReviewResultsContext(
     gitRoot,
+    config,
     planData,
     resolvedTaskIndexes,
     taskScopeNote

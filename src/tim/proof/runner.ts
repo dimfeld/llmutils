@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { clearManagedDirectoryContentsSafely } from '../../common/fs.js';
+import { computePatchMap, type PatchMap } from '../../common/patch_identity.js';
 import {
   getChangedFilesOnBranch,
   getCurrentCommitHash,
@@ -38,7 +39,14 @@ import type { ExecutorCommonOptions } from '../executors/types.js';
 import { ensureMaterializeDir, resolveProjectContext } from '../plan_materialize.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
+import { getPreferredProjectGitRoot } from '../workspace/workspace_info.js';
 import { parsePlanScenarios, type PlanScenario } from './acceptance_scenarios.js';
+import {
+  describeProofCurrency,
+  getWorkspaceProofCurrency,
+  keepProofCommits,
+  type ProofCurrency,
+} from './currency.js';
 import { mergeProofResults } from './merge_results.js';
 import { getProofOverallResult } from './outcome.js';
 import {
@@ -147,10 +155,67 @@ async function listProofArtifacts(
   return artifacts.filter((artifact) => isProofArtifact(artifact.message));
 }
 
-/** True when the automatic proof phase can skip this plan. A failed result always runs again. */
-export function canSkipAutomaticProof(planUuid: string): boolean {
-  const run = getLatestProofRun(getDatabase(), planUuid);
-  return run !== null && run.overall !== 'failed';
+export interface AutomaticProofDecision {
+  skip: boolean;
+  /** For the log, for example "the result is stale: src/a.ts". */
+  reason: string;
+}
+
+/**
+ * The automatic proof phase skips a plan when its result is current and not Failed. Call it after
+ * the commit before proof, because it compares with the committed HEAD of the workspace.
+ */
+export async function decideAutomaticProof(options: {
+  planUuid: string;
+  gitRoot: string;
+  config: TimConfig;
+}): Promise<AutomaticProofDecision> {
+  let run: ProofRun | null;
+  try {
+    run = getLatestProofRun(getDatabase(), options.planUuid);
+  } catch (err) {
+    return { skip: false, reason: `the stored result is not readable (${err as Error})` };
+  }
+  if (!run) {
+    return { skip: false, reason: 'the plan has no proof result' };
+  }
+  if (run.overall === 'failed') {
+    return { skip: false, reason: 'the stored result is Failed' };
+  }
+  let currency: ProofCurrency;
+  try {
+    const { plan } = await resolvePlanByUuid(options.planUuid, options.gitRoot);
+    currency = await getWorkspaceProofCurrency({
+      run,
+      plan,
+      gitRoot: options.gitRoot,
+      config: options.config,
+    });
+  } catch (err) {
+    return { skip: false, reason: `the result is unknown: ${err as Error}` };
+  }
+  if (currency.state === 'current') {
+    return { skip: true, reason: 'the result is current and not Failed' };
+  }
+  return { skip: false, reason: `the result is ${describeProofCurrency(currency)}` };
+}
+
+/** The patch identity of the checked code, or null when tim cannot make it. */
+async function computeCheckedPatchFiles(
+  gitRoot: string,
+  baseCommit: string | null,
+  checkedCommit: string | null,
+  logger: LoggerAdapter
+): Promise<PatchMap | null> {
+  if (!baseCommit || !checkedCommit) {
+    return null;
+  }
+  try {
+    return await computePatchMap(gitRoot, baseCommit, checkedCommit);
+  } catch (err) {
+    logger.warn(`Could not make the patch identity of the proof result: ${err as Error}`);
+    return null;
+  }
 }
 
 export function isProofConfigured(config: TimConfig): boolean {
@@ -524,6 +589,12 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
       })
     : runResult;
 
+  const patchFiles = await computeCheckedPatchFiles(
+    options.gitRoot,
+    baseCommit,
+    checkedCommit,
+    options.logger
+  );
   // Save the result before the artifacts, so that a problem with a file cannot lose it.
   const proofRun = await retryOnSqliteBusy(
     () =>
@@ -535,9 +606,23 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
         result,
         checkedCommit,
         baseCommit,
+        patchFiles,
       }),
     { label: 'save proof result' }
   );
+  if (checkedCommit && baseCommit) {
+    try {
+      await keepProofCommits({
+        planUuid: options.planUuid,
+        workspaceRoot: options.gitRoot,
+        primaryRoot: getPreferredProjectGitRoot(db, context.projectId) ?? options.gitRoot,
+        checkedCommit,
+        baseCommit,
+      });
+    } catch (err) {
+      options.logger.warn(`Could not keep the checked commit of the proof result: ${err as Error}`);
+    }
+  }
 
   const proofResult: ProofResult = {
     runId: options.runId,

@@ -173,6 +173,10 @@ text from the newest stored run. It uses the parts of the proof report:
 
 - The overall result, the counts, and the time of the run. The result can be
   older than the code.
+- Whether the result is current or stale for the committed HEAD of the review
+  workspace, with the names of the stale files. tim uses `getWorkspaceProofCurrency()`
+  (see [Proof Generation](proof-generation.md#currency)). When it cannot compare,
+  or the comparison fails, the text only says that the code can be newer.
 - The failures, with the steps to reproduce and the reason of a fix agent that
   says that a failure is not a defect.
 - The gaps, with the reason, the service, and the action that would make the

@@ -135,6 +135,25 @@ tim calls the function at these points:
 
 A plan without a structured result gets no blocks, and tim makes no GitHub request for it. An error is a warning and does not stop the command. The prompts of PR creation and of the split tell the agent not to write a section for acceptance scenarios, runbooks, or proof results, and to keep the marked blocks unchanged.
 
+## Currency
+
+A stored result is **current**, **stale**, or **unknown** for a version of the code. Commit IDs are not sufficient, because Jujutsu and a rebase change them. tim uses a patch identity instead.
+
+- **Patch identity.** When `runProofGeneration()` saves a result, it stores `patch_files_json`: a map of file path to patch hash, from the base commit (the merge base with the effective base of the plan) to the checked commit. `hashPatch()` in `src/common/patch_identity.ts` hashes the change type, the old path, and the hunk lines without line numbers. A rebase that only moves lines does not change the hash. A change in the three context lines does. Renamed files use the new path, and deleted files use the old path.
+- **Ignored files.** Markdown files (`.md`, `.mdx`) and test files do not make a result stale, so the documentation step after proof and added tests keep the result current. Test files are `*.test.*`, `*.spec.*`, `*_test.go`, `*_test.py`, `test_*.py`, `*_spec.rb`, and files in a `__tests__`, `__snapshots__`, `__mocks__`, `test`, `tests`, or `spec` directory. The list is built in (`isPatchIdentityIgnored()`). Lockfiles and configuration files stay in the map.
+- **Kept commits.** After it saves the result, tim writes `refs/tim/proof/<plan-uuid>` (the checked commit) and `refs/tim/proof/<plan-uuid>-base` (the base commit) in the workspace. When the primary workspace of the project is a different clone, tim fetches the two refs into it. Then Git does not remove the commits, and the web server can compare with them. An error here is a warning, and the result is still saved. A run without a checked commit or a base commit stores no map, and its state is **unknown**.
+- **Comparison.** `getProofCurrency()` in `src/tim/proof/currency.ts` gets the stored run, a clone, the head commit of the current code, and the effective base branch of the plan. It never uses the base branch of a PR, because after a split the base of the tip PR is a lower PR. The rules:
+  1. The same map (for the merge base of the head with the base branch) gives **current**.
+  2. When the maps are different and the checked commit and the base commit are available, tim makes a merged tree with `git merge-tree --write-tree --merge-base=<old base> <new base> <checked commit>`. This is the checked code after a rebase onto the new base. When this tree and the head have the same relevant files, the result is **current**. This keeps a result current when a lower PR of a split stack merged, or when the base changed lines near the patch.
+  3. When the merge has conflicts (exit code 1), or when a commit is not available, the files from the map comparison decide, and the result is **stale**.
+  4. The result is **unknown** when tim cannot compare: no stored map, no head commit, or no base branch.
+
+  The result also has `baseMoved`, the number of commits that the base moved after proof, and a `reason` sentence. `git merge-tree --merge-base` needs Git 2.40 or later. With an older Git, tim uses rule 3.
+
+- **Batch mode.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
+- **Reviews.** The proof text in a plan review says if the result is current or stale for the committed HEAD of the workspace, and names the stale files.
+- **Web UI.** The plan page and the PR page show the state in the result label, the changed files, and a **Run proof again** button. The PR page also shows **Changes since proof**. See [Web Interface](web-interface.md#proof-currency).
+
 ## Artifacts
 
 - `report.md` starts with the overall result and the counts. Then it shows failures, gaps, passes, outdated expectations, fixed failures, and files.
@@ -170,7 +189,7 @@ proofGeneration:
 
 Field notes:
 
-- `mode` controls the automatic agent batch-mode trigger only. `after-completion` runs the phase and the fix loop between simplify and the final review, but not when the plan already has a result that is not **Failed**. `never` (or omitting `mode`) disables the automatic trigger; the manual CLI and web UI entry points still work as long as `instructions` is present.
+- `mode` controls the automatic agent batch-mode trigger only. `after-completion` runs the phase and the fix loop between simplify and the final review, but not when the plan already has a current result that is not **Failed**. `never` (or omitting `mode`) disables the automatic trigger; the manual CLI and web UI entry points still work as long as `instructions` is present.
 - `maxFixRounds` is the maximum number of fix sessions in one call. The default is 2, and 0 starts no session.
 - `instructions` is **prompt material, not a command**. Write it as if you were briefing a new contributor on how proofs work in this repo: what to start, what tooling is available, what conventions to follow, what to demonstrate.
 - If proof setup uses generated seed data, copy any scripts used to create that data into the proof artifacts directory so reviewers can reproduce the setup.
@@ -197,7 +216,7 @@ Artifact upload commands require both `mediaHost.baseUrl` and `MEDIA_HOST_API_KE
 
 There are three ways to trigger the phase:
 
-- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `canSkipAutomaticProof()` skips the phase when the newest stored result is not **Failed**. A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, the assignment stays, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
+- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `decideAutomaticProof()` skips the phase only when the newest stored result is current and not **Failed**. See [Currency](#currency). A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, the assignment stays, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
 - **CLI.** `tim proof <planId>` runs the phase manually. Useful flags:
   - `--auto-workspace` — use the plan's assigned workspace (mirrors `tim chat` / `tim review`).
   - `--executor <name>` and `--model <model>` — override the configured executor/model.

@@ -1,6 +1,9 @@
 import { warn } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
+import type { TimConfig } from '../configSchema.js';
 import { getLatestProofRun, type ProofRun } from '../db/proof_run.js';
+import type { PlanSchema } from '../planSchema.js';
+import { getWorkspaceProofCurrency, type ProofCurrency } from './currency.js';
 import {
   renderProofFailures,
   renderProofGaps,
@@ -45,13 +48,27 @@ function renderFixedList(result: StoredProofResult): string | undefined {
   );
 }
 
+function currencyText(createdAt: string, currency: ProofCurrency | undefined): string {
+  const intro = `tim ran the product in named scenarios. This result is from ${createdAt}`;
+  if (currency?.state === 'current') {
+    return `${intro}. It is current: the committed code has the same patch as the code that proof checked.`;
+  }
+  if (currency?.state === 'stale') {
+    const files = currency.changedFiles.map((file) => `\`${file}\``).join(', ');
+    return `${intro}. It is stale: these files changed after proof: ${files}. Proof did not check these changes.`;
+  }
+  return `${intro}, and the code can be newer.`;
+}
+
 /** Makes the text for a reviewer. It has no evidence files, because the reviewer cannot open them. */
-export function buildProofReviewContext(run: Pick<ProofRun, 'result' | 'createdAt'>): string {
+export function buildProofReviewContext(
+  run: Pick<ProofRun, 'result' | 'createdAt'>,
+  currency?: ProofCurrency
+): string {
   const { result } = run;
   const sections = [
     renderProofSummary(result),
-    // The current or stale state of the result goes here.
-    `tim ran the product in named scenarios. This result is from ${run.createdAt}, and the code can be newer.`,
+    currencyText(run.createdAt, currency),
     REVIEW_RULES,
     renderProofFailures(result, { evidence: false }),
     renderProofGaps(result, { evidence: false }),
@@ -64,17 +81,33 @@ export function buildProofReviewContext(run: Pick<ProofRun, 'result' | 'createdA
 
 /**
  * Returns the newest proof result of a plan as text for the review prompt, or undefined without a
- * result. An error does not stop the review.
+ * result. With a workspace, the text says if the result is current for the committed HEAD. An error
+ * does not stop the review.
  */
-export function loadProofReviewContext(planUuid: string | undefined): string | undefined {
-  if (!planUuid) {
+export async function loadProofReviewContext(
+  plan: PlanSchema,
+  workspace?: { gitRoot: string; config: TimConfig }
+): Promise<string | undefined> {
+  if (!plan.uuid) {
     return undefined;
   }
+  let run: ProofRun | null;
   try {
-    const run = getLatestProofRun(getDatabase(), planUuid);
-    return run ? buildProofReviewContext(run) : undefined;
+    run = getLatestProofRun(getDatabase(), plan.uuid);
   } catch (err) {
     warn(`Could not load the proof result for the review: ${err as Error}`);
     return '# Proof result\n\nThe proof result of this plan is not available, because tim could not load it.';
   }
+  if (!run) {
+    return undefined;
+  }
+  let currency: ProofCurrency | undefined;
+  if (workspace) {
+    try {
+      currency = await getWorkspaceProofCurrency({ run, plan, ...workspace });
+    } catch (err) {
+      warn(`Could not compare the proof result with the current code: ${err as Error}`);
+    }
+  }
+  return buildProofReviewContext(run, currency);
 }

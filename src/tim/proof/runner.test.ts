@@ -15,8 +15,9 @@ import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
 import { agentProofResultsSchema } from './results_schema.js';
+import { proofRefName } from './currency.js';
 import {
-  canSkipAutomaticProof,
+  decideAutomaticProof,
   ProofNotConfiguredError,
   ProofRunError,
   runProofGeneration,
@@ -361,20 +362,81 @@ describe('runProofGeneration', () => {
     }
   });
 
-  test('the automatic proof phase skips only a plan with a result without failures', async () => {
-    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(false);
-    runWith(async () => {
-      await writeResults([scenario('RB-1', [FAIL])]);
-      return undefined;
+  describe('with commits', () => {
+    async function git(...args: string[]): Promise<string> {
+      return (await Bun.$`git ${args}`.cwd(tempDir).quiet().text()).trim();
+    }
+
+    async function commitFile(file: string, content: string): Promise<string> {
+      await fs.mkdir(path.dirname(path.join(tempDir, file)), { recursive: true });
+      await fs.writeFile(path.join(tempDir, file), content);
+      await git('add', file);
+      await git('commit', '-q', '-m', `change ${file}`);
+      return await git('rev-parse', 'HEAD');
+    }
+
+    beforeEach(async () => {
+      await git('config', 'user.email', 'test@example.com');
+      await git('config', 'user.name', 'Test');
+      await git('config', 'commit.gpgsign', 'false');
+      await git('checkout', '-q', '-b', 'main');
+      await commitFile('src/base.ts', 'base\n');
+      await git('checkout', '-q', '-b', 'feature');
     });
-    await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
-    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(false);
-    runWith(async () => {
-      await writeResults([scenario('RB-1', [PASS])]);
-      return undefined;
+
+    test('stores the patch identity and keeps the checked commit', async () => {
+      const checked = await commitFile('src/widget.ts', 'widget\n');
+      await commitFile('docs/widget.md', 'docs\n');
+      const head = await git('rev-parse', 'HEAD');
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [PASS])]);
+        return undefined;
+      });
+      const result = await runProofGeneration(makeOptions());
+
+      expect(result.proofRun.checkedCommit).toBe(head);
+      expect(Object.keys(result.proofRun.patchFiles ?? {})).toEqual(['src/widget.ts']);
+      expect(await git('rev-parse', proofRefName(PLAN_UUID))).toBe(head);
+      expect(checked).not.toBe(head);
     });
-    await runProofGeneration({ ...makeOptions(), runId: 'run-2' });
-    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(true);
+
+    test('the automatic proof phase skips only a current result that is not Failed', async () => {
+      const options = { planUuid: PLAN_UUID, gitRoot: tempDir, config: makeConfig() };
+      await commitFile('src/widget.ts', 'widget\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the plan has no proof result',
+      });
+
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [FAIL])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the stored result is Failed',
+      });
+
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [PASS])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-2' });
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: true,
+        reason: 'the result is current and not Failed',
+      });
+
+      await commitFile('README.md', 'docs\n');
+      expect((await decideAutomaticProof(options)).skip).toBe(true);
+
+      await commitFile('src/widget.ts', 'widget changed\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the result is stale: src/widget.ts',
+      });
+    });
   });
 
   // ─── Directory management ─────────────────────────────────────────────────
