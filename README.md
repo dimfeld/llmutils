@@ -1540,7 +1540,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/sync-between-nodes.md`](docs/sync-between-nodes.md) - setup guide for syncing plans between machines
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
-- [`docs/proof-generation.md`](docs/proof-generation.md) - capturing demo artifacts for completed plans
+- [`docs/proof-generation.md`](docs/proof-generation.md) - proof scenarios and results, the fix loop, currency, manual checks, and PR artifact uploads
 - [`docs/agent-messaging.md`](docs/agent-messaging.md) - central reference for collaborative orchestration: flag, tool sets, agent types, naming, capacity, delivery, lifecycle, workspace coordination, TDD ordering, advisory vs formal review, and the mailbox transport
 - [`docs/agent-manager.md`](docs/agent-manager.md) - the orchestrator-owned agent manager: naming, capacity, start, list, send, and the finish/stop/terminal lifecycle
 - [`docs/claude-mcp-bridge.md`](docs/claude-mcp-bridge.md) - the internal `tim` MCP server for Claude: permission approval, role-scoped agent tools, and prompt serialization
