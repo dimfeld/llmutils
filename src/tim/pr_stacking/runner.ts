@@ -17,12 +17,12 @@ import {
   DEFAULT_EXECUTOR,
   defaultModelForExecutor,
 } from '../executors/index.js';
+import { buildAllowedToolsOptions } from '../executors/allowed_tools.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
 import type { PlanSchema } from '../planSchema.js';
 import { generateDiffForReview } from '../review_diff.js';
 import { countChangedLines } from './changed_lines.js';
 
-const CLAUDE_CODE_EXECUTOR_NAME = 'claude-code';
 const PR_STACKING_ALLOWED_BASH_TOOLS = [
   'Bash(git:*)',
   'Bash(jj:*)',
@@ -315,23 +315,11 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
       options.repoPath ?? options.baseDir
     ),
   };
-  const executorOptions =
-    executorName === CLAUDE_CODE_EXECUTOR_NAME
-      ? {
-          allowedTools: [
-            ...new Set([
-              ...((options.config.executors as Record<string, any>)?.[CLAUDE_CODE_EXECUTOR_NAME]
-                ?.allowedTools ?? []),
-              ...PR_STACKING_ALLOWED_BASH_TOOLS,
-            ]),
-          ],
-        }
-      : {};
   const executor = buildExecutorAndLog(
     executorName,
     sharedExecutorOptions,
     options.config,
-    executorOptions
+    buildAllowedToolsOptions(executorName, options.config, PR_STACKING_ALLOWED_BASH_TOOLS)
   );
   const prompt = buildPrStackingPrompt({
     plan: options.plan,

@@ -443,6 +443,14 @@ export const proofGenerationSchema = z
       .describe('Project-specific prompt material for generating proof artifacts'),
     executor: z.string().optional().describe('Executor to use for proof generation'),
     model: z.string().optional().describe('Model to use for proof generation'),
+    maxFixRounds: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        'Maximum number of fix sessions for proof failures. The default is 2, and 0 starts no fix session'
+      ),
   })
   .strict();
 

@@ -4,7 +4,12 @@ import type {
   StoredProofResult,
   StoredProofScenario,
 } from './results_schema.js';
-import { notAttemptedCheck, PLACEHOLDER_CHECK_TITLE, scenarioIdKey } from './stored_result.js';
+import {
+  checkTitleKey,
+  notAttemptedCheck,
+  PLACEHOLDER_CHECK_TITLE,
+  scenarioIdKey,
+} from './stored_result.js';
 
 const UNCONFIRMED_FIX_TEXT = 'A later proof run did not confirm that this failure is fixed.';
 
@@ -16,10 +21,6 @@ export interface MergeProofResultsOptions {
   earlier: { runId: string; result: StoredProofResult };
   /** The scenarios that this run had to check. Absent when the run was complete. */
   selectedScenarioIds?: string[];
-}
-
-function titleKey(title: string): string {
-  return title.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function isDecided(check: StoredProofCheck): boolean {
@@ -35,7 +36,7 @@ function findDecidingChecks(
   currentChecks: StoredProofCheck[]
 ): StoredProofCheck[] {
   const sameTitle = currentChecks.filter(
-    (check) => titleKey(check.title) === titleKey(failure.title)
+    (check) => checkTitleKey(check.title) === checkTitleKey(failure.title)
   );
   const candidates = sameTitle.length > 0 ? sameTitle : currentChecks;
   return candidates.every(isDecided) ? candidates : [];
@@ -102,25 +103,35 @@ export function mergeProofResults(options: MergeProofResultsOptions): StoredProo
       return scenario;
     }
 
-    // This run can report the same failure again. Then the new check replaces the earlier one.
+    // This run can report the same failure again. Then the new check replaces the earlier one,
+    // but a reason from a fix agent stays.
     const failedAgain = new Set(
       scenario.checks
         .filter((check) => check.state === 'fail')
-        .map((check) => titleKey(check.title))
+        .map((check) => checkTitleKey(check.title))
     );
-    const kept = unfixed.filter((check) => !failedAgain.has(titleKey(check.title)));
-    const keptTitles = new Set(kept.map((check) => titleKey(check.title)));
+    const earlierReasons = new Map(
+      unfixed.map((check) => [checkTitleKey(check.title), check.notDefectReason])
+    );
+    const kept = unfixed.filter((check) => !failedAgain.has(checkTitleKey(check.title)));
+    const keptTitles = new Set(kept.map((check) => checkTitleKey(check.title)));
     return {
       ...scenario,
       expected: scenario.expected ?? earlierScenario.expected,
       checkedByRunId: scenario.checkedByRunId ?? earlierScenario.checkedByRunId,
       checks: [
         ...kept,
-        ...scenario.checks.filter(
-          (check) =>
-            !keptTitles.has(titleKey(check.title)) &&
-            (kept.length === 0 || check.title !== PLACEHOLDER_CHECK_TITLE)
-        ),
+        ...scenario.checks
+          .filter(
+            (check) =>
+              !keptTitles.has(checkTitleKey(check.title)) &&
+              (kept.length === 0 || check.title !== PLACEHOLDER_CHECK_TITLE)
+          )
+          .map((check) => {
+            const notDefectReason =
+              check.state === 'fail' ? earlierReasons.get(checkTitleKey(check.title)) : undefined;
+            return notDefectReason ? { ...check, notDefectReason } : check;
+          }),
       ],
     };
   }

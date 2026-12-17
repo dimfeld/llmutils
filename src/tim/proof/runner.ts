@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { clearManagedDirectoryContentsSafely } from '../../common/fs.js';
@@ -19,7 +20,12 @@ import {
 } from '../artifacts/service.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
-import { getLatestProofRun, insertProofRun, type ProofRun } from '../db/proof_run.js';
+import {
+  getLatestProofRun,
+  insertProofRun,
+  updateProofRunResult,
+  type ProofRun,
+} from '../db/proof_run.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import {
@@ -47,6 +53,8 @@ import { buildStoredProofResult, scenarioIdKey } from './stored_result.js';
 const DEFAULT_PROOF_ARTIFACTS_DIR = '.tim/proofs';
 /** Keeps the text of an agent file that tim could not use. */
 const INVALID_RESULTS_FILENAME = 'results.invalid.txt';
+/** The files that tim makes from the stored result. */
+const PROOF_DOCUMENTS = [PROOF_RESULTS_FILENAME, PROOF_REPORT_FILENAME];
 
 export interface ProofResult {
   runId: string;
@@ -56,6 +64,8 @@ export interface ProofResult {
   runError?: ProofRunError;
   attachedArtifactUuids: string[];
   skippedFiles: { path: string; size: number }[];
+  /** The absolute proof directory in the workspace. */
+  artifactsDir: string;
 }
 
 export interface RunProofGenerationOptions {
@@ -135,11 +145,14 @@ async function listProofArtifacts(
   return artifacts.filter((artifact) => isProofArtifact(artifact.message));
 }
 
-export async function hasExistingProofArtifacts(
-  planUuid: string,
-  config: TimConfig
-): Promise<boolean> {
-  return (await listProofArtifacts(planUuid, config)).length > 0;
+/** True when the automatic proof phase can skip this plan. A failed result always runs again. */
+export function canSkipAutomaticProof(planUuid: string): boolean {
+  const run = getLatestProofRun(getDatabase(), planUuid);
+  return run !== null && run.overall !== 'failed';
+}
+
+export function isProofConfigured(config: TimConfig): boolean {
+  return Boolean(config.proofGeneration?.instructions?.trim());
 }
 
 /** Finds the merge base with the base branch, also when the branch exists only locally or remotely. */
@@ -218,6 +231,95 @@ async function replaceProofFile(proofDir: string, name: string, content: string)
   const filePath = path.join(proofDir, name);
   await fs.rm(filePath, { force: true, recursive: true });
   await fs.writeFile(filePath, content, { flag: 'wx' });
+}
+
+/** Writes the two files that tim makes. `files` are the evidence files for the list in the report. */
+async function writeProofDocuments(
+  proofDir: string,
+  result: StoredProofResult,
+  files: string[]
+): Promise<void> {
+  await replaceProofFile(proofDir, PROOF_RESULTS_FILENAME, `${JSON.stringify(result, null, 2)}\n`);
+  await replaceProofFile(
+    proofDir,
+    PROOF_REPORT_FILENAME,
+    buildProofReport(
+      result,
+      files.toSorted((a, b) => a.localeCompare(b))
+    )
+  );
+}
+
+async function attachProofFiles(options: {
+  proofDir: string;
+  filenames: string[];
+  planUuid: string;
+  runId: string;
+  config: TimConfig;
+}): Promise<string[]> {
+  const uuids: string[] = [];
+  for (const filename of options.filenames) {
+    const artifact = await addArtifactByPlanUuid({
+      planUuid: options.planUuid,
+      sourcePath: path.join(options.proofDir, filename),
+      // Retain the subpath relative to the proofs directory so grouped proof
+      // files (e.g. per-scenario subdirectories) stay together.
+      originalFilename: filename,
+      message: buildProofArtifactMessage(options.runId),
+      config: options.config,
+    });
+    uuids.push(artifact.uuid);
+  }
+  return uuids;
+}
+
+/**
+ * Changes the result of a stored run, and replaces the attached `report.md` and `results.json`, so
+ * that they agree with it.
+ */
+export async function updateStoredProofResult(options: {
+  proofRun: ProofRun;
+  result: StoredProofResult;
+  config: TimConfig;
+  /** The proof directory with the files of the run. Absent when this workspace does not have it. */
+  artifactsDir?: string;
+}): Promise<ProofRun> {
+  const { config, result } = options;
+  const proofRun = await retryOnSqliteBusy(
+    () =>
+      updateProofRunResult(getDatabase(), options.proofRun, getProofOverallResult(result), result),
+    { label: 'update proof result' }
+  );
+
+  const artifacts = await listProofArtifacts(proofRun.planUuid, config);
+  const isDocument = (artifact: PlanArtifactWithTransferState): boolean =>
+    PROOF_DOCUMENTS.includes(artifact.filename);
+  const temporaryDir = options.artifactsDir
+    ? undefined
+    : await fs.mkdtemp(path.join(os.tmpdir(), 'tim-proof-'));
+  const proofDir = options.artifactsDir ?? temporaryDir!;
+  try {
+    await writeProofDocuments(
+      proofDir,
+      result,
+      artifacts.filter((artifact) => !isDocument(artifact)).map((artifact) => artifact.filename)
+    );
+    await attachProofFiles({
+      proofDir,
+      filenames: PROOF_DOCUMENTS,
+      planUuid: proofRun.planUuid,
+      runId: proofRun.runId,
+      config,
+    });
+  } finally {
+    if (temporaryDir) {
+      await fs.rm(temporaryDir, { recursive: true, force: true });
+    }
+  }
+  for (const artifact of artifacts.filter(isDocument)) {
+    await softDeleteArtifact(artifact.uuid, { config });
+  }
+  return proofRun;
 }
 
 function validateSelection(
@@ -384,7 +486,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   const agentFiles: string[] = [];
   for (const filePath of artifactFiles) {
     const filename = path.relative(absoluteArtifactsDir, filePath);
-    if (filename === PROOF_RESULTS_FILENAME || filename === PROOF_REPORT_FILENAME) {
+    if (PROOF_DOCUMENTS.includes(filename)) {
       continue;
     }
     const stat = await fs.stat(filePath);
@@ -438,6 +540,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     runError,
     attachedArtifactUuids: [],
     skippedFiles,
+    artifactsDir: absoluteArtifactsDir,
   };
 
   if (runResult.validationError !== undefined && agentFileText !== undefined) {
@@ -454,21 +557,10 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     options.runId,
     agentFiles
   );
-  await replaceProofFile(
-    absoluteArtifactsDir,
-    PROOF_RESULTS_FILENAME,
-    `${JSON.stringify(result, null, 2)}\n`
-  );
-  await replaceProofFile(
-    absoluteArtifactsDir,
-    PROOF_REPORT_FILENAME,
-    buildProofReport(
-      result,
-      [...agentFiles, ...retainedArtifacts.map((artifact) => artifact.filename)].toSorted((a, b) =>
-        a.localeCompare(b)
-      )
-    )
-  );
+  await writeProofDocuments(absoluteArtifactsDir, result, [
+    ...agentFiles,
+    ...retainedArtifacts.map((artifact) => artifact.filename),
+  ]);
 
   const finishedAnyCheck = runResult.scenarios.some(
     (scenario) => scenario.checkedByRunId === options.runId
@@ -480,18 +572,13 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     return proofResult;
   }
 
-  for (const filename of [...agentFiles, PROOF_RESULTS_FILENAME, PROOF_REPORT_FILENAME]) {
-    const artifact = await addArtifactByPlanUuid({
-      planUuid: options.planUuid,
-      sourcePath: path.join(absoluteArtifactsDir, filename),
-      // Retain the subpath relative to the proofs directory so grouped proof
-      // files (e.g. per-scenario subdirectories) stay together.
-      originalFilename: filename,
-      message: buildProofArtifactMessage(options.runId),
-      config: options.config,
-    });
-    proofResult.attachedArtifactUuids.push(artifact.uuid);
-  }
+  proofResult.attachedArtifactUuids = await attachProofFiles({
+    proofDir: absoluteArtifactsDir,
+    filenames: [...agentFiles, ...PROOF_DOCUMENTS],
+    planUuid: options.planUuid,
+    runId: options.runId,
+    config: options.config,
+  });
 
   // Delete the earlier artifacts last, so that a crash does not lose proof.
   const retainedUuids = new Set(retainedArtifacts.map((artifact) => artifact.uuid));

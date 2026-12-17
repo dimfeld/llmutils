@@ -465,7 +465,8 @@ export async function timAgent(
   let lastKnownPlan: PlanSchema | undefined;
   let planExecutor: Executor | undefined;
   let recordedBranch: string | undefined;
-  let proofGenerated = false;
+  let proofResultStored = false;
+  let proofFailuresRemain = false;
   let finalReviewSavedIssues = false;
   let lifecycleManager: LifecycleManager | undefined;
   let unregisterLifecycleCleanup: (() => void) | undefined;
@@ -873,7 +874,8 @@ export async function timAgent(
           },
           summaryEnabled ? summaryCollector : undefined
         );
-        proofGenerated = batchResult?.proofGenerated ?? false;
+        proofResultStored = batchResult?.proofResultStored ?? false;
+        proofFailuresRemain = batchResult?.proofFailuresRemain ?? false;
         finalReviewSavedIssues = batchResult?.finalReviewSavedIssues ?? false;
         return;
       } catch (err) {
@@ -1719,7 +1721,7 @@ export async function timAgent(
         (autoCreateSetting === 'done' &&
           (completionStatus === 'done' ||
             (completionStatus === 'needs_review' &&
-              finalReviewSavedIssues &&
+              (finalReviewSavedIssues || proofFailuresRemain) &&
               getCompletionStatus(config) === 'done'))) ||
         (autoCreateSetting === 'needs_review' && completionStatus === 'needs_review');
 
@@ -1737,7 +1739,7 @@ export async function timAgent(
         }
       }
 
-      if (proofGenerated && lastKnownPlan.uuid) {
+      if (proofResultStored && lastKnownPlan.uuid) {
         try {
           await autoUploadArtifactsToPr({
             planUuid: lastKnownPlan.uuid,

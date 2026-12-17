@@ -83,6 +83,22 @@ export function insertProofRun(db: Database, input: InsertProofRunInput): ProofR
   return toProofRun(row);
 }
 
+/** Replaces the result of a run, for example to add a reason from a fix agent. */
+export function updateProofRunResult(
+  db: Database,
+  run: Pick<ProofRun, 'id'>,
+  overall: ProofOverallResult,
+  result: StoredProofResult
+): ProofRun {
+  const row = db
+    .prepare('UPDATE proof_run SET overall = ?, result_json = ? WHERE id = ? RETURNING *')
+    .get(overall, JSON.stringify(result), run.id) as ProofRunRow | null;
+  if (!row) {
+    throw new Error(`Proof run ${run.id} does not exist`);
+  }
+  return toProofRun(row);
+}
+
 export function getLatestProofRun(db: Database, planUuid: string): ProofRun | null {
   const row = db
     .prepare(

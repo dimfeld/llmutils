@@ -92,6 +92,11 @@ export function scenarioIdKey(id: string): string {
   return id.toUpperCase();
 }
 
+/** Agents can repeat a check title with different white space or letter case. */
+export function checkTitleKey(title: string): string {
+  return normalizeWhitespace(title).toLowerCase();
+}
+
 /** The plan always supplies the requirement. Only a runbook uses the expected result of the agent. */
 function planScenarioFields(
   planScenario: PlanScenario,

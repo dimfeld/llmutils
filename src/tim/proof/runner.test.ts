@@ -15,7 +15,12 @@ import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
 import { agentProofResultsSchema } from './results_schema.js';
-import { ProofNotConfiguredError, ProofRunError, runProofGeneration } from './runner.js';
+import {
+  canSkipAutomaticProof,
+  ProofNotConfiguredError,
+  ProofRunError,
+  runProofGeneration,
+} from './runner.js';
 
 // Controllable max size for the oversized-file test. Undefined → use real value.
 // Must use vi.hoisted so this value is available inside the vi.mock factory (which is hoisted).
@@ -354,6 +359,22 @@ describe('runProofGeneration', () => {
     for (const artifact of notDeleted) {
       expect(artifact.message).toBe(`tim-proof:${runId}`);
     }
+  });
+
+  test('the automatic proof phase skips only a plan with a result without failures', async () => {
+    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(false);
+    runWith(async () => {
+      await writeResults([scenario('RB-1', [FAIL])]);
+      return undefined;
+    });
+    await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(false);
+    runWith(async () => {
+      await writeResults([scenario('RB-1', [PASS])]);
+      return undefined;
+    });
+    await runProofGeneration({ ...makeOptions(), runId: 'run-2' });
+    expect(canSkipAutomaticProof(PLAN_UUID)).toBe(true);
   });
 
   // ─── Directory management ─────────────────────────────────────────────────

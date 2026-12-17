@@ -1163,7 +1163,7 @@ chatPrompts:
     prompt: Explain how this code works.
 ```
 
-The `simplify` block controls the optional code-simplification pass that runs after an agent finishes implementation and before final review. `simplify.mode` accepts `after-completion` (default) or `never`; `simplify.model` and `simplify.executor` (`claude-code` or `codex-cli`) override the executor used for the pass; `simplify.include` and `simplify.exclude` add free-form scoping guidance. The standalone `tim simplify <planId>` command always runs regardless of `simplify.mode`.
+The `simplify` block controls the optional code-simplification pass that runs after an agent finishes implementation and before proof generation and final review. `simplify.mode` accepts `after-completion` (default) or `never`; `simplify.model` and `simplify.executor` (`claude-code` or `codex-cli`) override the executor used for the pass; `simplify.include` and `simplify.exclude` add free-form scoping guidance. The standalone `tim simplify <planId>` command always runs regardless of `simplify.mode`.
 
 ```yaml
 simplify:
@@ -1374,6 +1374,7 @@ proofGeneration:
   mode: after-completion # or 'never' to disable the automatic agent phase
   executor: claude-code
   model: opus
+  maxFixRounds: 2 # fix sessions for failures; 0 starts none
   instructions: |
     To demo this SvelteKit app:
     1. Start the dev server with `bun run dev` (it listens on localhost:5173).
@@ -1386,11 +1387,33 @@ proofGeneration:
 
 Three entry points trigger proof generation:
 
-- **Agent batch mode** – when `proofGeneration.mode` is `after-completion`, the agent runs the proof phase after the final review and documentation updates, and before parent-cascade and the final commit, but only if the plan does not already have active proof artifacts. Failures here never block the rest of the post-completion pipeline.
-- **CLI** – `tim proof <planId>` runs the phase manually. Pass `--auto-workspace` to use the plan's assigned workspace, `--executor <name>` and `--model <model>` to override the configured defaults.
+- **Agent batch mode** – when `proofGeneration.mode` is `after-completion`, the agent runs the proof phase and the fix loop after the simplify pass and before the final review. The documentation update with the mode `after-review` is after the final review. The agent skips proof when the plan already has a result that is not **Failed**. A proof error never blocks the remaining steps.
+- **CLI** – `tim proof <planId>` runs the phase manually and only reports. Add `--fix` to start the fix loop. Pass `--auto-workspace` to use the plan's assigned workspace, `--executor <name>` and `--model <model>` to override the configured defaults.
 - **Web UI** – the **Generate Proof** action on the plan detail page launches `tim proof` as a detached session that streams output through the normal session-discovery infrastructure. The button is shown only when the project has `proofGeneration.instructions` configured and the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`.
 
-When final review saves open findings, the plan stays in `needs_review`. The agent still generates proof and creates a PR according to the project settings. If the project normally sets completed plans to `done`, `prCreation.autoCreatePr: done` also applies to this run.
+### Fix loop
+
+When a check failed, the fix loop starts a fix session with the failed checks and their steps to reproduce. tim then runs the `postApplyCommands`, commits, and runs proof again for the failed scenarios and the ones that the fix can affect. This repeats until no check fails, or until the limit is reached. A gap never starts a fix session.
+
+- `proofGeneration.maxFixRounds` is the maximum number of fix sessions. The default is 2. The value 0 starts no fix session.
+- The fix session uses `defaultExecutor` and the normal execution model. `proofGeneration.executor` and `proofGeneration.model` apply only to the proof agent.
+- The fix agent can conclude that a failure is not a defect. It must give a reason. tim then stops and shows the reason, and the result stays **Failed**.
+- If a `postApplyCommands` command fails after a fix, the loop stops. `tim agent` and `tim proof --fix` then stop with an error.
+
+```bash
+tim proof 123 --fix                      # Run proof, and then fix the failures
+tim proof 123 --fix --only-failed        # Start with a fix session for the stored failures
+tim proof 123 --fix --max-fix-rounds 1   # Override the configured limit
+tim proof 123 --only-failed              # Run proof again for the failed scenarios, without a fix
+```
+
+`tim proof --fix` commits your pending work before the first session. When the plan has an open PR, check out its branch first or use `--auto-workspace`. tim pushes the branch when a fix session changed the code. When the PR was split into a stack, the fix agent puts each fix on the branch that has the defect, and restacks and pushes the branches above it. `tim proof` does not change the plan status.
+
+When failures remain in `tim agent`, the plan gets the status `needs_review`, and tim still creates the PR according to the project settings. After each proof run, tim writes the failed scenarios in a marked block at the start of the plan note, and removes the block when no failure remains. It does not change your own text in the note.
+
+When a proof fix session changed the code, the final review also runs for a plan that the agent completed in one iteration. `--no-final-review` turns it off.
+
+When final review saves open findings or proof failures remain, the plan stays in `needs_review`. The agent still creates a PR according to the project settings. If the project normally sets completed plans to `done`, `prCreation.autoCreatePr: done` also applies to this run.
 
 You can run proof again at any time. tim clears `.tim/proofs` before the run, and replaces the earlier proof artifacts (marked with a `tim-proof:` prefix) only after it saved the new result and attached the new files. If no check finished, the earlier artifacts stay. If the executor stops with an error, tim still saves the result and `tim proof` exits with an error. A **Failed** result is a completed run, so `tim proof` exits with 0. Files that are larger than the 100 MB artifact limit are skipped with a warning. `.tim/proofs` is in the tim-managed `.tim/.gitignore`.
 

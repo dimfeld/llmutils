@@ -90,6 +90,21 @@ tim agent 123 --no-summary             # Disable summary
 tim agent 123 --summary-file report.txt
 ```
 
+### tim proof
+
+Run the product in the acceptance scenarios of a plan, and store a result for each one. Requires `proofGeneration.instructions` in the config.
+
+```bash
+tim proof 123                            # Run proof and only report
+tim proof 123 --auto-workspace           # Use the workspace of the plan
+tim proof 123 --fix                      # Run proof, start fix sessions for failures, and check again
+tim proof 123 --fix --only-failed        # Start with a fix session for the stored failures
+tim proof 123 --only-failed              # Run proof again for the failed scenarios only
+tim proof 123 --fix --max-fix-rounds 1   # Limit the fix sessions (overrides proofGeneration.maxFixRounds)
+```
+
+`--fix` commits the changes. When the plan has an open PR, it also pushes them. A **Failed** result exits with 0. An executor error or a failed post-apply command exits with an error.
+
 ### tim edit
 
 Open a plan in `$EDITOR`. Materializes the plan from DB to `.tim/plans/{planId}.plan.md`, opens the editor, syncs changes back to DB on close, then cleans up the temporary file.

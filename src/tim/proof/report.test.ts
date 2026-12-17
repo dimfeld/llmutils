@@ -34,8 +34,21 @@ describe('buildProofReport', () => {
     ['Passed', resultWith(PASS)],
   ])('starts with the overall result %s', (label, result) => {
     const report = buildProofReport(result, []);
-    expect(report.startsWith(`# Proof result: ${label}\n\nChecks: `)).toBe(true);
+    const sentence = label === 'Failed' ? '**Proof found failures.**\n\n' : '';
+    expect(report.startsWith(`# Proof result: ${label}\n\n${sentence}Checks: `)).toBe(true);
     expect(report.toLowerCase()).not.toContain('mixed results');
+  });
+
+  test('says that tim was not able to fix the failures only after a fix session', () => {
+    const failed = resultWith({ title: 'Check', state: 'fail' });
+    expect(buildProofReport(failed, [])).not.toContain('not able to fix');
+    const report = buildProofReport(
+      { ...failed, fixLoop: { sessions: 2, stopReason: 'limit' } },
+      []
+    );
+    expect(report).toContain(
+      'tim was not able to fix all failures that proof found. It ran 2 fix sessions, and stopped because the limit for fix sessions was reached.'
+    );
   });
 
   test('shows the sections in order', () => {

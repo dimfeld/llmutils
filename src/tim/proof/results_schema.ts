@@ -117,6 +117,23 @@ export const fixedProofFailureSchema = z.object({
 });
 export type FixedProofFailure = z.infer<typeof fixedProofFailureSchema>;
 
+/** Why tim started no more fix sessions. */
+export const proofFixStopReasonSchema = z.enum([
+  /** No check failed. There can be gaps. */
+  'passed_or_gaps',
+  /** A check failed, and the caller asked only for a report. */
+  'report_only',
+  'limit',
+  /** The fix agent gave a reason for each remaining failure. */
+  'not_a_defect',
+  'no_change',
+  'fix_error',
+  'post_apply_failed',
+  'proof_error',
+  'shutdown',
+]);
+export type ProofFixStopReason = z.infer<typeof proofFixStopReasonSchema>;
+
 /** The result that tim makes from the agent file and the plan. */
 export const storedProofResultSchema = z.object({
   scenarios: z.array(storedProofScenarioSchema),
@@ -125,5 +142,12 @@ export const storedProofResultSchema = z.object({
   /** Why tim could not use the agent file. */
   validationError: z.string().optional(),
   fixedFailures: z.array(fixedProofFailureSchema).optional(),
+  /** Set when fix sessions ran for this result. */
+  fixLoop: z
+    .object({
+      sessions: z.number().int().positive(),
+      stopReason: proofFixStopReasonSchema,
+    })
+    .optional(),
 });
 export type StoredProofResult = z.infer<typeof storedProofResultSchema>;

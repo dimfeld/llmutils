@@ -8,8 +8,11 @@ import { timAgent } from './agent.js';
 import { runWithLogger } from '../../../logging/adapter.js';
 import { createRecordingAdapter } from '../../../logging/test_helpers.js';
 import type { StructuredMessage } from '../../../logging/structured_messages.js';
+import type { TimConfig } from '../../configSchema.js';
 import type { PlanSchema, PlanSchemaInput } from '../../planSchema.js';
+import type { ProofWithFixesResult, RunProofWithFixesOptions } from '../../proof/fix_loop.js';
 import { resetShutdownState, setShuttingDown } from '../../shutdown_state.js';
+import { checkAndMarkParentDone } from './parent_plans.js';
 import { removePlanAssignment } from '../../assignments/remove_plan_assignment.js';
 
 // Mock functions — declared with vi.hoisted() so they are available inside vi.mock() factories
@@ -32,8 +35,8 @@ const {
   runUpdateDocsSpy,
   runUpdateLessonsSpy,
   handleReviewCommandSpy,
-  hasExistingProofArtifactsSpy,
-  runProofGenerationSpy,
+  canSkipAutomaticProofSpy,
+  runProofWithFixesSpy,
   promptConfirmSpy,
   autoCreatePrForPlanSpy,
   detectExistingPrUrlSpy,
@@ -70,12 +73,9 @@ const {
     runUpdateDocsSpy: vi.fn(async () => {}),
     runUpdateLessonsSpy: vi.fn(async () => true),
     handleReviewCommandSpy: vi.fn(async () => ({ tasksAppended: 0 })),
-    hasExistingProofArtifactsSpy: vi.fn(async () => false),
-    runProofGenerationSpy: vi.fn(async () => ({
-      runId: 'proof-run',
-      attachedArtifactUuids: [],
-      skippedFiles: [],
-    })),
+    canSkipAutomaticProofSpy: vi.fn((_planUuid: string) => false),
+    runProofWithFixesSpy:
+      vi.fn<(options: RunProofWithFixesOptions) => Promise<ProofWithFixesResult>>(),
     promptConfirmSpy: vi.fn(async () => false),
     autoCreatePrForPlanSpy: vi.fn(async () => null),
     detectExistingPrUrlSpy: vi.fn(async () => null),
@@ -179,20 +179,19 @@ vi.mock('../review.js', () => ({
   handleReviewCommand: handleReviewCommandSpy,
 }));
 
-vi.mock('../../proof/runner.js', () => {
-  class ProofNotConfiguredError extends Error {
-    constructor() {
-      super('Proof generation is not configured for this project.');
-      this.name = 'ProofNotConfiguredError';
-    }
-  }
+vi.mock('./parent_plans.js', () => ({
+  checkAndMarkParentDone: vi.fn(async () => {}),
+  markParentInProgress: vi.fn(async () => {}),
+}));
 
-  return {
-    ProofNotConfiguredError,
-    hasExistingProofArtifacts: hasExistingProofArtifactsSpy,
-    runProofGeneration: runProofGenerationSpy,
-  };
-});
+vi.mock('../../proof/runner.js', () => ({
+  canSkipAutomaticProof: canSkipAutomaticProofSpy,
+  isProofConfigured: (config: TimConfig): boolean => Boolean(config.proofGeneration?.instructions),
+}));
+
+vi.mock('../../proof/fix_loop.js', () => ({
+  runProofWithFixes: runProofWithFixesSpy,
+}));
 
 vi.mock('../create_pr.js', () => ({
   autoCreatePrForPlan: autoCreatePrForPlanSpy,
@@ -325,6 +324,35 @@ vi.mock('../../plan_materialize.js', async (importOriginal) => ({
   MATERIALIZED_DIR: '.tim/plans',
 }));
 
+function makeProofWithFixesResult(
+  state: 'pass' | 'fail' | 'not_verified' = 'pass',
+  overrides: Partial<ProofWithFixesResult> = {}
+): ProofWithFixesResult {
+  return {
+    run: {
+      id: 1,
+      runId: 'proof-run',
+      planUuid: 'proof-plan',
+      projectId: 1,
+      overall: state === 'pass' ? 'passed' : state === 'fail' ? 'failed' : 'not_verified',
+      result: {
+        scenarios: [
+          { id: 'AS-1', source: 'acceptance', title: 'First', checks: [{ title: 'One', state }] },
+        ],
+      },
+      runError: null,
+      checkedCommit: null,
+      baseCommit: null,
+      patchFiles: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+    fixSessions: 0,
+    codeChanged: false,
+    stopReason: state === 'fail' ? 'limit' : 'passed_or_gaps',
+    ...overrides,
+  };
+}
+
 describe('timAgent - Batch Mode Execution Loop', () => {
   beforeEach(async () => {
     // Clear all mocks
@@ -349,14 +377,10 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     runUpdateDocsSpy.mockClear();
     runUpdateLessonsSpy.mockClear();
     handleReviewCommandSpy.mockClear();
-    hasExistingProofArtifactsSpy.mockClear();
-    hasExistingProofArtifactsSpy.mockResolvedValue(false);
-    runProofGenerationSpy.mockClear();
-    runProofGenerationSpy.mockResolvedValue({
-      runId: 'proof-run',
-      attachedArtifactUuids: [],
-      skippedFiles: [],
-    });
+    canSkipAutomaticProofSpy.mockReset();
+    canSkipAutomaticProofSpy.mockReturnValue(false);
+    runProofWithFixesSpy.mockReset();
+    runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult());
     promptConfirmSpy.mockClear();
     promptConfirmSpy.mockResolvedValue(false);
     autoCreatePrForPlanSpy.mockClear();
@@ -2207,7 +2231,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.status).toBe('needs_review');
       expect(removePlanAssignment).not.toHaveBeenCalled();
-      expect(runProofGenerationSpy).toHaveBeenCalledTimes(1);
+      expect(runProofWithFixesSpy).toHaveBeenCalledTimes(1);
       expect(autoCreatePrForPlanSpy).toHaveBeenCalledTimes(1);
       expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
     });
@@ -2283,10 +2307,222 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
       await timAgent(1, { log: false, nonInteractive: true } as any, {});
 
-      expect(runProofGenerationSpy).toHaveBeenCalledTimes(1);
+      expect(runProofWithFixesSpy).toHaveBeenCalledTimes(1);
       expect(logSpy).not.toHaveBeenCalledWith(
         expect.stringContaining('Skipping proof generation: final review saved')
       );
+    });
+  });
+
+  describe('proof phase', () => {
+    const doneTask = { title: 'Task 0', description: 'Done before', done: true };
+
+    /** The plan has one task that the executor completes. */
+    async function usePlan(options: {
+      config?: Record<string, unknown>;
+      earlierTasks?: boolean;
+      plan?: Partial<PlanSchemaInput>;
+    }): Promise<void> {
+      const earlier = options.earlierTasks ? [doneTask] : [];
+      const plan = { uuid: 'proof-plan', branch: 'feature/proof', ...options.plan };
+      await createPlanFile({
+        ...plan,
+        tasks: [...earlier, { title: 'Task 1', description: 'First task', done: false }],
+      });
+      loadEffectiveConfigSpy.mockResolvedValue({
+        models: { execution: 'test-model' },
+        postApplyCommands: [],
+        planAutocompleteStatus: 'done',
+        proofGeneration: { mode: 'after-completion', instructions: 'Run it.' },
+        ...options.config,
+      } as never);
+      executorExecuteSpy.mockImplementation(async () => {
+        await createPlanFile({
+          ...plan,
+          status: 'in_progress',
+          tasks: [...earlier, { title: 'Task 1', description: 'First task', done: true }],
+        });
+      });
+    }
+
+    async function readStatus(): Promise<string> {
+      return yaml.parse(await fs.readFile(planFile, 'utf-8')).status;
+    }
+
+    async function runAgent(options: Record<string, unknown> = {}): Promise<void> {
+      await timAgent(1, { log: false, nonInteractive: true, ...options } as any, {});
+    }
+
+    test('runs between simplify and the final review, and the documentation is last', async () => {
+      await usePlan({ earlierTasks: true, config: { updateDocs: { mode: 'after-review' } } });
+      await runAgent();
+
+      const order = [
+        runSimplifySpy,
+        runProofWithFixesSpy,
+        handleReviewCommandSpy,
+        runUpdateDocsSpy,
+      ].map((spy) => {
+        expect(spy).toHaveBeenCalledTimes(1);
+        return spy.mock.invocationCallOrder[0];
+      });
+      expect(order).toEqual(order.toSorted((a, b) => a! - b!));
+      expect(runProofWithFixesSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          planUuid: 'proof-plan',
+          gitRoot: tempDir,
+          workspacePath: tempDir,
+          terminalInput: false,
+          fix: expect.objectContaining({ isShuttingDown: expect.any(Function) }),
+        })
+      );
+      expect(await readStatus()).toBe('done');
+      expect(removePlanAssignment).toHaveBeenCalledTimes(1);
+    });
+
+    test('a single-iteration run has no final review when no fix session changed the code', async () => {
+      await usePlan({});
+      runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult('not_verified'));
+      await runAgent();
+      expect(runProofWithFixesSpy).toHaveBeenCalledTimes(1);
+      expect(handleReviewCommandSpy).not.toHaveBeenCalled();
+      expect(await readStatus()).toBe('done');
+    });
+
+    test('a single-iteration run has a final review after a proof fix', async () => {
+      await usePlan({});
+      runProofWithFixesSpy.mockResolvedValue(
+        makeProofWithFixesResult('pass', { fixSessions: 1, codeChanged: true })
+      );
+      await runAgent();
+      expect(handleReviewCommandSpy).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toBe('done');
+    });
+
+    test('--no-final-review also applies after a proof fix', async () => {
+      await usePlan({});
+      runProofWithFixesSpy.mockResolvedValue(
+        makeProofWithFixesResult('pass', { fixSessions: 1, codeChanged: true })
+      );
+      await runAgent({ finalReview: false });
+      expect(handleReviewCommandSpy).not.toHaveBeenCalled();
+    });
+
+    test('remaining failures set needs_review, and the PR work continues', async () => {
+      await usePlan({
+        earlierTasks: true,
+        config: {
+          prCreation: { autoCreatePr: 'done' },
+          prStacking: { autoStack: true, minChangedLines: 400 },
+        },
+      });
+      autoCreatePrForPlanSpy.mockResolvedValue('https://github.com/acme/repo/pull/20' as never);
+      runProofWithFixesSpy.mockResolvedValue(
+        makeProofWithFixesResult('fail', { fixSessions: 2, codeChanged: true })
+      );
+      // The review is clean.
+      await runAgent();
+
+      expect(handleReviewCommandSpy).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toBe('needs_review');
+      expect(removePlanAssignment).not.toHaveBeenCalled();
+      expect(autoCreatePrForPlanSpy).toHaveBeenCalledTimes(1);
+      expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
+      expect(runPrStackingSpy).toHaveBeenCalledTimes(1);
+      expect(requestDraftPreparationSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['pass', 'fail'] as const)(
+      'completes the parent only without a remaining failure: %s',
+      async (state) => {
+        await usePlan({ plan: { parent: 7 } });
+        runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult(state));
+        vi.mocked(checkAndMarkParentDone).mockClear();
+        await runAgent();
+        expect(checkAndMarkParentDone).toHaveBeenCalledTimes(state === 'pass' ? 1 : 0);
+      }
+    );
+
+    test('the status stays needs_review when the review adds tasks and the user stops', async () => {
+      await usePlan({ earlierTasks: true });
+      runProofWithFixesSpy.mockResolvedValue(makeProofWithFixesResult('fail'));
+      handleReviewCommandSpy.mockResolvedValueOnce({ tasksAppended: 1 });
+      promptConfirmSpy.mockResolvedValue(false);
+
+      const originalIsTTY = process.stdin.isTTY;
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+      try {
+        await runAgent({ nonInteractive: false });
+      } finally {
+        Object.defineProperty(process.stdin, 'isTTY', {
+          value: originalIsTTY,
+          configurable: true,
+        });
+      }
+      expect(promptConfirmSpy).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toBe('needs_review');
+    });
+
+    test('a run error still stores a result, so the upload runs', async () => {
+      await usePlan({});
+      runProofWithFixesSpy.mockResolvedValue(
+        makeProofWithFixesResult('not_verified', {
+          stopReason: 'proof_error',
+          error: new Error('executor exploded'),
+        })
+      );
+      await runAgent();
+      expect(warnSpy).toHaveBeenCalledWith('Proof generation failed: executor exploded');
+      expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toBe('done');
+    });
+
+    test('a proof run without a stored result does not stop the agent', async () => {
+      await usePlan({});
+      runProofWithFixesSpy.mockRejectedValue(new Error('no database'));
+      await runAgent();
+      expect(autoUploadArtifactsToPrSpy).not.toHaveBeenCalled();
+      expect(await readStatus()).toBe('done');
+    });
+
+    test('a post-apply failure after a fix stops the batch with an error', async () => {
+      await usePlan({ config: { prCreation: { autoCreatePr: 'always' } } });
+      runProofWithFixesSpy.mockResolvedValue(
+        makeProofWithFixesResult('fail', {
+          fixSessions: 1,
+          codeChanged: true,
+          stopReason: 'post_apply_failed',
+          failedPostApplyCommand: 'Type check',
+        })
+      );
+      await expect(runAgent()).rejects.toThrow('Batch mode stopped due to error.');
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Batch mode stopping because required command "Type check" failed.'
+      );
+      expect(handleReviewCommandSpy).not.toHaveBeenCalled();
+      expect(autoCreatePrForPlanSpy).not.toHaveBeenCalled();
+      expect(await readStatus()).toBe('needs_review');
+    });
+
+    test('skips proof when the plan has a result without failures', async () => {
+      await usePlan({});
+      canSkipAutomaticProofSpy.mockReturnValue(true);
+      await runAgent();
+      expect(canSkipAutomaticProofSpy).toHaveBeenCalledWith('proof-plan');
+      expect(runProofWithFixesSpy).not.toHaveBeenCalled();
+      expect(autoUploadArtifactsToPrSpy).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      undefined,
+      { mode: 'never', instructions: 'Run it.' },
+      { mode: 'after-completion' },
+    ])('does not run proof with the config %j', async (proofGeneration) => {
+      await usePlan({ config: { proofGeneration } });
+      await runAgent();
+      expect(runProofWithFixesSpy).not.toHaveBeenCalled();
+      expect(handleReviewCommandSpy).not.toHaveBeenCalled();
+      expect(await readStatus()).toBe('done');
     });
   });
 
@@ -2601,103 +2837,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalContent = await fs.readFile(planFile, 'utf-8');
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.lessonsAppliedAt).toBeUndefined();
-    });
-
-    test('runs after-completion proof generation when no proof artifacts exist', async () => {
-      await createPlanFile({
-        uuid: 'proof-plan-without-artifacts',
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'First task',
-            steps: [{ prompt: 'Do task 1', done: false }],
-          },
-        ],
-      });
-
-      loadEffectiveConfigSpy.mockResolvedValue({
-        models: { execution: 'test-model' },
-        postApplyCommands: [],
-        proofGeneration: {
-          mode: 'after-completion',
-          instructions: 'Capture proof artifacts.',
-        },
-      });
-
-      hasExistingProofArtifactsSpy.mockResolvedValue(false);
-      executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
-          uuid: 'proof-plan-without-artifacts',
-          tasks: [
-            {
-              title: 'Task 1',
-              description: 'First task',
-              steps: [{ prompt: 'Do task 1', done: true }],
-              done: true,
-            },
-          ],
-        });
-      });
-
-      await timAgent(1, { log: false, nonInteractive: true, finalReview: false } as any, {});
-
-      expect(hasExistingProofArtifactsSpy).toHaveBeenCalledWith(
-        'proof-plan-without-artifacts',
-        expect.objectContaining({
-          proofGeneration: expect.objectContaining({ mode: 'after-completion' }),
-        })
-      );
-      expect(runProofGenerationSpy).toHaveBeenCalledTimes(1);
-    });
-
-    test('skips after-completion proof generation when proof artifacts already exist', async () => {
-      await createPlanFile({
-        uuid: 'proof-plan-with-artifacts',
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'First task',
-            steps: [{ prompt: 'Do task 1', done: false }],
-          },
-        ],
-      });
-
-      loadEffectiveConfigSpy.mockResolvedValue({
-        models: { execution: 'test-model' },
-        postApplyCommands: [],
-        proofGeneration: {
-          mode: 'after-completion',
-          instructions: 'Capture proof artifacts.',
-        },
-      });
-
-      hasExistingProofArtifactsSpy.mockResolvedValue(true);
-      executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
-          uuid: 'proof-plan-with-artifacts',
-          tasks: [
-            {
-              title: 'Task 1',
-              description: 'First task',
-              steps: [{ prompt: 'Do task 1', done: true }],
-              done: true,
-            },
-          ],
-        });
-      });
-
-      await timAgent(1, { log: false, nonInteractive: true, finalReview: false } as any, {});
-
-      expect(hasExistingProofArtifactsSpy).toHaveBeenCalledWith(
-        'proof-plan-with-artifacts',
-        expect.objectContaining({
-          proofGeneration: expect.objectContaining({ mode: 'after-completion' }),
-        })
-      );
-      expect(runProofGenerationSpy).not.toHaveBeenCalled();
-      expect(logSpy).toHaveBeenCalledWith(
-        'Skipping proof generation: plan already has proof artifacts.'
-      );
     });
 
     test('manual mode skips docs', async () => {

@@ -68,6 +68,48 @@ A failure leaves the result when its acceptance scenario is no longer in the pla
 
 `runProofGeneration()` accepts a `selection` with the scenario IDs that the run must check and an optional context text, for example the diff of a fix. The executor can add scenarios that the change affects. Other scenarios keep their earlier result, their evidence, and the ID of the run that checked them. Without an earlier result, the run is complete.
 
+## Fix loop
+
+`runProofWithFixes()` in `src/tim/proof/fix_loop.ts` runs proof and then fixes failures. Batch mode and `tim proof` both use it. The steps are:
+
+1. Commit pending work, so that `checked_commit` contains the code that proof tests.
+2. Run proof, or use the newest stored result for `--fix --only-failed`.
+3. Start one `bare` session with the failures that have no "not a defect" reason. `src/tim/proof/fix_prompt.ts` makes the prompt. The executor is the CLI option, then `defaultExecutor`.
+4. Run the post-apply commands and commit.
+5. Run proof again with the scenarios of these failures as the selection, and the command that shows the change as the context. Continue with step 3.
+
+The returned `stopReason` tells why the loop stopped:
+
+| Stop reason         | Meaning                                                             |
+| ------------------- | ------------------------------------------------------------------- |
+| `passed_or_gaps`    | No check failed.                                                    |
+| `report_only`       | A check failed, and the caller did not ask for fixes.               |
+| `limit`             | The limit of fix sessions is reached.                               |
+| `not_a_defect`      | Each remaining failure has a reason from a fix agent.               |
+| `no_change`         | The session changed nothing, and a failure has no reason.           |
+| `fix_error`         | The fix session ended with an error. tim still commits its changes. |
+| `post_apply_failed` | A required command failed. tim does not commit.                     |
+| `proof_error`       | The proof executor failed, or its results file was not valid.       |
+| `shutdown`          | The process received a signal.                                      |
+
+`codeChanged` is correct for all of these reasons. Batch mode uses it to run the final review also for a single-iteration run.
+
+After at least one fix session, the stored result has `fixLoop` with the number of sessions and the stop reason. `updateStoredProofResult()` then also replaces the attached `report.md` and `results.json`. `getProofFailureSentence()` in `src/tim/proof/outcome.ts` makes the sentence for the report and the plan note. It says that tim was not able to fix the failures only when a fix session ran.
+
+### A failure that is not a defect
+
+The fix agent writes `.tim/tmp/proof-not-defects.json` with the scenario ID, the check title, and the reason. tim ignores an entry without a reason or without a matching failure. The reason goes in `notDefectReason` of the check, and the check stays `fail`. A later run that carries the failure over or reports the same check as failed keeps the reason. Such a failure does not start a fix session again.
+
+### Pull requests
+
+`findProofPushTarget()` in `src/tim/proof/push_target.ts` finds the open PR from the stored PRs that are linked to the plan. The branch of that PR must be checked out. `tim proof --fix` pushes it at the end when the code changed.
+
+When more than one linked PR is in the path from the trunk to that branch, the plan has a split stack. The fix agent then gets the list of the branches and the shared instructions from `src/tim/commands/stack_change_steps.ts`. It commits on the branch that has the defect, restacks, pushes, and checks out the tip again. If the tip is not checked out after the session, the loop stops with `fix_error` and tim does not push. Branches of other work are not in the list.
+
+### Plan note
+
+`updatePlanProofNote()` in `src/tim/proof/plan_note.ts` runs at the end of each `runProofWithFixes()` call. It puts the sentence and the titles of the failed scenarios between `<!-- tim:proof-failures:start -->` and `<!-- tim:proof-failures:end -->` at the start of the plan note. It replaces the block after each run, and removes it when no failure remains. It does not change other text, and it does not write the plan when the note is the same. A marker without its partner is text of the user.
+
 ## Artifacts
 
 - `report.md` starts with the overall result and the counts. Then it shows failures, gaps, passes, outdated expectations, fixed failures, and files.
@@ -90,6 +132,7 @@ proofGeneration:
   mode: after-completion # or 'never' to disable the automatic agent phase
   executor: claude-code # optional override; falls back to defaultExecutor
   model: opus # optional model override
+  maxFixRounds: 2 # optional limit for fix sessions; 0 starts none
   instructions: |
     To demo this SvelteKit app:
     1. Start the dev server with `bun run dev` (it will be on localhost:5173).
@@ -102,7 +145,8 @@ proofGeneration:
 
 Field notes:
 
-- `mode` controls the automatic agent batch-mode trigger only. `after-completion` runs the phase after final review and documentation updates, and before parent cascade, but only when the plan does not already have active proof artifacts. `never` (or omitting `mode`) disables the automatic trigger; the manual CLI and web UI entry points still work as long as `instructions` is present.
+- `mode` controls the automatic agent batch-mode trigger only. `after-completion` runs the phase and the fix loop between simplify and the final review, but not when the plan already has a result that is not **Failed**. `never` (or omitting `mode`) disables the automatic trigger; the manual CLI and web UI entry points still work as long as `instructions` is present.
+- `maxFixRounds` is the maximum number of fix sessions in one call. The default is 2, and 0 starts no session.
 - `instructions` is **prompt material, not a command**. Write it as if you were briefing a new contributor on how proofs work in this repo: what to start, what tooling is available, what conventions to follow, what to demonstrate.
 - If proof setup uses generated seed data, copy any scripts used to create that data into the proof artifacts directory so reviewers can reproduce the setup.
 - `.tim/proofs` is added to the tim-managed `.tim/.gitignore` so generated media do not sneak into commits.
@@ -128,13 +172,16 @@ Artifact upload commands require both `mediaHost.baseUrl` and `MEDIA_HOST_API_KE
 
 There are three ways to trigger the phase:
 
-- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` runs the proof phase as a post-completion step only if the plan does not already have active proof artifacts. Failures never block parent cascade or the final commit; they are logged as warnings.
+- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `canSkipAutomaticProof()` skips the phase when the newest stored result is not **Failed**. A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, the assignment stays, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
 - **CLI.** `tim proof <planId>` runs the phase manually. Useful flags:
   - `--auto-workspace` — use the plan's assigned workspace (mirrors `tim chat` / `tim review`).
   - `--executor <name>` and `--model <model>` — override the configured executor/model.
+  - `--fix` — start the fix loop for failures. Without it, the command only reports and does not commit.
+  - `--only-failed` — with `--fix`, start with a fix session for the stored failures. Without `--fix`, run proof for the failed scenarios. If no failure is stored, the command prints this and exits with 0.
+  - `--max-fix-rounds <n>` — override `maxFixRounds`. Requires `--fix`.
   - `--no-terminal-input` — non-interactive mode used by detached web-UI launches.
 
-  The command prints the overall result and the counts. It exits with an error when the executor failed. A **Failed** result is a completed run, so the exit code is 0.
+  The command prints the overall result and the counts. It exits with an error when an executor failed, or when a required command failed after a fix. A **Failed** result is a completed run, so the exit code is 0.
 
 - **PR artifact upload.** `tim pr upload-artifacts <planId>` uploads the plan's current non-deleted artifacts to the configured media host, uploads a rendered `index.html` full report, and posts or updates a PR comment with the report markdown and full-report links. It does not run proof generation; run `tim proof` first when you want fresh generated proof artifacts.
 - **Web UI.** Plans whose project has `proofGeneration.instructions` configured show a **Generate Proof** action on the plan detail page when the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`. Clicking it detaches a `tim proof` process whose output streams back through the normal session-discovery infrastructure. A separate **Upload artifacts to PR** action on the same page detaches a `tim pr upload-artifacts` process; it is shown only when the project has a configured media host, the plan has at least one non-deleted artifact, and the plan has a linked PR. See [Web Interface](web-interface.md#upload-artifacts-to-pr-action) for the gating details.

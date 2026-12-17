@@ -1,5 +1,6 @@
 import type {
   ProofCheckState,
+  ProofFixStopReason,
   StoredProofCheck,
   StoredProofResult,
   StoredProofScenario,
@@ -21,6 +22,9 @@ export interface ProofGap {
   scenario: StoredProofScenario;
   check: StoredProofCheck;
 }
+
+/** A `fail` check together with the scenario that contains it. */
+export type ProofFailure = ProofGap;
 
 export function countProofChecks(result: StoredProofResult): ProofCheckCounts {
   const counts: ProofCheckCounts = { pass: 0, fail: 0, not_verified: 0, outdated: 0 };
@@ -56,6 +60,43 @@ export function formatProofCheckCounts(counts: ProofCheckCounts): string {
   ] as const;
   const text = parts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
   return text.length > 0 ? text.join(', ') : 'no checks';
+}
+
+export function listProofFailures(result: StoredProofResult): ProofFailure[] {
+  return result.scenarios.flatMap((scenario) =>
+    scenario.checks.filter((check) => check.state === 'fail').map((check) => ({ scenario, check }))
+  );
+}
+
+const FIX_STOP_TEXT: Partial<Record<ProofFixStopReason, string>> = {
+  limit: 'the limit for fix sessions was reached',
+  not_a_defect: 'the fix agent says that the remaining failures are not defects',
+  no_change: 'the last fix session changed no code',
+  fix_error: 'the last fix session ended with an error',
+  post_apply_failed: 'a required command failed after the last fix session',
+  proof_error: 'the proof run after the last fix session did not finish correctly',
+  shutdown: 'the run was interrupted',
+};
+
+/**
+ * Says what occurred to the failures of a result, for the report, the plan note, the PR, and the
+ * web page. Returns undefined when no check failed.
+ */
+export function getProofFailureSentence(result: StoredProofResult): string | undefined {
+  if (listProofFailures(result).length === 0) {
+    return undefined;
+  }
+  if (!result.fixLoop) {
+    return 'Proof found failures.';
+  }
+  const { sessions, stopReason } = result.fixLoop;
+  const reason = FIX_STOP_TEXT[stopReason];
+  return `tim was not able to fix all failures that proof found. It ran ${sessions} fix ${sessions === 1 ? 'session' : 'sessions'}${reason ? `, and stopped because ${reason}` : ''}.`;
+}
+
+/** The line that the CLI prints after a run. */
+export function formatProofResultLine(result: StoredProofResult): string {
+  return `Proof result: ${PROOF_OVERALL_LABELS[getProofOverallResult(result)]} (${formatProofCheckCounts(countProofChecks(result))})`;
 }
 
 /** True when the check ran, or when the agent found out why it cannot run. */

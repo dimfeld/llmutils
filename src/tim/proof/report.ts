@@ -1,6 +1,7 @@
 import {
   countProofChecks,
   formatProofCheckCounts,
+  getProofFailureSentence,
   getProofOverallResult,
   listProofGaps,
   PROOF_OVERALL_LABELS,
@@ -144,10 +145,12 @@ function renderTable(headings: string[], rows: string[][]): string {
     .join('\n');
 }
 
-/** The overall result as a heading, the counts, and the errors of the run. */
+/** The overall result as a heading, what occurred to the failures, the counts, and the errors of the run. */
 export function renderProofSummary(result: StoredProofResult): string {
+  const failureSentence = getProofFailureSentence(result);
   return [
     `# Proof result: ${PROOF_OVERALL_LABELS[getProofOverallResult(result)]}`,
+    ...(failureSentence ? [`**${failureSentence}**`] : []),
     `Checks: ${formatProofCheckCounts(countProofChecks(result))}.`,
     ...labeledBlock('The proof run ended with an error', result.runError),
     ...labeledBlock('tim was not able to use the results file', result.validationError),

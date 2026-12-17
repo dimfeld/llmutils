@@ -46,6 +46,7 @@ function makeProofResult(overrides: Partial<ProofResult> = {}): ProofResult {
     },
     attachedArtifactUuids: ['art-1'],
     skippedFiles: [],
+    artifactsDir: '/tmp/fake-proofs',
     ...overrides,
   };
 }
@@ -80,7 +81,7 @@ describe('handleProofCommand', () => {
   function makeRootCommand(): { parent: { opts: () => { config?: string } } } {
     return {
       parent: {
-        opts: () => ({ config: undefined }),
+        opts: () => ({ config: path.join(tempDir, '.tim', 'config', 'tim.yml') }),
       },
     };
   }
@@ -128,7 +129,7 @@ describe('handleProofCommand', () => {
     await fs.mkdir(path.join(tempDir, '.tim', 'config'), { recursive: true });
     await fs.writeFile(
       path.join(tempDir, '.tim', 'config', 'tim.yml'),
-      'defaultExecutor: codex-cli\nissueTracker: github\n'
+      'defaultExecutor: codex-cli\nissueTracker: github\nproofGeneration:\n  instructions: Run it\n'
     );
   });
 
@@ -202,6 +203,8 @@ describe('handleProofCommand', () => {
       [
         'defaultExecutor: codex-cli',
         'issueTracker: github',
+        'proofGeneration:',
+        '  instructions: Run it',
         'lifecycle:',
         '  commands:',
         '    - title: agent only',
