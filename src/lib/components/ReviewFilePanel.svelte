@@ -1,5 +1,6 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
+  import CopyButton from '$lib/components/CopyButton.svelte';
   import Diff from '$lib/components/Diff.svelte';
   import { buildWholeFileDiff, type ReviewFileEntry } from '$lib/utils/review_guide_files.js';
 
@@ -78,6 +79,12 @@
     <span class="min-w-0 flex-1 truncate font-mono text-sm" title={entry.row.path}>
       {entry.row.path}{line != null ? `:${line}` : ''}
     </span>
+    <CopyButton
+      text={entry.row.path}
+      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+      title="Copy file path"
+      ariaLabel="Copy file path"
+    />
     <button
       type="button"
       class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"

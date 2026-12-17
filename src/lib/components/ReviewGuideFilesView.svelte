@@ -3,6 +3,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { tick, type Snippet } from 'svelte';
+  import CopyButton from '$lib/components/CopyButton.svelte';
   import Diff from '$lib/components/Diff.svelte';
   import type { TocEntry } from '$lib/utils/markdown_parser.js';
   import type { FileTreeGroup } from '$lib/utils/review_file_tree.js';
@@ -366,6 +367,12 @@
                 >
               {/if}
             </button>
+            <CopyButton
+              text={path}
+              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Copy file path"
+              ariaLabel="Copy file path"
+            />
             <span class="font-mono text-xs">
               <span class="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
               <span class="text-red-600 dark:text-red-400">-{stats.deleted}</span>

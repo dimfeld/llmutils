@@ -8,6 +8,7 @@ vi.mock('$lib/components/Diff.svelte', async () => {
   return { default: mod.default };
 });
 
+import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
 import ReviewGuideView from './ReviewGuideView.svelte';
 import { REVIEW_GUIDE_VIRTUALIZATION_STORAGE_KEY } from '$lib/utils/review_guide_preferences.js';
 
@@ -106,24 +107,27 @@ describe('ReviewGuideView diff layout toggle', () => {
   });
 
   test('shows line counts in the file tree of the Files tab', async () => {
-    render(ReviewGuideView, {
+    render(TooltipProviderHarness, {
       props: {
-        review: makeReview(),
-        issues: [],
-        projectId: '1',
-        backHref: '/projects/1/plans/plan-uuid-1',
-        backLabel: 'Back to plan #7001',
-        reviewFiles: [
-          {
-            path: 'src/app.ts',
-            oldPath: null,
-            kind: 'changed',
-            changeType: 'modified',
-            patch: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,2 @@\n-old\n+new\n+more\n',
-            oldContent: null,
-            newContent: null,
-          },
-        ],
+        component: ReviewGuideView,
+        props: {
+          review: makeReview(),
+          issues: [],
+          projectId: '1',
+          backHref: '/projects/1/plans/plan-uuid-1',
+          backLabel: 'Back to plan #7001',
+          reviewFiles: [
+            {
+              path: 'src/app.ts',
+              oldPath: null,
+              kind: 'changed',
+              changeType: 'modified',
+              patch: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,2 @@\n-old\n+new\n+more\n',
+              oldContent: null,
+              newContent: null,
+            },
+          ],
+        },
       },
     });
 

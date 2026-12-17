@@ -11,6 +11,8 @@
   import WorkerUrl from '@pierre/diffs/worker/worker.js?worker&url';
   import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
   import { untrack, type Snippet } from 'svelte';
+  import { parsePatchFilename } from '$lib/utils/markdown_parser.js';
+  import CopyButton from './CopyButton.svelte';
 
   type DiffStyle = 'split' | 'unified';
   type HunkSeparatorStyle = 'line-info' | 'line-info-basic' | 'metadata' | 'simple';
@@ -27,7 +29,14 @@
   const ESTIMATED_HEADER_HEIGHT = 37;
   /** How far outside the viewport a diff mounts and starts highlighting. */
   const LAZY_MOUNT_ROOT_MARGIN = '4000px 0px';
-  const STICKY_HEADER_CSS = `
+  /** The library puts the prefix slot before the file name. Show the copy button after the name. */
+  const HEADER_CSS = `
+    [data-header-content] ::slotted([slot='header-prefix']) {
+      order: 1;
+      flex-shrink: 0;
+    }
+  `;
+  const STICKY_HEADER_CSS = `${HEADER_CSS}
     [data-diffs-header] {
       position: sticky;
       top: var(--tim-diff-sticky-header-top, 0px);
@@ -106,6 +115,16 @@
       currentCollapsed = !currentCollapsed;
     });
     return button;
+  }
+
+  /** The node in the file header that holds the copy button. One node is kept for the life of the
+   *  diff instance, because the library renders the header content again on each rerender. */
+  let copyPathNode = $state.raw<HTMLElement>();
+
+  function createHeaderPrefixRenderer(): () => HTMLElement | undefined {
+    const node = document.createElement('span');
+    copyPathNode = node;
+    return () => (disableFileHeader ? undefined : node);
   }
 
   interface AnnotationSlot {
@@ -253,6 +272,12 @@
     return null;
   });
 
+  /** The path that the header button copies. The diff library keeps the `a/` and `b/` prefixes of
+   *  patches that have no `diff --git` line, so its name is only the last choice. */
+  let filePath = $derived(
+    filename ?? (patch ? parsePatchFilename(patch) : null) ?? resolvedDiff?.name ?? ''
+  );
+
   let currentCollapsed = $derived(collapsed);
 
   /** Whether this diff has scrolled near the viewport and should actually be
@@ -299,7 +324,8 @@
   }
 
   function buildOptions(
-    renderAnnotation?: FileDiffOptions<unknown>['renderAnnotation']
+    renderAnnotation: FileDiffOptions<unknown>['renderAnnotation'],
+    renderHeaderPrefix: FileDiffOptions<unknown>['renderHeaderPrefix']
   ): FileDiffOptions<unknown> {
     return {
       theme: { dark: 'pierre-dark', light: 'pierre-light' } as const,
@@ -307,10 +333,11 @@
       hunkSeparators,
       lineDiffType,
       overflow,
-      unsafeCSS: stickyHeader && !disableFileHeader ? STICKY_HEADER_CSS : undefined,
+      unsafeCSS: disableFileHeader ? undefined : stickyHeader ? STICKY_HEADER_CSS : HEADER_CSS,
       disableFileHeader,
       disableLineNumbers,
       collapsed: currentCollapsed,
+      renderHeaderPrefix,
       renderHeaderMetadata: createCollapseToggleButton,
       enableLineSelection,
       onLineSelected: handleLineSelected,
@@ -342,7 +369,10 @@
 
   function diffAttachment(node: HTMLElement) {
     const annotationRenderer = createAnnotationRenderer();
-    const initialOptions = untrack(() => buildOptions(annotationRenderer.renderAnnotation));
+    const renderHeaderPrefix = createHeaderPrefixRenderer();
+    const initialOptions = untrack(() =>
+      buildOptions(annotationRenderer.renderAnnotation, renderHeaderPrefix)
+    );
     const instance = new FileDiff<unknown>(initialOptions, getWorkerPool());
 
     let renderedOnce = false;
@@ -355,7 +385,7 @@
         return;
       }
 
-      const nextOptions = buildOptions(annotationRenderer.renderAnnotation);
+      const nextOptions = buildOptions(annotationRenderer.renderAnnotation, renderHeaderPrefix);
       const nextLineAnnotations = lineAnnotations || EMPTY_LINE_ANNOTATIONS;
 
       if (!renderedOnce) {
@@ -418,6 +448,16 @@
       </div>
     {:else}
       <div {@attach diffAttachment}></div>
+    {/if}
+    {#if copyPathNode && !disableFileHeader}
+      <span class="inline-flex" {@attach moveInto(copyPathNode)}>
+        <CopyButton
+          text={filePath}
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          title="Copy file path"
+          ariaLabel="Copy file path"
+        />
+      </span>
     {/if}
     {#if annotation}
       {#each annotationSlots as slot (slot.id)}
