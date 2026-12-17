@@ -117,7 +117,7 @@ describe('SessionMessage', () => {
     expect(body).toContain('Padded detail task');
     expect(body).toContain('>Padded details</div>');
     expect(body).not.toContain('>  Padded details  </div>');
-    expect(body).toContain('text-xs text-gray-500');
+    expect(body).toContain('text-xs text-muted-foreground');
     expect(body).toContain('Current task');
     expect(body).toContain('Blank detail task');
     expect(body).not.toContain('>   </div>');
@@ -139,7 +139,7 @@ describe('SessionMessage', () => {
     expect(body).toContain('First task');
     expect(body).toContain('Second task');
     // No detail div should appear when no item has detail
-    expect(body).not.toContain('text-xs text-gray-500');
+    expect(body).not.toContain('text-xs text-muted-foreground');
   });
 
   test('renders structured file change summaries through the existing file changes renderer', () => {

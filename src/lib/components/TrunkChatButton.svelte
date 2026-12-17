@@ -26,17 +26,14 @@
 -->
 {#key projectId}
   {#if options?.available}
-    <!-- The app bar is dark in both themes. -->
-    <div class="dark">
-      <SessionChatButton
-        bind:this={chatButton}
-        target={{ projectId, trunkChat: true }}
-        chatExecutorOptions={options.chatExecutorOptions}
-        chatPrompts={options.chatPrompts}
-        label="Trunk Chat"
-        buttonTitle="Start a trunk chat (Alt/Option+T)"
-        buttonClass="text-gray-300 hover:text-white"
-      />
-    </div>
+    <SessionChatButton
+      bind:this={chatButton}
+      target={{ projectId, trunkChat: true }}
+      chatExecutorOptions={options.chatExecutorOptions}
+      chatPrompts={options.chatPrompts}
+      label="Trunk Chat"
+      buttonTitle="Start a trunk chat (Alt/Option+T)"
+      buttonClass="text-muted-foreground hover:text-foreground"
+    />
   {/if}
 {/key}

@@ -82,25 +82,29 @@
   }
 </script>
 
-<div class="max-h-full overflow-y-auto border-b border-gray-700 bg-gray-800 px-4 py-3">
+<div class="mx-auto w-full max-w-4xl px-4 py-3">
   {#if prompt.promptConfig.header}
-    <div class="mb-1 text-xs font-semibold text-gray-400 uppercase">
+    <div class="mb-1 text-xs font-semibold text-muted-foreground uppercase">
       {prompt.promptConfig.header}
     </div>
   {/if}
-  <div class="mb-2 text-sm text-gray-200">{prompt.promptConfig.message}</div>
+  <div class="mb-2 text-sm font-medium break-words whitespace-pre-wrap text-foreground">
+    {prompt.promptConfig.message}
+  </div>
   {#if prompt.promptConfig.question}
-    <div class="mb-2 text-sm text-gray-300">{prompt.promptConfig.question}</div>
+    <div class="mb-2 text-sm break-words whitespace-pre-wrap text-muted-foreground">
+      {prompt.promptConfig.question}
+    </div>
   {/if}
 
   {#if prompt.promptType === 'confirm'}
     <div class="flex gap-2">
       <button
         type="button"
-        class="rounded px-3 py-1.5 text-sm font-medium transition-colors
+        class="prompt-button max-sm:flex-1
           {prompt.promptConfig.default === true || prompt.promptConfig.default == null
-          ? 'bg-blue-600 text-white hover:bg-blue-500'
-          : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
+          ? 'bg-primary text-primary-foreground hover:opacity-90'
+          : 'border border-border bg-background text-foreground hover:bg-muted'}"
         disabled={sending}
         onclick={() => handleConfirm(true)}
       >
@@ -108,10 +112,10 @@
       </button>
       <button
         type="button"
-        class="rounded px-3 py-1.5 text-sm font-medium transition-colors
+        class="prompt-button max-sm:flex-1
           {prompt.promptConfig.default === false
-          ? 'bg-blue-600 text-white hover:bg-blue-500'
-          : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
+          ? 'bg-primary text-primary-foreground hover:opacity-90'
+          : 'border border-border bg-background text-foreground hover:bg-muted'}"
         disabled={sending}
         onclick={() => handleConfirm(false)}
       >
@@ -122,7 +126,7 @@
     <div class="flex gap-2">
       <input
         type="text"
-        class="min-w-0 flex-1 rounded border border-gray-600 bg-gray-900 px-3 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+        class="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30 focus:outline-none"
         bind:value={inputValue}
         placeholder={prompt.promptConfig.validationHint ?? ''}
         disabled={sending}
@@ -130,7 +134,7 @@
       />
       <button
         type="button"
-        class="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+        class="prompt-button bg-primary text-primary-foreground hover:opacity-90"
         disabled={sending}
         onclick={handleInputSubmit}
       >
@@ -138,13 +142,13 @@
       </button>
     </div>
     {#if prompt.promptConfig.validationHint}
-      <div class="mt-1 text-xs text-gray-500">{prompt.promptConfig.validationHint}</div>
+      <div class="mt-1 text-xs text-muted-foreground">{prompt.promptConfig.validationHint}</div>
     {/if}
   {:else if prompt.promptType === 'select'}
-    <div class="flex flex-col gap-1">
+    <div class="flex flex-col gap-2">
       {#each prompt.promptConfig.choices ?? [] as choice}
         <label
-          class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 transition-colors hover:bg-gray-700"
+          class="flex cursor-pointer items-start gap-3 rounded-lg border border-border px-3 py-2.5 transition-colors hover:bg-muted/60 has-checked:border-primary has-checked:bg-primary/10 dark:has-checked:bg-primary/25"
         >
           <input
             type="radio"
@@ -152,19 +156,19 @@
             value={choice.value}
             checked={selectedValue === choice.value}
             onchange={() => (selectedValue = choice.value)}
-            class="mt-1 text-blue-600"
+            class="mt-0.5 size-4 shrink-0 accent-primary"
           />
           <span class="flex min-w-0 flex-col gap-0.5">
-            <span class="text-sm font-medium text-gray-200">{choice.name}</span>
+            <span class="text-sm font-medium text-foreground">{choice.name}</span>
             {#if choice.description}
-              <span class="text-sm leading-snug text-gray-400">{choice.description}</span>
+              <span class="text-sm leading-snug text-muted-foreground">{choice.description}</span>
             {/if}
           </span>
         </label>
       {/each}
       <button
         type="button"
-        class="mt-1 self-start rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+        class="prompt-button mt-1 bg-primary text-primary-foreground hover:opacity-90 sm:self-start"
         disabled={sending}
         onclick={handleSelectSubmit}
       >
@@ -172,28 +176,28 @@
       </button>
     </div>
   {:else if prompt.promptType === 'checkbox'}
-    <div class="flex flex-col gap-1">
+    <div class="flex flex-col gap-2">
       {#each prompt.promptConfig.choices ?? [] as choice}
         <label
-          class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 transition-colors hover:bg-gray-700"
+          class="flex cursor-pointer items-start gap-3 rounded-lg border border-border px-3 py-2.5 transition-colors hover:bg-muted/60 has-checked:border-primary has-checked:bg-primary/10 dark:has-checked:bg-primary/25"
         >
           <input
             type="checkbox"
             checked={checkedValues.has(choice.value)}
             onchange={() => toggleChecked(choice.value)}
-            class="mt-1 text-blue-600"
+            class="mt-0.5 size-4 shrink-0 accent-primary"
           />
           <span class="flex min-w-0 flex-col gap-0.5">
-            <span class="text-sm font-medium text-gray-200">{choice.name}</span>
+            <span class="text-sm font-medium text-foreground">{choice.name}</span>
             {#if choice.description}
-              <span class="text-sm leading-snug text-gray-400">{choice.description}</span>
+              <span class="text-sm leading-snug text-muted-foreground">{choice.description}</span>
             {/if}
           </span>
         </label>
       {/each}
       <button
         type="button"
-        class="mt-1 self-start rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+        class="prompt-button mt-1 bg-primary text-primary-foreground hover:opacity-90 sm:self-start"
         disabled={sending}
         onclick={handleCheckboxSubmit}
       >
@@ -202,13 +206,16 @@
     </div>
   {:else if prompt.promptType === 'prefix_select' && prompt.promptConfig.command?.trim()}
     <div class="flex flex-col gap-3">
-      <div class="flex flex-wrap gap-0.5 rounded bg-gray-900 px-3 py-2 font-mono text-sm">
+      <div
+        class="flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/50 px-2 py-1.5 font-mono text-sm"
+      >
         {#each commandWords as word, i}
           <button
             type="button"
-            class="rounded px-1 py-0.5 transition-colors {i <= prefixWordIndex
-              ? 'text-green-400 hover:bg-green-900/50'
-              : 'text-gray-500 hover:bg-gray-700'}"
+            class="rounded px-1 py-0.5 break-all transition-colors pointer-coarse:px-2 pointer-coarse:py-2 {i <=
+            prefixWordIndex
+              ? 'bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25 dark:text-emerald-300'
+              : 'text-muted-foreground hover:bg-muted'}"
             disabled={sending}
             onclick={() => (prefixWordIndex = i)}
           >
@@ -216,13 +223,13 @@
           </button>
         {/each}
       </div>
-      <p class="text-xs text-gray-500">
+      <p class="text-xs text-muted-foreground">
         Click a word to set the prefix boundary. Selected words will be allowed as a command prefix.
       </p>
-      <div class="flex gap-2">
+      <div class="flex gap-2 max-sm:flex-col">
         <button
           type="button"
-          class="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+          class="prompt-button bg-primary text-primary-foreground hover:opacity-90"
           disabled={sending}
           onclick={handlePrefixSubmit}
         >
@@ -230,7 +237,7 @@
         </button>
         <button
           type="button"
-          class="rounded bg-gray-700 px-3 py-1.5 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-600"
+          class="prompt-button border border-border bg-background text-foreground hover:bg-muted"
           disabled={sending}
           onclick={handleExactCommand}
         >
@@ -239,7 +246,7 @@
       </div>
     </div>
   {:else}
-    <p class="text-sm text-gray-400">
+    <p class="text-sm text-muted-foreground">
       This prompt type ({prompt.promptType}) is not yet supported in the web UI. Please respond from
       the terminal.
     </p>

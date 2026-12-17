@@ -35,10 +35,10 @@
   });
 
   let iconColorClass = $derived.by(() => {
-    if (worstPercent == null) return 'text-gray-300';
-    if (worstPercent >= 90) return 'text-red-400';
-    if (worstPercent >= 80) return 'text-yellow-400';
-    return 'text-gray-300';
+    if (worstPercent == null) return 'text-muted-foreground';
+    if (worstPercent >= 90) return 'text-red-700 dark:text-red-400';
+    if (worstPercent >= 80) return 'text-yellow-700 dark:text-yellow-400';
+    return 'text-muted-foreground';
   });
 
   function formatUsage(entry: RateLimitEntry): string {
@@ -93,7 +93,7 @@
       openOnHover
       openDelay={150}
       closeDelay={100}
-      class={['rounded-md p-1.5 transition-colors hover:bg-white/10', iconColorClass]}
+      class={['rounded-md p-2 transition-colors hover:bg-muted', iconColorClass]}
       aria-label="Rate limit usage"
       title="Rate limit usage"
     >
@@ -102,30 +102,32 @@
 
     <PopoverContent
       align="end"
-      class="w-64 rounded-lg border border-gray-600 bg-gray-800 p-3 text-gray-200 shadow-xl"
+      class="w-64 rounded-lg border border-border bg-popover p-3 text-foreground shadow-xl"
     >
-      <h3 class="mb-2 text-xs font-semibold tracking-wider text-gray-400 uppercase">Rate Limits</h3>
+      <h3 class="mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+        Rate Limits
+      </h3>
       <div class="space-y-2">
         {#each entries as entry (entry.provider + ':' + entry.label)}
-          <div class="rounded bg-gray-700/50 px-2 py-1.5">
+          <div class="rounded bg-muted/50 px-2 py-1.5">
             <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-gray-200">{providerLabel(entry)}</span>
+              <span class="text-sm font-medium text-foreground">{providerLabel(entry)}</span>
               <span
                 class={[
                   'text-sm font-semibold',
                   entry.belowThreshold || entry.usedPercent == null
-                    ? 'text-gray-300'
+                    ? 'text-muted-foreground'
                     : entry.usedPercent >= 90
-                      ? 'text-red-400'
+                      ? 'text-red-700 dark:text-red-400'
                       : entry.usedPercent >= 80
-                        ? 'text-yellow-400'
-                        : 'text-green-400',
+                        ? 'text-yellow-700 dark:text-yellow-400'
+                        : 'text-green-700 dark:text-green-400',
                 ]}
               >
                 {formatUsage(entry)}
               </span>
             </div>
-            <div class="mt-0.5 flex items-center gap-2 text-xs text-gray-400">
+            <div class="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
               {#if entry.resetsAtMs != null}
                 <span>{formatResetTime(entry.resetsAtMs)}</span>
               {/if}

@@ -21,7 +21,7 @@
     </figcaption>
   {/if}
   {#if failed}
-    <div class="rounded border border-gray-700 px-2 py-1 text-xs text-gray-400">
+    <div class="rounded border border-border px-2 py-1 text-xs text-muted-foreground">
       The image is no longer available: {message.sourcePath}
     </div>
   {:else}
@@ -30,10 +30,10 @@
         src={imageUrl}
         alt={message.caption ?? fileName}
         loading="lazy"
-        class="max-h-[32rem] max-w-full rounded border border-gray-700 bg-gray-900 object-contain"
+        class="max-h-[32rem] max-w-full rounded border border-border bg-muted/40 object-contain"
         onerror={() => (failed = true)}
       />
     </a>
   {/if}
-  <div class="mt-0.5 text-xs text-gray-500" title={message.sourcePath}>{fileName}</div>
+  <div class="mt-0.5 text-xs text-muted-foreground" title={message.sourcePath}>{fileName}</div>
 </figure>

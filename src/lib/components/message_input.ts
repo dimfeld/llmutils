@@ -4,10 +4,13 @@ interface SessionInputSender {
   sendUserInput(connectionId: string, content: string): Promise<boolean>;
 }
 
-type MessageInputKeyEvent = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey'>;
+type MessageInputKeyEvent = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey'> &
+  Partial<Pick<KeyboardEvent, 'ctrlKey' | 'isComposing'>>;
 
 export function isMessageSubmitKey(event: MessageInputKeyEvent): boolean {
-  return event.key === 'Enter' && (event.shiftKey || event.metaKey);
+  // An input method uses Enter to accept its text.
+  if (event.isComposing) return false;
+  return event.key === 'Enter' && (event.shiftKey || event.metaKey || event.ctrlKey === true);
 }
 
 export function getMessageDraft(uiState: UIStateStore, connectionId: string): string {

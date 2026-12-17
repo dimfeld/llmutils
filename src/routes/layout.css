@@ -11,6 +11,8 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  /* Space for the home indicator. The root layout sets it to 0 while the keyboard is open. */
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
@@ -137,6 +139,39 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+@layer components {
+  .app-bar-button {
+    @apply inline-flex items-center justify-center gap-1 rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  }
+
+  .prompt-button {
+    @apply rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50 pointer-coarse:min-h-11;
+  }
+
+  .menu-item {
+    @apply flex min-h-11 w-full items-center gap-3 rounded-md px-2.5 text-left text-sm hover:bg-muted disabled:opacity-50;
+  }
+}
+
+/* iOS zooms the page when a focused field has text smaller than 16px. This is not in a layer, so
+   that it overrides the text size utilities. */
+@media (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio']),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -303,11 +338,8 @@
   background: color-mix(in oklch, var(--foreground) 5%, transparent);
 }
 
+.plan-rendered-content pre code,
 .dark .plan-rendered-content pre code {
-  background: inherit;
-}
-
-.plan-rendered-content pre code {
   background: none;
   border: none;
   border-radius: 0;

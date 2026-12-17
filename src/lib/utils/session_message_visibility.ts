@@ -60,11 +60,17 @@ function coalesceThinkingMessages(messages: DisplayMessage[]): DisplayMessage[] 
   );
 }
 
-/** Replace hidden tool runs with a count without counting results twice. */
+export const HIDDEN_TOOL_CALLS_RAW_TYPE = 'hidden_tool_calls';
+
+/**
+ * Replace hidden tool runs with a count without counting results twice. A run whose summary id is
+ * in `expandedGroupIds` keeps its messages after the summary.
+ */
 export function summarizeHiddenToolCalls(
   messages: DisplayMessage[],
   showLifecycleOutput: boolean,
-  showToolCalls: boolean
+  showToolCalls: boolean,
+  expandedGroupIds: ReadonlySet<string> = new Set()
 ): DisplayMessage[] {
   const eligible = filterVisibleMessages(messages, showLifecycleOutput, true);
   if (showToolCalls) return coalesceThinkingMessages(eligible);
@@ -73,22 +79,29 @@ export function summarizeHiddenToolCalls(
     filterVisibleMessages(eligible, true, false).map((message) => message.id)
   );
   const summarized: DisplayMessage[] = [];
-  let firstHidden: DisplayMessage | undefined;
+  let hidden: DisplayMessage[] = [];
   let calls = 0;
   let results = 0;
 
   function flush(): void {
+    const firstHidden = hidden[0];
     if (!firstHidden) return;
     const count = calls || results;
+    const id = `hidden-tools:${firstHidden.id}`;
+    const expanded = expandedGroupIds.has(id);
     summarized.push({
       ...firstHidden,
-      id: `hidden-tools:${firstHidden.id}`,
+      id,
       category: 'log',
       bodyType: 'text',
-      rawType: 'hidden_tool_calls',
-      body: { type: 'text', text: `${count} tool ${count === 1 ? 'call' : 'calls'} hidden` },
+      rawType: HIDDEN_TOOL_CALLS_RAW_TYPE,
+      body: {
+        type: 'text',
+        text: `${count} tool ${count === 1 ? 'call' : 'calls'} ${expanded ? 'shown' : 'hidden'}`,
+      },
     });
-    firstHidden = undefined;
+    if (expanded) summarized.push(...hidden);
+    hidden = [];
     calls = 0;
     results = 0;
   }
@@ -98,7 +111,7 @@ export function summarizeHiddenToolCalls(
       flush();
       summarized.push(message);
     } else {
-      firstHidden ??= message;
+      hidden.push(message);
       const type = message.body.type === 'structured' ? message.body.message.type : message.rawType;
       if (type === 'llm_tool_result' || type === 'command_result') results++;
       else calls++;

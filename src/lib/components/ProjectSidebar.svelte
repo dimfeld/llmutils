@@ -59,7 +59,7 @@
         <a
           {...triggerProps}
           href={props.href}
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-all {props.isSelected
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold shadow-xs transition-all {props.isSelected
             ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-background'
             : 'hover:opacity-80'}"
           style="background-color: {props.color}; color: {getContrastTextColor(props.color)};"
@@ -75,9 +75,11 @@
 {/snippet}
 
 <Tooltip.Provider delayDuration={500}>
-  <aside class="flex w-12 shrink-0 flex-col items-center border-r border-border bg-background py-2">
+  <aside
+    class="flex w-12 shrink-0 flex-col items-center border-r border-border bg-background py-2 max-md:hidden"
+  >
     <nav
-      class="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto pt-1"
+      class="flex w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto pt-1"
       aria-label="Project navigation"
     >
       {@render avatarButton({

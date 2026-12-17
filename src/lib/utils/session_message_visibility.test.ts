@@ -246,6 +246,24 @@ describe('summarizeHiddenToolCalls', () => {
     expect(summarizeHiddenToolCalls(messages, false, true)).toEqual(messages);
   });
 
+  test('shows the calls of an expanded group after its summary', () => {
+    const call = toolMessage('Bash', 'llm_tool_use');
+    const result = toolMessage('Bash', 'llm_tool_result');
+    const later = { ...call, id: 'later' };
+    const summarized = summarizeHiddenToolCalls(
+      [call, result, output, later],
+      false,
+      false,
+      new Set([`hidden-tools:${call.id}`])
+    );
+    expect(summarized.slice(1, 4)).toEqual([call, result, output]);
+    expect([summarized[0].body, summarized[4].body]).toEqual([
+      { type: 'text', text: '1 tool call shown' },
+      { type: 'text', text: '1 tool call hidden' },
+    ]);
+    expect(summarized).toHaveLength(5);
+  });
+
   test('keeps Tim agent calls visible and omits lifecycle output', () => {
     const call = toolMessage('Bash', 'llm_tool_use');
     const agent = toolMessage('StartTimAgent', 'llm_tool_use');

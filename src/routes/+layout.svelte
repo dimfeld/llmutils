@@ -4,6 +4,8 @@
   import { onMount } from 'svelte';
   import './layout.css';
   import TabNav from '$lib/components/TabNav.svelte';
+  import MobileNav from '$lib/components/MobileNav.svelte';
+  import MobileProjectSwitcher from '$lib/components/MobileProjectSwitcher.svelte';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { goto } from '$app/navigation';
@@ -14,6 +16,7 @@
   import { requestNotificationPermission } from '$lib/utils/browser_notifications.js';
   import { clearAppBadge, setAppBadge } from '$lib/utils/pwa_badge.js';
   import { handleGlobalShortcuts } from '$lib/utils/keyboard_shortcuts.js';
+  import { trackOnScreenKeyboard } from '$lib/utils/on_screen_keyboard.js';
   import { registerMermaidDiagramElement } from '$lib/utils/mermaid_diagram.js';
   import {
     resolveTabSlugForIndex,
@@ -29,6 +32,7 @@
   import SyncIndicator from '$lib/components/SyncIndicator.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
+  import Search from '@lucide/svelte/icons/search';
   import Sun from '@lucide/svelte/icons/sun';
   import Moon from '@lucide/svelte/icons/moon';
   import Monitor from '@lucide/svelte/icons/monitor';
@@ -46,6 +50,11 @@
 
   // Use the route param as source of truth; fall back to cookie-based lastProjectId
   let projectId = $derived(page.params.projectId ?? data.lastProjectId);
+
+  // A session uses the full height of a small screen. Its header has a link back to the list.
+  let fullScreenOnMobile = $derived(
+    page.route.id === '/projects/[projectId]/sessions/[connectionId]'
+  );
 
   let commandBarOpen = $state(false);
   let commandBarAllProjects = $state(false);
@@ -150,12 +159,26 @@
     }
   }
 
+  let themeLabel = $derived(
+    userPrefersMode.current === 'system'
+      ? 'System'
+      : userPrefersMode.current === 'dark'
+        ? 'Dark'
+        : 'Light'
+  );
+
+  function openCommandBar(): void {
+    commandBarAllProjects = projectId === 'all';
+    commandBarOpen = true;
+  }
+
   function openCurrentUrlInNewWindow() {
     window.open(page.url.href, '_blank', 'noopener,noreferrer')?.focus();
   }
 
   onMount(() => {
     registerMermaidDiagramElement();
+    const stopTrackingKeyboard = trackOnScreenKeyboard();
 
     requestNotificationPermission().catch((e) =>
       console.warn('Failed to request notification permission:', e)
@@ -187,6 +210,7 @@
     );
     const cleanupNotifications = initSessionNotifications(sessionManager, (url) => goto(url));
     return () => {
+      stopTrackingKeyboard();
       unsubscribeInbox();
       clearInterval(boardflowDotInterval);
       removeControllerChangeListener?.();
@@ -199,13 +223,15 @@
   });
 </script>
 
-<ModeWatcher defaultMode="system" themeColors={{ dark: '#0c0a09', light: '#1f2937' }} />
+<ModeWatcher defaultMode="system" themeColors={{ dark: '#09090b', light: '#ffffff' }} />
 
 <svelte:window onkeydown={handleShortcuts} />
 <svelte:head><link rel="icon" href="/favicon.png" /></svelte:head>
 
 <Tooltip.Provider delayDuration={500}>
-  <div class="flex h-dvh min-h-dvh flex-col bg-background">
+  <div
+    class="flex h-[var(--app-height,100dvh)] flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+  >
     <a
       href="#main-content"
       class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-background focus:p-2 focus:text-foreground"
@@ -213,16 +239,25 @@
       Skip to main content
     </a>
     <header
-      class="flex flex-wrap items-center gap-x-2 gap-y-1 bg-gray-800 px-3 py-2 md:flex-nowrap md:px-4 dark:bg-gray-900"
+      class={[
+        'flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-2 md:px-3',
+        fullScreenOnMobile && 'max-md:hidden',
+      ]}
     >
-      <a href="/" class="text-lg font-semibold text-white" title="Home"> tim </a>
-      <!-- On small screens the tabs wrap onto their own full-width, scrollable row. -->
-      <div
-        class="order-last -mx-3 w-[calc(100%+1.5rem)] [scrollbar-width:none] overflow-x-auto px-3 md:order-none md:mx-0 md:ml-auto md:w-auto md:px-0"
+      <a
+        href="/"
+        class="px-1 text-lg font-semibold tracking-tight text-foreground max-md:hidden"
+        title="Home">tim</a
       >
+      <MobileProjectSwitcher
+        projects={data.projects}
+        selectedProjectId={projectId}
+        currentUsername={data.currentUsername}
+      />
+      <div class="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto max-md:hidden">
         <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
       </div>
-      <div class="ml-auto flex items-center gap-2 md:ml-0">
+      <div class="ml-auto flex shrink-0 items-center gap-1">
         <TrunkChatButton {projectId} />
         <Tooltip.Root>
           <Tooltip.Trigger>
@@ -230,7 +265,27 @@
               <button
                 {...props}
                 type="button"
-                class="rounded-md p-1.5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                class="app-bar-button"
+                onclick={openCommandBar}
+                aria-label="Search"
+              >
+                <Search class="size-4" />
+              </button>
+            {/snippet}
+          </Tooltip.Trigger>
+          <Tooltip.Content sideOffset={8}>Search (Cmd/Ctrl+K)</Tooltip.Content>
+        </Tooltip.Root>
+        <InboxIndicator />
+        <SyncIndicator />
+        <RateLimitIndicator />
+        <!-- On small screens these two are in the More menu of the bottom bar. -->
+        <Tooltip.Root>
+          <Tooltip.Trigger>
+            {#snippet child({ props })}
+              <button
+                {...props}
+                type="button"
+                class="app-bar-button max-md:hidden"
                 onclick={openCurrentUrlInNewWindow}
                 aria-label="Open current page in new window"
               >
@@ -240,16 +295,13 @@
           </Tooltip.Trigger>
           <Tooltip.Content sideOffset={8}>Open current page in new window</Tooltip.Content>
         </Tooltip.Root>
-        <InboxIndicator />
-        <SyncIndicator />
-        <RateLimitIndicator />
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props })}
               <button
                 {...props}
                 type="button"
-                class="rounded-md p-1.5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                class="app-bar-button max-md:hidden"
                 onclick={cycleMode}
                 aria-label="Toggle dark mode"
               >
@@ -263,13 +315,7 @@
               </button>
             {/snippet}
           </Tooltip.Trigger>
-          <Tooltip.Content sideOffset={8}>
-            {userPrefersMode.current === 'system'
-              ? 'Toggle theme (current: System)'
-              : userPrefersMode.current === 'dark'
-                ? 'Toggle theme (current: Dark)'
-                : 'Toggle theme (current: Light)'}
-          </Tooltip.Content>
+          <Tooltip.Content sideOffset={8}>Toggle theme (current: {themeLabel})</Tooltip.Content>
         </Tooltip.Root>
       </div>
     </header>
@@ -280,6 +326,17 @@
 
     <CommandBar bind:open={commandBarOpen} {projectId} allProjects={commandBarAllProjects} />
     <SessionWindows />
-    <Toaster />
+    {#if !fullScreenOnMobile}
+      <MobileNav
+        {projectId}
+        {showSessionsAttentionDot}
+        {showInboxDot}
+        {themeLabel}
+        onCycleTheme={cycleMode}
+        onOpenInNewWindow={openCurrentUrlInNewWindow}
+      />
+    {/if}
+    <!-- The bottom of a small screen has the message box and the navigation. -->
+    <Toaster mobileOffset={{ bottom: 'calc(5rem + var(--safe-bottom))' }} />
   </div>
 </Tooltip.Provider>

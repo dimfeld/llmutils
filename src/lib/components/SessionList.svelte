@@ -105,7 +105,7 @@
       <div>
         <button
           type="button"
-          class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+          class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:bg-muted pointer-coarse:py-2"
           aria-expanded={!isCollapsed}
           aria-label="Toggle {group.label} group"
           onclick={() => toggleGroup(group.groupKey)}

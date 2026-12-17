@@ -427,6 +427,8 @@ By default, the project sidebar shows only projects that have at least one plan.
 
 A session that works on a pull request (for example `pr fix`, `pr fix-ci`, or `pr rebase`) has a **PR diff** button in its header. Press it, or `Alt+D`, to open or close the PR diff next to the transcript, with the review comments, also when the session is in a floating window. When the window is too narrow for both, a toggle changes between **Transcript** and **PR diff**. The diff shows the commits on GitHub, not local changes that the session did not push yet.
 
+On a phone, the web UI has a navigation bar at the bottom and a project switcher at the top, and a session uses the full screen. In a session, Enter adds a line, and Shift+Enter, Cmd+Enter, or Ctrl+Enter sends the message. Select a "tool calls hidden" line to show the calls of that group.
+
 The web UI discovers running agent processes through session files in `~/.cache/tim/sessions/` and connects to each process over its embedded local WebSocket server. It also uses SSE to update the browser as sessions and PR status change.
 
 To rename a session, click the pencil icon next to its name in Session Detail. Press Enter to save or Escape to cancel. Save an empty name to go back to the default name. The running `tim` process keeps the name, so the name stays when the web server restarts. The session list, floating windows, and command bar show the new name.

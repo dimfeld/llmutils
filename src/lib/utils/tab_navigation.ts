@@ -59,3 +59,17 @@ export function resolvePreservedTabForProjectSwitch(currentTab: string): string 
   }
   return currentTab;
 }
+
+/** The tabs in the bottom bar of a small screen. The other tabs go in its More menu. */
+const MOBILE_PRIMARY_SLUGS: readonly string[] = ['sessions', 'active', 'inbox', 'plans'];
+
+export function splitMobileTabs(projectId: string): {
+  primary: TabDescriptor[];
+  more: TabDescriptor[];
+} {
+  const tabs = projectId === 'all' ? BASE_TABS : PROJECT_TABS;
+  return {
+    primary: tabs.filter((tab) => MOBILE_PRIMARY_SLUGS.includes(tab.slug)),
+    more: tabs.filter((tab) => !MOBILE_PRIMARY_SLUGS.includes(tab.slug)),
+  };
+}

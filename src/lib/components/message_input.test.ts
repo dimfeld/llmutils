@@ -112,6 +112,15 @@ describe('message_input helpers', () => {
     expect(isMessageSubmitKey(makeKeyEvent('Enter', { metaKey: true }))).toBe(true);
   });
 
+  test('submits on Ctrl+Enter', () => {
+    expect(isMessageSubmitKey({ ...makeKeyEvent('Enter'), ctrlKey: true })).toBe(true);
+  });
+
+  test('does not submit while an input method composes text', () => {
+    const event = { ...makeKeyEvent('Enter', { shiftKey: true }), isComposing: true };
+    expect(isMessageSubmitKey(event)).toBe(false);
+  });
+
   test('ignores modified non-Enter keys', () => {
     expect(isMessageSubmitKey(makeKeyEvent('a', { shiftKey: true }))).toBe(false);
     expect(isMessageSubmitKey(makeKeyEvent('a', { metaKey: true }))).toBe(false);

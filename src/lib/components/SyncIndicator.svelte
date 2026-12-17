@@ -27,12 +27,12 @@
 
   let iconColorClass = $derived(
     indicator.tone === 'error'
-      ? 'text-red-400'
+      ? 'text-red-700 dark:text-red-400'
       : indicator.tone === 'warning'
-        ? 'text-yellow-400'
+        ? 'text-yellow-700 dark:text-yellow-400'
         : indicator.tone === 'info'
-          ? 'text-blue-300'
-          : 'text-gray-300'
+          ? 'text-blue-700 dark:text-blue-300'
+          : 'text-muted-foreground'
   );
 
   function connectionLabel(state: string): string {
@@ -58,7 +58,7 @@
       openDelay={150}
       closeDelay={100}
       class={[
-        'flex items-center gap-1 rounded-md p-1.5 transition-colors hover:bg-white/10',
+        'flex items-center gap-1 rounded-md p-2 transition-colors hover:bg-muted',
         iconColorClass,
       ]}
       aria-label="Sync status: {indicator.label}"
@@ -82,69 +82,76 @@
 
     <PopoverContent
       align="end"
-      class="w-72 rounded-lg border border-gray-600 bg-gray-800 p-3 text-gray-200 shadow-xl"
+      class="w-72 rounded-lg border border-border bg-popover p-3 text-foreground shadow-xl"
     >
-      <h3 class="mb-2 text-xs font-semibold tracking-wider text-gray-400 uppercase">Sync status</h3>
+      <h3 class="mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+        Sync status
+      </h3>
       <dl class="space-y-1 text-sm">
         <div class="flex justify-between">
-          <dt class="text-gray-400">Role</dt>
+          <dt class="text-muted-foreground">Role</dt>
           <dd class="font-medium">{status.role}</dd>
         </div>
         <div class="flex justify-between">
-          <dt class="text-gray-400">Connection</dt>
+          <dt class="text-muted-foreground">Connection</dt>
           <dd class="font-medium">{connectionLabel(status.connectionState)}</dd>
         </div>
         {#if status.pending > 0}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Pending</dt>
+            <dt class="text-muted-foreground">Pending</dt>
             <dd class="font-medium tabular-nums">{status.pending}</dd>
           </div>
         {/if}
         {#if status.sending > 0}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Sending</dt>
+            <dt class="text-muted-foreground">Sending</dt>
             <dd class="font-medium tabular-nums">{status.sending}</dd>
           </div>
         {/if}
         {#if status.failedRetryable > 0}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Retrying</dt>
-            <dd class="font-medium text-yellow-300 tabular-nums">{status.failedRetryable}</dd>
+            <dt class="text-muted-foreground">Retrying</dt>
+            <dd class="font-medium text-yellow-700 tabular-nums dark:text-yellow-300">
+              {status.failedRetryable}
+            </dd>
           </div>
         {/if}
         {#if status.conflict > 0}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Conflicts</dt>
-            <dd class="font-medium text-red-300 tabular-nums">{status.conflict}</dd>
+            <dt class="text-muted-foreground">Conflicts</dt>
+            <dd class="font-medium text-red-700 tabular-nums dark:text-red-300">
+              {status.conflict}
+            </dd>
           </div>
         {/if}
         {#if status.rejected > 0}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Rejected</dt>
-            <dd class="font-medium text-red-300 tabular-nums">{status.rejected}</dd>
+            <dt class="text-muted-foreground">Rejected</dt>
+            <dd class="font-medium text-red-700 tabular-nums dark:text-red-300">
+              {status.rejected}
+            </dd>
           </div>
         {/if}
         {#if status.oldestPendingAt}
           <div class="flex justify-between">
-            <dt class="text-gray-400">Oldest pending</dt>
+            <dt class="text-muted-foreground">Oldest pending</dt>
             <dd class="font-medium">{formatRelativeTime(status.oldestPendingAt)}</dd>
           </div>
         {/if}
       </dl>
       {#if status.rejected > 0}
-        <p class="mt-3 border-t border-gray-700 pt-2 text-xs text-gray-400">
+        <p class="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
           Rejected: sync write permanently failed and will not retry. Run
-          <code class="rounded bg-gray-700/70 px-1 py-0.5 text-gray-200">tim sync status</code> on the
+          <code class="rounded bg-muted/70 px-1 py-0.5 text-foreground">tim sync status</code> on the
           main node to inspect.
         </p>
       {/if}
       {#if status.conflict > 0}
-        <p class="mt-3 border-t border-gray-700 pt-2 text-xs text-gray-400">
-          Run <code class="rounded bg-gray-700/70 px-1 py-0.5 text-gray-200"
-            >tim sync conflicts</code
+        <p class="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
+          Run <code class="rounded bg-muted/70 px-1 py-0.5 text-foreground">tim sync conflicts</code
           >
           on the main node to inspect, then
-          <code class="rounded bg-gray-700/70 px-1 py-0.5 text-gray-200">tim sync resolve</code> to resolve.
+          <code class="rounded bg-muted/70 px-1 py-0.5 text-foreground">tim sync resolve</code> to resolve.
         </p>
       {/if}
     </PopoverContent>

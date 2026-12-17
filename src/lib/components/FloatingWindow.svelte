@@ -112,7 +112,7 @@
   {@attach observeSize}
   role="region"
   aria-label={title}
-  class="floating-window pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl focus:outline-none"
+  class="floating-window pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl focus:outline-none"
   class:minimized
   style:left="{x}px"
   style:top="{y}px"
@@ -134,12 +134,15 @@
       onlostpointercapture={stop}
       onkeydown={(event) => keyboard(event, 'move')}>{title}</button
     >
-    <button type="button" class="px-3 py-2" aria-label="Minimize {title}" onclick={onminimize}
-      >−</button
+    <button
+      type="button"
+      class="px-3 py-2 text-muted-foreground hover:text-foreground"
+      aria-label="Minimize {title}"
+      onclick={onminimize}>−</button
     >
     <button
       type="button"
-      class="px-3 py-2"
+      class="px-3 py-2 text-muted-foreground hover:text-foreground"
       aria-label="Close {title}"
       title="Close window; keep session running"
       onclick={onclose}>×</button
@@ -148,7 +151,7 @@
   <div class="flex min-h-0 flex-1 overflow-hidden">{@render children()}</div>
   <button
     type="button"
-    class="absolute right-0 bottom-0 cursor-se-resize touch-none bg-muted px-1 text-muted-foreground"
+    class="resize-handle absolute right-0 bottom-0 cursor-se-resize touch-none bg-muted px-1 text-muted-foreground"
     aria-label="Resize {title}"
     title="Drag to resize. Use arrow keys when focused."
     onpointerdown={(event) => start(event, 'resize')}
@@ -168,6 +171,20 @@
     min-height: min(12rem, 100dvh);
     max-width: 100vw;
     max-height: 100dvh;
+  }
+  /* A small screen has no space for a window, so the window fills the screen. */
+  @media (width < 48rem) {
+    .floating-window {
+      inset: 0 !important;
+      width: 100% !important;
+      height: var(--app-height, 100dvh) !important;
+      padding-top: env(safe-area-inset-top);
+      border: none;
+      border-radius: 0;
+    }
+    .resize-handle {
+      display: none;
+    }
   }
   .minimized {
     display: none;

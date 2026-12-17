@@ -6,6 +6,7 @@ import {
   projectTabSlugs,
   resolvePreservedTabForProjectSwitch,
   resolveTabSlugForIndex,
+  splitMobileTabs,
 } from './tab_navigation.js';
 
 describe('tab_navigation', () => {
@@ -104,5 +105,16 @@ describe('tab_navigation', () => {
     test('falls back to sessions for an unrecognized tab', () => {
       expect(resolvePreservedTabForProjectSwitch('unknown')).toBe('sessions');
     });
+  });
+});
+
+describe('splitMobileTabs', () => {
+  test.each([
+    ['1', projectTabSlugs],
+    ['all', baseTabSlugs],
+  ])('puts each tab of project %s in the bar or in the More menu', (projectId, slugs) => {
+    const { primary, more } = splitMobileTabs(projectId);
+    expect(primary.map((tab) => tab.slug)).toEqual(['sessions', 'active', 'inbox', 'plans']);
+    expect([...primary, ...more].map((tab) => tab.slug).sort()).toEqual([...slugs].sort());
   });
 });

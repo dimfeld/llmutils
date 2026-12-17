@@ -221,15 +221,15 @@
 </script>
 
 <div class="h-full overflow-y-auto">
-  <div class="mx-auto max-w-6xl px-6 py-6">
-    <div class="mb-5 flex items-end justify-between gap-4">
+  <div class="mx-auto max-w-6xl px-4 py-4 md:px-6 md:py-6">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div>
         <h1 class="text-xl font-semibold text-foreground">Inbox</h1>
         <p class="mt-1 text-sm text-muted-foreground">
           Recent notifications from your pull requests and reviews
         </p>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
           <input
             type="checkbox"

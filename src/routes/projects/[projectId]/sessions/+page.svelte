@@ -9,6 +9,9 @@
   // (e.g. a session appearing after reconnect) can update lastSelectedSessionIds
   // after navigation has already completed, and we need to react to those changes too.
   $effect(() => {
+    // A small screen shows one pane, so there this page is the list and the back link comes here.
+    if (!window.matchMedia('(min-width: 48rem)').matches) return;
+
     const projectId = page.params.projectId;
     if (!projectId) {
       return;
@@ -23,6 +26,6 @@
   });
 </script>
 
-<div class="flex flex-1 items-center justify-center">
+<div class="flex h-full flex-1 items-center justify-center">
   <p class="text-muted-foreground">Select a session to view its transcript</p>
 </div>

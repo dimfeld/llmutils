@@ -41,24 +41,25 @@
       </svelte:boundary>
     </FloatingWindow>
   {/each}
-
-  {#if [...windows.windows.values()].some((entry) => entry.minimized)}
-    <nav
-      aria-label="Minimized sessions"
-      class="pointer-events-auto fixed inset-x-0 bottom-0 z-40 flex gap-2 overflow-x-auto border-t border-border bg-background p-2"
-    >
-      {#each [...windows.windows.values()].filter((entry) => entry.minimized) as entry (entry.connectionId)}
-        {@const session = sessions.sessions.get(entry.connectionId)}
-        <button
-          type="button"
-          class="shrink-0 rounded border border-border px-3 py-2 text-sm"
-          onclick={() => windows.open(entry.connectionId)}
-        >
-          {session && sessions.hasSessionAttention(session) ? '● ' : ''}{session
-            ? formatSessionWindowTitle(session.sessionInfo)
-            : 'Session'}
-        </button>
-      {/each}
-    </nav>
-  {/if}
 </div>
+
+<!-- In the page flow, so that it does not cover the message box or the navigation. -->
+{#if [...windows.windows.values()].some((entry) => entry.minimized)}
+  <nav
+    aria-label="Minimized sessions"
+    class="relative z-40 flex shrink-0 gap-2 overflow-x-auto border-t border-border bg-background p-2"
+  >
+    {#each [...windows.windows.values()].filter((entry) => entry.minimized) as entry (entry.connectionId)}
+      {@const session = sessions.sessions.get(entry.connectionId)}
+      <button
+        type="button"
+        class="shrink-0 rounded border border-border px-3 py-2 text-sm"
+        onclick={() => windows.open(entry.connectionId)}
+      >
+        {session && sessions.hasSessionAttention(session) ? '● ' : ''}{session
+          ? formatSessionWindowTitle(session.sessionInfo)
+          : 'Session'}
+      </button>
+    {/each}
+  </nav>
+{/if}

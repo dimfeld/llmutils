@@ -91,10 +91,8 @@
 <a
   {href}
   data-list-item-id={session.connectionId}
-  class="group block rounded-md px-3 py-2 transition-colors
-    {selected
-    ? 'bg-blue-50 ring-1 ring-blue-200 dark:bg-blue-900/30 dark:ring-blue-700'
-    : 'hover:bg-gray-50 dark:hover:bg-gray-800'}"
+  class="group block rounded-lg px-3 py-2.5 transition-colors
+    {selected ? 'bg-muted' : 'hover:bg-muted/50'}"
 >
   <div class="flex items-center gap-2">
     <span class="h-2 w-2 shrink-0 rounded-full {statusDotClass}"></span>
@@ -138,7 +136,7 @@
     <div class="mt-1 flex justify-end">
       <button
         type="button"
-        class="rounded px-1.5 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-gray-200 hover:text-foreground dark:hover:bg-gray-700"
+        class="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 pointer-coarse:border pointer-coarse:border-border pointer-coarse:px-3 pointer-coarse:py-1.5 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100"
         onclick={handleDismiss}
       >
         Dismiss

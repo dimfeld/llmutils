@@ -35,13 +35,16 @@
   class="overflow-y-auto"
   {detailActive}
   detailClass="overflow-hidden"
+  showBackBar={false}
 >
-  <div class="flex items-center justify-between border-b border-border px-3 py-2">
+  <div
+    class="sticky top-0 z-10 flex min-h-11 items-center justify-between border-b border-border bg-background px-3 py-1.5"
+  >
     <div class="flex items-center gap-2">
-      <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Sessions</h3>
+      <h3 class="text-sm font-semibold text-foreground">Sessions</h3>
       {#if hasInactiveSessions}
         <button
-          class="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+          class="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:py-2"
           onclick={() => sessionManager.dismissInactiveSessions()}
           title="Clear inactive sessions (Alt/Option+C)"
         >

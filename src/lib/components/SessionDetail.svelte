@@ -1,5 +1,7 @@
 <script lang="ts">
   import AppWindow from '@lucide/svelte/icons/app-window';
+  import ArrowDown from '@lucide/svelte/icons/arrow-down';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
   import FileDiff from '@lucide/svelte/icons/file-diff';
@@ -29,6 +31,7 @@
   } from '$lib/utils/keyboard_shortcuts.js';
   import PromptRenderer from './PromptRenderer.svelte';
   import MessageInput from './MessageInput.svelte';
+  import SessionOverflowMenu from './SessionOverflowMenu.svelte';
   import Terminal from './Terminal.svelte';
   import PlanContentPane from './PlanContentPane.svelte';
   import SessionPrDiffPane from './SessionPrDiffPane.svelte';
@@ -53,6 +56,7 @@
   import { afterNavigate, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { getPlanTaskCounts } from '$lib/remote/plan_task_counts.remote.js';
   import { getPlanAttentionState } from '$lib/remote/plan_attention_state.remote.js';
   import { startAgent } from '$lib/remote/plan_actions.remote.js';
@@ -64,7 +68,16 @@
 
   import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
   const windows = useSessionWindows();
-  let { session, floating = false }: { session: SessionData; floating?: boolean } = $props();
+  let {
+    session,
+    floating = false,
+    backHref,
+  }: {
+    session: SessionData;
+    floating?: boolean;
+    /** Where the back link on a small screen goes. Without it there is no back link. */
+    backHref?: string;
+  } = $props();
   const sessionManager = useSessionManager();
   // Track the id separately so that new session objects for the same session do not
   // close and reopen the transcript stream.
@@ -78,6 +91,7 @@
   let autoScroll = $state(true);
   let confirmingEndSession = $state(false);
   let endSessionTriggerButton: HTMLButtonElement | undefined = $state();
+  let overflowTrigger = $state<HTMLElement | null>(null);
   let confirmEndSessionButton: HTMLButtonElement | undefined = $state();
   let startingAgent = $state(false);
   let startedAgentStatus: 'started' | 'already_running' | null = $state(null);
@@ -130,21 +144,58 @@
     clearStartedAgentTimeout();
   });
 
+  /** The last message when the user scrolled up, to show if there are newer ones. */
+  let lastSeenMessageId = $state<string | undefined>();
+
   // Track whether user is near the bottom of the scroll area
-  function handleScroll() {
-    if (!scrollContainer || isProgrammaticallyScrolled) return;
+  function updateAutoScroll(): void {
+    if (!scrollContainer) return;
     const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
     // Consider "at bottom" if within 50px of the bottom
-    autoScroll = scrollHeight - scrollTop - clientHeight < 50;
+    const atBottom = scrollHeight - scrollTop - clientHeight < 50;
+    if (autoScroll && !atBottom) lastSeenMessageId = visibleMessages.at(-1)?.id;
+    autoScroll = atBottom;
+  }
+
+  function handleScroll() {
+    if (!isProgrammaticallyScrolled) updateAutoScroll();
   }
 
   function handleScrollEnd() {
-    if (!scrollContainer) return;
+    if (isProgrammaticallyScrolled && scrollContainer) {
+      const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
+      // Messages that were off screen had an estimated height, so the bottom can move during the
+      // scroll. Follow it until the scroll ends at the real bottom.
+      if (scrollHeight - scrollTop - clientHeight >= 50) {
+        scrollContainer.scrollTo({ top: scrollHeight, behavior: 'instant' });
+        return;
+      }
+    }
     isProgrammaticallyScrolled = false;
+    updateAutoScroll();
+  }
 
-    const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-    // Consider "at bottom" if within 50px of the bottom
-    autoScroll = scrollHeight - scrollTop - clientHeight < 50;
+  // The user takes over from a smooth scroll. Also, older Safari versions have no scrollend event,
+  // so without this the transcript would always jump back to the bottom there.
+  function handleUserScroll(): void {
+    isProgrammaticallyScrolled = false;
+  }
+
+  function scrollToLatest(behavior: ScrollBehavior): void {
+    if (!scrollContainer) return;
+    autoScroll = true;
+    isProgrammaticallyScrolled = true;
+    scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior });
+  }
+
+  // The on-screen keyboard, a prompt, or a longer draft makes the transcript smaller. Keep the
+  // latest message visible then.
+  function keepLatestVisible(node: HTMLElement): () => void {
+    const observer = new ResizeObserver(() => {
+      if (untrack(() => autoScroll)) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
   }
 
   // Auto-scroll to bottom when new messages arrive and autoScroll is enabled
@@ -285,19 +336,36 @@
   let showToolCalls = $derived(
     uiState.getSessionState(session.connectionId).showToolCalls ?? false
   );
+  const expandedToolGroups = new SvelteSet<string>();
+
+  function toggleToolGroup(messageId: string): void {
+    if (!expandedToolGroups.delete(messageId)) expandedToolGroups.add(messageId);
+    // Keep the opened group in view instead of a jump to the latest message.
+    lastSeenMessageId = visibleMessages.at(-1)?.id;
+    autoScroll = false;
+    void tick().then(updateAutoScroll);
+  }
+
   // Plain variable, not state: it only lets each run reuse objects from the previous run.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   let previousVisibleMessagesById = new Map<string, DisplayMessage>();
   let visibleMessages = $derived.by(() => {
     const next = reuseUnchangedMessages(
       mergeConsecutiveOutputMessages(
-        summarizeHiddenToolCalls(session.messages, showLifecycleOutput, showToolCalls)
+        summarizeHiddenToolCalls(
+          session.messages,
+          showLifecycleOutput,
+          showToolCalls,
+          expandedToolGroups
+        )
       ),
       previousVisibleMessagesById
     );
     previousVisibleMessagesById = new Map(next.map((message) => [message.id, message]));
     return next;
   });
+
+  let hasNewerMessages = $derived(!autoScroll && visibleMessages.at(-1)?.id !== lastSeenMessageId);
 
   // This ensures that we do layout on the final messages, which helps autoscroll to continue to work when adding new
   // messages.
@@ -329,7 +397,11 @@
   async function handleCancelEndSession() {
     confirmingEndSession = false;
     await tick();
-    endSessionTriggerButton?.focus();
+    // Only one of these shows, because the header has a wide and a narrow layout.
+    (endSessionTriggerButton?.checkVisibility()
+      ? endSessionTriggerButton
+      : overflowTrigger
+    )?.focus();
   }
 
   function handleWindowKeydown(event: KeyboardEvent): void {
@@ -499,6 +571,15 @@
     return Number.isNaN(date.getTime()) ? isoString : date.toLocaleString();
   }
 
+  async function handleCopyTranscript(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(exportSessionAsMarkdown(session));
+      toast.success('Copied to clipboard');
+    } catch (err) {
+      toast.error(`Failed to copy: ${(err as Error).message}`);
+    }
+  }
+
   function handleDownloadTranscript() {
     try {
       const markdown = exportSessionAsMarkdown(session);
@@ -520,18 +601,70 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div bind:this={root} class="flex h-full min-h-0 w-full flex-col overflow-hidden">
-  <!-- Session header -->
-  <div class="shrink-0 border-b border-border px-4 py-3">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="flex max-w-full min-w-0 flex-[1_0_auto] items-center gap-3">
-        <span
-          class="h-2.5 w-2.5 shrink-0 rounded-full {statusDotClass}"
-          aria-label={statusText}
-          role="img"
-        ></span>
+  {#snippet sessionInfoList()}
+    <dl class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+      <dt class="text-muted-foreground">Started</dt>
+      <dd class="text-foreground">{formatAbsoluteTime(session.connectedAt)}</dd>
+      <dt class="text-muted-foreground">Ended</dt>
+      <dd class="text-foreground">
+        {session.disconnectedAt ? formatAbsoluteTime(session.disconnectedAt) : 'Still running'}
+      </dd>
+      <dt class="text-muted-foreground">Build</dt>
+      <dd class="text-foreground">
+        {session.sessionInfo.buildSha ?? 'Unknown'}{session.sessionInfo.buildTime
+          ? ` (${formatAbsoluteTime(session.sessionInfo.buildTime)})`
+          : ''}
+      </dd>
+      <dt class="text-muted-foreground">Binary</dt>
+      <dd class="break-all text-foreground">
+        {session.sessionInfo.binaryPath ?? 'Unknown'}
+      </dd>
+    </dl>
+  {/snippet}
+  {#snippet visibilityOptions()}
+    <label class="flex items-center gap-2 text-sm pointer-coarse:min-h-9">
+      <input
+        type="checkbox"
+        class="size-4 accent-primary"
+        checked={!showLifecycleOutput}
+        onchange={handleToggleLifecycleOutput}
+      />
+      Hide lifecycle commands
+    </label>
+    <label class="flex items-center gap-2 text-sm pointer-coarse:min-h-9">
+      <input
+        type="checkbox"
+        class="size-4 accent-primary"
+        checked={!showToolCalls}
+        onchange={() =>
+          uiState.setSessionState(session.connectionId, { showToolCalls: !showToolCalls })}
+      />
+      Hide tool calls
+    </label>
+    <p class="text-xs text-muted-foreground">Tim agent tool calls stay visible.</p>
+  {/snippet}
+
+  <!-- Session header. It is a container, because a floating window can also be narrow. -->
+  <div class="@container shrink-0 border-b border-border px-2 py-2 md:px-4">
+    <div class="flex items-center gap-2">
+      {#if backHref}
+        <a
+          href={backHref}
+          class="-mr-1 flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground md:hidden"
+          aria-label="Back to Sessions"
+        >
+          <ChevronLeft class="size-6" aria-hidden="true" />
+        </a>
+      {/if}
+      <span
+        class="size-2.5 shrink-0 rounded-full {statusDotClass}"
+        aria-label={statusText}
+        role="img"
+      ></span>
+      <div class="min-w-0 flex-1">
         {#if renaming}
           <input
-            class="min-w-0 rounded border border-gray-300 bg-white px-2 py-0.5 text-lg font-semibold text-foreground focus:border-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900"
+            class="w-full min-w-0 rounded border border-input bg-background px-2 py-0.5 text-base font-semibold text-foreground focus:border-ring focus:outline-none"
             aria-label="Session name"
             placeholder={sessionDisplayName({ ...session.sessionInfo, customTitle: undefined })}
             maxlength={200}
@@ -550,245 +683,185 @@
             onblur={() => void saveRename()}
           />
         {:else}
-          <h2 class="truncate text-lg font-semibold text-foreground">
-            {sessionDisplayName(session.sessionInfo)}
-          </h2>
-          <button
-            type="button"
-            class="shrink-0 rounded p-1 text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            aria-label="Rename session"
-            title="Rename session"
-            onclick={startRename}
-          >
-            <Pencil class="h-3.5 w-3.5" />
-          </button>
-        {/if}
-        {#if displayPlan.title || displayPlan.id != null}
-          {#snippet planText()}
-            {#if displayPlan.id != null}
-              #{displayPlan.id}
-            {/if}
-            {displayPlan.title ?? ''}
-          {/snippet}
-          {#if planLink}
-            <a
-              href={planLink}
-              class="truncate text-sm text-muted-foreground hover:text-foreground hover:underline"
-            >
-              {@render planText()}
-            </a>
-          {:else}
-            <span class="truncate text-sm text-muted-foreground">
-              {@render planText()}
-            </span>
-          {/if}
-          {#if taskCounts && taskCounts.total > 0}
-            <span class="text-xs text-muted-foreground tabular-nums">
-              {taskCounts.done}/{taskCounts.total}
-            </span>
-          {/if}
-        {/if}
-        {#if session.sessionInfo.linkedPrNumber != null || session.sessionInfo.linkedPrUrl}
-          {#snippet prText()}
-            {#if session.sessionInfo.linkedPrNumber != null}
-              PR #{session.sessionInfo.linkedPrNumber}
-            {:else}
-              PR
-            {/if}
-            {session.sessionInfo.linkedPrTitle ? ` ${session.sessionInfo.linkedPrTitle}` : ''}
-          {/snippet}
-          {#if prLink}
-            <a
-              href={prLink}
-              class="truncate text-sm text-muted-foreground hover:text-foreground hover:underline"
-            >
-              {@render prText()}
-            </a>
-          {:else}
-            <span class="truncate text-sm text-muted-foreground">
-              {@render prText()}
-            </span>
-          {/if}
-        {/if}
-        {#if session.sessionInfo.returnTo}
-          <a
-            href={session.sessionInfo.returnTo}
-            class="truncate text-sm text-muted-foreground hover:text-foreground hover:underline"
-          >
-            Return to review guide
-          </a>
-        {/if}
-        <span class="text-xs text-muted-foreground">{statusText}</span>
-      </div>
-
-      <div class="ml-auto flex shrink-0 items-center gap-2">
-        {#if showEndSession}
-          {#if confirmingEndSession}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <div
-              role="alertdialog"
-              aria-label="Confirm end session"
-              tabindex="-1"
-              class="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-100"
-              onkeydown={handleConfirmationKeydown}
-            >
-              <span>End this running session?</span>
-              <button
-                type="button"
-                class="rounded bg-red-600 px-2 py-1 font-medium text-white transition-colors hover:bg-red-700"
-                onclick={handleForceEndSession}
-              >
-                Force End
-              </button>
-              <button
-                type="button"
-                class="rounded bg-red-600 px-2 py-1 font-medium text-white transition-colors hover:bg-red-700"
-                onclick={handleConfirmEndSession}
-                bind:this={confirmEndSessionButton}
-              >
-                End Session
-              </button>
-              <button
-                type="button"
-                class="rounded px-2 py-1 text-red-900 transition-colors hover:bg-red-100 dark:text-red-100 dark:hover:bg-red-900/40"
-                onclick={handleCancelEndSession}
-              >
-                Cancel
-              </button>
-            </div>
-          {:else}
+          <div class="flex items-center gap-1">
+            <h2 class="truncate text-base leading-6 font-semibold text-foreground">
+              {sessionDisplayName(session.sessionInfo)}
+            </h2>
             <button
               type="button"
-              class="rounded border border-red-200 px-2 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
+              class="hidden shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground @xl:block"
+              aria-label="Rename session"
+              title="Rename session"
+              onclick={startRename}
+            >
+              <Pencil class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        {/if}
+        <div class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <span class="shrink-0">{statusText}</span>
+          {#if displayPlan.title || displayPlan.id != null}
+            {#snippet planText()}
+              {#if displayPlan.id != null}
+                #{displayPlan.id}
+              {/if}
+              {displayPlan.title ?? ''}
+            {/snippet}
+            {#if planLink}
+              <a
+                href={planLink}
+                class="truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                {@render planText()}
+              </a>
+            {:else}
+              <span class="truncate text-xs text-muted-foreground">
+                {@render planText()}
+              </span>
+            {/if}
+            {#if taskCounts && taskCounts.total > 0}
+              <span class="text-xs text-muted-foreground tabular-nums">
+                {taskCounts.done}/{taskCounts.total}
+              </span>
+            {/if}
+          {/if}
+          {#if session.sessionInfo.linkedPrNumber != null || session.sessionInfo.linkedPrUrl}
+            {#snippet prText()}
+              {#if session.sessionInfo.linkedPrNumber != null}
+                PR #{session.sessionInfo.linkedPrNumber}
+              {:else}
+                PR
+              {/if}
+              {session.sessionInfo.linkedPrTitle ? ` ${session.sessionInfo.linkedPrTitle}` : ''}
+            {/snippet}
+            {#if prLink}
+              <a
+                href={prLink}
+                class="truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                {@render prText()}
+              </a>
+            {:else}
+              <span class="truncate text-xs text-muted-foreground">
+                {@render prText()}
+              </span>
+            {/if}
+          {/if}
+          {#if session.sessionInfo.returnTo}
+            <a
+              href={session.sessionInfo.returnTo}
+              class="truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+            >
+              Return to review guide
+            </a>
+          {/if}
+          {#if session.sessionInfo.workspacePath}
+            <span
+              class="hidden min-w-0 flex-1 truncate @2xl:inline"
+              title={session.sessionInfo.workspacePath}>{session.sessionInfo.workspacePath}</span
+            >
+          {/if}
+        </div>
+      </div>
+
+      <div class="flex shrink-0 items-center">
+        {#if showEndSession}
+          <div class="hidden @xl:block">
+            <button
+              type="button"
+              class="mr-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
               onclick={handleRequestEndSession}
               bind:this={endSessionTriggerButton}
               title="End Session (⌘E)"
             >
               End Session
             </button>
-          {/if}
+          </div>
         {/if}
-
-        <CopyButton
-          text={exportSessionAsMarkdown(session)}
-          mode="icon"
-          iconClass="size-4"
-          className="rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:opacity-50 dark:hover:bg-gray-800"
-          ariaLabel="Copy transcript to clipboard"
-          title="Copy transcript to clipboard"
-          disabled={!hasMessages}
-          onCopyError={(message) => toast.error(`Failed to copy: ${message}`)}
-          onCopied={() => toast.success('Copied to clipboard')}
-        />
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props })}
-              {@const buttonProps = mergeProps(
-                {
-                  type: 'button',
-                  class:
-                    'rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:opacity-50 dark:hover:bg-gray-800',
-                  onclick: handleDownloadTranscript,
-                  disabled: !hasMessages,
-                  'aria-label': 'Download transcript',
-                },
-                props
-              ) as HTMLButtonAttributes}
-              <button {...buttonProps}>
-                <Download class="size-4" />
-              </button>
-            {/snippet}
-          </Tooltip.Trigger>
-          <Tooltip.Content sideOffset={8}>Download transcript</Tooltip.Content>
-        </Tooltip.Root>
-
-        <Popover>
-          <PopoverTrigger
-            openOnHover
-            openDelay={150}
-            closeDelay={100}
-            class="rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            aria-label="Session info"
-            title="Session info"
-          >
-            <Info class="size-4" />
-          </PopoverTrigger>
-          <PopoverContent align="end" class="w-80 text-xs">
-            <dl class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
-              <dt class="text-muted-foreground">Started</dt>
-              <dd class="text-foreground">{formatAbsoluteTime(session.connectedAt)}</dd>
-              <dt class="text-muted-foreground">Ended</dt>
-              <dd class="text-foreground">
-                {session.disconnectedAt
-                  ? formatAbsoluteTime(session.disconnectedAt)
-                  : 'Still running'}
-              </dd>
-              <dt class="text-muted-foreground">Build</dt>
-              <dd class="text-foreground">
-                {session.sessionInfo.buildSha ?? 'Unknown'}{session.sessionInfo.buildTime
-                  ? ` (${formatAbsoluteTime(session.sessionInfo.buildTime)})`
-                  : ''}
-              </dd>
-              <dt class="text-muted-foreground">Binary</dt>
-              <dd class="break-all text-foreground">
-                {session.sessionInfo.binaryPath ?? 'Unknown'}
-              </dd>
-            </dl>
-          </PopoverContent>
-        </Popover>
-
-        {#if windows && !floating}
+        <div class="hidden items-center @xl:flex">
+          <CopyButton
+            text={exportSessionAsMarkdown(session)}
+            mode="icon"
+            iconClass="size-4"
+            className="app-bar-button disabled:opacity-50"
+            ariaLabel="Copy transcript to clipboard"
+            title="Copy transcript to clipboard"
+            disabled={!hasMessages}
+            onCopyError={(message) => toast.error(`Failed to copy: ${message}`)}
+            onCopied={() => toast.success('Copied to clipboard')}
+          />
           <Tooltip.Root>
             <Tooltip.Trigger>
               {#snippet child({ props })}
                 {@const buttonProps = mergeProps(
                   {
                     type: 'button',
-                    class:
-                      'rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800',
-                    onclick: () => windows.open(session.connectionId),
-                    'aria-label': 'Pop out into a window',
+                    class: 'app-bar-button disabled:opacity-50',
+                    onclick: handleDownloadTranscript,
+                    disabled: !hasMessages,
+                    'aria-label': 'Download transcript',
                   },
                   props
                 ) as HTMLButtonAttributes}
                 <button {...buttonProps}>
-                  <AppWindow class="size-4" />
+                  <Download class="size-4" />
                 </button>
               {/snippet}
             </Tooltip.Trigger>
-            <Tooltip.Content sideOffset={8}>Pop out into a window</Tooltip.Content>
+            <Tooltip.Content sideOffset={8}>Download transcript</Tooltip.Content>
           </Tooltip.Root>
-        {/if}
 
-        <Popover>
-          <PopoverTrigger
-            class="rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            aria-label="Message visibility"
-            title="Message visibility"
-          >
-            <Wrench class="size-4" />
-          </PopoverTrigger>
-          <PopoverContent align="end" class="w-64 space-y-3 text-sm">
-            <label class="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={!showLifecycleOutput}
-                onchange={handleToggleLifecycleOutput}
-              />
-              Hide lifecycle commands
-            </label>
-            <label class="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={!showToolCalls}
-                onchange={() =>
-                  uiState.setSessionState(session.connectionId, { showToolCalls: !showToolCalls })}
-              />
-              Hide tool calls
-            </label>
-            <p class="text-xs text-muted-foreground">Tim agent tool calls stay visible.</p>
-          </PopoverContent>
-        </Popover>
+          <Popover>
+            <PopoverTrigger
+              openOnHover
+              openDelay={150}
+              closeDelay={100}
+              class="app-bar-button"
+              aria-label="Session info"
+              title="Session info"
+            >
+              <Info class="size-4" />
+            </PopoverTrigger>
+            <PopoverContent align="end" class="w-80 text-xs">
+              {@render sessionInfoList()}
+            </PopoverContent>
+          </Popover>
+
+          {#if windows && !floating}
+            <Tooltip.Root>
+              <Tooltip.Trigger>
+                {#snippet child({ props })}
+                  {@const buttonProps = mergeProps(
+                    {
+                      type: 'button',
+                      class: 'app-bar-button',
+                      onclick: () => windows.open(session.connectionId),
+                      'aria-label': 'Pop out into a window',
+                    },
+                    props
+                  ) as HTMLButtonAttributes}
+                  <button {...buttonProps}>
+                    <AppWindow class="size-4" />
+                  </button>
+                {/snippet}
+              </Tooltip.Trigger>
+              <Tooltip.Content sideOffset={8}>Pop out into a window</Tooltip.Content>
+            </Tooltip.Root>
+          {/if}
+
+          <Popover>
+            <PopoverTrigger
+              class="app-bar-button"
+              aria-label="Message visibility"
+              title="Message visibility"
+            >
+              <Wrench class="size-4" />
+            </PopoverTrigger>
+            <PopoverContent align="end" class="w-64 space-y-3 text-sm">
+              {@render visibilityOptions()}
+            </PopoverContent>
+          </Popover>
+        </div>
         {#if prDiffUrl}
           <Tooltip.Root>
             <Tooltip.Trigger>
@@ -796,10 +869,7 @@
                 {@const buttonProps = mergeProps(
                   {
                     type: 'button',
-                    class: [
-                      'rounded p-1 transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800',
-                      prDiffOpen ? 'bg-muted text-foreground' : 'text-muted-foreground',
-                    ],
+                    class: ['app-bar-button', prDiffOpen && 'bg-muted text-foreground'],
                     onclick: () => void togglePrDiff(!prDiffOpen),
                     'aria-label': 'PR diff',
                     'aria-pressed': prDiffOpen,
@@ -824,8 +894,7 @@
                 {@const buttonProps = mergeProps(
                   {
                     type: 'button',
-                    class:
-                      'rounded p-1 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800',
+                    class: 'app-bar-button',
                     onclick: handleTogglePlanPane,
                     'aria-label': planPaneLabel,
                   },
@@ -845,28 +914,62 @@
             </Tooltip.Content>
           </Tooltip.Root>
         {/if}
+        <SessionOverflowMenu
+          bind:trigger={overflowTrigger}
+          class="@xl:hidden"
+          {hasMessages}
+          canEnd={showEndSession}
+          onRename={startRename}
+          onCopy={() => void handleCopyTranscript()}
+          onDownload={handleDownloadTranscript}
+          onEnd={() => void handleRequestEndSession()}
+          {visibilityOptions}
+          info={sessionInfoList}
+        />
       </div>
     </div>
-    {#if session.sessionInfo.workspacePath || showRunAgent || (planAttentionState && attentionReasons.length > 0)}
+    {#if showEndSession && confirmingEndSession}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class={[
-          'mt-1 min-w-0 items-center justify-between gap-2',
-          showRunAgent || (planAttentionState && attentionReasons.length > 0)
-            ? 'flex'
-            : 'hidden sm:flex',
-        ]}
+        role="alertdialog"
+        aria-label="Confirm end session"
+        tabindex="-1"
+        class="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-100"
+        onkeydown={handleConfirmationKeydown}
       >
-        {#if session.sessionInfo.workspacePath}
-          <span class="hidden truncate text-xs text-muted-foreground sm:inline"
-            >{session.sessionInfo.workspacePath}</span
-          >
-        {/if}
-        <div class="flex shrink-0 items-center gap-2">
+        <span class="mr-auto basis-full @xl:basis-auto">End this running session?</span>
+        <button
+          type="button"
+          class="rounded-md bg-red-600 px-3 py-1.5 font-medium text-white transition-colors hover:bg-red-700"
+          onclick={handleForceEndSession}
+        >
+          Force End
+        </button>
+        <button
+          type="button"
+          class="rounded-md bg-red-600 px-3 py-1.5 font-medium text-white transition-colors hover:bg-red-700"
+          onclick={handleConfirmEndSession}
+          bind:this={confirmEndSessionButton}
+        >
+          End Session
+        </button>
+        <button
+          type="button"
+          class="rounded-md px-3 py-1.5 text-red-900 transition-colors hover:bg-red-100 dark:text-red-100 dark:hover:bg-red-900/40"
+          onclick={handleCancelEndSession}
+        >
+          Cancel
+        </button>
+      </div>
+    {/if}
+    {#if showRunAgent || (planAttentionState && attentionReasons.length > 0)}
+      <div class="mt-1.5 flex min-w-0 justify-end">
+        <div class="flex flex-wrap items-center justify-end gap-2">
           {#if showRunAgent}
             {#if startingAgent}
               <button
                 type="button"
-                class="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                class="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-600"
                 disabled
               >
                 Starting...
@@ -878,7 +981,7 @@
             {:else}
               <button
                 type="button"
-                class="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                class="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-600"
                 onclick={handleRunAgent}
               >
                 Run Agent
@@ -903,41 +1006,6 @@
     {/if}
   </div>
 
-  {#if showProcessSection}
-    <div class="shrink-0 border-b border-border px-4 py-1.5">
-      <button
-        type="button"
-        class="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-        onclick={handleToggleProcessList}
-        aria-expanded={processListExpanded}
-        aria-controls="session-process-list-{session.connectionId}"
-      >
-        <ChevronRight
-          class={['size-3.5 transition-transform', processListExpanded && 'rotate-90']}
-          aria-hidden="true"
-        />
-        <span class="font-medium">Processes</span>
-        {#if processTreeLoading}
-          {#if !processListExpanded}
-            <span role="status">Loading processes…</span>
-          {/if}
-        {:else}
-          <span class="tabular-nums">({liveProcessCount})</span>
-        {/if}
-      </button>
-      {#if processListExpanded}
-        <div id="session-process-list-{session.connectionId}" class="pt-1">
-          <ProcessTree
-            processTree={session.processTree}
-            connectionId={session.connectionId}
-            sessionStatus={session.status}
-            loading={processTreeLoading}
-          />
-        </div>
-      {/if}
-    </div>
-  {/if}
-
   {#snippet messagesPane()}
     {#if session.pty}
       <!-- PTY sessions render a live interactive terminal instead of the message
@@ -951,11 +1019,71 @@
         />
       </div>
     {:else}
-      <!-- Prompt area (fixed above messages) -->
+      <div class="relative flex h-0 min-h-0 flex-1 flex-col">
+        <!-- Scrollable message list -->
+        <div
+          class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain focus:outline-none"
+          tabindex="0"
+          role="region"
+          aria-label="Messages"
+          bind:this={scrollContainer}
+          {@attach keepLatestVisible}
+          onscroll={handleScroll}
+          onscrollend={handleScrollEnd}
+          onwheel={handleUserScroll}
+          onkeydown={handleUserScroll}
+          onpointerdown={handleUserScroll}
+          ontouchmove={handleUserScroll}
+        >
+          <div class="mx-auto w-full max-w-4xl px-4 py-4">
+            {#if session.messages.length === 0}
+              <p class="py-8 text-center text-sm text-muted-foreground">No messages yet</p>
+            {:else if visibleMessages.length === 0}
+              <p class="py-8 text-center text-sm text-muted-foreground">
+                No messages to show.
+                {#if hasLifecycleOutput}
+                  {lifecycleMessageCount} lifecycle output {lifecycleMessageCount === 1
+                    ? 'message is'
+                    : 'messages are'} hidden.
+                {/if}
+              </p>
+            {:else}
+              {#each visibleMessages as message, index (message.id)}
+                <SessionMessage
+                  {message}
+                  disableContentVisibility={index >= fullRenderStartIndex}
+                  showTimestamp={timestampVisibility[index]}
+                  toolGroupExpanded={expandedToolGroups.has(message.id)}
+                  onToggleToolGroup={toggleToolGroup}
+                />
+              {/each}
+            {/if}
+          </div>
+        </div>
+
+        {#if !autoScroll && visibleMessages.length > 0}
+          <button
+            type="button"
+            class="absolute bottom-3 left-1/2 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-xs font-medium text-popover-foreground shadow-md hover:bg-muted pointer-coarse:h-11 pointer-coarse:px-4"
+            onclick={() => scrollToLatest('smooth')}
+          >
+            <ArrowDown class="size-4" aria-hidden="true" />
+            {hasNewerMessages ? 'New messages' : 'Jump to latest'}
+          </button>
+        {/if}
+      </div>
+
+      <!-- The prompt is next to the message box, below the messages that explain it. -->
       {#if !session.isReplaying && activePrompt}
-        <div class="max-h-1/2 overflow-y-auto">
+        <div
+          class="max-h-[60%] shrink-0 overflow-y-auto border-t border-border bg-muted/40"
+          role="region"
+          aria-label="Agent prompt"
+        >
           {#if queuedPromptCount > 0}
-            <div class="border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+            <div
+              class="mx-auto w-full max-w-4xl px-4 pt-2 text-xs text-muted-foreground tabular-nums"
+            >
               {queuedPromptCount} more pending
             </div>
           {/if}
@@ -965,74 +1093,94 @@
         </div>
       {/if}
 
-      <!-- Scrollable message list -->
-      <div
-        class="h-0 min-h-0 flex-1 overflow-y-auto bg-gray-900 p-4 font-mono text-sm focus:outline-none"
-        tabindex="0"
-        role="region"
-        aria-label="Messages"
-        bind:this={scrollContainer}
-        onscroll={handleScroll}
-        onscrollend={handleScrollEnd}
-      >
-        {#if session.messages.length === 0}
-          <p class="text-gray-500">No messages yet</p>
-        {:else if visibleMessages.length === 0}
-          <p class="text-gray-500">
-            No messages to show.
-            {#if hasLifecycleOutput}
-              {lifecycleMessageCount} lifecycle output {lifecycleMessageCount === 1
-                ? 'message is'
-                : 'messages are'} hidden.
-            {/if}
-          </p>
-        {:else}
-          {#each visibleMessages as message, index (message.id)}
-            <SessionMessage
-              {message}
-              disableContentVisibility={index >= fullRenderStartIndex}
-              showTimestamp={timestampVisibility[index]}
-            />
-          {/each}
-        {/if}
-      </div>
-
       <!-- Message input bar (hidden when offline or non-interactive) -->
       {#if showInput}
         <div class="shrink-0">
-          <MessageInput connectionId={session.connectionId} />
+          <MessageInput
+            connectionId={session.connectionId}
+            onSent={() => scrollToLatest('smooth')}
+          />
         </div>
+      {:else}
+        <div class="h-[var(--safe-bottom)] shrink-0"></div>
       {/if}
     {/if}
   {/snippet}
 
-  {#if sidePane}
-    <!-- When only one pane fits, a toggle selects which pane shows. -->
+  {#if showProcessSection || sidePane}
     <div
       class={[
-        'flex shrink-0 gap-1 border-b border-border px-4 py-1.5',
-        sidePane === 'plan' && 'lg:hidden',
-        sidePane === 'diff' && diffFitsBeside && 'hidden',
+        'shrink-0 border-b border-border px-3 py-1 md:px-4',
+        !showProcessSection && sidePane === 'plan' && 'lg:hidden',
+        !showProcessSection && sidePane === 'diff' && diffFitsBeside && 'hidden',
       ]}
-      role="group"
-      aria-label="Visible pane"
     >
-      {#each ['transcript', sidePane] as const as pane (pane)}
-        {@const selected = pane === shownPane}
-        <button
-          type="button"
-          class={[
-            'rounded px-2 py-0.5 text-xs font-medium transition-colors',
-            selected ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
-          ]}
-          aria-pressed={selected}
-          onclick={() => handleSelectNarrowScreenPane(pane)}
-        >
-          {NARROW_SCREEN_PANE_LABELS[pane]}
-        </button>
-      {/each}
+      <div class="flex items-center justify-between gap-3">
+        {#if sidePane}
+          <!-- When only one pane fits, a toggle selects which pane shows. -->
+          <div
+            class={[
+              'flex shrink-0 gap-0.5 rounded-lg bg-muted p-0.5',
+              sidePane === 'plan' && 'lg:hidden',
+              sidePane === 'diff' && diffFitsBeside && 'hidden',
+            ]}
+            role="group"
+            aria-label="Visible pane"
+          >
+            {#each ['transcript', sidePane] as const as pane (pane)}
+              {@const selected = pane === shownPane}
+              <button
+                type="button"
+                class={[
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors pointer-coarse:py-1.5',
+                  selected
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                ]}
+                aria-pressed={selected}
+                onclick={() => handleSelectNarrowScreenPane(pane)}
+              >
+                {NARROW_SCREEN_PANE_LABELS[pane]}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if showProcessSection}
+          <button
+            type="button"
+            class="-mx-1.5 flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            onclick={handleToggleProcessList}
+            aria-expanded={processListExpanded}
+            aria-controls="session-process-list-{session.connectionId}"
+          >
+            <ChevronRight
+              class={['size-3.5 transition-transform', processListExpanded && 'rotate-90']}
+              aria-hidden="true"
+            />
+            <span class="font-medium">Processes</span>
+            {#if processTreeLoading}
+              {#if !processListExpanded}
+                <span role="status">Loading processes…</span>
+              {/if}
+            {:else}
+              <span class="tabular-nums">({liveProcessCount})</span>
+            {/if}
+          </button>
+        {/if}
+      </div>
+      {#if showProcessSection && processListExpanded}
+        <div id="session-process-list-{session.connectionId}" class="pt-1">
+          <ProcessTree
+            processTree={session.processTree}
+            connectionId={session.connectionId}
+            sessionStatus={session.status}
+            loading={processTreeLoading}
+          />
+        </div>
+      {/if}
     </div>
   {/if}
+
   <!-- The transcript stays in the same element when a side pane opens or closes, so that a
        terminal does not reconnect. -->
   <div

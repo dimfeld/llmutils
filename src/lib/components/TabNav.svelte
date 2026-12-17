@@ -24,9 +24,9 @@
     {@const active = isActive(tab.slug)}
     <a
       href={projectUrl(projectId, tab.slug)}
-      class="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors md:px-3 {active
-        ? 'bg-white/20 text-white'
-        : 'text-gray-300 hover:bg-white/10 hover:text-white'}"
+      class="shrink-0 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors {active
+        ? 'bg-muted text-foreground'
+        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}"
       aria-current={active ? 'page' : undefined}
       title={tab.label}
     >

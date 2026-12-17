@@ -151,23 +151,23 @@
 {#snippet rowContent(item: EnrichedInboxItem)}
   {@const row = getInboxRowDisplay(item)}
   {@const KindIcon = ICON_COMPONENTS[row.kindIconKey]}
-  <div class="mt-0.5 shrink-0 text-gray-400">
+  <div class="mt-0.5 shrink-0 text-muted-foreground">
     <KindIcon class="size-4" />
   </div>
   <div class="min-w-0 flex-1">
     <div class="flex items-baseline gap-1.5">
-      <span class="truncate text-sm font-semibold text-gray-100" title={row.title}>
+      <span class="truncate text-sm font-semibold text-foreground" title={row.title}>
         {row.title}
       </span>
     </div>
-    <div class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-400">
+    <div class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
       <span>{row.kindLabel}</span>
       {#if row.countLabel}
         <span>·</span>
         <span>{row.countLabel}</span>
       {/if}
     </div>
-    <div class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500">
+    <div class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
       {#if row.subtitle}
         <span class="truncate">{row.subtitle}</span>
         <span>·</span>
@@ -180,7 +180,7 @@
 {#snippet markReadButton(item: EnrichedInboxItem)}
   <button
     type="button"
-    class="mt-1 shrink-0 rounded p-1 text-blue-300 transition-colors hover:bg-gray-600 hover:text-blue-200"
+    class="mt-1 shrink-0 rounded p-1 text-blue-700 transition-colors hover:bg-accent hover:underline dark:text-blue-300"
     aria-label="Mark notification as read"
     title="Mark as read"
     onclick={(event) => {
@@ -198,8 +198,8 @@
     openDelay={150}
     closeDelay={100}
     class={[
-      'flex items-center gap-1 rounded-md p-1.5 transition-colors hover:bg-white/10',
-      indicator.hasUnread ? 'text-blue-300' : 'text-gray-300',
+      'flex items-center gap-1 rounded-md p-2 transition-colors hover:bg-muted',
+      indicator.hasUnread ? 'text-blue-700 dark:text-blue-300' : 'text-muted-foreground',
     ]}
     aria-label={triggerLabel}
     title={triggerLabel}
@@ -214,14 +214,14 @@
 
   <PopoverContent
     align="end"
-    class="w-80 rounded-lg border border-gray-600 bg-gray-800 p-0 text-gray-200 shadow-xl"
+    class="w-80 rounded-lg border border-border bg-popover p-0 text-foreground shadow-xl"
   >
-    <div class="flex items-center justify-between border-b border-gray-700 px-3 py-2">
-      <h3 class="text-xs font-semibold tracking-wider text-gray-400 uppercase">Inbox</h3>
+    <div class="flex items-center justify-between border-b border-border px-3 py-2">
+      <h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Inbox</h3>
       {#if viewAllProjectId}
         <a
           href="/projects/{viewAllProjectId}/inbox"
-          class="text-xs text-blue-400 hover:text-blue-300"
+          class="text-xs text-blue-700 hover:underline dark:text-blue-400"
           onclick={handleViewAllLinkClick}
         >
           View all notifications
@@ -230,11 +230,11 @@
     </div>
 
     {#if queryError}
-      <div class="px-3 py-5 text-center text-sm text-red-300" role="alert">
+      <div class="px-3 py-5 text-center text-sm text-red-700 dark:text-red-300" role="alert">
         <p>Unable to load the inbox.</p>
         <button
           type="button"
-          class="mt-2 rounded border border-gray-600 px-2 py-1 text-xs text-gray-200 hover:bg-gray-700"
+          class="mt-2 rounded border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
           onclick={handleRetry}
           aria-label="Retry loading inbox"
         >
@@ -242,17 +242,17 @@
         </button>
       </div>
     {:else if showLoading}
-      <div class="px-3 py-6 text-center text-sm text-gray-400" aria-live="polite">
+      <div class="px-3 py-6 text-center text-sm text-muted-foreground" aria-live="polite">
         Loading inbox…
       </div>
     {:else if displayItems.length === 0}
-      <div class="px-3 py-6 text-center text-sm text-gray-400">All caught up</div>
+      <div class="px-3 py-6 text-center text-sm text-muted-foreground">All caught up</div>
     {:else}
       <div class="max-h-80 overflow-y-auto">
         {#each displayItems as item (item.id)}
           {#if item.viewHref?.external}
             <div
-              class="flex items-start gap-1 border-b border-gray-700/50 bg-gray-700/30 px-2 py-2 transition-colors last:border-b-0 hover:bg-gray-700/50"
+              class="flex items-start gap-1 border-b border-border bg-muted/30 px-2 py-2 transition-colors last:border-b-0 hover:bg-muted"
             >
               <a
                 href={item.viewHref.href}
@@ -267,7 +267,7 @@
             </div>
           {:else}
             <div
-              class="flex items-start gap-1 border-b border-gray-700/50 bg-gray-700/30 px-2 py-2 transition-colors last:border-b-0 hover:bg-gray-700/50"
+              class="flex items-start gap-1 border-b border-border bg-muted/30 px-2 py-2 transition-colors last:border-b-0 hover:bg-muted"
             >
               <button
                 type="button"
@@ -284,10 +284,10 @@
     {/if}
 
     {#if indicator.hasUnread}
-      <div class="border-t border-gray-700 px-3 py-2 text-center">
+      <div class="border-t border-border px-3 py-2 text-center">
         <button
           type="button"
-          class="text-xs text-blue-400 hover:text-blue-300"
+          class="text-xs text-blue-700 hover:underline dark:text-blue-400"
           onclick={handleMarkAllRead}
           aria-label="Mark all inbox items as read"
         >

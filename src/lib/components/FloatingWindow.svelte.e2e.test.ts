@@ -1,9 +1,12 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import Harness from './FloatingWindowTestHarness.svelte';
 
 describe('floating session windows', () => {
+  // The default size of the test viewport.
+  afterEach(() => page.viewport(414, 896));
+
   test('minimize and restore preserve draft input and reopening reuses the window', async () => {
     render(Harness);
     await page.getByRole('button', { name: 'Open first session' }).click();
@@ -37,7 +40,20 @@ describe('floating session windows', () => {
     expect(document.activeElement).toBe(panel);
   });
 
+  test('fills a small screen and has no resize control there', async () => {
+    await page.viewport(390, 800);
+    render(Harness);
+    await page.getByRole('button', { name: 'Open first session' }).click();
+    const panel = page.getByRole('region', { name: 'one', exact: true }).element();
+    const { left, top, width, height } = panel.getBoundingClientRect();
+    expect({ left, top, width, height }).toEqual({ left: 0, top: 0, width: 390, height: 800 });
+    await expect
+      .element(page.getByRole('button', { name: 'Resize one', includeHidden: true }))
+      .not.toBeVisible();
+  });
+
   test('keyboard controls move and resize the window', async () => {
+    await page.viewport(1024, 768);
     render(Harness);
     await page.getByRole('button', { name: 'Open first session' }).click();
     const panel = page
@@ -45,7 +61,6 @@ describe('floating session windows', () => {
       .element() as HTMLElement;
     const before = panel.getBoundingClientRect();
     const initialHeight = panel.offsetHeight;
-    // Make room to move even when the test viewport is narrower than the initial window.
     await page.getByRole('button', { name: 'Resize one' }).click();
     await userEvent.keyboard('{ArrowLeft}{ArrowUp}');
     expect(panel.getBoundingClientRect().width).toBe(before.width - 1);
