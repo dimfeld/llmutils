@@ -7,6 +7,7 @@
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
+  import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import type {
     EnrichedProjectPr,
     PrDraftPreparationSummary,
@@ -83,6 +84,12 @@
   );
 
   let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
+  /** The linked plans with a stored proof result. */
+  let proofPlans = $derived(
+    pr.linkedPlans.flatMap((plan) =>
+      plan.proof?.kind === 'result' ? [{ plan, proof: plan.proof }] : []
+    )
+  );
 
   let starting = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
   let launched = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
@@ -490,6 +497,22 @@
       />
     </div>
   {/if}
+
+  {#each proofPlans as { plan, proof } (plan.planUuid)}
+    <div class="flex min-w-0 flex-wrap items-center gap-x-2 pl-1" data-testid="shepherd-proof">
+      <ProofSummaryLine
+        summary={proof}
+        compact
+        href="/projects/{pr.projectId}/plans/{plan.planUuid}/artifacts"
+        title={proofPlans.length > 1 ? `Plan ${plan.planId}` : undefined}
+      />
+      {#if proof.openGaps > 0}
+        <span class="text-xs text-amber-700 dark:text-amber-300">
+          {proof.openGaps} open {proof.openGaps === 1 ? 'gap' : 'gaps'}
+        </span>
+      {/if}
+    </div>
+  {/each}
 
   {#if shepherded && preparation?.error}
     <p class="pl-1 text-xs break-words text-red-700 dark:text-red-400">{preparation.error}</p>

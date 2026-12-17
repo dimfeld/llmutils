@@ -2243,7 +2243,66 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 86,
+    // The draft preparation runs proof again for the tip PR of a batch: the state `proving` and
+    // the column `proof_started_at`. `state` has a CHECK constraint, so the table is rebuilt.
+    up: `SELECT 1;`,
+    afterUp: rebuildPrDraftPreparationWithProving,
+  },
 ];
+
+/** The current columns of `pr_draft_preparation`, in table order. */
+const PR_DRAFT_PREPARATION_COLUMNS = [
+  'pr_status_id',
+  'project_id',
+  'plan_uuid',
+  'batch_id',
+  'state',
+  'error',
+  'agent_ended_at',
+  'review_attempts',
+  'fix_started_at',
+  'prepared_at',
+  'ready_at',
+  'merged_at',
+  'updated_at',
+  'proof_started_at',
+] as const;
+
+function rebuildPrDraftPreparationWithProving(db: Database): void {
+  // Some upgrade tests start from a partial schema. The rename needs the referenced tables.
+  if (!tableExists(db, 'pr_status') || !tableExists(db, 'project')) {
+    return;
+  }
+  const existing = tableColumns(db, 'pr_draft_preparation');
+  // Copy only the columns that the old table has. The others get their defaults.
+  const copied = PR_DRAFT_PREPARATION_COLUMNS.filter((column) => existing.has(column)).join(', ');
+  db.run(`
+    CREATE TABLE pr_draft_preparation_new (
+      pr_status_id INTEGER PRIMARY KEY REFERENCES pr_status(id) ON DELETE CASCADE,
+      project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+      plan_uuid TEXT,
+      batch_id TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'requested'
+        CHECK(state IN ('requested', 'reviewing', 'fixing', 'proving', 'prepared', 'failed', 'ended')),
+      error TEXT,
+      agent_ended_at TEXT NOT NULL,
+      review_attempts INTEGER NOT NULL DEFAULT 0,
+      fix_started_at TEXT,
+      prepared_at TEXT,
+      ready_at TEXT,
+      merged_at TEXT,
+      updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+      proof_started_at TEXT
+    );
+    INSERT INTO pr_draft_preparation_new (${copied})
+    SELECT ${copied} FROM pr_draft_preparation;
+    DROP TABLE pr_draft_preparation;
+    ALTER TABLE pr_draft_preparation_new RENAME TO pr_draft_preparation;
+    CREATE INDEX IF NOT EXISTS idx_pr_draft_preparation_batch ON pr_draft_preparation(batch_id);
+  `);
+}
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {
   if (tableExists(db, 'plan')) {

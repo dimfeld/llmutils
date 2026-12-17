@@ -4,8 +4,10 @@ import {
   countProofChecks,
   getProofFailureSentence,
   countManualChecks,
+  countOpenProofGaps,
   getProofDisplayResult,
   listFixableProofFailures,
+  listOpenProofFailures,
   type ProofCheckCounts,
   type ProofDisplayResult,
 } from './outcome.js';
@@ -25,6 +27,10 @@ export interface ProofResultSummary {
   failureSentence?: string;
   /** The failures that a fix session can work on. */
   fixableFailures: number;
+  /** The failures that the user did not accept by hand. */
+  openFailures: number;
+  /** The gaps that the user did not check by hand. */
+  openGaps: number;
   /** The number of valid manual checks. */
   manualChecks: number;
   /** Is the result valid for the current code? Absent until the web server compared it. */
@@ -58,6 +64,8 @@ export function summarizeProofRun(
     fixSessions: run.result.fixLoop?.sessions ?? 0,
     ...(failureSentence ? { failureSentence } : {}),
     fixableFailures: listFixableProofFailures(run.result).length,
+    openFailures: listOpenProofFailures(run.result).length,
+    openGaps: countOpenProofGaps(run.result),
     manualChecks: countManualChecks(run.result),
   };
 }

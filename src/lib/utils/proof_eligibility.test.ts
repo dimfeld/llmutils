@@ -152,6 +152,8 @@ describe('canFixProofFailures', () => {
     fixSessions: 0,
     fixableFailures,
     manualChecks: 0,
+    openFailures: 0,
+    openGaps: 0,
   });
   const plan = { status: 'needs_review' };
 

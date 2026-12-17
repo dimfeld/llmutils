@@ -82,6 +82,18 @@ export function countManualChecks(result: StoredProofResult): number {
   );
 }
 
+/** The gaps that the user did not check by hand. */
+export function countOpenProofGaps(result: StoredProofResult): number {
+  return result.scenarios.reduce(
+    (total, scenario) =>
+      total +
+      scenario.checks.filter(
+        (check) => check.state === 'not_verified' && check.manualCheck?.kind !== 'checked'
+      ).length,
+    0
+  );
+}
+
 /** For example "1 failed, 2 not verified, 3 passed". */
 export function formatProofCheckCounts(counts: ProofCheckCounts): string {
   const parts = [

@@ -17,6 +17,8 @@ function resultSummary(overall: ProofDisplayResult, manualChecks = 0): ProofResu
     fixSessions: 0,
     fixableFailures: 0,
     manualChecks,
+    openFailures: 0,
+    openGaps: 0,
   };
 }
 

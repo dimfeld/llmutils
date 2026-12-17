@@ -125,21 +125,59 @@ export async function findProofComparisonTarget(
 
 const CACHE_LIMIT = 500;
 const currencyCache = new Map<string, Promise<ProofCurrency>>();
+/**
+ * The newest finished answer for each stored result (or manual check) and head commit, for readers
+ * that cannot do Git work, such as the shepherd bot prompt.
+ */
+const knownCurrencies = new Map<string, ProofCurrency>();
+
+function limitSize(map: Map<string, unknown>): void {
+  if (map.size > CACHE_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 /** Computes a currency once for each key. A failed computation is not kept. */
-function cachedCurrency(key: string, input: ProofCurrencyInput): Promise<ProofCurrency> {
+function cachedCurrency(
+  key: string,
+  knownKey: string,
+  input: ProofCurrencyInput
+): Promise<ProofCurrency> {
   const cached = currencyCache.get(key);
   if (cached) {
     return cached;
   }
   const promise = getProofCurrency(input);
   currencyCache.set(key, promise);
-  promise.catch(() => currencyCache.delete(key));
-  if (currencyCache.size > CACHE_LIMIT) {
-    const oldest = currencyCache.keys().next().value;
-    if (oldest !== undefined) currencyCache.delete(oldest);
-  }
+  promise.then(
+    (currency) => {
+      knownCurrencies.delete(knownKey);
+      knownCurrencies.set(knownKey, currency);
+      limitSize(knownCurrencies);
+    },
+    () => currencyCache.delete(key)
+  );
+  limitSize(currencyCache);
   return promise;
+}
+
+function runKnownKey(runId: string, headSha: string): string {
+  return `run\0${runId}\0${headSha}`;
+}
+
+function patchKnownKey(key: string, headSha: string): string {
+  return `patch\0${key}\0${headSha}`;
+}
+
+/** The last computed currency of a stored result for a head commit, without Git work. */
+export function peekProofCurrency(runId: string, headSha: string): ProofCurrency | undefined {
+  return knownCurrencies.get(runKnownKey(runId, headSha));
+}
+
+/** The last computed currency of the patch of a manual check, without Git work. */
+export function peekPatchCurrency(key: string, headSha: string): ProofCurrency | undefined {
+  return knownCurrencies.get(patchKnownKey(key, headSha));
 }
 
 /**
@@ -147,12 +185,16 @@ function cachedCurrency(key: string, input: ProofCurrencyInput): Promise<ProofCu
  * computes it again.
  */
 export function getCachedProofCurrency(target: ProofComparisonTarget): Promise<ProofCurrency> {
-  return cachedCurrency(`run\0${target.run.runId}\0${target.headSha}\0${target.baseBranch}`, {
-    run: target.run,
-    gitRoot: target.gitRoot,
-    headCommit: target.headSha,
-    baseBranch: target.baseBranch,
-  });
+  return cachedCurrency(
+    `run\0${target.run.runId}\0${target.headSha}\0${target.baseBranch}`,
+    runKnownKey(target.run.runId, target.headSha),
+    {
+      run: target.run,
+      gitRoot: target.gitRoot,
+      headCommit: target.headSha,
+      baseBranch: target.baseBranch,
+    }
+  );
 }
 
 /**
@@ -164,16 +206,21 @@ export function getCachedPatchCurrency(
   patch: ProofCurrencyInput['run'],
   target: Omit<ProofComparisonTarget, 'run'>
 ): Promise<ProofCurrency> {
-  return cachedCurrency(`patch\0${key}\0${target.headSha}\0${target.baseBranch}`, {
-    run: patch,
-    gitRoot: target.gitRoot,
-    headCommit: target.headSha,
-    baseBranch: target.baseBranch,
-  });
+  return cachedCurrency(
+    `patch\0${key}\0${target.headSha}\0${target.baseBranch}`,
+    patchKnownKey(key, target.headSha),
+    {
+      run: patch,
+      gitRoot: target.gitRoot,
+      headCommit: target.headSha,
+      baseBranch: target.baseBranch,
+    }
+  );
 }
 
 export function clearProofCurrencyCache(): void {
   currencyCache.clear();
+  knownCurrencies.clear();
 }
 
 /** The patch of the compared code, as a manual check stores it. Null when tim cannot make it. */

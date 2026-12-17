@@ -154,7 +154,19 @@ A stored result is **current**, **stale**, or **unknown** for a version of the c
 
 - **Batch mode.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. A Failed result whose failures the user accepted by hand, with valid manual checks, counts as not Failed. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
 - **Reviews.** The proof text in a plan review says if the result is current or stale for the committed HEAD of the workspace, and names the stale files.
+- **Shepherd tab and bot.** The Shepherd tab shows the display result, its age, the currency, and the open gaps for each linked plan. See [Web Interface](web-interface.md#pr-shepherd). The shepherd bot prompt has one line for each linked plan (`formatProofLine()`): the display result, its time, the currency for the PR head when tim can compute it, and the open gaps. `loadShepherdBotContext()` stays synchronous and reads only the cache (`loadCachedProofSummary()`). The bot runs in its own process without the cache of the web server, so `tim shepherd-bot run` calls `withCurrentProof()`, which compares each result with `loadProofSummary()`. An error keeps the line without a currency. A change of the proof result does not wake the bot.
 - **Web UI.** The plan page and the PR page show the state in the result label, the changed files, and a **Run proof again** button. The PR page also shows **Changes since proof**. See [Web Interface](web-interface.md#proof-currency).
+
+## Draft preparation
+
+After the review and the fix sessions of a [draft preparation](database.md), `DraftPreparationRunner` in `src/lib/server/draft_preparation.ts` can run proof again. This is the exception of Decision 3: a new failure gets one more automatic fix session.
+
+- **Tip PR only.** Only the tip PR of the batch has the complete feature. `findPlanPrStack()` finds it: the PR whose branch is the plan branch, or the only open PR. Where the tip row would become `prepared`, it becomes `proving` when the plan has a stored proof result and the project has `proofGeneration.instructions`. The other PRs of the batch keep their own state.
+- **Wait.** The proof step waits until all other rows of the batch are `prepared`, `failed`, or `ended`, and until no fix session runs or starts in the stack. A waiting proof step does not stop the fix session of a lower PR. A running one does. A `proof` job of the plan that runs already (for example from the web UI) also makes it wait.
+- **Decision.** The runner refreshes the tip PR, and then calls `loadProofStatus()` for the PR head (the display result with the manual checks, and the currency). A **current** result makes the PR `prepared` without a run. A **stale** or **unknown** result starts `tim proof <id> --fix --max-fix-rounds 1 --auto-workspace --no-terminal-input` with the PR launch lock, and sets `proof_started_at`. The run checks all scenarios. The stored result has the carry-over rules for earlier failures.
+- **Result.** The runner finds the `proof` job of the plan that started after `proof_started_at`. When it ends, the runner refreshes all PRs of the stack, because the fix can change a lower branch. A completed job makes the PR `prepared`, also when failures remain. The inbox item then starts with "Proof failed: N failures remain." from the display result. A job that crashed, did not start in 5 minutes, or could not launch makes the row `failed`. **Retry** then starts the proof step again.
+
+After the PR is ready, code changes do not start proof (Decision 4). The result then shows as stale.
 
 ## Manual checks
 

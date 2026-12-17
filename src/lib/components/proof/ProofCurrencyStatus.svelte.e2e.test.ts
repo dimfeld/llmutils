@@ -27,6 +27,8 @@ const summary: ProofResultSummary = {
   fixSessions: 0,
   fixableFailures: 0,
   manualChecks: 0,
+  openFailures: 0,
+  openGaps: 0,
 };
 
 function renderStatus(currency: ProofCurrency | null, canRunProof = true): void {

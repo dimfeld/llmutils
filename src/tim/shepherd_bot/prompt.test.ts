@@ -6,13 +6,16 @@ import { openDatabase } from '../db/database.js';
 import { recordJobStart } from '../db/job.js';
 import { storePrFixItems } from '../db/pr_fix_item.js';
 import { setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
-import { setPrMergeQueueDequeue } from '../db/pr_status.js';
+import { linkPlanToPr, setPrMergeQueueDequeue } from '../db/pr_status.js';
+import { upsertProjectionPlanInTransaction } from '../db/plan.js';
+import { insertProofRun } from '../db/proof_run.js';
 import { getOrCreateProject } from '../db/project.js';
 import { insertShepherdBotTrigger, listPendingShepherdBotTriggers } from '../db/shepherd_bot.js';
 import { upsertBranchMergeRequirements } from '../db/branch_merge_requirements.js';
 import {
   buildShepherdBotPrompt,
   formatPrCheckLines,
+  formatProofLine,
   loadShepherdBotContext,
   parseShepherdBotOutput,
 } from './prompt.js';
@@ -148,6 +151,75 @@ describe('shepherd bot prompt', () => {
     expect(prompt).toContain('Waiting for #1 CI.');
     expect(prompt).toContain('/state/state.md');
     expect(prompt).not.toContain('- #3 PR 3');
+  });
+
+  test('shows the proof result of a linked plan in one line', () => {
+    const root = addFixturePr(db, 1, { head: 'feature' });
+    setPrShepherdBotEnabled(db, root, true, null);
+    upsertProjectionPlanInTransaction(db, projectId, { uuid: 'plan-uuid', planId: 7 });
+    linkPlanToPr(db, 'plan-uuid', root);
+    insertProofRun(db, {
+      runId: 'run-1',
+      planUuid: 'plan-uuid',
+      projectId,
+      overall: 'passed_with_gaps',
+      result: {
+        scenarios: [
+          {
+            id: 'AS-1',
+            source: 'acceptance',
+            title: 'Widget',
+            checks: [
+              { title: 'Shows', state: 'pass' },
+              { title: 'Slack', state: 'not_verified', reason: 'external_service' },
+            ],
+          },
+        ],
+      },
+      checkedCommit: null,
+      baseCommit: null,
+    });
+
+    const context = loadShepherdBotContext(db, projectId, []);
+    const createdAt = context.stacks[0][0].proof[0].summary.createdAt;
+    const prompt = buildShepherdBotPrompt(
+      context,
+      { markdown: '', json: '{}' },
+      { dir: '/state', markdown: '/state/state.md', json: '/state/state.json' }
+    );
+    // tim did not compare the result yet, so the line has no currency.
+    expect(prompt).toContain(
+      `  - Proof result of plan 7: Passed with gaps, from ${createdAt}, 1 open gap\n`
+    );
+  });
+
+  test('the proof line gives the currency when tim knows it', () => {
+    const summary = {
+      kind: 'result' as const,
+      runId: 'run-1',
+      overall: 'accepted_by_hand' as const,
+      counts: { pass: 1, fail: 1, not_verified: 0, outdated: 0 },
+      createdAt: '2026-12-17T10:00:00.000Z',
+      fixSessions: 0,
+      fixableFailures: 0,
+      manualChecks: 1,
+      openFailures: 0,
+      openGaps: 0,
+    };
+    expect(
+      formatProofLine(3, {
+        ...summary,
+        currency: { state: 'stale', changedFiles: ['src/a.ts'], baseMoved: 0, reason: '' },
+      })
+    ).toBe(
+      'Proof result of plan 3: Accepted by hand, from 2026-12-17T10:00:00.000Z, stale (changed after proof: src/a.ts), 0 open gaps'
+    );
+    expect(
+      formatProofLine(3, {
+        ...summary,
+        currency: { state: 'current', changedFiles: [], baseMoved: 0, reason: '' },
+      })
+    ).toContain('current for the head commit');
   });
 
   test('shows branched stacks as trees and running sessions for each stack', () => {

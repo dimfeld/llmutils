@@ -12,8 +12,8 @@ import {
   getCachedProofCurrency,
   type ProofComparisonTarget,
 } from '$tim/proof/comparison_target.js';
-import type { ProofCurrency } from '$tim/proof/currency.js';
-import { loadProofDisplay } from '$tim/proof/display.js';
+import type { LinkedPlanSummary, PrStatusRow } from '$tim/db/pr_status.js';
+import { loadProofDisplayWithCurrency, loadProofSummary } from '$tim/proof/display.js';
 import { toManualCheckInfo, type ManualCheckInfo } from '$tim/proof/manual_checks.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
 import { summarizeProofRun, type ProofResultSummary } from '$tim/proof/summary.js';
@@ -38,16 +38,9 @@ export async function loadProofPageResult(
   db: Database,
   options: { planUuid: string; prUrl?: string }
 ): Promise<ProofPageResult | null> {
-  const display = await loadProofDisplay(db, options);
-  if (!display) return null;
-  const currency: ProofCurrency = display.target
-    ? await getCachedProofCurrency(display.target)
-    : {
-        state: 'unknown',
-        changedFiles: [],
-        baseMoved: null,
-        reason: display.unknownReason ?? 'tim has nothing to compare the result with.',
-      };
+  const loaded = await loadProofDisplayWithCurrency(db, options);
+  if (!loaded) return null;
+  const { display, currency } = loaded;
   return {
     summary: {
       ...summarizeProofRun({
@@ -70,7 +63,59 @@ export async function loadProofStatus(
   db: Database,
   options: { planUuid: string; prUrl?: string }
 ): Promise<ProofResultSummary | null> {
-  return (await loadProofPageResult(db, options))?.summary ?? null;
+  return await loadProofSummary(db, options);
+}
+
+/** The time that a list waits for one comparison. The comparison continues after it. */
+const LIST_PROOF_TIMEOUT_MS = 1500;
+
+interface ProofListRow {
+  status: Pick<PrStatusRow, 'pr_url' | 'state'>;
+  linkedPlans: LinkedPlanSummary[];
+}
+
+/**
+ * Gives each open PR of a list the proof summary of its linked plans with the valid manual checks
+ * and the currency for the PR head. The comparisons use the cache, so only a new head or a new
+ * result does Git work. A comparison that takes longer than `timeoutMs` continues in the
+ * background and fills the cache: the row keeps the stored summary until the next load.
+ */
+export async function withListProofStatus<T extends ProofListRow>(
+  db: Database,
+  prs: readonly T[],
+  timeoutMs: number = LIST_PROOF_TIMEOUT_MS
+): Promise<T[]> {
+  const load = async (planUuid: string, prUrl: string): Promise<ProofResultSummary | null> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    try {
+      return await Promise.race([loadProofStatus(db, { planUuid, prUrl }), timeout]);
+    } catch (err) {
+      console.warn(`[proof] Could not compare the proof result of ${prUrl}`, err);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return await Promise.all(
+    prs.map(async (pr): Promise<T> => {
+      if (pr.status.state !== 'open') {
+        return pr;
+      }
+      const linkedPlans = await Promise.all(
+        pr.linkedPlans.map(async (plan): Promise<LinkedPlanSummary> => {
+          if (plan.proof?.kind !== 'result') {
+            return plan;
+          }
+          const proof = await load(plan.planUuid, pr.status.pr_url);
+          return proof ? { ...plan, proof } : plan;
+        })
+      );
+      return { ...pr, linkedPlans };
+    })
+  );
 }
 
 export type ProofChanges =

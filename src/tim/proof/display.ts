@@ -3,12 +3,15 @@ import type { Database } from 'bun:sqlite';
 import { getCurrentCommitHash } from '../../common/git.js';
 import type { TimConfig } from '../configSchema.js';
 import { listProofManualChecks, type ProofManualCheck } from '../db/proof_manual_check.js';
-import type { ProofRun } from '../db/proof_run.js';
+import { readLatestProofRun, type ProofRun } from '../db/proof_run.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
 import {
   findProofComparisonTarget,
   getCachedPatchCurrency,
+  getCachedProofCurrency,
+  peekPatchCurrency,
+  peekProofCurrency,
   type ProofComparisonTarget,
 } from './comparison_target.js';
 import { getProofCurrency, type ProofCurrency } from './currency.js';
@@ -19,6 +22,7 @@ import {
   type ManualCheckView,
 } from './manual_checks.js';
 import type { StoredProofResult } from './results_schema.js';
+import { summarizeProofRun, type ProofResultSummary } from './summary.js';
 
 /** A stored result with the valid manual checks of the user, as tim shows it and acts on it. */
 export interface ProofDisplay {
@@ -26,6 +30,10 @@ export interface ProofDisplay {
   /** The stored result with `manualCheck` on each check that has a valid manual check. */
   result: StoredProofResult;
   manualChecks: ManualCheckView[];
+}
+
+function manualCheckKey(check: ProofManualCheck): string {
+  return `${check.id}\0${check.createdAt}`;
 }
 
 function patchOf(check: ProofManualCheck): {
@@ -73,9 +81,7 @@ export async function evaluateManualChecksForTarget(
   target: Omit<ProofComparisonTarget, 'run'> | undefined
 ): Promise<ProofDisplay> {
   return await evaluateManualChecks(run, checks, async (check) =>
-    target
-      ? await getCachedPatchCurrency(`${check.id}\0${check.createdAt}`, patchOf(check), target)
-      : undefined
+    target ? await getCachedPatchCurrency(manualCheckKey(check), patchOf(check), target) : undefined
   );
 }
 
@@ -137,4 +143,75 @@ export async function loadWorkspaceProofDisplay(
         })
       : undefined
   );
+}
+
+/**
+ * The summary of the newest result of a plan for a PR head, without Git work: it uses only the
+ * currencies that tim already computed. A manual check without a known currency does not apply,
+ * and the summary has no `currency` when it is not known. Null without a readable result.
+ */
+export function loadCachedProofSummary(
+  db: Database,
+  planUuid: string,
+  headSha: string | null
+): ProofResultSummary | null {
+  const read = readLatestProofRun(db, planUuid);
+  if (!read || !('run' in read)) {
+    return null;
+  }
+  const { run } = read;
+  const checks = listProofManualChecks(db, planUuid);
+  const currencies = new Map<number, ProofCurrency>();
+  for (const check of headSha ? checks : []) {
+    const currency = peekPatchCurrency(manualCheckKey(check), headSha!);
+    if (currency) currencies.set(check.id, currency);
+  }
+  const result = applyManualChecks(
+    run.result,
+    resolveManualCheckViews(run.result, checks, currencies)
+  );
+  const currency = headSha ? peekProofCurrency(run.runId, headSha) : undefined;
+  return {
+    ...summarizeProofRun({ runId: run.runId, result, createdAt: run.createdAt }),
+    ...(currency ? { currency } : {}),
+  };
+}
+
+/**
+ * The display of the newest result of a plan and its currency for the code that the web pages
+ * compare with (see loadProofDisplay()). The answers are cached. Null without a readable result.
+ */
+export async function loadProofDisplayWithCurrency(
+  db: Database,
+  options: { planUuid: string; prUrl?: string }
+): Promise<{ display: ProofDisplay; currency: ProofCurrency } | null> {
+  const display = await loadProofDisplay(db, options);
+  if (!display) return null;
+  const currency: ProofCurrency = display.target
+    ? await getCachedProofCurrency(display.target)
+    : {
+        state: 'unknown',
+        changedFiles: [],
+        baseMoved: null,
+        reason: display.unknownReason ?? 'tim has nothing to compare the result with.',
+      };
+  return { display, currency };
+}
+
+/** The summary of loadProofDisplayWithCurrency(). Null without a readable result. */
+export async function loadProofSummary(
+  db: Database,
+  options: { planUuid: string; prUrl?: string }
+): Promise<ProofResultSummary | null> {
+  const loaded = await loadProofDisplayWithCurrency(db, options);
+  if (!loaded) return null;
+  const { display, currency } = loaded;
+  return {
+    ...summarizeProofRun({
+      runId: display.run.runId,
+      result: display.result,
+      createdAt: display.run.createdAt,
+    }),
+    currency,
+  };
 }

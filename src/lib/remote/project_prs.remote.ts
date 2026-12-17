@@ -28,6 +28,7 @@ import { getServerContext } from '$lib/server/init.js';
 import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
+import { withListProofStatus } from '$lib/server/proof_currency.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
 import { getProjectById, listProjects } from '$tim/db/project.js';
@@ -595,8 +596,9 @@ export const getShepherdPrs = query(
   projectIdSchema,
   async ({ projectId }): Promise<ShepherdPrsData> => {
     const data = await loadProjectPrsData(projectId);
+    const { db } = await getServerContext();
     return {
-      authored: data.authored,
+      authored: await withListProofStatus(db, data.authored),
       recentlyMerged: data.recentlyMerged.authored.map((pr) => ({
         projectId: pr.projectId,
         status: {

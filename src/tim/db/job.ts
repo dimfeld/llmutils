@@ -319,6 +319,25 @@ export function listJobsForPrUrls(
     .all(...prUrls, sinceIso, limit) as JobRow[];
 }
 
+/** The jobs of one type for a plan that started at or after `sinceIso`, newest first. */
+export function listJobsForPlan(
+  db: Database,
+  planUuid: string,
+  jobType: string,
+  sinceIso: string
+): JobRow[] {
+  return db
+    .prepare(
+      `
+        SELECT * FROM job
+        WHERE plan_uuid = ? AND job_type = ? AND started_at >= ?
+        ORDER BY started_at DESC, id DESC
+        LIMIT 100
+      `
+    )
+    .all(planUuid, jobType, sinceIso) as JobRow[];
+}
+
 /** The jobs of the given types that are recorded as running for one of the PRs, oldest first. */
 export function listRunningJobsForPrUrls(
   db: Database,

@@ -9,6 +9,10 @@ import { evaluatePrShepherd, PR_SHEPHERD_STATUS_LABELS } from '../../lib/utils/p
 import { listJobsForPrUrls, type JobRow } from '../db/job.js';
 import { getHeldThreadIds } from '../db/pr_fix_item.js';
 import { getActivePrShepherdsByPrStatusIds } from '../db/pr_shepherd.js';
+import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
+import { loadCachedProofSummary, loadProofSummary } from '../proof/display.js';
+import { PROOF_OVERALL_LABELS } from '../proof/outcome.js';
+import type { ProofResultSummary } from '../proof/summary.js';
 import { getProjectById } from '../db/project.js';
 import {
   listRecentShepherdBotActions,
@@ -31,6 +35,8 @@ export interface ShepherdBotStackEntry {
   botEnabled: boolean;
   /** The unresolved review threads that wait for a decision of the user. */
   openDecisionThreadIds: ReadonlySet<string>;
+  /** The newest proof result of each linked plan with a result. */
+  proof: Array<{ planId: number; summary: ProofResultSummary }>;
 }
 
 export interface ShepherdBotContext {
@@ -67,14 +73,27 @@ export function loadShepherdBotContext(
     db,
     groups.flatMap((group) => group.map((entry) => entry.pr.status.id))
   );
+  const linkedPlans = getLinkedPlansByPrUrl(
+    db,
+    groups.flatMap((group) => group.map((entry) => entry.pr.status.pr_url))
+  );
   const stacks = groups
     .map((group) =>
-      group.map((entry) => ({
-        pr: { ...entry.pr, ignoredCheckPatterns: options.ignoredCheckPatterns ?? [] },
-        depth: entry.depth,
-        botEnabled: shepherds.get(entry.pr.status.id)?.bot_enabled_at != null,
-        openDecisionThreadIds: getHeldThreadIds(db, entry.pr),
-      }))
+      group.map(
+        (entry): ShepherdBotStackEntry => ({
+          pr: { ...entry.pr, ignoredCheckPatterns: options.ignoredCheckPatterns ?? [] },
+          depth: entry.depth,
+          botEnabled: shepherds.get(entry.pr.status.id)?.bot_enabled_at != null,
+          openDecisionThreadIds: getHeldThreadIds(db, entry.pr),
+          proof: (linkedPlans.get(entry.pr.status.pr_url) ?? []).flatMap((plan) => {
+            const summary =
+              plan.proof?.kind === 'result'
+                ? loadCachedProofSummary(db, plan.planUuid, entry.pr.status.head_sha)
+                : null;
+            return summary ? [{ planId: plan.planId, summary }] : [];
+          }),
+        })
+      )
     )
     .filter((group) => group.some((entry) => entry.botEnabled));
 
@@ -95,6 +114,44 @@ export function loadShepherdBotContext(
     actions: listRecentShepherdBotActions(db, projectId, RECENT_ACTION_LIMIT),
     jobs,
   };
+}
+
+/**
+ * Compare the proof results in the context with the PR heads. The bot runs in its own process,
+ * which has no cache of the web server. An error keeps the result without a currency.
+ */
+export async function withCurrentProof(
+  db: Database,
+  context: ShepherdBotContext
+): Promise<ShepherdBotContext> {
+  const stacks = await Promise.all(
+    context.stacks.map((group) =>
+      Promise.all(
+        group.map(async (entry): Promise<ShepherdBotStackEntry> => {
+          const linked = getLinkedPlansByPrUrl(db, [entry.pr.status.pr_url]).get(
+            entry.pr.status.pr_url
+          );
+          const proof = await Promise.all(
+            entry.proof.map(async (item) => {
+              const plan = linked?.find((candidate) => candidate.planId === item.planId);
+              if (!plan) return item;
+              try {
+                const summary = await loadProofSummary(db, {
+                  planUuid: plan.planUuid,
+                  prUrl: entry.pr.status.pr_url,
+                });
+                return summary ? { ...item, summary } : item;
+              } catch {
+                return item;
+              }
+            })
+          );
+          return { ...entry, proof };
+        })
+      )
+    )
+  );
+  return { ...context, stacks };
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +460,21 @@ function formatStack(
   return lines.join('\n');
 }
 
+/** One line with the proof result of a linked plan, for information only. */
+export function formatProofLine(planId: number, summary: ProofResultSummary): string {
+  const parts = [
+    `Proof result of plan ${planId}: ${PROOF_OVERALL_LABELS[summary.overall]}, from ${summary.createdAt}`,
+  ];
+  const { currency } = summary;
+  if (currency?.state === 'stale') {
+    parts.push(`stale (changed after proof: ${currency.changedFiles.join(', ')})`);
+  } else if (currency?.state === 'current') {
+    parts.push('current for the head commit');
+  }
+  parts.push(`${summary.openGaps} open ${summary.openGaps === 1 ? 'gap' : 'gaps'}`);
+  return parts.join(', ');
+}
+
 function formatPr(
   entry: ShepherdBotStackEntry,
   parent: ShepherdBotStackEntry | null,
@@ -457,6 +529,9 @@ function formatPr(
     field(
       `Removed from the merge queue without merging at ${removal.at} (${formatMergeQueueRemovalReason(removal)}). It is not in the queue now.`
     );
+  }
+  for (const { planId, summary } of entry.proof) {
+    field(formatProofLine(planId, summary));
   }
   for (const job of runningJobs) {
     field(`A \`${job.job_type}\` session is reported as running since ${job.started_at}`);
