@@ -15,6 +15,7 @@ import { getDatabase } from './db/database.js';
 import { toPlanUpsertInput } from './db/plan_sync.js';
 import { getOrCreateProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
+import { normalizePlanDetails } from './plan_details.js';
 import { resolveProjectContext } from './plan_materialize.js';
 import type { ProjectContext } from './plan_materialize.js';
 import {
@@ -856,7 +857,11 @@ export function routePlanWriteIntoBatch(
     for (const field of ['title', 'goal', 'note', 'details'] as const) {
       const currentValue = current[field] ?? '';
       const nextValue = plan[field] ?? '';
-      if (currentValue !== nextValue) {
+      const changed =
+        field === 'details'
+          ? normalizePlanDetails(currentValue) !== normalizePlanDetails(nextValue)
+          : currentValue !== nextValue;
+      if (changed) {
         addPlanPatchTextToBatch(batch, projectUuid, {
           planUuid: plan.uuid!,
           field,

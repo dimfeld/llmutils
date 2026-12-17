@@ -14,6 +14,7 @@ import { getOrCreateProject } from './project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
+import { normalizePlanDetails } from '../plan_details.js';
 import { statusSchema, type PlanSchemaInput, type PlanSchema } from '../planSchema.js';
 
 type PlanReferences = {
@@ -250,7 +251,7 @@ export function toPlanUpsertInput(
     title: plan.title ?? null,
     goal: plan.goal ?? null,
     note: plan.note ?? null,
-    details: plan.details ?? null,
+    details: typeof plan.details === 'string' ? normalizePlanDetails(plan.details) : null,
     sourceCreatedAt: plan.createdAt ?? null,
     sourceUpdatedAt: plan.updatedAt ?? null,
     sourceDocsUpdatedAt: plan.docsUpdatedAt ?? null,

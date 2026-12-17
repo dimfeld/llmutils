@@ -470,7 +470,7 @@ describe('persistent-node sync queue', () => {
       [TASK_UUID, 1],
       [TASK_UUID_2, 0],
     ]);
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('alpha\nbeta updated\ngamma\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('alpha\nbeta updated\ngamma');
     expect(getProjectSettingWithMetadata(db, project.id, 'color')?.value).toBe('blue');
   });
 
@@ -946,7 +946,7 @@ describe('persistent-node sync queue', () => {
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       title: 'Canonical title',
       status: 'in_progress',
-      details: 'main canonical\nlocal pending\n',
+      details: 'main canonical\nlocal pending',
     });
     expect(getPlanTagsByUuid(db, PLAN_UUID).map((tag) => tag.tag)).toEqual(['canonical']);
     expect(getPlanTasksByUuid(db, PLAN_UUID)[0]).toMatchObject({

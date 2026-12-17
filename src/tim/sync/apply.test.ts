@@ -1519,7 +1519,7 @@ describe('main-node sync apply engine', () => {
 
     expect(result.status).toBe('applied');
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
-      details: 'one updated\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten updated\n',
+      details: 'one updated\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten updated',
       revision: 3,
     });
     expect(countRows('sync_conflict')).toBe(0);
@@ -1556,7 +1556,7 @@ describe('main-node sync apply engine', () => {
     expect(result.status).toBe('conflict');
     expect(result.conflictReason).toContain('text_merge_failed');
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
-      details: 'alpha\nbeta from current\ngamma\n',
+      details: 'alpha\nbeta from current\ngamma',
       revision: 2,
     });
     expect(countRows('sync_conflict')).toBe(1);
@@ -2758,7 +2758,7 @@ describe('main-node sync apply engine', () => {
     applyOperation(db, direct);
 
     db.prepare(
-      "UPDATE plan SET details = details || 'delta\n', revision = revision + 1 WHERE uuid = ?"
+      "UPDATE plan SET details = details || '\ndelta\n', revision = revision + 1 WHERE uuid = ?"
     ).run(PLAN_UUID);
     mirrorProjectionPlanToCanonical();
     const clean = await patchPlanTextOperation(
@@ -2773,7 +2773,7 @@ describe('main-node sync apply engine', () => {
     );
     applyOperation(db, clean);
 
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('ALPHA\nBETA\ngamma\ndelta\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('ALPHA\nBETA\ngamma\ndelta');
   });
 
   test('pure insertion merges over concurrent append', async () => {
@@ -2796,7 +2796,7 @@ describe('main-node sync apply engine', () => {
 
     applyOperation(db, op);
 
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('A\nB\nC\nD\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('A\nB\nC\nD');
   });
 
   test('pure insertion merges over concurrent prefix-prepend', async () => {
@@ -2819,7 +2819,7 @@ describe('main-node sync apply engine', () => {
 
     applyOperation(db, op);
 
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('Z\nA\nB\nC\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('Z\nA\nB\nC');
   });
 
   test('deletion merges over concurrent independent edit', async () => {
@@ -2842,7 +2842,7 @@ describe('main-node sync apply engine', () => {
 
     applyOperation(db, op);
 
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('alpha\ngamma\ndelta\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('alpha\ngamma\ndelta');
   });
 
   test('vacuous text patch is a no-op over concurrent edits', async () => {
@@ -2891,7 +2891,7 @@ describe('main-node sync apply engine', () => {
 
     applyOperation(db, op);
 
-    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('A\nincoming tail\ncurrent tail\n');
+    expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('A\nincoming tail\ncurrent tail');
   });
 
   test('unmergeable text patch records conflict without overwriting target field', async () => {
@@ -2919,7 +2919,7 @@ describe('main-node sync apply engine', () => {
     expect(result.acknowledged).toBe(true);
     expect(conflict.reason).toBe('text_merge_failed');
     expect(conflict.base_value).toBe('alpha\nbeta\ngamma\n');
-    expect(conflict.incoming_value).toBe('alpha\nremote edit\ngamma\n');
+    expect(conflict.incoming_value).toBe('alpha\nremote edit\ngamma');
     expect(conflict.current_value).toBe('alpha\nmain edit\ngamma\n');
     expect(JSON.parse(conflict.normalized_payload as string)).toMatchObject({
       type: 'plan.patch_text',

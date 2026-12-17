@@ -45,16 +45,33 @@ export function canonicalJsonStringify(value: unknown): string {
 }
 
 export function mergeText(current: string, base: string, incoming: string): string | null {
+  const merged = mergeTextExact(current, base, incoming);
+  if (merged !== null) {
+    return merged;
+  }
+  // Plan file parsers remove trailing whitespace from details, so a base that
+  // comes from a materialized file can differ from the stored text only at the
+  // end. Such a difference is not a conflict.
+  const trimmedCurrent = current.trimEnd();
+  const trimmedMerge = mergeTextExact(trimmedCurrent, base.trimEnd(), incoming.trimEnd());
+  // Keep no-op patches as no-ops instead of rewriting only the trailing whitespace.
+  return trimmedMerge === trimmedCurrent ? current : trimmedMerge;
+}
+
+function mergeTextExact(current: string, base: string, incoming: string): string | null {
   // Contract: no-op patches keep the current value, clean patches from base to
   // incoming are applied to current, and failed patch application means conflict.
+  // If current already has the incoming text, ignoring trailing whitespace, keep
+  // current: the patch could otherwise apply again and duplicate the text. An
+  // unchanged current (equal to base) still accepts a whitespace-only change.
   if (base === incoming) {
-    return current;
-  }
-  if (current === incoming) {
     return current;
   }
   if (current === base) {
     return incoming;
+  }
+  if (current.trimEnd() === incoming.trimEnd()) {
+    return current;
   }
   const patch = diff.createPatch('field', base, incoming, '', '', { context: 3 });
   const merged = diff.applyPatch(current, patch, { fuzzFactor: 0 });

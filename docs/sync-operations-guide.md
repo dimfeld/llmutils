@@ -104,6 +104,13 @@ two operations overlap.
   values for a three-way merge. A stale revision is allowed when the patch
   applies cleanly to the current value. Create a conflict only when the text
   changes overlap and the patch cannot apply.
+  - If the exact merge fails, `mergeText()` tries the merge again without
+    trailing whitespace. Plan file parsers remove trailing whitespace, so the
+    base from a materialized file can differ from an older stored value only at
+    the end.
+  - Store new plan details without trailing whitespace. The operation
+    constructors use `normalizePlanDetails()` on the new value. Do not normalize
+    `base`, and do not normalize received operations during apply.
 - `plan.set_parent` may proceed across an unrelated revision change when the
   current parent still matches `previousParentUuid`.
 - Destructive or identity-sensitive operations, such as task removal and plan

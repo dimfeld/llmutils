@@ -593,7 +593,7 @@ describe('tim sync CLI node commands', () => {
     });
 
     const after = getPlanByUuid(db, PLAN_UUID)!;
-    expect(after.details).toBe('incoming\n');
+    expect(after.details).toBe('incoming');
     expect(after.revision).toBe(beforeRevision + 1);
     expect(syncSequenceCount()).toBe(beforeSequenceCount + 1);
     expect(

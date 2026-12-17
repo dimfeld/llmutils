@@ -1545,6 +1545,74 @@ Details
     });
   });
 
+  describe('stored details that end with a newline', () => {
+    const planUuid = '33333333-3333-4333-8333-333333333333';
+    const lines = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`);
+    const storedDetails = `${lines.join('\n')}\n`;
+
+    // Write the rows directly, because normal writes remove the trailing newline.
+    function setStoredDetails(details: string): void {
+      for (const table of ['plan', 'plan_canonical']) {
+        getDatabase()
+          .prepare(`UPDATE ${table} SET details = ? WHERE uuid = ?`)
+          .run(details, planUuid);
+      }
+    }
+
+    async function materializeAndAppend(): Promise<string> {
+      await seedProject();
+      setStoredDetails(storedDetails);
+      const planPath = await materializePlan(3, repoDir);
+      expect(getPlanByUuid(getDatabase(), planUuid)?.details).toBe(storedDetails);
+      await fs.appendFile(planPath, '\nappended text\n');
+      return planPath;
+    }
+
+    test.each([
+      ['local', undefined],
+      ['persistent', persistentSyncConfig()],
+    ])('appended text syncs in %s mode, and a second sync is a no-op', async (_mode, config) => {
+      const planPath = await materializeAndAppend();
+
+      await syncMaterializedPlan(3, repoDir, { config });
+
+      const saved = getPlanByUuid(getDatabase(), planUuid);
+      expect(saved?.details).toBe(`${storedDetails}\nappended text`);
+      const operationCount = syncOperationRows().length;
+      const fileContent = await fs.readFile(planPath, 'utf8');
+
+      await syncMaterializedPlan(3, repoDir, { config });
+
+      expect(getPlanByUuid(getDatabase(), planUuid)).toEqual(saved);
+      expect(syncOperationRows()).toHaveLength(operationCount);
+      expect(await fs.readFile(planPath, 'utf8')).toBe(fileContent);
+    });
+
+    test('appended text merges with a separate database edit', async () => {
+      await materializeAndAppend();
+      setStoredDetails(storedDetails.replace('line 2\n', 'line 2 from database\n'));
+
+      await syncMaterializedPlan(3, repoDir);
+
+      expect(getPlanByUuid(getDatabase(), planUuid)?.details).toBe(
+        `${storedDetails.replace('line 2\n', 'line 2 from database\n')}\nappended text`
+      );
+    });
+
+    test('overlapping edits are still a conflict', async () => {
+      const planPath = await materializeAndAppend();
+      const content = await fs.readFile(planPath, 'utf8');
+      await fs.writeFile(planPath, content.replace('line 12\n', 'line 12 from file\n'));
+      const databaseDetails = storedDetails.replace('line 12\n', 'line 12 from database\n');
+      setStoredDetails(databaseDetails);
+
+      await expect(syncMaterializedPlan(3, repoDir)).rejects.toThrow(
+        /Could not sync materialized plan 3/
+      );
+      expect(getPlanByUuid(getDatabase(), planUuid)?.details).toBe(databaseDetails);
+    });
+  });
+
   test('syncMaterializedPlan rolls back a guarded conflict for overlapping text edits', async () => {
     const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);

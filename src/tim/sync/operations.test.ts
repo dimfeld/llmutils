@@ -39,6 +39,42 @@ const CONFIG = { sync: { nodeId: 'local-node', role: 'persistent' } } as TimConf
 const OPERATION_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe('sync operation constructors', () => {
+  test('constructors remove trailing whitespace only from new plan details', async () => {
+    const options = { originNodeId: 'node', localSequence: 1 };
+    const created = await createPlanOperation(
+      { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, title: 'Plan', details: 'one\ntwo\n' },
+      options
+    );
+    const patched = await patchPlanTextOperation(
+      PROJECT_UUID,
+      { planUuid: PLAN_UUID, field: 'details', base: 'one\n', new: '  one\ntwo\n\n' },
+      options
+    );
+    const note = await patchPlanTextOperation(
+      PROJECT_UUID,
+      { planUuid: PLAN_UUID, field: 'note', base: 'one\n', new: 'two\n' },
+      options
+    );
+    const promoted = await promotePlanTaskOperation(
+      PROJECT_UUID,
+      {
+        sourcePlanUuid: PLAN_UUID,
+        taskUuid: TASK_UUID,
+        newPlanUuid: NEW_PLAN_UUID,
+        title: 'Promoted',
+        description: 'task text\n',
+        tags: [],
+        dependencies: [],
+      },
+      options
+    );
+
+    expect(created.op.details).toBe('one\ntwo');
+    expect(patched.op).toMatchObject({ base: 'one\n', new: '  one\ntwo' });
+    expect(note.op).toMatchObject({ base: 'one\n', new: 'two\n' });
+    expect(promoted.op.description).toBe('task text');
+  });
+
   test('constructors round-trip through the envelope schema', async () => {
     const operations = [
       await createPlanOperation(

@@ -23,6 +23,7 @@ import {
 import type { PlanSchema } from './planSchema.js';
 import { materializePlan } from './plan_materialize.js';
 import { getDatabase } from './db/database.js';
+import { getPlanByUuid } from './db/plan.js';
 import { loadConfig } from './configLoader.js';
 import type { TimConfig } from './configSchema.js';
 
@@ -281,6 +282,45 @@ describe('plans', () => {
     await expect(resolvePlanByNumericId(0, repoDir)).rejects.toThrow('Invalid numeric plan ID');
     await expect(resolvePlanByNumericId(-5, repoDir)).rejects.toThrow('Invalid numeric plan ID');
     await expect(resolvePlanByNumericId(1.5, repoDir)).rejects.toThrow('Invalid numeric plan ID');
+  });
+
+  test('writePlanToDb stores details without a trailing newline', async () => {
+    const plan = {
+      id: 79,
+      uuid: '79797979-7979-4797-8797-797979797979',
+      title: 'Trailing newline plan',
+      goal: 'g',
+      details: 'one\ntwo\n',
+      tasks: [],
+    };
+    await writePlanToDb(plan, { cwdForIdentity: repoDir });
+    expect(getPlanByUuid(getDatabase(), plan.uuid)?.details).toBe('one\ntwo');
+
+    await writePlanToDb({ ...plan, details: 'one\ntwo\nthree\n' }, { cwdForIdentity: repoDir });
+    expect(getPlanByUuid(getDatabase(), plan.uuid)?.details).toBe('one\ntwo\nthree');
+  });
+
+  test('writePlanToDb does not patch details that differ only by a trailing newline', async () => {
+    const db = getDatabase();
+    const plan = {
+      id: 80,
+      uuid: '80808080-8080-4808-8808-808080808080',
+      title: 'Old row plan',
+      goal: 'g',
+      details: 'one\ntwo',
+      tasks: [],
+    };
+    await writePlanToDb(plan, { cwdForIdentity: repoDir });
+    for (const table of ['plan', 'plan_canonical']) {
+      db.prepare(`UPDATE ${table} SET details = ? WHERE uuid = ?`).run('one\ntwo\n', plan.uuid);
+    }
+
+    await writePlanToDb({ ...plan, title: 'New title' }, { cwdForIdentity: repoDir });
+
+    expect(getPlanByUuid(db, plan.uuid)).toMatchObject({
+      title: 'New title',
+      details: 'one\ntwo\n',
+    });
   });
 
   test('resolvePlanByNumericId resolves a plan stored in the DB', async () => {

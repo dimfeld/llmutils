@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { TimConfig } from '../configSchema.js';
+import { normalizePlanDetails } from '../plan_details.js';
 import { getLocalNodeId } from './config.js';
 import {
   assertValidEnvelope,
@@ -93,6 +94,7 @@ export async function createPlanOperation(
     {
       type: 'plan.create',
       ...rest,
+      details: rest.details === undefined ? undefined : normalizePlanDetails(rest.details),
       tasks: tasks.map(withTaskUuid),
     },
     options
@@ -114,7 +116,9 @@ export async function patchPlanTextOperation(
   input: Omit<SyncPlanPatchTextPayload, 'type'>,
   options: SyncOperationConstructorOptions
 ) {
-  return buildEnvelope(projectUuid, { type: 'plan.patch_text', ...input }, options);
+  // Normalize only the new value. `base` must stay equal to the stored text.
+  const nextValue = input.field === 'details' ? normalizePlanDetails(input.new) : input.new;
+  return buildEnvelope(projectUuid, { type: 'plan.patch_text', ...input, new: nextValue }, options);
 }
 
 export async function addPlanTaskOperation(
@@ -292,7 +296,17 @@ export async function promotePlanTaskOperation(
 ) {
   // TODO(Task 4): finalize any extra promotion metadata needed by the apply
   // engine once composite graph mutation semantics are implemented.
-  return buildEnvelope(projectUuid, { type: 'plan.promote_task', ...input }, options);
+  return buildEnvelope(
+    projectUuid,
+    {
+      type: 'plan.promote_task',
+      ...input,
+      // The task description becomes the details of the new plan.
+      description:
+        input.description === undefined ? undefined : normalizePlanDetails(input.description),
+    },
+    options
+  );
 }
 
 export async function buildArtifactAttachOperation(
