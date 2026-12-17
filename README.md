@@ -502,7 +502,7 @@ bun run web-prod
 
 ## Session windows
 
-Select **Chat** on a plan, **Chat with plan** on a plan review guide, or **Chat with PR** on a PR or its review guide, to open a chat in a floating window. The window title includes the plan number or PR number, so minimized chats are easy to identify. Select **Open in window** in any session to display it above the current page.
+Select **Chat** on a plan, **Chat with plan** on a plan review guide, or **Chat with PR** on a PR or its review guide, to open a chat in a floating window. The window title includes the plan number or PR number, so minimized chats are easy to identify. Select **Open in window** in any session to display it above the current page. When the focus is in a floating window, press `Ctrl+W` (`Cmd+W` on macOS) to close it or `Ctrl+M` (`Cmd+M`) to minimize it. Closing the window does not end the session. In a normal browser tab, the browser keeps `Ctrl+W` and closes the tab, so `Ctrl+W` works only in the installed app.
 
 Drag the title bar to move the window. Drag the lower-right corner to resize it. You can also focus either control and use the arrow keys. Minimize a window to the bar at the bottom of the screen, then select it to restore it. Windows stay open when you navigate to another page, and drafts stay in place when you minimize them. Closing a window leaves its session running. Window positions are kept until you reload the page.
 

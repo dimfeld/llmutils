@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { getFloatingWindowShortcut } from '$lib/utils/keyboard_shortcuts.js';
 
   let {
     title,
@@ -85,6 +86,15 @@
     gesture = undefined;
   }
 
+  // Key presses bubble here only from inside this window, so the shortcut is for this window.
+  function windowShortcut(event: KeyboardEvent): void {
+    const action = getFloatingWindowShortcut(event);
+    if (!action) return;
+    event.preventDefault();
+    if (action === 'close') onclose();
+    else onminimize();
+  }
+
   function keyboard(event: KeyboardEvent, kind: 'move' | 'resize'): void {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();
@@ -121,6 +131,7 @@
   style:z-index={layer}
   onpointerdown={onfocus}
   onfocusin={onfocus}
+  onkeydown={windowShortcut}
 >
   <div class="flex shrink-0 items-center border-b border-border bg-muted">
     <button
@@ -138,13 +149,14 @@
       type="button"
       class="px-3 py-2 text-muted-foreground hover:text-foreground"
       aria-label="Minimize {title}"
+      title="Minimize window (Ctrl+M)"
       onclick={onminimize}>−</button
     >
     <button
       type="button"
       class="px-3 py-2 text-muted-foreground hover:text-foreground"
       aria-label="Close {title}"
-      title="Close window; keep session running"
+      title="Close window; keep session running (Ctrl+W)"
       onclick={onclose}>×</button
     >
   </div>

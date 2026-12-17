@@ -86,4 +86,69 @@ describe('floating session windows', () => {
       .element() as HTMLElement;
     expect(Number(first.style.zIndex)).toBeGreaterThan(Number(second.style.zIndex));
   });
+  // Synthetic events, because a real Ctrl+W can close the test page.
+  function press(target: Element, code: string, init: KeyboardEventInit = {}): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', {
+      code,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  test('Ctrl+W closes and Ctrl+M minimizes only the window with the focus', async () => {
+    render(Harness);
+    // Window one covers the button that opens window two.
+    await page.getByRole('button', { name: 'Open first session' }).click();
+    await page.getByRole('button', { name: 'Minimize one' }).click();
+    await page.getByRole('button', { name: 'Open second session' }).click();
+    // Window two covers the restore button, so click it without the pointer.
+    (page.getByRole('button', { name: 'Restore one' }).element() as HTMLElement).click();
+    await expect.element(page.getByRole('textbox', { name: 'Draft one' })).toBeVisible();
+    const draftOne = page.getByRole('textbox', { name: 'Draft one' }).element();
+    const draftTwo = page.getByRole('textbox', { name: 'Draft two' }).element();
+
+    expect(press(draftTwo, 'KeyM').defaultPrevented).toBe(true);
+    await expect
+      .element(page.getByRole('region', { name: 'two', exact: true, includeHidden: true }))
+      .not.toBeVisible();
+    await expect.element(page.getByRole('region', { name: 'one', exact: true })).toBeVisible();
+
+    expect(press(draftOne, 'KeyW', { ctrlKey: false, metaKey: true }).defaultPrevented).toBe(true);
+    await expect
+      .element(page.getByRole('region', { name: 'one', exact: true, includeHidden: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('region', { name: 'two', exact: true, includeHidden: true }))
+      .toBeInTheDocument();
+  });
+
+  test('window shortcuts ignore other keys, terminals, modal dialogs, and the page', async () => {
+    render(Harness);
+    await page.getByRole('button', { name: 'Open first session' }).click();
+    const draft = page.getByRole('textbox', { name: 'Draft one' }).element();
+    const region = page.getByRole('region', { name: 'one', exact: true });
+
+    expect(press(draft, 'KeyW', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(press(draft, 'KeyW', { metaKey: true }).defaultPrevented).toBe(false);
+    expect(press(draft, 'KeyQ').defaultPrevented).toBe(false);
+    expect(press(document.body, 'KeyW').defaultPrevented).toBe(false);
+
+    const terminal = document.createElement('div');
+    terminal.setAttribute('data-terminal', '');
+    draft.parentElement!.append(terminal);
+    expect(press(terminal, 'KeyW').defaultPrevented).toBe(false);
+    terminal.remove();
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    expect(press(draft, 'KeyW').defaultPrevented).toBe(false);
+    dialog.remove();
+
+    await expect.element(region).toBeVisible();
+  });
 });

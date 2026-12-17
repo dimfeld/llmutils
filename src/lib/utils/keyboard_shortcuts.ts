@@ -93,6 +93,32 @@ export function shouldTogglePrDiff(event: KeyboardEvent, root: Element | undefin
   return (target?.closest(floatingWindow) ?? null) === root.closest(floatingWindow);
 }
 
+export type FloatingWindowShortcut = 'close' | 'minimize';
+
+/**
+ * Returns the floating window action for a key press, or null:
+ * - Ctrl+W or Cmd+W closes the window. The session continues to run.
+ * - Ctrl+M or Cmd+M minimizes the window.
+ *
+ * The caller gets only key presses from inside its window, so the press is for that window. The
+ * press is ignored when:
+ * - The focus is in a terminal, where Ctrl+W deletes a word and Ctrl+M is Enter.
+ * - A modal dialog is open.
+ *
+ * In a normal browser tab, the browser keeps Ctrl+W for itself and closes the tab. The page gets
+ * Ctrl+W only in the installed app window.
+ */
+export function getFloatingWindowShortcut(event: KeyboardEvent): FloatingWindowShortcut | null {
+  if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey) return null;
+  // Exactly one of Ctrl and Cmd.
+  if (event.ctrlKey === event.metaKey) return null;
+  const action = event.code === 'KeyW' ? 'close' : event.code === 'KeyM' ? 'minimize' : null;
+  if (!action) return null;
+  if (event.target instanceof Element && event.target.closest('[data-terminal]')) return null;
+  if (document.querySelector('[aria-modal="true"]')) return null;
+  return action;
+}
+
 /** Returns true if the event target is a text-entry element where Ctrl+/ would type a character. */
 export function isTypingTarget(event: KeyboardEvent): boolean {
   const target = event.target;
