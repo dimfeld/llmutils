@@ -492,7 +492,7 @@ export async function ingestWebhookEvents(
   const reviewsSubmitted = new Map<string, SubmittedPrReview>();
   /** Review requests, keyed by comment ID for comments and by PR for labels. */
   const reviewCommands = new Map<string, ReviewCommandRequest>();
-  /** Deduplicated inbox signals, keyed by kind, PR, actor/target, and event time. */
+  /** Deduplicated inbox signals, keyed by kind, PR, actor/target, event time, and review thread. */
   const inboxSignals = new Map<string, InboxSignal>();
   const boardflowAgentEvents: BoardflowAgentEvent[] = [];
   const errors: string[] = [];
@@ -568,7 +568,13 @@ export async function ingestWebhookEvents(
             normalizedSignal.kind === 'review_requested'
               ? normalizedSignal.requestedReviewer
               : normalizedSignal.actor;
-          const key = `${normalizedSignal.kind}:${normalizedSignal.prUrl}:${signalIdentity}:${normalizedSignal.eventAt}`;
+          // One submitted review can add comments to several threads at the same time, and the inbox
+          // producer handles each thread differently.
+          const threadIdentity =
+            normalizedSignal.kind === 'review_requested'
+              ? ''
+              : (normalizedSignal.reviewThreadRootCommentId ?? '');
+          const key = `${normalizedSignal.kind}:${normalizedSignal.prUrl}:${signalIdentity}:${normalizedSignal.eventAt}:${threadIdentity}`;
           inboxSignals.set(key, normalizedSignal);
         }
 

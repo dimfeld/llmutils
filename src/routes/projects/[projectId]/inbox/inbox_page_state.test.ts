@@ -40,7 +40,7 @@ describe('getKindBadge', () => {
   const ALL_KINDS: InboxItemKind[] = [
     'review_requested',
     'pr_comment',
-    'reviewed_pr_comment',
+    'review_thread_reply',
     'pr_approved',
     'pr_merged',
     'ci_failure',
@@ -100,7 +100,7 @@ describe('getActionButtonConfig', () => {
     expect(getActionButtonConfig(item)).toEqual({ label: 'View on GitHub', type: 'external-link' });
   });
 
-  test.each<InboxItemKind>(['pr_approved', 'pr_merged', 'reviewed_pr_comment' as InboxItemKind])(
+  test.each<InboxItemKind>(['pr_approved', 'pr_merged', 'review_thread_reply' as InboxItemKind])(
     'returns null when action.type is null (%s has no launch action)',
     (kind) => {
       const item = makeItem({ kind, action: { type: null, projectId: 7, prNumber: 42 } });

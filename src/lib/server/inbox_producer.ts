@@ -1,16 +1,18 @@
 import type { Database } from 'bun:sqlite';
 
 import { tryCanonicalizePrUrl } from '../../common/github/identifiers.js';
-import { getReviewerPredicate } from '../../common/github/pr_relevance.js';
 import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { isBotLogin, normalizeGitHubUsername } from '../../common/github/username.js';
 import { getGitHubUsername, type GitHubUsernameOptions } from '../../common/github/user.js';
 import { isWebhookSideEffectAllowed } from '../../common/github/webhook_side_effects.js';
-import type { InboxSignal } from '../../common/github/webhook_event_handlers.js';
+import type { InboxSignal, OtherInboxSignal } from '../../common/github/webhook_event_handlers.js';
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import type { TimConfig } from '../../tim/configSchema.js';
 import { getProject } from '../../tim/db/project.js';
-import { getPrStatusByProjectAndNumber } from '../../tim/db/pr_status.js';
+import {
+  getPrStatusByProjectAndNumber,
+  getReviewThreadCommentAuthors,
+} from '../../tim/db/pr_status.js';
 import {
   pruneOldInboxItems,
   upsertInboxItem,
@@ -51,7 +53,7 @@ function isBotOrIgnoredActor(
   kind: InboxItemKind,
   ignoredUsers: ReadonlySet<string>
 ): boolean {
-  if (kind !== 'pr_comment' && kind !== 'reviewed_pr_comment' && kind !== 'pr_approved') {
+  if (kind !== 'pr_comment' && kind !== 'review_thread_reply' && kind !== 'pr_approved') {
     return false;
   }
 
@@ -93,18 +95,27 @@ function isUserAuthor(
   return author !== null && normalizeGitHubUsername(author) === username;
 }
 
-function hasUserSubmittedReview(
+/**
+ * Whether the signal is a reply in a review thread where the user wrote a comment. The ingest
+ * refreshes the stored threads of the PR before the producer runs.
+ */
+function isReplyInUserReviewThread(
+  db: Database,
+  signal: OtherInboxSignal,
   status: ReturnType<typeof getPrStatusByProjectAndNumber>,
   username: string
 ): boolean {
-  if (!status) {
+  if (!status || signal.reviewThreadRootCommentId === undefined) {
     return false;
   }
 
-  return getReviewerPredicate([], [], status.reviews, username).hasSubmittedReview;
+  return getReviewThreadCommentAuthors(db, status.status.id, signal.reviewThreadRootCommentId).some(
+    (author) => normalizeGitHubUsername(author) === username
+  );
 }
 
 function getInboxKind(
+  db: Database,
   signal: InboxSignal,
   status: ReturnType<typeof getPrStatusByProjectAndNumber>,
   username: string
@@ -118,7 +129,7 @@ function getInboxKind(
       if (isUserAuthor(signal, status, username)) {
         return 'pr_comment';
       }
-      return hasUserSubmittedReview(status, username) ? 'reviewed_pr_comment' : null;
+      return isReplyInUserReviewThread(db, signal, status, username) ? 'review_thread_reply' : null;
     case 'pr_approved':
     case 'pr_merged':
     case 'ci_failure':
@@ -247,7 +258,7 @@ export async function processInboxSignals(
         continue;
       }
 
-      const kind = getInboxKind(signal, status, context.username);
+      const kind = getInboxKind(db, signal, status, context.username);
       if (!kind || isBotOrIgnoredActor(signal, kind, context.ignoredUsers)) {
         continue;
       }

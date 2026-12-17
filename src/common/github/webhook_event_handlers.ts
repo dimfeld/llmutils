@@ -73,6 +73,11 @@ export interface ReviewRequestedInboxSignal extends InboxSignalBase {
 
 export interface OtherInboxSignal extends InboxSignalBase {
   kind: Exclude<InboxSignalKind, 'review_requested'>;
+  /**
+   * For a `pr_comment` that is a reply in a review thread: the database ID of the first comment
+   * of the thread.
+   */
+  reviewThreadRootCommentId?: number;
 }
 
 export type InboxSignal = ReviewRequestedInboxSignal | OtherInboxSignal;
@@ -229,6 +234,8 @@ interface ParsedReviewThreadPayload {
     author: string | null;
     authorType: string | null;
     createdAt: string | null;
+    /** Database ID of the first comment of the thread, when this comment is a reply. */
+    inReplyToId: number | null;
   } | null;
 }
 
@@ -614,6 +621,7 @@ function parseReviewThreadPayload(payload: unknown): ParsedReviewThreadPayload |
     author: string | null;
     authorType: string | null;
     createdAt: string | null;
+    inReplyToId: number | null;
   } | null = null;
   if (comment && typeof comment === 'object') {
     const commentId = (comment as { id?: unknown; node_id?: unknown }).id;
@@ -621,6 +629,7 @@ function parseReviewThreadPayload(payload: unknown): ParsedReviewThreadPayload |
     const body = (comment as { body?: unknown }).body;
     const commentUser = (comment as { user?: unknown }).user;
     const createdAt = (comment as { created_at?: unknown }).created_at;
+    const inReplyToId = (comment as { in_reply_to_id?: unknown }).in_reply_to_id;
     parsedComment = {
       id:
         typeof commentNodeId === 'string'
@@ -640,6 +649,7 @@ function parseReviewThreadPayload(payload: unknown): ParsedReviewThreadPayload |
           ? (commentUser as { type?: string | null }).type || null
           : null,
       createdAt: typeof createdAt === 'string' ? createdAt : null,
+      inReplyToId: typeof inReplyToId === 'number' ? inReplyToId : null,
     };
   }
 
@@ -1268,6 +1278,9 @@ export function handlePullRequestReviewThreadEvent(
       actorType: parsed.comment.authorType,
       summary: commentExcerpt,
       eventAt: getSignalEventAt(parsed.comment.createdAt, options),
+      ...(parsed.comment.inReplyToId !== null
+        ? { reviewThreadRootCommentId: parsed.comment.inReplyToId }
+        : {}),
     });
   }
 

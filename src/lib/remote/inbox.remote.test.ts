@@ -7,6 +7,7 @@ import { SessionManager } from '$lib/server/session_manager.js';
 import { setSessionManager } from '$lib/server/session_context.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
+  INBOX_ITEM_KINDS,
   markInboxItemsRead as markInboxItemsReadRows,
   type InboxItemKind,
   type InboxItemRow,
@@ -133,7 +134,7 @@ describe('inbox remote functions', () => {
     const rows = [
       seedInboxItem({ kind: 'review_requested', prNumber: 101, prUrl: singlePlanUrl }),
       seedInboxItem({ kind: 'pr_comment', prNumber: 102, prUrl: multiplePlanUrl }),
-      seedInboxItem({ kind: 'reviewed_pr_comment', prNumber: 103 }),
+      seedInboxItem({ kind: 'review_thread_reply', prNumber: 103 }),
       seedInboxItem({ kind: 'pr_merged', prNumber: 104 }),
       seedInboxItem({ kind: 'pr_approved', prNumber: 105 }),
       seedInboxItem({
@@ -169,7 +170,7 @@ describe('inbox remote functions', () => {
     const expectedActions: Array<[InboxItemKind, string | null, number | null]> = [
       ['review_requested', 'review-guide', 101],
       ['pr_comment', 'pr-fix', 102],
-      ['reviewed_pr_comment', null, 103],
+      ['review_thread_reply', null, 103],
       ['pr_merged', null, 104],
       ['pr_approved', null, 105],
       ['ci_failure', 'ci-fix', null],
@@ -234,6 +235,23 @@ describe('inbox remote functions', () => {
       totalCount: 1,
       items: [expect.objectContaining({ id: otherProjectItem.id, project_id: otherProjectId })],
     });
+  });
+
+  test('returns and counts only the visible kinds', async () => {
+    const comment = seedInboxItem({ kind: 'pr_comment', prNumber: 501 });
+    const reply = seedInboxItem({ kind: 'review_thread_reply', prNumber: 502 });
+    const hiddenKinds = INBOX_ITEM_KINDS.filter(
+      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply'
+    );
+    hiddenKinds.forEach((kind, index) => seedInboxItem({ kind, prNumber: 510 + index }));
+
+    const { getInboxItems } = await import('./inbox.remote.js');
+    for (const includeRead of [false, true]) {
+      const result = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
+      expect(result.items.map((item) => item.id).sort()).toEqual([comment.id, reply.id].sort());
+      expect(result.unreadCount).toBe(2);
+      expect(result.totalCount).toBe(2);
+    }
   });
 
   test('returns the newest 50 items while counting every unread item', async () => {

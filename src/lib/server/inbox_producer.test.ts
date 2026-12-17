@@ -5,7 +5,7 @@ import { openDatabase } from '../../tim/db/database.js';
 import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import { recordWorkspace } from '../../tim/db/workspace.js';
-import { upsertPrStatus, upsertPrReviewRequestByReviewer } from '../../tim/db/pr_status.js';
+import { upsertPrStatus } from '../../tim/db/pr_status.js';
 import { markInboxItemsRead } from '../../tim/db/inbox_item.js';
 import type { InboxSignal } from '../../common/github/webhook_event_handlers.js';
 import type { TimConfig } from '../../tim/configSchema.js';
@@ -487,11 +487,15 @@ describe('lib/server/inbox_producer', () => {
     expect(row.read_at).toBeNull();
   });
 
-  describe('reviewed_pr_comment relevance', () => {
+  describe('review_thread_reply relevance', () => {
     const REVIEWED_PR_NUMBER = 43;
     const REVIEWED_PR_URL = `https://github.com/${REPO_FULL_NAME}/pull/${REVIEWED_PR_NUMBER}`;
 
-    function seedReviewedPr(reviews: Array<{ author: string; state: string }> = []): void {
+    const ROOT_COMMENT_ID = 9001;
+
+    function seedReviewedPr(
+      comments: Array<{ author: string; state?: string; databaseId?: number }> = []
+    ): void {
       upsertPrStatus(db, {
         prUrl: REVIEWED_PR_URL,
         owner: OWNER,
@@ -502,103 +506,98 @@ describe('lib/server/inbox_producer', () => {
         state: 'open',
         draft: false,
         lastFetchedAt: '2026-06-01T09:00:00.000Z',
-        reviews,
+        reviews: [{ author: 'octocat', state: 'COMMENTED' }],
+        reviewThreads: [
+          {
+            threadId: 'thread-1',
+            path: 'src/a.ts',
+            isResolved: false,
+            isOutdated: false,
+            comments: comments.map((comment, index) => ({
+              commentId: `comment-${index}`,
+              databaseId: comment.databaseId ?? ROOT_COMMENT_ID + index,
+              author: comment.author,
+              state: comment.state ?? 'SUBMITTED',
+            })),
+          },
+          {
+            threadId: 'thread-2',
+            path: 'src/b.ts',
+            isResolved: false,
+            isOutdated: false,
+            comments: [
+              {
+                commentId: 'other-thread-comment',
+                databaseId: 5000,
+                author: 'octocat',
+                state: 'SUBMITTED',
+              },
+            ],
+          },
+        ],
       });
     }
 
     function reviewedSignal(overrides: Partial<InboxSignal> = {}): InboxSignal {
       return makeSignal({
         // Handlers emit every comment as pr_comment. The producer chooses the
-        // reviewed_pr_comment inbox kind after checking PR ownership and review state.
+        // review_thread_reply inbox kind after checking PR ownership and the thread.
         kind: 'pr_comment',
         prNumber: REVIEWED_PR_NUMBER,
         prUrl: REVIEWED_PR_URL,
         actor: 'third-party',
         prAuthor: 'other-author',
+        reviewThreadRootCommentId: ROOT_COMMENT_ID,
         ...overrides,
       });
     }
 
-    test('routes to reviewed_pr_comment when the user submitted a non-PENDING review', async () => {
-      seedReviewedPr([{ author: 'octocat', state: 'APPROVED' }]);
-
-      const affected = await processInboxSignals(db, [reviewedSignal()], {
+    async function processAsOctocat(signal: InboxSignal): Promise<number[]> {
+      return processInboxSignals(db, [signal], {
         loadConfig: async () => baseConfig(),
         resolveUsername: async () => 'octocat',
       });
+    }
 
-      expect(affected).toEqual([projectId]);
+    test.each([
+      ['started the thread', ['OctoCat', 'third-party']],
+      ['replied in the thread', ['other-author', 'octocat', 'third-party']],
+    ])('creates an item when the user %s', async (_name, authors) => {
+      seedReviewedPr(authors.map((author) => ({ author })));
+
+      expect(await processAsOctocat(reviewedSignal())).toEqual([projectId]);
       expect(db.prepare('SELECT kind FROM inbox_item').get()).toEqual({
-        kind: 'reviewed_pr_comment',
+        kind: 'review_thread_reply',
       });
     });
 
-    test('reuses the loaded PR detail for reviewer relevance', async () => {
-      upsertPrStatus(db, {
-        prUrl: REVIEWED_PR_URL,
-        owner: OWNER,
-        repo: REPO,
-        prNumber: REVIEWED_PR_NUMBER,
-        author: 'other-author',
-        title: 'Someone else PR',
-        state: 'open',
-        draft: false,
-        lastFetchedAt: '2026-06-01T09:00:00.000Z',
-        reviews: [{ author: 'octocat', state: 'APPROVED' }],
-      });
-      const prepareSpy = vi.spyOn(db, 'prepare');
+    test.each<[string, Partial<InboxSignal>]>([
+      ['a reply in a thread without the user', {}],
+      ['a comment that is not a reply', { reviewThreadRootCommentId: undefined }],
+      ['a reply in an unknown thread', { reviewThreadRootCommentId: 777 }],
+    ])('drops %s, also when the user reviewed the PR', async (_name, overrides) => {
+      seedReviewedPr([{ author: 'other-author' }, { author: 'third-party' }]);
 
-      const affected = await processInboxSignals(db, [reviewedSignal()], {
-        loadConfig: async () => baseConfig(),
-        resolveUsername: async () => 'octocat',
-      });
-
-      expect(affected).toEqual([projectId]);
-      const detailLookupCount = prepareSpy.mock.calls.filter(
-        ([sql]) => sql.includes('FROM pr_status') && sql.includes('COLLATE NOCASE')
-      ).length;
-      expect(detailLookupCount).toBe(1);
-    });
-
-    test('does not route to reviewed_pr_comment for an active review request without a review', async () => {
-      const status = upsertPrStatus(db, {
-        prUrl: REVIEWED_PR_URL,
-        owner: OWNER,
-        repo: REPO,
-        prNumber: REVIEWED_PR_NUMBER,
-        author: 'other-author',
-        title: 'Someone else PR',
-        state: 'open',
-        draft: false,
-        lastFetchedAt: '2026-06-01T09:00:00.000Z',
-      });
-      // Seed a real pr_review_request row (not the requested_reviewers JSON snapshot) so
-      // this test proves the DB-row path of the reviewer predicate independently.
-      upsertPrReviewRequestByReviewer(db, status.status.id, {
-        reviewer: 'octocat',
-        action: 'requested',
-        eventAt: '2026-06-01T09:30:00.000Z',
-      });
-
-      const affected = await processInboxSignals(db, [reviewedSignal()], {
-        loadConfig: async () => baseConfig(),
-        resolveUsername: async () => 'octocat',
-      });
-
-      expect(affected).toEqual([]);
+      expect(await processAsOctocat(reviewedSignal(overrides))).toEqual([]);
       expect(countInboxItems()).toBe(0);
     });
 
-    test('does not route to reviewed_pr_comment when the user has a PENDING review only', async () => {
-      seedReviewedPr([{ author: 'octocat', state: 'PENDING' }]);
+    test('a PENDING comment of the user does not count', async () => {
+      seedReviewedPr([
+        { author: 'other-author' },
+        { author: 'octocat', state: 'PENDING' },
+        { author: 'third-party' },
+      ]);
 
-      const affected = await processInboxSignals(db, [reviewedSignal()], {
-        loadConfig: async () => baseConfig(),
-        resolveUsername: async () => 'octocat',
-      });
+      expect(await processAsOctocat(reviewedSignal())).toEqual([]);
+    });
 
-      expect(affected).toEqual([]);
-      expect(countInboxItems()).toBe(0);
+    test('drops bot replies in a thread of the user', async () => {
+      seedReviewedPr([{ author: 'octocat' }]);
+
+      expect(
+        await processAsOctocat(reviewedSignal({ actor: 'some-bot', actorType: 'Bot' }))
+      ).toEqual([]);
     });
 
     test('routes to pr_comment when the PR author is the user, even if otherwise a reviewer', async () => {

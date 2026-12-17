@@ -30,7 +30,7 @@ function getActionType(kind: InboxItemKind): InboxActionType | null {
       return 'review-guide';
     case 'pr_comment':
       return 'pr-fix';
-    case 'reviewed_pr_comment':
+    case 'review_thread_reply':
       return null;
     case 'ci_failure':
       return 'ci-fix';

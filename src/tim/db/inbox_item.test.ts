@@ -153,7 +153,7 @@ describe('tim db/inbox_item', () => {
     const differentKind = upsertInboxItem(
       db,
       makeInput({
-        kind: 'reviewed_pr_comment',
+        kind: 'review_thread_reply',
         prNumber: 42,
         eventAt: '2026-02-03T10:00:00.000Z',
       })

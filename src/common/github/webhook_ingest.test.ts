@@ -2562,6 +2562,50 @@ describe('common/github/webhook_ingest', () => {
       );
     });
 
+    test('keeps replies in different review threads that have the same timestamp', async () => {
+      upsertPrStatus(db, {
+        prUrl: 'https://github.com/example/repo/pull/84',
+        owner: 'example',
+        repo: 'repo',
+        prNumber: 84,
+        title: 'Threads',
+        state: 'open',
+        draft: false,
+        lastFetchedAt: '2026-03-30T09:00:00.000Z',
+      });
+      mocks.fetchAndUpdatePrReviewThreads.mockResolvedValue(undefined);
+      mocks.fetchWebhookEvents.mockResolvedValueOnce(
+        [100, 200].map((rootId, index) => ({
+          id: 78 + index,
+          deliveryId: `thread-reply-${rootId}`,
+          eventType: 'pull_request_review_comment',
+          action: 'created',
+          repositoryFullName: 'example/repo',
+          receivedAt: '2026-03-30T10:01:00.000Z',
+          payloadJson: JSON.stringify({
+            action: 'created',
+            repository: { full_name: 'example/repo' },
+            pull_request: { number: 84, title: 'Threads', state: 'open', draft: false },
+            comment: {
+              id: rootId + 1,
+              in_reply_to_id: rootId,
+              body: 'Done.',
+              created_at: '2026-03-30T10:01:00.000Z',
+              user: { login: 'alice', type: 'User' },
+            },
+          }),
+        }))
+      );
+
+      const result = await ingestWebhookEvents(db);
+
+      expect(
+        result.inboxSignals.map((signal) =>
+          signal.kind === 'review_requested' ? null : signal.reviewThreadRootCommentId
+        )
+      ).toEqual([100, 200]);
+    });
+
     test('backfills eventAt with the delivery receivedAt when the signal has no timestamp of its own', async () => {
       mocks.fetchWebhookEvents.mockResolvedValueOnce([
         buildIssueCommentEvent({

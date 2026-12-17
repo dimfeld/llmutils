@@ -15,8 +15,8 @@ const KIND_BADGE_CONFIG: Record<InboxItemKind, KindBadgeConfig> = {
     label: 'PR Comment',
     colorClasses: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
   },
-  reviewed_pr_comment: {
-    label: 'Reviewed PR Comment',
+  review_thread_reply: {
+    label: 'Review Thread Reply',
     colorClasses: 'bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300',
   },
   pr_approved: {
@@ -77,7 +77,7 @@ export function getEventCountLabel(item: EnrichedInboxItem): string | null {
   const NOUNS: Record<InboxItemKind, string> = {
     review_requested: 'request',
     pr_comment: 'comment',
-    reviewed_pr_comment: 'comment',
+    review_thread_reply: 'comment',
     pr_approved: 'approval',
     pr_merged: 'merge',
     ci_failure: 'failure',

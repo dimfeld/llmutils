@@ -2609,6 +2609,25 @@ describe('common/github/webhook_event_handlers', () => {
       expect(result.updated).toBe(true);
     });
 
+    test('includes the first comment of the thread for a reply', () => {
+      const result = handlePullRequestReviewThreadEvent(db, {
+        action: 'created',
+        repository: { full_name: 'example/repo' },
+        pull_request: { number: 71, title: 'Threaded PR', state: 'open', draft: false },
+        comment: {
+          id: 556,
+          in_reply_to_id: 555,
+          body: 'Fixed.',
+          created_at: '2026-03-30T11:05:00.000Z',
+          user: { login: 'pr-author', type: 'User' },
+        },
+      });
+
+      expect(result.inboxSignals).toEqual([
+        expect.objectContaining({ kind: 'pr_comment', reviewThreadRootCommentId: 555 }),
+      ]);
+    });
+
     test('does not emit a signal for a thread-resolved event with no comment', () => {
       const result = handlePullRequestReviewThreadEvent(db, {
         action: 'resolved',

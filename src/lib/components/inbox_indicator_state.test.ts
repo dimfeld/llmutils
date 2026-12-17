@@ -85,9 +85,9 @@ describe('getInboxRowDisplay', () => {
     expect(result.kindIconKey).toBe('eye');
   });
 
-  test('reviewed_pr_comment kind', () => {
-    const result = getInboxRowDisplay(makeItem({ kind: 'reviewed_pr_comment' }));
-    expect(result.kindLabel).toBe('Comment on reviewed PR');
+  test('review_thread_reply kind', () => {
+    const result = getInboxRowDisplay(makeItem({ kind: 'review_thread_reply' }));
+    expect(result.kindLabel).toBe('Reply in your review thread');
     expect(result.kindIconKey).toBe('message-circle');
   });
 

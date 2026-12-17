@@ -1223,6 +1223,30 @@ export function getPrStatusByUrls(
     .filter((detail): detail is PrStatusDetail => detail !== null);
 }
 
+/** The authors of the submitted comments in the review thread that starts with this comment. */
+export function getReviewThreadCommentAuthors(
+  db: Database,
+  prStatusId: number,
+  rootCommentDatabaseId: number
+): string[] {
+  const rows = db
+    .prepare(
+      `
+        SELECT DISTINCT comment.author AS author
+        FROM pr_review_thread_comment root
+        JOIN pr_review_thread thread ON thread.id = root.review_thread_id
+        JOIN pr_review_thread_comment comment ON comment.review_thread_id = thread.id
+        WHERE thread.pr_status_id = ?
+          AND root.database_id = ?
+          AND comment.author IS NOT NULL
+          AND comment.state IS NOT 'PENDING'
+      `
+    )
+    .all(prStatusId, rootCommentDatabaseId) as Array<{ author: string }>;
+
+  return rows.map((row) => row.author);
+}
+
 export function upsertPrCheckRunByName(
   db: Database,
   prStatusId: number,

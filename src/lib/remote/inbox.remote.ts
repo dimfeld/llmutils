@@ -11,6 +11,7 @@ import {
   listRecentInboxItems,
   markAllReadBefore,
   markInboxItemsRead as markInboxItemsReadRows,
+  VISIBLE_INBOX_ITEM_KINDS,
 } from '$tim/db/inbox_item.js';
 
 export type {
@@ -43,16 +44,18 @@ export const getInboxItems = query(
   async ({ projectId, includeRead }): Promise<InboxItemsResponse> => {
     const { db } = await getServerContext();
     const scope = projectId === 'all' ? 'all' : Number(projectId);
+    const kinds = VISIBLE_INBOX_ITEM_KINDS;
     const rows = listRecentInboxItems(db, {
       projectId: scope,
+      kinds,
       limit: includeRead ? 100 : 50,
       includeRead: includeRead ?? false,
     });
 
     return {
       items: enrichInboxItems(db, rows),
-      unreadCount: countUnreadInboxItems(db, { projectId: scope }),
-      totalCount: countTotalInboxItems(db, { projectId: scope }),
+      unreadCount: countUnreadInboxItems(db, { projectId: scope, kinds }),
+      totalCount: countTotalInboxItems(db, { projectId: scope, kinds }),
     };
   }
 );

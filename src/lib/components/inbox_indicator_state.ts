@@ -29,8 +29,8 @@ const KIND_CONFIG: Record<
 > = {
   review_requested: { label: 'Review requested', iconKey: 'eye', countNoun: 'request' },
   pr_comment: { label: 'PR comment', iconKey: 'message-circle', countNoun: 'comment' },
-  reviewed_pr_comment: {
-    label: 'Comment on reviewed PR',
+  review_thread_reply: {
+    label: 'Reply in your review thread',
     iconKey: 'message-circle',
     countNoun: 'comment',
   },

@@ -312,7 +312,7 @@ The PR inbox uses the same push model with an `inbox:updated` event whose payloa
 
 - `viewHref` — the internal `/projects/{projectId}/prs/{prNumber}` route, but only when a `pr_status` row for that project and PR number exists locally (batched through `listExistingPrStatusProjectNumbers()` in `src/tim/db/pr_status.ts`). Otherwise it falls back to the external GitHub URL, so a link never points at a PR page the web UI cannot render. That lookup resolves each project's `repository_id` to `owner`/`repo` first and then matches `pr_status` rows on owner, repo, and number (case-insensitively), instead of rebuilding a repository ID inside SQL. Both stages are chunked (500 project IDs, 200 pairs) so a large inbox cannot exceed SQLite's variable limit, and the result is filtered back against the deduplicated input pairs, so a project whose `repository_id` is not a parseable GitHub one simply yields no match.
 - `planHref` — set when exactly one plan links to the row's PR, resolved with one batched `getLinkedPlansByPrUrl()` call. A PR with several linked plans is ambiguous, so it gets no plan link.
-- `action` — a launch descriptor `{ type, projectId, prNumber, planUuid? }`. Kind maps to type: `review_requested` → `review-guide`, `pr_comment` → `pr-fix`, `ci_failure` → `ci-fix`, `merge_queue_removed` → `github` (the external link is the action), and `pr_merged` / `pr_approved` / `reviewed_pr_comment` → `null` (view-only). `reviewed_pr_comment` means someone commented on a PR the user reviewed but does not own — running a PR fix there would edit another person's branch, so it gets a view link only. The descriptor only names the action; it does not spawn anything.
+- `action` — a launch descriptor `{ type, projectId, prNumber, planUuid? }`. Kind maps to type: `review_requested` → `review-guide`, `pr_comment` → `pr-fix`, `ci_failure` → `ci-fix`, `merge_queue_removed` → `github` (the external link is the action), and `pr_merged` / `pr_approved` / `review_thread_reply` → `null` (view-only). `review_thread_reply` means someone replied in a review thread where the user wrote a comment, on a PR the user does not own — running a PR fix there would edit another person's branch, so it gets a view link only. The descriptor only names the action; it does not spawn anything.
 
 `src/lib/server/object_hrefs.ts` holds the shared `planHref(projectId, planUuid)` and `prHref(projectId, prNumber, prUrl)` helpers. They are plain functions over IDs, used by both the inbox enrichment and the activity route (`src/routes/projects/[projectId]/activity/+page.server.ts`), which keeps its own job-type-specific `viewHref` logic on top of them.
 
@@ -332,11 +332,13 @@ The component subscribes to `sessionManager.onEvent()` in `onMount()` and calls 
 
 Route `src/routes/projects/[projectId]/inbox/+page.svelte` renders the full inbox. It has no `+page.server.ts` — data loads via `getInboxItems({ projectId, includeRead: true })` from the remote layer, so both read and unread items appear with distinct styling. The `projectId` comes from the route param and may be `'all'` or a numeric project ID.
 
+The page and the toolbar bell show only the kinds in `VISIBLE_INBOX_ITEM_KINDS` (`src/tim/db/inbox_item.ts`): `pr_comment` and `review_thread_reply`. The badges and actions of the other kinds stay in the code, so that a kind can be shown again.
+
 Layout follows the Activity page: `max-w-6xl` container, header with "Inbox" title plus `{unread} unread · {total} total` counts and a "Mark all read" button (rendered only when something is unread), a bordered table with `hover:bg-muted/40` rows, and a dashed-border empty state.
 
 Each row shows:
 
-- **Kind badge** with per-kind label and color pair following the `bg-{c}-100 text-{c}-800 dark:bg-{c}-900/30 dark:text-{c}-300` convention: review_requested (purple), pr_comment (blue), reviewed_pr_comment (sky), pr_approved (green), pr_merged (violet), ci_failure (red), merge_queue_removed (amber).
+- **Kind badge** with per-kind label and color pair following the `bg-{c}-100 text-{c}-800 dark:bg-{c}-900/30 dark:text-{c}-300` convention: review_requested (purple), pr_comment (blue), review_thread_reply (sky), pr_approved (green), pr_merged (violet), ci_failure (red), merge_queue_removed (amber).
 - PR title (falling back to `pr_url`), repository, actor, and the summary excerpt.
 - Aggregated `event_count` with a per-kind noun ("3 comments", "3 failures") when greater than 1.
 - Relative time (`formatRelativeTime(last_event_at)`) with the absolute first and latest event times in an `openOnHover` Popover.
@@ -353,7 +355,7 @@ Each row shows:
 | `pr_comment`                                        | Fix PR           | `startFixPrThreads({ projectId, prNumber })`; prefers `startFixThreads({ planUuid })` when enriched with a linked plan |
 | `ci_failure`                                        | Fix CI           | `startPrCiFix({ projectId, prNumber })`; prefers `startCiFix({ planUuid })` when enriched with a linked plan           |
 | `merge_queue_removed`                               | View on GitHub ↗ | No launch — a plain external link to the PR page, suppressed when the row's view link is already the same external URL |
-| `pr_approved` / `pr_merged` / `reviewed_pr_comment` | (view only)      | No action button                                                                                                       |
+| `pr_approved` / `pr_merged` / `review_thread_reply` | (view only)      | No action button                                                                                                       |
 
 The `projectId` passed to launch commands is always the item's own numeric project ID from the enriched action descriptor, not the route param (which may be `'all'`).
 

@@ -6,7 +6,7 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 export const INBOX_ITEM_KINDS = [
   'review_requested',
   'pr_comment',
-  'reviewed_pr_comment',
+  'review_thread_reply',
   'pr_merged',
   'pr_approved',
   'ci_failure',
@@ -17,6 +17,16 @@ export const INBOX_ITEM_KINDS = [
 ] as const;
 
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
+
+/**
+ * The kinds that the web inbox shows. The PR shepherd covers the state of a PR (checks, conflicts,
+ * approvals, merges), so the inbox shows only comments from people. Items of the other kinds are
+ * still stored. To show a kind again, add it here.
+ */
+export const VISIBLE_INBOX_ITEM_KINDS: readonly InboxItemKind[] = [
+  'pr_comment',
+  'review_thread_reply',
+];
 
 export interface InboxItemRow {
   id: number;
@@ -55,6 +65,14 @@ export interface ListRecentInboxItemsOptions {
   projectId: number | 'all';
   limit?: number;
   includeRead?: boolean;
+  /** Only items of these kinds. Default: all kinds. */
+  kinds?: readonly InboxItemKind[];
+}
+
+export interface CountInboxItemsOptions {
+  projectId: number | 'all';
+  /** Only items of these kinds. Default: all kinds. */
+  kinds?: readonly InboxItemKind[];
 }
 
 export interface MarkAllReadBeforeOptions {
@@ -64,6 +82,18 @@ export interface MarkAllReadBeforeOptions {
 
 function isInboxItemKind(value: unknown): value is InboxItemKind {
   return typeof value === 'string' && (INBOX_ITEM_KINDS as readonly string[]).includes(value);
+}
+
+function addKindCondition(
+  kinds: readonly InboxItemKind[] | undefined,
+  conditions: string[],
+  parameters: Array<number | string>
+): void {
+  if (kinds === undefined) {
+    return;
+  }
+  conditions.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
+  parameters.push(...kinds);
 }
 
 export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): InboxItemRow {
@@ -144,6 +174,7 @@ export function listRecentInboxItems(
   if (!options.includeRead) {
     conditions.push('read_at IS NULL');
   }
+  addKindCondition(options.kinds, conditions, parameters);
 
   parameters.push(limit);
   return db
@@ -159,10 +190,7 @@ export function listRecentInboxItems(
     .all(...parameters) as InboxItemRow[];
 }
 
-export function countUnreadInboxItems(
-  db: Database,
-  options: { projectId: number | 'all' }
-): number {
+export function countUnreadInboxItems(db: Database, options: CountInboxItemsOptions): number {
   const conditions = ['read_at IS NULL', 'dismissed_at IS NULL'];
   const parameters: Array<number | string> = [];
 
@@ -170,6 +198,7 @@ export function countUnreadInboxItems(
     conditions.push('project_id = ?');
     parameters.push(options.projectId);
   }
+  addKindCondition(options.kinds, conditions, parameters);
 
   const row = db
     .prepare(
@@ -184,7 +213,7 @@ export function countUnreadInboxItems(
   return row.count;
 }
 
-export function countTotalInboxItems(db: Database, options: { projectId: number | 'all' }): number {
+export function countTotalInboxItems(db: Database, options: CountInboxItemsOptions): number {
   const conditions = ['dismissed_at IS NULL'];
   const parameters: Array<number | string> = [];
 
@@ -192,6 +221,7 @@ export function countTotalInboxItems(db: Database, options: { projectId: number 
     conditions.push('project_id = ?');
     parameters.push(options.projectId);
   }
+  addKindCondition(options.kinds, conditions, parameters);
 
   const row = db
     .prepare(

@@ -402,7 +402,7 @@ describe('inbox full page', () => {
     expect(mocks.startPrRebase).toHaveBeenCalledWith({ projectId: 7, prNumber: 42 });
   });
 
-  test.each(['pr_approved', 'pr_merged', 'reviewed_pr_comment'] as const)(
+  test.each(['pr_approved', 'pr_merged', 'review_thread_reply'] as const)(
     '%s rows show a view link but no launch/action button',
     async (kind) => {
       const item = makeItem({ id: 20, kind, action: { type: null, projectId: 7, prNumber: 42 } });
