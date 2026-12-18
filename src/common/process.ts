@@ -499,15 +499,32 @@ export async function spawnWithStreamingIO(
   });
 }
 
+/**
+ * Writes the full input and closes stdin. A process can exit, or close its stdin, before it reads
+ * the input. That is not an error here: the exit code tells whether the process succeeded.
+ */
+async function writeAllToStdin(stdin: StreamingProcess['stdin'], input: string): Promise<void> {
+  try {
+    await stdin.write(input);
+    await stdin.end();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPIPE') {
+      throw error;
+    }
+  }
+}
+
 export async function spawnAndLogOutput(
   cmd: string[],
   options?: SpawnAndLogOutputOptions
 ): Promise<SpawnAndLogOutputResult> {
   if (options?.stdin !== undefined) {
     const streaming = await spawnWithStreamingIO(cmd, options);
-    void streaming.stdin.write(options.stdin);
-    await streaming.stdin.end();
-    return streaming.result;
+    const [result] = await Promise.all([
+      streaming.result,
+      writeAllToStdin(streaming.stdin, options.stdin),
+    ]);
+    return result;
   }
 
   debugLog('Running', cmd, options);

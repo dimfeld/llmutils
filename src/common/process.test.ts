@@ -214,6 +214,17 @@ describe('process utilities', () => {
       expect(result.stdout).toBe('test input');
     });
 
+    it('returns the exit code when the process exits before it reads stdin', async () => {
+      // Parallel starts, and more input than a pipe can hold, make the early exit reliable.
+      const input = 'x'.repeat(1024 * 1024);
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          spawnAndLogOutput(['sh', '-c', 'exit 3'], { stdin: input, quiet: true })
+        )
+      );
+      expect(results.map((result) => result.exitCode)).toEqual(Array(10).fill(3));
+    });
+
     it('works without stdin option for processes that do not read stdin', async () => {
       const result = await spawnAndLogOutput(['sh', '-c', 'echo no-stdin-needed'], {
         quiet: true,

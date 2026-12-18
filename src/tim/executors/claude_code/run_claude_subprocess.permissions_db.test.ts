@@ -307,11 +307,7 @@ describe('runClaudeSubprocess shared permissions DB integration', () => {
         },
         processFormattedMessages: () => {},
       });
-      const setupDeadline = Date.now() + 250;
-      while (formatStdout === undefined && Date.now() < setupDeadline) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-      expect(formatStdout).toBeDefined();
+      await vi.waitFor(() => expect(formatStdout).toBeDefined(), { timeout: 4_000, interval: 5 });
       formatStdout?.(`${resultLine}\n`);
       expect(onResultMessageSpy).toHaveBeenCalledTimes(1);
       resolveTerminalResult?.({

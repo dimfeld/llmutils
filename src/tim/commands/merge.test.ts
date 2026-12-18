@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearAllTimCaches } from '../../testing.js';
 
 const executorExecute = vi.hoisted(() => vi.fn());
@@ -45,6 +45,14 @@ const BRANCH = 'feature/plan';
 const jjAvailable = Bun.which('jj') !== null;
 const command = { parent: { opts: () => ({}) } } as never;
 
+function repoPaths(root: string): Pick<TestRepo, 'originDir' | 'upstreamDir' | 'workDir'> {
+  return {
+    originDir: path.join(root, 'origin.git'),
+    upstreamDir: path.join(root, 'upstream'),
+    workDir: path.join(root, 'work'),
+  };
+}
+
 async function run(cwd: string, ...args: string[]): Promise<string> {
   const proc = Bun.spawn(args, { cwd, stdout: 'pipe', stderr: 'pipe' });
   const [exitCode, stdout, stderr] = await Promise.all([
@@ -87,9 +95,39 @@ async function cloneRepo(vcs: Vcs, originDir: string, targetDir: string): Promis
     return;
   }
   await run(parent, 'jj', 'git', 'clone', '--colocate', originDir, targetDir);
-  await run(targetDir, 'jj', 'config', 'set', '--repo', 'user.email', 'test@example.com');
-  await run(targetDir, 'jj', 'config', 'set', '--repo', 'user.name', 'Test User');
-  await run(targetDir, 'jj', 'metaedit', '--update-author');
+}
+
+/**
+ * Create origin, the upstream clone, and the work clone in `root`. Process starts dominate the time
+ * of these tests, so each test copies a template instead of running all these commands again.
+ */
+async function buildTemplate(root: string, vcs: Vcs, config: string): Promise<void> {
+  const { originDir, upstreamDir, workDir } = repoPaths(root);
+  await run(root, 'git', 'init', '-q', '--bare', '-b', 'main', originDir);
+  await run(root, 'git', 'init', '-q', '-b', 'main', upstreamDir);
+  await configureGitUser(upstreamDir);
+  await run(upstreamDir, 'git', 'remote', 'add', 'origin', originDir);
+  await writeFiles(upstreamDir, { 'shared.txt': 'base\n', '.tim/config/tim.yml': config });
+  await run(upstreamDir, 'git', 'add', '-A');
+  await run(upstreamDir, 'git', 'commit', '-qm', 'initial');
+  await run(upstreamDir, 'git', 'push', '-q', 'origin', 'main');
+  await cloneRepo(vcs, originDir, workDir);
+  // The sample hooks are most of the files in a new repository, and make each copy slow.
+  for (const gitDir of [originDir, path.join(upstreamDir, '.git'), path.join(workDir, '.git')]) {
+    await fs.rm(path.join(gitDir, 'hooks'), { recursive: true, force: true });
+    await fs.mkdir(path.join(gitDir, 'hooks'));
+  }
+}
+
+/** Copy a template, and point the remotes of the copied clones at the copied origin. */
+async function copyTemplate(templateRoot: string, targetRoot: string): Promise<void> {
+  await fs.cp(templateRoot, targetRoot, { recursive: true, preserveTimestamps: true });
+  const { upstreamDir, workDir } = repoPaths(targetRoot);
+  for (const dir of [upstreamDir, workDir]) {
+    const configPath = path.join(dir, '.git', 'config');
+    const gitConfig = await fs.readFile(configPath, 'utf8');
+    await fs.writeFile(configPath, gitConfig.replaceAll(templateRoot, targetRoot));
+  }
 }
 
 async function commit(
@@ -155,10 +193,13 @@ async function originSubjects(repo: TestRepo, range: string): Promise<string[]> 
   return output ? output.split('\n') : [];
 }
 
-describe('handleMergeCommand', () => {
+// Each test runs many real git and jj processes, which become slow when the full suite uses all CPUs.
+describe('handleMergeCommand', { timeout: 30_000 }, () => {
   const originalCwd = process.cwd();
   const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
+  const originalJjConfig = process.env.JJ_CONFIG;
   const tempRoots: string[] = [];
+  const templates = new Map<string, string>();
 
   beforeEach(() => {
     executorExecute.mockReset();
@@ -170,6 +211,11 @@ describe('handleMergeCommand', () => {
   afterEach(async () => {
     process.chdir(originalCwd);
     process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
+    if (originalJjConfig === undefined) {
+      delete process.env.JJ_CONFIG;
+    } else {
+      process.env.JJ_CONFIG = originalJjConfig;
+    }
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
@@ -178,32 +224,44 @@ describe('handleMergeCommand', () => {
     }
   });
 
+  afterAll(async () => {
+    for (const dir of templates.values()) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function makeTempRoot(): Promise<string> {
+    return fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-merge-')));
+  }
+
   async function createRepo(
     vcs: Vcs,
     config = 'developmentWorkflow: trunk-based\n'
   ): Promise<TestRepo> {
-    const tempRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-merge-')));
+    const tempRoot = await makeTempRoot();
     tempRoots.push(tempRoot);
-    const repo: TestRepo = {
-      vcs,
-      tempRoot,
-      originDir: path.join(tempRoot, 'origin.git'),
-      upstreamDir: path.join(tempRoot, 'upstream'),
-      workDir: path.join(tempRoot, 'work'),
-    };
+    const repo: TestRepo = { vcs, tempRoot, ...repoPaths(tempRoot) };
     process.env.XDG_CONFIG_HOME = path.join(tempRoot, 'xdg');
-    await run(tempRoot, 'git', 'init', '-q', '--bare', '-b', 'main', repo.originDir);
-    await run(tempRoot, 'git', 'init', '-q', '-b', 'main', repo.upstreamDir);
-    await configureGitUser(repo.upstreamDir);
-    await run(repo.upstreamDir, 'git', 'remote', 'add', 'origin', repo.originDir);
-    await writeFiles(repo.upstreamDir, {
-      'shared.txt': 'base\n',
-      '.tim/config/tim.yml': config,
-    });
-    await run(repo.upstreamDir, 'git', 'add', '-A');
-    await run(repo.upstreamDir, 'git', 'commit', '-qm', 'initial');
-    await run(repo.upstreamDir, 'git', 'push', '-q', 'origin', 'main');
-    await cloneRepo(vcs, repo.originDir, repo.workDir);
+    process.env.JJ_CONFIG = path.join(tempRoot, 'jj.toml');
+    await fs.writeFile(
+      process.env.JJ_CONFIG,
+      '[user]\nname = "Test User"\nemail = "test@example.com"\n'
+    );
+
+    const templateKey = `${vcs}:${config}`;
+    let template = templates.get(templateKey);
+    if (!template) {
+      template = await makeTempRoot();
+      // Do not leave the directory of an incomplete template.
+      try {
+        await buildTemplate(template, vcs, config);
+      } catch (error) {
+        await fs.rm(template, { recursive: true, force: true });
+        throw error;
+      }
+      templates.set(templateKey, template);
+    }
+    await copyTemplate(template, tempRoot);
     process.chdir(repo.workDir);
     return repo;
   }
