@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DisplayMessage, DisplayMessageBody } from '$lib/types/session.js';
+  import { getToolResultImages } from '$common/tool_result_images.js';
   import { categoryColorClass } from '$lib/utils/session_colors.js';
   import {
     getDisplayCategory,
@@ -15,6 +16,7 @@
   } from './session_message_truncation.js';
   import ExecutionSummaryDisplay from './ExecutionSummaryDisplay.svelte';
   import SessionImageDisplay from './SessionImageDisplay.svelte';
+  import ToolResultImage from './ToolResultImage.svelte';
   import ReviewResultDisplay from './ReviewResultDisplay.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
   import CopyButton from './CopyButton.svelte';
@@ -52,6 +54,12 @@
         message.body.message.type === 'llm_tool_result')
       ? getTimAgentToolPresentation(message.body.message)
       : null
+  );
+
+  let toolResultImages = $derived(
+    message.body.type === 'structured' && message.body.message.type === 'llm_tool_result'
+      ? getToolResultImages(message.body.message.result)
+      : []
   );
 
   /** The body to render — either the message body directly, or the formatted structured message. */
@@ -193,6 +201,9 @@
         {expandLabel}
       </button>
     {/if}
+    {#each toolResultImages as image, i (i)}
+      <ToolResultImage {image} alt={`Tool result image ${i + 1}`} />
+    {/each}
   {:else if renderBody?.type === 'monospaced'}
     <pre
       class={[

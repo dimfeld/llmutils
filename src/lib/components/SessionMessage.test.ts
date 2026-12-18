@@ -161,6 +161,28 @@ describe('SessionMessage', () => {
     expect(body).toContain('src/lib/components/ReviewResultDisplay.svelte');
   });
 
+  test('renders images in a tool result and does not show their base64 data as text', () => {
+    const { body } = render(SessionMessage, {
+      props: {
+        message: createStructuredMessage({
+          type: 'llm_tool_result',
+          toolName: 'Read',
+          resultSummary: '- type: image\n  source:\n    type: base64\n    data: aGVsbG8=',
+          result: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' },
+            },
+          ],
+        }),
+      },
+    });
+
+    expect(body).toContain('src="data:image/png;base64,aGVsbG8="');
+    expect(body).toContain('Read: [image/png, 1 KB]');
+    expect(body.split('aGVsbG8=')).toHaveLength(2);
+  });
+
   test('renders review_result with ReviewResultDisplay', () => {
     const { body } = render(SessionMessage, {
       props: {

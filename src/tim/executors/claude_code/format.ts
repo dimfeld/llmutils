@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import yaml from 'yaml';
+import { summarizeToolResultWithImages } from '../../../common/tool_result_images.ts';
 import { debugLog } from '../../../logging.ts';
 import * as diff from 'diff';
 import { detectFailedLineAnywhere } from '../failure_detection.ts';
@@ -989,7 +990,8 @@ export class ClaudeMessageFormatter {
             const lineCount = fileContent.split('\n').length;
             formattedResult = `File: ${filePath}\nLines: ${lineCount}`;
           } else {
-            formattedResult = formatValue(result);
+            // Keep base64 image data out of the summary. The UI shows the images from `result`.
+            formattedResult = summarizeToolResultWithImages(result) ?? formatValue(result);
           }
 
           structuredMessages.push({

@@ -3,6 +3,7 @@ import type {
   KeyValuePairEntry,
   StructuredMessagePayload,
 } from '$lib/types/session.js';
+import { summarizeToolResultWithImages } from '$common/tool_result_images.js';
 
 const MAX_CACHED_TIMESTAMPS = 20_000;
 const formattedTimestamps = new Map<string, string>();
@@ -343,7 +344,9 @@ export function formatStructuredMessage(
         type: 'text',
         text: [
           message.toolName,
-          message.resultSummary ??
+          // Older sessions have the base64 image data in `resultSummary`.
+          summarizeToolResultWithImages(message.result) ??
+            message.resultSummary ??
             (message.result != null ? formatJsonValue(message.result) : null),
         ]
           .filter(Boolean)

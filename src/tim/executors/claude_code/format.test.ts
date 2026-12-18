@@ -804,6 +804,27 @@ describe('formatJsonMessage', () => {
       );
     });
 
+    test('keeps base64 image data out of the tool result summary', () => {
+      const data = 'A'.repeat(4096);
+      const content = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+      ];
+      formatJsonMessage(
+        toolUseMessage({ id: 'read-image', name: 'Read', input: { file_path: '/tmp/a.png' } })
+      );
+      const result = formatJsonMessage(toolResultMessage({ toolUseId: 'read-image', content }));
+
+      expect(result.structured).toEqual([
+        expect.objectContaining({
+          type: 'llm_tool_result',
+          toolName: 'Read',
+          resultSummary: '[image/png, 3 KB]',
+          result: content,
+        }),
+      ]);
+      expect(result.message).not.toContain(data);
+    });
+
     test('maps Bash tool_result to command_result', () => {
       const message = JSON.stringify({
         type: 'assistant',
