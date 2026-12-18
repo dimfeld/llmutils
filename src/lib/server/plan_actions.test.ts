@@ -673,6 +673,7 @@ describe('lib/server/plan_actions', () => {
       '--no-terminal-input',
     ]);
     expect(workerCommand[2]).toContain('Rebase plan 12');
+    expect(workerCommand[2]).not.toContain('Do not change files');
     expect(workerCommand[2]).not.toContain("Wait for the user's first question");
   });
 

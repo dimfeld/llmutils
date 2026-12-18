@@ -111,7 +111,7 @@ export function buildPrChatPrompt(
 
 export function buildTrunkChatPrompt(initialPrompt?: string): string {
   return buildChatPrompt(
-    'This chat is about the current project and runs in a workspace on the trunk branch. The user will usually ask you to do project management tasks, such as running tim commands for plans. Use the repository context as needed. Do not change files, commit, or push unless the user explicitly asks you to.',
+    'This chat is about the current project and runs in a workspace on the trunk branch. Use the repository context as needed for the user’s request.',
     initialPrompt
   );
 }
