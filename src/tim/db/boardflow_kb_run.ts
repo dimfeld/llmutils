@@ -16,9 +16,9 @@ export interface BoardflowKbRunRow {
   id: number;
   project_id: number;
   status: BoardflowKbRunStatus;
-  /** The prompt from the webhook event. */
+  /** The stored prompt to pass to the agent. */
   prompt: string;
-  /** The latest webhook event that requested the run. Null for a follow-up run. */
+  /** The latest webhook event that requested the run. Null for a manual or follow-up run. */
   event_id: string | null;
   /**
    * Only for a follow-up run: the JSON list of the item IDs that the previous run started with.
@@ -76,6 +76,24 @@ export function requestBoardflowKbRun(
       ).run(request.projectId, request.prompt, request.eventId);
     }
   }).immediate();
+}
+
+/** Start a manual run while preserving any pending webhook request. */
+export function startManualBoardflowKbRun(
+  db: Database,
+  request: { projectId: number; prompt: string; itemIds: readonly string[]; pid: number }
+): BoardflowKbRunRow | null {
+  return (
+    db
+      .prepare<BoardflowKbRunRow, [number, string, string, number]>(
+        `INSERT INTO boardflow_kb_run
+         (project_id, status, prompt, item_ids, pid, started_at, heartbeat_at)
+       SELECT ?, 'running', ?, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}
+       WHERE NOT EXISTS (SELECT 1 FROM boardflow_kb_run WHERE status = 'running')
+       RETURNING *`
+      )
+      .get(request.projectId, request.prompt, JSON.stringify(request.itemIds), request.pid) ?? null
+  );
 }
 
 /**

@@ -73,3 +73,12 @@ export function resolveBoardflowInboxProjectId(
   }
   return getProject(db, project)?.id ?? null;
 }
+
+/** The ID of the tim project that handles delegations, or null when none is configured. */
+export function resolveBoardflowDelegationProjectId(
+  db: Database,
+  config: Pick<TimConfig, 'boardflowDelegation' | 'boardflowInbox'>
+): number | null {
+  const project = config.boardflowDelegation?.project ?? config.boardflowInbox?.project;
+  return project === undefined ? null : resolveBoardflowInboxProjectId(db, project);
+}

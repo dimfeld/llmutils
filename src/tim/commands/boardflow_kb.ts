@@ -1,14 +1,24 @@
+import type { Database } from 'bun:sqlite';
+import { BoardflowApi } from '../../common/boardflow/api.js';
+import { getBoardflowCredentials } from '../../common/boardflow/credentials.js';
+import { CleanupRegistry } from '../../common/cleanup_registry.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { log, warn } from '../../logging.js';
-import { resolveBoardflowKbSettings } from '../boardflow_inbox/settings.js';
+import {
+  resolveBoardflowDelegationProjectId,
+  resolveBoardflowKbSettings,
+} from '../boardflow_inbox/settings.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import {
   completeBoardflowKbRun,
   failBoardflowKbRun,
   getBoardflowKbRun,
   heartbeatBoardflowKbRun,
+  startManualBoardflowKbRun,
+  type BoardflowKbRunRow,
 } from '../db/boardflow_kb_run.js';
 import { getDatabase } from '../db/database.js';
+import { getPrimaryWorkspacePath } from '../db/workspace.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { buildExecutorAndLog } from '../executors/index.js';
@@ -20,6 +30,61 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 
 export interface BoardflowKbGlobalOptions {
   config?: string;
+}
+
+/** Fetch the current queue and start one run from the CLI. */
+export async function handleBoardflowKbRunPendingCommand(
+  globalOpts: BoardflowKbGlobalOptions
+): Promise<void> {
+  const db = getDatabase();
+  const config = await loadEffectiveConfig(globalOpts.config);
+  const projectId = resolveBoardflowDelegationProjectId(db, config);
+  if (projectId === null) {
+    throw new Error('Set boardflowDelegation.project or boardflowInbox.project to a tim project.');
+  }
+  const cwd = getPrimaryWorkspacePath(db, projectId);
+  if (!cwd) {
+    throw new Error('The project that handles the KB queue has no primary workspace.');
+  }
+  const credentials = await getBoardflowCredentials(projectId);
+  if (!credentials) {
+    throw new Error('Boardflow is not configured. Set BOARD_URL or run `board setup`.');
+  }
+  const api = new BoardflowApi(credentials);
+  const items = await api.listPendingKbIntegrations();
+  if (items.length === 0) {
+    log('The Boardflow KB queue is empty.');
+    return;
+  }
+  const prompt = await api.getKbIntegrationPrompt();
+  if (!prompt.trim()) {
+    throw new Error(
+      'Set the KB integration prompt with `board prompt set kb_integration --body-file prompt.md`.'
+    );
+  }
+
+  const run = await retryOnSqliteBusy(
+    () =>
+      startManualBoardflowKbRun(db, {
+        projectId,
+        prompt,
+        itemIds: items.map((item) => item.id),
+        pid: process.pid,
+      }),
+    { label: 'start manual Boardflow KB run' }
+  );
+  if (!run) {
+    throw new Error('A Boardflow KB run is already active.');
+  }
+  const unregisterCleanup = CleanupRegistry.getInstance().register(() => {
+    failBoardflowKbRun(db, run.id, 'The run was interrupted');
+  });
+  try {
+    log(`Starting Boardflow KB run ${run.id} for ${items.length} pending items.`);
+    await executeBoardflowKbRun(db, run, cwd, globalOpts.config);
+  } finally {
+    unregisterCleanup();
+  }
 }
 
 /**
@@ -45,7 +110,16 @@ export async function handleBoardflowKbRunCommand(
     throw new Error(`Boardflow KB run ${runId} is ${run.status}, not running`);
   }
 
-  heartbeatBoardflowKbRun(db, runId, process.pid);
+  await executeBoardflowKbRun(db, run, process.cwd(), globalOpts.config);
+}
+
+async function executeBoardflowKbRun(
+  db: Database,
+  run: BoardflowKbRunRow,
+  cwd: string,
+  configPath: string | undefined
+): Promise<void> {
+  const runId = run.id;
   const heartbeat = setInterval(() => {
     try {
       heartbeatBoardflowKbRun(db, runId);
@@ -56,7 +130,8 @@ export async function handleBoardflowKbRunCommand(
   heartbeat.unref?.();
 
   try {
-    const config = await loadEffectiveConfig(globalOpts.config);
+    heartbeatBoardflowKbRun(db, runId, process.pid);
+    const config = await loadEffectiveConfig(configPath, { cwd });
     const settings = resolveBoardflowKbSettings(config);
 
     await runWithHeadlessAdapterIfEnabled({
@@ -64,7 +139,7 @@ export async function handleBoardflowKbRunCommand(
       command: 'boardflow-kb',
       interactive: false,
       callback: async () => {
-        const baseDir = await setupTrunkWorkspace(process.cwd(), config, 'tim boardflow-kb run', {
+        const baseDir = await setupTrunkWorkspace(cwd, config, 'tim boardflow-kb run', {
           nonInteractive: true,
         });
         try {

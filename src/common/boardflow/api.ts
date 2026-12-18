@@ -296,6 +296,12 @@ export class BoardflowApi {
     }
   }
 
+  /** The stored prompt for the KB integration agent. */
+  async getKbIntegrationPrompt(): Promise<string> {
+    const prompt = await this.request<{ body?: string }>('GET', '/prompts/kb_integration');
+    return prompt?.body ?? '';
+  }
+
   /** All pending items of the KB integration queue. */
   async listPendingKbIntegrations(): Promise<BoardflowKbIntegration[]> {
     return this.list<BoardflowKbIntegration>('/kb/integrations', { state: 'pending', limit: 200 });

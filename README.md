@@ -341,6 +341,8 @@ The receiver can also accept Boardflow agent webhooks at `/boardflow/webhook`, s
 
 When the agent's webhook has **KB queue events** on, tim also handles the Boardflow knowledge base integration queue. It runs the prompt from the event with Claude Opus in an auto workspace on the trunk branch of the handling project. One run at a time handles all pending items. See [Knowledge base integration queue](docs/boardflow-integration.md#knowledge-base-integration-queue).
 
+Run `tim boardflow-kb run-pending` to check the queue and start the agent from the terminal. The command reads the stored prompt directly from Boardflow and needs no webhook event.
+
 Webhook ingestion updates the local PR cache by default and may also update linked plan statuses:
 linked plans move from `needs_review` to `reviewed` when a PR becomes ready or gets a review request,
 but only when all linked PRs are ready and every open linked PR has a requested human reviewer (bot reviewers such as `*[bot]` and `Copilot` do not count). Draft conversions move

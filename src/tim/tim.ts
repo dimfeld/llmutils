@@ -2146,6 +2146,16 @@ boardflowKbCommand
     );
   });
 
+boardflowKbCommand
+  .command('run-pending')
+  .description('Fetch the pending Boardflow KB items and run the agent')
+  .action(async (_options, command) => {
+    const { handleBoardflowKbRunPendingCommand } = await import('./commands/boardflow_kb.js');
+    await handleBoardflowKbRunPendingCommand(command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
 const prCommand = program.command('pr').description('GitHub PR commands');
 
 prCommand

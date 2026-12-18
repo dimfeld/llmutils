@@ -9,6 +9,7 @@ import {
   getBoardflowKbRun,
   heartbeatBoardflowKbRun,
   requestBoardflowKbRun,
+  startManualBoardflowKbRun,
 } from '$tim/db/boardflow_kb_run.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -75,6 +76,28 @@ describe('BoardflowKbRunner', () => {
     expect(spawned).toEqual([{ runId: run.id, cwd: '/work/repo' }]);
     expect(run).toMatchObject({ prompt: 'Newest prompt', item_ids: '["kbi_1","kbi_2"]' });
     expect(getActiveBoardflowKbRun(db, 'pending')).toBeNull();
+  });
+
+  test('a manual run starts without a webhook and prevents concurrent runs', async () => {
+    const manualRequest = { projectId, prompt: 'Stored prompt', itemIds: queue, pid: 1234 };
+    const run = startManualBoardflowKbRun(db, manualRequest)!;
+    expect(run).toMatchObject({
+      status: 'running',
+      event_id: null,
+      prompt: 'Stored prompt',
+      pid: 1234,
+      item_ids: '["kbi_1","kbi_2"]',
+    });
+    request('ev_1');
+    expect(startManualBoardflowKbRun(db, manualRequest)).toBeNull();
+    const runner = makeRunner();
+    await runner.tick();
+    expect(spawned).toEqual([]);
+    expect(getActiveBoardflowKbRun(db, 'pending')?.event_id).toBe('ev_1');
+
+    expect(completeBoardflowKbRun(db, run.id)).toBe(true);
+    await runner.tick();
+    expect(spawned).toHaveLength(1);
   });
 
   test('starts no agent when the queue is empty', async () => {
@@ -217,11 +240,14 @@ describe('BoardflowKbRunner', () => {
     expect(getBoardflowKbRun(db, id)).toMatchObject({ status: 'failed', note: 'no tim' });
   });
 
-  test('the API client reads all pages of the pending items', async () => {
+  test('the API client reads the stored prompt and all pages of pending items', async () => {
     const server = Bun.serve({
       port: 0,
       fetch(req) {
         const url = new URL(req.url);
+        if (req.method === 'GET' && url.pathname === '/api/v1/prompts/kb_integration') {
+          return Response.json({ data: { body: 'Integrate the queue.\n' } });
+        }
         if (
           url.pathname !== '/api/v1/kb/integrations' ||
           url.searchParams.get('state') !== 'pending'
@@ -235,6 +261,7 @@ describe('BoardflowKbRunner', () => {
     });
     try {
       const api = new BoardflowApi({ baseUrl: `http://localhost:${server.port}` });
+      expect(await api.getKbIntegrationPrompt()).toBe('Integrate the queue.\n');
       const items = await api.listPendingKbIntegrations();
       expect(items.map((item) => item.id)).toEqual(['kbi_1', 'kbi_2']);
     } finally {

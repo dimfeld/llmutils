@@ -4,7 +4,10 @@ import type { BoardflowAgentEvent } from '$common/boardflow/agent_webhook.js';
 import { BoardflowApi } from '$common/boardflow/api.js';
 import { getBoardflowCredentials } from '$common/boardflow/credentials.js';
 import type { TimConfig } from '$tim/configSchema.js';
-import { resolveBoardflowInboxProjectId } from '$tim/boardflow_inbox/settings.js';
+import {
+  resolveBoardflowDelegationProjectId,
+  resolveBoardflowInboxProjectId,
+} from '$tim/boardflow_inbox/settings.js';
 import {
   applyBoardflowAgentEvent,
   setBoardflowDelegationActionResult,
@@ -131,15 +134,6 @@ export function defaultBoardflowDelegationDeps(
       step === 'agent' ? spawnAgentProcess(planId, cwd) : spawnGenerateProcess(planId, cwd),
     sessionManager,
   };
-}
-
-/** The ID of the tim project that handles delegations, or null when none is configured. */
-export function resolveBoardflowDelegationProjectId(
-  db: Database,
-  config: Pick<TimConfig, 'boardflowDelegation' | 'boardflowInbox'>
-): number | null {
-  const project = config.boardflowDelegation?.project ?? config.boardflowInbox?.project;
-  return project === undefined ? null : resolveBoardflowInboxProjectId(db, project);
 }
 
 /**

@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { BoardflowAgentEvent } from '$common/boardflow/agent_webhook.js';
+import { resolveBoardflowDelegationProjectId } from '$tim/boardflow_inbox/settings.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getBoardflowDelegation } from '$tim/db/boardflow_delegation.js';
 import { getActiveBoardflowKbRun } from '$tim/db/boardflow_kb_run.js';
@@ -11,7 +12,6 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 
 import {
   processBoardflowAgentEvents,
-  resolveBoardflowDelegationProjectId,
   type BoardflowDelegationDeps,
   type BoardflowDelegationStep,
 } from './boardflow_delegation.js';
