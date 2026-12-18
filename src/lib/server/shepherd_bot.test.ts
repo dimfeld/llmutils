@@ -465,7 +465,7 @@ describe('lib/server/shepherd_bot', () => {
       ]);
       expect(actionStatus(noConflict)).toEqual([
         'rejected',
-        'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue',
+        'The PR has no merge conflicts and was not removed from the merge queue. Being behind the base branch is not a reason to rebase.',
       ]);
       expect(actionStatus(noThreads)).toEqual([
         'rejected',
@@ -533,19 +533,21 @@ describe('lib/server/shepherd_bot', () => {
       await createRunner().tick();
       expect(actionStatus(action)).toEqual([
         'rejected',
-        'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue',
+        'The PR has no merge conflicts and was not removed from the merge queue. Being behind the base branch is not a reason to rebase.',
       ]);
       expect(refreshMergeable).not.toHaveBeenCalled();
     });
 
-    test('starts a rebase without conflicts when the PR is behind its base branch', async () => {
+    test('rejects a rebase without conflicts when the PR is only behind its base branch', async () => {
       const [id1] = addWatchedStack();
       updatePrBehindBy(db, id1, 3);
       const action = requestAction('pr_rebase', 1);
       await createRunner().tick();
-      expect(actionStatus(action)[0]).toBe('launched');
-      expect(launchFix).toHaveBeenCalledWith('pr_rebase', fixturePrUrl(1), '/tmp/workspace');
-      expect(refreshMergeable).not.toHaveBeenCalled();
+      expect(actionStatus(action)).toEqual([
+        'rejected',
+        'The PR has no merge conflicts and was not removed from the merge queue. Being behind the base branch is not a reason to rebase.',
+      ]);
+      expect(launchFix).not.toHaveBeenCalled();
     });
 
     test('starts a rebase without conflicts after the merge queue removed the PR', async () => {

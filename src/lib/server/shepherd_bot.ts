@@ -644,19 +644,16 @@ export class ShepherdBotRunner {
         }
         break;
       case 'pr_rebase': {
-        // A rebase is also useful without conflicts. When the merge queue removed the PR,
+        // A rebase without conflicts is useful only after the merge queue removed the PR:
         // the queue usually failed on changes from the trunk branch that the PR does not
-        // have yet, for example a new migration. The rebase command itself does nothing
-        // when the PR and its stack already have the latest base branch.
-        if (
-          (detail.status.behind_by ?? 0) > 0 ||
-          getActiveMergeQueueRemoval(detail.status) !== null
-        ) {
+        // have yet, for example a new migration. A PR that is only behind its base branch
+        // does not get a rebase, because each push starts all of its checks again.
+        if (getActiveMergeQueueRemoval(detail.status) !== null) {
           break;
         }
         if (!isPrRebaseEligible(detail)) {
           return reject(
-            'The PR has no merge conflicts, is not behind its base branch, and was not removed from the merge queue'
+            'The PR has no merge conflicts and was not removed from the merge queue. Being behind the base branch is not a reason to rebase.'
           );
         }
         // The cached state can be from before a recent push, for example while an earlier
