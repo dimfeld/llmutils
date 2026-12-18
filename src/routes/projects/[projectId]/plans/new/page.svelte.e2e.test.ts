@@ -3,6 +3,7 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 vi.mock('$app/navigation', () => ({
+  beforeNavigate: vi.fn(),
   goto: vi.fn(),
   invalidateAll: vi.fn(() => Promise.resolve()),
 }));
@@ -35,10 +36,11 @@ function renderPage() {
 }
 
 describe('new plan page interaction', () => {
-  test('renders the form actions above and below the fields', async () => {
+  test('focuses the title and renders one set of form actions', async () => {
     renderPage();
 
-    await expect.poll(() => page.getByRole('button', { name: 'Create' }).elements().length).toBe(2);
+    await expect.poll(() => page.getByRole('button', { name: 'Create' }).elements().length).toBe(1);
+    await expect.element(page.getByPlaceholder('Plan title')).toHaveFocus();
   });
 
   test('submit button is disabled when title is empty', async () => {
@@ -211,5 +213,23 @@ describe('new plan page interaction', () => {
       await expect.element(page.getByText('Server error').first()).toBeVisible();
     });
     expect(goto).not.toHaveBeenCalled();
+  });
+
+  test('clicking the Simple Plan label toggles the flag', async () => {
+    (createPlan as Mock).mockResolvedValueOnce({ planUuid: 'uuid', projectId: 7, planId: 45 });
+    renderPage();
+
+    await page.getByPlaceholder('Plan title').fill('Simple one');
+    const toggle = page.getByRole('switch', { name: 'Simple Plan' });
+    await expect.element(toggle).not.toBeChecked();
+    await page.getByText('Simple Plan').click();
+    await expect.element(toggle).toBeChecked();
+
+    await page.getByRole('button', { name: 'Create' }).click();
+    await vi.waitFor(() => {
+      expect(createPlan).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: 'Simple one', simple: true })
+      );
+    });
   });
 });

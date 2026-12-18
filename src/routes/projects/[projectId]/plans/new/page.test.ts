@@ -2,6 +2,7 @@ import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('$app/navigation', () => ({
+  beforeNavigate: vi.fn(),
   goto: vi.fn(),
   invalidateAll: vi.fn(),
 }));

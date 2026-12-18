@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { beforeNavigate } from '$app/navigation';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
@@ -106,6 +107,7 @@
   let parentPlan = $state<PlanPickerOption | null>(untrack(() => initialValue.parent ?? null));
   let basePlan = $state<PlanPickerOption | null>(untrack(() => initialValue.basePlan ?? null));
   let dependencies = $state<PlanPickerOption[]>(untrack(() => initialValue.dependencies ?? []));
+  let titleTouched = $state(false);
   let formElement: HTMLFormElement;
 
   let initialComparable = untrack(() =>
@@ -142,14 +144,34 @@
       })
     )
   );
-  let isDirty = $derived(mode === 'create' || currentComparable !== initialComparable);
-  let canSubmit = $derived(title.trim().length > 0 && !submitting && isDirty);
+  let hasChanges = $derived(currentComparable !== initialComparable);
+  let titleMissing = $derived(title.trim().length === 0);
+  let canSubmit = $derived(!titleMissing && !submitting && (mode === 'create' || hasChanges));
+  let submitHint = $derived.by(() => {
+    if (submitting) return null;
+    if (titleMissing) return 'Enter a title';
+    if (mode === 'edit') return hasChanges ? 'Unsaved changes' : 'No changes';
+    return null;
+  });
   let effectiveCancelHref = $derived(
     cancelHref ??
       (mode === 'edit' && currentPlanUuid
         ? `/projects/${projectId}/plans/${currentPlanUuid}`
         : `/projects/${projectId}/plans`)
   );
+
+  // The page navigates after a successful save while `submitting` is still true.
+  beforeNavigate((navigation) => {
+    if (submitting || !hasChanges) return;
+    // For 'leave' navigations, cancel() makes the browser show its own dialog.
+    if (navigation.type === 'leave' || !confirm('Discard your unsaved changes?')) {
+      navigation.cancel();
+    }
+  });
+
+  function focusTitleOnCreate(node: HTMLElement): void {
+    if (untrack(() => mode) === 'create') node.querySelector('input')?.focus();
+  }
 
   function handleSubmit() {
     if (!canSubmit) return;
@@ -182,165 +204,155 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#snippet actions()}
-  <div class="flex items-center gap-3">
-    <Button type="submit" disabled={!canSubmit}>
-      {submitting ? `${submitLabel}...` : submitLabel}
-    </Button>
-    <a href={effectiveCancelHref} class="text-sm text-muted-foreground hover:text-foreground">
-      Cancel
-    </a>
-    {#if error}
-      <p class="text-sm text-red-600 dark:text-red-400">{error}</p>
-    {/if}
+{#snippet selectField(
+  id: string,
+  label: string,
+  options: { value: string; label: string }[],
+  getValue: () => string,
+  setValue: (value: string) => void
+)}
+  <div class="space-y-2">
+    <Label for={id} class="text-sm font-medium text-foreground">{label}</Label>
+    <select
+      {id}
+      class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+      bind:value={getValue, setValue}
+    >
+      {#each options as option (option.value)}
+        <option value={option.value}>{option.label}</option>
+      {/each}
+    </select>
   </div>
 {/snippet}
 
 <form
-  class="space-y-6"
+  class="space-y-4"
   bind:this={formElement}
   onsubmit={(e) => {
     e.preventDefault();
     handleSubmit();
   }}
 >
-  {@render actions()}
+  <!-- The actions stay visible while a long form scrolls. It must stay below the sidebar button (z-20) and above the picker lists (z-10). -->
+  <div
+    class="sticky top-0 z-[15] -mx-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-background px-6 py-3"
+  >
+    <Button type="submit" disabled={!canSubmit} title="{submitLabel} (Cmd/Ctrl+Enter)">
+      {submitting ? `${submitLabel}...` : submitLabel}
+    </Button>
+    <Button variant="ghost" href={effectiveCancelHref}>Cancel</Button>
+    {#if submitHint}
+      <span class="text-sm text-muted-foreground">{submitHint}</span>
+    {/if}
+    {#if error}
+      <p role="alert" class="w-full text-sm text-red-600 dark:text-red-400">{error}</p>
+    {/if}
+  </div>
 
-  <!-- Title -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-3">
-      <div>
-        <Label for="plan-title" class="text-sm font-medium text-foreground">Title</Label>
-        <p class="text-sm text-muted-foreground">Required. A short name for the plan.</p>
-      </div>
+  <!-- Title & Goal -->
+  <div class="space-y-4 rounded-lg border border-border p-4">
+    <div class="space-y-2" {@attach focusTitleOnCreate}>
+      <Label for="plan-title" class="text-sm font-medium text-foreground">Title</Label>
       <Input
         id="plan-title"
         placeholder="Plan title"
+        required
         bind:value={title}
-        aria-invalid={title.trim().length === 0 ? 'true' : undefined}
+        onblur={() => (titleTouched = true)}
+        aria-invalid={titleMissing && (titleTouched || mode === 'edit') ? 'true' : undefined}
       />
     </div>
-  </div>
-
-  <!-- Goal -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-3">
+    <div class="space-y-2">
       <Label for="plan-goal" class="text-sm font-medium text-foreground">Goal</Label>
-      <Input id="plan-goal" placeholder="What should this plan accomplish?" bind:value={goal} />
-    </div>
-  </div>
-
-  <!-- Priority & Status -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <div class="space-y-2">
-        <Label for="plan-priority" class="text-sm font-medium text-foreground">Priority</Label>
-        <select
-          id="plan-priority"
-          class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-          bind:value={priority}
-        >
-          {#each PRIORITIES as p (p.value)}
-            <option value={p.value}>{p.label}</option>
-          {/each}
-        </select>
-      </div>
-
-      <div class="space-y-2">
-        <Label for="plan-status" class="text-sm font-medium text-foreground">Status</Label>
-        <select
-          id="plan-status"
-          class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-          bind:value={status}
-        >
-          {#each STATUSES as s (s.value)}
-            {#if mode !== 'create' || s.value !== 'queued'}
-              <option value={s.value}>{s.label}</option>
-            {/if}
-          {/each}
-        </select>
-      </div>
-    </div>
-  </div>
-
-  <!-- Simple flag -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="flex items-center justify-between">
-      <div>
-        <Label for="plan-simple" class="text-sm font-medium text-foreground">Simple Plan</Label>
-        <p class="text-sm text-muted-foreground">
-          Run the agent directly without going through plan generation.
-        </p>
-      </div>
-      <Switch id="plan-simple" bind:checked={simple} />
-    </div>
-  </div>
-
-  <!-- Details -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-3">
-      <Label for="plan-details" class="text-sm font-medium text-foreground">Details</Label>
+      <!-- A textarea, because goals can have more than one line. -->
       <Textarea
-        id="plan-details"
-        class="max-h-[70dvh] md:max-h-none"
-        placeholder="Additional context, requirements, or notes (Markdown supported)"
-        bind:value={details}
+        id="plan-goal"
+        class="min-h-9"
+        rows={1}
+        placeholder="What should this plan accomplish?"
+        bind:value={goal}
       />
     </div>
   </div>
 
-  <!-- Note -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-3">
-      <Label for="plan-note" class="text-sm font-medium text-foreground">Note</Label>
-      <Textarea id="plan-note" placeholder="Internal note (Markdown supported)" bind:value={note} />
-    </div>
-  </div>
-
-  <!-- Tags -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-3">
-      <div>
-        <Label for="plan-tags" class="text-sm font-medium text-foreground">Tags</Label>
-        <p class="text-sm text-muted-foreground">Comma-separated list of tags.</p>
-      </div>
+  <!-- Priority, Status, Simple & Tags -->
+  <div class="grid grid-cols-1 gap-4 rounded-lg border border-border p-4 sm:grid-cols-3">
+    {@render selectField(
+      'plan-priority',
+      'Priority',
+      PRIORITIES,
+      () => priority,
+      (value) => (priority = value)
+    )}
+    {@render selectField(
+      'plan-status',
+      'Status',
+      mode === 'create' ? STATUSES.filter((s) => s.value !== 'queued') : STATUSES,
+      () => status,
+      (value) => (status = value)
+    )}
+    <!-- The full box is the label, so a click anywhere in it toggles the switch. -->
+    <label
+      for="plan-simple"
+      class={[
+        'flex cursor-pointer items-center gap-3 self-end rounded-md border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent',
+        simple ? 'border-primary bg-accent/50' : 'border-border',
+      ]}
+    >
+      <Switch id="plan-simple" bind:checked={simple} />
+      Simple Plan
+    </label>
+    <div class="space-y-2 sm:col-span-3">
+      <Label for="plan-tags" class="text-sm font-medium text-foreground">Tags</Label>
       <Input id="plan-tags" placeholder="e.g. frontend, bugfix, urgent" bind:value={tagsInput} />
     </div>
   </div>
 
   <!-- Relationships -->
-  <div class="rounded-lg border border-border p-4">
-    <div class="space-y-4">
-      <h3 class="text-sm font-medium text-foreground">Relationships</h3>
+  <div class="space-y-4 rounded-lg border border-border p-4">
+    <PlanPicker
+      {projectId}
+      relation="basePlan"
+      {currentPlanUuid}
+      bind:selected={basePlan}
+      suggestions={dependencies}
+      label="Base Plan"
+      id="plan-base"
+    />
 
-      <PlanPicker
-        {projectId}
-        relation="parent"
-        {currentPlanUuid}
-        bind:selected={parentPlan}
-        label="Parent Plan"
-        id="plan-parent"
-      />
+    <PlanPicker
+      {projectId}
+      relation="parent"
+      {currentPlanUuid}
+      bind:selected={parentPlan}
+      label="Parent Plan"
+      id="plan-parent"
+    />
 
-      <PlanPicker
-        {projectId}
-        relation="basePlan"
-        {currentPlanUuid}
-        bind:selected={basePlan}
-        label="Base Plan"
-        id="plan-base"
-      />
-
-      <PlanPickerMulti
-        {projectId}
-        relation="dependency"
-        {currentPlanUuid}
-        bind:selected={dependencies}
-        label="Dependencies"
-        id="plan-dependencies"
-      />
-    </div>
+    <PlanPickerMulti
+      {projectId}
+      relation="dependency"
+      {currentPlanUuid}
+      bind:selected={dependencies}
+      label="Dependencies"
+      id="plan-dependencies"
+    />
   </div>
 
-  {@render actions()}
+  <!-- Details & Note -->
+  <div class="space-y-4 rounded-lg border border-border p-4">
+    <div class="space-y-2">
+      <Label for="plan-details" class="text-sm font-medium text-foreground">Details</Label>
+      <Textarea
+        id="plan-details"
+        class="max-h-[70dvh] min-h-48 md:max-h-none"
+        placeholder="Additional context, requirements, or notes (Markdown supported)"
+        bind:value={details}
+      />
+    </div>
+    <div class="space-y-2">
+      <Label for="plan-note" class="text-sm font-medium text-foreground">Note</Label>
+      <Textarea id="plan-note" placeholder="Internal note (Markdown supported)" bind:value={note} />
+    </div>
+  </div>
 </form>

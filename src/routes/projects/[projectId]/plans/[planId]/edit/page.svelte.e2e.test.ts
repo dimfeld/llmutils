@@ -4,6 +4,7 @@ import { render } from 'vitest-browser-svelte';
 import { error as svelteKitError } from '@sveltejs/kit';
 
 vi.mock('$app/navigation', () => ({
+  beforeNavigate: vi.fn(),
   goto: vi.fn(),
   invalidateAll: vi.fn(() => Promise.resolve()),
 }));
@@ -16,7 +17,7 @@ vi.mock('$lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(() => ({ current: null, error: null, loading: false })),
 }));
 
-import { goto, invalidateAll } from '$app/navigation';
+import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
 import { updatePlanMetadata } from '$lib/remote/plan_metadata.remote.js';
 import EditPlanPage from './+page.svelte';
 
@@ -184,5 +185,45 @@ describe('edit plan page interaction', () => {
       .toHaveValue('Edited title with invalid tag');
     await expect.element(page.getByRole('button', { name: 'Save' }).first()).toBeEnabled();
     expect(goto).not.toHaveBeenCalled();
+  });
+
+  test('keeps the line breaks of a multi-line goal', async () => {
+    renderPage({ initialValue: { ...makeInitialValue(), goal: 'First line\nSecond line' } });
+
+    await expect
+      .element(page.getByPlaceholder('What should this plan accomplish?'))
+      .toHaveValue('First line\nSecond line');
+    await expect.element(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  test('asks before navigation only when there are unsaved changes', async () => {
+    (beforeNavigate as Mock).mockClear();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      renderPage();
+      const guard = (beforeNavigate as Mock).mock.calls[0][0];
+      const cancel = vi.fn();
+
+      guard({ type: 'link', cancel });
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+
+      await page.getByPlaceholder('Plan title').fill('Changed');
+      await expect.element(page.getByText('Unsaved changes')).toBeVisible();
+
+      guard({ type: 'link', cancel });
+      expect(cancel).toHaveBeenCalledTimes(1);
+
+      confirmSpy.mockReturnValue(true);
+      guard({ type: 'link', cancel });
+      expect(cancel).toHaveBeenCalledTimes(1);
+
+      // The browser shows its own dialog when the document unloads.
+      guard({ type: 'leave', cancel });
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 });

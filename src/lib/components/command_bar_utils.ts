@@ -61,12 +61,18 @@ function isImportIdentifierLike(value: string): boolean {
   );
 }
 
+const NEW_PLAN_SLUG = 'plans/new';
+
+/** Items that need a concrete project, in addition to the project-only tabs. */
+const PROJECT_ONLY_SLUGS = new Set(['import', NEW_PLAN_SLUG]);
+
 export const ALL_NAV_ITEMS: NavItem[] = [
   { label: 'Sessions', slug: 'sessions', keywords: 'sessions agents running' },
   { label: 'Active Work', slug: 'active', keywords: 'active work dashboard attention' },
   { label: 'Pull Requests', slug: 'prs', keywords: 'pull requests prs github' },
   { label: 'Review Guides', slug: 'reviews', keywords: 'review guides generated issues' },
   { label: 'Plans', slug: 'plans', keywords: 'plans list browse' },
+  { label: 'New Plan', slug: NEW_PLAN_SLUG, keywords: 'new plan create add' },
   { label: 'Shepherd', slug: 'shepherd', keywords: 'shepherd watched prs merge ci' },
   { label: 'Import', slug: 'import', keywords: 'import issue issues tracker clipboard paste' },
   { label: 'Triage', slug: 'triage', keywords: 'triage find work next linear boardflow' },
@@ -81,7 +87,9 @@ export const ALL_NAV_ITEMS: NavItem[] = [
 export function getNavigationItems(projectId: string, searchQuery: string): NavItem[] {
   let items = ALL_NAV_ITEMS;
   if (projectId === 'all') {
-    items = items.filter((item) => item.slug !== 'import' && !isProjectOnlyTab(item.slug));
+    items = items.filter(
+      (item) => !PROJECT_ONLY_SLUGS.has(item.slug) && !isProjectOnlyTab(item.slug)
+    );
   }
 
   const q = searchQuery.trim().toLowerCase();

@@ -4,6 +4,8 @@ import { describe, expect, test, vi } from 'vitest';
 import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
 import PlanMetadataForm from './PlanMetadataForm.svelte';
 
+vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
+
 vi.mock('$lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(async () => []),
 }));
@@ -38,7 +40,8 @@ describe('PlanMetadataForm', () => {
     const body = renderForm();
 
     expect(body).toContain('id="plan-title"');
-    expect(body).toContain('aria-invalid="true"');
+    // The title is not marked invalid before the user had a chance to fill it in.
+    expect(body).not.toContain('aria-invalid="true"');
     expect(body).toContain('value="medium" selected');
     expect(body).toContain('value="pending" selected');
     expect(body).toContain('disabled');
@@ -94,16 +97,18 @@ describe('PlanMetadataForm', () => {
     expect(body).toContain('type="submit" disabled');
   });
 
-  test('renders actions above and below the fields, with priority, status, and simple before details', () => {
+  test('renders the actions first, and all short fields before details', () => {
     const body = renderForm({ mode: 'edit', submitLabel: 'Save', initialValue: { title: 'Plan' } });
 
-    expect(body.match(/type="submit"/g)).toHaveLength(2);
-    expect(body.match(/>\s*Cancel\s*</g)).toHaveLength(2);
+    expect(body.match(/type="submit"/g)).toHaveLength(1);
+    expect(body).toMatch(/Cancel/);
 
     const detailsIndex = body.indexOf('id="plan-details"');
     expect(body.indexOf('id="plan-priority"')).toBeLessThan(detailsIndex);
     expect(body.indexOf('id="plan-status"')).toBeLessThan(detailsIndex);
     expect(body.indexOf('id="plan-simple"')).toBeLessThan(detailsIndex);
+    expect(body.indexOf('id="plan-base"')).toBeGreaterThan(-1);
+    expect(body.indexOf('id="plan-base"')).toBeLessThan(detailsIndex);
     expect(body.indexOf('type="submit"')).toBeLessThan(body.indexOf('id="plan-title"'));
   });
 

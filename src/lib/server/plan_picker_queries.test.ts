@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
-import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
+import { nonSyncedUpsertPlan, type PlanRow } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { searchPlanPickerOptions } from './plan_picker_queries.js';
 
@@ -119,14 +119,32 @@ describe('searchPlanPickerOptions', () => {
     expect(underscoreResult).toEqual([]);
   });
 
-  test('returns no results for an empty query', () => {
-    expect(
-      searchPlanPickerOptions(db, {
-        projectId,
-        query: '   ',
-        relation: 'dependency',
-      })
-    ).toEqual([]);
+  test('returns the newest open plans for an empty query', () => {
+    seedPlan({ uuid: 'plan-done', planId: 50, title: 'Done plan', status: 'done' });
+    seedPlan({ uuid: 'plan-cancelled', planId: 51, title: 'Cancelled plan', status: 'cancelled' });
+    seedPlan({ uuid: 'plan-deferred', planId: 52, title: 'Deferred plan', status: 'deferred' });
+
+    const search = (query: string): string[] =>
+      searchPlanPickerOptions(db, { projectId, query, relation: 'basePlan', limit: 2 }).map(
+        (option) => option.uuid
+      );
+
+    expect(search('   ')).toEqual(['plan-literal-percent', 'plan-transitive-cycle-dependency']);
+    // A query still finds finished plans.
+    expect(search('Done plan')).toEqual(['plan-done']);
+  });
+
+  test('filters ineligible plans from the suggestions for an empty query', () => {
+    const uuids = searchPlanPickerOptions(db, {
+      projectId,
+      query: '',
+      relation: 'dependency',
+      currentPlanUuid: 'plan-current',
+    }).map((option) => option.uuid);
+
+    expect(uuids).toContain('plan-alpha');
+    expect(uuids).not.toContain('plan-current');
+    expect(uuids).not.toContain('plan-cycle-dependency');
   });
 
   test('honors the requested limit', () => {
@@ -251,12 +269,13 @@ describe('searchPlanPickerOptions', () => {
     projectId?: number;
     parentUuid?: string;
     dependencyUuids?: string[];
+    status?: PlanRow['status'];
   }): void {
     nonSyncedUpsertPlan(db, options.projectId ?? projectId, {
       uuid: options.uuid,
       planId: options.planId,
       title: options.title,
-      status: 'pending',
+      status: options.status ?? 'pending',
       priority: 'medium',
       parentUuid: options.parentUuid,
       dependencyUuids: options.dependencyUuids,

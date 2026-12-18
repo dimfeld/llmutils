@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import Pencil from '@lucide/svelte/icons/pencil';
   import X from '@lucide/svelte/icons/x';
-  import { searchPlanPicker } from '$lib/remote/plan_picker.remote.js';
   import type { PlanPickerOption, PlanPickerRelation } from '$lib/server/plan_picker_queries.js';
+  import { formatPlanPickerOption } from './plan_picker_utils.js';
+  import PlanSearchCombobox from './PlanSearchCombobox.svelte';
 
   let {
     projectId,
@@ -9,6 +12,7 @@
     currentPlanUuid = null,
     selected = $bindable<PlanPickerOption | null>(null),
     label,
+    suggestions = [],
     id,
   }: {
     projectId: number;
@@ -16,151 +20,95 @@
     currentPlanUuid?: string | null;
     selected: PlanPickerOption | null;
     label: string;
-    id?: string;
+    /** Plans that the user can select with one click. */
+    suggestions?: PlanPickerOption[];
+    id: string;
   } = $props();
 
-  let searchQuery = $state('');
-  let debouncedQuery = $state('');
-  let showDropdown = $state(false);
-  let inputElement = $state<HTMLInputElement | null>(null);
+  /** True while the user searches for a replacement. The current selection stays until then. */
+  let changing = $state(false);
+  let changeButton = $state<HTMLButtonElement | null>(null);
 
-  $effect(() => {
-    const q = searchQuery;
-    if (!q.trim()) {
-      debouncedQuery = '';
-      return;
-    }
-    const timer = setTimeout(() => {
-      debouncedQuery = q.trim();
-    }, 200);
-    return () => clearTimeout(timer);
-  });
-
-  let searchQueryResource = $derived(
-    showDropdown && debouncedQuery
-      ? searchPlanPicker({
-          projectId,
-          query: debouncedQuery,
-          relation,
-          currentPlanUuid,
-          limit: 10,
-        })
-      : null
+  let visibleSuggestions = $derived(
+    suggestions.filter((suggestion) => suggestion.uuid !== selected?.uuid)
   );
-  let searchResults = $derived(searchQueryResource?.current ?? null);
-  let searchError = $derived(searchQueryResource?.error ?? null);
 
-  let isDebouncing = $derived(
-    searchQuery.trim().length > 0 && debouncedQuery !== searchQuery.trim()
-  );
-  let hasQuery = $derived(searchQuery.trim().length > 0);
-  let showSearching = $derived(isDebouncing || (searchQueryResource?.loading ?? false));
+  async function focusChangeButton(): Promise<void> {
+    await tick();
+    changeButton?.focus();
+  }
 
-  function selectOption(option: PlanPickerOption) {
+  function selectOption(option: PlanPickerOption): void {
     selected = option;
-    searchQuery = '';
-    showDropdown = false;
+    changing = false;
+    void focusChangeButton();
   }
 
-  function clearSelection() {
-    selected = null;
-    searchQuery = '';
-  }
-
-  function handleFocus() {
-    showDropdown = true;
-  }
-
-  function handleBlur(event: FocusEvent) {
-    const related = event.relatedTarget as HTMLElement | null;
-    if (related?.closest('[data-plan-picker-dropdown]')) {
-      return;
-    }
-    showDropdown = false;
-  }
-
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      showDropdown = false;
-      inputElement?.blur();
-    }
-  }
-
-  function formatOption(option: PlanPickerOption): string {
-    if (option.planId == null) {
-      return `Unresolved plan: ${option.title ?? option.uuid}`;
-    }
-
-    return `#${option.planId}: ${option.title ?? 'Untitled'}`;
+  function handleClose(reason: 'escape' | 'blur'): void {
+    if (!changing) return;
+    changing = false;
+    if (reason === 'escape') void focusChangeButton();
   }
 </script>
 
 <div class="space-y-1.5">
-  <span id={id ? `${id}-label` : undefined} class="text-sm font-medium text-foreground">
-    {label}
-  </span>
+  <span id="{id}-label" class="text-sm font-medium text-foreground">{label}</span>
 
-  {#if selected}
+  {#if selected && !changing}
     <div
       role="group"
-      aria-labelledby={id ? `${id}-label` : undefined}
-      class="flex items-center gap-2 rounded-md border border-border bg-background px-3 py-1.5 text-sm"
+      aria-labelledby="{id}-label"
+      class="flex items-stretch rounded-md border border-border bg-background text-sm"
     >
-      <span class="flex-1 truncate">{formatOption(selected)}</span>
+      <button
+        bind:this={changeButton}
+        type="button"
+        class="flex min-w-0 flex-1 items-center gap-2 rounded-l-md px-3 py-2 text-left hover:bg-accent"
+        aria-label="Change {label}, {formatPlanPickerOption(selected)}"
+        title={formatPlanPickerOption(selected)}
+        onclick={() => (changing = true)}
+      >
+        <span class="min-w-0 flex-1 truncate">{formatPlanPickerOption(selected)}</span>
+        <span class="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          <Pencil class="size-3" />
+          Change
+        </span>
+      </button>
       <button
         type="button"
-        class="shrink-0 text-muted-foreground hover:text-foreground"
+        class="flex w-9 shrink-0 items-center justify-center rounded-r-md border-l border-border text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label="Clear {label}"
-        onclick={clearSelection}
+        title="Clear {label}"
+        onclick={() => (selected = null)}
       >
-        <X class="h-3.5 w-3.5" />
+        <X class="size-4" />
       </button>
     </div>
   {:else}
-    <div class="relative">
-      <input
-        bind:this={inputElement}
-        {id}
-        type="text"
-        placeholder="Search by plan number or title..."
-        class="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-        bind:value={searchQuery}
-        aria-labelledby={id ? `${id}-label` : undefined}
-        onfocus={handleFocus}
-        onblur={handleBlur}
-        onkeydown={handleKeydown}
-      />
+    <PlanSearchCombobox
+      {projectId}
+      {relation}
+      {currentPlanUuid}
+      {id}
+      excludeUuids={selected ? [selected.uuid] : []}
+      autofocus={changing}
+      onselect={selectOption}
+      onclose={handleClose}
+    />
+  {/if}
 
-      {#if showDropdown && hasQuery}
-        <div
-          data-plan-picker-dropdown
-          class="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-background shadow-lg"
+  {#if visibleSuggestions.length > 0}
+    <div class="flex flex-wrap items-center gap-1.5">
+      {#each visibleSuggestions as suggestion (suggestion.uuid)}
+        <button
+          type="button"
+          class="max-w-full truncate rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          title={formatPlanPickerOption(suggestion)}
+          onclick={() => selectOption(suggestion)}
         >
-          {#if showSearching}
-            <div class="px-3 py-2 text-sm text-muted-foreground">Searching...</div>
-          {:else if searchError}
-            <div class="px-3 py-2 text-sm text-red-600">Failed to search plans</div>
-          {:else if searchResults && searchResults.length > 0}
-            {#each searchResults as option (option.uuid)}
-              <button
-                type="button"
-                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
-                onmousedown={(e) => {
-                  e.preventDefault();
-                  selectOption(option);
-                }}
-              >
-                <span class="flex-1 truncate">{formatOption(option)}</span>
-                {#if option.status}
-                  <span class="text-xs text-muted-foreground">{option.status}</span>
-                {/if}
-              </button>
-            {/each}
-          {:else if searchResults}
-            <div class="px-3 py-2 text-sm text-muted-foreground">No matching plans</div>
-          {/if}
-        </div>
-      {/if}
+          Use {formatPlanPickerOption(suggestion)}
+        </button>
+      {/each}
     </div>
   {/if}
 </div>

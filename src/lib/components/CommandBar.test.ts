@@ -77,6 +77,7 @@ describe('command_bar_utils', () => {
       'prs',
       'reviews',
       'plans',
+      'plans/new',
       'shepherd',
       'import',
       'triage',
@@ -90,12 +91,14 @@ describe('command_bar_utils', () => {
     expect(getNavigationItems('3', 'github').map((item) => item.slug)).toEqual(['prs']);
     expect(getNavigationItems('3', 'import').map((item) => item.slug)).toEqual(['import']);
     expect(getNavigationItems('3', 'clipboard').map((item) => item.slug)).toEqual(['import']);
+    expect(getNavigationItems('3', 'new plan').map((item) => item.slug)).toEqual(['plans/new']);
     expect(getNavigationItems('3', 'shep').map((item) => item.slug)).toEqual(['shepherd']);
   });
 
   test('omits project-scoped navigation items when projectId is all', () => {
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('settings');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('import');
+    expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('plans/new');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('triage');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('corrections');
   });

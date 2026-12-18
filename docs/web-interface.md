@@ -912,7 +912,7 @@ A global command bar (`Cmd+K` / `Ctrl+K`) provides quick navigation to any desti
 
 Result groups:
 
-- **Navigation**: Static tab items (Sessions, Active Work, Pull Requests, Plans) filtered client-side. Shown when query is empty or matches.
+- **Navigation**: Static tab items (Sessions, Active Work, Pull Requests, Plans) plus **New Plan** (`plans/new`), filtered client-side. Shown when query is empty or matches. New Plan needs a concrete project, so it is hidden in All Projects.
 - **Plans**: Server-side search results via `searchCommandBar` remote query. Shows plan ID, title, status badge. In all-projects mode, shows project name. Only shown when query is non-empty.
 - **Pull Requests**: Server-side search results. Shows PR number, title, repo. In all-projects mode, shows project name. Only shown when query is non-empty.
 - **Sessions**: Client-side filtered from `SessionManager` (active sessions only). Shows plan title and command. Only shown when query is non-empty.
@@ -1095,6 +1095,8 @@ A mode-aware (`'create' | 'edit'`) form that owns local state for `title`, `goal
 - **Defaults**: empty title/optionals, `status: 'pending'`, `priority: 'medium'`, `simple: false`, no relationships.
 - **Initial-value capture is once**: each field initializer is wrapped in `untrack(() => initialValue.x ?? default)` so a prop refresh mid-edit doesn't reset the form (see the `state_referenced_locally` note above).
 - **Status options are persisted raw statuses only** (`pending`, `in_progress`, `needs_review`, `reviewed`, `done`, `cancelled`, `deferred`) — display-only statuses are never offered, matching the backend's `normalizePlanStatus` boundary.
+- **Layout**: a sticky action bar (submit, Cancel, unsaved-changes state, error) stays visible while the form scrolls. All short fields and the relationships come before Details, because Details can be very long.
+- **Unsaved changes**: a `beforeNavigate` guard in the form asks before it discards changes. The guard is off while `submitting` is true, so the route page must keep `submitting` true until its `goto` after the save completes. Tests that mock `$app/navigation` must include `beforeNavigate`.
 - **Client validation is minimal**: submit is gated only on a non-empty trimmed title (`canSubmit`); server/domain validation remains authoritative.
 - **Cancel link** resolves to the plan detail page in edit mode (when `currentPlanUuid` is set) or the plans list otherwise, overridable via `cancelHref`.
 
@@ -1102,9 +1104,9 @@ Payload normalization lives in `src/lib/components/plan_metadata_form_utils.ts` 
 
 ### Relationship Pickers
 
-Two presentational autocomplete components wrap the `searchPlanPicker` remote query (200ms debounce; searches only while focused with a non-empty query):
+Two components share `PlanSearchCombobox.svelte`, which wraps the `searchPlanPicker` remote query (200ms debounce; searches only while open). An empty query returns the newest open plans as suggestions. Arrow keys move, Enter selects (it does not submit the form), and Escape closes:
 
-- **`PlanPicker.svelte`** — single-select, clearable. Used for parent and base plan. Binds `selected: PlanPickerOption | null`.
+- **`PlanPicker.svelte`** — single-select, clearable. Click the selection to search for a replacement; Escape or blur keeps the old one. Optional `suggestions` show as one-click buttons (the base plan offers the dependencies). Used for parent and base plan. Binds `selected: PlanPickerOption | null`.
 - **`PlanPickerMulti.svelte`** — multi-select, removable chips. Used for dependencies. Binds `selected: PlanPickerOption[]` and filters already-selected UUIDs out of the dropdown.
 
 Both take `relation` (`'parent' | 'basePlan' | 'dependency'`) and an optional `currentPlanUuid` (passed through to the query for edit-flow exclusion / cycle filtering), display `#{planId}: {title}` with the status, store **UUID** selections, and render distinct loading (`Searching...`), error, and empty (`No matching plans`) states in the dropdown.

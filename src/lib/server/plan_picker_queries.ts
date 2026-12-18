@@ -199,6 +199,10 @@ function loadPickerCandidates(db: Database, input: PickerCandidateQuery): PlanPi
   const whereParams: Array<number | string> = [input.projectId, likePattern];
   const currentPlanClause = input.currentPlanUuid ? 'AND p.uuid <> ?' : '';
 
+  const openPlansClause = input.normalizedQuery
+    ? ''
+    : "AND p.status NOT IN ('done', 'cancelled', 'deferred')";
+
   if (input.exactPlanId !== null) {
     whereParams.push(input.exactPlanId);
   }
@@ -227,6 +231,7 @@ function loadPickerCandidates(db: Database, input: PickerCandidateQuery): PlanPi
             ${input.exactPlanId === null ? '' : 'OR p.plan_id = ?'}
           )
           ${currentPlanClause}
+          ${openPlansClause}
         ORDER BY
           CASE WHEN ${input.exactPlanId === null ? '0' : 'p.plan_id = ?'} THEN 0 ELSE 1 END,
           p.plan_id DESC,
@@ -238,14 +243,12 @@ function loadPickerCandidates(db: Database, input: PickerCandidateQuery): PlanPi
     .all(...whereParams, ...orderParams, input.limit, input.offset);
 }
 
+/** Searches plans for a relationship picker. An empty query returns the newest open plans. */
 export function searchPlanPickerOptions(
   db: Database,
   input: PlanPickerSearchInput
 ): PlanPickerOption[] {
   const normalizedQuery = normalizeSearchQuery(input.query);
-  if (!normalizedQuery) {
-    return [];
-  }
 
   if (!getProjectById(db, input.projectId)) {
     throw new PlanMetadataValidationError(

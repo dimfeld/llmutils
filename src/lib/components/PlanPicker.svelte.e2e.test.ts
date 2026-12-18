@@ -1,5 +1,5 @@
 import { describe, expect, test, vi, beforeEach, type Mock } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 vi.mock('$lib/remote/plan_picker.remote.js', () => ({
@@ -36,6 +36,7 @@ function renderPicker(
   props: Partial<{
     selected: PlanPickerOption | null;
     currentPlanUuid: string | null;
+    suggestions: PlanPickerOption[];
   }> = {}
 ) {
   return render(PlanPicker, {
@@ -213,6 +214,66 @@ describe('PlanPicker interaction', () => {
     await expect.element(page.getByRole('button', { name: 'Clear Parent Plan' })).toBeVisible();
     await expect
       .element(page.getByPlaceholder('Search by plan number or title...'))
+      .not.toBeInTheDocument();
+  });
+
+  test('replaces the selection without clearing it first', async () => {
+    (searchPlanPicker as Mock).mockReturnValue({
+      current: [pickerOption('old', 42, 'Old plan'), pickerOption('new', 43, 'New plan')],
+      error: null,
+      loading: false,
+    });
+    renderPicker({ selected: pickerOption('old', 42, 'Old plan') });
+
+    await page.getByRole('button', { name: 'Change Parent Plan' }).click();
+    await expect.element(page.getByRole('combobox')).toHaveFocus();
+    await expect.element(page.getByRole('option')).toHaveTextContent('#43: New plan');
+
+    // Escape keeps the old selection.
+    await userEvent.keyboard('{Escape}');
+    await expect.element(page.getByText('#42: Old plan')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Change Parent Plan' }).click();
+    await page.getByRole('option').click();
+    await expect.element(page.getByText('#43: New plan')).toBeVisible();
+    await expect.element(page.getByText('#42: Old plan')).not.toBeInTheDocument();
+  });
+
+  test('selects a suggestion with the keyboard', async () => {
+    (searchPlanPicker as Mock).mockReturnValue({
+      current: [pickerOption('a', 1, 'Plan A'), pickerOption('b', 2, 'Plan B')],
+      error: null,
+      loading: false,
+    });
+    renderPicker();
+
+    await page.getByRole('combobox').click();
+    await expect.element(page.getByText('Recent open plans')).toBeVisible();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await expect.element(page.getByText('#2: Plan B')).toBeVisible();
+  });
+
+  test('Enter selects the first match of a query', async () => {
+    (searchPlanPicker as Mock).mockReturnValue({
+      current: [pickerOption('a', 1, 'Plan A'), pickerOption('b', 2, 'Plan B')],
+      error: null,
+      loading: false,
+    });
+    renderPicker();
+
+    await page.getByRole('combobox').fill('Plan');
+    await expect.element(page.getByRole('option', { selected: true })).toHaveTextContent('Plan A');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(page.getByText('#1: Plan A')).toBeVisible();
+  });
+
+  test('offers one-click suggestions', async () => {
+    renderPicker({ suggestions: [pickerOption('dep', 9, 'Dependency')] });
+
+    await page.getByRole('button', { name: 'Use #9: Dependency' }).click();
+    await expect.element(page.getByRole('button', { name: 'Clear Parent Plan' })).toBeVisible();
+    await expect
+      .element(page.getByRole('button', { name: 'Use #9: Dependency' }))
       .not.toBeInTheDocument();
   });
 });
