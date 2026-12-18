@@ -42,6 +42,7 @@ vi.mock('$lib/stores/session_state.svelte.js', async () => {
   const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
   return {
     useSessionManager: () => ({
+      initialized: true,
       onEvent: (listener: (eventName: string, event: unknown) => void) => {
         mocks.listeners.add(listener);
         return () => mocks.listeners.delete(listener);
@@ -261,6 +262,12 @@ describe('PrDecisionsSection', () => {
     state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
     renderSection();
 
+    // A stack with an active session starts collapsed.
+    const toggle = page.getByRole('button', { name: /Stack · 2 PRs/ });
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.element(decideRoot).not.toBeInTheDocument();
+    await toggle.click();
+
     await expect.element(decideRoot).toBeDisabled();
     await expect.element(decideTip).toBeDisabled();
     await expect
@@ -270,6 +277,26 @@ describe('PrDecisionsSection', () => {
 
     state.activeSession = null;
     await expect.element(decideRoot).toBeEnabled();
+  });
+
+  test('collapses and expands a stack', async () => {
+    state.stacks = [makeStack()];
+    renderSection();
+
+    const toggle = page.getByRole('button', { name: 'Stack · 2 PRs · 2 decisions' });
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect.element(page.getByText('Choose the limit')).toBeVisible();
+
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.element(page.getByText('Choose the limit')).not.toBeInTheDocument();
+    await expect.element(decideRoot).not.toBeInTheDocument();
+
+    // A session that starts later does not change the choice of the user.
+    state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
+    await expect.element(page.getByRole('link', { name: 'Session Active' })).toBeVisible();
+    await toggle.click();
+    await expect.element(page.getByText('Choose the limit')).toBeVisible();
   });
 
   test('shows why a session did not start', async () => {
