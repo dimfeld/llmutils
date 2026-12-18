@@ -381,4 +381,20 @@ describe('SessionMessage', () => {
     expect(body).toContain('State:');
     expect(body).toContain('finishing');
   });
+
+  test('renders an injected skill message as a short line, not a user message', () => {
+    const { body } = render(SessionMessage, {
+      props: {
+        message: createStructuredMessage({
+          type: 'llm_response',
+          text: 'Base directory for this skill: /home/user/.claude/skills/using-tim\n\nLong skill text',
+          isUserRequest: true,
+        }),
+      },
+    });
+
+    expect(body).toContain('Loaded skill: using-tim');
+    expect(body).not.toContain('Long skill text');
+    expect(body).not.toContain('rounded-tr-md');
+  });
 });

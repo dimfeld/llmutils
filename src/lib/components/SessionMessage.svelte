@@ -128,7 +128,8 @@
 
   let isUserMessage = $derived(
     displayCategory === 'userInput' ||
-      (message.body.type === 'structured' &&
+      (displayCategory === 'llmOutput' &&
+        message.body.type === 'structured' &&
         message.body.message.type === 'llm_response' &&
         message.body.message.isUserRequest === true)
   );

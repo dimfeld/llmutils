@@ -178,7 +178,29 @@ function getTimAgentResult(
   return null;
 }
 
+const SKILL_BASE_DIRECTORY_PREFIX = 'Base directory for this skill:';
+
+/**
+ * Claude Code injects the full text of a skill as a synthetic user message that starts with
+ * "Base directory for this skill: <path>". Returns the skill name (last segment of the path)
+ * for such a message, or null for any other text.
+ */
+export function getLoadedSkillName(text: string): string | null {
+  if (!text.startsWith(SKILL_BASE_DIRECTORY_PREFIX)) return null;
+  const firstLine = text.slice(SKILL_BASE_DIRECTORY_PREFIX.length).split('\n', 1)[0].trim();
+  const name = firstLine
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop();
+  return name || null;
+}
+
+function isLoadedSkillMessage(message: StructuredMessagePayload): boolean {
+  return message.type === 'llm_response' && getLoadedSkillName(message.text) !== null;
+}
+
 export function getDisplayCategory(message: StructuredMessagePayload): DisplayCategory {
+  if (isLoadedSkillMessage(message)) return 'lifecycle';
   switch (message.type) {
     case 'agent_session_start':
     case 'agent_session_end':
@@ -300,11 +322,13 @@ export function formatStructuredMessage(
         type: 'monospaced',
         text: message.text,
       };
-    case 'llm_response':
+    case 'llm_response': {
+      const skillName = getLoadedSkillName(message.text);
       return {
         type: 'text',
-        text: message.text,
+        text: skillName ? `Loaded skill: ${skillName}` : message.text,
       };
+    }
     case 'llm_tool_use':
       return {
         type: 'keyValuePairs',

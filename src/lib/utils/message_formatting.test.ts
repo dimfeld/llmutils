@@ -2,9 +2,38 @@ import { describe, expect, test } from 'vitest';
 
 import type { StructuredMessagePayload } from '$lib/types/session.js';
 
-import { formatStructuredMessage, getDisplayCategory } from './message_formatting.js';
+import {
+  formatStructuredMessage,
+  getDisplayCategory,
+  getLoadedSkillName,
+} from './message_formatting.js';
 
 describe('message_formatting', () => {
+  test('getLoadedSkillName finds the skill name in an injected skill message', () => {
+    expect(
+      getLoadedSkillName(
+        'Base directory for this skill: /home/user/.claude/skills/using-tim\n\nSkill body text'
+      )
+    ).toBe('using-tim');
+    expect(getLoadedSkillName('Base directory for this skill: /a/b/my-skill/')).toBe('my-skill');
+    expect(getLoadedSkillName('Base directory for this skill:')).toBeNull();
+    expect(getLoadedSkillName('Please read Base directory for this skill: /a/b')).toBeNull();
+    expect(getLoadedSkillName('Normal user message')).toBeNull();
+  });
+
+  test('injected skill messages show only the skill name as a lifecycle message', () => {
+    const message: StructuredMessagePayload = {
+      type: 'llm_response',
+      text: 'Base directory for this skill: /home/user/.claude/skills/using-tim\n\nLong skill text',
+      isUserRequest: true,
+    };
+    expect(getDisplayCategory(message)).toBe('lifecycle');
+    expect(formatStructuredMessage(message)).toEqual({
+      type: 'text',
+      text: 'Loaded skill: using-tim',
+    });
+  });
+
   test('getDisplayCategory maps structured message types to display categories', () => {
     const cases: Array<[StructuredMessagePayload, string]> = [
       [{ type: 'agent_session_start' }, 'lifecycle'],
