@@ -279,6 +279,62 @@ describe('PrDecisionsSection', () => {
     await expect.element(decideRoot).toBeEnabled();
   });
 
+  test('Decide all starts one session per stack without a session, on the PR nearest the tip', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    const busyStack: StackDecisionsSummary = {
+      projectId: 7,
+      stackPrUrls: [prUrl(10)],
+      prs: [makePr(10, [makeDecision('Choose a color', 10)], 1)],
+    };
+    const singleStack: StackDecisionsSummary = {
+      projectId: 7,
+      stackPrUrls: [prUrl(20)],
+      prs: [makePr(20, [makeDecision('Choose a size', 20)], 1)],
+    };
+    state.stacks = [makeStack(), busyStack, singleStack];
+    state.activeSession = { prUrl: prUrl(10), connectionId: 'conn-1', command: 'pr-fix' };
+    renderSection();
+
+    await page.getByRole('button', { name: 'Decide all (2)' }).click();
+
+    await expect.element(page.getByRole('status')).toHaveTextContent('Started 2 sessions.');
+    expect(mocks.startPrDecide.mock.calls).toEqual([
+      [{ projectId: 7, prNumber: 2 }],
+      [{ projectId: 7, prNumber: 20 }],
+    ]);
+    expect(mocks.goto).not.toHaveBeenCalled();
+  });
+
+  test('Decide all reports stacks that already run a session and failed starts', async () => {
+    mocks.startPrDecide
+      .mockResolvedValueOnce({ status: 'already_running' })
+      .mockRejectedValueOnce(new Error('No workspace'));
+    state.stacks = [
+      makeStack(),
+      {
+        projectId: 7,
+        stackPrUrls: [prUrl(20)],
+        prs: [makePr(20, [makeDecision('Choose a size', 20)], 1)],
+      },
+    ];
+    renderSection();
+
+    await page.getByRole('button', { name: 'Decide all (2)' }).click();
+
+    await expect
+      .element(page.getByRole('status'))
+      .toHaveTextContent('Started 0 sessions. 1 stack already has a session. Failed: #20:');
+  });
+
+  test('hides Decide all when every stack has a session', async () => {
+    state.stacks = [makeStack()];
+    state.activeSession = { prUrl: prUrl(1), connectionId: 'conn-1', command: 'pr-decide' };
+    renderSection();
+
+    await expect.element(page.getByRole('heading', { name: 'Decisions (2)' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: /Decide all/ })).not.toBeInTheDocument();
+  });
+
   test('collapses and expands a stack', async () => {
     state.stacks = [makeStack()];
     renderSection();

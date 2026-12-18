@@ -9,7 +9,7 @@
   import type { SessionData } from '$lib/types/session.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { SHEPHERD_BOT_FIX_COMMANDS } from '$tim/shepherd_bot/fix_commands.js';
+  import { findActiveStackSession } from '$lib/utils/pr_decide_target.js';
 
   /** After this time without a session, the user can try again. */
   const LAUNCH_TIMEOUT_MS = 30_000;
@@ -32,9 +32,9 @@
   let launchTimer: ReturnType<typeof setTimeout> | undefined;
 
   let activeSession = $derived(
-    stack.stackPrUrls
-      .map((url) => sessionManager.hasActiveSessionForPr(url, [...SHEPHERD_BOT_FIX_COMMANDS]))
-      .find((session) => session.active)
+    findActiveStackSession(stack, (url, commands) =>
+      sessionManager.hasActiveSessionForPr(url, commands)
+    )
   );
   let disabled = $derived(launch !== null || activeSession !== undefined);
 
