@@ -22,6 +22,7 @@
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
   import PrDiffTab from './PrDiffTab.svelte';
+  import PrDecideAction from './PrDecideAction.svelte';
   import PrFixItemsSection from './PrFixItemsSection.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { normalizeGitHubUsername } from '$common/github/username.js';
@@ -739,6 +740,13 @@
             />
           {/if}
         {/if}
+        {#key pr.status.pr_url}
+          <PrDecideAction
+            projectId={String(pr.projectId)}
+            prUrl={pr.status.pr_url}
+            class="rounded-md px-2 py-1 text-xs font-medium"
+          />
+        {/key}
         <button
           onclick={handleStartAutoreview}
           disabled={autoreviewStarting || sessionActive}

@@ -12,6 +12,7 @@ function pr(prNumber: number, scopeCount: number): PrDecisionsSummary {
     branch: `b${prNumber}`,
     decisions: [],
     scopeCount,
+    scopePrNumbers: [prNumber],
     stacked: prNumber > 1,
   };
 }

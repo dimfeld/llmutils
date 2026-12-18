@@ -166,6 +166,14 @@ describe('tim pr decide', () => {
     expect(tipPrompt).toContain('No other open PRs are stacked on these PRs.');
   });
 
+  test('gives the agent the message of the user, when there is one', async () => {
+    addStack();
+    addDecision(1);
+    const prompt = await runDecide(1, { message: '  Use 3\n\nBut only for the API  ' });
+    expect(section(prompt, '## Message From the User')).toContain('But only for the API\n');
+    expect(await runDecide(1, { message: '  ' })).not.toContain('## Message From the User');
+  });
+
   test('prepares the branches of the whole stack and starts an interactive session', async () => {
     addStack();
     addDecision(1);

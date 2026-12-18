@@ -45,6 +45,10 @@ vi.mock('$lib/remote/pr_status.remote.js', () => ({
   togglePrDraftStatus: (...args: unknown[]) => mockTogglePrDraftStatus(...args),
   requestTimReviewLabel: (...args: unknown[]) => mockRequestTimReviewLabel(...args),
 }));
+vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+  getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
+  startPrDecide: vi.fn(),
+}));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   startFixThreads: (...args: unknown[]) => mockStartFixThreads(...args),
   startCiFix: (...args: unknown[]) => mockStartCiFix(...args),

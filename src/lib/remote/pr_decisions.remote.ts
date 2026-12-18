@@ -13,6 +13,7 @@ import {
 import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { getStackActivity, stackUrlsForPr } from '$lib/server/stack_sessions.js';
+import { PR_DECIDE_MESSAGE_MAX_LENGTH } from '$lib/utils/pr_decide_target.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { countDecisions, loadDecisionPath } from '$tim/shepherd_bot/decisions.js';
 
@@ -39,8 +40,10 @@ export const startPrDecide = command(
   z.object({
     projectId: z.number().int().positive(),
     prNumber: z.number().int().positive(),
+    /** Decisions or instructions of the user for the session. */
+    message: z.string().trim().max(PR_DECIDE_MESSAGE_MAX_LENGTH).optional(),
   }),
-  async ({ projectId, prNumber }): Promise<PrTimCommandLaunchResult> => {
+  async ({ projectId, prNumber, message }): Promise<PrTimCommandLaunchResult> => {
     const { db } = await getServerContext();
     const status = getPrStatusByProjectAndNumber(db, projectId, prNumber)?.status;
     if (!status) {
@@ -57,6 +60,8 @@ export const startPrDecide = command(
     if (activity.busy) {
       return { status: 'already_running', connectionId: activity.connectionId };
     }
-    return launchPrTimCommand('pr-decide', projectId, prNumber, spawnPrDecideProcess);
+    return launchPrTimCommand('pr-decide', projectId, prNumber, (prUrl, cwd) =>
+      spawnPrDecideProcess(prUrl, cwd, message || undefined)
+    );
   }
 );

@@ -1,18 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
+  import PrDecideDialog from './PrDecideDialog.svelte';
   import PrFixItemText from './PrFixItemText.svelte';
-  import { startPrDecide } from '$lib/remote/pr_decisions.remote.js';
-  import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
-  import type { SessionData } from '$lib/types/session.js';
+  import { PrDecideLauncher } from './pr_decide_launcher.svelte.js';
+  import type { StackDecisionsSummary } from '$lib/server/pr_decisions.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { findActiveStackSession } from '$lib/utils/pr_decide_target.js';
-
-  /** After this time without a session, the user can try again. */
-  const LAUNCH_TIMEOUT_MS = 30_000;
+  import { getDecideDescription, getDecideLabel } from '$lib/utils/pr_decide_target.js';
 
   let {
     stack,
@@ -24,19 +18,8 @@
 
   const sessionManager = useSessionManager();
 
-  // Only one session can run in a stack, so all buttons of the stack share this state.
-  let launch = $state.raw<{ prUrl: string; started: boolean } | null>(null);
-  let message = $state<string | null>(null);
-  /** The session that the server reported when it refused a start. */
-  let blockingConnectionId = $state<string | null>(null);
-  let launchTimer: ReturnType<typeof setTimeout> | undefined;
-
-  let activeSession = $derived(
-    findActiveStackSession(stack, (url, commands) =>
-      sessionManager.hasActiveSessionForPr(url, commands)
-    )
-  );
-  let disabled = $derived(launch !== null || activeSession !== undefined);
+  const launcher = new PrDecideLauncher(() => stack);
+  let activeSession = $derived(launcher.activeSession);
 
   /**
    * null until the user toggles the stack or the sessions load. When the sessions load, a stack
@@ -51,71 +34,7 @@
       userOpen = activeSession === undefined;
     }
   });
-
-  function clearLaunch(): void {
-    clearTimeout(launchTimer);
-    launch = null;
-  }
-
-  // Open the session that a button of this page started. Only `decide` sets `launch`, and the
-  // server refuses a start while a different session runs in the stack.
-  $effect(() => {
-    if (!launch?.started) return;
-    const { connectionId } = sessionManager.hasActiveSessionForPr(launch.prUrl, 'pr-decide');
-    if (connectionId) {
-      clearLaunch();
-      void goto(`/projects/${stack.projectId}/sessions/${encodeURIComponent(connectionId)}`);
-    }
-  });
-
-  onMount(() => {
-    const unsubscribe = sessionManager.onEvent((eventName, event) => {
-      if (eventName !== 'session:disconnect') return;
-      const { session } = event as { session: SessionData };
-      const { command, linkedPrUrl } = session.sessionInfo;
-      if (command === 'pr-decide' && linkedPrUrl === launch?.prUrl) {
-        clearLaunch();
-      }
-      if (session.connectionId === blockingConnectionId) {
-        blockingConnectionId = null;
-        message = null;
-      }
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(launchTimer);
-    };
-  });
-
-  async function decide(pr: PrDecisionsSummary): Promise<void> {
-    if (disabled) return;
-    message = null;
-    blockingConnectionId = null;
-    launch = { prUrl: pr.prUrl, started: false };
-    try {
-      const result = await startPrDecide({ projectId: stack.projectId, prNumber: pr.prNumber });
-      if (result.status === 'already_running') {
-        clearLaunch();
-        message = 'A session is already running in this stack';
-        blockingConnectionId = result.connectionId ?? null;
-        return;
-      }
-      launch = { prUrl: pr.prUrl, started: true };
-      launchTimer = setTimeout(clearLaunch, LAUNCH_TIMEOUT_MS);
-    } catch (err) {
-      clearLaunch();
-      message = extractRemoteErrorMessage(err);
-    }
-  }
 </script>
-
-{#snippet sessionLink(connectionId: string)}
-  <ActiveSessionLink
-    projectId={String(stack.projectId)}
-    {connectionId}
-    class="text-xs font-medium text-sky-700 hover:underline dark:text-sky-400"
-  />
-{/snippet}
 
 <div class="rounded-md border border-amber-300 dark:border-amber-900/60">
   <div
@@ -147,17 +66,13 @@
       </button>
     </h3>
     {#if activeSession?.connectionId}
-      {@render sessionLink(activeSession.connectionId)}
+      <ActiveSessionLink
+        projectId={String(stack.projectId)}
+        connectionId={activeSession.connectionId}
+        class="text-xs font-medium text-sky-700 hover:underline dark:text-sky-400"
+      />
     {/if}
   </div>
-  {#if message}
-    <p class="px-3 pt-2 text-xs text-red-600 dark:text-red-400" role="alert">{message}</p>
-    {#if blockingConnectionId && !activeSession}
-      <div class="px-3 pt-1">
-        {@render sessionLink(blockingConnectionId)}
-      </div>
-    {/if}
-  {/if}
 
   {#if open}
     <ul class="divide-y divide-border">
@@ -176,16 +91,12 @@
             </div>
             <button
               type="button"
-              onclick={() => decide(pr)}
-              {disabled}
-              title={pr.stacked
-                ? `Decide the items of PR #${pr.prNumber} and of all PRs below it`
-                : `Decide the items of PR #${pr.prNumber}`}
+              onclick={() => launcher.openDialog(pr)}
+              disabled={launcher.disabled}
+              title={getDecideDescription(pr)}
               class="shrink-0 rounded-md border border-amber-200 px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900/60 dark:text-amber-400 dark:hover:bg-amber-950/30"
             >
-              {launch?.prUrl === pr.prUrl
-                ? 'Starting...'
-                : `Decide ${pr.scopeCount}${pr.stacked ? ' (from root)' : ''}`}
+              {launcher.launch?.prUrl === pr.prUrl ? 'Starting...' : getDecideLabel(pr)}
             </button>
           </div>
 
@@ -216,3 +127,5 @@
     </ul>
   {/if}
 </div>
+
+<PrDecideDialog {stack} {launcher} />

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type {
@@ -26,6 +26,7 @@ vi.mock('$lib/remote/pr_decisions.remote.js', async () => {
     void prDecisionsTestState.version;
     const value = read();
     return Object.assign(Promise.resolve(value), {
+      current: value,
       refresh: () => {
         prDecisionsTestState.version += 1;
       },
@@ -57,6 +58,7 @@ vi.mock('$lib/stores/session_state.svelte.js', async () => {
   };
 });
 
+import PrDecideAction from './PrDecideAction.svelte';
 import PrDecisionsSection from './PrDecisionsSection.svelte';
 import PrFixItemsSection from './PrFixItemsSection.svelte';
 
@@ -91,7 +93,8 @@ function makeDecision(title: string, feedbackPrNumber: number): PrDecisionSummar
 function makePr(
   prNumber: number,
   decisions: PrDecisionSummary[],
-  scopeCount: number
+  scopeCount: number,
+  scopePrNumbers: number[] = [prNumber]
 ): PrDecisionsSummary {
   return {
     prUrl: prUrl(prNumber),
@@ -100,6 +103,7 @@ function makePr(
     branch: `feature-${prNumber}`,
     decisions,
     scopeCount,
+    scopePrNumbers,
     stacked: prNumber > 1,
   };
 }
@@ -110,7 +114,7 @@ function makeStack(): StackDecisionsSummary {
     stackPrUrls: [prUrl(1), prUrl(2)],
     prs: [
       makePr(1, [makeDecision('Choose the limit', 2)], 1),
-      makePr(2, [makeDecision('Choose a name', 2)], 2),
+      makePr(2, [makeDecision('Choose a name', 2)], 2, [1, 2]),
     ],
   };
 }
@@ -121,6 +125,10 @@ function emitSession(eventName: string, prNumber = 2, connectionId = 'conn-1'): 
     listener(eventName, { session: { connectionId, sessionInfo } });
   }
 }
+
+const dialog = page.getByRole('dialog', { name: 'Decide review items' });
+const startSession = dialog.getByRole('button', { name: 'Start session' });
+const decisionText = dialog.getByRole('textbox', { name: 'Your decision' });
 
 let unmount: (() => void) | null = null;
 
@@ -197,7 +205,16 @@ describe('PrDecisionsSection', () => {
     renderSection();
 
     await decideTip.click();
-    expect(mocks.startPrDecide).toHaveBeenCalledWith({ projectId: 7, prNumber: 2 });
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).toHaveTextContent('Choose a name');
+    expect(mocks.startPrDecide).not.toHaveBeenCalled();
+    await startSession.click();
+    expect(mocks.startPrDecide).toHaveBeenCalledWith({
+      projectId: 7,
+      prNumber: 2,
+      message: undefined,
+    });
+    await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeDisabled();
     await expect.element(decideRoot).toBeDisabled();
 
@@ -216,6 +233,7 @@ describe('PrDecisionsSection', () => {
     state.stacks = [makeStack()];
     renderSection();
     await decideTip.click();
+    await startSession.click();
     await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
     expect(mocks.goto).not.toHaveBeenCalled();
 
@@ -228,6 +246,7 @@ describe('PrDecisionsSection', () => {
     state.stacks = [makeStack()];
     renderSection();
     await decideTip.click();
+    await startSession.click();
     await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
     unmount?.();
     unmount = null;
@@ -245,6 +264,7 @@ describe('PrDecisionsSection', () => {
       renderSection();
       await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
       (decideTip.element() as HTMLButtonElement).click();
+      await vi.waitFor(() => (startSession.element() as HTMLButtonElement).click());
       await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
       await vi.advanceTimersByTimeAsync(30_000);
       await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
@@ -355,21 +375,109 @@ describe('PrDecisionsSection', () => {
     await expect.element(page.getByText('Choose the limit')).toBeVisible();
   });
 
-  test('shows why a session did not start', async () => {
+  test('sends the text of the user, and shows only the items of the session', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(1) });
+    state.stacks = [makeStack()];
+    renderSection();
+    await decideRoot.click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).not.toHaveTextContent('Choose a name');
+
+    await expect.element(decisionText).toHaveFocus();
+    await userEvent.keyboard('  Use 5  {Control>}{Enter}{/Control}');
+    await expect
+      .poll(() => mocks.startPrDecide.mock.calls)
+      .toEqual([[{ projectId: 7, prNumber: 1, message: 'Use 5' }]]);
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  test('does not start a session when the user cancels, and keeps the text', async () => {
+    state.stacks = [makeStack()];
+    renderSection();
+    await decideRoot.click();
+    await decisionText.fill('Use 5');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(mocks.startPrDecide).not.toHaveBeenCalled();
+
+    await decideRoot.click();
+    await expect.element(decisionText).toHaveValue('Use 5');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // The text was for PR 1.
+    await decideTip.click();
+    await expect.element(decisionText).toHaveValue('');
+  });
+
+  test('shows why a session did not start, and keeps the text', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'already_running', connectionId: 'conn-1' });
     state.stacks = [makeStack()];
     renderSection();
     await decideRoot.click();
+    await decisionText.fill('Use 5');
+    await startSession.click();
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('A session is already running in this stack');
-    await expect.element(decideRoot).toBeEnabled();
+    await expect.element(startSession).toBeEnabled();
+    await expect.element(decisionText).toHaveValue('Use 5');
     const link = page.getByRole('link', { name: 'Session Active' });
     await expect.element(link).toHaveAttribute('href', '/projects/7/sessions/conn-1');
     expect(mocks.goto).not.toHaveBeenCalled();
 
     emitSession('session:disconnect');
     await expect.element(link).not.toBeInTheDocument();
+  });
+});
+
+describe('PrDecideAction', () => {
+  const decide = page.getByRole('button', { name: /^Decide \d/ });
+
+  function renderAction(prNumber: number): void {
+    unmount = render(PrDecideAction, {
+      props: { projectId: '7', prUrl: prUrl(prNumber) },
+    }).unmount;
+  }
+
+  test('starts a session for the PR, with the items of the PRs below it', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    state.stacks = [makeStack()];
+    renderAction(2);
+    await expect.element(decide).toHaveTextContent('Decide 2 (from root)');
+    await decide.click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await decisionText.fill('lgtm');
+    await startSession.click();
+    await expect
+      .poll(() => mocks.startPrDecide.mock.calls)
+      .toEqual([[{ projectId: 7, prNumber: 2, message: 'lgtm' }]]);
+
+    state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
+    await expect.poll(() => mocks.goto.mock.calls).toEqual([['/projects/7/sessions/conn-1']]);
+  });
+
+  test('shows only for a PR with decisions in its scope, and refreshes after a session', async () => {
+    state.stacks = [makeStack()];
+    renderAction(9);
+    await expect.poll(() => mocks.listeners.size).toBeGreaterThan(0);
+    await expect.element(decide).not.toBeInTheDocument();
+
+    const stack = makeStack();
+    stack.stackPrUrls.push(prUrl(9));
+    stack.prs.push(makePr(9, [], 2, [1, 2, 9]));
+    state.stacks = [stack];
+    emitSession('session:disconnect');
+    await expect.element(decide).toBeVisible();
+  });
+
+  test('links to a session that runs in the stack', async () => {
+    state.stacks = [makeStack()];
+    state.activeSession = { prUrl: prUrl(1), connectionId: 'conn-1', command: 'pr-fix' };
+    renderAction(2);
+    await expect
+      .element(page.getByRole('link', { name: 'Session Active' }))
+      .toHaveAttribute('href', '/projects/7/sessions/conn-1');
+    await expect.element(decide).not.toBeInTheDocument();
   });
 });
 

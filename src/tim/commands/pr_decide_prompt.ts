@@ -34,6 +34,8 @@ export interface PrDecidePromptInput {
   /** One target for each PR that has feedback with an open decision. */
   recordTargets: readonly PrFixRecordTarget[];
   usingJj: boolean;
+  /** The text that the user gave at the start of the session. */
+  userMessage?: string;
 }
 
 /** The PRs from the root to the selected PR as branches, each after its base branch. */
@@ -46,7 +48,7 @@ export function getPathBranches(path: readonly PrDecisionsEntry[]): StackedBranc
 }
 
 export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
-  const { path, otherBranches, usingJj } = input;
+  const { path, otherBranches, usingJj, userMessage } = input;
   const count = countDecisions(path);
   const selected = path[path.length - 1].pr.status;
   const pathBranches = getPathBranches(path);
@@ -89,6 +91,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
         '',
         ...decisions.flatMap((decision) => formatDecision(decision, pr.status, input.threads)),
       ]),
+    ...(userMessage ? buildUserMessageSection(userMessage) : []),
     '## Examine the Items',
     '',
     'Do not change code before the user decides. First examine each item again, because the code can be different now:',
@@ -145,6 +148,24 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     ]),
     'When done, print a short list of the final outcomes, and the GitHub URL of each changed PR.',
   ].join('\n');
+}
+
+function buildUserMessageSection(userMessage: string): string[] {
+  return [
+    '## Message From the User',
+    '',
+    'The user gave this message when they started the session:',
+    '',
+    indentBlock(userMessage, 2),
+    '',
+    'An answer in this message is a decision of the user. This changes the steps below:',
+    '',
+    '- When the message decides all items, do not write the report and do not wait. Examine the items, and then apply the decisions. A message such as "lgtm" accepts the recommendations above.',
+    '- When the message decides only some of the items, write the report for the other items only, and wait for those decisions. List the items that the message decides, with the decision that you understood.',
+    '- When it is not clear which item an answer is for, or when the code shows that a decision is not correct or not possible now, include that item in the report and say why.',
+    '- When the message asks a question, answer it in the report. A question is not a decision.',
+    '',
+  ];
 }
 
 function formatPr(status: PrStatusRow): string {

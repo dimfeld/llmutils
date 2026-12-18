@@ -2307,6 +2307,10 @@ prCommand
       'max',
     ])
   )
+  .option(
+    '--message <text>',
+    'Your decisions or instructions. The agent applies the items that the text decides without a question'
+  )
   .option('--aw, --auto-workspace', 'Auto-select or create a workspace')
   .option('-w, --workspace <name>', 'Use a specific workspace')
   .option('--nw, --new-workspace', 'Create a new workspace instead of reusing an existing one')

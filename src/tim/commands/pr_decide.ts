@@ -70,6 +70,8 @@ export interface PrDecideCommandOptions {
   executor?: string;
   model?: string;
   effort?: string;
+  /** What the user already decided, or other instructions for the session. */
+  message?: string;
   autoWorkspace?: boolean;
   workspace?: string;
   newWorkspace?: boolean;
@@ -378,6 +380,7 @@ async function executePrDecideCommand({
         jobId,
       })),
       usingJj,
+      userMessage: options.message?.trim() || undefined,
     });
     await executor.execute(prompt, {
       planId: `pr-${pr.number}-decide`,

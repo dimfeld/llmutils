@@ -1101,6 +1101,26 @@ describe('lib/server/plan_actions', () => {
     ]);
   });
 
+  test('spawnPrDecideProcess passes the text of the user as one argument', async () => {
+    const proc = createFakeProcess({ exitCode: null });
+    const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
+
+    const prUrl = 'https://github.com/owner/repo/pull/5';
+    const resultPromise = spawnPrDecideProcess(prUrl, '/tmp/primary-workspace', '- 1: A\n- 2: B');
+    await vi.advanceTimersByTimeAsync(2000);
+    await resultPromise;
+
+    expect(daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand).toEqual([
+      'tim',
+      'pr',
+      'decide',
+      prUrl,
+      '--message=- 1: A\n- 2: B',
+      '--auto-workspace',
+      '--no-terminal-input',
+    ]);
+  });
+
   test('spawnPrFixForPrProcess passes the selected executor and model', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);

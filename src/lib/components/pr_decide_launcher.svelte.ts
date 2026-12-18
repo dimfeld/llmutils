@@ -1,0 +1,128 @@
+import { onMount } from 'svelte';
+import { goto } from '$app/navigation';
+import { startPrDecide } from '$lib/remote/pr_decisions.remote.js';
+import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
+import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+import type { SessionData } from '$lib/types/session.js';
+import { findActiveStackSession } from '$lib/utils/pr_decide_target.js';
+import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+
+/** After this time without a session, the user can try again. */
+const LAUNCH_TIMEOUT_MS = 30_000;
+
+/**
+ * The state of the Decide dialog and of the session that it starts, for one stack. Only one session
+ * can run in a stack, so all buttons of the stack share it. Make it while a component initializes.
+ */
+export class PrDecideLauncher {
+  readonly #getStack: () => StackDecisionsSummary | null;
+  readonly #sessionManager = useSessionManager();
+  #launchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  dialogOpen = $state(false);
+  /** The PR of the dialog. It stays set while the dialog closes. */
+  target = $state.raw<PrDecisionsSummary | null>(null);
+  /** The text for the session. It stays when the start fails, or when the user closes the dialog. */
+  text = $state('');
+  launch = $state.raw<{ prUrl: string; started: boolean } | null>(null);
+  /** Why the last start failed. */
+  message = $state<string | null>(null);
+  /** The session that the server reported when it refused a start. */
+  blockingConnectionId = $state<string | null>(null);
+
+  activeSession = $derived.by(() => {
+    const stack = this.#getStack();
+    return stack
+      ? findActiveStackSession(stack, (url, commands) =>
+          this.#sessionManager.hasActiveSessionForPr(url, commands)
+        )
+      : undefined;
+  });
+  disabled = $derived(this.launch !== null || this.activeSession !== undefined);
+
+  constructor(getStack: () => StackDecisionsSummary | null) {
+    this.#getStack = getStack;
+
+    // Open the session that the dialog started. Only `start` sets `launch`, and the server
+    // refuses a start while a different session runs in the stack.
+    $effect(() => {
+      const projectId = this.#getStack()?.projectId;
+      if (!this.launch?.started || projectId === undefined) return;
+      const { connectionId } = this.#sessionManager.hasActiveSessionForPr(
+        this.launch.prUrl,
+        'pr-decide'
+      );
+      if (connectionId) {
+        this.#clearLaunch();
+        void goto(`/projects/${projectId}/sessions/${encodeURIComponent(connectionId)}`);
+      }
+    });
+
+    onMount(() => {
+      const unsubscribe = this.#sessionManager.onEvent((eventName, event) => {
+        if (eventName !== 'session:disconnect') return;
+        const { session } = event as { session: SessionData };
+        const { command, linkedPrUrl } = session.sessionInfo;
+        if (command === 'pr-decide' && linkedPrUrl === this.launch?.prUrl) {
+          this.#clearLaunch();
+        }
+        if (session.connectionId === this.blockingConnectionId) {
+          this.#clearMessage();
+        }
+      });
+      return () => {
+        unsubscribe();
+        this.#clearLaunch();
+      };
+    });
+  }
+
+  openDialog(pr: PrDecisionsSummary): void {
+    if (this.disabled) return;
+    if (this.target?.prUrl !== pr.prUrl) this.text = '';
+    this.target = pr;
+    this.#clearMessage();
+    this.dialogOpen = true;
+  }
+
+  /** Start the session, with the text when there is one. The dialog closes only on success. */
+  async start(): Promise<void> {
+    const stack = this.#getStack();
+    const pr = this.target;
+    if (!stack || !pr || !this.dialogOpen || this.disabled) return;
+    this.#clearMessage();
+    this.launch = { prUrl: pr.prUrl, started: false };
+    try {
+      const result = await startPrDecide({
+        projectId: stack.projectId,
+        prNumber: pr.prNumber,
+        message: this.text.trim() || undefined,
+      });
+      if (result.status === 'already_running') {
+        this.#clearLaunch();
+        this.message = 'A session is already running in this stack';
+        this.blockingConnectionId = result.connectionId ?? null;
+        return;
+      }
+      // The component was removed during the request.
+      if (!this.launch) return;
+      this.launch = { prUrl: pr.prUrl, started: true };
+      this.#launchTimer = setTimeout(() => this.#clearLaunch(), LAUNCH_TIMEOUT_MS);
+      this.text = '';
+      this.dialogOpen = false;
+    } catch (err) {
+      this.#clearLaunch();
+      this.message = extractRemoteErrorMessage(err);
+    }
+  }
+
+  #clearLaunch(): void {
+    clearTimeout(this.#launchTimer);
+    this.launch = null;
+  }
+
+  #clearMessage(): void {
+    this.message = null;
+    this.blockingConnectionId = null;
+  }
+}

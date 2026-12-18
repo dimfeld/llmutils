@@ -14,6 +14,7 @@ import {
   countDecisions,
   getDecisionPath,
   loadOpenStackDecisions,
+  type PrDecisionsEntry,
 } from '$tim/shepherd_bot/decisions.js';
 
 export interface PrFixItemSummary {
@@ -50,6 +51,8 @@ export interface PrDecisionsSummary {
   decisions: PrDecisionSummary[];
   /** The number of decisions that `tim pr decide` collects for this PR. */
   scopeCount: number;
+  /** The PRs whose decisions `tim pr decide` collects for this PR, from the root up to this PR. */
+  scopePrNumbers: number[];
   /** True when the PR is stacked on other open PRs. */
   stacked: boolean;
 }
@@ -112,6 +115,17 @@ function toItemSummary(item: PrFixItem, getSourceUrl: SourceUrlResolver): PrFixI
   };
 }
 
+function getScope(
+  stack: readonly PrDecisionsEntry[],
+  prNumber: number
+): Pick<PrDecisionsSummary, 'scopeCount' | 'scopePrNumbers'> {
+  const path = getDecisionPath(stack, prNumber);
+  return {
+    scopeCount: countDecisions(path),
+    scopePrNumbers: path.map((entry) => entry.pr.status.pr_number),
+  };
+}
+
 /** The open stacks of one project, or of all projects, that have open decisions. */
 export function listStackDecisions(
   db: Database,
@@ -130,6 +144,7 @@ export function listStackDecisions(
       stackPrUrls: stack.map((entry) => entry.pr.status.pr_url),
       prs: stack
         .map(({ pr, depth, decisions }) => ({
+          ...getScope(stack, pr.status.pr_number),
           prUrl: pr.status.pr_url,
           prNumber: pr.status.pr_number,
           title: pr.status.title,
@@ -139,7 +154,6 @@ export function listStackDecisions(
             feedbackPrNumber: getPrStatusByUrl(db, item.pr_url)?.status.pr_number ?? null,
             duplicateCount: duplicates.length,
           })),
-          scopeCount: countDecisions(getDecisionPath(stack, pr.status.pr_number)),
           stacked: depth > 0,
         }))
         .filter((pr) => pr.scopeCount > 0),

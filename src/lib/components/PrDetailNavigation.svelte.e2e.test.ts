@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
+  getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
+  startPrDecide: vi.fn(),
 }));
 
 vi.mock('$app/navigation', () => ({ goto: mocks.goto, invalidateAll: vi.fn() }));

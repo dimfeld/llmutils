@@ -43,6 +43,7 @@
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
+  import PrDecideAction from './PrDecideAction.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import type { ChatExecutorOption } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
@@ -742,6 +743,11 @@
 
         <!-- Actions -->
         {#if pr.status.state === 'open'}
+          <PrDecideAction
+            {projectId}
+            prUrl={pr.status.pr_url}
+            class="mt-1.5 rounded px-2 py-0.5 text-xs"
+          />
           {@const ownPr = isOwnPr(pr.status)}
           {@const showFixConflicts = isPrRebaseEligible(pr)}
           {@const timReviewLabelPresent = hasTimReviewLabel(pr)}

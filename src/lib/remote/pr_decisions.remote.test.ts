@@ -105,6 +105,7 @@ describe('PR decision remote functions', () => {
       ],
       [[9, 1, 1, false]],
     ]);
+    expect(stacks[0].prs.map((pr) => pr.scopePrNumbers)).toEqual([[1], [1, 2], [1, 2, 3], [1, 4]]);
     expect(stacks[0].stackPrUrls).toEqual([1, 2, 3, 4].map(fixturePrUrl));
     expect(stacks[0].prs[0].decisions[0]).toMatchObject({
       title: 'Choose a name',
@@ -176,8 +177,10 @@ describe('PR decision remote functions', () => {
   });
 
   describe('startPrDecide', () => {
-    const start = (prNumber: number): ReturnType<typeof startPrDecide> =>
-      invokeCommand(startPrDecide, { projectId, prNumber }) as ReturnType<typeof startPrDecide>;
+    const start = (prNumber: number, message?: string): ReturnType<typeof startPrDecide> =>
+      invokeCommand(startPrDecide, { projectId, prNumber, message }) as ReturnType<
+        typeof startPrDecide
+      >;
 
     test('starts the command, and then the stack is busy', async () => {
       addStack();
@@ -186,11 +189,29 @@ describe('PR decision remote functions', () => {
       expect(spawnPrDecideProcess).toHaveBeenCalledWith(
         fixturePrUrl(2),
         '/tmp/primary-workspace',
-        expect.anything()
+        undefined
       );
 
       await expect(start(3)).resolves.toEqual({ status: 'already_running' });
       expect(spawnPrDecideProcess).toHaveBeenCalledTimes(1);
+    });
+
+    test('gives the text of the user to the command, but not an empty text', async () => {
+      addStack();
+      addDecision(1);
+      await start(1, '  Use 3\n');
+      expect(spawnPrDecideProcess).toHaveBeenLastCalledWith(
+        fixturePrUrl(1),
+        '/tmp/primary-workspace',
+        'Use 3'
+      );
+      resetLaunchLockState();
+      await start(1, '  ');
+      expect(spawnPrDecideProcess).toHaveBeenLastCalledWith(
+        fixturePrUrl(1),
+        '/tmp/primary-workspace',
+        undefined
+      );
     });
 
     test('gives the active session of a different PR in the stack', async () => {

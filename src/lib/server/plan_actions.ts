@@ -498,12 +498,21 @@ export async function spawnCiFixForPrProcess(
 
 export async function spawnPrDecideProcess(
   prUrl: string,
-  cwd: string
+  cwd: string,
+  message?: string
 ): Promise<SpawnTargetProcessResult> {
   return spawnTimProcess(
     describeTarget('pr', prUrl),
     null,
-    ['pr', 'decide', prUrl, '--auto-workspace', '--no-terminal-input'],
+    [
+      'pr',
+      'decide',
+      prUrl,
+      // One argument, so that a text that starts with a dash is not read as an option.
+      ...(message ? [`--message=${message}`] : []),
+      '--auto-workspace',
+      '--no-terminal-input',
+    ],
     cwd,
     { [TIM_LINKED_PR_URL_ENV]: prUrl }
   );
