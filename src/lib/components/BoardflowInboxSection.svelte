@@ -495,7 +495,10 @@
           {thread.title}
         </a>
       </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
+      <div
+        class="flex w-full flex-wrap items-center gap-2 md:w-auto md:max-w-full md:shrink-0"
+        data-testid="boardflow-thread-actions"
+      >
         <a
           href={thread.url}
           target="_blank"
@@ -758,7 +761,7 @@
           </button>
           {#if thread.prepStatus !== 'running' && thread.prepStatus !== 'pending'}
             <form
-              class="flex min-w-0 flex-1 items-center gap-2"
+              class="flex w-full min-w-0 flex-wrap items-center gap-2 md:w-auto md:flex-1 md:flex-nowrap"
               onsubmit={(event) => {
                 event.preventDefault();
                 handlePrepare(thread);

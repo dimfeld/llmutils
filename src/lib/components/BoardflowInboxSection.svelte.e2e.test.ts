@@ -93,6 +93,7 @@ const sessions = {
   onEvent: vi.fn(() => () => {}),
 };
 
+import '../../routes/layout.css';
 import BoardflowInboxSection from './BoardflowInboxSection.svelte';
 
 function makeThread(overrides: Partial<BoardflowInboxThreadView> = {}): BoardflowInboxThreadView {
@@ -198,6 +199,43 @@ afterEach(() => {
 });
 
 describe('BoardflowInboxSection', () => {
+  describe('layout', () => {
+    // The default size of the test viewport.
+    afterEach(() => page.viewport(414, 896));
+
+    test.each([320, 390, 768, 1280])('keeps a card with all its buttons in %ipx', async (width) => {
+      await page.viewport(width, 800);
+      renderSection(
+        makeResponse({
+          threads: [
+            makeThread({
+              title: 'A long pull request title that does not fit on one line of a small screen',
+              chatId: 'chat-1',
+              linkedPlan: { uuid: 'plan-1', planId: 123, title: 'Linked plan' },
+              pullRequest: {
+                repository: 'owner/repo',
+                number: 42,
+                githubUrl: 'https://github.com/owner/repo/pull/42',
+                href: '/projects/7/prs/42',
+                status: null,
+              },
+            }),
+          ],
+        })
+      );
+      await expect.element(page.getByRole('button', { name: 'Ack', exact: true })).toBeVisible();
+      await expect.element(page.getByRole('link', { name: 'Open PR page' })).toBeVisible();
+
+      const card = page.getByTestId('boardflow-thread').element();
+      expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+      const cardRight = card.getBoundingClientRect().right;
+      for (const control of card.querySelectorAll('a, button, input, textarea')) {
+        expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(cardRight);
+      }
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    });
+  });
+
   test('renders nothing when the inbox is not visible here', async () => {
     renderSection(makeResponse({ visible: false, threads: [] }));
     await expect.element(page.getByRole('heading', { name: 'Boardflow' })).not.toBeInTheDocument();

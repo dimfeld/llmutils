@@ -112,6 +112,7 @@ vi.mock('svelte-sonner', () => ({
   toast: mocks.toast,
 }));
 
+import '../../../layout.css';
 import InboxPage from './+page.svelte';
 
 let unmountRendered: (() => void) | null = null;
@@ -181,6 +182,38 @@ afterEach(() => {
 });
 
 describe('inbox full page', () => {
+  describe('layout', () => {
+    // The default size of the test viewport.
+    afterEach(() => page.viewport(414, 896));
+
+    test.each([320, 390, 768, 1280])('shows all notification controls in %ipx', async (width) => {
+      await page.viewport(width, 800);
+      renderPage(
+        makeResponse({
+          items: [
+            makeItem({
+              pr_title: 'A long pull request title that does not fit on one line of a small screen',
+              summary: 'A long summary of the comment that also does not fit on a small screen',
+            }),
+          ],
+          unreadCount: 1,
+          totalCount: 1,
+        })
+      );
+      const markRead = page.getByRole('button', { name: 'Mark notification as read' });
+      await expect.element(markRead).toBeVisible();
+
+      const table = markRead.element().closest('table')!;
+      const containerRight = table.parentElement!.getBoundingClientRect().right;
+      expect(containerRight).toBeLessThanOrEqual(width);
+      const controls = [...table.querySelectorAll('a, button')];
+      expect(controls.length).toBeGreaterThanOrEqual(3);
+      for (const control of controls) {
+        expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(containerRight);
+      }
+    });
+  });
+
   test('requests unread items for the current project and shows unread/total counts', async () => {
     renderPage(
       makeResponse({

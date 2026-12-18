@@ -296,8 +296,11 @@
       {/if}
       {#if items.length > 0}
         <div class="overflow-hidden rounded-lg border border-border">
-          <table class="w-full border-collapse text-sm">
-            <thead class="bg-muted/50 text-xs tracking-wide text-muted-foreground uppercase">
+          <!-- On small screens each row is a stacked block: type and time, notification, actions. -->
+          <table class="w-full border-collapse text-sm max-lg:block">
+            <thead
+              class="bg-muted/50 text-xs tracking-wide text-muted-foreground uppercase max-lg:hidden"
+            >
               <tr>
                 <th class="px-4 py-2 text-left font-semibold">Type</th>
                 <th class="px-4 py-2 text-left font-semibold">Notification</th>
@@ -305,7 +308,7 @@
                 <th class="px-4 py-2 text-right font-semibold">Actions</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-border">
+            <tbody class="divide-y divide-border max-lg:block">
               {#each items as item (item.id)}
                 {@const badge = getKindBadge(item.kind)}
                 {@const title = item.pr_title ?? item.pr_url ?? badge.label}
@@ -319,10 +322,11 @@
                 <tr
                   class={[
                     'transition-colors hover:bg-muted/40',
+                    'max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:justify-between max-lg:gap-2 max-lg:px-4 max-lg:py-3',
                     isUnread ? 'bg-blue-50/50 dark:bg-blue-950/20' : '',
                   ]}
                 >
-                  <td class="px-4 py-3">
+                  <td class="max-lg:order-1 lg:px-4 lg:py-3">
                     <span
                       class={[
                         'inline-block rounded px-2 py-0.5 text-xs font-medium whitespace-nowrap',
@@ -333,7 +337,7 @@
                     </span>
                   </td>
 
-                  <td class="max-w-md px-4 py-3">
+                  <td class="max-lg:order-3 max-lg:w-full lg:max-w-md lg:px-4 lg:py-3">
                     <div class="flex items-center gap-2">
                       {#if isUnread}
                         <span
@@ -365,7 +369,7 @@
                     </div>
                   </td>
 
-                  <td class="px-4 py-3 text-muted-foreground">
+                  <td class="text-muted-foreground max-lg:order-2 lg:px-4 lg:py-3">
                     <Popover>
                       <PopoverTrigger
                         openOnHover
@@ -390,8 +394,8 @@
                     </Popover>
                   </td>
 
-                  <td class="px-4 py-3">
-                    <div class="flex items-center justify-end gap-2">
+                  <td class="max-lg:order-4 max-lg:w-full lg:px-4 lg:py-3">
+                    <div class="flex items-center justify-end gap-2 max-lg:flex-wrap">
                       {#if item.viewHref}
                         {#if item.viewHref.external}
                           <a
@@ -430,7 +434,7 @@
                         {:else if actionConfig.type === 'launch'}
                           {#if hasLaunchError}
                             <span
-                              class="shrink-0 text-xs text-red-600 dark:text-red-400"
+                              class="min-w-0 text-xs wrap-anywhere text-red-600 lg:shrink-0 dark:text-red-400"
                               role="alert"
                             >
                               {launchError}
