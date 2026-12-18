@@ -43,6 +43,9 @@ const PARENT_UUID = '22222222-2222-4222-8222-222222222222';
 const BRANCH = 'feature/plan';
 
 const jjAvailable = Bun.which('jj') !== null;
+// The main merge path and the refusals run by default. The other cases run with SLOW_TESTS=1.
+const slowTest = test.skipIf(!process.env.SLOW_TESTS);
+const slowJjTest = test.skipIf(!process.env.SLOW_TESTS || !jjAvailable);
 const command = { parent: { opts: () => ({}) } } as never;
 
 function repoPaths(root: string): Pick<TestRepo, 'originDir' | 'upstreamDir' | 'workDir'> {
@@ -299,6 +302,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
 
   describe.each<Vcs>(['git', 'jj'])('%s', (vcs) => {
     const vcsTest = test.skipIf(vcs === 'jj' && !jjAvailable);
+    const slowVcsTest = vcs === 'jj' ? slowJjTest : slowTest;
 
     vcsTest('squashes, rebases, and pushes the branch when trunk advanced', async () => {
       const repo = await createRepo(vcs);
@@ -339,7 +343,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       ).toBe('main');
     });
 
-    vcsTest('uses the executor to resolve conflicts', async () => {
+    slowVcsTest('uses the executor to resolve conflicts', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
       await createBranch(repo, BRANCH, 'main', [{ 'shared.txt': 'feature\n' }]);
@@ -362,7 +366,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       await expectMerged(repo);
     });
 
-    vcsTest('changes nothing when conflicts remain', async () => {
+    slowVcsTest('changes nothing when conflicts remain', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
       await createBranch(repo, BRANCH, 'main', [
@@ -386,7 +390,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       }
     });
 
-    vcsTest('rebases again when trunk moves during the push', async () => {
+    slowVcsTest('rebases again when trunk moves during the push', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
       await createBranch(repo, BRANCH, 'main', [{ 'shared.txt': 'feature\n' }]);
@@ -411,7 +415,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       await expectMerged(repo);
     });
 
-    vcsTest('moves only the own commits of a plan whose base was squash-merged', async () => {
+    slowVcsTest('moves only the own commits of a plan whose base was squash-merged', async () => {
       const repo = await createRepo(vcs);
       await createBranch(repo, 'feature/base', 'main', [
         { 'base1.txt': 'draft\n' },
@@ -439,21 +443,24 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       await expectMerged(repo);
     });
 
-    vcsTest('completes the cleanup when trunk already contains the squashed changes', async () => {
-      const repo = await createRepo(vcs);
-      await seedPlan(repo);
-      await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
-      // This is the state after a run that pushed trunk and then failed.
-      const upstream = await pushUpstream(repo, { 'one.txt': 'one\n', 'two.txt': 'two\n' });
+    slowVcsTest(
+      'completes the cleanup when trunk already contains the squashed changes',
+      async () => {
+        const repo = await createRepo(vcs);
+        await seedPlan(repo);
+        await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
+        // This is the state after a run that pushed trunk and then failed.
+        const upstream = await pushUpstream(repo, { 'one.txt': 'one\n', 'two.txt': 'two\n' });
 
-      await merge();
+        await merge();
 
-      expect(await originBranch(repo, 'main')).toBe(upstream);
-      await expectMerged(repo);
-    });
+        expect(await originBranch(repo, 'main')).toBe(upstream);
+        await expectMerged(repo);
+      }
+    );
   });
 
-  test('completes the cleanup when the branch has no commits beyond trunk', async () => {
+  slowTest('completes the cleanup when the branch has no commits beyond trunk', async () => {
     const repo = await createRepo('git');
     await seedPlan(repo, { status: 'done' });
     await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }]);
@@ -466,7 +473,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
     await expectMerged(repo);
   });
 
-  test('restores the Git branch when the push fails for a different reason', async () => {
+  slowTest('restores the Git branch when the push fails for a different reason', async () => {
     const repo = await createRepo('git');
     await seedPlan(repo);
     await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
@@ -481,7 +488,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
     expect(await planStatus(repo)).toBe('needs_review');
   });
 
-  test.skipIf(!jjAvailable)(
+  slowJjTest(
     'jj: merges a base branch while a stacked branch is on origin, and describes the commit',
     async () => {
       const repo = await createRepo('jj');
@@ -503,7 +510,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
     }
   );
 
-  test.skipIf(!jjAvailable)('jj: describes a single commit without a description', async () => {
+  slowJjTest('jj: describes a single commit without a description', async () => {
     const repo = await createRepo('jj');
     await seedPlan(repo);
     const trunk = await originBranch(repo, 'main');
@@ -517,7 +524,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
     await expectMerged(repo);
   });
 
-  test('accepts a workspace in which an update command changed files', async () => {
+  slowTest('accepts a workspace in which an update command changed files', async () => {
     const repo = await createRepo(
       'git',
       [
