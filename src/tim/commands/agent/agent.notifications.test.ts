@@ -252,6 +252,9 @@ describe('timAgent notifications', () => {
     expect(payload.status).toBe('error');
     expect(payload.message).toContain('failed');
     expect(payload.errorMessage).toContain('duplicate plan id');
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('Failed to read plan for notification')
+    );
   });
 
   test('sends notification after batch mode execution', async () => {

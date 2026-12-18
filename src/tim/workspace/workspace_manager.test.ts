@@ -26,6 +26,7 @@ import {
   findUniqueBranchName,
   mergeWorkspaceDotEnv,
   prepareExistingWorkspace,
+  resetJjWorkspaceToRemote,
   runWorkspaceUpdateCommands,
   symlinkLocalConfigs,
 } from './workspace_manager.js';
@@ -40,6 +41,45 @@ const mockLog = vi.mocked(log);
 const mockDebugLog = vi.mocked(debugLog);
 const mockSpawnAndLogOutput = vi.mocked(spawnAndLogOutput);
 const mockExecutePostApplyCommand = vi.mocked(executePostApplyCommand);
+
+describe('resetJjWorkspaceToRemote', () => {
+  const missingRef = [
+    'Error: Failed to import refs from underlying Git repo',
+    '1: Could not read reference, path="/workspace/.git/refs/heads/di/feature"',
+    '2: No such file or directory (os error 2)',
+  ].join('\n');
+
+  test.each([
+    { failures: [missingRef], attempts: 2, error: undefined },
+    { failures: [missingRef, missingRef], attempts: 2, error: missingRef },
+    { failures: ['Permission denied'], attempts: 1, error: 'Permission denied' },
+  ])(
+    'attempts bookmark reset $attempts time(s) with errors $failures',
+    async ({ failures, attempts, error }) => {
+      const workspacePath = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-reset-test-'));
+      const forgetCommand = ['jj', 'bookmark', 'forget', 'glob:*'];
+      let forgetCalls = 0;
+      mockSpawnAndLogOutput.mockImplementation(async (cmd: string[]) => {
+        const stderr =
+          cmd.join(' ') === forgetCommand.join(' ') ? failures[forgetCalls++] : undefined;
+        return { exitCode: stderr ? 1 : 0, stdout: '', stderr: stderr ?? '' };
+      });
+
+      try {
+        const result = await resetJjWorkspaceToRemote(workspacePath);
+        expect(forgetCalls).toBe(attempts);
+        expect(result).toEqual(
+          error
+            ? { success: false, error: `Failed to forget local bookmarks: ${error}` }
+            : { success: true }
+        );
+      } finally {
+        mockSpawnAndLogOutput.mockReset();
+        await fs.rm(workspacePath, { recursive: true, force: true });
+      }
+    }
+  );
+});
 
 describe('createWorkspace', () => {
   // Setup variables

@@ -1834,11 +1834,13 @@ export async function timAgent(
     await closeLogFile();
 
     let planForNotification = lastKnownPlan;
-    try {
-      planForNotification = await readPlanFile(currentPlanFile);
-    } catch (err) {
-      if (!planForNotification) {
-        warn(`Failed to read plan for notification: ${err as Error}`);
+    if (currentPlanFile) {
+      try {
+        planForNotification = await readPlanFile(currentPlanFile);
+      } catch (err) {
+        if (!planForNotification) {
+          warn(`Failed to read plan for notification: ${err as Error}`);
+        }
       }
     }
 

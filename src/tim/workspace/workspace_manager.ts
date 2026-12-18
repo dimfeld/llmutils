@@ -2019,10 +2019,19 @@ export async function resetJjWorkspaceToRemote(
 
   log('Resetting workspace to remote state...');
 
-  const forgetResult = await spawnAndLogOutput(['jj', 'bookmark', 'forget', 'glob:*'], {
-    cwd: workspacePath,
-    quiet: true,
-  });
+  const forgetCommand = ['jj', 'bookmark', 'forget', 'glob:*'];
+  const forgetOptions = { cwd: workspacePath, quiet: true };
+  let forgetResult = await spawnAndLogOutput(forgetCommand, forgetOptions);
+  // A loose Git ref can disappear between listing and reading it. Rerun the import once.
+  if (
+    forgetResult.exitCode !== 0 &&
+    forgetResult.stderr.includes('Failed to import refs from underlying Git repo') &&
+    forgetResult.stderr.includes('Could not read reference') &&
+    forgetResult.stderr.includes('No such file or directory')
+  ) {
+    log('A Git ref disappeared during import. Retrying the workspace bookmark reset.');
+    forgetResult = await spawnAndLogOutput(forgetCommand, forgetOptions);
+  }
   if (forgetResult.exitCode !== 0) {
     return {
       success: false,
