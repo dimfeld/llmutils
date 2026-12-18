@@ -156,6 +156,19 @@ describe('PrDecisionsSection', () => {
     expect(document.getElementById('decisions')).not.toBeNull();
   });
 
+  test('shows the empty message without decisions when one is given', async () => {
+    unmount = render(PrDecisionsSection, {
+      props: { projectId: '7', emptyMessage: 'Nothing to decide.' },
+    }).unmount;
+    await expect.element(page.getByText('Nothing to decide.')).toBeVisible();
+    await expect.element(section).not.toBeInTheDocument();
+
+    state.stacks = [makeStack()];
+    emitSession('session:disconnect');
+    await expect.element(page.getByRole('heading', { name: 'Decisions (2)' })).toBeVisible();
+    await expect.element(page.getByText('Nothing to decide.')).not.toBeInTheDocument();
+  });
+
   test('shows the details of each decision under the PR that gets the change', async () => {
     state.stacks = [makeStack()];
     renderSection();

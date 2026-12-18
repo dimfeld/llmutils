@@ -9,10 +9,13 @@
   let {
     projectId,
     projectNamesById = {},
+    emptyMessage = null,
   }: {
     projectId: string;
     /** Set for All Projects, to show the project of each stack. */
     projectNamesById?: Record<number, string>;
+    /** Text to show when no decisions are open. Without it, the section shows nothing. */
+    emptyMessage?: string | null;
   } = $props();
 
   const sessionManager = useSessionManager();
@@ -62,4 +65,10 @@
       <PrDecisionStack {stack} projectName={projectNamesById[stack.projectId] ?? null} />
     {/each}
   </section>
+{:else if emptyMessage}
+  <p
+    class="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground"
+  >
+    {emptyMessage}
+  </p>
 {/if}

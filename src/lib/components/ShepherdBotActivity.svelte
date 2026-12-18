@@ -81,7 +81,7 @@
 {/snippet}
 
 <section class="rounded-md border border-border" aria-label="Shepherd bot activity">
-  <details open>
+  <details>
     <summary
       class="cursor-pointer px-3 py-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
     >

@@ -90,16 +90,13 @@
 
 <div class="h-full overflow-y-auto">
   <!--
-    With a project selected, large screens show two columns: the bot panel and the PR lists on
-    the left, and the bot activity on the right. The activity spans both rows, so the PR lists
-    start right below the bot panel. On small screens, the activity comes between them.
+    Large screens show two columns below the header: the bot panel, the bot activity and the PR
+    lists on the left, and the decisions on the right. On small screens, the decisions come first.
   -->
   <div
-    class="mx-auto max-w-5xl px-4 py-4 md:px-6 {isAllProjects
-      ? ''
-      : 'lg:grid lg:max-w-7xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:grid-rows-[auto_1fr] lg:gap-x-4'}"
+    class="mx-auto max-w-5xl px-4 py-4 md:px-6 lg:grid lg:max-w-7xl lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:items-start lg:gap-x-4"
   >
-    <div class="space-y-4 lg:col-start-1 lg:row-start-1">
+    <div class="space-y-2 lg:col-span-2">
       <div class="flex items-center justify-between gap-2">
         <div>
           <h1 class="text-lg font-semibold text-foreground">PR Shepherd</h1>
@@ -121,21 +118,22 @@
       {#if refreshError}
         <p class="text-xs text-amber-600 dark:text-amber-400">{refreshError}</p>
       {/if}
-
-      <PrDecisionsSection {projectId} {projectNamesById} />
-
-      {#if !isAllProjects}
-        <ShepherdBotPanel projectId={Number(projectId)} />
-      {/if}
     </div>
 
-    {#if !isAllProjects}
-      <aside class="mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
-        <ShepherdBotActivity projectId={Number(projectId)} />
-      </aside>
-    {/if}
+    <aside class="mt-4 lg:col-start-2 lg:row-start-2">
+      <PrDecisionsSection
+        {projectId}
+        {projectNamesById}
+        emptyMessage="No review items need your decision."
+      />
+    </aside>
 
     <div class="mt-4 space-y-4 lg:col-start-1 lg:row-start-2">
+      {#if !isAllProjects}
+        <ShepherdBotPanel projectId={Number(projectId)} />
+        <ShepherdBotActivity projectId={Number(projectId)} />
+      {/if}
+
       {#if shepherdList.groups.length === 0}
         <div
           class="rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground"
