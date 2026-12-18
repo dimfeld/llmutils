@@ -61,7 +61,7 @@ Read the relevant doc before working in these areas:
 - **Review iteration policy** (severity rubric, blocking gate, review scope tiers) → `docs/review-iteration-policy.md`
 - **Sync between nodes** → `docs/sync-between-nodes.md`
 - **Import command** → `docs/import_command.md`
-- **Proof generation and PR artifact uploads** → `docs/proof-generation.md`
+- **Proof generation** (scenario results, overall result rules, fix loop, currency/patch identity, manual checks, PR artifact uploads) → `docs/proof-generation.md`
 - **Safe path handling** (containment checks, symlink safety, denylists) → `docs/path-safety.md`
 
 ## Always-On Rules

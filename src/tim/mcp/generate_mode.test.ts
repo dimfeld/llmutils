@@ -201,7 +201,7 @@ describe('tim MCP generate mode helpers', () => {
     expect(message?.text).toContain(
       'Before you create the structured tasks for this plan, evaluate whether the work should be split'
     );
-    expect(message?.text).toContain('## Manual Testing Runbooks');
+    expect(message?.text).toContain('## Acceptance Scenarios');
   });
 
   test('loadResearchPrompt lists workflow steps in order with matching checklist', async () => {
@@ -245,7 +245,7 @@ describe('tim MCP generate mode helpers', () => {
       'ask more clarifying questions if the requested changes are unclear'
     );
     expect(messageText).toContain(
-      'update the plan file so that its details, research, implementation guide, and manual testing runbooks all agree'
+      'update the plan file so that its details, research, implementation guide, and acceptance scenarios all agree'
     );
     expect(messageText).toContain(
       'Do not continue to the next step until the user explicitly approves the summary.'
@@ -276,9 +276,10 @@ describe('tim MCP generate mode helpers', () => {
     expect(messageText.lastIndexOf('Do not create tasks for manual verification.')).toBe(
       manualVerificationIndex
     );
-    expect(messageText.indexOf('own "## Manual Testing Runbooks" section')).toBeGreaterThan(
+    expect(messageText.indexOf('own "## Acceptance Scenarios" section')).toBeGreaterThan(
       messageText.indexOf('## Step 5: Plan Split')
     );
+    expect(messageText).toContain('with its own scenario IDs that start at AS-1');
   });
 
   test('loadResearchPrompt keeps child plan creation with main agent and details/tasks with subagents', async () => {

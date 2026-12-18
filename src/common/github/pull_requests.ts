@@ -954,6 +954,30 @@ export async function createPullRequestReviewCommentReply(
   };
 }
 
+/** Returns the description of a pull request, or an empty string when it has none. */
+export async function fetchPullRequestBody(
+  owner: string,
+  repo: string,
+  prNumber: number,
+  options: GitHubRequestAuthOptions = {}
+): Promise<string> {
+  const octokit = getOctokit(options.authToken);
+  const response = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
+  return response.data.body ?? '';
+}
+
+/** Replaces the description of a pull request. */
+export async function updatePullRequestBody(
+  owner: string,
+  repo: string,
+  prNumber: number,
+  body: string,
+  options: GitHubRequestAuthOptions = {}
+): Promise<void> {
+  const octokit = getOctokit(options.authToken);
+  await octokit.rest.pulls.update({ owner, repo, pull_number: prNumber, body });
+}
+
 /**
  * Updates a standalone issue comment on a pull request.
  */

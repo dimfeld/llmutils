@@ -214,9 +214,49 @@ When the requirements touch several independent, sizeable parts of the codebase,
 ${blockingSection}${discoveredIssueSection}`;
 }
 
+/** One scenario in the exact format that `parsePlanScenarios()` in `proof/acceptance_scenarios.ts` reads. */
+const acceptanceScenarioExample = `## Acceptance Scenarios
+
+### AS-1: A viewer cannot archive a project
+
+Starting state: An organization has one active project and a member with the viewer role.
+Action: The viewer tries to archive the project, in the web interface and through the API.
+Expected result: tim refuses both attempts and says that the viewer does not have permission.
+The project stays active, and no archive event is recorded.
+Services: None`;
+
+const acceptanceScenarioFormat = `Use this exact format, because tim reads the section automatically. The code fence is only for this example; do not put one in the plan:
+
+\`\`\`markdown
+${acceptanceScenarioExample}
+\`\`\`
+
+Give each scenario its own \`### AS-<number>: <title>\` heading, with numbers that start at 1 in each plan. Do not change or reuse an ID after you assign it. Keep the four labels as they are. A value can continue on the lines below its label.`;
+
+const acceptanceScenarioCoreRules = `- Describe the starting state, the action by its intent, the expected observable result, and the external services that the scenario needs (or "None").
+- Do not include click paths, selectors, commands, or exact page text, unless that text is a requirement. You cannot know these before the code exists.
+- Include the important negative cases: permissions, isolation between organizations, "writes nothing" rules, and refusals.
+- For a bug fix, include a scenario that reproduces the bug.`;
+
+/** The complete rules for the acceptance scenarios section of a researched plan. */
+const acceptanceScenarioInstructions = `This section says what must be true when the work is complete. After the implementation, a proof agent adds concrete steps to each scenario, runs it, and reports a result for it.
+
+Write the scenarios from the requirements, not from the code that you expect to write. Include as many scenarios as needed to cover the user-facing behavior, backend behavior, integrations, error states, and regressions that the change affects. Each scenario tests one coherent behavior.
+
+${acceptanceScenarioCoreRules}
+
+${acceptanceScenarioFormat}`;
+
+/** The short form for simple plans. */
+const acceptanceScenarioShortInstructions = `Also add a "## Acceptance Scenarios" section to the plan details. It says what must be true when the work is complete, and a proof agent tests each scenario after the implementation. A small change needs only a few scenarios.
+
+${acceptanceScenarioCoreRules}
+
+${acceptanceScenarioFormat}`;
+
 /** Instructions for writing the research and implementation guide sections to the plan file. */
 export function generateResearchOutputInstructions(): string {
-  return `Write your research findings and a detailed implementation guide to the plan file. Add three sections: "## Research", "## Implementation Guide", and "## Manual Testing Runbooks". Across these sections, make sure the plan includes these details:
+  return `Write your research findings and a detailed implementation guide to the plan file. Add three sections: "## Research", "## Implementation Guide", and "## Acceptance Scenarios". Across these sections, make sure the plan includes these details:
 
 ${commonGenerateDetails}
 
@@ -247,20 +287,9 @@ implements the code will be smart too--but each step should be very clear on wha
 - Reference specific patterns, abstractions, APIs, and documentation files that are relevant to each step.
 - Rationale behind why certain approaches are recommended over alternatives.
 
-### The "## Manual Testing Runbooks" section
+### The "## Acceptance Scenarios" section
 
-This section provides small, runbook-style walkthroughs that a human or proof-generation agent can follow to
-demonstrate the delivered feature.
-
-Include as many runbooks as needed to demonstrate all user-facing behavior, backend behavior, integrations,
-error states, edge cases, and regressions affected by the change. Each runbook should be scoped to one coherent
-manual walkthrough and should include:
-- A short title describing what the runbook demonstrates.
-- Preconditions, setup, seed data, environment variables, or services that must be running.
-- Numbered steps with exact commands, pages, UI actions, API calls, or inputs to use.
-- Expected outcomes or observations for each meaningful checkpoint.
-- The recommended proof artifact to capture, such as a screenshot, video, command transcript, log excerpt, or
-  generated file.
+${acceptanceScenarioInstructions}
 
 ### Formatting
 
@@ -309,7 +338,10 @@ The plan should be formatted as follows:
 - Each phase should have a clear goal, details, and tasks
 - Focus on logical progression and incremental functionality
 - Include acceptance criteria for each phase
-${formatInstructions}${blockingReminder}`;
+${formatInstructions}
+
+${acceptanceScenarioShortInstructions}
+${blockingReminder}`;
 }
 
 /**

@@ -6,7 +6,8 @@ import { AUTO_REVIEW_MARKER } from '$common/github/review_guide_comment_marker.j
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { upsertInboxItem } from '$tim/db/inbox_item.js';
-import { getJobById, listJobsForPrUrls, type JobRow } from '$tim/db/job.js';
+import { getJobById, listJobsForPlan, listJobsForPrUrls, type JobRow } from '$tim/db/job.js';
+import { getPlanByUuid } from '$tim/db/plan.js';
 import {
   getPrDraftPreparation,
   listActivePrDraftPreparations,
@@ -34,25 +35,35 @@ import {
 } from '$tim/db/pr_review_guide_run.js';
 import { enrollPrShepherd, getPrShepherd } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl, type PrStatusDetail, type PrStatusRow } from '$tim/db/pr_status.js';
+import { readLatestProofRun } from '$tim/db/proof_run.js';
+import { planRowToSchemaInput } from '$tim/plans_db.js';
+import { findPlanPrStack } from '$tim/proof/push_target.js';
+import type { ProofResultSummary } from '$tim/proof/summary.js';
 import { isProcessAlive as defaultIsProcessAlive } from '$tim/db/workspace_lock.js';
 import { findOpenStackForPr, getStackPathToPr } from '$tim/shepherd_bot/stack.js';
 
 import { getPrimaryWorkspacePath } from './db_queries.js';
 import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
-import { spawnPrFixForPrProcess, type SpawnTargetProcessResult } from './plan_actions.js';
+import {
+  spawnDraftPreparationProofProcess,
+  spawnPrFixForPrProcess,
+  type SpawnTargetProcessResult,
+} from './plan_actions.js';
 import { getProjectIdsForPrUrls } from './pr_event_utils.js';
+import { loadProofStatus } from './proof_currency.js';
 import {
   getAutomaticReviewParts,
   startMissingReviewParts,
 } from './review_guide_comment_trigger.js';
 import type { SessionManager } from './session_manager.js';
 import { isStackBusy, stackUrlsForPr } from './stack_sessions.js';
+import { isProofConfigured } from '$lib/utils/proof_eligibility.js';
 
 const TICK_INTERVAL_MS = 15_000;
 const INITIAL_DELAY_MS = 10_000;
 /** The review starts at most this many times in one preparation. */
 const MAX_REVIEW_ATTEMPTS = 2;
-/** A started fix session must record its job within this time. */
+/** A started fix session or proof run must record its job within this time. */
 const FIX_JOB_TIMEOUT_MS = 5 * 60 * 1000;
 
 const NO_WORKSPACE_ERROR = 'The project has no primary workspace';
@@ -70,9 +81,18 @@ export interface DraftPreparationRunnerOptions {
   getSessionManager?: () => DraftPreparationSessionManager | null;
   startReviewParts?: typeof startMissingReviewParts;
   startFix?: (prUrl: string, cwd: string) => Promise<SpawnTargetProcessResult>;
+  /** Start `tim proof --fix --max-fix-rounds 1` for the plan. */
+  startProof?: (planId: number, cwd: string) => Promise<SpawnTargetProcessResult>;
+  /**
+   * The newest proof result of the plan with the manual checks of the user, and its currency for
+   * the head of the PR. Null when the plan has no readable result.
+   */
+  loadProofStatus?: (planUuid: string, prUrl: string) => Promise<ProofResultSummary | null>;
   /** Get the PR with its review threads from GitHub and store it in the DB. */
   refreshPr?: (prUrl: string) => Promise<void>;
-  loadConfig?: (workspacePath: string) => Promise<Pick<TimConfig, 'githubWebhooks'>>;
+  loadConfig?: (
+    workspacePath: string
+  ) => Promise<Pick<TimConfig, 'githubWebhooks' | 'proofGeneration'>>;
   getWorkspacePath?: (projectId: number) => string | null;
   isProcessAlive?: (pid: number) => boolean;
   now?: () => Date;
@@ -137,6 +157,9 @@ export function isFixTurn(
           return false;
         case 'fixing':
           return other.fix_started_at === null && !prStatusIdsBelow.has(other.pr_status_id);
+        case 'proving':
+          // A proof step that waits also waits for this PR. A running one can push a fix.
+          return other.proof_started_at === null;
         case 'prepared':
         case 'failed':
         case 'ended':
@@ -149,11 +172,15 @@ export function isFixTurn(
     });
 }
 
-/** The inbox text for the result of a preparation. The error is null when the PR is prepared. */
+/**
+ * The inbox text for the result of a preparation. The error is null when the PR is prepared.
+ * `proofFailures` is the number of open proof failures after the proof step.
+ */
 function describeResult(
   db: Database,
   preparation: PrDraftPreparationRow,
-  error: string | null
+  error: string | null,
+  proofFailures = 0
 ): string {
   const openCount = listOpenPrDecisions(db, preparation.pr_url).length;
   const decisions = `${openCount} ${openCount === 1 ? 'needs' : 'need'} your decision`;
@@ -166,8 +193,11 @@ function describeResult(
   );
   const count = (outcome: PrFixOutcome): number =>
     items.filter((item) => item.outcome === outcome).length;
-  // The inbox page cuts long text, so the decisions are first.
-  return `Prepared: ${decisions}, ${count('fixed')} fixed, ${count('declined')} declined.`;
+  // The inbox page cuts long text, so the proof failures and the decisions are first.
+  const prepared = `Prepared: ${decisions}, ${count('fixed')} fixed, ${count('declined')} declined.`;
+  return proofFailures > 0
+    ? `Proof failed: ${proofFailures} ${proofFailures === 1 ? 'failure remains' : 'failures remain'}. ${prepared}`
+    : prepared;
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +274,15 @@ export class DraftPreparationRunner {
       : getPrimaryWorkspacePath(this.db, projectId);
   }
 
+  private async loadConfig(
+    cwd: string
+  ): Promise<Pick<TimConfig, 'githubWebhooks' | 'proofGeneration'>> {
+    return await (
+      this.options.loadConfig ??
+      ((workspacePath) => loadEffectiveConfig(undefined, { cwd: workspacePath, quiet: true }))
+    )(cwd);
+  }
+
   private async refreshPr(prUrl: string): Promise<void> {
     if (this.options.refreshPr) {
       await this.options.refreshPr(prUrl);
@@ -261,23 +300,28 @@ export class DraftPreparationRunner {
     }
   }
 
-  private fail(preparation: PrDraftPreparationRow, error: string): void {
+  private fail(
+    preparation: PrDraftPreparationRow,
+    error: string,
+    patch: PrDraftPreparationPatch = {}
+  ): void {
     console.warn(`[draft_preparation] ${preparation.pr_url} failed: ${error}`);
-    this.finish(preparation, { state: 'failed', error });
+    this.finish(preparation, { ...patch, state: 'failed', error });
   }
 
-  private markPrepared(preparation: PrDraftPreparationRow): void {
-    this.finish(preparation, {
-      state: 'prepared',
-      error: null,
-      prepared_at: this.now().toISOString(),
-    });
+  private markPrepared(preparation: PrDraftPreparationRow, proofFailures = 0): void {
+    this.finish(
+      preparation,
+      { state: 'prepared', error: null, prepared_at: this.now().toISOString() },
+      proofFailures
+    );
   }
 
   /** Store the result together with its inbox item, so that each result gets one item. */
   private finish(
     preparation: PrDraftPreparationRow,
-    patch: PrDraftPreparationPatch & { error: string | null }
+    patch: PrDraftPreparationPatch & { error: string | null },
+    proofFailures = 0
   ): void {
     const { status } = getPrStatusByUrl(this.db, preparation.pr_url)!;
     this.db
@@ -291,7 +335,7 @@ export class DraftPreparationRunner {
           repo: `${status.owner}/${status.repo}`,
           prTitle: status.title,
           actor: 'tim',
-          summary: describeResult(this.db, preparation, patch.error),
+          summary: describeResult(this.db, preparation, patch.error, proofFailures),
         });
       })
       .immediate();
@@ -363,6 +407,13 @@ export class DraftPreparationRunner {
           await this.followFix(preparation, preparation.fix_started_at);
         }
         return;
+      case 'proving':
+        if (preparation.proof_started_at === null) {
+          await this.startProofWhenPossible(preparation);
+        } else {
+          await this.followProof(preparation, preparation.proof_started_at);
+        }
+        return;
       case 'prepared':
       case 'failed':
       case 'ended':
@@ -381,10 +432,7 @@ export class DraftPreparationRunner {
       this.fail(preparation, NO_WORKSPACE_ERROR);
       return;
     }
-    const config = await (
-      this.options.loadConfig ??
-      ((workspacePath) => loadEffectiveConfig(undefined, { cwd: workspacePath, quiet: true }))
-    )(cwd);
+    const config = await this.loadConfig(cwd);
     const { guide } = getAutomaticReviewParts(this.db, preparation.project_id, config);
     const reviewExists = getExistingReviewParts(
       this.db,
@@ -435,7 +483,7 @@ export class DraftPreparationRunner {
     if (hasReviewFeedback(this.db, detail)) {
       this.update(preparation, { state: 'fixing' });
     } else {
-      this.markPrepared(preparation);
+      await this.markFixDone(preparation);
     }
   }
 
@@ -502,10 +550,151 @@ export class DraftPreparationRunner {
       return;
     }
     if (job.status === 'completed') {
-      this.markPrepared(preparation);
+      await this.markFixDone(preparation);
     } else {
       this.fail(preparation, 'The fix session failed or stopped before it finished');
     }
+  }
+
+  /**
+   * The review and the fix session of the PR are done. The tip PR of the batch then goes to the
+   * proof step when the plan has a proof result and the project has proof configured.
+   */
+  private async markFixDone(preparation: PrDraftPreparationRow): Promise<void> {
+    if (await this.needsProofStep(preparation)) {
+      this.update(preparation, { state: 'proving', proof_started_at: null });
+    } else {
+      this.markPrepared(preparation);
+    }
+  }
+
+  private async needsProofStep(preparation: PrDraftPreparationRow): Promise<boolean> {
+    if (!preparation.plan_uuid) {
+      return false;
+    }
+    const read = readLatestProofRun(this.db, preparation.plan_uuid);
+    const plan = getPlanByUuid(this.db, preparation.plan_uuid);
+    if (!read || !plan) {
+      return false;
+    }
+    // Only the tip PR has the complete feature. A split keeps the plan branch on the tip.
+    const stack = findPlanPrStack(this.db, planRowToSchemaInput(plan, [], [], []));
+    if (stack?.tip.id !== preparation.pr_status_id) {
+      return false;
+    }
+    const cwd = this.getWorkspacePath(preparation.project_id);
+    return cwd !== null && isProofConfigured(await this.loadConfig(cwd));
+  }
+
+  /**
+   * Wait for the other PRs of the batch. Then the PR is prepared when the result is current for
+   * the PR head, and otherwise proof runs again with at most one fix session.
+   */
+  private async startProofWhenPossible(preparation: PrDraftPreparationRow): Promise<void> {
+    const prUrl = preparation.pr_url;
+    const batch = listPrDraftPreparationsByBatch(this.db, preparation.batch_id);
+    const othersDone = batch
+      .filter((other) => other.pr_status_id !== preparation.pr_status_id)
+      .every((other) => ['prepared', 'failed', 'ended'].includes(other.state));
+    const sessionManager = this.options.getSessionManager?.() ?? null;
+    const { status } = getPrStatusByUrl(this.db, prUrl)!;
+    if (!othersDone || isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
+      return;
+    }
+    const plan = preparation.plan_uuid ? getPlanByUuid(this.db, preparation.plan_uuid) : null;
+    const cwd = this.getWorkspacePath(preparation.project_id);
+    if (!plan || !cwd) {
+      this.fail(preparation, plan ? NO_WORKSPACE_ERROR : 'The plan does not exist', {
+        proof_started_at: this.now().toISOString(),
+      });
+      return;
+    }
+    if (this.isProofJobRunning(plan.uuid)) {
+      // A proof run that the user started. The next tick compares its result.
+      return;
+    }
+
+    // A fix session of this batch can have pushed the branch.
+    await this.refreshPr(prUrl);
+    if (this.endWhenDone(preparation)) {
+      return;
+    }
+    const summary = await this.loadProofStatus(plan.uuid, prUrl);
+    if (!summary) {
+      this.markPrepared(preparation);
+      return;
+    }
+    if (summary.currency?.state === 'current') {
+      this.markPrepared(preparation, summary.openFailures);
+      return;
+    }
+
+    // No await between the busy check and the lock: the shepherd bot uses the same lock.
+    if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
+      return;
+    }
+    setPrLaunchLock(prUrl);
+    let result: SpawnTargetProcessResult;
+    try {
+      this.update(preparation, { proof_started_at: this.now().toISOString() });
+      result = await (this.options.startProof ?? spawnDraftPreparationProofProcess)(
+        plan.plan_id,
+        cwd
+      );
+    } catch (err) {
+      result = { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (!result.success || result.earlyExit) {
+      clearPrLaunchLock(prUrl);
+    }
+    if (!result.success) {
+      this.fail(preparation, result.error);
+    }
+  }
+
+  private async followProof(preparation: PrDraftPreparationRow, startedAt: string): Promise<void> {
+    const planUuid = preparation.plan_uuid!;
+    const job = this.findJob(listJobsForPlan(this.db, planUuid, 'proof', startedAt));
+    if (!job) {
+      if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
+        this.fail(preparation, 'The proof run did not start');
+      }
+      return;
+    }
+    if (job.status === 'running') {
+      return;
+    }
+
+    // A fix session of the proof run can change a lower branch of the stack.
+    const { status } = getPrStatusByUrl(this.db, preparation.pr_url)!;
+    for (const prUrl of stackUrlsForPr(this.db, status)) {
+      await this.refreshPr(prUrl);
+    }
+    if (this.endWhenDone(preparation)) {
+      return;
+    }
+    if (job.status === 'completed') {
+      const summary = await this.loadProofStatus(planUuid, preparation.pr_url);
+      this.markPrepared(preparation, summary?.openFailures ?? 0);
+    } else {
+      this.fail(preparation, 'The proof run failed or stopped before it finished');
+    }
+  }
+
+  private async loadProofStatus(
+    planUuid: string,
+    prUrl: string
+  ): Promise<ProofResultSummary | null> {
+    return this.options.loadProofStatus
+      ? await this.options.loadProofStatus(planUuid, prUrl)
+      : await loadProofStatus(this.db, { planUuid, prUrl });
+  }
+
+  private isProofJobRunning(planUuid: string): boolean {
+    const running = listJobsForPlan(this.db, planUuid, 'proof', '').filter(
+      (job) => job.status === 'running'
+    );
+    return running.some((job) => this.findJob([job])?.status === 'running');
   }
 
   /**
@@ -514,10 +703,15 @@ export class DraftPreparationRunner {
    * the dead job itself to wake the bot.
    */
   private findFixJob(prUrl: string, startedAt: string): JobRow | null {
-    // Both times are UTC ISO strings with milliseconds. The oldest job is the started one.
-    const job = listJobsForPrUrls(this.db, [prUrl], startedAt, 100)
-      .filter((row) => row.job_type === 'pr-fix')
-      .at(-1);
+    // Both times are UTC ISO strings with milliseconds.
+    return this.findJob(
+      listJobsForPrUrls(this.db, [prUrl], startedAt, 100).filter((row) => row.job_type === 'pr-fix')
+    );
+  }
+
+  /** The oldest of the jobs, newest first, is the started one. A dead process gives `failed`. */
+  private findJob(jobs: readonly JobRow[]): JobRow | null {
+    const job = jobs.at(-1);
     if (!job) {
       return null;
     }
@@ -539,8 +733,9 @@ export type RetryDraftPreparationResult =
   | { success: false; error: string };
 
 /**
- * Continue a failed preparation: with the fix session when the review is posted, and otherwise
- * with the review. Call `DraftPreparationRunner.kick()` after it.
+ * Continue a failed preparation: with the proof step when it failed there, with the fix session
+ * when the review is posted, and otherwise with the review. Call `DraftPreparationRunner.kick()`
+ * after it.
  */
 export function retryDraftPreparation(
   db: Database,
@@ -554,6 +749,15 @@ export function retryDraftPreparation(
   const status = getPrStatusByUrl(db, preparation.pr_url)?.status;
   if (!status || !isOpenListedDraft(db, status)) {
     return { success: false, error: 'The PR is not an open draft in the shepherd list' };
+  }
+
+  if (preparation.proof_started_at !== null) {
+    updatePrDraftPreparation(db, prStatusId, {
+      state: 'proving',
+      error: null,
+      proof_started_at: null,
+    });
+    return { success: true, state: 'proving' };
   }
 
   const reviewIsPosted =

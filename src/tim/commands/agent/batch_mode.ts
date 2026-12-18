@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { commitAll } from '../../../common/process.js';
 import { getWorkingCopyStatus, type WorkingCopyStatus } from '../../../common/git.js';
 import { promptConfirm } from '../../../common/input.js';
@@ -20,10 +18,12 @@ import type { SummaryCollector } from '../../summary/collector.js';
 import { runSimplify } from '../simplify.js';
 import { runUpdateDocs } from '../update-docs.js';
 import { handleReviewCommand } from '../review.js';
+import { runProofWithFixes } from '../../proof/fix_loop.js';
+import { formatProofResultLine, getProofFailureSentence } from '../../proof/outcome.js';
 import {
-  hasExistingProofArtifacts,
-  ProofNotConfiguredError,
-  runProofGeneration,
+  decideAutomaticProof,
+  isProofConfigured,
+  type AutomaticProofDecision,
 } from '../../proof/runner.js';
 import { isShuttingDown } from '../../shutdown_state.js';
 import { materializePlan, syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
@@ -82,6 +82,19 @@ function executorOutputContainsSessionLimit(output: ExecutorOutput | void): bool
   return typeof output?.content === 'string' && output.content.includes(SESSION_LIMIT_MESSAGE);
 }
 
+export interface BatchModeResult {
+  /** This run stored a proof result, also when proof failed or ended with an error. */
+  proofResultStored: boolean;
+  /** Proof has failures that the fix sessions did not correct. The plan status is `needs_review`. */
+  proofFailuresRemain: boolean;
+  finalReviewSavedIssues: boolean;
+  /**
+   * The final review added tasks, and the user stopped. The plan is not complete, also when
+   * `proofFailuresRemain` sets its status to `needs_review`.
+   */
+  finalReviewTasksRemain: boolean;
+}
+
 export async function executeBatchMode(
   {
     currentPlanFile,
@@ -117,7 +130,7 @@ export async function executeBatchMode(
     timEnvironment?: TimWorkspaceCommandEnvironmentOptions;
   },
   summaryCollector?: SummaryCollector
-): Promise<{ proofGenerated: boolean; finalReviewSavedIssues: boolean }> {
+): Promise<BatchModeResult> {
   const runPostApplyCommands = async (): Promise<string | null> => {
     if (!config.postApplyCommands || config.postApplyCommands.length === 0) {
       return null;
@@ -154,8 +167,11 @@ export async function executeBatchMode(
     let hasError = false;
     let iteration = 0;
     let consecutiveFastNoopBatchIterations = 0;
-    let proofGenerated = false;
+    let proofResultStored = false;
+    let proofFailuresRemain = false;
+    let proofFixChangedCode = false;
     let finalReviewSavedIssues = false;
+    let finalReviewTasksRemain = false;
 
     // Track initial state to determine whether to skip final review
     // We skip final review if we started with no tasks completed and finished in a single iteration
@@ -178,7 +194,7 @@ export async function executeBatchMode(
       await syncMaterializedPlan(planId, baseDir);
 
       // Read the (potentially rematerialized) plan file to get updated state
-      const planData = await readPlanFile(currentPlanFile);
+      let planData = await readPlanFile(currentPlanFile);
 
       // Start or resume execution after the user requests a run.
       if (
@@ -378,7 +394,7 @@ Available tasks:\n\n${taskDescriptions}`,
       }
 
       // After execution, re-read the plan file to get the updated state
-      const updatedPlanData = await readPlanFile(currentPlanFile);
+      let updatedPlanData = await readPlanFile(currentPlanFile);
       const remainingIncompleteTasks = getAllIncompleteTasks(updatedPlanData);
       const remainingTaskIndices = new Set(remainingIncompleteTasks.map((task) => task.taskIndex));
       const completedTaskTitles = incompleteTasks
@@ -575,10 +591,96 @@ Available tasks:\n\n${taskDescriptions}`,
           break;
         }
 
+        // Run proof before the final review, so that the review sees the code of the proof fixes.
+        proofFailuresRemain = false;
+        if (config.proofGeneration?.mode === 'after-completion') {
+          let proofDecision: AutomaticProofDecision | undefined;
+          if (!updatedPlanData.uuid) {
+            warn(`Proof generation failed: the plan is missing a UUID: ${currentPlanFile}`);
+          } else if (!isProofConfigured(config)) {
+            log('Skipping proof generation: proofGeneration.instructions is not set.');
+          } else {
+            // Commit first, because the decision compares the stored result with the committed code.
+            await syncMaterializedPlan(updatedPlanData.id, baseDir);
+            await commitAll(`Plan complete: ${planData.title}`, baseDir);
+            proofDecision = await decideAutomaticProof({
+              planUuid: updatedPlanData.uuid,
+              gitRoot: baseDir,
+              config,
+            });
+          }
+          if (proofDecision?.skip) {
+            log(`Skipping proof generation: ${proofDecision.reason}.`);
+          } else if (proofDecision && updatedPlanData.uuid) {
+            log(`Running proof generation: ${proofDecision.reason}.`);
+            sendStructured({
+              type: 'workflow_progress',
+              timestamp: timestamp(),
+              phase: 'proof',
+              message: 'Running proof generation',
+            });
+
+            let failedProofPostApplyCommand: string | undefined;
+            try {
+              const proof = await runProofWithFixes({
+                planUuid: updatedPlanData.uuid,
+                gitRoot: baseDir,
+                workspacePath: baseDir,
+                config,
+                logger: getLoggerAdapter() ?? new ConsoleAdapter(),
+                terminalInput,
+                fix: { runPostApplyCommands, isShuttingDown },
+              });
+              proofResultStored = true;
+              proofFailuresRemain = proof.run.overall === 'failed';
+              proofFixChangedCode ||= proof.codeChanged;
+              failedProofPostApplyCommand = proof.failedPostApplyCommand;
+
+              log(formatProofResultLine(proof.run.result));
+              const failureSentence = getProofFailureSentence(proof.run.result);
+              if (failureSentence) {
+                warn(failureSentence);
+              }
+              if (proof.error) {
+                warn(`Proof generation failed: ${proof.error.message}`);
+              }
+              if (proofFailuresRemain) {
+                await setPlanStatusById(
+                  updatedPlanData.id,
+                  'needs_review',
+                  baseDir,
+                  currentPlanFile
+                );
+              }
+              if (proof.fixSessions > 0) {
+                updatedPlanData = await readPlanFile(currentPlanFile);
+                planData = updatedPlanData;
+              }
+            } catch (err) {
+              warn(`Proof generation failed: ${err as Error}`);
+            }
+
+            if (failedProofPostApplyCommand) {
+              error(
+                `Batch mode stopping because required command "${failedProofPostApplyCommand}" failed.`
+              );
+              hasError = true;
+              if (summaryCollector) summaryCollector.addError('Post-apply command failed');
+              break;
+            }
+          }
+        }
+
+        if (isShuttingDown()) {
+          break;
+        }
+
         // Run final review if enabled
-        // Skip if we started with no completed tasks and finished in a single iteration
+        // Skip if we started with no completed tasks and finished in a single iteration, unless a
+        // proof fix session changed the code. No reviewer saw that code.
         const shouldSkipFinalReview =
-          finalReview === false || (initialCompletedTaskCount === 0 && iteration === 1);
+          finalReview === false ||
+          (initialCompletedTaskCount === 0 && iteration === 1 && !proofFixChangedCode);
         let planStillCompleteAfterReview = true;
         if (!shouldSkipFinalReview) {
           const isNonInteractiveReview = terminalInput === false;
@@ -638,6 +740,7 @@ Available tasks:\n\n${taskDescriptions}`,
               // New tasks were appended but execution is not continuing,
               // so the plan is no longer complete.
               planStillCompleteAfterReview = false;
+              finalReviewTasksRemain = true;
               await setPlanStatusById(updatedPlanData.id, 'in_progress', baseDir, currentPlanFile);
             }
           } catch (err) {
@@ -646,11 +749,16 @@ Available tasks:\n\n${taskDescriptions}`,
           }
         }
 
+        if (proofFailuresRemain && !shouldSkipFinalReview) {
+          // The review can set a different status, for example when it adds tasks.
+          await setPlanStatusById(updatedPlanData.id, 'needs_review', baseDir, currentPlanFile);
+        }
+
         if (isShuttingDown()) {
           break;
         }
 
-        if (completionStatus === 'done' && planStillCompleteAfterReview) {
+        if (completionStatus === 'done' && planStillCompleteAfterReview && !proofFailuresRemain) {
           await removePlanAssignment(updatedPlanData, baseDir);
         }
 
@@ -697,45 +805,13 @@ Available tasks:\n\n${taskDescriptions}`,
           break;
         }
 
-        if (
-          (planStillCompleteAfterReview || finalReviewSavedIssues) &&
-          !isShuttingDown() &&
-          config.proofGeneration?.mode === 'after-completion'
-        ) {
-          try {
-            if (!updatedPlanData.uuid) {
-              throw new Error(`Batch mode plan is missing a UUID: ${currentPlanFile}`);
-            }
-            if (await hasExistingProofArtifacts(updatedPlanData.uuid, config)) {
-              log('Skipping proof generation: plan already has proof artifacts.');
-            } else {
-              const logger = getLoggerAdapter() ?? new ConsoleAdapter();
-              await runProofGeneration({
-                planUuid: updatedPlanData.uuid,
-                gitRoot: baseDir,
-                workspacePath: baseDir,
-                config,
-                runId: randomUUID(),
-                logger,
-                terminalInput,
-              });
-              proofGenerated = true;
-            }
-          } catch (err) {
-            if (err instanceof ProofNotConfiguredError) {
-              log('Skipping proof generation: proofGeneration.instructions is not set.');
-            } else {
-              warn(`Proof generation failed: ${err as Error}`);
-            }
-          }
-        }
-
-        if (isShuttingDown()) {
-          break;
-        }
-
         // Handle parent plan updates similar to existing logic
-        if (updatedPlanData.parent && !isShuttingDown() && planStillCompleteAfterReview) {
+        if (
+          updatedPlanData.parent &&
+          !isShuttingDown() &&
+          planStillCompleteAfterReview &&
+          !proofFailuresRemain
+        ) {
           await checkAndMarkParentDone(updatedPlanData.parent, config, baseDir);
         }
 
@@ -772,7 +848,12 @@ Available tasks:\n\n${taskDescriptions}`,
       throw new Error('Batch mode stopped due to error.');
     }
 
-    return { proofGenerated, finalReviewSavedIssues };
+    return {
+      proofResultStored,
+      proofFailuresRemain,
+      finalReviewSavedIssues,
+      finalReviewTasksRemain,
+    };
   } finally {
     // Logging lifecycle is managed by the caller (timAgent)
   }

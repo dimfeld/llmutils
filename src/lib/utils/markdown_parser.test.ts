@@ -138,3 +138,13 @@ describe('script URLs', () => {
     }
   });
 });
+
+it('renderMarkdown opens resolved links in a new tab and leaves other links unchanged', () => {
+  const html = renderMarkdown('[log](AS-1/run.log) and [docs](https://example.com)', {
+    resolveLinkUrl: (url) => (url === 'AS-1/run.log' ? '/api/artifacts/1?view=1' : url),
+  });
+  expect(html).toContain(
+    '<a href="/api/artifacts/1?view=1" target="_blank" rel="noopener noreferrer">log</a>'
+  );
+  expect(html).toContain('<a href="https://example.com">docs</a>');
+});

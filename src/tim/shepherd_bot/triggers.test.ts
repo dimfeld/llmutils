@@ -209,13 +209,13 @@ describe('shepherd bot triggers', () => {
       });
     });
 
-    test('a pr-decide session also wakes the bot', () => {
+    test.each(['pr-decide', 'proof'])('a %s session also wakes the bot', (command: string) => {
       enableBot(1, addFixturePr(db, 1));
       setShepherdBotRunning(db, projectId, true);
       expect(
         enqueueShepherdBotSessionEnded(
           db,
-          { command: 'pr-decide', prUrl: fixturePrUrl(1), outcome: 'completed' },
+          { command, prUrl: fixturePrUrl(1), outcome: 'completed' },
           NOW
         )
       ).toBe(true);

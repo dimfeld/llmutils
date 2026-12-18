@@ -40,7 +40,11 @@ vi.mock('$lib/remote/pr_diff.remote.js', () => ({
 }));
 vi.mock('$lib/remote/pr_reviews.remote.js', () => ({ getPrReviews: vi.fn(async () => []) }));
 vi.mock('$lib/remote/pr_status.remote.js', () => ({ refreshSinglePrStatus: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn(), startProof: vi.fn() }));
+vi.mock('$lib/remote/proof_currency.remote.js', () => ({
+  getProofStatus: vi.fn(() => ({ current: null })),
+  getProofChanges: vi.fn(),
+}));
 vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
 vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
   createReviewIssue: vi.fn(),

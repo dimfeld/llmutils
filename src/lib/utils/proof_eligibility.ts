@@ -1,3 +1,5 @@
+import type { ProofSummary } from '$tim/proof/summary.js';
+
 export interface ProofEligiblePlan {
   status: string;
   tasks?: ReadonlyArray<{ done: boolean }>;
@@ -36,4 +38,20 @@ export function isPlanEligibleForProof(
   projectConfig: ProofEligibleConfig | null | undefined
 ): boolean {
   return isPlanEligibleForProofWithConfigured(plan, isProofConfigured(projectConfig));
+}
+
+/** True when the stored result has failures that a fix session can work on. */
+export function hasFixableProofFailures(summary: ProofSummary | null | undefined): boolean {
+  return summary?.kind === 'result' && summary.fixableFailures > 0;
+}
+
+/** The plan page and the proof page show **Fix failures** only when the remote command accepts it. */
+export function canFixProofFailures(
+  plan: ProofEligiblePlan | null | undefined,
+  proofConfigured: boolean,
+  summary: ProofSummary | null | undefined
+): boolean {
+  return (
+    isPlanEligibleForProofWithConfigured(plan, proofConfigured) && hasFixableProofFailures(summary)
+  );
 }

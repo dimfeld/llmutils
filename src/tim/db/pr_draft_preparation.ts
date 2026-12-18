@@ -6,14 +6,17 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
  * - `requested`: the agent run ended, and the server did not start the work yet.
  * - `reviewing`: the guide comment and the review are queued or running.
  * - `fixing`: the review is posted. The fix session waits for its turn, or runs.
+ * - `proving`: only the tip PR of a batch, when the plan has a proof result. Proof waits for the
+ *   other PRs of the batch, or runs again with at most one fix session.
  * - `prepared`: the fix session ended or was not necessary. Open decisions can exist.
- * - `failed`: the review or the fix session failed. The user can retry.
+ * - `failed`: the review, the fix session, or the proof step failed. The user can retry.
  * - `ended`: the PR became ready, merged, or closed, or the user removed it from the list.
  */
 export type PrDraftPreparationState =
   | 'requested'
   | 'reviewing'
   | 'fixing'
+  | 'proving'
   | 'prepared'
   | 'failed'
   | 'ended';
@@ -34,6 +37,8 @@ export interface PrDraftPreparationRow {
   review_attempts: number;
   /** Set when the fix session starts. Null while the preparation waits for its turn. */
   fix_started_at: string | null;
+  /** Set when the proof step starts its run, or fails. Null while it waits or without proof. */
+  proof_started_at: string | null;
   prepared_at: string | null;
   ready_at: string | null;
   merged_at: string | null;
@@ -150,7 +155,7 @@ export function recordPrDraftPreparationTimes(db: Database, now: Date): void {
 export type PrDraftPreparationPatch = Partial<
   Pick<
     PrDraftPreparationRow,
-    'state' | 'error' | 'review_attempts' | 'fix_started_at' | 'prepared_at'
+    'state' | 'error' | 'review_attempts' | 'fix_started_at' | 'proof_started_at' | 'prepared_at'
   >
 >;
 

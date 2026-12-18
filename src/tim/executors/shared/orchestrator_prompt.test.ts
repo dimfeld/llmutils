@@ -1,11 +1,32 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildAdvisorGuidance,
+  wrapWithHobbyOrchestration,
   wrapWithOrchestration,
   wrapWithOrchestrationSimple,
   wrapWithOrchestrationTdd,
 } from './orchestrator_prompt.ts';
 import { buildAdvisorRemediationGuidance, structuralPassApplies } from './review_guidance.ts';
+
+it.each([false, true])(
+  'protects the acceptance scenarios in each orchestrator (agent messaging: %s)',
+  (agentMessagingEnabled) => {
+    const options = { agentMessagingEnabled };
+    const outputs = [
+      wrapWithOrchestration('Context', '123', options),
+      wrapWithOrchestrationSimple('Context', '123', options),
+      wrapWithOrchestrationTdd('Context', '123', options),
+      wrapWithOrchestrationTdd('Context', '123', { ...options, simpleMode: true }),
+      wrapWithHobbyOrchestration('Context', '123', options),
+    ];
+    for (const output of outputs) {
+      expect(output.split('Do not edit the `## Acceptance Scenarios` section')).toHaveLength(2);
+      expect(output).toContain(
+        'record the decision in `## Changes Made During Implementation`, with the scenario ID'
+      );
+    }
+  }
+);
 
 it('teaches each shell orchestrator when to select low difficulty', () => {
   const outputs = [

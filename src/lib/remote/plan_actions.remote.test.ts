@@ -8,6 +8,7 @@ import { claimAssignment, getAssignment } from '$tim/db/assignment.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
+import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { SessionManager } from '$lib/server/session_manager.js';
@@ -26,6 +27,7 @@ const spawnPrStackProcessMock = vi.fn();
 const spawnUpdateDocsProcessMock = vi.fn();
 const spawnPlanReviewGuideProcessMock = vi.fn();
 const spawnProofProcessMock = vi.fn();
+const spawnProofFixProcessMock = vi.fn();
 const spawnAutoreviewProcessMock = vi.fn();
 const spawnShellProcessMock = vi.fn();
 const loadEffectiveConfigMock = vi.fn();
@@ -66,6 +68,8 @@ vi.mock('$lib/server/plan_actions.js', () => ({
     spawnPlanReviewGuideProcessMock(...args),
   spawnProofProcess: (...args: Parameters<typeof spawnProofProcessMock>) =>
     spawnProofProcessMock(...args),
+  spawnProofFixProcess: (...args: Parameters<typeof spawnProofFixProcessMock>) =>
+    spawnProofFixProcessMock(...args),
   spawnAutoreviewProcess: (...args: Parameters<typeof spawnAutoreviewProcessMock>) =>
     spawnAutoreviewProcessMock(...args),
   spawnShellProcess: (...args: Parameters<typeof spawnShellProcessMock>) =>
@@ -91,6 +95,7 @@ import {
   startMerge,
   startPlanReviewGuide,
   startProof,
+  startProofFix,
   startAutoreview,
   startShell,
 } from './plan_actions.remote.js';
@@ -118,6 +123,7 @@ describe('plan remote actions', () => {
     spawnUpdateDocsProcessMock.mockReset();
     spawnPlanReviewGuideProcessMock.mockReset();
     spawnProofProcessMock.mockReset();
+    spawnProofFixProcessMock.mockReset();
     spawnAutoreviewProcessMock.mockReset();
     spawnShellProcessMock.mockReset();
     loadEffectiveConfigMock.mockReset();
@@ -2753,6 +2759,92 @@ describe('plan remote actions', () => {
         planId: 5102,
       });
       expect(spawnProofProcessMock).toHaveBeenCalledWith(5102, '/tmp/primary-workspace');
+    });
+  });
+
+  describe('startProofFix', () => {
+    const PROOF_CONFIG = { proofGeneration: { instructions: 'Capture proof artifacts.' } };
+
+    function storeFailure(planUuid: string, notDefectReason?: string): void {
+      insertProofRun(currentDb, {
+        runId: crypto.randomUUID(),
+        planUuid,
+        projectId,
+        overall: 'failed',
+        result: {
+          scenarios: [
+            {
+              id: 'AS-1',
+              source: 'acceptance',
+              title: 'One',
+              checks: [{ title: 'A', state: 'fail', notDefectReason }],
+            },
+          ],
+        },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+    }
+
+    test('starts tim proof --fix --only-failed for stored failures', async () => {
+      seedPlan({ uuid: 'proof-fix', planId: 5200, status: 'needs_review' });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      storeFailure('proof-fix');
+      loadEffectiveConfigMock.mockResolvedValueOnce(PROOF_CONFIG);
+      spawnProofFixProcessMock.mockResolvedValue({ success: true, planId: 5200 });
+
+      await expect(invokeCommand(startProofFix, { planUuid: 'proof-fix' })).resolves.toEqual({
+        status: 'started',
+        planId: 5200,
+      });
+      expect(spawnProofFixProcessMock).toHaveBeenCalledWith(5200, '/tmp/primary-workspace');
+      expect(spawnProofProcessMock).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['no stored result', undefined],
+      ['only failures that are not defects', 'Expected behavior.'],
+    ])('rejects a plan with %s', async (_name, notDefectReason) => {
+      seedPlan({ uuid: 'proof-fix-none', planId: 5201, status: 'needs_review' });
+      if (notDefectReason) {
+        storeFailure('proof-fix-none', notDefectReason);
+      }
+      loadEffectiveConfigMock.mockResolvedValueOnce(PROOF_CONFIG);
+
+      await expect(
+        invokeCommand(startProofFix, { planUuid: 'proof-fix-none' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'The plan has no stored proof failures that a fix session can work on' },
+      });
+      expect(spawnProofFixProcessMock).not.toHaveBeenCalled();
+    });
+
+    test('uses the same configuration and eligibility checks as startProof', async () => {
+      seedPlan({ uuid: 'proof-fix-config', planId: 5202, status: 'needs_review' });
+      storeFailure('proof-fix-config');
+      loadEffectiveConfigMock.mockResolvedValueOnce({});
+      await expect(
+        invokeCommand(startProofFix, { planUuid: 'proof-fix-config' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Proof generation is not configured for this project' },
+      });
+
+      seedPlan({ uuid: 'proof-fix-pending', planId: 5203, status: 'pending' });
+      storeFailure('proof-fix-pending');
+      loadEffectiveConfigMock.mockResolvedValueOnce(PROOF_CONFIG);
+      await expect(
+        invokeCommand(startProofFix, { planUuid: 'proof-fix-pending' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Plan is not eligible for proof generation' },
+      });
+      expect(spawnProofFixProcessMock).not.toHaveBeenCalled();
     });
   });
 

@@ -283,6 +283,7 @@ export const PR_DRAFT_PREPARATION_LABELS: Record<
   requested: 'Preparation queued',
   reviewing: 'Reviewing',
   fixing: 'Fixing',
+  proving: 'Running proof',
   prepared: 'Prepared',
   failed: 'Preparation failed',
 };

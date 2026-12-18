@@ -6,6 +6,7 @@ import type {
   EnrichedProjectPr,
   PrDraftPreparationSummary,
 } from '$lib/remote/project_prs.remote.js';
+import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const mocks = vi.hoisted(() => ({ retryPrDraftPreparation: vi.fn() }));
 
@@ -29,7 +30,10 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
 
 import ShepherdPrRow from './ShepherdPrRow.svelte';
 
-function makePr(draftPreparation: PrDraftPreparationSummary | null): EnrichedProjectPr {
+function makePr(
+  draftPreparation: PrDraftPreparationSummary | null,
+  proof?: ProofResultSummary
+): EnrichedProjectPr {
   return {
     projectId: 7,
     status: {
@@ -48,7 +52,7 @@ function makePr(draftPreparation: PrDraftPreparationSummary | null): EnrichedPro
     reviews: [],
     reviewThreads: [],
     requiredCheckNames: [],
-    linkedPlans: [],
+    linkedPlans: proof ? [{ planUuid: 'plan-uuid', planId: 12, title: 'Plan', proof }] : [],
     ignoredCheckPatterns: [],
     shepherd: { source: 'auto', enrolledAt: '', botEnabled: false },
     draftPreparation,
@@ -76,6 +80,7 @@ describe('ShepherdPrRow draft preparation', () => {
     ['requested', 'Preparation queued'],
     ['reviewing', 'Reviewing'],
     ['fixing', 'Fixing'],
+    ['proving', 'Running proof'],
     ['prepared', 'Prepared'],
     ['failed', 'Preparation failed'],
   ] as const)('shows the state %s instead of Draft', async (state, label) => {
@@ -113,5 +118,37 @@ describe('ShepherdPrRow draft preparation', () => {
     await retry.click();
     await expect.element(page.getByText('It is not failed')).not.toBeInTheDocument();
     expect(mocks.retryPrDraftPreparation).toHaveBeenCalledTimes(2);
+  });
+
+  test('shows the proof result, its age, its currency, and the open gaps', async () => {
+    render(ShepherdPrRow, {
+      pr: makePr(preparation('proving'), {
+        kind: 'result',
+        runId: 'run-1',
+        overall: 'accepted_by_hand',
+        counts: { pass: 1, fail: 1, not_verified: 2, outdated: 0 },
+        createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        fixSessions: 0,
+        fixableFailures: 0,
+        manualChecks: 1,
+        openFailures: 0,
+        openGaps: 2,
+        currency: { state: 'stale', changedFiles: ['src/a.ts'], baseMoved: 0, reason: '' },
+      }),
+    });
+
+    await expect.element(page.getByText('Running proof', { exact: true })).toBeVisible();
+    const proof = page.getByTestId('shepherd-proof');
+    await expect
+      .element(proof.getByRole('link', { name: 'Proof: Accepted by hand · 1 by hand · stale' }))
+      .toHaveAttribute('href', '/projects/7/plans/plan-uuid/artifacts');
+    await expect.element(proof).toHaveTextContent('2 hours ago');
+    await expect.element(proof).toHaveTextContent('2 open gaps');
+    await expect.element(page.getByTestId('proof-stale-files')).toHaveTextContent('src/a.ts');
+  });
+
+  test('shows no proof line for a PR without a proof result', async () => {
+    render(ShepherdPrRow, { pr: makePr(null) });
+    await expect.element(page.getByTestId('shepherd-proof')).not.toBeInTheDocument();
   });
 });

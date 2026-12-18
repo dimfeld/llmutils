@@ -81,6 +81,18 @@ export function buildArtifactCommentBody(input: BuildArtifactCommentBodyInput): 
     return body;
   }
 
+  if (input.reportMarkdown !== undefined) {
+    const shortened = buildShortenedReportCommentBody({
+      ...input,
+      reportMarkdown: preparedReport.markdown,
+      artifacts,
+      referencedArtifactIndexes: preparedReport.referencedArtifactIndexes,
+    });
+    if (shortened !== undefined) {
+      return shortened;
+    }
+  }
+
   const truncated = buildTruncatedArtifactCommentBody({
     ...input,
     artifacts,
@@ -170,6 +182,44 @@ function clampToCommentLimit(body: string): string {
   }
   const suffix = '\n\n…';
   return body.slice(0, GITHUB_COMMENT_BODY_LIMIT - suffix.length) + suffix;
+}
+
+/**
+ * Uses the first part of a report that is too long. The cut is between two top-level blocks, so that
+ * no fence, quote, or table stays open. Returns undefined when not even the first block fits.
+ */
+function buildShortenedReportCommentBody(
+  input: Omit<
+    Parameters<typeof assembleArtifactCommentBody>[0],
+    'linksOnly' | 'includeTruncationNotice' | 'reportMarkdown'
+  > & { reportMarkdown: string }
+): string | undefined {
+  const notice = [
+    '> This comment shows only the first part of the report, because the complete report is too long.',
+    ...(input.fullReportUrl
+      ? [`[View the complete report](${escapeMarkdownUrl(input.fullReportUrl)}).`]
+      : []),
+  ].join(' ');
+  const assemble = (firstPart: string): string =>
+    assembleArtifactCommentBody({
+      ...input,
+      reportMarkdown: `${firstPart}\n\n${notice}`,
+      linksOnly: false,
+      includeTruncationNotice: false,
+    });
+
+  const report = input.reportMarkdown.trim();
+  const blocks = (markdownParser.parse(report) as Root).children;
+  const maxReportLength = GITHUB_COMMENT_BODY_LIMIT - assemble('').length;
+  let count = blocks.findIndex((block) => (block.position?.end.offset ?? 0) > maxReportLength);
+  if (count === -1) {
+    count = blocks.length;
+  }
+  // A heading without its text is not useful.
+  while (count > 0 && blocks[count - 1]!.type === 'heading') {
+    count -= 1;
+  }
+  return count > 0 ? assemble(report.slice(0, blocks[count - 1]!.position?.end.offset)) : undefined;
 }
 
 function buildTruncatedArtifactCommentBody(input: {

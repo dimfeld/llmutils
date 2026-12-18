@@ -89,6 +89,7 @@ import { getMaterializedPlanPath, materializePlan, withPlanAutoSync } from '../p
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
+import { loadProofReviewContext } from '../proof/review_context.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import {
   buildStandaloneSimplificationReviewPrompt,
@@ -2805,17 +2806,6 @@ export async function handleReviewCommand(
         return;
       }
 
-      let previousReviewContext: string | undefined;
-      try {
-        previousReviewContext = await loadPreviousReviewContext(
-          gitRoot,
-          planData,
-          resolvedTaskIndexes,
-          taskScopeNote
-        );
-      } catch (cacheErr) {
-        reviewLog(chalk.yellow(`Warning: Could not read batch review cache: ${cacheErr as Error}`));
-      }
       let executablePlanFilePromise: Promise<string> | undefined;
       const getExecutablePlanFile = () => {
         executablePlanFilePromise ??= ensureReviewPlanFilePath(contextPlanFile, planData, repoRoot);
@@ -2894,6 +2884,15 @@ export async function handleReviewCommand(
       const structuralReviewContext = options.structuralOnly
         ? 'This is the standalone structural simplification pass. Ordinary correctness findings have already converged. Focus on high-confidence architectural and structural simplifications; do not reinterpret this pass as a fallback for unresolved code-review bugs.'
         : undefined;
+      const reviewResultsContext = options.structuralOnly
+        ? undefined
+        : await loadReviewResultsContext(
+            gitRoot,
+            config,
+            planData,
+            resolvedTaskIndexes,
+            taskScopeNote
+          );
       const buildPrompt: ReviewPromptBuilder = ({ includeDiff, useSubagents }) =>
         buildReviewPrompt(
           scopedPlanData,
@@ -2904,7 +2903,7 @@ export async function handleReviewCommand(
           completedChildren,
           customInstructions,
           taskScopeNote,
-          previousReviewContext,
+          reviewResultsContext,
           remainingTasks,
           previousReviewResponse
         );
@@ -3621,6 +3620,35 @@ async function loadPreviousReviewContext(
   return formatPreviousReviewContext(cache.gitSha, cache.issues, taskScopeNote);
 }
 
+/**
+ * Returns the results that a plan review must know: the previous review and the newest proof result.
+ * An error in one of them does not stop the review.
+ */
+async function loadReviewResultsContext(
+  gitRoot: string,
+  config: TimConfig,
+  planData: PlanSchema,
+  resolvedTaskIndexes: number[] | undefined,
+  taskScopeNote?: string
+): Promise<string | undefined> {
+  let previousReviewContext: string | undefined;
+  try {
+    previousReviewContext = await loadPreviousReviewContext(
+      gitRoot,
+      planData,
+      resolvedTaskIndexes,
+      taskScopeNote
+    );
+  } catch (err) {
+    warn(`Warning: Could not read batch review cache: ${err as Error}`);
+  }
+  const contexts = [
+    previousReviewContext,
+    await loadProofReviewContext(planData, { gitRoot, config }),
+  ].filter(Boolean);
+  return contexts.length > 0 ? contexts.join('\n\n') : undefined;
+}
+
 export function buildTaskTitleFromIssue(issue: ReviewIssue): string {
   // Normalize whitespace and get content as a single string
   const normalized = issue.content.replace(/\s+/g, ' ').trim();
@@ -3963,19 +3991,14 @@ export async function buildReviewPromptFromOptions(
     taskTitle: options.taskTitle,
   });
 
-  // Load previous batch review cache for prompt context
   const resolvedTaskIndexes = getResolvedTaskIndexesForScope(scopedPlanData, isScoped);
-  let previousReviewContext: string | undefined;
-  try {
-    previousReviewContext = await loadPreviousReviewContext(
-      gitRoot,
-      planData,
-      resolvedTaskIndexes,
-      taskScopeNote
-    );
-  } catch {
-    // Best-effort: skip cache context if read fails
-  }
+  const reviewResultsContext = await loadReviewResultsContext(
+    gitRoot,
+    config,
+    planData,
+    resolvedTaskIndexes,
+    taskScopeNote
+  );
 
   // Build and return the prompt
   return buildReviewPrompt(
@@ -3987,7 +4010,7 @@ export async function buildReviewPromptFromOptions(
     completedChildren,
     customInstructions,
     taskScopeNote,
-    previousReviewContext,
+    reviewResultsContext,
     remainingTasks,
     previousReviewResponse
   );

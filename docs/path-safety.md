@@ -41,7 +41,7 @@ Path-segment denylists must be checked **case-insensitively** when the runtime m
 
 When a runner recursively clears a user-configured directory, restricting the allowed path to a narrow namespace (e.g. "strict descendants of `.tim/`, minus tim-managed children like `config`, `plans`, `logs`, `tmp`") is more robust than enumerating dangerous paths. The denylist of "bad places" is unbounded; the allowlist of "places this feature owns" is small and stable.
 
-A concrete example lives in `src/tim/proof/runner.ts` (the `artifactsDir` validator) — it requires the directory to be a strict descendant of `.tim/`, rejects reserved tim-managed children case-insensitively, rejects absolute paths and `..` escapes, and `lstat`s every component before clearing.
+A concrete example lives in `src/tim/proof/runner.ts`: it always uses `.tim/proofs`, and it clears the directory with the shared helper below.
 
 ### Shared safe-clear helper
 

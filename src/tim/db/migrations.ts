@@ -2348,7 +2348,110 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 86,
+    // The structured result of each proof run. Local-only (no sync). `plan_uuid` has no foreign
+    // key, because a projection rebuild can delete and insert the plan row.
+    up: `
+      CREATE TABLE IF NOT EXISTS proof_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        plan_uuid TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        overall TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        run_error TEXT,
+        checked_commit TEXT,
+        base_commit TEXT,
+        patch_files_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_proof_run_plan ON proof_run(plan_uuid, created_at DESC, id DESC);
+    `,
+  },
+  {
+    version: 87,
+    // A gap that the user checked by hand, or a failure that the user accepted. Local-only (no
+    // sync). One row for each plan, scenario, and check title; a new row replaces the earlier one.
+    up: `
+      CREATE TABLE IF NOT EXISTS proof_manual_check (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_uuid TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        scenario_id TEXT NOT NULL,
+        check_title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('checked', 'accepted')),
+        note TEXT NOT NULL CHECK (length(trim(note)) > 0),
+        run_id TEXT NOT NULL,
+        scenario_checked_by_run_id TEXT,
+        head_commit TEXT,
+        base_commit TEXT,
+        patch_files_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        UNIQUE (plan_uuid, scenario_id, check_title)
+      );
+    `,
+  },
+  {
+    version: 88,
+    // The draft preparation runs proof again for the tip PR of a batch: the state `proving` and
+    // the column `proof_started_at`. `state` has a CHECK constraint, so the table is rebuilt.
+    up: `SELECT 1;`,
+    afterUp: rebuildPrDraftPreparationWithProving,
+  },
 ];
+
+/** The current columns of `pr_draft_preparation`, in table order. */
+const PR_DRAFT_PREPARATION_COLUMNS = [
+  'pr_status_id',
+  'project_id',
+  'plan_uuid',
+  'batch_id',
+  'state',
+  'error',
+  'agent_ended_at',
+  'review_attempts',
+  'fix_started_at',
+  'prepared_at',
+  'ready_at',
+  'merged_at',
+  'updated_at',
+  'proof_started_at',
+] as const;
+
+function rebuildPrDraftPreparationWithProving(db: Database): void {
+  // Some upgrade tests start from a partial schema. The rename needs the referenced tables.
+  if (!tableExists(db, 'pr_status') || !tableExists(db, 'project')) {
+    return;
+  }
+  const existing = tableColumns(db, 'pr_draft_preparation');
+  // Copy only the columns that the old table has. The others get their defaults.
+  const copied = PR_DRAFT_PREPARATION_COLUMNS.filter((column) => existing.has(column)).join(', ');
+  db.run(`
+    CREATE TABLE pr_draft_preparation_new (
+      pr_status_id INTEGER PRIMARY KEY REFERENCES pr_status(id) ON DELETE CASCADE,
+      project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+      plan_uuid TEXT,
+      batch_id TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'requested'
+        CHECK(state IN ('requested', 'reviewing', 'fixing', 'proving', 'prepared', 'failed', 'ended')),
+      error TEXT,
+      agent_ended_at TEXT NOT NULL,
+      review_attempts INTEGER NOT NULL DEFAULT 0,
+      fix_started_at TEXT,
+      prepared_at TEXT,
+      ready_at TEXT,
+      merged_at TEXT,
+      updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+      proof_started_at TEXT
+    );
+    INSERT INTO pr_draft_preparation_new (${copied})
+    SELECT ${copied} FROM pr_draft_preparation;
+    DROP TABLE pr_draft_preparation;
+    ALTER TABLE pr_draft_preparation_new RENAME TO pr_draft_preparation;
+    CREATE INDEX IF NOT EXISTS idx_pr_draft_preparation_batch ON pr_draft_preparation(batch_id);
+  `);
+}
 
 function rebuildPlanStatusConstraintsForReviewed(db: Database): void {
   if (tableExists(db, 'plan')) {

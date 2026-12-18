@@ -36,6 +36,7 @@ import {
   resolveEffectivePlanBase,
   resolveEffectivePlanBaseWithSource,
 } from '../plans/base_plan_resolution.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { squashPlanBranch } from '../workspace/squash_plan_branch.js';
 import { pushWorkspaceRefToRemote } from './workspace.js';
@@ -180,7 +181,7 @@ function appendPlanContext(prompt: string[], options: PrCreationPromptOptions): 
 /**
  * The scope of a pull request body.
  * - `plan`: the PR delivers the whole plan, so plan-wide sections such as
- *   out-of-scope work and manual testing runbooks apply.
+ *   the out-of-scope work apply.
  * - `slice`: the PR is one slice of a split stack, so only sections that
  *   describe the slice's own changes apply.
  */
@@ -203,17 +204,16 @@ export function buildPrBodySectionGuidance(scope: PrBodyScope): string[] {
     `- Changes section with a detailed report of what ${changeSubject} do`,
     `- Decisions section that notes any decisions made in ${changeSubject} where other choices were possible, such as business logic choices, how ambiguity was handled, and similar judgment calls. If there were no such decisions, write "None identified."`
   );
-  if (scope === 'plan') {
-    lines.push(
-      '- Manual Testing Runbooks section copied from the Plan Context when the plan details contain "Manual Testing Runbooks"; omit this section when the plan details do not contain "Manual Testing Runbooks"; preserve the runbook titles, steps, and expected outcomes so reviewers can manually walk through the delivered feature'
-    );
-  }
   return lines;
 }
 
+/** tim writes the proof result in the PR body, so an agent must not write or change it. */
+export const PR_BODY_PROOF_GUIDANCE =
+  'Do not write a section for acceptance scenarios, manual testing runbooks, or proof results, and do not copy them from the plan. tim adds the proof result to the PR body. If an existing body contains text between a `<!-- tim:proof-...:start -->` marker and its `<!-- tim:proof-...:end -->` marker, keep the markers and the text between them unchanged.';
+
 /**
- * Returns the rules for publishing a PR body safely: no attribution lines and a
- * check that line breaks are real newlines. `viewCommand` is the command that
+ * Returns the rules for publishing a PR body safely: no attribution lines, no proof
+ * result from the agent, and a check that line breaks are real newlines. `viewCommand` is the command that
  * prints the published body.
  */
 export function buildPrBodyPublishingGuidance(viewCommand: string): string[] {
@@ -221,6 +221,7 @@ export function buildPrBodyPublishingGuidance(viewCommand: string): string[] {
     `After creating or editing a PR, verify the published body with \`${viewCommand}\`.`,
     'Be very careful with shell quoting and backslash escaping when you create or update the body. Markdown line breaks must be real newline characters, not the two literal characters `\\n`.',
     'If the verification shows literal `\\n` text where line breaks should be, immediately rewrite the body with a body file or stdin that contains real newlines, then verify the body again. Do not finish until this check passes.',
+    PR_BODY_PROOF_GUIDANCE,
     'Do not include generated-by or co-author lines in PR titles, bodies, or commit messages.',
   ];
 }
@@ -751,6 +752,7 @@ export async function createOrUpdatePrForPlan(
   );
   if (prUrl) {
     await linkPrToBoardflowIssues(prUrl, boardflowLinks, options);
+    await updateProofResultInPr(plan);
   }
   return prUrl;
 }

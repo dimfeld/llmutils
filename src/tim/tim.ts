@@ -588,6 +588,22 @@ program
     'Automatically select an available workspace or create a new one'
   )
   .option('--no-terminal-input', 'Disable terminal input forwarding during proof generation')
+  .option('--fix', 'Start fix sessions for the failures, and then run proof again')
+  .option(
+    '--only-failed',
+    'Use only the scenarios that failed in the stored result. With --fix, start with a fix session.'
+  )
+  .option(
+    '--max-fix-rounds <n>',
+    'Maximum number of fix sessions. Requires --fix. Overrides proofGeneration.maxFixRounds.',
+    (value: string) => {
+      const n = Number(value);
+      if (value.trim() === '' || !Number.isInteger(n) || n < 0) {
+        throw new Error(`--max-fix-rounds must be an integer of 0 or more, saw ${value}`);
+      }
+      return n;
+    }
+  )
   .action(async (planArg, options, command) => {
     const { handleProofCommand } = await import('./commands/proof.js');
     await handleProofCommand(planArg, options, command).catch(handleCommandError);

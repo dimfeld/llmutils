@@ -4,15 +4,25 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 
 import { clearAllTimCaches } from '../../testing.js';
-import { closeDatabaseForTesting } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { getLatestProofRun } from '../db/proof_run.js';
+import { upsertProofManualCheck } from '../db/proof_manual_check.js';
 import { getDefaultConfig } from '../configSchema.js';
+import type { PlanSchemaInput } from '../planSchema.js';
 import { writePlanToDb } from '../plans.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
 import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
-import { ProofNotConfiguredError, ProofRunError, runProofGeneration } from './runner.js';
+import { agentProofResultsSchema } from './results_schema.js';
+import { proofRefName } from './currency.js';
+import {
+  decideAutomaticProof,
+  ProofNotConfiguredError,
+  ProofRunError,
+  runProofGeneration,
+} from './runner.js';
 
 // Controllable max size for the oversized-file test. Undefined → use real value.
 // Must use vi.hoisted so this value is available inside the vi.mock factory (which is hoisted).
@@ -66,10 +76,23 @@ const CHANGED_FILES = ['src/components/Widget.svelte', 'src/routes/+page.svelte'
 const PROOF_INSTRUCTIONS =
   'Start dev server with `bun dev`. Use Playwright to capture screenshots.';
 
+const PASS = { title: 'Widget shows', state: 'pass', observed: 'The widget shows.' };
+const FAIL = {
+  title: 'Widget shows',
+  state: 'fail',
+  observed: 'The widget is absent.',
+  reproduction: 'Open the dashboard.',
+};
+
+function scenario(id: string, checks: unknown[], source = 'acceptance') {
+  return { id, source, title: `Agent title ${id}`, expected: `Expected ${id}`, checks };
+}
+
 describe('runProofGeneration', () => {
   let tempDir: string;
   let proofArtifactsDir: string;
   let savedXdgDataHome: string | undefined;
+  let savedXdgConfigHome: string | undefined;
 
   const makeLogger = () => ({
     info: vi.fn(),
@@ -110,7 +133,7 @@ describe('runProofGeneration', () => {
         capturedPrompt = prompt;
         const artDir = getTargetDir();
         await fs.writeFile(path.join(artDir, 'screenshot.png'), 'FAKEPNG');
-        await fs.writeFile(path.join(artDir, 'report.md'), '# Proof Report\n\nAll done.');
+        await writeResults([scenario('RB-1', [PASS])]);
         for (const file of extraFiles) {
           await fs.writeFile(path.join(artDir, file), 'extra content');
         }
@@ -118,6 +141,42 @@ describe('runProofGeneration', () => {
       }),
     };
     return { executor, getPrompt: () => capturedPrompt };
+  }
+
+  function runWith(execute: (prompt: string) => Promise<undefined>): void {
+    vi.mocked(buildExecutorAndLog).mockReturnValue({ execute: vi.fn(execute) } as Executor);
+  }
+
+  async function writeProofFile(name: string, content: string): Promise<void> {
+    const filePath = path.join(proofArtifactsDir, name);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, content);
+  }
+
+  async function writeResults(scenarios: unknown[]): Promise<void> {
+    await writeProofFile('results.json', JSON.stringify({ scenarios }));
+  }
+
+  async function readProofFile(name: string): Promise<string> {
+    return await fs.readFile(path.join(proofArtifactsDir, name), 'utf8');
+  }
+
+  async function activeProofArtifacts(): Promise<Map<string, string>> {
+    const artifacts = await listArtifactsForPlanUuid({ planUuid: PLAN_UUID });
+    return new Map(
+      await Promise.all(
+        artifacts.map(
+          async (artifact) =>
+            [artifact.filename, await fs.readFile(artifact.storagePath, 'utf8')] as const
+        )
+      )
+    );
+  }
+
+  async function activeProofFiles(): Promise<string[]> {
+    return (await listArtifactsForPlanUuid({ planUuid: PLAN_UUID })).map(
+      (artifact) => artifact.filename
+    );
   }
 
   beforeEach(async () => {
@@ -132,6 +191,9 @@ describe('runProofGeneration', () => {
     // Redirect artifact storage to the temp dir
     savedXdgDataHome = process.env.XDG_DATA_HOME;
     process.env.XDG_DATA_HOME = tempDir;
+    // Give each test its own database
+    savedXdgConfigHome = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = path.join(tempDir, 'config');
 
     // Set up a minimal git repo so resolveProjectContext / resolvePlanByUuid work
     await Bun.$`git init`.cwd(tempDir).quiet();
@@ -176,6 +238,12 @@ describe('runProofGeneration', () => {
       delete process.env.XDG_DATA_HOME;
     } else {
       process.env.XDG_DATA_HOME = savedXdgDataHome;
+    }
+
+    if (savedXdgConfigHome === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = savedXdgConfigHome;
     }
 
     if (tempDir) {
@@ -227,23 +295,6 @@ describe('runProofGeneration', () => {
     expect(prompt).toContain(PROOF_INSTRUCTIONS);
   });
 
-  test('prompt directs executor to create proof for manual testing runbooks', async () => {
-    const { executor, getPrompt } = makeFakeExecutor();
-    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
-
-    await runProofGeneration(makeOptions());
-
-    const prompt = getPrompt();
-    expect(prompt).toContain('First look for "Manual Testing Runbooks" sections');
-    expect(prompt).toContain('create proof for each runbook');
-    expect(prompt).toContain('The top of report.md must state whether the proof matched');
-    expect(prompt).toContain('that success/failure verdict is the most important thing');
-    expect(prompt).toContain('map each runbook to the proof you produced');
-    expect(prompt).toContain('copy those scripts into');
-    expect(prompt).toContain('as proof artifacts too');
-    expect(prompt).toContain('Dashboard widget renders');
-  });
-
   test('prompt says automated checks do not count as proof', async () => {
     const { executor, getPrompt } = makeFakeExecutor();
     vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
@@ -252,11 +303,7 @@ describe('runProofGeneration', () => {
 
     const prompt = getPrompt();
     expect(prompt).toContain(
-      'Tests, type checking, linting, formatting, and other automated quality gates do not count as proof artifacts'
-    );
-    expect(prompt).toContain('automation already covers that');
-    expect(prompt).toContain(
-      'Proof should demonstrate the feature doing what the plan says it should do'
+      'Tests, type checking, linting, formatting, and other automated quality gates do not count as proof'
     );
   });
 
@@ -303,16 +350,130 @@ describe('runProofGeneration', () => {
     const result = await runProofGeneration({ ...makeOptions(), runId });
 
     expect(result.runId).toBe(runId);
-    expect(result.attachedArtifactUuids).toHaveLength(2);
+    // The screenshot, and the report and results that tim writes.
+    expect(result.attachedArtifactUuids).toHaveLength(3);
     expect(result.skippedFiles).toHaveLength(0);
 
     const config = makeConfig();
     const attached = await listArtifactsForPlanUuid({ planUuid: PLAN_UUID, config });
     const notDeleted = attached.filter((a) => !a.deletedAt);
-    expect(notDeleted).toHaveLength(2);
+    expect(notDeleted).toHaveLength(3);
     for (const artifact of notDeleted) {
       expect(artifact.message).toBe(`tim-proof:${runId}`);
     }
+  });
+
+  describe('with commits', () => {
+    async function git(...args: string[]): Promise<string> {
+      return (await Bun.$`git ${args}`.cwd(tempDir).quiet().text()).trim();
+    }
+
+    async function commitFile(file: string, content: string): Promise<string> {
+      await fs.mkdir(path.dirname(path.join(tempDir, file)), { recursive: true });
+      await fs.writeFile(path.join(tempDir, file), content);
+      await git('add', file);
+      await git('commit', '-q', '-m', `change ${file}`);
+      return await git('rev-parse', 'HEAD');
+    }
+
+    beforeEach(async () => {
+      await git('config', 'user.email', 'test@example.com');
+      await git('config', 'user.name', 'Test');
+      await git('config', 'commit.gpgsign', 'false');
+      await git('checkout', '-q', '-b', 'main');
+      await commitFile('src/base.ts', 'base\n');
+      await git('checkout', '-q', '-b', 'feature');
+    });
+
+    test('stores the patch identity and keeps the checked commit', async () => {
+      const checked = await commitFile('src/widget.ts', 'widget\n');
+      await commitFile('docs/widget.md', 'docs\n');
+      const head = await git('rev-parse', 'HEAD');
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [PASS])]);
+        return undefined;
+      });
+      const result = await runProofGeneration(makeOptions());
+
+      expect(result.proofRun.checkedCommit).toBe(head);
+      expect(Object.keys(result.proofRun.patchFiles ?? {})).toEqual(['src/widget.ts']);
+      expect(await git('rev-parse', proofRefName(PLAN_UUID))).toBe(head);
+      expect(checked).not.toBe(head);
+    });
+
+    test('the automatic proof phase skips only a current result that is not Failed', async () => {
+      const options = { planUuid: PLAN_UUID, gitRoot: tempDir, config: makeConfig() };
+      await commitFile('src/widget.ts', 'widget\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the plan has no proof result',
+      });
+
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [FAIL])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the stored result is Failed',
+      });
+
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [PASS])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-2' });
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: true,
+        reason: 'the result is current and not Failed',
+      });
+
+      await commitFile('README.md', 'docs\n');
+      expect((await decideAutomaticProof(options)).skip).toBe(true);
+
+      await commitFile('src/widget.ts', 'widget changed\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the result is stale: src/widget.ts',
+      });
+    });
+
+    test('the automatic proof phase skips a current result when the user accepted each failure', async () => {
+      const options = { planUuid: PLAN_UUID, gitRoot: tempDir, config: makeConfig() };
+      await commitFile('src/widget.ts', 'widget\n');
+      runWith(async () => {
+        await writeResults([scenario('RB-1', [FAIL])]);
+        return undefined;
+      });
+      await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+      const run = getLatestProofRun(getDatabase(), PLAN_UUID)!;
+      upsertProofManualCheck(getDatabase(), {
+        planUuid: PLAN_UUID,
+        projectId: run.projectId,
+        scenarioId: 'RB-1',
+        checkTitle: FAIL.title,
+        kind: 'accepted',
+        note: 'The widget is not in this release.',
+        runId: run.runId,
+        scenarioCheckedByRunId: run.result.scenarios[0].checkedByRunId ?? null,
+        headCommit: run.checkedCommit,
+        baseCommit: run.baseCommit,
+        patchFiles: run.patchFiles,
+      });
+
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: true,
+        reason: 'the result is current, and the user accepted each failure by hand',
+      });
+
+      // A code change makes the manual check stale, so the failure is open again.
+      await commitFile('src/widget.ts', 'widget changed\n');
+      expect(await decideAutomaticProof(options)).toEqual({
+        skip: false,
+        reason: 'the stored result is Failed',
+      });
+    });
   });
 
   // ─── Directory management ─────────────────────────────────────────────────
@@ -394,7 +555,7 @@ describe('runProofGeneration', () => {
       execute: vi.fn(async () => {
         filesSeenByExecutor2 = await fs.readdir(proofArtifactsDir);
         await fs.writeFile(path.join(proofArtifactsDir, 'screenshot2.png'), 'FAKEPNG2');
-        await fs.writeFile(path.join(proofArtifactsDir, 'report.md'), '# Run 2');
+        await writeResults([scenario('RB-1', [PASS])]);
         return undefined;
       }),
     };
@@ -404,8 +565,8 @@ describe('runProofGeneration', () => {
     // The stale file from run 1 should NOT be present when executor2 starts
     expect(filesSeenByExecutor2).not.toContain(firstRunExtraFile);
 
-    // Only the 2 fresh files should be attached
-    expect(result2.attachedArtifactUuids).toHaveLength(2);
+    // Only the fresh files should be attached: the screenshot, the report, and the results
+    expect(result2.attachedArtifactUuids).toHaveLength(3);
     expect(result2.skippedFiles).toHaveLength(0);
   });
 
@@ -413,14 +574,14 @@ describe('runProofGeneration', () => {
 
   test('skips oversized files and records them in skippedFiles', async () => {
     // Use a tiny MAX_ARTIFACT_BYTES so we can test with real small files
-    maxBytesState.override = 10;
+    maxBytesState.override = 10_000;
 
     const executor: Executor = {
       execute: vi.fn(async () => {
-        // small.png: 5 bytes — should be attached (5 <= 10)
+        // small.png: 5 bytes — should be attached
         await fs.writeFile(path.join(proofArtifactsDir, 'small.png'), 'small');
-        // huge.webm: 11 bytes — should be skipped (11 > 10)
-        await fs.writeFile(path.join(proofArtifactsDir, 'huge.webm'), '12345678901');
+        // huge.webm: 10,001 bytes — should be skipped
+        await fs.writeFile(path.join(proofArtifactsDir, 'huge.webm'), 'x'.repeat(10_001));
         return undefined;
       }),
     };
@@ -430,10 +591,14 @@ describe('runProofGeneration', () => {
     const result = await runProofGeneration({ ...makeOptions(), logger });
 
     // small.png attached, huge.webm skipped
-    expect(result.attachedArtifactUuids).toHaveLength(1);
+    expect((await activeProofFiles()).toSorted()).toEqual([
+      'report.md',
+      'results.json',
+      'small.png',
+    ]);
     expect(result.skippedFiles).toHaveLength(1);
     expect(result.skippedFiles[0].path).toContain('huge.webm');
-    expect(result.skippedFiles[0].size).toBe(11);
+    expect(result.skippedFiles[0].size).toBe(10_001);
 
     // warn should mention the skipped file
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('huge.webm'));
@@ -441,55 +606,42 @@ describe('runProofGeneration', () => {
 
   // ─── Executor failure handling ────────────────────────────────────────────
 
-  test('when executor throws mid-run, already-written files are still attached', async () => {
-    const executor: Executor = {
-      execute: vi.fn(async () => {
-        await fs.writeFile(path.join(proofArtifactsDir, 'partial.png'), 'PARTIAL');
-        throw new Error('executor crashed');
-      }),
-    };
-    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
-
-    const runId = 'run-failure-test';
-    await expect(runProofGeneration({ ...makeOptions(), runId })).rejects.toBeInstanceOf(
-      ProofRunError
-    );
-
-    // partial.png should have been attached despite the failure
-    const config = makeConfig();
-    const attached = await listArtifactsForPlanUuid({ planUuid: PLAN_UUID, config });
-    const notDeleted = attached.filter((a) => !a.deletedAt);
-    expect(notDeleted).toHaveLength(1);
-    expect(notDeleted[0].message).toBe(`tim-proof:${runId}`);
-  });
-
-  test('ProofRunError wraps the original executor error', async () => {
+  test('an executor error saves the result and the files, and returns the error', async () => {
     const originalError = new Error('some tool crashed');
-    const executor: Executor = {
-      execute: vi.fn(async () => {
-        throw originalError;
-      }),
-    };
-    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+    runWith(async () => {
+      await fs.writeFile(path.join(proofArtifactsDir, 'partial.png'), 'PARTIAL');
+      await writeResults([scenario('RB-1', [PASS])]);
+      throw originalError;
+    });
 
-    const caughtError = await runProofGeneration(makeOptions()).catch((e) => e);
+    const result = await runProofGeneration(makeOptions());
 
-    expect(caughtError).toBeInstanceOf(ProofRunError);
-    expect(caughtError.cause).toBe(originalError);
-    expect(caughtError.message).toContain('some tool crashed');
+    expect(result.runError).toBeInstanceOf(ProofRunError);
+    expect(result.runError?.cause).toBe(originalError);
+    expect(result.proofRun.overall).toBe('not_verified');
+    expect(result.proofRun.runError).toBe('some tool crashed');
+    expect(getLatestProofRun(getDatabase(), PLAN_UUID)).toEqual(result.proofRun);
+    expect(await activeProofFiles()).toContain('partial.png');
+    expect(await readProofFile('report.md')).toContain('some tool crashed');
   });
 
-  test('returns empty result with warning when executor produces no files', async () => {
-    const executor: Executor = {
-      execute: vi.fn(async () => undefined),
-    };
-    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+  test('an executor error keeps a failure', async () => {
+    runWith(async () => {
+      await writeResults([scenario('RB-1', [FAIL])]);
+      throw new Error('stopped');
+    });
+    const result = await runProofGeneration(makeOptions());
+    expect(result.proofRun.overall).toBe('failed');
+  });
 
+  test('no files give a warning and a result that is not verified', async () => {
+    runWith(async () => undefined);
     const logger = makeLogger();
     const result = await runProofGeneration({ ...makeOptions(), logger });
 
-    expect(result.attachedArtifactUuids).toHaveLength(0);
-    expect(result.skippedFiles).toHaveLength(0);
+    expect(result.proofRun.overall).toBe('not_verified');
+    expect(result.proofRun.result.validationError).toContain('did not write results.json');
+    expect((await activeProofFiles()).toSorted()).toEqual(['report.md', 'results.json']);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('no artifacts'));
   });
 
@@ -611,6 +763,214 @@ describe('runProofGeneration', () => {
       }),
       expect.anything()
     );
+  });
+
+  // ─── Structured results ──────────────────────────────────────────────────
+
+  const SCENARIO_DETAILS = `## Acceptance Scenarios
+
+### AS-1: Save an order
+
+Action: Save the order.
+Expected result: The order is stored.
+
+### AS-2: Notify the channel
+
+Action: Submit the order.
+Expected result: Slack shows a message.
+`;
+
+  async function usePlan(overrides: Partial<PlanSchemaInput>): Promise<void> {
+    await writePlanToDb(
+      {
+        id: 1,
+        uuid: PLAN_UUID,
+        title: 'Proof test plan',
+        goal: PLAN_GOAL,
+        details: SCENARIO_DETAILS,
+        status: 'needs_review',
+        tasks: PLAN_TASKS,
+        ...overrides,
+      },
+      { cwdForIdentity: tempDir }
+    );
+  }
+
+  test('stores the result and writes the report and results files', async () => {
+    await usePlan({});
+    runWith(async () => {
+      await writeProofFile('AS-1/order.txt', 'stored');
+      await writeProofFile('report.md', 'Mixed results');
+      await writeResults([
+        scenario('AS-1', [
+          {
+            ...PASS,
+            evidence: [
+              path.join(proofArtifactsDir, 'AS-1/order.txt'),
+              'AS-1/absent.png',
+              '../../secret.txt',
+            ],
+          },
+        ]),
+      ]);
+      return undefined;
+    });
+
+    const { proofRun } = await runProofGeneration(makeOptions());
+
+    expect(proofRun).toMatchObject({ planUuid: PLAN_UUID, overall: 'passed_with_gaps' });
+    expect(proofRun.result.scenarios[0]).toMatchObject({
+      title: 'Save an order',
+      expected: 'The order is stored.',
+      checkedByRunId: proofRun.runId,
+    });
+    expect(proofRun.result.scenarios[0].checks[0]).toMatchObject({
+      evidence: ['AS-1/order.txt', 'AS-1/absent.png', '../../secret.txt'],
+      missingEvidence: ['AS-1/absent.png', '../../secret.txt'],
+    });
+    const files = await activeProofArtifacts();
+    expect([...files.keys()].toSorted()).toEqual(['AS-1/order.txt', 'report.md', 'results.json']);
+    expect(JSON.parse(files.get('results.json')!)).toEqual(
+      JSON.parse(JSON.stringify(proofRun.result))
+    );
+    expect(files.get('report.md')).toMatch(/^# Proof result: Passed with gaps\n/);
+    expect(files.get('report.md')).not.toContain('(../../secret.txt)');
+  });
+
+  test('a run with no finished check keeps the earlier artifacts and an earlier failure', async () => {
+    await usePlan({});
+    runWith(async () => {
+      await writeProofFile('AS-1/log.txt', 'first');
+      await writeResults([scenario('AS-1', [{ ...FAIL, evidence: ['AS-1/log.txt'] }])]);
+      return undefined;
+    });
+    await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+    const before = await activeProofArtifacts();
+
+    runWith(async () => {
+      await writeProofFile('AS-1/log.txt', 'second');
+      await writeProofFile('results.json', '{ not json');
+      return undefined;
+    });
+    const second = await runProofGeneration({ ...makeOptions(), runId: 'run-2' });
+
+    expect(second.attachedArtifactUuids).toEqual([]);
+    expect(second.proofRun.overall).toBe('failed');
+    expect(second.proofRun.result.validationError).toContain('not valid JSON');
+    expect(getLatestProofRun(getDatabase(), PLAN_UUID)?.runId).toBe('run-2');
+    expect(await activeProofArtifacts()).toEqual(before);
+    expect(await readProofFile('results.invalid.txt')).toBe('{ not json');
+  });
+
+  test('a selected run keeps the results and files of the other scenarios', async () => {
+    await usePlan({});
+    runWith(async () => {
+      await writeProofFile('seed.ts', 'seed');
+      await writeProofFile('AS-1/log.txt', 'first');
+      await writeProofFile('AS-2/log.txt', 'first');
+      await writeProofFile('AS-2/old.txt', 'first');
+      await writeProofFile('shared/one.txt', 'first');
+      await writeResults([
+        scenario('AS-1', [{ ...PASS, evidence: ['AS-1/log.txt', 'shared/one.txt'] }]),
+        scenario('AS-2', [{ ...FAIL, evidence: ['AS-2/old.txt'] }]),
+      ]);
+      return undefined;
+    });
+    await runProofGeneration({ ...makeOptions(), runId: 'run-1' });
+
+    let prompt = '';
+    runWith(async (text) => {
+      prompt = text;
+      await writeProofFile('AS-2/log.txt', 'second');
+      await writeResults([scenario('AS-2', [{ ...PASS, evidence: ['AS-2/log.txt'] }])]);
+      return undefined;
+    });
+    const { proofRun } = await runProofGeneration({
+      ...makeOptions(),
+      runId: 'run-2',
+      selection: { scenarioIds: ['AS-2'], context: 'The fix changed notify.ts.' },
+    });
+
+    expect(proofRun.overall).toBe('passed');
+    expect(proofRun.result.scenarios.map((entry) => [entry.id, entry.checkedByRunId])).toEqual([
+      ['AS-1', 'run-1'],
+      ['AS-2', 'run-2'],
+    ]);
+    expect(proofRun.result.fixedFailures).toEqual([
+      expect.objectContaining({ scenarioId: 'AS-2', failedRunId: 'run-1', fixedRunId: 'run-2' }),
+    ]);
+    const files = await activeProofArtifacts();
+    expect([...files.keys()].toSorted()).toEqual([
+      'AS-1/log.txt',
+      'AS-2/log.txt',
+      'report.md',
+      'results.json',
+      'shared/one.txt',
+    ]);
+    expect(files.get('AS-2/log.txt')).toBe('second');
+    expect(files.get('report.md')).toContain('[AS-1/log.txt](AS-1/log.txt)');
+
+    expect(prompt).toContain('- AS-1: Save an order [optional]');
+    expect(prompt).toContain('- AS-2: Notify the channel [necessary]');
+    expect(prompt).toContain('- AS-2 (Notify the channel): "Widget shows"');
+    expect(prompt).toContain('The fix changed notify.ts.');
+  });
+
+  test('a selected run without an earlier result is complete, and an unknown ID is an error', async () => {
+    await usePlan({});
+    let prompt = '';
+    runWith(async (text) => {
+      prompt = text;
+      await writeResults([scenario('AS-2', [PASS])]);
+      return undefined;
+    });
+    const options = { ...makeOptions(), selection: { scenarioIds: ['AS-2'] } };
+    const { proofRun } = await runProofGeneration(options);
+    expect(prompt).not.toContain('[necessary]');
+    expect(proofRun.overall).toBe('passed_with_gaps');
+
+    await expect(
+      runProofGeneration({ ...options, selection: { scenarioIds: ['AS-7'] } })
+    ).rejects.toThrow('Unknown proof scenarios: AS-7');
+  });
+
+  test('uses the base of a stacked plan for the changed files', async () => {
+    const { getChangedFilesOnBranch: realGetChangedFiles } =
+      await vi.importActual<typeof import('../../common/git.js')>('../../common/git.js');
+    vi.mocked(getChangedFilesOnBranch).mockImplementation(realGetChangedFiles);
+    await Bun.$`git config user.email test@test.com && git config user.name Test`
+      .cwd(tempDir)
+      .quiet();
+    for (const branch of ['main', 'parent-plan', 'child-plan']) {
+      await Bun.$`git checkout -q -b ${branch}`.cwd(tempDir).quiet();
+      await fs.writeFile(path.join(tempDir, `${branch}.ts`), branch);
+      await Bun.$`git add ${branch}.ts && git commit -q -m ${branch}`.cwd(tempDir).quiet();
+    }
+    await usePlan({ branch: 'child-plan', baseBranch: 'parent-plan' });
+    const { executor, getPrompt } = makeFakeExecutor();
+    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+
+    const { proofRun } = await runProofGeneration(makeOptions());
+
+    const changedFiles = getPrompt().split('## Changed files on this branch\n')[1];
+    expect(changedFiles).toMatch(/^child-plan\.ts\n\n/);
+    const commits = (await Bun.$`git rev-parse HEAD parent-plan`.cwd(tempDir).text()).split('\n');
+    expect(proofRun.checkedCommit).toBe(commits[0]);
+    expect(proofRun.baseCommit).toBe(commits[1]);
+  });
+
+  test('the prompt gives a results example that tim accepts', async () => {
+    const { executor, getPrompt } = makeFakeExecutor();
+    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+    await runProofGeneration(makeOptions());
+
+    const prompt = getPrompt();
+    const example = /```json\n([\s\S]*?)\n```/.exec(prompt)?.[1];
+    expect(agentProofResultsSchema.safeParse(JSON.parse(example ?? '')).success).toBe(true);
+    expect(prompt).toContain('- RB-1: Dashboard widget renders');
+    expect(prompt).toContain('The steps and commands in a runbook are only hints');
+    expect(prompt).toContain('Do not write report.md');
+    expect(prompt).toContain('Do not modify source files');
   });
 
   // ─── artifacts directory safety ──────────────────────────────────────────

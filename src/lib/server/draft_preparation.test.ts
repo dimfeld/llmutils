@@ -22,7 +22,13 @@ import {
   updatePrReviewGuideRun,
 } from '$tim/db/pr_review_guide_run.js';
 import { getPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
+import { upsertProjectionPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { insertProofRun, readLatestProofRun } from '$tim/db/proof_run.js';
+import type { ProofCurrencyState } from '$tim/proof/currency.js';
+import { getProofOverallResult } from '$tim/proof/outcome.js';
+import type { StoredProofResult } from '$tim/proof/results_schema.js';
+import { summarizeProofRun, type ProofResultSummary } from '$tim/proof/summary.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 import {
   addFixturePr,
@@ -36,6 +42,7 @@ import {
 
 import {
   DraftPreparationRunner,
+  isFixTurn,
   retryDraftPreparation,
   type DraftPreparationSessionManager,
 } from './draft_preparation.js';
@@ -55,6 +62,9 @@ describe('lib/server/draft_preparation', () => {
   let now: Date;
   let workspacePath: string | null;
   let reviewGuideComments: boolean;
+  let proofInstructions: string | undefined;
+  /** The currency that the fake comparison gives for the stored proof result. */
+  let proofCurrency: ProofCurrencyState;
   let activeSessionUrls: Set<string>;
   let runner: DraftPreparationRunner;
   /** The state of each PR, as given to the fixture. */
@@ -64,6 +74,18 @@ describe('lib/server/draft_preparation', () => {
 
   const startReviewParts = vi.fn<typeof startMissingReviewParts>();
   const startFix = vi.fn<(prUrl: string, cwd: string) => Promise<SpawnTargetProcessResult>>();
+  const startProof = vi.fn<(planId: number, cwd: string) => Promise<SpawnTargetProcessResult>>();
+  /** The real stored result and manual checks; only the Git comparison is fake. */
+  const loadProofStatus = vi.fn(async (planUuid: string): Promise<ProofResultSummary | null> => {
+    const read = readLatestProofRun(db, planUuid);
+    if (!read || !('run' in read)) {
+      return null;
+    }
+    return {
+      ...summarizeProofRun(read.run),
+      currency: { state: proofCurrency, changedFiles: [], baseMoved: 0, reason: 'Fake.' },
+    };
+  });
   const refreshPr = vi.fn<(prUrl: string) => Promise<void>>();
   const emitPrUpdate = vi.fn();
   const emitInboxUpdate = vi.fn();
@@ -82,6 +104,8 @@ describe('lib/server/draft_preparation', () => {
     now = new Date();
     workspacePath = '/workspaces/primary';
     reviewGuideComments = false;
+    proofInstructions = 'Open the app.';
+    proofCurrency = 'current';
     activeSessionUrls = new Set();
     prs = new Map();
     onGitHub = new Map();
@@ -108,6 +132,9 @@ describe('lib/server/draft_preparation', () => {
     });
     startFix.mockReset();
     startFix.mockResolvedValue({ success: true });
+    startProof.mockReset();
+    startProof.mockResolvedValue({ success: true });
+    loadProofStatus.mockClear();
     refreshPr.mockReset();
     refreshPr.mockImplementation(async (prUrl) => {
       const prNumber = Number(prUrl.split('/').at(-1));
@@ -132,8 +159,14 @@ describe('lib/server/draft_preparation', () => {
       getSessionManager: () => sessionManager,
       startReviewParts,
       startFix,
+      startProof,
+      loadProofStatus,
       refreshPr,
-      loadConfig: async () => ({ githubWebhooks: { reviewGuideComments } }) as never,
+      loadConfig: async () =>
+        ({
+          githubWebhooks: { reviewGuideComments },
+          proofGeneration: { instructions: proofInstructions },
+        }) as never,
       getWorkspacePath: () => workspacePath,
       isProcessAlive,
       now: () => now,
@@ -552,6 +585,226 @@ describe('lib/server/draft_preparation', () => {
       await runner.tick();
       expect(startReviewParts).toHaveBeenCalledTimes(2);
       expect(getLatestReviewRun(db, fixturePrUrl(2))).not.toBeNull();
+    });
+  });
+
+  describe('proof step', () => {
+    const PLAN_ID = 7;
+    const PASS = { title: 'Widget shows', state: 'pass' } as const;
+    const FAIL = { title: 'Widget shows', state: 'fail', observed: 'It is absent.' } as const;
+
+    function proofResult(check: typeof PASS | typeof FAIL): StoredProofResult {
+      return {
+        scenarios: [{ id: 'AS-1', source: 'acceptance', title: 'Widget', checks: [check] }],
+      };
+    }
+
+    /** The plan of the batch, with its branch on the tip PR, and its stored proof result. */
+    function addPlan(prNumbers: number[], tipBranch: string, result?: StoredProofResult): void {
+      upsertProjectionPlanInTransaction(db, projectId, {
+        uuid: 'plan',
+        planId: PLAN_ID,
+        title: 'Plan',
+        branch: tipBranch,
+        pullRequest: prNumbers.map(fixturePrUrl),
+      });
+      if (result) {
+        storeProofRun(result);
+      }
+    }
+
+    function storeProofRun(result: StoredProofResult): void {
+      insertProofRun(db, {
+        runId: `run-${Math.random()}`,
+        planUuid: 'plan',
+        projectId,
+        overall: getProofOverallResult(result),
+        result,
+        checkedCommit: null,
+        baseCommit: null,
+      });
+    }
+
+    /** The job of the proof run, as the real `tim proof` process records it. */
+    function runProofJob(pid = ALIVE_PID): number {
+      resetLaunchLockState();
+      return recordJobStart(db, { projectId, jobType: 'proof', planUuid: 'plan', pid });
+    }
+
+    function inboxSummaries(): Array<string | null> {
+      return listRecentInboxItems(db, { projectId, includeRead: true }).map((item) => item.summary);
+    }
+
+    /** One PR whose review found nothing, so it goes from the review to the proof step. */
+    async function reviewWithoutFeedback(): Promise<void> {
+      request([1]);
+      await runner.tick();
+      endReview(1);
+      await runner.tick();
+    }
+
+    test('a current result makes the tip PR prepared without a proof run', async () => {
+      addPlan([1], 'feature-1', proofResult(FAIL));
+      await reviewWithoutFeedback();
+      expect(get(1)).toMatchObject({ state: 'proving', proof_started_at: null });
+
+      await runner.tick();
+      expect(startProof).not.toHaveBeenCalled();
+      expect(loadProofStatus).toHaveBeenCalledWith('plan', fixturePrUrl(1));
+      expect(get(1).state).toBe('prepared');
+      // A current result with a failure still tells the failure.
+      expect(inboxSummaries()).toEqual([
+        'Proof failed: 1 failure remains. Prepared: 0 need your decision, 0 fixed, 0 declined.',
+      ]);
+    });
+
+    test('a stale result runs proof again, and a passing run makes the PR prepared', async () => {
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'stale';
+      request([1]);
+      await runner.tick();
+      endReview(1, { threads: ['t1'] });
+      await runner.tick();
+      await runner.tick();
+      endFix(1);
+      await runner.tick();
+      expect(get(1).state).toBe('proving');
+
+      refreshPr.mockClear();
+      await runner.tick();
+      expect(refreshPr).toHaveBeenCalledWith(fixturePrUrl(1));
+      expect(startProof).toHaveBeenCalledWith(PLAN_ID, '/workspaces/primary');
+      expect(get(1).proof_started_at).toBe(now.toISOString());
+      expect(isPrLaunching(fixturePrUrl(1))).toBe(true);
+
+      // The tick does not start a second run while the first one runs.
+      const jobId = runProofJob();
+      await runner.tick();
+      expect(startProof).toHaveBeenCalledTimes(1);
+      expect(get(1).state).toBe('proving');
+
+      storeProofRun(proofResult(PASS));
+      markJobFinished(db, jobId, 'completed');
+      await runner.tick();
+      expect(get(1).state).toBe('prepared');
+      expect(inboxSummaries()).toEqual(['Prepared: 0 need your decision, 0 fixed, 0 declined.']);
+    });
+
+    test('a remaining failure makes the PR prepared, and the inbox item starts with it', async () => {
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'unknown';
+      await reviewWithoutFeedback();
+      await runner.tick();
+      expect(startProof).toHaveBeenCalledTimes(1);
+
+      storeProofRun(proofResult(FAIL));
+      markJobFinished(db, runProofJob(), 'completed');
+      await runner.tick();
+      expect(get(1).state).toBe('prepared');
+      expect(inboxSummaries()).toEqual([
+        'Proof failed: 1 failure remains. Prepared: 0 need your decision, 0 fixed, 0 declined.',
+      ]);
+    });
+
+    test('a crashed proof run fails, and a retry starts only the proof step again', async () => {
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'stale';
+      await reviewWithoutFeedback();
+      await runner.tick();
+      runProofJob(DEAD_PID);
+      await runner.tick();
+      expect(get(1)).toMatchObject({
+        state: 'failed',
+        error: 'The proof run failed or stopped before it finished',
+      });
+
+      // The new run must not find the job of the crashed one.
+      now = new Date(Date.now() + 1000);
+      expect(retryDraftPreparation(db, get(1).pr_status_id)).toEqual({
+        success: true,
+        state: 'proving',
+      });
+      expect(get(1)).toMatchObject({ error: null, proof_started_at: null });
+      await runner.tick();
+      expect(startProof).toHaveBeenCalledTimes(2);
+      expect(startReviewParts).toHaveBeenCalledTimes(1);
+      expect(startFix).not.toHaveBeenCalled();
+    });
+
+    test('a proof run that does not start or does not record a job fails', async () => {
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'stale';
+      startProof.mockResolvedValueOnce({ success: false, error: 'spawn failed' });
+      await reviewWithoutFeedback();
+      await runner.tick();
+      expect(get(1)).toMatchObject({ state: 'failed', error: 'spawn failed' });
+      expect(get(1).proof_started_at).not.toBeNull();
+      expect(isPrLaunching(fixturePrUrl(1))).toBe(false);
+
+      retryDraftPreparation(db, get(1).pr_status_id);
+      await runner.tick();
+      now = new Date(now.getTime() + 5 * 60 * 1000);
+      await runner.tick();
+      expect(get(1)).toMatchObject({ state: 'failed', error: 'The proof run did not start' });
+    });
+
+    test('in a split, only the tip waits for the others, and proof runs after a lower fix', async () => {
+      addPlan([1, 2, 3], 'plan', proofResult(PASS));
+      proofCurrency = 'stale';
+      addSplit();
+      await runner.tick();
+      endReview(1);
+      endReview(2, { threads: ['t2'] });
+      endReview(3);
+      await runner.tick();
+      expect(states(1, 2, 3)).toEqual(['proving', 'fixing', 'prepared']);
+
+      // The tip waits while the fix session of a lower PR waits or runs.
+      await runner.tick();
+      expect(startedFixes()).toEqual([2]);
+      expect(startProof).not.toHaveBeenCalled();
+      await runner.tick();
+      expect(startProof).not.toHaveBeenCalled();
+
+      endFix(2);
+      await runner.tick();
+      expect(states(1, 2, 3)).toEqual(['proving', 'prepared', 'prepared']);
+      await runner.tick();
+      expect(startProof).toHaveBeenCalledTimes(1);
+
+      refreshPr.mockClear();
+      markJobFinished(db, runProofJob(), 'completed');
+      await runner.tick();
+      expect(states(1, 2, 3)).toEqual(['prepared', 'prepared', 'prepared']);
+      // The fix of the proof run can change a lower branch.
+      expect(refreshPr.mock.calls.map(([url]) => url).toSorted()).toEqual(
+        [1, 2, 3].map(fixturePrUrl)
+      );
+    });
+
+    test('a waiting proof step does not stop a fix, and a running one does', () => {
+      request([1, 2]);
+      const fixing = { ...get(2), state: 'fixing' as const };
+      const proving = { ...get(1), state: 'proving' as const };
+      expect(isFixTurn(fixing, [fixing, proving], new Set())).toBe(true);
+      expect(
+        isFixTurn(fixing, [fixing, { ...proving, proof_started_at: now.toISOString() }], new Set())
+      ).toBe(false);
+    });
+
+    test('a plan without a proof result, or without proof configuration, has no proof step', async () => {
+      addPlan([1], 'feature-1');
+      await reviewWithoutFeedback();
+      expect(get(1).state).toBe('prepared');
+
+      addPlan([2], 'feature-2', proofResult(PASS));
+      proofInstructions = undefined;
+      request([2], 'batch-2');
+      await runner.tick();
+      endReview(2);
+      await runner.tick();
+      expect(get(2).state).toBe('prepared');
+      expect(loadProofStatus).not.toHaveBeenCalled();
     });
   });
 

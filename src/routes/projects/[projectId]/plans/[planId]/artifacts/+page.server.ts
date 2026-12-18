@@ -4,7 +4,11 @@ import { error, redirect } from '@sveltejs/kit';
 
 import { compareArtifactsByFilename } from '$common/artifact_sort.js';
 import { getServerContext } from '$lib/server/init.js';
-import { getPlanDetailRouteData } from '$lib/server/plans_browser.js';
+import {
+  getPlanDetailRouteData,
+  loadProofConfiguredForProject,
+} from '$lib/server/plans_browser.js';
+import { loadProofPageResult } from '$lib/server/proof_currency.js';
 import { classifyArtifactPreview, type ArtifactViewKind } from '$lib/utils/artifact_preview.js';
 import { isProofArtifact } from '$tim/artifacts/proof.js';
 import type { PlanArtifactWithTransferState } from '$tim/artifacts/service.js';
@@ -55,7 +59,21 @@ export const load: PageServerLoad = async ({ params }) => {
     .filter((artifact) => artifact.deletedAt === null && isProofArtifact(artifact.message))
     .sort(compareArtifactsByFilename);
 
+  const planDetail = result.planDetail;
+  // The result with the valid manual checks and the currency. Null without a readable result; then
+  // the summary of the plan says when the result is not readable.
+  const proofPage = await loadProofPageResult(db, { planUuid: planDetail.uuid });
+
   return {
+    proofSummary: proofPage?.summary ?? planDetail.proofSummary,
+    proofResult: proofPage?.result ?? null,
+    manualChecks: proofPage?.manualChecks ?? [],
+    proofConfigured: await loadProofConfiguredForProject(db, planDetail.projectId),
+    proofEligibility: {
+      status: planDetail.status,
+      taskCounts: planDetail.taskCounts,
+      tasks: planDetail.tasks.map((task) => ({ done: task.done })),
+    },
     plan: {
       uuid: result.planDetail.uuid,
       planId: result.planDetail.planId,

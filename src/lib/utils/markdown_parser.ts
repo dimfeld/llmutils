@@ -48,6 +48,8 @@ function parsePriorityComment(node: RootContent): SectionPriority | null {
 
 export interface RenderMarkdownOptions {
   resolveImageUrl?: (url: string) => string;
+  /** Changes link targets. A link that this function changes opens in a new tab. */
+  resolveLinkUrl?: (url: string) => string;
 }
 
 export function slugify(text: string): string {
@@ -157,6 +159,27 @@ function applyImageUrlResolver(tree: Root, resolveImageUrl: (url: string) => str
   visit(tree);
 }
 
+function applyLinkUrlResolver(
+  node: Root | RootContent,
+  resolveLinkUrl: (url: string) => string
+): void {
+  if (node.type === 'link') {
+    const url = resolveLinkUrl(node.url);
+    if (url !== node.url) {
+      node.url = url;
+      node.data = {
+        ...node.data,
+        hProperties: { target: '_blank', rel: ['noopener', 'noreferrer'] },
+      };
+    }
+  }
+  if ('children' in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      applyLinkUrlResolver(child as RootContent, resolveLinkUrl);
+    }
+  }
+}
+
 /**
  * Render markdown content as HTML using the unified/remark/rehype pipeline.
  * Output is suitable for use with {@html ...} inside a .plan-rendered-content container.
@@ -167,6 +190,9 @@ export function renderMarkdown(content: string, options: RenderMarkdownOptions =
   const tree = parser.parse(content);
   if (options.resolveImageUrl) {
     applyImageUrlResolver(tree, options.resolveImageUrl);
+  }
+  if (options.resolveLinkUrl) {
+    applyLinkUrlResolver(tree, options.resolveLinkUrl);
   }
   const toc = collectHeadings(tree);
   return renderMarkdownTree(tree, toc, { i: 0 });

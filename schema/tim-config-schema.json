@@ -2265,6 +2265,12 @@
         "model": {
           "description": "Model to use for proof generation",
           "type": "string"
+        },
+        "maxFixRounds": {
+          "description": "Maximum number of fix sessions for proof failures. The default is 2, and 0 starts no fix session",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "additionalProperties": false

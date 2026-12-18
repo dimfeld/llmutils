@@ -98,6 +98,7 @@ import {
 import { clearTmpDir } from '../../batch_review_cache.js';
 import { autoCreatePrForPlan, detectExistingPrUrl } from '../create_pr.js';
 import { autoUploadArtifactsToPr } from '../upload_artifacts.js';
+import { updateProofResultInPr } from '../../proof/pr_body_update.js';
 import { runPrStacking } from '../../pr_stacking/runner.js';
 import { requestDraftPreparation } from '../../draft_preparation/request.js';
 import { withPlanAutoSync } from '../../plan_materialize.js';
@@ -465,8 +466,10 @@ export async function timAgent(
   let lastKnownPlan: PlanSchema | undefined;
   let planExecutor: Executor | undefined;
   let recordedBranch: string | undefined;
-  let proofGenerated = false;
+  let proofResultStored = false;
+  let proofFailuresRemain = false;
   let finalReviewSavedIssues = false;
+  let finalReviewTasksRemain = false;
   let lifecycleManager: LifecycleManager | undefined;
   let unregisterLifecycleCleanup: (() => void) | undefined;
   let lifecycleShutdownError: Error | undefined;
@@ -873,8 +876,10 @@ export async function timAgent(
           },
           summaryEnabled ? summaryCollector : undefined
         );
-        proofGenerated = batchResult?.proofGenerated ?? false;
+        proofResultStored = batchResult?.proofResultStored ?? false;
+        proofFailuresRemain = batchResult?.proofFailuresRemain ?? false;
         finalReviewSavedIssues = batchResult?.finalReviewSavedIssues ?? false;
+        finalReviewTasksRemain = batchResult?.finalReviewTasksRemain ?? false;
         return;
       } catch (err) {
         if (summaryEnabled) summaryCollector.addError(err);
@@ -1713,15 +1718,17 @@ export async function timAgent(
       let splitPrUrls: string[] | null = null;
       const autoCreateSetting = config.prCreation?.autoCreatePr ?? 'never';
       const completionStatus = lastKnownPlan.status;
+      // Proof failures set needs_review also when the plan has open tasks from the final review.
       const shouldAutoCreate =
-        (autoCreateSetting === 'always' &&
+        !finalReviewTasksRemain &&
+        ((autoCreateSetting === 'always' &&
           (completionStatus === 'done' || completionStatus === 'needs_review')) ||
-        (autoCreateSetting === 'done' &&
-          (completionStatus === 'done' ||
-            (completionStatus === 'needs_review' &&
-              finalReviewSavedIssues &&
-              getCompletionStatus(config) === 'done'))) ||
-        (autoCreateSetting === 'needs_review' && completionStatus === 'needs_review');
+          (autoCreateSetting === 'done' &&
+            (completionStatus === 'done' ||
+              (completionStatus === 'needs_review' &&
+                (finalReviewSavedIssues || proofFailuresRemain) &&
+                getCompletionStatus(config) === 'done'))) ||
+          (autoCreateSetting === 'needs_review' && completionStatus === 'needs_review'));
 
       if (shouldAutoCreate) {
         try {
@@ -1737,7 +1744,11 @@ export async function timAgent(
         }
       }
 
-      if (proofGenerated && lastKnownPlan.uuid) {
+      if (!isShuttingDown()) {
+        await updateProofResultInPr(lastKnownPlan);
+      }
+
+      if (proofResultStored && lastKnownPlan.uuid) {
         try {
           await autoUploadArtifactsToPr({
             planUuid: lastKnownPlan.uuid,
@@ -1770,6 +1781,10 @@ export async function timAgent(
               terminalInput: false,
             });
             splitPrUrls = stackingResult.prUrls;
+            if (stackingResult.ran && !isShuttingDown()) {
+              // The split agent edits the PR bodies.
+              await updateProofResultInPr(lastKnownPlan);
+            }
           }
         } catch (err) {
           warn(`Failed to split pull request into a stack: ${err as Error}`);
@@ -1777,7 +1792,7 @@ export async function timAgent(
       }
 
       // After the split, so that the review and the fix session see the final branches.
-      if (!isShuttingDown()) {
+      if (!isShuttingDown() && !finalReviewTasksRemain) {
         await requestDraftPreparation({
           plan: lastKnownPlan,
           prUrls: splitPrUrls ?? (mainPrUrl ? [mainPrUrl] : null),

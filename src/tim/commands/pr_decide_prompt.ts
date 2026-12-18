@@ -19,6 +19,7 @@ import {
   buildEndSessionInstructions,
   buildJjBookmarkConflictInstructions,
 } from './pr_fix_rebase.js';
+import { buildStackChangeSteps, formatStackedBranch } from './stack_change_steps.js';
 
 export interface PrDecidePromptInput {
   /** The PRs from the root of the stack up to the selected PR, with their open decisions. */
@@ -71,7 +72,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
       ? [
           'These other branches are stacked on the PRs above. Their own open items are not a part of this session, but you must restack such a branch when you change a branch below it:',
           '',
-          ...otherBranches.map(formatBranch),
+          ...otherBranches.map(formatStackedBranch),
           '',
         ]
       : ['No other open PRs are stacked on these PRs.', '']),
@@ -114,7 +115,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     '- After each commit, restack all branches above that branch, also the other branches of the stack. A branch is above the fix branch only when it is based on it, directly or through other branches. Do not restack a branch when no branch below it changed. Resolve the conflicts and keep the intent of both sides. If the correct resolution is not clear, ask the user.',
     "- Run the repository's formatter, type checking, linting, and the applicable tests on the changed branch before you commit. After the last restack, run the checks also on the branches above that the change can affect, and correct the code there if it is necessary.",
     '',
-    ...(usingJj ? buildJjSteps(allBranches) : buildGitSteps(allBranches)),
+    ...buildStackChangeSteps(allBranches, usingJj, 'a decision for that branch'),
     ...(usingJj ? buildJjBookmarkConflictInstructions() : []),
     '## Publish the Result',
     '',
@@ -148,10 +149,6 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
 
 function formatPr(status: PrStatusRow): string {
   return `PR #${status.pr_number} (${status.title ?? 'Untitled'}, ${status.pr_url})`;
-}
-
-function formatBranch({ headBranch, baseBranch }: StackedBranch): string {
-  return `- \`${headBranch}\` (based on \`${baseBranch}\`)`;
 }
 
 function formatThreadId(item: PrFixItem): string {
@@ -238,66 +235,6 @@ function formatNewComments(
         `- ${comment.author ?? 'unknown'} (${getPrFixAuthorType(comment.author)}), ${comment.created_at}:\n${indentBlock(comment.body ?? '(empty)', 4)}`
     )
     .join('\n');
-}
-
-const COMPARE_RULE =
-  'Before the push, examine the changed files of each branch. Each file that you changed must belong to a decision for that branch, or to a conflict or a follow-up change of the restack. If a file is on the wrong branch, move the change to the correct branch first.';
-
-const PUSH_RULE =
-  'Push all changed branches in one step. A branch that you only restacked is also a changed branch. Do not ask the user for confirmation before the push.';
-
-function buildJjSteps(branches: readonly StackedBranch[]): string[] {
-  const names = branches.map(({ headBranch }) => headBranch);
-  return [
-    '### Commands (jj)',
-    '',
-    'For each change:',
-    '',
-    '1. Start on the fix branch: `jj new "<fix branch>"`. Then make the change and run the checks.',
-    '2. Commit and move the bookmark: `jj commit -m "<message>"`, then `jj bookmark set "<fix branch>" -r @-`.',
-    '3. Restack each branch that is based directly on the fix branch: `jj rebase -s \'roots("<fix branch>".."<upper branch>")\' -d "<fix branch>"`. jj also moves the commits and the bookmarks above it.',
-    '4. Find conflicts: `jj log -r \'conflicts() & "<fix branch>"::\'`. Resolve them in the lowest commit first.',
-    '',
-    'The branches of this stack, each after the branch that it is based on:',
-    '',
-    ...branches.map(formatBranch),
-    '',
-    COMPARE_RULE,
-    '',
-    '- The files of one of your commits: `jj diff -r <commit> --name-only`.',
-    '- The files of a branch now: `jj diff --from \'fork_point("<base>" | "<branch>")\' --to "<branch>" --name-only`. For the lowest branch, use `<base>@origin` as the base.',
-    '- The files of that branch before your changes: `jj diff --from \'fork_point("<base>"@origin | "<branch>"@origin)\' --to \'"<branch>"@origin\' --name-only`.',
-    '',
-    `${PUSH_RULE} To push all branches of this stack: \`jj git push ${names.map((name) => `--bookmark "${name}"`).join(' ')}\`. This command does nothing for a branch that did not change.`,
-    '',
-  ];
-}
-
-function buildGitSteps(branches: readonly StackedBranch[]): string[] {
-  const names = branches.map(({ headBranch }) => headBranch);
-  return [
-    '### Commands (git)',
-    '',
-    'For each change:',
-    '',
-    '1. Before you change a branch, save the current commit of the fix branch and of each branch that is based on it, directly or through other branches: `git rev-parse <branch>`.',
-    '2. Check out the fix branch: `git checkout <fix branch>`. Then make the change, run the checks, and commit.',
-    '3. Restack each of those branches, in the order below: `git rebase --onto <base branch> <saved commit of the base branch> <branch>`. For each one, `<base branch>` is the branch that it is based on in the list below. Use the new version of that base branch, and its commit that you saved in step 1.',
-    '4. For a conflict, edit the files, run `git add <file>`, and then run `git rebase --continue`.',
-    '',
-    'The branches of this stack, each after the branch that it is based on:',
-    '',
-    ...branches.map(formatBranch),
-    '',
-    COMPARE_RULE,
-    '',
-    '- The files of one of your commits: `git show --name-only <commit>`.',
-    '- The files of a branch now: `git diff --name-only <base>...<branch>`. For the lowest branch, use `origin/<base>` as the base.',
-    '- The files of that branch before your changes: `git diff --name-only origin/<base>...origin/<branch>`.',
-    '',
-    `${PUSH_RULE} To push all branches of this stack: \`git push --force-with-lease origin ${names.join(' ')}\`. This command does nothing for a branch that did not change. The force option is necessary because a restack rewrites the history of a branch.`,
-    '',
-  ];
 }
 
 const RECORD_FILE_EXAMPLE = {

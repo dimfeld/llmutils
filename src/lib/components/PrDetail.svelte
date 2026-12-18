@@ -1,4 +1,8 @@
 <script lang="ts">
+  import ProofResultLabel from './proof/ProofResultLabel.svelte';
+  import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
+  import ProofChangesSection from './proof/ProofChangesSection.svelte';
+  import ProofCurrencyStatus from './proof/ProofCurrencyStatus.svelte';
   import SessionChatButton from './SessionChatButton.svelte';
   import IssueLinkButtons from './IssueLinkButtons.svelte';
   import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
@@ -955,7 +959,7 @@
         </h3>
         <ul class="space-y-1">
           {#each sortedLinkedPlans as plan (plan.planUuid)}
-            <li class="flex items-center gap-2">
+            <li class="flex flex-wrap items-center gap-2">
               <a
                 href="/projects/{projectId}/plans/{plan.planUuid}"
                 class="text-sm text-blue-600 hover:underline dark:text-blue-400"
@@ -965,7 +969,30 @@
                   {plan.title}
                 {/if}
               </a>
-              {#if plan.hasProof}
+              {#if plan.proof?.kind === 'result'}
+                <ProofCurrencyStatus
+                  planUuid={plan.planUuid}
+                  {projectId}
+                  summary={plan.proof}
+                  prUrl={pr.status.pr_url}
+                  href="/projects/{projectId}/plans/{plan.planUuid}/artifacts"
+                  title={`View proof for plan #${plan.planId}`}
+                  compact
+                />
+                <div class="w-full">
+                  <ProofChangesSection planUuid={plan.planUuid} prUrl={pr.status.pr_url} />
+                </div>
+              {:else if plan.proof && plan.proof.kind !== 'old_artifacts'}
+                <ProofSummaryLine
+                  summary={plan.proof}
+                  href="/projects/{projectId}/plans/{plan.planUuid}/artifacts"
+                  title={`View proof for plan #${plan.planId}`}
+                  compact
+                />
+              {:else if plan.hasProof}
+                {#if plan.proof}
+                  <ProofResultLabel summary={plan.proof} />
+                {/if}
                 <a
                   href="/projects/{projectId}/plans/{plan.planUuid}/artifacts"
                   class="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"

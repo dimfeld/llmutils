@@ -1,21 +1,35 @@
-import { randomUUID } from 'node:crypto';
-
+import type { TimWorkspaceCommandEnvironmentOptions } from '../../common/env.js';
+import { getCurrentBranchName, getUsingJj } from '../../common/git.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { ConsoleAdapter } from '../../logging/console.js';
 import { error, log } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
+import { executePostApplyCommand } from '../actions.js';
 import { loadEffectiveConfig } from '../configLoader.js';
+import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
 import { getAssignmentEntry } from '../db/assignment.js';
+import { getLatestProofRun } from '../db/proof_run.js';
 import { buildTimEnvironmentTemplateContext } from '../environment.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { LifecycleManager } from '../lifecycle.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { parsePlanIdFromCliArg, resolvePlanByUuid } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
-import { ProofNotConfiguredError, runProofGeneration } from '../proof/runner.js';
+import { runProofWithFixes } from '../proof/fix_loop.js';
+import {
+  formatProofResultLine,
+  getProofFailureSentence,
+  listProofFailures,
+} from '../proof/outcome.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
+import { findProofPushTarget, type ProofPushTarget } from '../proof/push_target.js';
+import { ProofNotConfiguredError } from '../proof/runner.js';
+import { isShuttingDown } from '../shutdown_state.js';
 import { getWorkspaceInfoByPath } from '../workspace/workspace_info.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
+import { prepareStackedBranches } from './pr_rebase.js';
+import { pushWorkspaceRefToRemote, setWorkspaceBookmarkToCurrent } from './workspace.js';
 
 interface RootCommandLike {
   parent?: RootCommandLike;
@@ -29,6 +43,43 @@ interface ProofCliOptions {
   model?: string;
   autoWorkspace?: boolean;
   terminalInput?: boolean;
+  fix?: boolean;
+  onlyFailed?: boolean;
+  maxFixRounds?: number;
+}
+
+/** Runs the post-apply commands. Returns the title of the command that failed, or null. */
+async function runPostApplyCommands(
+  config: TimConfig,
+  gitRoot: string,
+  timEnvironment: TimWorkspaceCommandEnvironmentOptions
+): Promise<string | null> {
+  for (const command of config.postApplyCommands ?? []) {
+    if (isShuttingDown()) {
+      return null;
+    }
+    if (!(await executePostApplyCommand(command, gitRoot, true, { timEnvironment }))) {
+      return command.title;
+    }
+  }
+  return null;
+}
+
+/** Makes sure that the fixes go on the branches of the PR, and not on a different branch. */
+async function preparePushTarget(target: ProofPushTarget, gitRoot: string): Promise<void> {
+  const currentBranch = await getCurrentBranchName(gitRoot);
+  if (currentBranch !== target.branch) {
+    throw new Error(
+      `The plan has an open PR for the branch ${target.branch}, but the current branch is ${currentBranch ?? 'not known'}. Check out ${target.branch}, or use --auto-workspace.`
+    );
+  }
+  const lowerBranches = target.stack?.slice(0, -1) ?? [];
+  const prepared = await prepareStackedBranches(gitRoot, lowerBranches, await getUsingJj(gitRoot), {
+    createGitBranches: true,
+  });
+  if (prepared.length < lowerBranches.length) {
+    throw new Error('tim was not able to prepare all branches of the split stack.');
+  }
 }
 
 function getRootOptions(command: RootCommandLike | undefined): { config?: string } {
@@ -49,6 +100,10 @@ export async function handleProofCommand(
     throw new Error('A numeric plan ID is required');
   }
 
+  if (options.maxFixRounds !== undefined && !options.fix) {
+    throw new Error('--max-fix-rounds requires --fix');
+  }
+
   const globalOpts = getRootOptions(rootCommand);
   const config = await loadEffectiveConfig(globalOpts.config);
   const planId = typeof planIdArg === 'number' ? planIdArg : parsePlanIdFromCliArg(planIdArg);
@@ -57,6 +112,13 @@ export async function handleProofCommand(
   const planUuid = context.planIdToUuid.get(planId);
   if (!planUuid) {
     throw new Error(`Plan not found: ${planId}`);
+  }
+
+  const storedRun = options.onlyFailed ? getLatestProofRun(getDatabase(), planUuid) : null;
+  const storedFailures = storedRun ? listProofFailures(storedRun.result) : [];
+  if (options.onlyFailed && storedFailures.length === 0) {
+    log('The plan has no stored proof failures.');
+    return;
   }
 
   const { plan, planPath } = await resolvePlanByUuid(planUuid, repoRoot, { context });
@@ -132,23 +194,88 @@ export async function handleProofCommand(
 
       try {
         await lifecycleManager?.startup();
-        const result = await runProofGeneration({
+        const gitRoot = workspaceMode ? workspacePath : repoRoot;
+        const pushTarget = options.fix ? findProofPushTarget(getDatabase(), plan) : undefined;
+        if (pushTarget) {
+          await preparePushTarget(pushTarget, gitRoot);
+        }
+
+        const result = await runProofWithFixes({
           planUuid,
-          gitRoot: workspaceMode ? workspacePath : repoRoot,
+          gitRoot,
           workspacePath,
           config,
-          runId: randomUUID(),
           logger,
           executor: options.executor,
           model: options.model,
           terminalInput: options.terminalInput,
+          startFromStoredResult: options.fix && options.onlyFailed,
+          selection:
+            options.onlyFailed && !options.fix
+              ? { scenarioIds: [...new Set(storedFailures.map(({ scenario }) => scenario.id))] }
+              : undefined,
+          fix: options.fix
+            ? {
+                maxFixRounds: options.maxFixRounds,
+                executor: options.executor,
+                model: options.model,
+                runPostApplyCommands: () => runPostApplyCommands(config, gitRoot, timEnvironment),
+                isShuttingDown,
+                stack: pushTarget?.stack && {
+                  branches: pushTarget.stack,
+                  tipBranch: pushTarget.branch,
+                },
+              }
+            : undefined,
         });
 
-        log(
-          `Proof generation complete: attached ${result.attachedArtifactUuids.length} artifact(s).`
-        );
-        if (result.skippedFiles.length > 0) {
-          error(`Skipped ${result.skippedFiles.length} oversized proof artifact(s).`);
+        const { lastProof, stopReason } = result;
+        const storedResult = result.run.result;
+        log(formatProofResultLine(storedResult));
+        const failureSentence = getProofFailureSentence(storedResult);
+        if (options.fix && failureSentence) {
+          log(failureSentence);
+        }
+        if (storedResult.validationError) {
+          error(storedResult.validationError);
+        }
+        if (lastProof) {
+          log(
+            `Proof generation complete: attached ${lastProof.attachedArtifactUuids.length} artifact(s).`
+          );
+          if (lastProof.skippedFiles.length > 0) {
+            error(`Skipped ${lastProof.skippedFiles.length} oversized proof artifact(s).`);
+          }
+        }
+
+        await updateProofResultInPr(plan);
+
+        if (
+          pushTarget &&
+          result.codeChanged &&
+          stopReason !== 'post_apply_failed' &&
+          stopReason !== 'shutdown'
+        ) {
+          if ((await getCurrentBranchName(gitRoot)) === pushTarget.branch) {
+            if (await getUsingJj(gitRoot)) {
+              await setWorkspaceBookmarkToCurrent(gitRoot, pushTarget.branch, '@-');
+            }
+            await pushWorkspaceRefToRemote({
+              workspacePath: gitRoot,
+              refName: pushTarget.branch,
+              forceWithLease: pushTarget.stack !== undefined,
+            });
+          } else {
+            error(`tim did not push, because ${pushTarget.branch} is not checked out.`);
+          }
+        }
+        if (result.failedPostApplyCommand) {
+          throw new Error(
+            `Required command "${result.failedPostApplyCommand}" failed after the fix.`
+          );
+        }
+        if (result.error) {
+          throw result.error;
         }
       } catch (err) {
         if (err instanceof ProofNotConfiguredError) {

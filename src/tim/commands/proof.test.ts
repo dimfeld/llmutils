@@ -6,21 +6,66 @@ import * as path from 'node:path';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting } from '../db/database.js';
 import { writePlanToDb } from '../plans.js';
-import { runProofGeneration, ProofNotConfiguredError } from '../proof/runner.js';
+import { log } from '../../logging.js';
+import {
+  ProofNotConfiguredError,
+  ProofRunError,
+  runProofGeneration,
+  type ProofResult,
+} from '../proof/runner.js';
+import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { handleProofCommand } from './proof.js';
+
+function makeProofResult(overrides: Partial<ProofResult> = {}): ProofResult {
+  return {
+    runId: 'run-test',
+    proofRun: {
+      id: 1,
+      runId: 'run-test',
+      planUuid: PLAN_UUID,
+      projectId: 1,
+      overall: 'failed',
+      result: {
+        scenarios: [
+          {
+            id: 'AS-1',
+            source: 'acceptance',
+            title: 'Scenario',
+            checks: [
+              { title: 'One', state: 'fail' },
+              { title: 'Two', state: 'pass' },
+            ],
+          },
+        ],
+      },
+      runError: null,
+      checkedCommit: null,
+      baseCommit: null,
+      patchFiles: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+    attachedArtifactUuids: ['art-1'],
+    skippedFiles: [],
+    artifactsDir: '/tmp/fake-proofs',
+    ...overrides,
+  };
+}
 
 vi.mock('../proof/runner.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../proof/runner.js')>();
   return {
     ...actual,
-    runProofGeneration: vi.fn(async () => ({
-      runId: 'run-test',
-      attachedArtifactUuids: ['art-1'],
-      skippedFiles: [],
-    })),
+    runProofGeneration: vi.fn(async () => makeProofResult()),
   };
 });
+
+vi.mock('../../logging.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../logging.js')>()),
+  log: vi.fn(),
+}));
+
+vi.mock('../proof/pr_body_update.js', () => ({ updateProofResultInPr: vi.fn(async () => {}) }));
 
 vi.mock('../workspace/workspace_setup.js', () => ({
   setupWorkspace: vi.fn(async () => ({
@@ -39,7 +84,7 @@ describe('handleProofCommand', () => {
   function makeRootCommand(): { parent: { opts: () => { config?: string } } } {
     return {
       parent: {
-        opts: () => ({ config: undefined }),
+        opts: () => ({ config: path.join(tempDir, '.tim', 'config', 'tim.yml') }),
       },
     };
   }
@@ -87,7 +132,7 @@ describe('handleProofCommand', () => {
     await fs.mkdir(path.join(tempDir, '.tim', 'config'), { recursive: true });
     await fs.writeFile(
       path.join(tempDir, '.tim', 'config', 'tim.yml'),
-      'defaultExecutor: codex-cli\nissueTracker: github\n'
+      'defaultExecutor: codex-cli\nissueTracker: github\nproofGeneration:\n  instructions: Run it\n'
     );
   });
 
@@ -161,6 +206,8 @@ describe('handleProofCommand', () => {
       [
         'defaultExecutor: codex-cli',
         'issueTracker: github',
+        'proofGeneration:',
+        '  instructions: Run it',
         'lifecycle:',
         '  commands:',
         '    - title: agent only',
@@ -198,6 +245,25 @@ describe('handleProofCommand', () => {
     await expect(
       handleProofCommand(1, { terminalInput: false }, makeRootCommand())
     ).rejects.toThrow(/proofGeneration/);
+  });
+
+  test('prints the result and does not fail when a check failed', async () => {
+    await handleProofCommand(1, { terminalInput: false }, makeRootCommand());
+    expect(log).toHaveBeenCalledWith('Proof result: Failed (1 failed, 1 passed)');
+    expect(updateProofResultInPr).toHaveBeenCalledWith(
+      expect.objectContaining({ uuid: PLAN_UUID })
+    );
+  });
+
+  test('prints the result and then fails when the executor failed', async () => {
+    vi.mocked(runProofGeneration).mockResolvedValueOnce(
+      makeProofResult({ runError: new ProofRunError(new Error('executor exploded')) })
+    );
+    await expect(
+      handleProofCommand(1, { terminalInput: false }, makeRootCommand())
+    ).rejects.toThrow(/executor exploded/);
+    expect(updateProofResultInPr).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('Proof result: Failed (1 failed, 1 passed)');
   });
 
   test('non-ProofNotConfiguredError runner failures are surfaced unchanged', async () => {

@@ -1,6 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
 import { deduplicatePrUrls } from '$common/github/identifiers.js';
+import { isProofArtifact } from '$tim/artifacts/proof.js';
+import { readLatestProofRun } from '$tim/db/proof_run.js';
+import { buildProofSummary, type ProofSummary } from '$tim/proof/summary.js';
 import { getAssignmentEntry, type AssignmentEntry } from '$tim/db/assignment.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import {
@@ -203,6 +206,8 @@ export interface PlanDetail extends EnrichedPlan {
   prStatuses: PrStatusDetailWithRequiredChecks[];
   reviewIssues: PlanSchema['reviewIssues'];
   artifacts: PlanArtifactWithTransferState[];
+  /** The newest proof result. Null when the plan has no proof run and no proof artifact. */
+  proofSummary: ProofSummary | null;
 }
 
 /** PR fields needed by the plan-detail shell before the full remote PR query resolves. */
@@ -1586,5 +1591,12 @@ export async function getPlanDetail(
     prStatuses: withRequiredCheckRollupStates(db, prStatuses),
     reviewIssues,
     artifacts,
+    proofSummary:
+      buildProofSummary(
+        readLatestProofRun(db, planUuid),
+        artifacts.some(
+          (artifact) => artifact.deletedAt === null && isProofArtifact(artifact.message)
+        )
+      ) ?? null,
   };
 }

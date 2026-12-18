@@ -283,6 +283,36 @@ describe('buildArtifactCommentBody', () => {
     expect(body).toContain(`---\n<sub>Updated at ${UPDATED_AT}</sub>`);
   });
 
+  test.each([
+    ['fence', `\`\`\`\n${`${'log line '.repeat(20)}\n`.repeat(10)}\`\`\``],
+    ['quote', `> quoted line\n>\n${`> - ${'item '.repeat(40)}\n`.repeat(10)}`.trim()],
+    ['table', `| A | B |\n| --- | --- |${`\n| ${'cell '.repeat(40)} | 2 |`.repeat(10)}`],
+  ])('uses the first part of a long report, and does not cut a %s', (_name, block) => {
+    const start = '# Proof result: Failed\n\n## Failures\n\n![shot](shot.png)';
+    const reportMarkdown = `${start}\n\n${`${block}\n\n`.repeat(40)}## Files\n\n- last file`;
+    const artifacts = [artifact({ filename: 'shot.png', mimeType: 'image/png' })];
+    const fullReportUrl = 'https://media.example.test/report/index.html?sig=abc';
+    const body = buildBody({ reportMarkdown, artifacts, fullReportUrl });
+
+    expect(body.length).toBeLessThanOrEqual(65_536);
+    expect(body.length).toBeGreaterThan(60_000);
+    expect(body).toContain('# Proof result: Failed');
+    expect(body).toContain(`![shot](${artifacts[0]!.url})`);
+    expect(body).toContain(
+      `${block}\n\n> This comment shows only the first part of the report, because the complete report is too long. [View the complete report](${fullReportUrl}).`
+    );
+    expect(body).not.toContain('last file');
+    expect(body).toContain(`---\n<sub>Updated at ${UPDATED_AT}</sub>`);
+  });
+
+  test('does not end the first part of a long report with a heading', () => {
+    const body = buildBody({
+      reportMarkdown: `# Report\n\nSummary.\n\n## Failures\n\n${'long line\n'.repeat(8000)}`,
+    });
+    expect(body).toContain('Summary.\n\n> This comment shows only the first part');
+    expect(body).not.toContain('## Failures');
+  });
+
   test('truncates artifact list with a notice when even the links-only body exceeds 65 KB', () => {
     // Create enough artifacts with long URLs to blow past 65 KB even in links-only mode.
     const longUrl = `https://media.example.test/${'a'.repeat(500)}.png?sig=abc`;

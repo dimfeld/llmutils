@@ -684,6 +684,43 @@ export async function spawnProofProcess(planId: number, cwd: string): Promise<Sp
   );
 }
 
+/** Starts `tim proof --fix --only-failed`, which begins with a fix session for the stored failures. */
+export async function spawnProofFixProcess(
+  planId: number,
+  cwd: string
+): Promise<SpawnProcessResult> {
+  return spawnPlanTimProcess(
+    describeTarget('plan', planId),
+    planId,
+    ['proof', String(planId), '--fix', '--only-failed', '--auto-workspace', '--no-terminal-input'],
+    cwd
+  );
+}
+
+/**
+ * Starts `tim proof --fix --max-fix-rounds 1` for the proof step of a draft preparation. It runs
+ * proof again, and starts at most one fix session.
+ */
+export async function spawnDraftPreparationProofProcess(
+  planId: number,
+  cwd: string
+): Promise<SpawnProcessResult> {
+  return spawnPlanTimProcess(
+    describeTarget('plan', planId),
+    planId,
+    [
+      'proof',
+      String(planId),
+      '--fix',
+      '--max-fix-rounds',
+      '1',
+      '--auto-workspace',
+      '--no-terminal-input',
+    ],
+    cwd
+  );
+}
+
 export async function spawnUploadArtifactsProcess(
   planId: number,
   cwd: string

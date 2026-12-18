@@ -17,12 +17,12 @@ import {
   DEFAULT_EXECUTOR,
   defaultModelForExecutor,
 } from '../executors/index.js';
+import { buildAllowedToolsOptions } from '../executors/allowed_tools.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
 import type { PlanSchema } from '../planSchema.js';
 import { generateDiffForReview } from '../review_diff.js';
 import { countChangedLines } from './changed_lines.js';
 
-const CLAUDE_CODE_EXECUTOR_NAME = 'claude-code';
 const PR_STACKING_ALLOWED_BASH_TOOLS = [
   'Bash(git:*)',
   'Bash(jj:*)',
@@ -136,7 +136,7 @@ export function buildPrStackingPrompt(options: PrStackingPromptOptions): string 
     '- Give each pull request a focused title and a detailed body for only its slice. Both the overall stack description and the current slice description must explain why the change is needed and how it works, not only what it changes. Use the plan context as a source for this explanation when helpful. In every pull-request description, explain the goal of the complete stack, how this pull request contributes to that goal, and what remains to be implemented in higher slices.',
     '- Every new lower-slice pull-request body must include these sections, written for that slice only:',
     ...buildPrBodySectionGuidance('slice').map((line) => `  ${line}`),
-    '- Do not put plan-wide sections, such as Manual Testing Runbooks or the plan-level "Out of scope" subsection, in lower-slice pull requests. Keep those sections in the original top pull request, because it completes the plan. In the original pull request, update the Summary, Changes, and Decisions sections so that they describe only its slice.',
+    '- Do not put plan-wide sections, such as the plan-level "Out of scope" subsection, or the proof result between the `<!-- tim:proof-` markers in lower-slice pull requests. Keep them in the original top pull request, because it completes the plan. In the original pull request, update the Summary, Changes, and Decisions sections so that they describe only its slice.',
     '- Add or update a clearly marked "Split" section in every pull-request body. It must list the complete stack in merge order, identify the current pull request, link the other pull requests, state each slice scope, and explain that reviewers should start at the bottom. If a previous "Stack" section lists this same split, rename that section to "Split". Preserve useful existing body content.',
     '- In every intermediate pull-request description, refer to related issues with language such as "Related to ISSUE". Do not use "Closes", "Fixes", or other issue-closing keywords in intermediate descriptions, so the issue stays open until the complete stack is merged. The existing top pull request may keep its current issue-closing language.',
     '- After all pull requests exist, verify each head branch, base branch, draft state, title, and body with `gh pr view`.',
@@ -315,23 +315,11 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
       options.repoPath ?? options.baseDir
     ),
   };
-  const executorOptions =
-    executorName === CLAUDE_CODE_EXECUTOR_NAME
-      ? {
-          allowedTools: [
-            ...new Set([
-              ...((options.config.executors as Record<string, any>)?.[CLAUDE_CODE_EXECUTOR_NAME]
-                ?.allowedTools ?? []),
-              ...PR_STACKING_ALLOWED_BASH_TOOLS,
-            ]),
-          ],
-        }
-      : {};
   const executor = buildExecutorAndLog(
     executorName,
     sharedExecutorOptions,
     options.config,
-    executorOptions
+    buildAllowedToolsOptions(executorName, options.config, PR_STACKING_ALLOWED_BASH_TOOLS)
   );
   const prompt = buildPrStackingPrompt({
     plan: options.plan,

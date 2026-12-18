@@ -351,7 +351,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(85);
+    expect(version?.version).toBe(88);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -754,7 +754,7 @@ describe('tim db/database', () => {
         revision: 9,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 85 }
+        { version: 88 }
       );
       expect(
         db
@@ -828,6 +828,59 @@ describe('tim db/database', () => {
     }
   });
 
+  test('runMigrations v86 keeps the draft preparations and accepts the proving state', () => {
+    const db = new Database(':memory:');
+    try {
+      runMigrations(db);
+      const project = getOrCreateProject(db, 'draft-preparation-migration');
+      const prStatusId = Number(
+        db
+          .prepare(
+            `INSERT INTO pr_status (pr_url, owner, repo, pr_number, state, draft, last_fetched_at)
+             VALUES ('https://github.com/example/repo/pull/1', 'example', 'repo', 1, 'open', 1,
+               '2026-12-17T00:00:00.000Z')`
+          )
+          .run().lastInsertRowid
+      );
+      db.prepare(
+        `INSERT INTO pr_draft_preparation
+           (pr_status_id, project_id, plan_uuid, batch_id, state, error, agent_ended_at,
+            review_attempts, fix_started_at, prepared_at, updated_at)
+         VALUES (?, ?, 'plan', 'batch', 'failed', 'Boom', '2026-12-17T01:00:00.000Z', 2,
+           '2026-12-17T02:00:00.000Z', NULL, '2026-12-17T03:00:00.000Z')`
+      ).run(prStatusId, project.id);
+      const before = db.query('SELECT * FROM pr_draft_preparation').get() as Record<
+        string,
+        unknown
+      >;
+
+      db.run('UPDATE schema_version SET version = 85');
+      runMigrations(db);
+
+      expect(db.query('SELECT * FROM pr_draft_preparation').get()).toEqual({
+        ...before,
+        proof_started_at: null,
+      });
+      db.run(
+        `UPDATE pr_draft_preparation SET state = 'proving', proof_started_at = '2026-12-17T04:00:00.000Z'`
+      );
+      expect(db.query('SELECT state FROM pr_draft_preparation').get()).toEqual({
+        state: 'proving',
+      });
+      expect(() => db.run(`UPDATE pr_draft_preparation SET state = 'invalid'`)).toThrow();
+      expect(
+        db
+          .query(
+            `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_draft_preparation' AND name NOT LIKE 'sqlite_%'`
+          )
+          .all()
+      ).toEqual([{ name: 'idx_pr_draft_preparation_batch' }]);
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close(false);
+    }
+  });
+
   test('runMigrations v63 seeds the sync origin watermark from terminal operations', () => {
     const db = new Database(':memory:');
     try {
@@ -872,7 +925,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(85);
+    expect(version?.version).toBe(88);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1004,7 +1057,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(85);
+      expect(schemaVersion?.version).toBe(88);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1155,7 +1208,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(85);
+      expect(schemaVersion?.version).toBe(88);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1476,7 +1529,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(85);
+      ).toBe(88);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1742,7 +1795,7 @@ describe('tim db/database', () => {
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 85 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 88 }]);
     } finally {
       db.close(false);
     }
@@ -2082,7 +2135,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(85);
+      ).toBe(88);
 
       const syncOperationColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('sync_operation')")

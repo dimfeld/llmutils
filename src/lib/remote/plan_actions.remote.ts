@@ -25,13 +25,19 @@ import {
   spawnPrStackProcess,
   spawnPlanReviewGuideProcess,
   spawnReviewProcess,
+  spawnProofFixProcess,
   spawnProofProcess,
   spawnUploadArtifactsProcess,
   spawnAutoreviewProcess,
   spawnShellProcess,
 } from '$lib/server/plan_actions.js';
 import { isPlanEligibleForMerge } from '$lib/utils/merge_eligibility.js';
-import { isPlanEligibleForProof, isProofConfigured } from '$lib/utils/proof_eligibility.js';
+import {
+  hasFixableProofFailures,
+  isPlanEligibleForProof,
+  isProofConfigured,
+} from '$lib/utils/proof_eligibility.js';
+import { loadProofStatus } from '$lib/server/proof_currency.js';
 import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
 import { getSessionManager } from '$lib/server/session_context.js';
@@ -630,6 +636,38 @@ export const startProof = command(startProofSchema, async ({ planUuid }) => {
     (plan): plan is PlanDetailResult => isPlanEligibleForProof(plan, projectConfig),
     'Plan is not eligible for proof generation',
     spawnProofProcess
+  );
+});
+
+const startProofFixSchema = z.object({
+  planUuid: z.string().min(1),
+});
+
+/** Starts a fix session for the stored proof failures, and then proof for the failed scenarios. */
+export const startProofFix = command(startProofFixSchema, async ({ planUuid }) => {
+  const { db } = await getServerContext();
+  const planRow = getPlanByUuid(db, planUuid);
+  if (!planRow) {
+    error(404, 'Plan not found');
+  }
+
+  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
+  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
+  if (!isProofConfigured(projectConfig)) {
+    error(400, 'Proof generation is not configured for this project');
+  }
+  // A failure that the user accepted by hand does not start a fix session.
+  const proof = await loadProofStatus(db, { planUuid });
+  if (!hasFixableProofFailures(proof)) {
+    error(400, 'The plan has no stored proof failures that a fix session can work on');
+  }
+
+  return launchTimCommand(
+    'proof --fix',
+    planUuid,
+    (plan): plan is PlanDetailResult => isPlanEligibleForProof(plan, projectConfig),
+    'Plan is not eligible for proof generation',
+    spawnProofFixProcess
   );
 });
 

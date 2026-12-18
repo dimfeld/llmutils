@@ -9,6 +9,7 @@ import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { insertArtifact } from '$tim/db/artifact.js';
+import { insertProofRun } from '$tim/db/proof_run.js';
 import { upsertPendingTransfer, markTransferSucceeded } from '$tim/db/artifact_transfer.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -2028,6 +2029,76 @@ describe('lib/server/db_queries', () => {
       const detail = await getPlanDetail(db, 'plan-parent');
       expect(detail).not.toBeNull();
       expect(detail?.artifacts).toEqual([]);
+      expect(detail?.proofSummary).toBeNull();
+    });
+
+    test('getPlanDetail has the newest proof result', async () => {
+      const insert = (runId: string, state: 'pass' | 'fail'): void => {
+        insertProofRun(db, {
+          runId,
+          planUuid: 'plan-parent',
+          projectId,
+          overall: state === 'pass' ? 'passed' : 'failed',
+          result: {
+            scenarios: [
+              { id: 'AS-1', source: 'acceptance', title: 'One', checks: [{ title: 'A', state }] },
+            ],
+            fixLoop: { sessions: 2, stopReason: 'limit' },
+          },
+          checkedCommit: null,
+          baseCommit: null,
+        });
+      };
+      insert('run-1', 'pass');
+      insert('run-2', 'fail');
+
+      const detail = await getPlanDetail(db, 'plan-parent');
+      expect(detail?.proofSummary).toMatchObject({
+        kind: 'result',
+        runId: 'run-2',
+        overall: 'failed',
+        counts: { fail: 1, pass: 0, not_verified: 0, outdated: 0 },
+        fixSessions: 2,
+        fixableFailures: 1,
+        failureSentence: expect.stringContaining('It ran 2 fix sessions'),
+      });
+    });
+
+    test('getPlanDetail says when the newest proof result is not readable', async () => {
+      const run = insertProofRun(db, {
+        runId: 'run-broken',
+        planUuid: 'plan-parent',
+        projectId,
+        overall: 'passed',
+        result: { scenarios: [] },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      db.prepare("UPDATE proof_run SET result_json = '{' WHERE id = ?").run(run.id);
+
+      const detail = await getPlanDetail(db, 'plan-parent');
+      expect(detail?.proofSummary).toEqual({
+        kind: 'unreadable',
+        runId: 'run-broken',
+        createdAt: run.createdAt,
+      });
+    });
+
+    test('getPlanDetail marks proof artifacts without a stored result', async () => {
+      insertArtifact(db, {
+        uuid: 'aaaaaaaa-0000-4000-8000-0000000000aa',
+        planUuid: 'plan-parent',
+        projectUuid: 'test-project-uuid',
+        filename: 'report.md',
+        mimeType: 'text/markdown',
+        size: 5,
+        sha256: 'abc123',
+        storagePath: path.join(artifactTempDir, 'data', 'artifacts', 'report.md'),
+        message: 'tim-proof:old run',
+      });
+
+      const detail = await getPlanDetail(db, 'plan-parent');
+      expect(detail?.proofSummary).toEqual({ kind: 'old_artifacts' });
     });
 
     test('getPlanDetail returns active artifacts for a plan', async () => {
