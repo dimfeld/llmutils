@@ -3,12 +3,16 @@ import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import '../../routes/layout.css';
 import type { PrDiff, PrDiffTarget } from '$lib/remote/pr_diff.remote.js';
+import type { StackDiffPr } from '$lib/server/pr_stack_diff.js';
 import type { SessionData } from '$lib/types/session.js';
 
 const PR_URL = 'https://github.com/example/repo/pull/42';
 
 const mocks = vi.hoisted(() => ({
   getPrDiffTarget: vi.fn(),
+  getPrStackDiffTarget: vi.fn(),
+  getPrStackDiff: vi.fn(),
+  refreshStack: vi.fn(async () => {}),
   refreshTarget: vi.fn(async () => {}),
   refreshThreads: vi.fn(async () => {}),
   refreshSinglePrStatus: vi.fn(async () => ({ success: true })),
@@ -50,6 +54,8 @@ vi.mock('$lib/remote/pr_status.remote.js', () => ({
 }));
 vi.mock('$lib/remote/pr_diff.remote.js', () => ({
   getPrDiffTarget: mocks.getPrDiffTarget,
+  getPrStackDiffTarget: mocks.getPrStackDiffTarget,
+  getPrStackDiff: mocks.getPrStackDiff,
   getPrDiff: () => ({ current: diff }),
   getPrDraftReviews: () => ({ current: [] }),
   openPrDraftReview: vi.fn(),
@@ -95,6 +101,28 @@ const target: PrDiffTarget = {
   isOwnPr: true,
 };
 
+const stackDiff: PrDiff = {
+  headSha: 'c'.repeat(40),
+  files: [
+    ...diff.files,
+    {
+      ...diff.files[0],
+      path: 'src/b.ts',
+      patch: '--- /dev/null\n+++ b/src/b.ts\n@@ -0,0 +1,1 @@\n+two\n',
+      patchHash: 'hash-b',
+    },
+  ],
+  viewedPaths: [],
+};
+
+const BOTTOM_URL = 'https://github.com/example/repo/pull/41';
+const TIP_URL = 'https://github.com/example/repo/pull/43';
+const stackPrs: StackDiffPr[] = [
+  { prUrl: BOTTOM_URL, prNumber: 41, title: 'Bottom', headSha: 'b'.repeat(40) },
+  { prUrl: PR_URL, prNumber: 42, title: 'Middle', headSha: diff.headSha },
+  { prUrl: TIP_URL, prNumber: 43, title: 'Tip', headSha: stackDiff.headSha },
+];
+
 let sessionCount = 0;
 
 function renderSession(sessionInfo: Partial<SessionData['sessionInfo']> = {}): void {
@@ -133,6 +161,11 @@ describe('PR diff in a session', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.getPrDiffTarget.mockReturnValue({ current: target, refresh: mocks.refreshTarget });
+    mocks.getPrStackDiffTarget.mockReturnValue({
+      current: [{ prUrl: PR_URL, prNumber: 42, title: 'Middle', headSha: diff.headSha }],
+      refresh: mocks.refreshStack,
+    });
+    mocks.getPrStackDiff.mockReturnValue({ current: stackDiff, refresh: vi.fn() });
     await page.viewport(1400, 800);
   });
 
@@ -243,6 +276,61 @@ describe('PR diff in a session', () => {
     renderSession();
     await diffButton().click();
     await expect.element(diffPane()).toHaveTextContent('Refresh the PR to see the diff');
+  });
+
+  test('has no stack selector when the PR is not in a stack', async () => {
+    renderSession();
+    await diffButton().click();
+    await expect.poll(shownFiles, { timeout: 10_000 }).toBe(1);
+    await expect
+      .element(page.getByRole('combobox', { name: 'Diff to show' }))
+      .not.toBeInTheDocument();
+    expect(mocks.getPrStackDiff).not.toHaveBeenCalled();
+  });
+
+  test('shows the read-only diff of the whole stack and can switch to one PR', async () => {
+    mocks.getPrStackDiffTarget.mockReturnValue({ current: stackPrs, refresh: mocks.refreshStack });
+    renderSession({ command: 'pr-decide', interactive: true });
+    await diffButton().click();
+
+    await expect.element(diffPane()).toHaveTextContent('Stack diff');
+    await expect.poll(shownFiles, { timeout: 10_000 }).toBe(2);
+    expect(mocks.getPrStackDiff).toHaveBeenCalledWith({
+      bottomPrUrl: BOTTOM_URL,
+      tipPrUrl: TIP_URL,
+      headSha: stackDiff.headSha,
+    });
+    expect(mocks.getPrDiffTarget).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByRole('button', { name: /Submit review/ }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText('Viewed', { exact: true })).not.toBeInTheDocument();
+
+    await page.getByRole('combobox', { name: 'Diff to show' }).selectOptions('#42 Middle');
+    await expect.element(diffPane()).toHaveTextContent('PR #42 diff');
+    await expect.poll(shownFiles).toBe(1);
+    expect(mocks.getPrDiffTarget).toHaveBeenCalledWith({ prUrl: PR_URL });
+    await expect.element(page.getByRole('button', { name: /Submit review/ })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Refresh PR from GitHub' }).click();
+    await expect.poll(() => mocks.refreshSinglePrStatus.mock.calls.length).toBe(1);
+    expect(mocks.refreshSinglePrStatus).toHaveBeenCalledWith({ prUrl: PR_URL });
+
+    await page.getByRole('combobox', { name: 'Diff to show' }).selectOptions('Whole stack (3 PRs)');
+    await expect.poll(shownFiles).toBe(2);
+    await page.getByRole('button', { name: 'Refresh PR from GitHub' }).click();
+    await expect.poll(() => mocks.refreshSinglePrStatus.mock.calls.length).toBe(4);
+  });
+
+  test('refreshes the stack after an update of any PR in it', async () => {
+    mocks.getPrStackDiffTarget.mockReturnValue({ current: stackPrs, refresh: mocks.refreshStack });
+    renderSession();
+    await diffButton().click();
+    await expect.element(diffPane()).toHaveTextContent('Stack diff');
+    for (const listener of mocks.listeners) {
+      listener('pr:updated', { prUrls: [TIP_URL], projectIds: [1] });
+    }
+    expect(mocks.refreshStack).toHaveBeenCalledTimes(1);
   });
 
   test('has no button when the session has no PR', async () => {

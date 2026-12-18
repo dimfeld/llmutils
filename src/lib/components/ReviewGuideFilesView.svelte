@@ -62,7 +62,8 @@
     customAnnotation?: Snippet<[string]>;
     viewedFiles: ReadonlySet<string>;
     diffStyle: 'unified' | 'split';
-    onToggleViewed: (path: string, viewed: boolean) => void;
+    /** Leave it out to hide the viewed controls. */
+    onToggleViewed?: (path: string, viewed: boolean) => void;
     onJumpToSection?: (slug: string) => void;
     onIssueClick?: (issueId: number) => void;
     /** Files that start closed. */
@@ -195,7 +196,7 @@
       target = paths.slice(paths.indexOf(path) + 1).find((next) => !viewedFiles.has(next)) ?? path;
     }
     delete openOverrides[path];
-    onToggleViewed(path, viewed);
+    onToggleViewed?.(path, viewed);
     if (target == null) return;
     await tick();
     scrollToFile(target);
@@ -289,10 +290,12 @@
         Only files with changes not in the guide
       </label>
     {/if}
-    <label class="inline-flex items-center gap-1.5">
-      <input type="checkbox" bind:checked={hideViewed} />
-      Hide viewed files
-    </label>
+    {#if onToggleViewed}
+      <label class="inline-flex items-center gap-1.5">
+        <input type="checkbox" bind:checked={hideViewed} />
+        Hide viewed files
+      </label>
+    {/if}
   </div>
 
   {#snippet fileAnnotation(annotation: DiffLineAnnotation<unknown>)}
@@ -392,14 +395,16 @@
                 </span>
               {/if}
             {/if}
-            <label class="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={viewed}
-                onchange={(event) => void toggleViewed(path, event.currentTarget.checked)}
-              />
-              Viewed
-            </label>
+            {#if onToggleViewed}
+              <label class="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={viewed}
+                  onchange={(event) => void toggleViewed(path, event.currentTarget.checked)}
+                />
+                Viewed
+              </label>
+            {/if}
           </div>
         </div>
         {#if fileCoverage && fileCoverage.sectionSlugs.length > 0}

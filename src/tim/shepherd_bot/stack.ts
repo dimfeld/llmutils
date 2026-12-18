@@ -122,6 +122,31 @@ export function getStackPathToPr<T extends StackablePr>(
   return path;
 }
 
+/**
+ * The PRs from the root of the stack up to `prNumber`, and then up through the PRs above it
+ * while each PR has exactly one PR stacked on it. At a fork the list stops, because no single tip
+ * is above it. Empty when the PR is not in the stack.
+ */
+export function getLinearStackThroughPr<T extends StackablePr>(
+  stack: readonly PrStackEntry<T>[],
+  prNumber: number
+): T[] {
+  const path = getStackPathToPr(stack, prNumber);
+  const seen = new Set(path);
+  let current = path.at(-1);
+  while (current) {
+    const headBranch = current.status.head_branch;
+    const children = headBranch
+      ? stack.filter((entry) => entry.pr.status.base_branch === headBranch)
+      : [];
+    if (children.length !== 1 || seen.has(children[0].pr)) break;
+    current = children[0].pr;
+    seen.add(current);
+    path.push(current);
+  }
+  return path;
+}
+
 export interface StackedBranch {
   headBranch: string;
   baseBranch: string;

@@ -71,6 +71,8 @@
     active?: boolean;
     /** The thread to show, from the URL. */
     focusThreadId?: string | null;
+    /** Show only the diff: no comments, no review, and no viewed marks. */
+    readOnly?: boolean;
   }
 
   let {
@@ -86,6 +88,7 @@
     planUuid,
     active = true,
     focusThreadId = null,
+    readOnly = false,
   }: Props = $props();
 
   /** The id of a draft comment in the diff. Thread ids are from GitHub and have no colon. */
@@ -408,77 +411,79 @@
 <div class="@container flex min-h-0 flex-1 flex-col">
   <div class="mb-2 flex shrink-0 flex-wrap items-center gap-2">
     <DiffStyleToggle bind:diffStyle />
-    <button
-      type="button"
-      class={filterButtonClass(onlyMine)}
-      aria-pressed={onlyMine}
-      disabled={!username}
-      title={username
-        ? 'Show only the threads where you commented'
-        : 'Set a username to use this filter'}
-      onclick={toggleOnlyMine}
-    >
-      My comments{username ? ` (${myThreadCount})` : ''}
-    </button>
-    <button
-      type="button"
-      class={filterButtonClass(hideResolved)}
-      aria-pressed={hideResolved}
-      onclick={() => (hideResolved = !hideResolved)}
-    >
-      Hide resolved
-    </button>
-    <div class="ml-auto flex items-center gap-1" role="group" aria-label="Go between comments">
-      <span class="mr-1 text-xs text-muted-foreground tabular-nums">
-        {#if placedThreads.length === 0}
-          No comments
+    {#if !readOnly}
+      <button
+        type="button"
+        class={filterButtonClass(onlyMine)}
+        aria-pressed={onlyMine}
+        disabled={!username}
+        title={username
+          ? 'Show only the threads where you commented'
+          : 'Set a username to use this filter'}
+        onclick={toggleOnlyMine}
+      >
+        My comments{username ? ` (${myThreadCount})` : ''}
+      </button>
+      <button
+        type="button"
+        class={filterButtonClass(hideResolved)}
+        aria-pressed={hideResolved}
+        onclick={() => (hideResolved = !hideResolved)}
+      >
+        Hide resolved
+      </button>
+      <div class="ml-auto flex items-center gap-1" role="group" aria-label="Go between comments">
+        <span class="mr-1 text-xs text-muted-foreground tabular-nums">
+          {#if placedThreads.length === 0}
+            No comments
+          {:else}
+            Comment {currentIndex === -1 ? '–' : currentIndex + 1} of {placedThreads.length}
+          {/if}
+        </span>
+        <button
+          type="button"
+          class={stepButtonClass}
+          aria-label="Previous comment"
+          title="Previous comment (p)"
+          disabled={placedThreads.length === 0 || currentIndex === 0}
+          onclick={() => stepThread(-1)}
+        >
+          <ChevronUp class="size-4" />
+        </button>
+        <button
+          type="button"
+          class={stepButtonClass}
+          aria-label="Next comment"
+          title="Next comment (n)"
+          disabled={placedThreads.length === 0 || currentIndex === placedThreads.length - 1}
+          onclick={() => stepThread(1)}
+        >
+          <ChevronDown class="size-4" />
+        </button>
+      </div>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+        onclick={() => void openSubmitDialog()}
+      >
+        <Send class="size-3.5" />
+        Submit review{draftComments.length > 0 ? ` (${draftComments.length})` : ''}
+      </button>
+      <button
+        type="button"
+        class="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+        aria-expanded={commentListOpen}
+        title={commentListOpen ? 'Hide the comment list' : 'Show the comment list'}
+        onclick={() => (commentListOpen = !commentListOpen)}
+      >
+        {#if commentListOpen}
+          <PanelRightClose class="size-4" />
         {:else}
-          Comment {currentIndex === -1 ? '–' : currentIndex + 1} of {placedThreads.length}
+          <PanelRightOpen class="size-4" />
         {/if}
-      </span>
-      <button
-        type="button"
-        class={stepButtonClass}
-        aria-label="Previous comment"
-        title="Previous comment (p)"
-        disabled={placedThreads.length === 0 || currentIndex === 0}
-        onclick={() => stepThread(-1)}
-      >
-        <ChevronUp class="size-4" />
+        Comments
       </button>
-      <button
-        type="button"
-        class={stepButtonClass}
-        aria-label="Next comment"
-        title="Next comment (n)"
-        disabled={placedThreads.length === 0 || currentIndex === placedThreads.length - 1}
-        onclick={() => stepThread(1)}
-      >
-        <ChevronDown class="size-4" />
-      </button>
-    </div>
-    <button
-      type="button"
-      class="inline-flex items-center gap-1.5 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700"
-      onclick={() => void openSubmitDialog()}
-    >
-      <Send class="size-3.5" />
-      Submit review{draftComments.length > 0 ? ` (${draftComments.length})` : ''}
-    </button>
-    <button
-      type="button"
-      class="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-      aria-expanded={commentListOpen}
-      title={commentListOpen ? 'Hide the comment list' : 'Show the comment list'}
-      onclick={() => (commentListOpen = !commentListOpen)}
-    >
-      {#if commentListOpen}
-        <PanelRightClose class="size-4" />
-      {:else}
-        <PanelRightOpen class="size-4" />
-      {/if}
-      Comments
-    </button>
+    {/if}
   </div>
 
   <Splitpanes theme="tim-split" class="min-h-0 flex-1">
@@ -527,9 +532,9 @@
             closedByDefault={largeFiles}
             customAnnotations={annotations}
             customAnnotation={commentAnnotation}
-            onAddComment={(path, range) => void addComment(path, range)}
+            onAddComment={readOnly ? undefined : (path, range) => void addComment(path, range)}
             {diffStyle}
-            onToggleViewed={setViewed}
+            onToggleViewed={readOnly ? undefined : setViewed}
           />
           {#if threadsOutsideDiff.length + draftsOutsideDiff.length > 0}
             <section class="pb-6" aria-label="Comments outside the diff">
@@ -555,7 +560,7 @@
       </div>
     </Pane>
 
-    {#if commentListOpen}
+    {#if commentListOpen && !readOnly}
       <Pane size={25} minSize={12}>
         <div bind:this={threadSidebar} class="h-full overflow-y-auto pl-3">
           {#if placedDrafts.length > 0}

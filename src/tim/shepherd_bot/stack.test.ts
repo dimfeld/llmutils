@@ -5,6 +5,7 @@ import type { PrStackEntry, StackablePr } from '../../lib/utils/pr_shepherd.js';
 import { upsertBranchMergeRequirements } from '../db/branch_merge_requirements.js';
 import { openDatabase } from '../db/database.js';
 import {
+  getLinearStackThroughPr,
   getStackedBranchesAbovePr,
   getStackedBranchesOutsidePath,
   loadOpenStacksForRepo,
@@ -50,6 +51,37 @@ describe('getStackedBranchesAbovePr', () => {
     expect(getStackedBranchesAbovePr(stack, 3)).toEqual([]);
     expect(getStackedBranchesAbovePr(stack, 99)).toEqual([]);
     expect(getStackedBranchesAbovePr([], 1)).toEqual([]);
+  });
+});
+
+describe('getLinearStackThroughPr', () => {
+  const numbers = (prs: StackablePr[]): number[] => prs.map((pr) => pr.status.pr_number);
+
+  test('returns the full linear stack from any PR in it', () => {
+    const stack = [entry(1, 'a', 'main', 0), entry(2, 'b', 'a', 1), entry(3, 'c', 'b', 2)];
+    expect(numbers(getLinearStackThroughPr(stack, 1))).toEqual([1, 2, 3]);
+    expect(numbers(getLinearStackThroughPr(stack, 2))).toEqual([1, 2, 3]);
+    expect(numbers(getLinearStackThroughPr(stack, 3))).toEqual([1, 2, 3]);
+  });
+
+  test('stops below a fork and leaves out siblings', () => {
+    // main <- a (1) <- b (2) <- c (3), a <- d (4), and c <- e (5), c <- f (6)
+    const stack = [
+      entry(1, 'a', 'main', 0),
+      entry(2, 'b', 'a', 1),
+      entry(3, 'c', 'b', 2),
+      entry(5, 'e', 'c', 3),
+      entry(6, 'f', 'c', 3),
+      entry(4, 'd', 'a', 1),
+    ];
+    expect(numbers(getLinearStackThroughPr(stack, 1))).toEqual([1]);
+    expect(numbers(getLinearStackThroughPr(stack, 2))).toEqual([1, 2, 3]);
+    expect(numbers(getLinearStackThroughPr(stack, 4))).toEqual([1, 4]);
+    expect(numbers(getLinearStackThroughPr(stack, 5))).toEqual([1, 2, 3, 5]);
+  });
+
+  test('returns nothing for a PR that is not in the stack', () => {
+    expect(getLinearStackThroughPr([entry(1, 'a', 'main', 0)], 99)).toEqual([]);
   });
 });
 

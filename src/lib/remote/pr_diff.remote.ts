@@ -9,6 +9,7 @@ import { getGitHubUsername } from '$common/github/user.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
 import { getServerContext } from '$lib/server/init.js';
 import { loadPrDiff, type PrDiffFile } from '$lib/server/pr_diff.js';
+import { getStackDiffPrs, type StackDiffPr } from '$lib/server/pr_stack_diff.js';
 import { getPrStatusByUrl, type PrStatusRow } from '$tim/db/pr_status.js';
 import { getPrViewedFiles, setPrFileViewed as storePrFileViewed } from '$tim/db/pr_viewed_file.js';
 import { getProject } from '$tim/db/project.js';
@@ -100,6 +101,56 @@ export const getPrDiff = query(prDiffSchema, async ({ prUrl, headSha }): Promise
       .map((file) => file.path),
   };
 });
+
+/**
+ * The PRs of the linear stack that contains the PR, bottom first. Only the PR itself when it is
+ * not in a stack. Null when the PR is not cached.
+ */
+export const getPrStackDiffTarget = query(
+  z.object({ prUrl: z.string().url() }),
+  async ({ prUrl }): Promise<StackDiffPr[] | null> => {
+    const { db } = await getServerContext();
+    return getStackDiffPrs(db, prUrl);
+  }
+);
+
+/**
+ * The combined diff of a stack: from the base of the bottom PR to one head commit of the tip PR.
+ * It is read-only, so it has no viewed marks.
+ */
+export const getPrStackDiff = query(
+  z.object({
+    bottomPrUrl: z.string().url(),
+    tipPrUrl: z.string().url(),
+    headSha: z.string().regex(/^[0-9a-f]{40,64}$/),
+  }),
+  async ({ bottomPrUrl, tipPrUrl, headSha }): Promise<PrDiff> => {
+    const { db } = await getServerContext();
+    const bottom = requirePrStatus(db, bottomPrUrl);
+    const tip = requirePrStatus(db, tipPrUrl);
+    if (
+      bottom.owner.toLowerCase() !== tip.owner.toLowerCase() ||
+      bottom.repo.toLowerCase() !== tip.repo.toLowerCase()
+    ) {
+      error(400, 'The PRs of a stack must be in the same repository');
+    }
+    const project = getProject(db, constructGitHubRepositoryId(tip.owner, tip.repo));
+
+    try {
+      const files = await loadPrDiff({
+        gitRoot: project ? getPreferredProjectGitRoot(db, project.id) : null,
+        owner: tip.owner,
+        repo: tip.repo,
+        baseSha: bottom.base_sha,
+        baseBranch: bottom.base_branch,
+        headSha,
+      });
+      return { headSha, files, viewedPaths: [] };
+    } catch (err) {
+      error(502, err instanceof Error ? err.message : String(err));
+    }
+  }
+);
 
 /** Comments that the user wrote on the diff at one commit and did not send to GitHub yet. */
 export interface PrDraftReview {
