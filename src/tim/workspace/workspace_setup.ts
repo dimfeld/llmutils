@@ -61,6 +61,11 @@ export interface WorkspaceSetupOptions {
   branchName?: string;
   createBranch?: boolean;
   allowPrimaryWorkspaceWhenLocked?: boolean;
+  /**
+   * Does not write the base branch and the base commit to the plan. For a checkout that is not the
+   * branch of the plan, such as the branch of a child plan for an epic.
+   */
+  skipBaseTracking?: boolean;
 }
 
 export interface WorkspaceSetupResult {
@@ -644,18 +649,20 @@ export async function setupWorkspace(
           planFile = workspace.planFilePathInWorkspace ?? workspacePlanFile ?? planFile;
         }
 
-        const trunkBranch = await getTrunkBranch(workspace.path);
-        await updateBaseCommitTracking({
-          baseDir: workspace.path,
-          config,
-          planId: options.planId,
-          planUuid: planData?.uuid ?? options.planUuid,
-          planBranch: branchName,
-          baseBranch,
-          baseBranchSource,
-          trunkBranch,
-          isJj: workspaceIsJj,
-        });
+        if (!options.skipBaseTracking) {
+          const trunkBranch = await getTrunkBranch(workspace.path);
+          await updateBaseCommitTracking({
+            baseDir: workspace.path,
+            config,
+            planId: options.planId,
+            planUuid: planData?.uuid ?? options.planUuid,
+            planBranch: branchName,
+            baseBranch,
+            baseBranchSource,
+            trunkBranch,
+            isJj: workspaceIsJj,
+          });
+        }
 
         baseDir = workspace.path;
         sendStructured({
@@ -700,17 +707,19 @@ export async function setupWorkspace(
     await resolveMaterializedPlanForWorkspace(baseDir);
   }
 
-  const trunkBranch = await getTrunkBranch(baseDir);
-  await updateBaseCommitTracking({
-    baseDir,
-    config,
-    planId: options.planId,
-    planUuid: branchContext.planData?.uuid ?? options.planUuid,
-    planBranch: branchContext.branchName,
-    baseBranch: branchContext.baseBranch,
-    baseBranchSource: branchContext.baseBranchSource,
-    trunkBranch,
-  });
+  if (!options.skipBaseTracking) {
+    const trunkBranch = await getTrunkBranch(baseDir);
+    await updateBaseCommitTracking({
+      baseDir,
+      config,
+      planId: options.planId,
+      planUuid: branchContext.planData?.uuid ?? options.planUuid,
+      planBranch: branchContext.branchName,
+      baseBranch: branchContext.baseBranch,
+      baseBranchSource: branchContext.baseBranchSource,
+      trunkBranch,
+    });
+  }
 
   return {
     baseDir,

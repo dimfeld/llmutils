@@ -16,6 +16,15 @@ import { LifecycleManager } from '../lifecycle.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { parsePlanIdFromCliArg, resolvePlanByUuid } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
+import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
+import type { EpicProofScope } from '../proof/epic_scope.js';
+import {
+  fetchEpicTips,
+  findEpicPushTarget,
+  loadEpicProofScope,
+  resolveEpicTips,
+  type EpicProofTip,
+} from '../proof/epic_tips.js';
 import { runProofWithFixes } from '../proof/fix_loop.js';
 import {
   formatProofResultLine,
@@ -82,6 +91,27 @@ async function preparePushTarget(target: ProofPushTarget, gitRoot: string): Prom
   }
 }
 
+/** Finds the code to check out for an epic, and refuses a fix that tim cannot do. */
+async function prepareEpicTips(
+  scope: EpicProofScope,
+  repoRoot: string,
+  fix: boolean
+): Promise<EpicProofTip[]> {
+  // The agents work in other clones, so this clone can be behind origin.
+  await fetchEpicTips(repoRoot, scope);
+  const tips = await resolveEpicTips(repoRoot, scope);
+  if (fix && (tips.length > 1 || tips[0].merged)) {
+    const reason =
+      tips.length > 1
+        ? `it has more than one tip (plans ${tips.map((tip) => tip.plan.id).join(', ')})`
+        : `the work of plan ${tips[0].plan.id} is already merged`;
+    throw new Error(
+      `tim cannot fix proof failures for epic ${scope.epic.id}, because ${reason}. Fix the failures in the child plans, and then run proof for the epic again without --fix.`
+    );
+  }
+  return tips;
+}
+
 function getRootOptions(command: RootCommandLike | undefined): { config?: string } {
   let current = command;
   while (current?.parent) {
@@ -127,7 +157,12 @@ export async function handleProofCommand(
 
   let workspacePath = repoRoot;
   let workspacePlanPath = planPath ?? undefined;
-  const workspaceMode = options.autoWorkspace === true || hasConfiguredWorkspace;
+  const epicScope = loadEpicProofScope(getDatabase(), planUuid) ?? undefined;
+  const epicTip = epicScope
+    ? (await prepareEpicTips(epicScope, repoRoot, options.fix === true))[0]
+    : undefined;
+  const workspaceMode =
+    epicTip !== undefined || options.autoWorkspace === true || hasConfiguredWorkspace;
 
   await runWithHeadlessAdapterIfEnabled({
     enabled: !isTunnelActive(),
@@ -147,6 +182,13 @@ export async function handleProofCommand(
             planUuid,
             nonInteractive: options.terminalInput === false,
             allowPrimaryWorkspaceWhenLocked: true,
+            // An epic has no branch of its own. Do not create one, and do not change the epic.
+            ...(epicTip && {
+              checkoutBranch: epicTip.branch,
+              createBranch: false,
+              requireWorkspace: true,
+              skipBaseTracking: true,
+            }),
           },
           repoRoot,
           planPath ?? undefined,
@@ -176,7 +218,7 @@ export async function handleProofCommand(
             planId: plan.id,
             planUuid: plan.uuid,
             planFilePath: workspacePlanPath,
-            branch: plan.branch,
+            branch: epicTip?.branch ?? plan.branch,
           },
         }),
       };
@@ -195,7 +237,22 @@ export async function handleProofCommand(
       try {
         await lifecycleManager?.startup();
         const gitRoot = workspaceMode ? workspacePath : repoRoot;
-        const pushTarget = options.fix ? findProofPushTarget(getDatabase(), plan) : undefined;
+        let pushTarget: ProofPushTarget | undefined;
+        if (options.fix && epicScope && epicTip) {
+          const { baseBranch } = await resolveEffectivePlanBaseWithSource({
+            plan,
+            config,
+            baseDir: gitRoot,
+          });
+          pushTarget = await findEpicPushTarget(getDatabase(), {
+            gitRoot,
+            scope: epicScope,
+            tip: epicTip,
+            baseBranch,
+          });
+        } else if (options.fix) {
+          pushTarget = findProofPushTarget(getDatabase(), plan);
+        }
         if (pushTarget) {
           await preparePushTarget(pushTarget, gitRoot);
         }
@@ -209,6 +266,7 @@ export async function handleProofCommand(
           executor: options.executor,
           model: options.model,
           terminalInput: options.terminalInput,
+          epicScope,
           startFromStoredResult: options.fix && options.onlyFailed,
           selection:
             options.onlyFailed && !options.fix

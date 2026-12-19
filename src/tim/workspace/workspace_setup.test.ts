@@ -1544,6 +1544,51 @@ describe('setupWorkspace', () => {
     });
   });
 
+  test('skipBaseTracking checks out another branch without a change of the plan', async () => {
+    const workspacePath = path.join(tempDir, 'workspace-skip-base-tracking');
+    await fs.mkdir(workspacePath, { recursive: true });
+    await seedWorkspace(workspacePath, 'task-skip-base-tracking');
+    await writePlanFile(
+      path.join(baseDir, 'parent.plan.md'),
+      { id: 20, title: 'Parent plan', goal: 'Parent', branch: 'feature/parent-plan', tasks: [] },
+      { cwdForIdentity: baseDir }
+    );
+    const epicFile = path.join(baseDir, 'epic.plan.md');
+    await writePlanFile(
+      epicFile,
+      { id: 21, title: 'Nested epic', goal: 'Epic', epic: true, parent: 20, tasks: [] },
+      { cwdForIdentity: baseDir }
+    );
+    vi.spyOn(git, 'getWorkingCopyStatus').mockResolvedValue({
+      hasChanges: false,
+      checkFailed: false,
+    });
+    const prepareSpy = vi
+      .spyOn(workspaceManager, 'prepareExistingWorkspace')
+      .mockResolvedValue({ success: true });
+    vi.spyOn(workspaceManager, 'runWorkspaceUpdateCommands').mockResolvedValue(true);
+
+    vi.mocked(setPlanBaseTracking).mockClear();
+    await setupWorkspace(
+      {
+        workspace: 'task-skip-base-tracking',
+        checkoutBranch: 'child-branch',
+        createBranch: false,
+        skipBaseTracking: true,
+      },
+      baseDir,
+      epicFile,
+      config,
+      'tim proof'
+    );
+
+    expect(prepareSpy).toHaveBeenCalledWith(
+      workspacePath,
+      expect.objectContaining({ baseBranch: 'child-branch', createBranch: false })
+    );
+    expect(setPlanBaseTracking).not.toHaveBeenCalled();
+  });
+
   test('resolves parent plan branch from the tasks root when parent is in a sibling folder', async () => {
     const existingWorkspacePath = path.join(tempDir, 'workspace-existing-parent-sibling');
     await fs.mkdir(existingWorkspacePath, { recursive: true });

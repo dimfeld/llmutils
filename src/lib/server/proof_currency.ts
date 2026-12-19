@@ -146,6 +146,9 @@ export async function loadProofChanges(target: ProofComparisonTarget): Promise<P
     return { status: 'files', changedFiles: currency.changedFiles, reason, headSha };
   };
 
+  if (target.tips) {
+    return await filesOnly('The epic has more than one tip, so tim cannot show one diff.');
+  }
   if (!run.checkedCommit || !run.baseCommit) {
     return { status: 'unavailable', reason: 'The result has no checked commit.' };
   }

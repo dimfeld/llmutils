@@ -1,11 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
-import { getCurrentCommitHash } from '../../common/git.js';
 import type { TimConfig } from '../configSchema.js';
 import { listProofManualChecks, type ProofManualCheck } from '../db/proof_manual_check.js';
 import { readLatestProofRun, type ProofRun } from '../db/proof_run.js';
 import type { PlanSchema } from '../planSchema.js';
-import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
 import {
   findProofComparisonTarget,
   getCachedPatchCurrency,
@@ -14,7 +12,7 @@ import {
   peekProofCurrency,
   type ProofComparisonTarget,
 } from './comparison_target.js';
-import { getProofCurrency, type ProofCurrency } from './currency.js';
+import { getProofCurrency, resolveWorkspaceProofCode, type ProofCurrency } from './currency.js';
 import {
   applyManualChecks,
   getManualCheckReplacement,
@@ -115,7 +113,7 @@ export async function loadProofDisplay(
 }
 
 /**
- * Compares the manual checks with the committed HEAD of a workspace, as the batch mode, the fix
+ * Compares the manual checks with the code of a workspace, as the batch mode, the fix
  * loop, and the review do. Without manual checks, it does no Git work.
  */
 export async function loadWorkspaceProofDisplay(
@@ -127,21 +125,9 @@ export async function loadWorkspaceProofDisplay(
   if (checks.length === 0) {
     return { run, result: run.result, manualChecks: [] };
   }
-  const headCommit = await getCurrentCommitHash(options.gitRoot);
-  const { baseBranch } = await resolveEffectivePlanBaseWithSource({
-    plan: options.plan,
-    config: options.config,
-    baseDir: options.gitRoot,
-  });
+  const code = await resolveWorkspaceProofCode({ run, ...options });
   return await evaluateManualChecks(run, checks, async (check) =>
-    headCommit
-      ? await getProofCurrency({
-          run: patchOf(check),
-          gitRoot: options.gitRoot,
-          headCommit,
-          baseBranch,
-        })
-      : undefined
+    'unknownReason' in code ? undefined : await getProofCurrency({ run: patchOf(check), ...code })
   );
 }
 

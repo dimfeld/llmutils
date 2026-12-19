@@ -22,6 +22,8 @@ export interface BuildStoredProofResultOptions {
   /** The text of `results.json`, or undefined when the agent did not write the file. */
   agentFileText: string | undefined;
   planDetails: string;
+  /** The details of the child plans of an epic. They can also have the decision for an outdated check. */
+  childPlanDetails?: readonly string[];
   runId: string;
   /** The error message when the executor failed. */
   executorError?: string;
@@ -52,7 +54,7 @@ function normalizeWhitespace(text: string): string {
 }
 
 /** Changes a state that the agent gave without the information that it needs. */
-function verifyCheckState(check: StoredProofCheck, recordedChanges: string): StoredProofCheck {
+function verifyCheckState(check: StoredProofCheck, recordedChanges: string[]): StoredProofCheck {
   if (check.state === 'not_verified' && !check.reason) {
     return { ...check, reason: 'inconclusive' };
   }
@@ -60,7 +62,7 @@ function verifyCheckState(check: StoredProofCheck, recordedChanges: string): Sto
     return check;
   }
   const decision = normalizeWhitespace(check.decision ?? '');
-  if (decision && recordedChanges.includes(decision)) {
+  if (decision && recordedChanges.some((changes) => changes.includes(decision))) {
     return check;
   }
   return {
@@ -140,8 +142,8 @@ export function buildStoredProofResult(options: BuildStoredProofResultOptions): 
     };
   }
 
-  const recordedChanges = normalizeWhitespace(
-    getPlanSectionText(options.planDetails, CHANGES_SECTION)
+  const recordedChanges = [options.planDetails, ...(options.childPlanDetails ?? [])].map(
+    (details) => normalizeWhitespace(getPlanSectionText(details, CHANGES_SECTION))
   );
 
   // Merge entries with the same ID, so that a duplicate cannot hide a failure.

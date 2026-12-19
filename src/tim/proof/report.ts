@@ -229,6 +229,24 @@ function renderFixedFailures(result: StoredProofResult): string | undefined {
   );
 }
 
+/** The plans of an epic and the tips that proof checked. */
+function renderEpicScope({ scope }: StoredProofResult): string | undefined {
+  if (!scope) {
+    return undefined;
+  }
+  const planLabel = ({ id, title }: { id: number; title: string }): string =>
+    toInlineMarkdown(`Plan ${id}: ${title}`);
+  return renderSection('Scope', [
+    `This result is for the finished product of an epic with these plans:\n\n${scope.plans.map((plan) => `- ${planLabel(plan)}`).join('\n')}`,
+    `Proof checked the code of ${scope.tips.length === 1 ? 'this plan' : 'these plans'}:\n\n${scope.tips
+      .map(
+        (tip) =>
+          `- ${planLabel(tip)} (\`${tip.branch}\`, commit \`${tip.commit.slice(0, 12)}\`${tip.merged ? ', merged' : ''})`
+      )
+      .join('\n')}`,
+  ]);
+}
+
 export function renderSection(title: string, blocks: string[]): string | undefined {
   return blocks.length > 0 ? [`## ${title}`, ...blocks].join('\n\n') : undefined;
 }
@@ -237,6 +255,7 @@ export function renderSection(title: string, blocks: string[]): string | undefin
 export function buildProofReport(result: StoredProofResult, files: string[]): string {
   const sections = [
     renderProofSummary(result),
+    renderEpicScope(result),
     renderProofFailures(result),
     renderProofGaps(result),
     renderProofPasses(result),

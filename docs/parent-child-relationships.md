@@ -32,6 +32,10 @@ When all child plans of an epic parent reach a work-complete state (`done`, `nee
 
 Reference artifacts attached to a plan are inherited by its descendants. When `tim generate`, `tim agent`, or `tim chat` materializes reference artifacts for a plan, it walks the parent chain (current plan first, then each ancestor) and flattens every ancestor's reference artifacts into the child's per-plan cache. On a filename collision the nearest plan wins. See [Reference artifacts](../README.md#reference-artifacts) for the full materialization and prompt-wiring details.
 
+### Proof of an Epic
+
+`tim proof <epicId>` checks the finished product of all implemented child plans in one run. The `dependencies` and `basePlan` of the child plans tell tim which plans have the finished product, so set them correctly. See [Proof Generation](proof-generation.md#epics).
+
 ### Circular Dependency Prevention
 
 The system prevents circular dependencies by checking the entire dependency chain before making any changes.

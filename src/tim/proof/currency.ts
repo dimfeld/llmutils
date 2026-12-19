@@ -10,15 +10,22 @@ import {
   mergeOntoNewBase,
   relevantPaths,
   resolveBaseBranchCommit,
-  resolveCommit,
   runGit,
   tryEnsureCommits,
+  type PatchMap,
 } from '../../common/patch_identity.js';
 import { getCurrentCommitHash } from '../../common/git.js';
 import type { TimConfig } from '../configSchema.js';
+import { getDatabase } from '../db/database.js';
 import type { ProofRun } from '../db/proof_run.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
+import {
+  computeTipsPatchMap,
+  loadEpicProofScope,
+  resolveEpicTips,
+  type ProofTipCommit,
+} from './epic_tips.js';
 
 /** Is the stored proof result still valid for the current code? */
 export type ProofCurrencyState = 'current' | 'stale' | 'unknown';
@@ -41,6 +48,11 @@ export interface ProofCurrencyInput {
   headCommit: string;
   /** The effective base branch of the plan. Never the base branch of a PR in a split stack. */
   baseBranch: string;
+  /**
+   * All tips of an epic with more than one tip. `headCommit` is then the commit of the first tip.
+   * Only the patch maps of all tips then decide.
+   */
+  tips?: readonly ProofTipCommit[];
 }
 
 function unknown(reason: string, baseMoved: number | null = null): ProofCurrency {
@@ -51,6 +63,40 @@ function stale(changedFiles: string[], baseMoved: number | null, reason: string)
   return { state: 'stale', changedFiles, baseMoved, reason };
 }
 
+/** Compares the patch maps of an epic with more than one tip. */
+async function getTipsCurrency(
+  input: ProofCurrencyInput,
+  tips: readonly ProofTipCommit[]
+): Promise<ProofCurrency> {
+  const { run, gitRoot, baseBranch } = input;
+  if (!run.patchFiles) {
+    return unknown('The result has no stored patch identity.');
+  }
+  for (const { planId, commit } of tips) {
+    if (!(await tryEnsureCommits(gitRoot, [commit]))) {
+      return unknown(`The commit ${commit.slice(0, 12)} of plan ${planId} is not available.`);
+    }
+  }
+  let current: PatchMap | null;
+  try {
+    current = await computeTipsPatchMap(gitRoot, tips, baseBranch);
+  } catch (err) {
+    return unknown(`tim could not read the patch: ${err as Error}`);
+  }
+  if (!current) {
+    return unknown(`A tip has no merge base with ${baseBranch}.`);
+  }
+  const changedFiles = comparePatchMaps(run.patchFiles, current);
+  return changedFiles.length === 0
+    ? {
+        state: 'current',
+        changedFiles: [],
+        baseMoved: null,
+        reason: 'The patch of each tip is the same as the patch that proof checked.',
+      }
+    : stale(changedFiles, null, 'Relevant files of the tips changed after proof.');
+}
+
 /**
  * Compares the patch that proof checked with the patch of `headCommit`. The same patch map means
  * `current`. When the maps are different, the merged tree decides: the changes that proof checked,
@@ -59,6 +105,9 @@ function stale(changedFiles: string[], baseMoved: number | null, reason: string)
  */
 export async function getProofCurrency(input: ProofCurrencyInput): Promise<ProofCurrency> {
   const { run, gitRoot, headCommit, baseBranch } = input;
+  if (input.tips) {
+    return await getTipsCurrency(input, input.tips);
+  }
   if (!run.checkedCommit || !run.baseCommit || !run.patchFiles) {
     return unknown('The result has no stored patch identity.');
   }
@@ -140,30 +189,56 @@ export async function getProofCurrency(input: ProofCurrencyInput): Promise<Proof
 }
 
 /**
- * The currency of a result for the committed HEAD of a workspace, with the effective base of the
- * plan. In jj, the Git HEAD is the parent of the working-copy commit.
+ * The code of a workspace that tim compares a stored run with: the committed HEAD and the effective
+ * base of the plan. In jj, the Git HEAD is the parent of the working-copy commit. For a run that
+ * covered an epic, it is the code of the tips in this workspace.
  */
+export async function resolveWorkspaceProofCode(options: {
+  run: Pick<ProofRun, 'result'>;
+  plan: PlanSchema;
+  gitRoot: string;
+  config: TimConfig;
+}): Promise<Omit<ProofCurrencyInput, 'run'> | { unknownReason: string }> {
+  const { plan, gitRoot } = options;
+  let headCommit: string | null;
+  let tips: ProofTipCommit[] | undefined;
+  if (options.run.result.scope) {
+    const scope = plan.uuid ? loadEpicProofScope(getDatabase(), plan.uuid) : null;
+    if (!scope) {
+      return { unknownReason: 'The epic has no implemented child plan.' };
+    }
+    const resolved = await resolveEpicTips(gitRoot, scope);
+    const merged = resolved.find((tip) => tip.merged);
+    if (merged) {
+      return { unknownReason: `The work of plan ${merged.plan.id} is merged.` };
+    }
+    headCommit = resolved[0].commit;
+    tips = resolved.map((tip) => ({ planId: tip.plan.id, commit: tip.commit }));
+  } else {
+    headCommit = await getCurrentCommitHash(gitRoot);
+  }
+  if (!headCommit) {
+    return { unknownReason: 'tim could not read HEAD.' };
+  }
+  const { baseBranch } = await resolveEffectivePlanBaseWithSource({
+    plan,
+    config: options.config,
+    baseDir: gitRoot,
+  });
+  return { gitRoot, headCommit, baseBranch, ...(tips && tips.length > 1 ? { tips } : {}) };
+}
+
+/** The currency of a result for the code of a workspace. See resolveWorkspaceProofCode(). */
 export async function getWorkspaceProofCurrency(options: {
-  run: ProofCurrencyInput['run'];
+  run: ProofRun;
   plan: PlanSchema;
   gitRoot: string;
   config: TimConfig;
 }): Promise<ProofCurrency> {
-  const headCommit = await getCurrentCommitHash(options.gitRoot);
-  if (!headCommit) {
-    return unknown('tim could not read HEAD.');
-  }
-  const { baseBranch } = await resolveEffectivePlanBaseWithSource({
-    plan: options.plan,
-    config: options.config,
-    baseDir: options.gitRoot,
-  });
-  return await getProofCurrency({
-    run: options.run,
-    gitRoot: options.gitRoot,
-    headCommit,
-    baseBranch,
-  });
+  const code = await resolveWorkspaceProofCode(options);
+  return 'unknownReason' in code
+    ? unknown(code.unknownReason)
+    : await getProofCurrency({ run: options.run, ...code });
 }
 
 /** Names the files of a stale result for a log line. */
@@ -223,12 +298,4 @@ export async function keepProofCommits(options: {
     workspaceRoot,
     ...refs.map(([ref]) => `+${ref}:${ref}`),
   ]);
-}
-
-/** The commit of a plan branch in a clone: the local branch first, then `origin/<branch>`. */
-export async function resolveBranchHead(gitRoot: string, branch: string): Promise<string | null> {
-  return (
-    (await resolveCommit(gitRoot, `refs/heads/${branch}`)) ??
-    (await resolveCommit(gitRoot, `refs/remotes/origin/${branch}`))
-  );
 }

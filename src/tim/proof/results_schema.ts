@@ -147,6 +147,24 @@ export const proofFixStopReasonSchema = z.enum([
 ]);
 export type ProofFixStopReason = z.infer<typeof proofFixStopReasonSchema>;
 
+/** The plans and the finished products that a proof run of an epic covered. */
+export const proofEpicScopeSchema = z.object({
+  /** The child plans, in dependency order. */
+  plans: z.array(z.object({ id: z.number(), title: z.string() })),
+  /** The plans with the finished product. The first one was checked out. */
+  tips: z.array(
+    z.object({
+      id: z.number(),
+      title: z.string(),
+      /** The trunk branch for a merged tip. */
+      branch: z.string(),
+      commit: z.string(),
+      merged: z.boolean(),
+    })
+  ),
+});
+export type ProofEpicScope = z.infer<typeof proofEpicScopeSchema>;
+
 /** The result that tim makes from the agent file and the plan. */
 export const storedProofResultSchema = z.object({
   scenarios: z.array(storedProofScenarioSchema),
@@ -162,5 +180,7 @@ export const storedProofResultSchema = z.object({
       stopReason: proofFixStopReasonSchema,
     })
     .optional(),
+  /** Set only for a run that covered the child plans of an epic. */
+  scope: proofEpicScopeSchema.optional(),
 });
 export type StoredProofResult = z.infer<typeof storedProofResultSchema>;

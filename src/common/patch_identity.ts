@@ -304,6 +304,14 @@ export async function resolveBaseBranchCommit(
   );
 }
 
+/** The commit of a plan branch in a clone: the local branch first, then `origin/<branch>`. */
+export async function resolveBranchHead(gitRoot: string, branch: string): Promise<string | null> {
+  return (
+    (await resolveCommit(gitRoot, `refs/heads/${branch}`)) ??
+    (await resolveCommit(gitRoot, `refs/remotes/origin/${branch}`))
+  );
+}
+
 /** The number of commits in `to` that are not in `from`, or null when Git cannot count them. */
 export async function countCommitsBetween(
   gitRoot: string,

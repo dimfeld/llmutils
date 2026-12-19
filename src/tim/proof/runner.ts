@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { clearManagedDirectoryContentsSafely } from '../../common/fs.js';
-import { computePatchMap, type PatchMap } from '../../common/patch_identity.js';
+import { computePatchMap, listChangedPaths, type PatchMap } from '../../common/patch_identity.js';
 import {
   getChangedFilesOnBranch,
   getCurrentCommitHash,
@@ -34,9 +34,11 @@ import {
   DEFAULT_EXECUTOR,
   defaultModelForExecutor,
 } from '../executors/index.js';
+import { buildAllowedToolsOptions } from '../executors/allowed_tools.js';
 import { CodexCliExecutorName } from '../executors/schemas.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
 import { ensureMaterializeDir, resolveProjectContext } from '../plan_materialize.js';
+import type { PlanSchema } from '../planSchema.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
 import { getPreferredProjectGitRoot } from '../workspace/workspace_info.js';
@@ -47,18 +49,27 @@ import {
   keepProofCommits,
   type ProofCurrency,
 } from './currency.js';
+import type { EpicProofScope } from './epic_scope.js';
+import {
+  computeTipsPatchMap,
+  findTipBaseCommit,
+  resolveEpicTips,
+  type EpicProofTip,
+} from './epic_tips.js';
 import { mergeProofResults } from './merge_results.js';
 import { loadWorkspaceProofDisplay } from './display.js';
 import { getProofDisplayResult, getProofOverallResult } from './outcome.js';
 import {
   buildProofPrompt,
   type EarlierProofFailure,
+  type ProofEpicPromptOptions,
   type ProofScenarioSelection,
 } from './prompt.js';
 import { buildProofReport, PROOF_REPORT_FILENAME } from './report.js';
 import {
   PROOF_INVALID_RESULTS_FILENAME,
   PROOF_RESULTS_FILENAME,
+  type ProofEpicScope,
   type StoredProofResult,
 } from './results_schema.js';
 import { buildStoredProofResult, scenarioIdKey } from './stored_result.js';
@@ -96,6 +107,11 @@ export interface RunProofGenerationOptions {
    * The run is complete when the plan has no earlier result.
    */
   selection?: ProofScenarioSelection;
+  /**
+   * Set only for an epic: the run covers these child plans and checks the code of their tips. The
+   * first tip must be checked out. Each run reads the commits of the tips again.
+   */
+  epicScope?: EpicProofScope;
 }
 
 export class ProofNotConfiguredError extends Error {
@@ -231,6 +247,101 @@ async function computeCheckedPatchFiles(
     logger.warn(`Could not make the patch identity of the proof result: ${err as Error}`);
     return null;
   }
+}
+
+/** The code that a run checks. */
+interface CheckedCode {
+  baseCommit: string | null;
+  checkedCommit: string | null;
+  /** Empty for an epic, because each tip has its own changed files. */
+  changedFiles: string[];
+  computePatchFiles: () => Promise<PatchMap | null>;
+}
+
+async function inspectWorkspaceCode(
+  gitRoot: string,
+  baseBranch: string,
+  logger: LoggerAdapter
+): Promise<CheckedCode> {
+  const baseCommit = await findBaseCommit(gitRoot, baseBranch);
+  const checkedCommit = await getCurrentCommitHash(gitRoot);
+  return {
+    baseCommit,
+    checkedCommit,
+    changedFiles: await getChangedFilesOnBranch(gitRoot, { baseBranch: baseCommit ?? baseBranch }),
+    computePatchFiles: () => computeCheckedPatchFiles(gitRoot, baseCommit, checkedCommit, logger),
+  };
+}
+
+async function inspectEpicCode(
+  gitRoot: string,
+  tips: EpicProofTip[],
+  baseBranch: string,
+  logger: LoggerAdapter
+): Promise<CheckedCode> {
+  const checkedCommit = tips[0].commit;
+  const baseCommit = await findTipBaseCommit(gitRoot, checkedCommit, baseBranch);
+  return {
+    baseCommit,
+    checkedCommit,
+    changedFiles: [],
+    computePatchFiles: async () => {
+      // The patch of merged work is empty, so a comparison would always give `current`.
+      if (tips.some((tip) => tip.merged)) {
+        return null;
+      }
+      if (tips.length === 1) {
+        return await computeCheckedPatchFiles(gitRoot, baseCommit, checkedCommit, logger);
+      }
+      try {
+        return await computeTipsPatchMap(
+          gitRoot,
+          tips.map(({ plan, commit }) => ({ planId: plan.id, commit })),
+          baseBranch
+        );
+      } catch (err) {
+        logger.warn(`Could not make the patch identity of the proof result: ${err as Error}`);
+        return null;
+      }
+    },
+  };
+}
+
+function planReference(plan: PlanSchema): { id: number; title: string } {
+  return { id: plan.id, title: plan.title ?? `Plan ${plan.id}` };
+}
+
+function tipReference({
+  plan,
+  branch,
+  commit,
+  merged,
+}: EpicProofTip): ProofEpicScope['tips'][number] {
+  return { ...planReference(plan), branch, commit, merged };
+}
+
+async function buildEpicPromptOptions(
+  gitRoot: string,
+  scope: EpicProofScope,
+  tips: EpicProofTip[],
+  baseBranch: string
+): Promise<ProofEpicPromptOptions> {
+  return {
+    plans: scope.plans.map((plan) => ({
+      ...planReference(plan),
+      goal: plan.goal ?? '',
+      details: plan.details ?? '',
+    })),
+    tips: await Promise.all(
+      tips.map(async (tip) => {
+        const base = await findTipBaseCommit(gitRoot, tip.commit, baseBranch);
+        const changed = base ? await listChangedPaths(gitRoot, base, tip.commit) : [];
+        return { ...tipReference(tip), changedFiles: changed.map((entry) => entry.path) };
+      })
+    ),
+    leftOut: scope.leftOut.map(({ plan, reason }) => ({ ...planReference(plan), reason })),
+    usingJj: await getUsingJj(gitRoot),
+  };
 }
 
 export function isProofConfigured(config: TimConfig): boolean {
@@ -467,6 +578,9 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     validateSelection(selection, planScenarios, earlierRun.result);
   }
 
+  const { epicScope } = options;
+  const tips = epicScope ? await resolveEpicTips(options.gitRoot, epicScope) : undefined;
+
   const artifactsDir = DEFAULT_PROOF_ARTIFACTS_DIR;
 
   // Ensure tim-managed git excludes (which include `.tim/proofs/`) are written
@@ -487,11 +601,10 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     config: options.config,
     baseDir: options.gitRoot,
   });
-  const baseCommit = await findBaseCommit(options.gitRoot, baseBranch);
-  const checkedCommit = await getCurrentCommitHash(options.gitRoot);
-  const changedFiles = await getChangedFilesOnBranch(options.gitRoot, {
-    baseBranch: baseCommit ?? baseBranch,
-  });
+  const code = tips
+    ? await inspectEpicCode(options.gitRoot, tips, baseBranch, options.logger)
+    : await inspectWorkspaceCode(options.gitRoot, baseBranch, options.logger);
+  const { baseCommit, checkedCommit, changedFiles } = code;
 
   const executorName =
     options.executor ||
@@ -515,6 +628,10 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     changedFiles,
     instructions,
     sandboxedShell: executorName === CodexCliExecutorName,
+    epic:
+      epicScope && tips
+        ? await buildEpicPromptOptions(options.gitRoot, epicScope, tips, baseBranch)
+        : undefined,
   });
 
   const model =
@@ -534,12 +651,25 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
         planId: plan.id,
         planUuid: plan.uuid,
         planFilePath: planPath,
-        branch: plan.branch,
+        branch: tips ? tips[0].branch : plan.branch,
       },
       options.gitRoot
     ),
   };
-  const executor = buildExecutorAndLog(executorName, sharedExecutorOptions, options.config);
+  const executor = buildExecutorAndLog(
+    executorName,
+    sharedExecutorOptions,
+    options.config,
+    // The agent reads the child plans, and checks out each tip when there is more than one.
+    ...(tips
+      ? [
+          buildAllowedToolsOptions(executorName, options.config, [
+            'Bash(tim show:*)',
+            ...(tips.length > 1 ? ['Bash(git:*)', 'Bash(jj:*)'] : []),
+          ]),
+        ]
+      : [])
+  );
 
   let runError: ProofRunError | undefined;
   let executorError: string | undefined;
@@ -585,13 +715,19 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     agentFiles.push(filename);
   }
 
+  const scope: ProofEpicScope | undefined = epicScope &&
+    tips && { plans: epicScope.plans.map(planReference), tips: tips.map(tipReference) };
   const runResult = resolveEvidence(
-    buildStoredProofResult({
-      agentFileText,
-      planDetails,
-      runId: options.runId,
-      executorError,
-    }),
+    {
+      ...buildStoredProofResult({
+        agentFileText,
+        planDetails,
+        childPlanDetails: epicScope?.plans.map((child) => child.details ?? ''),
+        runId: options.runId,
+        executorError,
+      }),
+      ...(scope ? { scope } : {}),
+    },
     absoluteArtifactsDir,
     new Set(agentFiles)
   );
@@ -604,12 +740,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
       })
     : runResult;
 
-  const patchFiles = await computeCheckedPatchFiles(
-    options.gitRoot,
-    baseCommit,
-    checkedCommit,
-    options.logger
-  );
+  const patchFiles = await code.computePatchFiles();
   // Save the result before the artifacts, so that a problem with a file cannot lose it.
   const proofRun = await retryOnSqliteBusy(
     () =>

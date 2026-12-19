@@ -9,19 +9,21 @@ import { getLatestProofRun } from '../db/proof_run.js';
 import { upsertProofManualCheck } from '../db/proof_manual_check.js';
 import { getDefaultConfig } from '../configSchema.js';
 import type { PlanSchemaInput } from '../planSchema.js';
-import { writePlanToDb } from '../plans.js';
+import { resolvePlanByUuid, writePlanToDb } from '../plans.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
 import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
 import { agentProofResultsSchema } from './results_schema.js';
-import { proofRefName } from './currency.js';
+import { getWorkspaceProofCurrency, proofRefName } from './currency.js';
+import { loadEpicProofScope } from './epic_tips.js';
 import {
   decideAutomaticProof,
   ProofNotConfiguredError,
   ProofRunError,
   runProofGeneration,
+  type ProofResult,
 } from './runner.js';
 
 // Controllable max size for the oversized-file test. Undefined → use real value.
@@ -72,6 +74,18 @@ const PLAN_TASKS = [
     done: true,
   },
 ];
+const SCENARIO_DETAILS = `## Acceptance Scenarios
+
+### AS-1: Save an order
+
+Action: Save the order.
+Expected result: The order is stored.
+
+### AS-2: Notify the channel
+
+Action: Submit the order.
+Expected result: Slack shows a message.
+`;
 const CHANGED_FILES = ['src/components/Widget.svelte', 'src/routes/+page.svelte'];
 const PROOF_INSTRUCTIONS =
   'Start dev server with `bun dev`. Use Playwright to capture screenshots.';
@@ -293,6 +307,8 @@ describe('runProofGeneration', () => {
       expect(prompt).toContain(file);
     }
     expect(prompt).toContain(PROOF_INSTRUCTIONS);
+    expect(prompt).not.toContain('## Epic');
+    expect(getLatestProofRun(getDatabase(), PLAN_UUID)?.result).not.toHaveProperty('scope');
   });
 
   test('prompt says automated checks do not count as proof', async () => {
@@ -473,6 +489,212 @@ describe('runProofGeneration', () => {
         skip: false,
         reason: 'the stored result is Failed',
       });
+    });
+  });
+
+  describe('with an epic', () => {
+    function childUuid(id: number): string {
+      return `22222222-2222-4222-8222-${String(id).padStart(12, '0')}`;
+    }
+
+    async function git(...args: string[]): Promise<string> {
+      return (await Bun.$`git ${args}`.cwd(tempDir).quiet().text()).trim();
+    }
+
+    /** Commits a file on a branch, and goes back to the branch that was checked out. */
+    async function commitOn(branch: string, file: string, content = file): Promise<string> {
+      const current = await git('branch', '--show-current');
+      await git('checkout', '-q', branch);
+      await fs.mkdir(path.dirname(path.join(tempDir, file)), { recursive: true });
+      await fs.writeFile(path.join(tempDir, file), content);
+      await git('add', file);
+      await git('commit', '-q', '-m', `change ${file}`);
+      const commit = await git('rev-parse', 'HEAD');
+      await git('checkout', '-q', current);
+      return commit;
+    }
+
+    async function writeChild(id: number, overrides: Partial<PlanSchemaInput>): Promise<void> {
+      await writePlanToDb(
+        {
+          id,
+          uuid: childUuid(id),
+          title: `Child ${id}`,
+          goal: `Goal of child ${id}`,
+          details: '',
+          status: 'needs_review',
+          parent: 1,
+          tasks: [],
+          ...overrides,
+        },
+        { cwdForIdentity: tempDir }
+      );
+    }
+
+    async function runEpic(
+      runId = 'run-1',
+      scenarios: unknown[] = [scenario('AS-1', [PASS])]
+    ): Promise<{ prompt: string; proofRun: ProofResult['proofRun'] }> {
+      let prompt = '';
+      runWith(async (text) => {
+        prompt = text;
+        await writeResults(scenarios);
+        return undefined;
+      });
+      const epicScope = loadEpicProofScope(getDatabase(), PLAN_UUID)!;
+      const { proofRun } = await runProofGeneration({ ...makeOptions(), runId, epicScope });
+      return { prompt, proofRun };
+    }
+
+    async function currency(): Promise<{ state: string; changedFiles: string[] }> {
+      const { plan } = await resolvePlanByUuid(PLAN_UUID, tempDir);
+      return await getWorkspaceProofCurrency({
+        run: getLatestProofRun(getDatabase(), PLAN_UUID)!,
+        plan,
+        gitRoot: tempDir,
+        config: makeConfig(),
+      });
+    }
+
+    let mainCommit: string;
+
+    beforeEach(async () => {
+      await git('config', 'user.email', 'test@example.com');
+      await git('config', 'user.name', 'Test');
+      await git('config', 'commit.gpgsign', 'false');
+      await git('checkout', '-q', '-b', 'main');
+      await git('commit', '-q', '--allow-empty', '-m', 'base');
+      mainCommit = await git('rev-parse', 'HEAD');
+      await git('branch', 'lower');
+      await commitOn('lower', 'src/lower.ts');
+      await git('branch', 'tip', 'lower');
+      await commitOn('tip', 'src/tip.ts');
+      await git('branch', 'other', 'main');
+      await commitOn('other', 'src/other.ts');
+      await git('checkout', '-q', 'tip');
+
+      await writePlanToDb(
+        {
+          id: 1,
+          uuid: PLAN_UUID,
+          title: 'Epic',
+          goal: PLAN_GOAL,
+          details: SCENARIO_DETAILS,
+          status: 'in_progress',
+          epic: true,
+          tasks: [],
+        },
+        { cwdForIdentity: tempDir }
+      );
+      await writeChild(2, {
+        branch: 'lower',
+        details: `${SCENARIO_DETAILS}
+## Changes Made During Implementation
+
+Notifications go to email, and not to Slack.
+`,
+      });
+      await writeChild(3, { branch: 'tip', dependencies: [2] });
+    });
+
+    test('one tip: stores the result on the epic with the code of the tip', async () => {
+      await writeChild(4, { status: 'pending', dependencies: [3] });
+      const { prompt, proofRun } = await runEpic();
+
+      const tipCommit = await git('rev-parse', 'tip');
+      expect(proofRun).toMatchObject({
+        planUuid: PLAN_UUID,
+        checkedCommit: tipCommit,
+        baseCommit: mainCommit,
+      });
+      expect(Object.keys(proofRun.patchFiles ?? {}).toSorted()).toEqual([
+        'src/lower.ts',
+        'src/tip.ts',
+      ]);
+      expect(proofRun.result.scope).toEqual({
+        plans: [
+          { id: 2, title: 'Child 2' },
+          { id: 3, title: 'Child 3' },
+        ],
+        tips: [{ id: 3, title: 'Child 3', branch: 'tip', commit: tipCommit, merged: false }],
+      });
+      // Only the scenarios of the epic are necessary.
+      expect(proofRun.result.scenarios.map(({ id }) => id)).toEqual(['AS-1', 'AS-2']);
+      expect(await readProofFile('report.md')).toContain('- Plan 3: Child 3 (`tip`, commit');
+
+      expect(prompt).toContain('## Changed files on this branch\nsrc/lower.ts\nsrc/tip.ts\n');
+      expect(prompt).toContain('Goal of child 2');
+      expect(prompt).toContain('tim show 2 --full');
+      expect(prompt).toContain('- AS-1: Save an order — Expected: The order is stored.');
+      expect(prompt).toContain('- Plan 4 (Child 4): not implemented');
+      expect(prompt).not.toContain('There is more than one tip');
+      const [, options, , toolOptions] = vi.mocked(buildExecutorAndLog).mock.calls[0];
+      expect(options.timEnvironment?.context).toMatchObject({ branch: 'tip' });
+      expect(JSON.stringify(toolOptions)).toContain('Bash(tim show:*)');
+      expect(JSON.stringify(toolOptions)).not.toContain('Bash(git:*)');
+
+      expect(await currency()).toMatchObject({ state: 'current' });
+      await commitOn('tip', 'src/tip.ts', 'changed');
+      expect(await currency()).toMatchObject({ state: 'stale', changedFiles: ['src/tip.ts'] });
+    });
+
+    test('several tips: the prompt has the checkouts, and the patch map has each tip', async () => {
+      await writeChild(4, { branch: 'other' });
+      const { prompt, proofRun } = await runEpic();
+
+      const [tipCommit, otherCommit] = [
+        await git('rev-parse', 'tip'),
+        await git('rev-parse', 'other'),
+      ];
+      expect(proofRun.checkedCommit).toBe(tipCommit);
+      expect(Object.keys(proofRun.patchFiles ?? {}).toSorted()).toEqual([
+        '#3:src/lower.ts',
+        '#3:src/tip.ts',
+        '#4:src/other.ts',
+      ]);
+      expect(proofRun.result.scope?.tips.map(({ commit }) => commit)).toEqual([
+        tipCommit,
+        otherCommit,
+      ]);
+      expect(prompt).toContain(`- Plan 4: \`git checkout --detach ${otherCommit}\``);
+      expect(prompt).toContain('go back to the first tip: `git checkout tip`');
+      expect(prompt).toContain('### Plan 4 (Child 4)\nsrc/other.ts');
+      expect(JSON.stringify(vi.mocked(buildExecutorAndLog).mock.calls[0][3])).toContain(
+        'Bash(git:*)'
+      );
+
+      expect(await currency()).toMatchObject({ state: 'current' });
+      // A commit on the tip that is not checked out.
+      await commitOn('other', 'src/other.ts', 'changed');
+      expect(await currency()).toMatchObject({
+        state: 'stale',
+        changedFiles: ['#4:src/other.ts'],
+      });
+    });
+
+    test('accepts the recorded decision of a child plan, and a new run replaces the scope', async () => {
+      const outdated = (decision: string): unknown[] => [
+        scenario('AS-2', [{ title: 'Slack', state: 'outdated', decision }]),
+      ];
+      const first = await runEpic(
+        'run-1',
+        outdated('Notifications go to email, and not to Slack.')
+      );
+      const slackState = ({ result }: ProofResult['proofRun']): string | undefined =>
+        result.scenarios.find(({ id }) => id === 'AS-2')?.checks[0].state;
+      expect(slackState(first.proofRun)).toBe('outdated');
+
+      await writeChild(4, { branch: 'other' });
+      const second = await runEpic('run-2', outdated('Nobody recorded this.'));
+      expect(slackState(second.proofRun)).toBe('fail');
+      expect(second.proofRun.result.scope?.tips.map(({ id }) => id)).toEqual([3, 4]);
+    });
+
+    test('a tip without code fails before tim removes the earlier files', async () => {
+      await runEpic();
+      await writeChild(3, { branch: 'absent', dependencies: [2] });
+      await expect(runEpic('run-2')).rejects.toThrow('The branch absent of plan 3');
+      expect(await readProofFile('results.json')).toContain('AS-1');
     });
   });
 
@@ -766,19 +988,6 @@ describe('runProofGeneration', () => {
   });
 
   // ─── Structured results ──────────────────────────────────────────────────
-
-  const SCENARIO_DETAILS = `## Acceptance Scenarios
-
-### AS-1: Save an order
-
-Action: Save the order.
-Expected result: The order is stored.
-
-### AS-2: Notify the channel
-
-Action: Submit the order.
-Expected result: Slack shows a message.
-`;
 
   async function usePlan(overrides: Partial<PlanSchemaInput>): Promise<void> {
     await writePlanToDb(

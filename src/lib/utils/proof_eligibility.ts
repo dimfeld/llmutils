@@ -1,9 +1,13 @@
+import { isChildPlanImplemented } from '$tim/proof/epic_scope.js';
 import type { ProofSummary } from '$tim/proof/summary.js';
 
 export interface ProofEligiblePlan {
   status: string;
   tasks?: ReadonlyArray<{ done: boolean }>;
   taskCounts?: { done: number; total: number };
+  epic?: boolean;
+  /** The direct child plans. They are necessary only for an epic. */
+  children?: ReadonlyArray<{ status: string; doneTaskCount: number }>;
 }
 
 export interface ProofEligibleConfig {
@@ -23,6 +27,11 @@ export function isPlanProofReady(plan: ProofEligiblePlan | null | undefined): bo
     return true;
   if (plan.tasks?.some((task) => task.done)) return true;
   if (plan.taskCounts && plan.taskCounts.done > 0) return true;
+  if (plan.epic) {
+    return (plan.children ?? []).some((child) =>
+      isChildPlanImplemented(child.status, child.doneTaskCount > 0)
+    );
+  }
   return false;
 }
 

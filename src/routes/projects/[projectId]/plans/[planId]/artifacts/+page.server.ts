@@ -73,6 +73,8 @@ export const load: PageServerLoad = async ({ params }) => {
       status: planDetail.status,
       taskCounts: planDetail.taskCounts,
       tasks: planDetail.tasks.map((task) => ({ done: task.done })),
+      epic: planDetail.epic,
+      children: planDetail.children.map(({ status, doneTaskCount }) => ({ status, doneTaskCount })),
     },
     plan: {
       uuid: result.planDetail.uuid,

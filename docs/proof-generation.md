@@ -41,7 +41,7 @@ The reasons are `external_service`, `missing_access`, `environment`, `not_attemp
 tim changes some states:
 
 - A scenario of the plan that is absent from the file is `not_verified` with the reason `not_attempted`.
-- An `outdated` check is `fail` when its `decision` is not a quote from `## Changes Made During Implementation` in the plan.
+- An `outdated` check is `fail` when its `decision` is not a quote from `## Changes Made During Implementation` in the plan. For an epic, the quote can also come from a child plan.
 - A `not_verified` check without a reason gets the reason `inconclusive`. A `fail` check without a reproduction stays `fail`, and the report says that the reproduction is absent.
 - When the file is absent or invalid, all scenarios of the plan are `not_verified` with the reason `environment`. The report shows the error, and tim keeps the text of the file as `results.invalid.txt`.
 
@@ -156,6 +156,55 @@ A stored result is **current**, **stale**, or **unknown** for a version of the c
 - **Reviews.** The proof text in a plan review says if the result is current or stale for the committed HEAD of the workspace, and names the stale files.
 - **Shepherd tab and bot.** The Shepherd tab shows the display result, its age, the currency, and the open gaps for each linked plan. See [Web Interface](web-interface.md#pr-shepherd). The shepherd bot prompt has one line for each linked plan (`formatProofLine()`): the display result, its time, the currency for the PR head when tim can compute it, and the open gaps. `loadShepherdBotContext()` stays synchronous and reads only the cache (`loadCachedProofSummary()`). The bot runs in its own process without the cache of the web server, so `tim shepherd-bot run` calls `withCurrentProof()`, which compares each result with `loadProofSummary()`. An error keeps the line without a currency. A change of the proof result does not wake the bot.
 - **Web UI.** The plan page and the PR page show the state in the result label, the changed files, and a **Run proof again** button. The PR page also shows **Changes since proof**. See [Web Interface](web-interface.md#proof-currency).
+
+## Epics
+
+`tim proof <epicId>` and **Generate Proof** on the page of an epic check the finished product of all child plans in one run. The run does not check the state after each child plan, because a later plan can replace what an earlier plan describes. tim stores the result, the files, and the manual checks on the epic. The proof page, `--only-failed`, and the currency work as for other plans.
+
+Only these two entry points start an epic run. The automatic proof phase of `tim agent` never does.
+
+### Plans and tips
+
+`buildEpicProofScope()` in `src/tim/proof/epic_scope.ts` finds the plans:
+
+- It reads all plans below the epic, through all levels. A nested epic with children is only a container: its plans count, and not the nested epic itself.
+- A plan is in the product when its status is `needs_review`, `review_deferred`, `reviewed`, or `done`, or when it has a completed task. Cancelled and deferred plans are never in the product. The prompt lists the plans that tim left out, and says that their absence is not a failure.
+- The order comes from `dependencies` and `basePlan`. A dependency also applies through a plan that tim left out. A dependency on a nested epic is a dependency on its plans.
+- A **tip** is a plan in the product that no other plan in the product depends on. One chain of plans has one tip. A cycle is an error.
+
+An epic without an implemented child plan gets the ordinary proof.
+
+`resolveEpicTips()` in `src/tim/proof/epic_tips.ts` finds the code of each tip:
+
+- The tip has a branch: tim uses the branch.
+- The tip is `done` and its branch is not on `origin`: the work is **merged**, and tim uses trunk. This also applies to a `done` plan with a branch that you did not push: tim then checks trunk, and not your local branch.
+- All other cases are an error that names the plan. tim does no other work.
+
+With one tip, tim uses the local branch first. With several tips, it uses the commits on `origin`, because a workspace can have old local copies. Thus, push the tip branches before you run proof, or tim does not check the newest commits.
+
+tim reads the tips again in each run. The clone must have an `origin` remote when a tip is `done`.
+
+### The run
+
+- tim always uses a workspace, and checks out the branch of the first tip. A tip that is not merged comes first. tim does not create a branch for the epic, and does not write a branch or a base to it.
+- The base is the effective base of the epic, usually trunk. Thus the changed files contain the work of all plans in the stack.
+- Only the scenarios of the epic are necessary. The prompt gives the scenarios of the child plans as information, and the agent makes `added` scenarios from them. Different child plans can use the same scenario IDs.
+- With several tips, no branch has the complete epic. The prompt tells the agent to check out each tip, to do the setup steps again, and to go back to the first tip at the end. The agent gets permission for `git` and `jj` commands.
+- The stored result has a `scope` with the plans and the tips. `report.md` and the proof page show it. The result of an ordinary plan has no `scope`.
+
+### Fixes
+
+`--fix` works for an epic with one tip that is not merged. The fix session gets the branches of the child plans as a stack, from the lowest branch to the tip. It puts each fix on the applicable branch. tim pushes the branches after the fixes, also without a PR.
+
+With several tips or a merged tip, tim refuses `--fix` before it does any work, and the web pages do not show **Fix failures**. Fix the failures in the child plans, and then run proof for the epic again.
+
+### Currency of an epic
+
+- One tip: tim compares the result with the current tip, with the same rules as for other plans.
+- Several tips: tim compares only the patch maps. The map has the files of all tips, and each key has the plan of its tip, for example `#12:src/a.ts`. A change on one of the tips makes the result stale. A new tip also makes it stale. The proof page shows the list of files, and not a diff.
+- A merged tip: the currency is unknown, because the patch of merged work is empty.
+
+Manual checks of an epic use the same comparison.
 
 ## Draft preparation
 

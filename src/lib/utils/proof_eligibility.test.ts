@@ -63,6 +63,19 @@ describe('isPlanProofReady', () => {
     expect(isPlanProofReady(null)).toBe(false);
     expect(isPlanProofReady(undefined)).toBe(false);
   });
+
+  test('an epic is ready when a child plan has work that proof can check', () => {
+    const isReady = (status: string, doneTaskCount = 0, epic = true): boolean =>
+      isPlanProofReady({ status: 'pending', epic, children: [{ status, doneTaskCount }] });
+
+    expect(isReady('needs_review')).toBe(true);
+    expect(isReady('done')).toBe(true);
+    expect(isReady('in_progress', 1)).toBe(true);
+    expect(isReady('in_progress')).toBe(false);
+    expect(isReady('cancelled', 1)).toBe(false);
+    expect(isReady('done', 1, false)).toBe(false);
+    expect(isPlanProofReady({ status: 'pending', epic: true })).toBe(false);
+  });
 });
 
 describe('isPlanEligibleForProofWithConfigured', () => {

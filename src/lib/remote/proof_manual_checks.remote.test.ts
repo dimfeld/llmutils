@@ -270,3 +270,50 @@ describe('removeProofManualCheck', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 });
+
+test('a manual check on an epic with two tips records and compares the patch of each tip', async () => {
+  const base = await git('rev-parse', 'main');
+  const tips = [{ id: 8, branch: 'feature', commit: await git('rev-parse', 'feature') }];
+  await git('checkout', '-q', '-b', 'second', 'main');
+  tips.push({ id: 9, branch: 'second', commit: await commitFile('src/second.ts', 'second\n') });
+  nonSyncedUpsertPlan(currentDb, projectId, {
+    uuid: PLAN_UUID,
+    planId: 7,
+    title: 'Epic',
+    epic: true,
+  });
+  for (const { id, branch } of tips) {
+    nonSyncedUpsertPlan(currentDb, projectId, {
+      uuid: `88888888-8888-4888-8888-00000000000${id}`,
+      planId: id,
+      title: `Child ${id}`,
+      branch,
+      status: 'needs_review',
+      parentUuid: PLAN_UUID,
+    });
+  }
+  const scope = {
+    plans: tips.map(({ id }) => ({ id, title: `Child ${id}` })),
+    tips: tips.map((tip) => ({ ...tip, title: `Child ${tip.id}`, merged: false })),
+  };
+  storeRun('run-epic', { ...RESULT, scope }, tips[0].commit, base);
+
+  // A fix session cannot work on several tips.
+  expect((await pageResult()).summary).toMatchObject({ openFailures: 1, fixableFailures: 0 });
+
+  await invokeCommand(addProofManualCheck, ACCEPT);
+  expect(listProofManualChecks(currentDb, PLAN_UUID)[0]).toMatchObject({
+    headCommit: tips[0].commit,
+    patchFiles: {
+      '#8:src/app.ts': expect.any(String),
+      '#9:src/second.ts': expect.any(String),
+    },
+  });
+  expect((await pageResult()).manualChecks[0]).toMatchObject({ status: 'active' });
+
+  await commitFile('src/second.ts', 'changed\n');
+  expect((await pageResult()).manualChecks[0]).toMatchObject({
+    status: 'stale',
+    reason: expect.stringContaining('#9:src/second.ts'),
+  });
+});

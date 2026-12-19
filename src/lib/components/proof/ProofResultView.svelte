@@ -153,6 +153,29 @@
     {/if}
   </div>
 
+  {#if result.scope}
+    {@const { plans, tips } = result.scope}
+    <div class="text-xs text-muted-foreground" data-testid="proof-scope">
+      <p>
+        Epic with {plans.length}
+        {plans.length === 1 ? 'plan' : 'plans'}:
+        {#each plans as plan, index (plan.id)}{index > 0 ? ', ' : ''}<span title={plan.title}
+            >#{plan.id}</span
+          >{/each}
+      </p>
+      <p>Proof checked the finished product of:</p>
+      <ul class="list-disc pl-5">
+        {#each tips as tip (tip.id)}
+          <li>
+            #{tip.id}
+            {tip.title} (<code>{tip.branch}</code>,
+            <code>{tip.commit.slice(0, 12)}</code>{tip.merged ? ', merged' : ''})
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
   {#if result.runError}
     {@render errorBlock('The proof run ended with an error', result.runError)}
   {/if}

@@ -5,6 +5,7 @@ import {
   computePatchMap,
   findMergeBase,
   resolveBaseBranchCommit,
+  resolveBranchHead,
   tryEnsureCommits,
   type PatchMap,
 } from '../../common/patch_identity.js';
@@ -14,12 +15,8 @@ import { readLatestProofRun, type ProofRun } from '../db/proof_run.js';
 import { resolveEffectivePlanBaseDisplay } from '../plans/base_plan_resolution.js';
 import { planRowToSchemaInput } from '../plans_db.js';
 import { getPreferredProjectGitRoot } from '../workspace/workspace_info.js';
-import {
-  getProofCurrency,
-  resolveBranchHead,
-  type ProofCurrency,
-  type ProofCurrencyInput,
-} from './currency.js';
+import { getProofCurrency, type ProofCurrency, type ProofCurrencyInput } from './currency.js';
+import { computeTipsPatchMap, loadEpicProofScope, type ProofTipCommit } from './epic_tips.js';
 
 /**
  * The code that tim compares a stored proof result with, outside a workspace: the head of a PR or
@@ -33,6 +30,8 @@ export interface ProofComparisonTarget {
   headSha: string;
   /** The effective base branch of the plan, never the base branch of a PR in a split stack. */
   baseBranch: string;
+  /** All tips of an epic with more than one tip. `headSha` is then the commit of the first tip. */
+  tips?: ProofTipCommit[];
 }
 
 export type ProofComparisonLookup =
@@ -82,9 +81,50 @@ async function resolvePlanBaseBranch(
   return await getTrunkBranch(gitRoot);
 }
 
+/** The head of the newest open linked PR, else the plan branch in the clone. */
+async function findPlanHead(
+  db: Database,
+  gitRoot: string,
+  planUuid: string,
+  branch: string | null | undefined
+): Promise<string | null> {
+  return (
+    findNewestOpenPrHead(db, planUuid) ?? (branch ? await resolveBranchHead(gitRoot, branch) : null)
+  );
+}
+
+/** The heads of the current tips of an epic. */
+async function findEpicHeads(
+  db: Database,
+  gitRoot: string,
+  epicUuid: string
+): Promise<{ tips: ProofTipCommit[] } | { unknownReason: string }> {
+  let scope: ReturnType<typeof loadEpicProofScope>;
+  try {
+    scope = loadEpicProofScope(db, epicUuid);
+  } catch (err) {
+    return { unknownReason: (err as Error).message };
+  }
+  if (!scope) {
+    return { unknownReason: 'The epic has no implemented child plan.' };
+  }
+  const tips: ProofTipCommit[] = [];
+  for (const plan of scope.tips) {
+    const commit = await findPlanHead(db, gitRoot, plan.uuid!, plan.branch);
+    if (!commit) {
+      return {
+        unknownReason: `Plan ${plan.id} of the epic has no open PR and no branch to compare with.`,
+      };
+    }
+    tips.push({ planId: plan.id, commit });
+  }
+  return { tips };
+}
+
 /**
  * Finds the stored result of a plan and the code to compare it with: the head of the given PR, else
- * the head of the newest open linked PR, else the plan branch in the primary workspace.
+ * the head of the newest open linked PR, else the plan branch in the primary workspace. A result
+ * that covered an epic is compared with the heads of the current tips.
  */
 export async function findProofComparisonTarget(
   db: Database,
@@ -100,12 +140,18 @@ export async function findProofComparisonTarget(
     return { unknownReason: 'The project has no local clone.', run: read.run };
   }
   let headSha: string | null;
+  let tips: ProofTipCommit[] | undefined;
   if (options.prUrl) {
     headSha = getPrStatusByUrl(db, options.prUrl)?.status.head_sha ?? null;
+  } else if (read.run.result.scope) {
+    const heads = await findEpicHeads(db, gitRoot, options.planUuid);
+    if ('unknownReason' in heads) {
+      return { ...heads, run: read.run };
+    }
+    headSha = heads.tips[0].commit;
+    tips = heads.tips.length > 1 ? heads.tips : undefined;
   } else {
-    headSha =
-      findNewestOpenPrHead(db, options.planUuid) ??
-      (plan.branch ? await resolveBranchHead(gitRoot, plan.branch) : null);
+    headSha = await findPlanHead(db, gitRoot, options.planUuid, plan.branch);
   }
   if (!headSha) {
     return {
@@ -119,6 +165,7 @@ export async function findProofComparisonTarget(
       gitRoot,
       headSha,
       baseBranch: await resolvePlanBaseBranch(db, options.planUuid, gitRoot),
+      ...(tips ? { tips } : {}),
     },
   };
 }
@@ -162,6 +209,11 @@ function cachedCurrency(
   return promise;
 }
 
+/** The compared heads, for a cache key. */
+function headKey({ headSha, tips }: Pick<ProofComparisonTarget, 'headSha' | 'tips'>): string {
+  return tips ? tips.map(({ planId, commit }) => `${planId}:${commit}`).join(',') : headSha;
+}
+
 function runKnownKey(runId: string, headSha: string): string {
   return `run\0${runId}\0${headSha}`;
 }
@@ -181,18 +233,19 @@ export function peekPatchCurrency(key: string, headSha: string): ProofCurrency |
 }
 
 /**
- * The currency of a result, cached by run, head commit, and base branch. A new head or a new run
+ * The currency of a result, cached by run, head commits, and base branch. A new head or a new run
  * computes it again.
  */
 export function getCachedProofCurrency(target: ProofComparisonTarget): Promise<ProofCurrency> {
   return cachedCurrency(
-    `run\0${target.run.runId}\0${target.headSha}\0${target.baseBranch}`,
-    runKnownKey(target.run.runId, target.headSha),
+    `run\0${target.run.runId}\0${headKey(target)}\0${target.baseBranch}`,
+    runKnownKey(target.run.runId, headKey(target)),
     {
       run: target.run,
       gitRoot: target.gitRoot,
       headCommit: target.headSha,
       baseBranch: target.baseBranch,
+      tips: target.tips,
     }
   );
 }
@@ -207,13 +260,14 @@ export function getCachedPatchCurrency(
   target: Omit<ProofComparisonTarget, 'run'>
 ): Promise<ProofCurrency> {
   return cachedCurrency(
-    `patch\0${key}\0${target.headSha}\0${target.baseBranch}`,
-    patchKnownKey(key, target.headSha),
+    `patch\0${key}\0${headKey(target)}\0${target.baseBranch}`,
+    patchKnownKey(key, headKey(target)),
     {
       run: patch,
       gitRoot: target.gitRoot,
       headCommit: target.headSha,
       baseBranch: target.baseBranch,
+      tips: target.tips,
     }
   );
 }
@@ -228,7 +282,8 @@ export async function computeTargetPatch(
   target: Omit<ProofComparisonTarget, 'run'>
 ): Promise<{ headCommit: string; baseCommit: string; patchFiles: PatchMap } | null> {
   try {
-    if (!(await tryEnsureCommits(target.gitRoot, [target.headSha]))) {
+    const commits = target.tips?.map(({ commit }) => commit) ?? [target.headSha];
+    if (!(await tryEnsureCommits(target.gitRoot, commits))) {
       return null;
     }
     const baseRef = await resolveBaseBranchCommit(target.gitRoot, target.baseBranch);
@@ -238,11 +293,10 @@ export async function computeTargetPatch(
     if (!baseCommit) {
       return null;
     }
-    return {
-      headCommit: target.headSha,
-      baseCommit,
-      patchFiles: await computePatchMap(target.gitRoot, baseCommit, target.headSha),
-    };
+    const patchFiles = target.tips
+      ? await computeTipsPatchMap(target.gitRoot, target.tips, target.baseBranch)
+      : await computePatchMap(target.gitRoot, baseCommit, target.headSha);
+    return patchFiles && { headCommit: target.headSha, baseCommit, patchFiles };
   } catch {
     return null;
   }

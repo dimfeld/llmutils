@@ -102,6 +102,33 @@ describe('ProofResultView (browser)', () => {
     await expect.element(page.getByTestId('proof-result-label')).toHaveTextContent('Proof: Failed');
   });
 
+  test('shows the plans and the tips of an epic, and no scope for an ordinary plan', async () => {
+    const view = render(ProofResultView, {
+      props: {
+        result,
+        summary: summarizeProofRun({ runId: 'run-1', result, createdAt: new Date().toISOString() }),
+        artifacts: [],
+      },
+    });
+    expect(page.getByTestId('proof-scope').elements()).toHaveLength(0);
+
+    await view.rerender({
+      result: {
+        ...result,
+        scope: {
+          plans: [
+            { id: 2, title: 'Lower' },
+            { id: 3, title: 'Upper' },
+          ],
+          tips: [{ id: 3, title: 'Upper', branch: 'main', commit: 'a'.repeat(40), merged: true }],
+        },
+      },
+    });
+    const scope = page.getByTestId('proof-scope');
+    await expect.element(scope).toHaveTextContent('Epic with 2 plans: #2, #3');
+    await expect.element(scope).toHaveTextContent('#3 Upper (main, aaaaaaaaaaaa, merged)');
+  });
+
   test('shows the failure details, evidence, and explanations', async () => {
     renderView();
 

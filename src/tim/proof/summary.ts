@@ -6,6 +6,7 @@ import {
   countManualChecks,
   countOpenProofGaps,
   getProofDisplayResult,
+  isProofScopeFixable,
   listFixableProofFailures,
   listOpenProofFailures,
   type ProofCheckCounts,
@@ -25,7 +26,7 @@ export interface ProofResultSummary {
   fixSessions: number;
   /** What occurred to the failures. Absent when no check failed. */
   failureSentence?: string;
-  /** The failures that a fix session can work on. */
+  /** The failures that a fix session can work on. 0 when tim cannot fix the code of an epic. */
   fixableFailures: number;
   /** The failures that the user did not accept by hand. */
   openFailures: number;
@@ -63,7 +64,9 @@ export function summarizeProofRun(
     createdAt: run.createdAt,
     fixSessions: run.result.fixLoop?.sessions ?? 0,
     ...(failureSentence ? { failureSentence } : {}),
-    fixableFailures: listFixableProofFailures(run.result).length,
+    fixableFailures: isProofScopeFixable(run.result.scope)
+      ? listFixableProofFailures(run.result).length
+      : 0,
     openFailures: listOpenProofFailures(run.result).length,
     openGaps: countOpenProofGaps(run.result),
     manualChecks: countManualChecks(run.result),

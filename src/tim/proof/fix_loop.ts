@@ -150,7 +150,8 @@ async function runFixSession(
           planId: plan.id,
           planUuid: plan.uuid,
           planFilePath: planPath,
-          branch: plan.branch,
+          // An epic has no branch of its own.
+          branch: fix.stack?.tipBranch ?? plan.branch,
         },
         gitRoot
       ),

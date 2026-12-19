@@ -25,6 +25,8 @@ import { getPrStatusByUrl } from '$tim/db/pr_status.js';
 import { loadShepherdBotContext, withCurrentProof } from '$tim/shepherd_bot/prompt.js';
 import type { LinkedPlanSummary } from '$tim/db/pr_status.js';
 import { summarizeProofRun } from '$tim/proof/summary.js';
+import type { ProofCurrency } from '$tim/proof/currency.js';
+import { computeTipsPatchMap } from '$tim/proof/epic_tips.js';
 
 const PLAN_UUID = '33333333-3333-4333-8333-333333333333';
 const PR_URL = 'https://github.com/example/repo/pull/9';
@@ -296,6 +298,142 @@ describe('loadProofChanges', () => {
       status: 'files',
       changedFiles: ['src/new.ts'],
       reason: expect.stringContaining('not available'),
+    });
+  });
+});
+
+describe('an epic', () => {
+  const uuidOf = (planId: number): string =>
+    `77777777-7777-4777-8777-${String(planId).padStart(12, '0')}`;
+
+  function addChild(planId: number, branch: string, dependencyUuids: string[] = []): void {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: uuidOf(planId),
+      planId,
+      title: `Child ${planId}`,
+      branch,
+      status: 'needs_review',
+      parentUuid: PLAN_UUID,
+      dependencyUuids,
+    });
+  }
+
+  /** Commits a file on a branch, and makes the branch from main when it does not exist. */
+  async function commitOn(branch: string, file: string, content: string): Promise<string> {
+    const exists = (await git('branch', '--list', branch)) !== '';
+    await git('checkout', '-q', ...(exists ? [branch] : ['-b', branch, 'main']));
+    await write(file, content);
+    return await commit(`change ${file}`);
+  }
+
+  async function storeEpicRun(tips: { planId: number; commit: string }[]): Promise<void> {
+    const baseCommit = await git('rev-parse', 'main');
+    insertProofRun(db, {
+      runId: 'run-epic',
+      planUuid: PLAN_UUID,
+      projectId,
+      overall: 'passed',
+      result: {
+        scenarios: [],
+        scope: {
+          plans: tips.map(({ planId }) => ({ id: planId, title: `Child ${planId}` })),
+          tips: tips.map(({ planId, commit: tipCommit }) => ({
+            id: planId,
+            title: `Child ${planId}`,
+            branch: `child-${planId}`,
+            commit: tipCommit,
+            merged: false,
+          })),
+        },
+      },
+      checkedCommit: tips[0].commit,
+      baseCommit,
+      patchFiles:
+        tips.length > 1
+          ? await computeTipsPatchMap(repo, tips, 'main')
+          : await computePatchMap(repo, baseCommit, tips[0].commit),
+    });
+  }
+
+  async function currency(): Promise<ProofCurrency | undefined> {
+    return (await loadProofStatus(db, { planUuid: PLAN_UUID }))?.currency;
+  }
+
+  beforeEach(async () => {
+    await write('README.md', 'base');
+    await commit('base');
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: PLAN_UUID,
+      planId: 1,
+      title: 'Epic',
+      epic: true,
+      status: 'in_progress',
+    });
+    addChild(2, 'child-2');
+  });
+
+  test('one tip: a commit on the tip and a new tip make the result stale', async () => {
+    await storeEpicRun([{ planId: 2, commit: await commitOn('child-2', 'src/two.ts', 'two') }]);
+    expect(await currency()).toMatchObject({ state: 'current' });
+
+    // A later plan on top of the tip is the new tip.
+    await git('branch', 'child-3');
+    addChild(3, 'child-3', [uuidOf(2)]);
+    expect(await currency()).toMatchObject({ state: 'current' });
+    await commitOn('child-3', 'src/three.ts', 'three');
+    expect(await currency()).toMatchObject({ state: 'stale', changedFiles: ['src/three.ts'] });
+
+    addChild(4, 'child-4');
+    await commitOn('child-4', 'src/four.ts', 'four');
+    expect(await currency()).toMatchObject({
+      state: 'stale',
+      changedFiles: expect.arrayContaining(['#4:src/four.ts']),
+    });
+  });
+
+  describe('with two tips', () => {
+    beforeEach(async () => {
+      addChild(3, 'child-3');
+      await storeEpicRun([
+        { planId: 2, commit: await commitOn('child-2', 'src/two.ts', 'two') },
+        { planId: 3, commit: await commitOn('child-3', 'src/three.ts', 'three') },
+      ]);
+    });
+
+    test.each([
+      [2, 'src/two.ts'],
+      [3, 'src/three.ts'],
+    ])('a commit on the tip of plan %i makes the result stale', async (planId, file) => {
+      expect(await currency()).toMatchObject({ state: 'current' });
+      await commitOn(`child-${planId}`, file, 'changed');
+      expect(await currency()).toMatchObject({
+        state: 'stale',
+        changedFiles: [`#${planId}:${file}`],
+      });
+      const lookup = await findProofComparisonTarget(db, { planUuid: PLAN_UUID });
+      if (!lookup || !('target' in lookup)) throw new Error('no target');
+      expect(await loadProofChanges(lookup.target)).toMatchObject({
+        status: 'files',
+        changedFiles: [`#${planId}:${file}`],
+      });
+    });
+
+    test('a new tip makes the result stale', async () => {
+      expect(await currency()).toMatchObject({ state: 'current' });
+      addChild(4, 'child-4');
+      await commitOn('child-4', 'src/four.ts', 'four');
+      expect(await currency()).toMatchObject({
+        state: 'stale',
+        changedFiles: ['#4:src/four.ts'],
+      });
+    });
+
+    test('a tip without a branch gives an unknown currency that names the plan', async () => {
+      addChild(4, 'absent');
+      expect(await currency()).toMatchObject({
+        state: 'unknown',
+        reason: expect.stringContaining('Plan 4'),
+      });
     });
   });
 });

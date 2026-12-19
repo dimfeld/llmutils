@@ -2,7 +2,11 @@ import { describe, expect, test } from 'vitest';
 
 import { extractHeadings, renderMarkdown } from '../../lib/utils/markdown_parser.js';
 import { buildProofReport, escapeTableCell } from './report.js';
-import type { StoredProofCheck, StoredProofResult } from './results_schema.js';
+import {
+  storedProofResultSchema,
+  type StoredProofCheck,
+  type StoredProofResult,
+} from './results_schema.js';
 
 function resultWith(...checks: StoredProofCheck[]): StoredProofResult {
   return {
@@ -49,6 +53,24 @@ describe('buildProofReport', () => {
     expect(report).toContain(
       'tim was not able to fix all failures that proof found. It ran 2 fix sessions, and stopped because the limit for fix sessions was reached.'
     );
+  });
+
+  test('shows the plans and the tips of an epic, and the schema keeps them', () => {
+    expect(buildProofReport(resultWith(PASS), [])).not.toContain('## Scope');
+    const scope = {
+      plans: [
+        { id: 2, title: 'Lower' },
+        { id: 3, title: 'Upper' },
+      ],
+      tips: [{ id: 3, title: 'Upper', branch: 'main', commit: 'a'.repeat(40), merged: true }],
+    };
+    const result = { ...resultWith(PASS), scope };
+    expect(storedProofResultSchema.parse(result).scope).toEqual(scope);
+    expect(storedProofResultSchema.parse(resultWith(PASS))).not.toHaveProperty('scope');
+    const report = buildProofReport(result, []);
+    expect(report).toContain('## Scope');
+    expect(report).toContain('- Plan 2: Lower');
+    expect(report).toContain(`- Plan 3: Upper (\`main\`, commit \`${'a'.repeat(12)}\`, merged)`);
   });
 
   test('shows the sections in order', () => {

@@ -125,6 +125,14 @@ export function listFixableProofFailures(result: StoredProofResult): ProofFailur
   return listOpenProofFailures(result).filter(({ check }) => !check.notDefectReason);
 }
 
+/**
+ * A fix session changes only the checked-out code. Thus, tim cannot fix the result of an epic with
+ * more than one tip, or with a tip that is already merged.
+ */
+export function isProofScopeFixable(scope: StoredProofResult['scope']): boolean {
+  return !scope || (scope.tips.length === 1 && !scope.tips[0].merged);
+}
+
 const FIX_STOP_TEXT: Partial<Record<ProofFixStopReason, string>> = {
   limit: 'the limit for fix sessions was reached',
   not_a_defect: 'the fix agent says that the remaining failures are not defects',

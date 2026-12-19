@@ -1030,7 +1030,13 @@
 
   let isEligibleForProof = $derived(
     isPlanEligibleForProofWithConfigured(
-      { status: plan.status, taskCounts: plan.taskCounts, tasks: plan.tasks },
+      {
+        status: plan.status,
+        taskCounts: plan.taskCounts,
+        tasks: plan.tasks,
+        epic: plan.epic,
+        children: plan.children,
+      },
       proofConfigured
     )
   );

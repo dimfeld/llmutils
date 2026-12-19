@@ -8,6 +8,7 @@ import { claimAssignment, getAssignment } from '$tim/db/assignment.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
+import type { ProofEpicScope } from '$tim/proof/results_schema.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
@@ -2762,10 +2763,40 @@ describe('plan remote actions', () => {
     });
   });
 
+  test('startProof accepts an epic when a child plan is implemented', async () => {
+    seedPlan({ uuid: 'proof-epic', planId: 5110, status: 'in_progress', epic: true });
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/primary-workspace',
+      workspaceType: 'primary',
+    });
+    const proofConfig = { proofGeneration: { instructions: 'Capture proof artifacts.' } };
+    loadEffectiveConfigMock.mockResolvedValueOnce(proofConfig).mockResolvedValueOnce(proofConfig);
+    await expect(invokeCommand(startProof, { planUuid: 'proof-epic' })).rejects.toMatchObject({
+      body: { message: 'Plan is not eligible for proof generation' },
+    });
+
+    seedPlan({
+      uuid: 'proof-epic-child',
+      planId: 5111,
+      status: 'needs_review',
+      parentUuid: 'proof-epic',
+    });
+    spawnProofProcessMock.mockResolvedValue({ success: true, planId: 5110 });
+    await expect(invokeCommand(startProof, { planUuid: 'proof-epic' })).resolves.toEqual({
+      status: 'started',
+      planId: 5110,
+    });
+  });
+
   describe('startProofFix', () => {
     const PROOF_CONFIG = { proofGeneration: { instructions: 'Capture proof artifacts.' } };
 
-    function storeFailure(planUuid: string, notDefectReason?: string): void {
+    function storeFailure(
+      planUuid: string,
+      notDefectReason?: string,
+      scope?: ProofEpicScope
+    ): void {
       insertProofRun(currentDb, {
         runId: crypto.randomUUID(),
         planUuid,
@@ -2780,6 +2811,7 @@ describe('plan remote actions', () => {
               checks: [{ title: 'A', state: 'fail', notDefectReason }],
             },
           ],
+          scope,
         },
         checkedCommit: null,
         baseCommit: null,
@@ -2817,6 +2849,29 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startProofFix, { planUuid: 'proof-fix-none' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'The plan has no stored proof failures that a fix session can work on' },
+      });
+      expect(spawnProofFixProcessMock).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['several tips', [false, false]],
+      ['a merged tip', [true]],
+    ])('rejects an epic result with %s', async (_name, merged) => {
+      seedPlan({ uuid: 'proof-fix-epic', planId: 5204, status: 'needs_review', epic: true });
+      const tips = merged.map((isMerged, index) => ({
+        id: index + 1,
+        title: 'Child',
+        branch: 'child',
+        commit: 'a'.repeat(40),
+        merged: isMerged,
+      }));
+      storeFailure('proof-fix-epic', undefined, { plans: [], tips });
+      loadEffectiveConfigMock.mockResolvedValueOnce(PROOF_CONFIG);
+      await expect(
+        invokeCommand(startProofFix, { planUuid: 'proof-fix-epic' })
       ).rejects.toMatchObject({
         status: 400,
         body: { message: 'The plan has no stored proof failures that a fix session can work on' },

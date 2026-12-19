@@ -1,4 +1,4 @@
-import type { PlanScenario } from './acceptance_scenarios.js';
+import { parsePlanScenarios, type PlanScenario } from './acceptance_scenarios.js';
 import { PROOF_REPORT_FILENAME } from './report.js';
 import { PROOF_RESULTS_FILENAME, type AgentProofResultsInput } from './results_schema.js';
 
@@ -17,6 +17,26 @@ export interface ProofScenarioSelection {
   context?: string;
 }
 
+interface EpicPlanReference {
+  id: number;
+  title: string;
+}
+
+/** The additional information for a run that covers the child plans of an epic. */
+export interface ProofEpicPromptOptions {
+  /** The implemented plans, in dependency order. */
+  plans: (EpicPlanReference & { goal: string; details: string })[];
+  /** The plans with the finished product. The first one is checked out. */
+  tips: (EpicPlanReference & {
+    branch: string;
+    commit: string;
+    merged: boolean;
+    changedFiles: string[];
+  })[];
+  leftOut: (EpicPlanReference & { reason: string })[];
+  usingJj: boolean;
+}
+
 export interface BuildProofPromptOptions {
   absoluteArtifactsDir: string;
   artifactsDir: string;
@@ -33,6 +53,8 @@ export interface BuildProofPromptOptions {
   changedFiles: string[];
   instructions: string;
   sandboxedShell: boolean;
+  /** Set only for an epic. Each tip has its own changed files, and `changedFiles` is not used. */
+  epic?: ProofEpicPromptOptions;
 }
 
 /** An example of `results.json`. The fields that each check shows are the ones that its state needs. */
@@ -87,6 +109,99 @@ function formatTasks(tasks: Array<{ title: string; done?: boolean }>): string {
     return '(none)';
   }
   return tasks.map((task) => `- [${task.done ? 'x' : ' '}] ${task.title}`).join('\n');
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function formatEpicPlan(plan: ProofEpicPromptOptions['plans'][number]): string {
+  const scenarios = parsePlanScenarios(plan.details).map(
+    (scenario) =>
+      `- ${scenario.id}: ${scenario.title} — Expected: ${oneLine(scenario.expected ?? scenario.text)}`
+  );
+  return [
+    `#### Plan ${plan.id}: ${plan.title}`,
+    ...(plan.goal.trim() ? [`Goal: ${plan.goal.trim()}`] : []),
+    `Full plan: \`tim show ${plan.id} --full\``,
+    ...(scenarios.length > 0 ? [`Scenarios of this plan:\n\n${scenarios.join('\n')}`] : []),
+  ].join('\n\n');
+}
+
+function buildEpicTipSteps({ tips, usingJj }: ProofEpicPromptOptions): string {
+  const checkOut = (commit: string): string =>
+    usingJj ? `jj new ${commit}` : `git checkout --detach ${commit}`;
+  const [first, ...others] = tips;
+  const returnCommand =
+    usingJj || first.merged ? checkOut(first.commit) : `git checkout ${first.branch}`;
+  return `There is more than one tip, and no tip has the complete epic. Check each tip:
+
+1. The code of plan ${first.id} is checked out now. Check it first.
+2. Then check out each other tip in this workspace, and check it:
+${others.map((tip) => `   - Plan ${tip.id}: \`${checkOut(tip.commit)}\``).join('\n')}
+3. After each checkout, do the setup steps again that the code needs. For example, install the dependencies, apply the database migrations, and restart the server.
+4. At the end, go back to the first tip: \`${returnCommand}\`.
+
+Start the title of each check with the plan of its tip, for example "Plan ${first.id}: ". If a scenario applies to more than one tip, add one check for each tip.`;
+}
+
+function buildEpicSection(epic: ProofEpicPromptOptions): string {
+  const parts = [
+    `## Epic
+
+This plan is an epic. Its work is in the child plans below. Check only the finished product, which is the code of the tips, because only that code will be merged.
+
+- Do not check and do not report intermediate states. A later plan can replace what an earlier plan describes. Then the later plan is correct.
+- The scenarios of the child plans tell you what the finished product must do. Make your own scenarios from them, with the source \`added\` and IDs such as \`ADD-1\`. Do not use the IDs of the child plans, because different plans use the same IDs. Name the child plan in the scenario title.
+- For the state \`outdated\`, the quote can also come from the "Changes Made During Implementation" section of a child plan.`,
+    `### Tips
+
+${epic.tips
+  .map(
+    (tip) =>
+      `- Plan ${tip.id} (${tip.title}): ${
+        tip.merged
+          ? `the work is merged into \`${tip.branch}\`, commit \`${tip.commit}\``
+          : `branch \`${tip.branch}\`, commit \`${tip.commit}\`, not merged`
+      }`
+  )
+  .join('\n')}`,
+  ];
+  if (epic.tips.length > 1) {
+    parts.push(buildEpicTipSteps(epic));
+  }
+  parts.push(
+    `### Child plans
+
+In dependency order:
+
+${epic.plans.map(formatEpicPlan).join('\n\n')}`
+  );
+  if (epic.leftOut.length > 0) {
+    parts.push(
+      `### Plans that are not in the product
+
+The absence of this work is not a failure:
+
+${epic.leftOut.map((plan) => `- Plan ${plan.id} (${plan.title}): ${plan.reason}`).join('\n')}`
+    );
+  }
+  return parts.join('\n\n');
+}
+
+function formatChangedFiles(files: string[]): string {
+  return files.length > 0 ? files.join('\n') : '(none)';
+}
+
+function buildChangedFilesSection({ epic, changedFiles }: BuildProofPromptOptions): string {
+  if (!epic || epic.tips.length === 1) {
+    return `## Changed files on this branch
+${formatChangedFiles(epic ? epic.tips[0].changedFiles : changedFiles)}`;
+  }
+  return `## Changed files of each tip
+${epic.tips
+  .map((tip) => `### Plan ${tip.id} (${tip.title})\n${formatChangedFiles(tip.changedFiles)}`)
+  .join('\n')}`;
 }
 
 function buildScenarioSection(options: BuildProofPromptOptions): string {
@@ -195,7 +310,7 @@ Write one JSON object in this format. \`steps\`, \`simulated\`, and \`evidence\`
 ${JSON.stringify(proofResultsExample, null, 2)}
 \`\`\`
 
-## Scenarios
+${options.epic ? `${buildEpicSection(options.epic)}\n\n` : ''}## Scenarios
 
 ${buildScenarioSection(options)}
 
@@ -207,8 +322,7 @@ ${options.details}
 ### Tasks
 ${formatTasks(options.tasks)}
 
-## Changed files on this branch
-${options.changedFiles.length > 0 ? options.changedFiles.join('\n') : '(none)'}
+${buildChangedFilesSection(options)}
 
 ## Project instructions
 ${options.instructions}`;

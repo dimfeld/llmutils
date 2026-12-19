@@ -620,6 +620,41 @@ describe('PlanDetail', () => {
     expect(body).toContain('Generate Proof');
   });
 
+  test('shows Generate Proof for an epic only when a child plan is implemented', () => {
+    const renderEpic = (childStatus: 'pending' | 'done'): string =>
+      render(PlanDetailComponent, {
+        props: {
+          plan: makePlanDetail({
+            status: 'in_progress',
+            displayStatus: 'in_progress',
+            epic: true,
+            tasks: [],
+            taskCounts: { done: 0, total: 0 },
+            children: [
+              {
+                uuid: 'epic-child',
+                projectId: 123,
+                planId: 42,
+                title: 'Epic child',
+                status: childStatus,
+                displayStatus: childStatus,
+                isResolved: childStatus === 'done',
+                prReadiness: 'none',
+                taskCount: 0,
+                doneTaskCount: 0,
+                dependencies: [],
+              },
+            ],
+          }),
+          projectId: '123',
+          proofConfigured: true,
+        },
+      }).body;
+
+    expect(renderEpic('done')).toContain('Generate Proof');
+    expect(renderEpic('pending')).not.toContain('Generate Proof');
+  });
+
   test('hides Generate Proof when proof is not configured', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
