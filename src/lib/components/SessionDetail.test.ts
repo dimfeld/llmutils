@@ -108,9 +108,9 @@ describe('SessionDetail', () => {
     });
     uiState.setSessionState.mockReset();
     getPlanAttentionState.mockReset();
-    getPlanAttentionState.mockResolvedValue(null);
+    getPlanAttentionState.mockReturnValue({ current: null });
     getPlanTaskCounts.mockReset();
-    getPlanTaskCounts.mockResolvedValue(null);
+    getPlanTaskCounts.mockReturnValue({ current: null });
   });
 
   test('renders status dot with role="img" and aria-label for active session', async () => {
@@ -401,15 +401,17 @@ describe('SessionDetail', () => {
         planUuid: 'plan-302',
       },
     });
-    getPlanAttentionState.mockResolvedValue({
-      displayStatus: 'ready',
-      reviewIssueCount: 0,
-      canUpdateDocs: false,
-      hasPr: false,
-      epic: false,
-      developmentWorkflow: 'pr-based',
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'ready',
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
     });
-    getPlanTaskCounts.mockResolvedValue({ done: 1, total: 3 });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -424,15 +426,17 @@ describe('SessionDetail', () => {
         planUuid: 'plan-302',
       },
     });
-    getPlanAttentionState.mockResolvedValue({
-      displayStatus: 'in_progress',
-      reviewIssueCount: 0,
-      canUpdateDocs: false,
-      hasPr: false,
-      epic: false,
-      developmentWorkflow: 'pr-based',
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'in_progress',
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
     });
-    getPlanTaskCounts.mockResolvedValue({ done: 1, total: 3 });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -447,15 +451,17 @@ describe('SessionDetail', () => {
         planUuid: 'plan-302',
       },
     });
-    getPlanAttentionState.mockResolvedValue({
-      displayStatus: 'ready',
-      reviewIssueCount: 0,
-      canUpdateDocs: false,
-      hasPr: false,
-      epic: false,
-      developmentWorkflow: 'pr-based',
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'ready',
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
     });
-    getPlanTaskCounts.mockResolvedValue({ done: 3, total: 3 });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 3, total: 3 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 

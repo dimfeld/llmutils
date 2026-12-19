@@ -86,8 +86,10 @@
   const uiState = useUIState();
 
   let scrollContainer: HTMLDivElement | undefined = $state();
-  let isProgrammaticallyScrolled = $state(false);
-  let isFirstScroll = $state(true);
+  // Plain variables, not state: the auto-scroll effect writes them. With state, each write makes a new
+  // Svelte batch, and that can run the effect again in a loop that blocks the page.
+  let isProgrammaticallyScrolled = false;
+  let isFirstScroll = true;
   let autoScroll = $state(true);
   let confirmingEndSession = $state(false);
   let endSessionTriggerButton: HTMLButtonElement | undefined = $state();
@@ -286,17 +288,19 @@
     return session.sessionInfo.linkedPrUrl ?? null;
   });
 
-  let taskCounts = $derived(
-    session.sessionInfo.planUuid
-      ? await getPlanTaskCounts({ planUuid: session.sessionInfo.planUuid })
-      : null
-  );
+  // Do not use `await` for these queries. Every message replaces `session`, and Svelte holds back
+  // all updates that depend on a pending `await`, so one slow query would freeze the page.
+  let planUuid = $derived(session.sessionInfo.planUuid);
+  // A separate value, so that a new message does not parse the plan Markdown again.
+  let planContent = $derived(session.planContent);
+  let taskCountsQuery = $derived(planUuid ? getPlanTaskCounts({ planUuid }) : null);
+  let taskCounts = $derived(taskCountsQuery?.current ?? null);
 
-  let planAttentionState = $derived(
-    session.status === 'offline' && session.sessionInfo.planUuid
-      ? await getPlanAttentionState({ planUuid: session.sessionInfo.planUuid })
-      : null
+  let offlinePlanUuid = $derived(session.status === 'offline' ? planUuid : null);
+  let planAttentionQuery = $derived(
+    offlinePlanUuid ? getPlanAttentionState({ planUuid: offlinePlanUuid }) : null
   );
+  let planAttentionState = $derived(planAttentionQuery?.current ?? null);
 
   let showRunAgent = $derived.by(() => {
     if (!planAttentionState || !taskCounts) return false;
@@ -1209,7 +1213,7 @@
         ]}
         style="flex: 1 1 0%;"
       >
-        <PlanContentPane content={session.planContent} tasks={session.planTasks} />
+        <PlanContentPane content={planContent} tasks={session.planTasks} />
       </div>
     {:else if sidePane === 'diff' && prDiffUrl}
       <div
