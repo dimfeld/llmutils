@@ -17,6 +17,7 @@
     markPrReadyForReview,
     removePrStackFromShepherdBot,
     rerunCancelledPrChecks,
+    prepareDraftPr,
     retryPrDraftPreparation,
     setPrShepherded,
     updateShepherdedPrBranch,
@@ -96,7 +97,7 @@
   let updatingBranch = $state<'rebase' | 'merge' | null>(null);
   let rerunningChecks = $state(false);
   let markingReady = $state(false);
-  let retryingPreparation = $state(false);
+  let requestingPreparation = $state(false);
   let actionMessage = $state<string | null>(null);
   let togglingShepherd = $state(false);
   let togglingBot = $state(false);
@@ -271,22 +272,23 @@
     }
   }
 
-  async function handleRetryPreparation(): Promise<void> {
-    if (retryingPreparation) {
+  async function handlePreparation(retry: boolean): Promise<void> {
+    if (requestingPreparation) {
       return;
     }
     actionError = null;
     actionMessage = null;
-    retryingPreparation = true;
+    requestingPreparation = true;
     try {
-      await retryPrDraftPreparation({
+      const request = retry ? retryPrDraftPreparation : prepareDraftPr;
+      await request({
         projectId: pr.projectId,
         prNumber: pr.status.pr_number,
       });
     } catch (err) {
       actionError = extractRemoteErrorMessage(err);
     } finally {
-      retryingPreparation = false;
+      requestingPreparation = false;
     }
   }
 
@@ -524,11 +526,11 @@
         <button
           type="button"
           class={redAction}
-          disabled={retryingPreparation}
-          onclick={handleRetryPreparation}
+          disabled={requestingPreparation}
+          onclick={() => handlePreparation(true)}
           aria-label={`Retry the preparation of PR #${pr.status.pr_number}`}
         >
-          {retryingPreparation ? 'Retrying...' : 'Retry'}
+          {requestingPreparation ? 'Retrying...' : 'Retry'}
         </button>
       {/if}
 
@@ -673,6 +675,18 @@
           {updatingBranch === 'merge' ? 'Merging...' : 'Merge Base In'}
         </button>
       {/if}
+    {/if}
+
+    {#if pr.canRequestDraftPreparation}
+      <button
+        type="button"
+        class={neutralAction}
+        disabled={requestingPreparation}
+        onclick={() => handlePreparation(false)}
+        aria-label={`Prepare PR #${pr.status.pr_number}`}
+      >
+        {requestingPreparation ? 'Queuing…' : 'Prepare'}
+      </button>
     {/if}
 
     {#if pr.status.state === 'open' && pr.status.draft}

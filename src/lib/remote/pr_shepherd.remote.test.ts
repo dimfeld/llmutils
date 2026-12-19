@@ -17,6 +17,7 @@ import {
 import { enrollPrShepherd, getPrShepherd } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 
 const { refreshPrStatus, setPullRequestDraftState, shepherdPrsRefresh } = vi.hoisted(() => ({
   refreshPrStatus: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('$common/github/pull_requests.js', async () => {
 
 vi.mock('$lib/remote/project_prs.remote.js', () => ({
   getShepherdPrs: () => ({ refresh: shepherdPrsRefresh }),
+  getProjectPrs: () => ({ refresh: vi.fn() }),
 }));
 
 describe('pr_shepherd remote functions', () => {
@@ -171,6 +173,34 @@ describe('pr_shepherd remote functions', () => {
     await expect(markReady(404)).rejects.toMatchObject({ status: 404 });
 
     expect(setPullRequestDraftState).not.toHaveBeenCalled();
+  });
+
+  test('queues an open draft once and wakes the preparation runner', async () => {
+    const url = 'https://github.com/example/repo/pull/1';
+    addPr(1);
+    addPr(2, { author: 'someone-else' });
+    recordWorkspace(currentDb, { projectId, workspacePath: tempDir, workspaceType: 'primary' });
+    const pr = getPrStatusByUrl(currentDb, url)!;
+    refreshPrStatus.mockResolvedValue(pr);
+    const kick = vi.fn();
+    setDraftPreparationRunner({ kick } as unknown as DraftPreparationRunner);
+    const { prepareDraftPr } = await import('./pr_shepherd.remote.js');
+    const prepare = (prNumber: number): Promise<void> =>
+      invokeCommand(prepareDraftPr, { projectId, prNumber });
+
+    try {
+      await expect(prepare(2)).rejects.toMatchObject({ status: 400 });
+      expect(refreshPrStatus).not.toHaveBeenCalled();
+      await prepare(1);
+      const queued = getPrDraftPreparation(currentDb, pr.status.id);
+      expect(queued).toMatchObject({ project_id: projectId, state: 'requested', plan_uuid: null });
+      await prepare(1);
+      expect(getPrDraftPreparation(currentDb, pr.status.id)).toEqual(queued);
+      expect(kick).toHaveBeenCalled();
+      expect(shepherdPrsRefresh).toHaveBeenCalled();
+    } finally {
+      setDraftPreparationRunner(null);
+    }
   });
 
   test('retries a failed draft preparation and wakes the runner', async () => {

@@ -46,6 +46,7 @@ vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
   markPrReadyForReview: mocks.markPrReadyForReview,
   updateShepherdedPrBranch: vi.fn(),
   rerunCancelledPrChecks: vi.fn(),
+  prepareDraftPr: vi.fn(),
   retryPrDraftPreparation: vi.fn(),
   addPrStackToShepherdBot: vi.fn(),
   removePrStackFromShepherdBot: vi.fn(),

@@ -20,7 +20,10 @@ import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
 import { spawnPrRebaseForPrProcess } from '$lib/server/plan_actions.js';
 import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '$lib/server/pr_shepherd.js';
 import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
-import { retryDraftPreparation } from '$lib/server/draft_preparation.js';
+import {
+  projectSupportsManualDraftPreparation,
+  retryDraftPreparation,
+} from '$lib/server/draft_preparation.js';
 import {
   getDraftPreparationRunner,
   getSessionManager,
@@ -31,8 +34,9 @@ import {
   removeStackFromShepherdBot,
   setShepherdBotRunningForProject,
 } from '$lib/server/shepherd_bot.js';
-import { getShepherdPrs } from '$lib/remote/project_prs.remote.js';
+import { getProjectPrs, getShepherdPrs } from '$lib/remote/project_prs.remote.js';
 import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
+import { canPrepareDraft, requestManualDraftPreparation } from '$tim/draft_preparation/request.js';
 import { enrollPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
 import {
@@ -218,6 +222,35 @@ export const markPrReadyForReview = command(
     }
     notifyPrChanged(db, projectId, pr.status.pr_url);
     return { draft: false };
+  }
+);
+
+export const prepareDraftPr = command(
+  prTargetSchema,
+  async ({ projectId, prNumber }): Promise<void> => {
+    const { db } = await getServerContext();
+    const { status } = await loadOwnOpenPr(projectId, prNumber);
+    if (!canPrepareDraft(db, status)) {
+      error(400, 'Preparation requires an open draft PR that is eligible for Shepherd.');
+    }
+    if (!resolveGitHubToken()) {
+      error(400, 'GITHUB_TOKEN not configured');
+    }
+    if (!(await projectSupportsManualDraftPreparation(db, projectId))) {
+      error(
+        400,
+        'Preparation requires a primary workspace and a workflow that supports draft PRs.'
+      );
+    }
+    try {
+      await requestManualDraftPreparation(db, projectId, status.pr_url);
+    } catch (err) {
+      error(400, err instanceof Error ? err.message : String(err));
+    }
+
+    getDraftPreparationRunner()?.kick();
+    getProjectPrs({ projectId: String(projectId) }).refresh();
+    notifyPrChanged(db, projectId, status.pr_url);
   }
 );
 

@@ -49,7 +49,9 @@
     startPrReviewGuide,
   } from '$lib/remote/review_thread_actions.remote.js';
   import { canFixCi } from '$lib/utils/ci_fix_eligibility.js';
-  import { hasFixableCiFailure } from '$lib/utils/pr_shepherd.js';
+  import { prepareDraftPr } from '$lib/remote/pr_shepherd.remote.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { hasFixableCiFailure, PR_DRAFT_PREPARATION_LABELS } from '$lib/utils/pr_shepherd.js';
   import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
   import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
   import {
@@ -184,6 +186,8 @@
   let fixLaunched = $state(false);
   let ciFixLaunched = $state(false);
   let rebaseLaunched = $state(false);
+  let preparingPrUrl = $state<string | null>(null);
+  let preparing = $derived(preparingPrUrl === pr.status.pr_url);
   let actionError = $state<string | null>(null);
   // let graphitePrUrl = $derived(
   //   `https://app.graphite.com/github/pr/${pr.status.owner}/${pr.status.repo}/${pr.status.pr_number}`
@@ -474,6 +478,23 @@
     }
   }
 
+  async function handlePrepareDraft(): Promise<void> {
+    const prUrl = pr.status.pr_url;
+    actionError = null;
+    preparingPrUrl = prUrl;
+    try {
+      await prepareDraftPr({ projectId: pr.projectId, prNumber: pr.status.pr_number });
+    } catch (err) {
+      if (pr.status.pr_url === prUrl) {
+        actionError = extractRemoteErrorMessage(err);
+      }
+    } finally {
+      if (preparingPrUrl === prUrl) {
+        preparingPrUrl = null;
+      }
+    }
+  }
+
   async function handleStartReviewGuide(guideOnly: boolean = false) {
     if (reviewGuideRunning) {
       return;
@@ -665,6 +686,23 @@
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
+        {#if pr.canRequestDraftPreparation}
+          <button
+            type="button"
+            class="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
+            disabled={preparing}
+            onclick={handlePrepareDraft}
+          >
+            {preparing ? 'Queuing…' : 'Prepare Draft'}
+          </button>
+        {:else if pr.draftPreparation}
+          <a
+            href="/projects/{pr.projectId}/shepherd"
+            class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:underline"
+          >
+            {PR_DRAFT_PREPARATION_LABELS[pr.draftPreparation.state]}
+          </a>
+        {/if}
         <a
           href={pr.status.pr_url}
           target="_blank"

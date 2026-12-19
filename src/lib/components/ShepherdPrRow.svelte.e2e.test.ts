@@ -8,13 +8,14 @@ import type {
 } from '$lib/remote/project_prs.remote.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
-const mocks = vi.hoisted(() => ({ retryPrDraftPreparation: vi.fn() }));
+const mocks = vi.hoisted(() => ({ prepareDraftPr: vi.fn(), retryPrDraftPreparation: vi.fn() }));
 
 vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
   addPrStackToShepherdBot: vi.fn(),
   markPrReadyForReview: vi.fn(),
   removePrStackFromShepherdBot: vi.fn(),
   rerunCancelledPrChecks: vi.fn(),
+  prepareDraftPr: mocks.prepareDraftPr,
   retryPrDraftPreparation: mocks.retryPrDraftPreparation,
   setPrShepherded: vi.fn(),
   updateShepherdedPrBranch: vi.fn(),
@@ -74,6 +75,15 @@ describe('ShepherdPrRow draft preparation', () => {
 
   beforeEach(() => {
     mocks.retryPrDraftPreparation.mockReset();
+  });
+
+  test('queues preparation for an eligible draft', async () => {
+    const pr = { ...makePr(null), canRequestDraftPreparation: true };
+    mocks.prepareDraftPr.mockResolvedValueOnce(undefined);
+    render(ShepherdPrRow, { pr });
+
+    await page.getByRole('button', { name: 'Prepare PR #1' }).click();
+    expect(mocks.prepareDraftPr).toHaveBeenCalledWith({ projectId: 7, prNumber: 1 });
   });
 
   test.each([

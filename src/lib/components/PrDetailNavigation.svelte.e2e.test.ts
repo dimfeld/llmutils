@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getPrDiff: vi.fn(),
   getProjectPrs: vi.fn(),
   getPrReviewThreads: vi.fn(),
+  prepareDraftPr: vi.fn(),
 }));
 vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
@@ -33,6 +34,9 @@ vi.mock('$lib/remote/project_prs.remote.js', () => ({
   getProjectPrs: mocks.getProjectPrs,
   getPrReviewThreads: mocks.getPrReviewThreads,
   getPrContent: vi.fn(async () => ({ body: null, reviewGuideComment: null })),
+}));
+vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
+  prepareDraftPr: mocks.prepareDraftPr,
 }));
 vi.mock('$lib/remote/pr_diff.remote.js', () => ({
   getPrDiff: mocks.getPrDiff,
@@ -213,6 +217,25 @@ describe('PR Diff tab navigation', () => {
     await view.rerender(pageProps('2'));
     await expect.element(page.getByRole('heading', { name: 'PR 2' })).toBeInTheDocument();
     expect(shownFiles()).toBe(0);
+  });
+
+  test('prepares a draft from its PR page', async () => {
+    const pr = makePr(1);
+    pr.status.draft = 1;
+    pr.canRequestDraftPreparation = true;
+    mocks.getProjectPrs.mockResolvedValueOnce({
+      authored: [pr],
+      reviewing: [],
+      recentlyMerged: { authored: [], reviewing: [] },
+      username: 'alice',
+      tokenConfigured: true,
+    });
+    mocks.prepareDraftPr.mockResolvedValueOnce(undefined);
+    appPage.url.search = '';
+    render(TooltipProviderHarness, pageProps('1'));
+
+    await page.getByRole('button', { name: 'Prepare Draft' }).click();
+    expect(mocks.prepareDraftPr).toHaveBeenCalledWith({ projectId: 1, prNumber: 1 });
   });
 
   test('Alt+D changes between the overview and the diff', async () => {

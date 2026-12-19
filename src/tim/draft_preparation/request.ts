@@ -102,7 +102,7 @@ export async function requestManualDraftPreparation(
   return (await enqueueDraftPreparation(db, projectId, [status.id], planUuid, requestedAt)) > 0;
 }
 
-function canPrepareDraft(db: Database, status: PrStatusRow): boolean {
+export function canPrepareDraft(db: Database, status: PrStatusRow): boolean {
   return (
     status.state === 'open' &&
     Boolean(status.draft) &&

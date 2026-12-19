@@ -6,6 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
+import { enrollPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
 import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements.js';
 import { upsertPrReviewRequestByReviewer, upsertPrStatus } from '$tim/db/pr_status.js';
 import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
@@ -294,7 +296,8 @@ describe('project_prs remote functions', () => {
     expect(result).toEqual({ newLinks: [] });
   });
 
-  test('getShepherdPrs has the draft preparation of open drafts', async () => {
+  test('getShepherdPrs shows preparation status and which drafts can start', async () => {
+    recordWorkspace(currentDb, { projectId, workspacePath: tempDir, workspaceType: 'primary' });
     const add = (prNumber: number, draft = true): number =>
       addFixturePr(currentDb, prNumber, {
         draft,
@@ -303,6 +306,9 @@ describe('project_prs remote functions', () => {
       });
     const ids = [add(1), add(2), add(3), add(4, false)];
     add(5);
+    const removed = add(6);
+    enrollPrShepherd(currentDb, removed, 'manual');
+    removePrShepherd(currentDb, removed);
     requestPrDraftPreparations(currentDb, {
       prStatusIds: ids,
       projectId,
@@ -330,6 +336,9 @@ describe('project_prs remote functions', () => {
         [5, null],
       ])
     );
+    expect(
+      authored.filter((pr) => pr.canRequestDraftPreparation).map((pr) => pr.status.pr_number)
+    ).toEqual([5]);
   });
 
   test('getProjectPrs reports webhookConfigured when webhook mode is enabled', async () => {

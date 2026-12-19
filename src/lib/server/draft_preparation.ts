@@ -77,6 +77,18 @@ export type DraftPreparationSessionManager = Pick<
   | 'hasInboxUpdateListeners'
 >;
 
+export async function projectSupportsManualDraftPreparation(
+  db: Database,
+  projectId: number
+): Promise<boolean> {
+  const cwd = getPrimaryWorkspacePath(db, projectId);
+  if (!cwd) {
+    return false;
+  }
+  const config = await loadEffectiveConfig(undefined, { cwd, quiet: true });
+  return config.developmentWorkflow !== 'squash-rebase';
+}
+
 export interface DraftPreparationRunnerOptions {
   getSessionManager?: () => DraftPreparationSessionManager | null;
   startReviewParts?: typeof startMissingReviewParts;

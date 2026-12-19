@@ -29,6 +29,8 @@ import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import { withListProofStatus } from '$lib/server/proof_currency.js';
+import { projectSupportsManualDraftPreparation } from '$lib/server/draft_preparation.js';
+import { canPrepareDraft } from '$tim/draft_preparation/request.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
 import { getProjectById, listProjects } from '$tim/db/project.js';
@@ -43,6 +45,7 @@ import {
   type PrStatusRow,
 } from '$tim/db/pr_status.js';
 import {
+  getPrDraftPreparation,
   listActivePrDraftPreparations,
   type PrDraftPreparationRow,
   type PrDraftPreparationState,
@@ -98,6 +101,7 @@ export interface EnrichedProjectPr extends PrStatusDetailWithRequiredChecks {
   shepherd: PrShepherdSummary | null;
   /** Set for an open draft whose automatic review and fix session did not end. */
   draftPreparation: PrDraftPreparationSummary | null;
+  canRequestDraftPreparation: boolean;
   /**
    * The project's `ciFix.ignoredChecks` patterns. The UI does not offer a CI fix when only
    * checks that match them fail.
@@ -169,7 +173,8 @@ function enrichProjectPrs(
   prs: PrStatusDetailWithRequiredChecks[],
   linkedPlansByPrUrl: Map<string, LinkedPlanSummary[]>,
   username: string | null,
-  ignoredCheckPatterns: string[]
+  ignoredCheckPatterns: string[],
+  supportsManualPreparation = false
 ): EnrichedProjectPr[] {
   const shepherds = getActivePrShepherdsByPrStatusIds(
     db,
@@ -191,8 +196,41 @@ function enrichProjectPrs(
     currentUserIsOnlyReviewer: username !== null && isOnlyHumanReviewer(pr, username),
     shepherd: toShepherdSummary(shepherds.get(pr.status.id)),
     draftPreparation: toDraftPreparationSummary(db, pr.status, preparations.get(pr.status.id)),
+    canRequestDraftPreparation:
+      supportsManualPreparation &&
+      isDraftPreparationCandidate(pr.status, username) &&
+      !preparations.has(pr.status.id) &&
+      canPrepareDraft(db, pr.status) &&
+      getPrDraftPreparation(db, pr.status.id) === null,
     ignoredCheckPatterns,
   }));
+}
+
+function isDraftPreparationCandidate(status: PrStatusRow, username: string | null): boolean {
+  return (
+    status.state === 'open' &&
+    Boolean(status.draft) &&
+    username !== null &&
+    status.author !== null &&
+    normalizeGitHubUsername(status.author) === normalizeGitHubUsername(username)
+  );
+}
+
+async function supportsManualDraftPreparation(
+  db: Database,
+  projectId: number,
+  prs: PrStatusDetail[],
+  username: string | null
+): Promise<boolean> {
+  if (!prs.some(({ status }) => isDraftPreparationCandidate(status, username))) {
+    return false;
+  }
+  try {
+    return await projectSupportsManualDraftPreparation(db, projectId);
+  } catch (err) {
+    console.warn(`Could not load draft preparation settings for project ${projectId}`, err);
+    return false;
+  }
 }
 
 function toShepherdSummary(row: PrShepherdRow | undefined): PrShepherdSummary | null {
@@ -394,7 +432,15 @@ async function getAllProjectPrsData() {
 
     const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, project.id);
     allProjectPrs.push(
-      ...enrichProjectPrs(db, project.id, prs, new Map(), username, ignoredCheckPatterns)
+      ...enrichProjectPrs(
+        db,
+        project.id,
+        prs,
+        new Map(),
+        username,
+        ignoredCheckPatterns,
+        tokenConfigured && (await supportsManualDraftPreparation(db, project.id, prs, username))
+      )
     );
 
     const mergedPrs = loadRecentlyMergedPrs(db, owner, repo);
@@ -690,7 +736,8 @@ async function loadProjectPrsData(projectId: string) {
     prs,
     linkedPlansByPrUrl,
     username,
-    ignoredCheckPatterns
+    ignoredCheckPatterns,
+    tokenConfigured && (await supportsManualDraftPreparation(db, Number(projectId), prs, username))
   );
   const recentlyMerged = partitionRecentlyMergedPrs(
     enrichProjectPrs(
