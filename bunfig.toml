@@ -5,5 +5,4 @@ pathIgnorePatterns = ["src/**"]
 [install]
 # Only install package versions published at least 3 days ago
 minimumReleaseAge = 259200
-# Svelte 5.61.1 fixes an internal error when the user goes from one PR diff to another
-minimumReleaseAgeExcludes = ["svelte@5.61.1"]
+minimumReleaseAgeExcludes = ["@types/bun@1.5.0", "bun-types@1.5.0"]
