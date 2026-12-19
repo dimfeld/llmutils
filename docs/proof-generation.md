@@ -163,6 +163,8 @@ A stored result is **current**, **stale**, or **unknown** for a version of the c
 
 Only these two entry points start an epic run. The automatic proof phase of `tim agent` never does.
 
+The Active Work page lists the epics that are ready for this run. See [Epics Ready for Proof](web-interface.md#epics-ready-for-proof).
+
 ### Plans and tips
 
 `buildEpicProofScope()` in `src/tim/proof/epic_scope.ts` finds the plans:

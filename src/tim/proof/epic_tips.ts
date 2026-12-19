@@ -37,23 +37,16 @@ export interface ProofTipCommit {
   commit: string;
 }
 
-/** The proof scope of an epic. Null for a plan to which the ordinary proof applies. */
-export function loadEpicProofScope(db: Database, planUuid: string): EpicProofScope | null {
-  const epicRow = getPlanByUuid(db, planUuid);
-  if (epicRow?.epic !== 1) {
-    return null;
-  }
-  const rows = getPlansByProject(db, epicRow.project_id);
+/** All plans of a project, with the fields that buildEpicProofScope() needs. */
+export function loadProofScopePlans(db: Database, projectId: number): PlanSchema[] {
+  const rows = getPlansByProject(db, projectId);
   const uuidToPlanId = new Map(rows.map((row) => [row.uuid, row.plan_id]));
-  const tasks = Map.groupBy(
-    getPlanTasksByProject(db, epicRow.project_id),
-    (task) => task.plan_uuid
-  );
+  const tasks = Map.groupBy(getPlanTasksByProject(db, projectId), (task) => task.plan_uuid);
   const dependencies = Map.groupBy(
-    getPlanDependenciesByProject(db, epicRow.project_id),
+    getPlanDependenciesByProject(db, projectId),
     (dependency) => dependency.plan_uuid
   );
-  const plans = rows.map((row) =>
+  return rows.map((row) =>
     planRowToSchemaInput(
       row,
       (tasks.get(row.uuid) ?? []).map(({ title, description, done }) => ({
@@ -66,6 +59,15 @@ export function loadEpicProofScope(db: Database, planUuid: string): EpicProofSco
       uuidToPlanId
     )
   );
+}
+
+/** The proof scope of an epic. Null for a plan to which the ordinary proof applies. */
+export function loadEpicProofScope(db: Database, planUuid: string): EpicProofScope | null {
+  const epicRow = getPlanByUuid(db, planUuid);
+  if (epicRow?.epic !== 1) {
+    return null;
+  }
+  const plans = loadProofScopePlans(db, epicRow.project_id);
   const epic = plans.find((plan) => plan.uuid === planUuid);
   return epic ? buildEpicProofScope(epic, plans) : null;
 }

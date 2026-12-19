@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { getActionablePrs } from '$lib/remote/dashboard.remote.js';
+  import { getActionablePrs, getEpicsReadyForProof } from '$lib/remote/dashboard.remote.js';
+  import type { SessionDisconnectEvent } from '$lib/types/session.js';
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
   import {
     deriveAttentionItems,
     deriveRunningNowSessions,
     deriveReadyToStartPlans,
   } from '$lib/utils/dashboard_attention.js';
+  import EpicProofRow from '$lib/components/EpicProofRow.svelte';
   import DashboardSection from '$lib/components/DashboardSection.svelte';
   import NeedsAttentionCard from '$lib/components/NeedsAttentionCard.svelte';
   import PrAttentionCard from '$lib/components/PrAttentionCard.svelte';
@@ -39,6 +41,23 @@
   });
 
   let actionablePrs = $derived(await getActionablePrs({ projectId }));
+
+  // The comparison of the stored results can need Git work, so the page does not wait for this query.
+  let epicsQuery = $derived(getEpicsReadyForProof({ projectId }));
+  let epicsReadyForProof = $derived(epicsQuery.current ?? []);
+
+  // A status change of a child plan loads the layout data again.
+  let checkedPlans = untrack(() => data.plans);
+  $effect(() => {
+    if (data.plans === checkedPlans) return;
+    checkedPlans = data.plans;
+    untrack(() => void epicsQuery.refresh());
+  });
+
+  function getActiveSessionId(planUuid: string): string | null {
+    const sessions = sessionManager.sessionsByPlanUuid.get(planUuid) ?? [];
+    return sessions.find((session) => session.status === 'active')?.connectionId ?? null;
+  }
 
   let numericProjectId = $derived(projectId === 'all' ? null : Number(projectId));
 
@@ -89,15 +108,22 @@
       stackedCount === 0 &&
       reviewedCount === 0 &&
       runningSessions.length === 0 &&
+      epicsReadyForProof.length === 0 &&
       readyPlans.length === 0
   );
 
   // Subscribe to PR update events to refresh actionable PR data when available
   onMount(() => {
     return sessionManager.onEvent((eventName, event) => {
+      if (eventName === 'session:disconnect') {
+        const { session } = event as SessionDisconnectEvent;
+        if (session.sessionInfo.command === 'proof') epicsQuery.refresh();
+        return;
+      }
       if (eventName !== 'pr:updated') return;
       if (!shouldRefreshProjectPrs(event, projectId)) return;
       getActionablePrs({ projectId }).refresh();
+      epicsQuery.refresh();
     });
   });
 </script>
@@ -179,6 +205,20 @@
               projectName={showProject && session.projectId
                 ? projectNamesById[session.projectId]
                 : undefined}
+            />
+          {/each}
+        </DashboardSection>
+      {/if}
+
+      {#if epicsReadyForProof.length > 0}
+        <DashboardSection title="Ready for Epic Proof" count={epicsReadyForProof.length}>
+          {#each epicsReadyForProof as epic (epic.planUuid)}
+            <EpicProofRow
+              {epic}
+              {projectId}
+              projectName={showProject ? projectNamesById[epic.projectId] : undefined}
+              selected={selectedPlanUuid === epic.planUuid}
+              activeSessionId={getActiveSessionId(epic.planUuid)}
             />
           {/each}
         </DashboardSection>

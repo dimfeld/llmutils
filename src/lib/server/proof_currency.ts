@@ -69,6 +69,32 @@ export async function loadProofStatus(
 /** The time that a list waits for one comparison. The comparison continues after it. */
 const LIST_PROOF_TIMEOUT_MS = 1500;
 
+/**
+ * loadProofStatus() for a list. Null also when the comparison fails or takes longer than
+ * `timeoutMs`. A slow comparison continues in the background and fills the cache for the next load.
+ */
+export async function loadListProofStatus(
+  db: Database,
+  options: { planUuid: string; prUrl?: string },
+  timeoutMs: number = LIST_PROOF_TIMEOUT_MS
+): Promise<ProofResultSummary | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  try {
+    return await Promise.race([loadProofStatus(db, options), timeout]);
+  } catch (err) {
+    console.warn(
+      `[proof] Could not compare the proof result of ${options.prUrl ?? `plan ${options.planUuid}`}`,
+      err
+    );
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 interface ProofListRow {
   status: Pick<PrStatusRow, 'pr_url' | 'state'>;
   linkedPlans: LinkedPlanSummary[];
@@ -85,20 +111,6 @@ export async function withListProofStatus<T extends ProofListRow>(
   prs: readonly T[],
   timeoutMs: number = LIST_PROOF_TIMEOUT_MS
 ): Promise<T[]> {
-  const load = async (planUuid: string, prUrl: string): Promise<ProofResultSummary | null> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
-    });
-    try {
-      return await Promise.race([loadProofStatus(db, { planUuid, prUrl }), timeout]);
-    } catch (err) {
-      console.warn(`[proof] Could not compare the proof result of ${prUrl}`, err);
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
   return await Promise.all(
     prs.map(async (pr): Promise<T> => {
       if (pr.status.state !== 'open') {
@@ -109,7 +121,11 @@ export async function withListProofStatus<T extends ProofListRow>(
           if (plan.proof?.kind !== 'result') {
             return plan;
           }
-          const proof = await load(plan.planUuid, pr.status.pr_url);
+          const proof = await loadListProofStatus(
+            db,
+            { planUuid: plan.planUuid, prUrl: pr.status.pr_url },
+            timeoutMs
+          );
           return proof ? { ...plan, proof } : plan;
         })
       );

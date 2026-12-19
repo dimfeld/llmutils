@@ -202,6 +202,16 @@ src/routes/projects/[projectId]/active/
 
 Actionable PR data is loaded client-side via `getActionablePrs` query in `src/lib/remote/dashboard.remote.ts`. Returns `ActionablePr[]` covering user's own PRs (ready to merge, open, approved, or changes requested) and others' PRs where user has a pending review request. Each PR includes linked plan context when available. Check status is shown separately from the action badge. Classification logic is in `src/lib/utils/pr_actionability.ts` as pure functions. The query reads from cached DB data (does not require `GITHUB_TOKEN` at query time).
 
+### Epics Ready for Proof
+
+The **Ready for Epic Proof** section lists the epics that need the final proof run. The `getEpicsReadyForProof` query in `dashboard.remote.ts` calls `listEpicsReadyForProof()` in `src/lib/server/epic_proof_queue.ts`. tim never starts these runs automatically. An epic is in the list when all of these are true:
+
+- The epic is not `done`, `cancelled`, or `deferred`, and the project has proof configured. Other statuses and the open tasks of the epic itself have no effect.
+- Each child plan is implemented and reviewed. The child plans come from `buildEpicProofScope()`, so nested epics count through their plans, and `cancelled` and `deferred` plans have no effect. A child is reviewed when its status is `reviewed` or `done`. A `needs_review` child is also sufficient when it has a PR, tim has the state of all its PRs, and each PR is merged or is open and not a draft. PRs that were closed without a merge have no effect. `review_deferred` blocks the epic.
+- The epic has no readable result for its child plans, the result is stale, or the result is **Failed** or **Not verified**. A result with an unknown currency does not count as stale.
+
+When an epic and an epic above it are both reviewed, only the upper epic can be in the list, because its run covers both. The row also shows unresolved threads, failing CI, and missing approvals on the open PRs. These do not block the run. **Already merged** means that `--fix` is not possible. The layout does not wait for the query. It refreshes the query on `pr:updated`, when a `proof` session ends, and when the plans of the layout load again.
+
 ### Attention Derivation
 
 `src/lib/utils/dashboard_attention.ts` provides pure functions to derive dashboard items from plans, sessions, and PR data:
@@ -232,6 +242,7 @@ Server data renders immediately. A subtle "Connecting to sessions..." indicator 
 - `NeedsAttentionCard.svelte` — plan attention card with plan ID, title, reason badges (Waiting for input, Needs review, Agent finished), and action buttons. Uses `<a>` for plan navigation + separate `<button>` for actions (no nested interactive elements). Shows project name when `projectId = 'all'`. For `needs_review` plans, shows a Finish button that calls `startFinish` (spawning a process) or `finishPlanQuick` (instant status transition) depending on whether executor work is needed
 - `PrAttentionCard.svelte` — PR attention card with PR title/repo as primary identity, action reason badge, check status dot, compact diff stats (+A / -D with green/red coloring), linked plan as secondary context. Opens GitHub URL on click
 - `RunningNowRow.svelte` — compact row with command type badge, plan title, workspace name, elapsed time. The badge shows the raw command name, except `ci-fix` which is shown as "Fix CI". Selects session before navigating to Sessions tab
+- `EpicProofRow.svelte` — epic row with the reason for the proof run, the number of reviewed plans, the hints, and a **Generate Proof** button. While the epic has an active session, it shows a link to the session
 - `ReadyToStartRow.svelte` — plan row with priority badge and inline "Run Agent" button using `startAgent()` from `plan_actions.remote.ts`. Handles launch lock with loading/launched state (30-second success timeout pattern). Tracks launched plan UUID so state resets when list reorders
 - `src/lib/utils/time.ts` — `formatRelativeTime()` helper for human-readable relative timestamps
 
