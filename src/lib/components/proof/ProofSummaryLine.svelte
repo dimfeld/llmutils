@@ -2,6 +2,7 @@
   import { formatProofCheckCounts } from '$tim/proof/outcome.js';
   import type { ProofSummary } from '$tim/proof/summary.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
+  import * as Popover from '$lib/components/ui/popover/index.js';
   import ProofResultLabel from './ProofResultLabel.svelte';
 
   let {
@@ -36,7 +37,23 @@
 </span>
 {#if summary.kind === 'result' && summary.currency?.state === 'stale'}
   <p class="mt-1 text-xs text-amber-700 dark:text-amber-300" data-testid="proof-stale-files">
-    Changed after proof: {summary.currency.changedFiles.join(', ')}
+    Changed after proof: {summary.currency.changedFiles
+      .slice(0, 3)
+      .join(', ')}{#if summary.currency.changedFiles.length > 3},
+      <Popover.Root>
+        <Popover.Trigger class="underline hover:no-underline">
+          and {summary.currency.changedFiles.length - 3} more
+        </Popover.Trigger>
+        <Popover.Content align="start" class="w-80 max-w-[calc(100vw-2rem)]">
+          <div class="mb-2 font-medium">Changed after proof</div>
+          <ul class="max-h-64 space-y-1 overflow-auto text-xs">
+            {#each summary.currency.changedFiles as file, index (index)}
+              <li class="break-all">{file}</li>
+            {/each}
+          </ul>
+        </Popover.Content>
+      </Popover.Root>
+    {/if}
   </p>
 {:else if summary.kind === 'result' && summary.currency?.state === 'unknown' && !compact}
   <p class="mt-1 text-xs text-muted-foreground" data-testid="proof-currency-reason">

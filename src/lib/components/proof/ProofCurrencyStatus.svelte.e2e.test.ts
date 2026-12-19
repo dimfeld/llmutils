@@ -101,6 +101,23 @@ describe('ProofCurrencyStatus (browser)', () => {
       .toHaveTextContent('Plan is not eligible for proof generation');
   });
 
+  test('summarizes a long file list and shows all files in a popover', async () => {
+    renderStatus({
+      state: 'stale',
+      changedFiles: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'],
+      baseMoved: 0,
+      reason: 'Relevant files changed after proof.',
+    });
+    const files = page.getByTestId('proof-stale-files');
+    await expect
+      .element(files)
+      .toHaveTextContent('Changed after proof: a.ts, b.ts, c.ts, and 2 more');
+    await expect.element(files).not.toHaveTextContent('d.ts');
+    await page.getByRole('button', { name: 'and 2 more' }).click();
+    await expect.element(page.getByRole('list')).toHaveTextContent('a.ts');
+    await expect.element(page.getByRole('list')).toHaveTextContent('e.ts');
+  });
+
   test('shows the plain label while the state loads, and no button when proof cannot run', async () => {
     renderStatus(null);
     await expect
