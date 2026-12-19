@@ -111,7 +111,7 @@ import {
   getPrFixThreadAuthorType,
   getPrFixThreadUpdatedAt,
   getReviewSourceKey,
-  notifyNewPrDecisions,
+  refreshPrsWithNewDecisions,
   selectPrFixWork,
   type PrAdditionalFeedback,
   type PrFixMode,
@@ -1724,24 +1724,24 @@ export async function handlePrFixCommand(
       } finally {
         // Do this also after an error, because the session can fail after it recorded items.
         if (unattended) {
-          await notifyDecisionsAfterSession(target, startedAt);
+          await refreshDecisionsAfterSession(target, startedAt);
         }
       }
     },
   });
 }
 
-/** Tell the user about new open decisions. A failure must not hide the result of the session. */
-async function notifyDecisionsAfterSession(target: PrFixTarget, startedAt: Date): Promise<void> {
+/** Refresh PRs with new open decisions. A failure must not hide the result of the session. */
+async function refreshDecisionsAfterSession(target: PrFixTarget, startedAt: Date): Promise<void> {
   const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
   try {
-    await notifyNewPrDecisions(
+    await refreshPrsWithNewDecisions(
       getDatabase(),
       prStatuses.map((detail) => detail.status.pr_url),
       startedAt
     );
   } catch (err) {
-    warn(`Could not write the inbox item for the open decisions: ${err as Error}`);
+    warn(`Could not refresh the PRs with new open decisions: ${err as Error}`);
   }
 }
 

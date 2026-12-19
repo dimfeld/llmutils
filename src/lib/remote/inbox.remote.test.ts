@@ -8,7 +8,6 @@ import { setSessionManager } from '$lib/server/session_context.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   INBOX_ITEM_KINDS,
-  getPrDecisionsDedupeKey,
   markInboxItemsRead as markInboxItemsReadRows,
   type InboxItemKind,
   type InboxItemRow,
@@ -202,23 +201,6 @@ describe('inbox remote functions', () => {
     expect(orphanItem?.viewHref).toEqual({ href: orphanUrl, external: true });
   });
 
-  test('links only the item for new decisions to the Decisions section', () => {
-    const prUrl = 'https://github.com/example/repo/pull/301';
-    const notify = seedInboxItem({ kind: 'shepherd_bot', prNumber: 301, prUrl });
-    const decisions = seedInboxItem({
-      kind: 'shepherd_bot',
-      prNumber: 301,
-      prUrl,
-      dedupeKey: getPrDecisionsDedupeKey(prUrl),
-    });
-    expect(decisions.id).not.toBe(notify.id);
-
-    const hrefOf = (row: InboxItemRow): string | undefined =>
-      enrichInboxItems(currentDb, [row])[0].viewHref?.href;
-    expect(hrefOf(decisions)).toBe(`/projects/${projectId}/shepherd#decisions`);
-    expect(hrefOf(notify)).not.toContain('#decisions');
-  });
-
   test('links the result of a draft preparation to the shepherd page', () => {
     const row = seedInboxItem({
       kind: 'pr_draft_prepared',
@@ -276,24 +258,18 @@ describe('inbox remote functions', () => {
     });
   });
 
-  test('returns and counts comments, replies, PR decisions, and corrections reports', async () => {
+  test('returns and counts comments, replies, and corrections reports only', async () => {
     const comment = seedInboxItem({ kind: 'pr_comment', prNumber: 501 });
     const reply = seedInboxItem({ kind: 'review_thread_reply', prNumber: 502 });
-    const prUrl = 'https://github.com/example/repo/pull/503';
-    const decision = seedInboxItem({
+    // Older versions wrote this notice for new review decisions.
+    seedInboxItem({
       kind: 'shepherd_bot',
       prNumber: 503,
-      prUrl,
-      dedupeKey: getPrDecisionsDedupeKey(prUrl),
+      dedupeKey: 'pr_decisions:https://github.com/example/repo/pull/503',
     });
-    seedInboxItem({ kind: 'shepherd_bot', prNumber: 503, prUrl });
     const report = seedInboxItem({ kind: 'correct_report', prNumber: null });
     const hiddenKinds = INBOX_ITEM_KINDS.filter(
-      (kind) =>
-        kind !== 'pr_comment' &&
-        kind !== 'review_thread_reply' &&
-        kind !== 'shepherd_bot' &&
-        kind !== 'correct_report'
+      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply' && kind !== 'correct_report'
     );
     hiddenKinds.forEach((kind, index) => seedInboxItem({ kind, prNumber: 510 + index }));
 
@@ -301,18 +277,14 @@ describe('inbox remote functions', () => {
     for (const includeRead of [false, true]) {
       const result = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
       expect(result.items.map((item) => item.id).sort()).toEqual(
-        [comment.id, reply.id, decision.id, report.id].sort()
+        [comment.id, reply.id, report.id].sort()
       );
-      expect(result.items.find((item) => item.id === decision.id)?.viewHref).toEqual({
-        href: `/projects/${projectId}/shepherd#decisions`,
-        external: false,
-      });
       expect(result.items.find((item) => item.id === report.id)?.viewHref).toEqual({
         href: `/projects/${projectId}/corrections`,
         external: false,
       });
-      expect(result.unreadCount).toBe(4);
-      expect(result.totalCount).toBe(4);
+      expect(result.unreadCount).toBe(3);
+      expect(result.totalCount).toBe(3);
     }
   });
 

@@ -21,7 +21,7 @@ export const INBOX_ITEM_KINDS = [
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
 
 /**
- * The kinds that the web inbox shows in full. The web inbox also includes PR decision notices.
+ * The kinds that the web inbox shows.
  * `correct_report` is about a project, not a PR, so the PR shepherd does not show it.
  */
 export const VISIBLE_INBOX_ITEM_KINDS: readonly InboxItemKind[] = [
@@ -68,8 +68,6 @@ export interface UpsertInboxItemInput {
 interface InboxItemFilter {
   /** Include these kinds. If omitted, include all kinds. */
   kinds?: readonly InboxItemKind[];
-  /** Include PR decision notices in addition to the specified kinds. */
-  includePrDecisions?: boolean;
 }
 
 export interface ListRecentInboxItemsOptions extends InboxItemFilter {
@@ -92,31 +90,15 @@ function isInboxItemKind(value: unknown): value is InboxItemKind {
 }
 
 function addKindCondition(
-  { kinds, includePrDecisions }: InboxItemFilter,
+  { kinds }: InboxItemFilter,
   conditions: string[],
   parameters: Array<number | string>
 ): void {
   if (kinds === undefined) {
     return;
   }
-  const kindCondition = `kind IN (${kinds.map(() => '?').join(', ')})`;
+  conditions.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
   parameters.push(...kinds);
-  if (includePrDecisions) {
-    conditions.push(`(${kindCondition} OR (kind = 'shepherd_bot' AND dedupe_key = ? || pr_url))`);
-    parameters.push(PR_DECISIONS_DEDUPE_PREFIX);
-  } else {
-    conditions.push(kindCondition);
-  }
-}
-
-const PR_DECISIONS_DEDUPE_PREFIX = 'pr_decisions:';
-
-/**
- * The dedupe key of the inbox item for new open decisions of a PR. It is different from the
- * default key, so that this item and the messages of the shepherd bot do not replace each other.
- */
-export function getPrDecisionsDedupeKey(prUrl: string): string {
-  return `${PR_DECISIONS_DEDUPE_PREFIX}${canonicalizePrUrl(prUrl)}`;
 }
 
 /** The PR URL to store, and the dedupe key for an input without its own key. */

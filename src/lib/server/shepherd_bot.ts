@@ -90,10 +90,7 @@ const MAX_CHECK_RERUNS_PER_SHA = 2;
 
 export type ShepherdBotFixKind = 'ci_fix' | 'pr_fix' | 'pr_rebase';
 
-export type ShepherdBotSessionManager = Pick<
-  SessionManager,
-  'hasActiveSessionForPr' | 'subscribe' | 'emitInboxUpdate' | 'hasInboxUpdateListeners'
->;
+export type ShepherdBotSessionManager = Pick<SessionManager, 'hasActiveSessionForPr' | 'subscribe'>;
 
 export interface ShepherdBotRunnerOptions {
   config: Pick<TimConfig, 'shepherdBot' | 'githubUsername'>;
@@ -273,9 +270,6 @@ export class ShepherdBotRunner {
     if (!prUrl) {
       return;
     }
-    if (command === 'pr-fix') {
-      this.emitInboxUpdateForPr(prUrl);
-    }
     try {
       const now = this.now();
       const since = new Date(now.getTime() - SESSION_END_BACKUP_WINDOW_MS).toISOString();
@@ -285,19 +279,6 @@ export class ShepherdBotRunner {
       enqueueShepherdBotSessionEnded(this.db, { command, prUrl, outcome: 'unknown' }, now);
     } catch (err) {
       console.warn(`[shepherd_bot] Failed to handle the end of a session for ${prUrl}`, err);
-    }
-  }
-
-  /**
-   * An unattended PR fix session writes its inbox item in its own process, so the web UI does
-   * not know about it. Refresh the inbox when the session ends.
-   */
-  private emitInboxUpdateForPr(prUrl: string): void {
-    const sessionManager = this.getSessionManager();
-    const status = getPrStatusByUrl(this.db, prUrl)?.status;
-    const projectId = status ? getProjectIdForPrStatus(this.db, status) : null;
-    if (projectId !== null && sessionManager?.hasInboxUpdateListeners()) {
-      sessionManager.emitInboxUpdate([projectId]);
     }
   }
 

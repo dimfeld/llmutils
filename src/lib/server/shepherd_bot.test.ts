@@ -58,7 +58,6 @@ describe('lib/server/shepherd_bot', () => {
   let githubMergeable: Map<number, string | null>;
   const spawnRun = vi.fn(async () => ({ success: true as const }));
   const launchFix = vi.fn(async () => ({ success: true as const }));
-  const emitInboxUpdate = vi.fn();
   const refreshMergeable = vi.fn(async (status: { pr_number: number }) => {
     if (!githubMergeable.has(status.pr_number)) {
       return;
@@ -76,8 +75,6 @@ describe('lib/server/shepherd_bot', () => {
   const sessionManager: ShepherdBotSessionManager = {
     hasActiveSessionForPr: (url: string) => ({ active: activeSessionUrls.has(url) }),
     subscribe: () => () => {},
-    emitInboxUpdate,
-    hasInboxUpdateListeners: () => true,
   };
 
   function createRunner(
@@ -108,7 +105,6 @@ describe('lib/server/shepherd_bot', () => {
     spawnRun.mockClear();
     spawnRun.mockImplementation(async () => ({ success: true as const }));
     launchFix.mockClear();
-    emitInboxUpdate.mockClear();
   });
 
   afterEach(() => {
@@ -575,7 +571,6 @@ describe('lib/server/shepherd_bot', () => {
       expect(launchFix).toHaveBeenCalledWith('pr_fix', fixturePrUrl(1), '/tmp/workspace');
       // The session does not wait for the user, so there is nothing to tell.
       expect(listRecentInboxItems(db, { projectId, includeRead: true })).toEqual([]);
-      expect(emitInboxUpdate).not.toHaveBeenCalled();
 
       endSessions();
       const repeat = requestAction('pr_fix', 1);
@@ -730,19 +725,6 @@ describe('lib/server/shepherd_bot', () => {
       expect(triggers).toHaveLength(1);
       expect(JSON.parse(triggers[0].details!)).toMatchObject({ outcome: 'unknown' });
     });
-  });
-
-  test('refreshes the inbox when a PR fix session ends', () => {
-    addFixturePr(db, 1);
-    const runner = createRunner();
-    runner.handleSessionDisconnect({
-      sessionInfo: { command: 'ci-fix', linkedPrUrl: fixturePrUrl(1) },
-    });
-    expect(emitInboxUpdate).not.toHaveBeenCalled();
-    runner.handleSessionDisconnect({
-      sessionInfo: { command: 'pr-fix', linkedPrUrl: fixturePrUrl(1) },
-    });
-    expect(emitInboxUpdate).toHaveBeenCalledWith([projectId]);
   });
 
   describe('rerunning cancelled checks', () => {

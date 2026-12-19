@@ -22,6 +22,7 @@ import { handlePrFixCommand, type PrFixCommandOptions } from './pr.js';
 const mocks = vi.hoisted(() => ({
   db: { current: null as unknown },
   log: vi.fn<(...args: unknown[]) => void>(),
+  refreshPrStatus: vi.fn<(db: Database, prUrl: string) => Promise<unknown>>(),
   fetchPrIssueComments: vi.fn<() => Promise<unknown[]>>(async () => []),
   setupWorkspace: vi.fn(async () => ({ baseDir: '/tmp/workspace', planFile: '' })),
   runWithHeadlessAdapter: vi.fn(async (options: { callback: () => Promise<unknown> }) =>
@@ -45,7 +46,7 @@ vi.mock('../../common/github/pr_status.js', async (importOriginal) => ({
 }));
 vi.mock('../../common/github/pr_status_service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/github/pr_status_service.js')>()),
-  refreshPrStatus: async (db: Database, prUrl: string) => getPrStatusByUrl(db, prUrl),
+  refreshPrStatus: mocks.refreshPrStatus,
 }));
 vi.mock('../../common/git.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/git.js')>()),
@@ -91,6 +92,9 @@ describe('tim pr fix --unattended', () => {
     vi.clearAllMocks();
     vi.stubEnv('GITHUB_TOKEN', 'test-token');
     mocks.buildExecutorAndLog.mockReturnValue({ execute: mocks.execute });
+    mocks.refreshPrStatus.mockImplementation(async (database, prUrl) =>
+      getPrStatusByUrl(database, prUrl)
+    );
     db = openDatabase(':memory:');
     mocks.db.current = db;
     projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
@@ -190,16 +194,15 @@ describe('tim pr fix --unattended', () => {
     }
   );
 
-  test('tells the user about the new decisions, also when the session fails', async () => {
+  test('refreshes the PR and writes no inbox item for new decisions, also when the session fails', async () => {
     addPr(['thread-1', 'thread-2']);
     mocks.execute.mockImplementationOnce(async () => {
       storePrFixItems(db, PR_URL, [fixtureDecision('thread-1')]);
       throw new Error('The executor failed');
     });
     await expect(runFix()).rejects.toThrow('The executor failed');
-    expect(inboxSummaries()).toEqual([
-      'A PR fix session for #42 left 1 review item that needs your decision.',
-    ]);
+    expect(mocks.refreshPrStatus).toHaveBeenLastCalledWith(db, PR_URL);
+    expect(inboxSummaries()).toEqual([]);
   });
 
   test('an interactive session writes no inbox item', async () => {

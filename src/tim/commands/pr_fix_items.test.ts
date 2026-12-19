@@ -14,15 +14,6 @@ import {
   REVIEW_GUIDE_COMMENT_MARKER,
 } from '../../common/github/review_guide_comment_marker.js';
 import { openDatabase } from '../db/database.js';
-import {
-  getPrDecisionsDedupeKey,
-  listRecentInboxItems,
-  upsertInboxItem,
-} from '../db/inbox_item.js';
-import {
-  requestPrDraftPreparations,
-  updatePrDraftPreparation,
-} from '../db/pr_draft_preparation.js';
 import { listOpenPrDecisions, listPrFixItems, storePrFixItems } from '../db/pr_fix_item.js';
 import { getPrStatusByUrl, type PrReviewRow, type PrStatusDetail } from '../db/pr_status.js';
 import { getOrCreateProject } from '../db/project.js';
@@ -36,8 +27,8 @@ import {
 } from '../shepherd_bot/test_fixtures.js';
 import {
   handlePrRecordFixItemsCommand,
-  notifyNewPrDecisions,
   recordPrFixItems,
+  refreshPrsWithNewDecisions,
   selectPrFixWork,
   type PrFixMode,
   type PrFixWork,
@@ -403,83 +394,34 @@ describe('pr_fix_items', () => {
     });
   });
 
-  describe('notifyNewPrDecisions', () => {
-    const refreshPrStatus = async (): Promise<void> => {};
-
-    test('writes one inbox item with the number of decisions of this session', async () => {
-      addFixturePr(db, 1, { reviewThreads: [addThread('t1'), addThread('t2'), addThread('t3')] });
+  describe('refreshPrsWithNewDecisions', () => {
+    test('refreshes only the PRs with decisions of this session', async () => {
+      addFixturePr(db, 1, { reviewThreads: [addThread('t1'), addThread('t2')] });
       addFixturePr(db, 2);
-      storePrFixItems(db, URL, [fixtureDecision('t1')]);
-      db.run("UPDATE pr_fix_item SET updated_at = '2020-01-01T00:00:00.000Z'");
+      const refreshPrStatus = vi.fn(async (): Promise<void> => {});
       const since = new Date(Date.now() - 1000);
       const urls = [URL, fixturePrUrl(2)];
-      expect(await notifyNewPrDecisions(db, urls, since, { refreshPrStatus })).toEqual([]);
-
-      storePrFixItems(db, URL, [fixtureDecision('t2'), fixtureDecision('t3')]);
-      expect(await notifyNewPrDecisions(db, urls, since, { refreshPrStatus })).toEqual([URL]);
-      const inbox = listRecentInboxItems(db, { projectId, includeRead: true });
-      expect(inbox.map((item) => [item.kind, item.summary])).toEqual([
-        ['shepherd_bot', 'A PR fix session for #1 left 2 review items that need your decision.'],
-      ]);
-    });
-
-    test('does not replace a message of the shepherd bot for the same PR', async () => {
-      addFixturePr(db, 1, { reviewThreads: [addThread('t1')] });
-      upsertInboxItem(db, { projectId, kind: 'shepherd_bot', prUrl: URL, summary: 'Merge it' });
-      const since = new Date(Date.now() - 1000);
       storePrFixItems(db, URL, [fixtureDecision('t1')]);
-      await notifyNewPrDecisions(db, [URL], since, { refreshPrStatus });
-      await notifyNewPrDecisions(db, [URL], since, { refreshPrStatus });
+      db.run("UPDATE pr_fix_item SET updated_at = '2020-01-01T00:00:00.000Z'");
+      await refreshPrsWithNewDecisions(db, urls, since, { refreshPrStatus });
+      expect(refreshPrStatus).not.toHaveBeenCalled();
 
-      const inbox = listRecentInboxItems(db, { projectId, includeRead: true });
-      expect(inbox.map((item) => [item.dedupe_key, item.event_count]).toSorted()).toEqual([
-        [getPrDecisionsDedupeKey(URL), 2],
-        [`shepherd_bot:${URL}`, 1],
-      ]);
+      storePrFixItems(db, URL, [fixtureDecision('t2')]);
+      await refreshPrsWithNewDecisions(db, urls, since, { refreshPrStatus });
+      expect(refreshPrStatus.mock.calls).toEqual([[db, URL]]);
     });
 
-    test('writes no item for the session of a draft preparation', async () => {
-      const addPr = (draft: boolean): number =>
-        addFixturePr(db, 1, { draft, reviewThreads: [addThread('t1')] });
-      const id = addPr(true);
-      requestPrDraftPreparations(db, {
-        prStatusIds: [id],
-        projectId,
-        planUuid: null,
-        batchId: 'batch',
-        agentEndedAt: TIME,
+    test('continues with the next PR when a refresh fails', async () => {
+      const urls = [URL, fixturePrUrl(2)];
+      addFixturePr(db, 1, { reviewThreads: [addThread('t1')] });
+      addFixturePr(db, 2, { reviewThreads: [addThread('t2')] });
+      storePrFixItems(db, urls[0], [fixtureDecision('t1')]);
+      storePrFixItems(db, urls[1], [fixtureDecision('t2')]);
+      const refreshPrStatus = vi.fn(async (): Promise<void> => {
+        throw new Error('GitHub is not available');
       });
-      updatePrDraftPreparation(db, id, { state: 'fixing', fix_started_at: TIME });
-      const since = new Date(Date.now() - 1000);
-      storePrFixItems(db, URL, [fixtureDecision('t1')]);
-      const notify = (): Promise<string[]> =>
-        notifyNewPrDecisions(db, [URL], since, { refreshPrStatus });
-      expect(await notify()).toEqual([]);
-      expect(listRecentInboxItems(db, { projectId, includeRead: true })).toEqual([]);
-
-      // The preparation gives no result for a PR that became ready during the session.
-      addPr(false);
-      expect(await notify()).toEqual([URL]);
-      addPr(true);
-
-      // A later session of the same PR is not a session of the preparation.
-      updatePrDraftPreparation(db, id, { state: 'prepared' });
-      expect(await notify()).toEqual([URL]);
-      updatePrDraftPreparation(db, id, { state: 'fixing', fix_started_at: null });
-      expect(await notify()).toEqual([URL]);
-    });
-
-    test('does not count a thread that is resolved after the refresh', async () => {
-      addFixturePr(db, 1, { reviewThreads: [addThread('t1')] });
-      const since = new Date(Date.now() - 1000);
-      storePrFixItems(db, URL, [fixtureDecision('t1')]);
-      const resolve = async (): Promise<void> => {
-        addFixturePr(db, 1, { reviewThreads: [{ ...addThread('t1'), isResolved: true }] });
-      };
-      expect(await notifyNewPrDecisions(db, [URL], since, { refreshPrStatus: resolve })).toEqual(
-        []
-      );
-      expect(listRecentInboxItems(db, { projectId, includeRead: true })).toEqual([]);
+      await refreshPrsWithNewDecisions(db, urls, new Date(Date.now() - 1000), { refreshPrStatus });
+      expect(refreshPrStatus).toHaveBeenCalledTimes(2);
     });
   });
 });

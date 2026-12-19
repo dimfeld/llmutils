@@ -46,7 +46,6 @@ export const getInboxItems = query(
     const filter = {
       projectId: projectId === 'all' ? ('all' as const) : Number(projectId),
       kinds: VISIBLE_INBOX_ITEM_KINDS,
-      includePrDecisions: true,
     };
     const rows = listRecentInboxItems(db, {
       ...filter,

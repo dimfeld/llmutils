@@ -14,8 +14,6 @@ import { isBotReviewer } from '../../common/github/review_requests.js';
 import { isReviewGuideCommentBody } from '../../common/github/review_guide_comment_marker.js';
 import { log, warn } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
-import { getPrDecisionsDedupeKey, upsertInboxItem } from '../db/inbox_item.js';
-import { getPrDraftPreparation } from '../db/pr_draft_preparation.js';
 import {
   formatPrFixItemRef,
   formatPrFixSourceKey,
@@ -35,10 +33,8 @@ import {
   type PrReviewRow,
   type PrReviewThreadDetail,
   type PrStatusDetail,
-  type PrStatusRow,
 } from '../db/pr_status.js';
 import { findOpenStackForPr } from '../shepherd_bot/stack.js';
-import { getProjectIdForPrStatus } from '../shepherd_bot/triggers.js';
 
 // ---------------------------------------------------------------------------
 // Work selection
@@ -539,60 +535,25 @@ export async function handlePrRecordFixItemsCommand(
 // Inbox
 
 /**
- * True while the draft preparation of the PR runs its fix session. When the PR became ready during
- * the session, the preparation ends without a result.
+ * Refresh each PR that got open decisions since `since`, the start of an unattended session. The
+ * session can have resolved threads that are still unresolved in the cache, and the Decisions
+ * section of the Shepherd page reads the cache.
  */
-function isDraftPreparationSession(db: Database, status: PrStatusRow): boolean {
-  const preparation = getPrDraftPreparation(db, status.id);
-  return (
-    status.draft !== 0 && preparation?.state === 'fixing' && preparation.fix_started_at !== null
-  );
-}
-
-/**
- * Write one inbox item for each PR that got open decisions since `since`, the start of an
- * unattended session. Returns the URLs of those PRs. The session of a draft preparation gets no
- * item here, because the preparation writes one item for its result.
- */
-export async function notifyNewPrDecisions(
+export async function refreshPrsWithNewDecisions(
   db: Database,
   prUrls: readonly string[],
   since: Date,
   deps: Pick<RecordPrFixItemsDependencies, 'refreshPrStatus'> = {}
-): Promise<string[]> {
+): Promise<void> {
   const sinceIso = since.toISOString();
-  const countNew = (prUrl: string): number =>
-    listOpenPrDecisions(db, prUrl).filter((item) => item.updated_at >= sinceIso).length;
-
-  const notified: string[] = [];
   for (const prUrl of prUrls) {
-    if (countNew(prUrl) === 0) {
+    if (!listOpenPrDecisions(db, prUrl).some((item) => item.updated_at >= sinceIso)) {
       continue;
     }
-    // The session can have resolved threads that are still unresolved in the cache.
     try {
       await (deps.refreshPrStatus ?? refreshPrStatus)(db, prUrl);
     } catch (err) {
       warn(`Could not refresh ${prUrl} after the session: ${(err as Error).message}`);
     }
-    const count = countNew(prUrl);
-    const status = getPrStatusByUrl(db, prUrl)?.status;
-    if (count === 0 || !status || isDraftPreparationSession(db, status)) {
-      continue;
-    }
-
-    upsertInboxItem(db, {
-      projectId: getProjectIdForPrStatus(db, status),
-      kind: 'shepherd_bot',
-      dedupeKey: getPrDecisionsDedupeKey(prUrl),
-      prUrl,
-      prNumber: status.pr_number,
-      repo: `${status.owner}/${status.repo}`,
-      prTitle: status.title,
-      actor: 'tim',
-      summary: `A PR fix session for #${status.pr_number} left ${count} review ${count === 1 ? 'item that needs' : 'items that need'} your decision.`,
-    });
-    notified.push(prUrl);
   }
-  return notified;
 }

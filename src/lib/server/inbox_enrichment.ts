@@ -3,17 +3,12 @@ import type { Database } from 'bun:sqlite';
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import {
   correctionsHref,
-  decisionsHref,
   planHref,
   prHref,
   shepherdHref,
   type ObjectHref,
 } from '$lib/server/object_hrefs.js';
-import {
-  getPrDecisionsDedupeKey,
-  type InboxItemKind,
-  type InboxItemRow,
-} from '$tim/db/inbox_item.js';
+import type { InboxItemKind, InboxItemRow } from '$tim/db/inbox_item.js';
 import {
   getLinkedPlansByPrUrl,
   listExistingPrStatusProjectNumbers,
@@ -105,21 +100,16 @@ export function enrichInboxItems(db: Database, rows: InboxItemRow[]): EnrichedIn
       row.pr_number !== null &&
       existingPrKeys.has(`${row.project_id}:${row.pr_number}`);
 
-    const isDecisionsItem =
-      row.pr_url !== null && row.dedupe_key === getPrDecisionsDedupeKey(row.pr_url);
-
     return {
       ...row,
       viewHref:
         row.kind === 'correct_report'
           ? correctionsHref(row.project_id)
-          : isDecisionsItem && row.project_id !== null
-            ? decisionsHref(row.project_id)
-            : row.kind === 'pr_draft_prepared' && row.project_id !== null
-              ? shepherdHref(row.project_id)
-              : hasLocalPr
-                ? prHref(row.project_id, row.pr_number, row.pr_url)
-                : prHref(null, null, row.pr_url),
+          : row.kind === 'pr_draft_prepared' && row.project_id !== null
+            ? shepherdHref(row.project_id)
+            : hasLocalPr
+              ? prHref(row.project_id, row.pr_number, row.pr_url)
+              : prHref(null, null, row.pr_url),
       planHref: planHref(row.project_id, planUuid ?? null),
       action: {
         type: getActionType(row.kind),
