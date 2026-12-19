@@ -6,7 +6,12 @@ import {
   deduplicatePrUrls,
   parsePrOrIssueNumber,
 } from '../../common/github/identifiers.js';
-import { fetchRemoteBranch, getGitRepository, remoteBranchExists } from '../../common/git.js';
+import {
+  fetchRemoteBranch,
+  getCurrentBranchName,
+  getGitRepository,
+  remoteBranchExists,
+} from '../../common/git.js';
 import { getWebhookServerUrl } from '../../common/github/webhook_client.js';
 import { formatWebhookIngestErrors } from '../../common/github/webhook_ingest.js';
 import { resolveGitHubToken } from '../../common/github/token.js';
@@ -48,6 +53,7 @@ import {
   type PrStatusRow,
 } from '../db/pr_status.js';
 import { formatPrFixSourceKey } from '../db/pr_fix_item.js';
+import { requestManualDraftPreparation } from '../draft_preparation/request.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
   parsePlanIdFromCliArg,
@@ -85,7 +91,7 @@ import {
 import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
 import { LifecycleManager } from '../lifecycle.js';
 import { isShuttingDown } from '../shutdown_state.js';
-import { gatherPrContext } from '../utils/pr_context_gathering.js';
+import { gatherPrContext, resolvePrUrl } from '../utils/pr_context_gathering.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
 import {
   buildJjBookmarkConflictInstructions,
@@ -494,8 +500,8 @@ function normalizeStoredPullRequests(pullRequests: string[]): string[] {
 }
 
 /** Look up a GitHub PR URL by matching the plan's branch name against open PRs. */
-export async function findPrUrlForBranch(branch: string): Promise<string | null> {
-  const repoInfo = await getGitRepository();
+export async function findPrUrlForBranch(branch: string, cwd?: string): Promise<string | null> {
+  const repoInfo = await getGitRepository(cwd);
   if (!repoInfo) {
     return null;
   }
@@ -1545,6 +1551,51 @@ async function collectPrAdditionalFeedback(
     feedback.push({ prUrl: prStatus.status.pr_url, reviewSummaries, issueComments });
   }
   return feedback;
+}
+
+export async function handlePrPrepareCommand(
+  identifier: string | undefined,
+  command: RootCommandLike
+): Promise<void> {
+  const { config: configPath } = getRootOptions(command);
+  const repoRoot = await resolveRepoRoot(configPath, process.cwd());
+  const config = await loadEffectiveConfig(configPath, { cwd: repoRoot });
+  if (config.developmentWorkflow === 'squash-rebase') {
+    throw new Error('Draft preparation is unavailable for the squash-rebase workflow.');
+  }
+
+  const db = getDatabase();
+  const branch = identifier === undefined ? await getCurrentBranchName(repoRoot) : null;
+  const prUrl =
+    identifier === undefined
+      ? branch && (await findPrUrlForBranch(branch, repoRoot))
+      : await resolvePrUrl({ db, cwd: repoRoot, prUrlOrNumber: identifier });
+  if (!prUrl) {
+    throw new Error(
+      'No open PR was found for the current branch. Use tim pr prepare <pr-url-or-number>.'
+    );
+  }
+
+  const parsed = await parsePrOrIssueNumber(prUrl);
+  if (!parsed) {
+    throw new Error(`Invalid GitHub pull request identifier: ${prUrl}`);
+  }
+  const { repositoryId } = await getRepositoryIdentity({ cwd: repoRoot });
+  validatePrMatchesCurrentRepository(
+    { canonicalPrUrl: prUrl, owner: parsed.owner, repo: parsed.repo },
+    repositoryId
+  );
+  const project = getProject(db, repositoryId);
+  if (!project) {
+    throw new Error('The current repository has no tim project.');
+  }
+
+  const queued = await requestManualDraftPreparation(db, project.id, prUrl);
+  log(
+    queued
+      ? `Queued draft preparation for ${prUrl}.`
+      : `Draft preparation already exists for ${prUrl}.`
+  );
 }
 
 export async function resolvePrFixTarget(

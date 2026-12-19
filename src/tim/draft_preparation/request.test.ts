@@ -37,7 +37,11 @@ import { getPrStatusByUrl } from '../db/pr_status.js';
 import { getOrCreateProject } from '../db/project.js';
 import { setProjectSetting } from '../db/project_settings.js';
 import { addFixturePr, fixturePrUrl } from '../shepherd_bot/test_fixtures.js';
-import { requestDraftPreparation, type RequestDraftPreparationOptions } from './request.js';
+import {
+  requestDraftPreparation,
+  requestManualDraftPreparation,
+  type RequestDraftPreparationOptions,
+} from './request.js';
 import { DRAFT_PREPARATION_SETTING_KEY, isDraftPreparationEnabled } from './settings.js';
 
 describe('requestDraftPreparation', () => {
@@ -164,6 +168,25 @@ describe('requestDraftPreparation', () => {
     await request([1, 2]);
     expect(requestedUrls()).toEqual([]);
     expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('PR 2 not found'));
+  });
+
+  test('queues a manual draft without automatic preparation or a plan, only once', async () => {
+    setProjectSetting(db, projectId, DRAFT_PREPARATION_SETTING_KEY, { enabled: false });
+    github.set(1, { draft: true });
+
+    expect(await requestManualDraftPreparation(db, projectId, fixturePrUrl(1))).toBe(true);
+    expect(await requestManualDraftPreparation(db, projectId, fixturePrUrl(1))).toBe(false);
+    expect(listActivePrDraftPreparations(db)).toEqual([
+      expect.objectContaining({ pr_url: fixturePrUrl(1), plan_uuid: null, state: 'requested' }),
+    ]);
+  });
+
+  test('rejects a manual request for a PR that is ready for review', async () => {
+    github.set(1, { draft: false });
+    await expect(requestManualDraftPreparation(db, projectId, fixturePrUrl(1))).rejects.toThrow(
+      'Preparation requires an open draft PR'
+    );
+    expect(requestedUrls()).toEqual([]);
   });
 
   test('the setting is off by default and when it is invalid', () => {

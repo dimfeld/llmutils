@@ -2322,6 +2322,16 @@ prCommand
   });
 
 prCommand
+  .command('prepare [pr]')
+  .description(
+    'Queue preparation for an open draft PR by URL or number. Defaults to the current branch.'
+  )
+  .action(async (pr, _options, command) => {
+    const { handlePrPrepareCommand } = await import('./commands/pr.js');
+    await handlePrPrepareCommand(pr, command).catch(handleCommandError);
+  });
+
+prCommand
   .command('draft-prep-stats')
   .description('Show how long draft PRs take from the agent run to prepared, ready, and merged')
   .action(async () => {
