@@ -146,10 +146,17 @@
   );
   let hasChanges = $derived(currentComparable !== initialComparable);
   let titleMissing = $derived(title.trim().length === 0);
-  let canSubmit = $derived(!titleMissing && !submitting && (mode === 'create' || hasChanges));
+  // The server makes a title for a new plan from its goal and details.
+  let canGenerateTitle = $derived(
+    mode === 'create' && (goal.trim().length > 0 || details.trim().length > 0)
+  );
+  let titleInvalid = $derived(titleMissing && !canGenerateTitle);
+  let canSubmit = $derived(!titleInvalid && !submitting && (mode === 'create' || hasChanges));
   let submitHint = $derived.by(() => {
     if (submitting) return null;
-    if (titleMissing) return 'Enter a title';
+    if (titleInvalid)
+      return mode === 'create' ? 'Enter a title, a goal, or details' : 'Enter a title';
+    if (titleMissing) return 'A title will be generated';
     if (mode === 'edit') return hasChanges ? 'Unsaved changes' : 'No changes';
     return null;
   });
@@ -256,10 +263,10 @@
       <Input
         id="plan-title"
         placeholder="Plan title"
-        required
+        required={mode === 'edit'}
         bind:value={title}
         onblur={() => (titleTouched = true)}
-        aria-invalid={titleMissing && (titleTouched || mode === 'edit') ? 'true' : undefined}
+        aria-invalid={titleInvalid && (titleTouched || mode === 'edit') ? 'true' : undefined}
       />
     </div>
     <div class="space-y-2">

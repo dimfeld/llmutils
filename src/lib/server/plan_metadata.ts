@@ -37,6 +37,7 @@ import {
   beginSyncBatch,
 } from '$tim/sync/write_router.js';
 import { resolveWriteMode, usesPlanIdReserve } from '$tim/sync/write_mode.js';
+import { generatePlanTitle } from '$tim/title_generation.js';
 import { validateTags } from '$tim/utils/tags.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { PlanMetadataValidationError, type PlanMetadataErrorKind } from './plan_metadata_errors.js';
@@ -62,7 +63,6 @@ export interface WebPlanMetadataInput {
 }
 
 export interface NormalizePlanMetadataOptions {
-  requireTitle?: boolean;
   currentPlanUuid?: string;
   effectiveConfig?: TimConfig;
   projectAlreadyValidated?: boolean;
@@ -139,14 +139,8 @@ function normalizeNullableText(
   return trimmed.length === 0 ? null : trimmed;
 }
 
-export function normalizePlanTitle(
-  title: string | null | undefined,
-  options: Pick<NormalizePlanMetadataOptions, 'requireTitle'> = {}
-): string | undefined {
+export function normalizePlanTitle(title: string | null | undefined): string | undefined {
   if (title === undefined) {
-    if (options.requireTitle) {
-      fail('validation_failed', 'Title is required', 'title');
-    }
     return undefined;
   }
   if (title === null) {
@@ -342,7 +336,7 @@ export async function normalizeWebPlanMetadataInput(
   const references = resolvePlanMetadataReferences(db, projectId, input, options);
 
   return {
-    title: normalizePlanTitle(input.title, options),
+    title: normalizePlanTitle(input.title),
     goal: normalizeNullableText(input.goal, 'goal'),
     note: normalizeNullableText(input.note, 'note'),
     details: normalizeNullableText(input.details, 'details'),
@@ -802,13 +796,18 @@ export async function createPlanFromWeb(
 ): Promise<CreatePlanFromWebResult> {
   const project = getConcreteTargetProject(db, input.projectId);
   const { config, gitRoot } = await loadProjectWriteContext(db, project.id);
-  const normalized = await normalizeWebPlanMetadataInput(db, project.id, input, {
-    requireTitle: true,
-    effectiveConfig: config,
-    projectAlreadyValidated: true,
-  });
+  const normalized = await normalizeWebPlanMetadataInput(
+    db,
+    project.id,
+    { ...input, title: input.title?.trim() || undefined },
+    { effectiveConfig: config, projectAlreadyValidated: true }
+  );
   if (normalized.status === 'queued') {
     fail('validation_failed', 'Add tasks before setting a new plan to queued', 'status');
+  }
+  const title = normalized.title ?? (await generatePlanTitle(normalized, config));
+  if (!title) {
+    fail('validation_failed', 'Enter a title, a goal, or details', 'title');
   }
   const parentPlanIds = normalized.parentUuid
     ? collectAncestorPlanIds(db, normalized.parentUuid)
@@ -828,7 +827,7 @@ export async function createPlanFromWeb(
     projectUuid: project.uuid,
     planUuid,
     numericPlanId: planId,
-    title: normalized.title!,
+    title,
     goal: normalized.goal ?? undefined,
     note: normalized.note ?? undefined,
     details: normalized.details ?? undefined,

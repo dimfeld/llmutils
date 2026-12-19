@@ -80,6 +80,18 @@ describe('PlanMetadataForm', () => {
     expect(body).not.toContain('<button type="submit" disabled');
   });
 
+  test('lets the server make the title of a new plan that has a goal or details', () => {
+    for (const initialValue of [{ goal: 'Export reports' }, { details: 'Export reports' }]) {
+      const body = renderForm({ initialValue });
+      expect(body).toContain('A title will be generated');
+      expect(body).not.toContain('type="submit" disabled');
+    }
+
+    const editBody = renderForm({ mode: 'edit', initialValue: { goal: 'Export reports' } });
+    expect(editBody).toContain('Enter a title');
+    expect(editBody).toContain('type="submit" disabled');
+  });
+
   test('renders pending and error states without clearing entered values', () => {
     const body = renderForm({
       submitting: true,

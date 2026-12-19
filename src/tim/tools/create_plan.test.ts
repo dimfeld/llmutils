@@ -9,6 +9,7 @@ import { getPlanByPlanId } from '../db/plan.js';
 import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '../test_title_server.js';
 import { createPlanTool } from './create_plan.js';
 import type { ToolContext } from './context.js';
 import type { TimConfig } from '../configSchema.js';
@@ -79,6 +80,20 @@ describe('createPlanTool references', () => {
       { cwdForIdentity: tempDir, skipUpdatedAt: true }
     );
   }
+
+  test('generates a title from the goal and details when there is none', async () => {
+    const server = startTitleServer(() => titleResponse('Add CSV export'));
+    try {
+      config.modelApiKeys = TITLE_SERVER_API_KEYS;
+      const result = await createPlanTool({ goal: 'Export reports' }, context);
+
+      const { plan } = await resolvePlanByNumericId(result.data!.id, tempDir);
+      expect(plan.title).toBe('Add CSV export');
+      expect(result.text).toContain('Add CSV export');
+    } finally {
+      await server.stop();
+    }
+  });
 
   test('creates a DB-only plan with uuid and no tasks directory requirement', async () => {
     const result = await createPlanTool(

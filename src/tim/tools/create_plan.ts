@@ -20,6 +20,7 @@ import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { beginSyncBatch } from '../sync/write_router.js';
 import { resolveWriteMode, usesPlanIdReserve } from '../sync/write_mode.js';
+import { generatePlanTitle } from '../title_generation.js';
 import type { ToolContext, ToolResult } from './context.js';
 import type { CreatePlanArguments } from './schemas.js';
 
@@ -27,17 +28,18 @@ export async function createPlanTool(
   args: CreatePlanArguments,
   context: ToolContext
 ): Promise<ToolResult<{ id: number; path: string }>> {
-  const title = args.title.trim();
-  if (!title) {
-    throw new Error('Plan title cannot be empty.');
-  }
-
   let planTags: string[] = [];
   try {
     planTags = validateTags(args.tags, context.config);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(message, { cause: error });
+  }
+
+  // This can be slow, so do it before the code reads the project state and gets a plan ID.
+  const title = args.title?.trim() || (await generatePlanTitle(args, context.config));
+  if (!title) {
+    throw new Error('Plan title cannot be empty when there is no goal or details.');
   }
 
   const projectContext = await resolveProjectContext(context.gitRoot);
@@ -245,7 +247,9 @@ export async function createPlanTool(
     planPath: `plan ${nextId}`,
   });
 
-  const text = `Created plan ${nextId}`;
+  const text = args.title?.trim()
+    ? `Created plan ${nextId}`
+    : `Created plan ${nextId} with generated title: ${title}`;
   return {
     text,
     data: { id: nextId, path: `plan ${nextId}` },

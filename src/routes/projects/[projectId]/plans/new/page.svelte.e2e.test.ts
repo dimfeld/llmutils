@@ -60,6 +60,15 @@ describe('new plan page interaction', () => {
     await expect.element(submitButton).toBeEnabled();
   });
 
+  test('submit button enables without a title after typing a goal', async () => {
+    renderPage();
+
+    await page.getByLabelText('Goal').fill('Export reports');
+
+    await expect.element(page.getByText('A title will be generated')).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Create' }).first()).toBeEnabled();
+  });
+
   test('submit button disables when title is cleared back to empty', async () => {
     renderPage();
 

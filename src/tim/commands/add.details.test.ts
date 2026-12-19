@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import yaml from 'yaml';
 import { handleAddCommand } from './add.js';
 import { resolvePlanByNumericId } from '../plans.js';
+import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '../test_title_server.js';
 
 describe('tim add with details', () => {
   let tempDir: string;
@@ -26,6 +27,7 @@ describe('tim add with details', () => {
         paths: {
           tasks: tasksDir,
         },
+        modelApiKeys: TITLE_SERVER_API_KEYS,
       })
     );
   });
@@ -198,5 +200,32 @@ describe('tim add with details', () => {
     };
 
     await expect(handleAddCommand(title, options, command)).rejects.toThrow();
+  });
+
+  test('generates a title from the details when there is none', async () => {
+    const server = startTitleServer(() => titleResponse('Add CSV export'));
+    try {
+      const command = { parent: { opts: () => ({ config: configPath }) } };
+      await handleAddCommand([], { details: 'Export reports as CSV' }, command);
+
+      const { plan } = await resolvePlanByNumericId(1, tempDir);
+      expect(plan.title).toBe('Add CSV export');
+      expect(plan.details).toBe('Export reports as CSV');
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('rejects a plan with no title and no details', async () => {
+    const command = { parent: { opts: () => ({ config: configPath }) } };
+    await expect(handleAddCommand([], {}, command)).rejects.toThrow('Plan title is required');
+
+    const detailsFile = path.join(tempDir, 'empty.md');
+    await fs.writeFile(detailsFile, ' \n');
+    await expect(handleAddCommand([], { detailsFile }, command)).rejects.toThrow(
+      'Plan title is required'
+    );
+    await expect(resolvePlanByNumericId(1, tempDir)).rejects.toThrow();
   });
 });

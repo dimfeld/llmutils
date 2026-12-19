@@ -777,11 +777,6 @@ export async function mcpCreatePlan(
 ): Promise<string> {
   args = normalizeContainerToEpic(args);
 
-  const title = args.title.trim();
-  if (!title) {
-    throw new UserError('Plan title cannot be empty.');
-  }
-
   try {
     const result = await createPlanTool(args, { ...context, log: execContext?.log });
     return toMcpResult(result);

@@ -65,7 +65,7 @@ Create a new plan. This is similar to `tim add` but takes JSON.
 echo '{"title": "New plan", "priority": "high", "parent": 100}' | tim tools create-plan
 ```
 
-Parameters: `title` (required), `goal`, `details`, `priority`, `parent`, `dependsOn`, `discoveredFrom`, `tags`, `issue`, `docs`
+Parameters: `title` (if omitted, tim generates it from `goal` and `details`), `goal`, `details`, `priority`, `parent`, `dependsOn`, `discoveredFrom`, `tags`, `issue`, `docs`
 
 ### update-plan-tasks
 

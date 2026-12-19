@@ -22,6 +22,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { listSessionInfoFiles } from '../session_server/runtime_dir.js';
+import { titleResponse } from '../test_title_server.js';
 import { handleChatCommand, type ChatCommandOptions } from './chat.js';
 
 const quietAdapter: LoggerAdapter = {
@@ -33,23 +34,6 @@ const quietAdapter: LoggerAdapter = {
   debugLog: () => {},
   sendStructured: () => {},
 };
-
-function titleResponse(title: string): Response {
-  return Response.json({
-    id: 'resp_1',
-    created_at: 0,
-    model: 'gpt-6-luna',
-    output: [
-      {
-        type: 'message',
-        role: 'assistant',
-        id: 'msg_1',
-        content: [{ type: 'output_text', text: title, annotations: [] }],
-      },
-    ],
-    usage: { input_tokens: 1, output_tokens: 1 },
-  });
-}
 
 /** Runs real title generation and a real headless session against a local OpenAI API server. */
 describe('tim chat headless session', () => {

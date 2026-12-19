@@ -932,9 +932,12 @@ Create plans:
 tim add "Implement user profile settings" --priority high
 tim add "Database migration" --parent 120 --depends-on 119
 tim add "Stacked followup" --base-plan 123          # New branch stacks on plan 123's branch (stacked PR)
+tim add --details "Export reports as CSV"           # No title: tim generates one
 tim import TEAM-123
 tim import https://linear.app/acme/issue/TEAM-123/example-title
 ```
+
+When you create a plan without a title, tim generates one from the goal and details. This applies to `tim add`, the **New Plan** page, and the `create-plan` tool. Tim sends a maximum of 4,000 characters of this text to OpenAI and uses the `gpt-6-luna` model, with the same API key settings as generated chat titles. If there is no key, or if the request fails, tim uses the first line of the text as the title. `tim add --edit` with no details still creates a plan with an empty title.
 
 When you import a Linear issue, existing plans for the issues that block it become dependencies of the new plan.
 If exactly one of those plans is not done or cancelled, it also becomes the new plan's base plan.

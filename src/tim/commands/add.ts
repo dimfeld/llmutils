@@ -9,6 +9,7 @@ import { needArrayOrUndefined } from '../../common/cli.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
+import { getPlanByUuid } from '../db/plan.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
@@ -27,6 +28,7 @@ import {
 import { createPlanStub, prepareNewPlan, writeNewPlan } from '../plans/new_plan.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { beginSyncBatch } from '../sync/write_router.js';
+import { generatePlanTitle } from '../title_generation.js';
 import { ensureReferences } from '../utils/references.js';
 import { editMaterializedPlan } from './materialized_edit.js';
 
@@ -71,7 +73,7 @@ export async function handleAddCommand(
   const projectContext = await resolveProjectContext(repoRoot);
   const db = getDatabase();
 
-  let planTitle: string;
+  let planTitle = title.join(' ').trim();
   let referencedPlan: PlanSchema | null = null;
 
   if (options.discoveredFrom !== undefined) {
@@ -98,18 +100,15 @@ export async function handleAddCommand(
     referencedPlan = (
       await resolvePlanByNumericId(options.cleanup, repoRoot, { context: projectContext })
     ).plan;
-    if (title.length === 0) {
-      planTitle = `${referencedPlan.title} - Cleanup`;
-    } else {
-      planTitle = title.join(' ');
-    }
-  } else if (title.length === 0) {
-    if (!options.edit) {
-      throw new Error('Plan title is required when not using --cleanup or --edit option');
-    }
-    planTitle = '';
-  } else {
-    planTitle = title.join(' ');
+    planTitle ||= `${referencedPlan.title} - Cleanup`;
+  } else if (
+    !planTitle &&
+    !options.edit &&
+    !options.details &&
+    !options.detailsFile &&
+    !options.editorDetails
+  ) {
+    throw new Error('Plan title is required when there are no plan details to make a title from');
   }
 
   if (options.priority) {
@@ -193,6 +192,14 @@ export async function handleAddCommand(
       ? undefined
       : (await resolvePlanByNumericId(parentPlanId, repoRoot, { context: projectContext })).plan;
 
+  const needsTitle = !plan.title;
+  if (needsTitle) {
+    plan.title = (await generatePlanTitle(plan, config)) ?? '';
+    if (!plan.title && !options.edit) {
+      throw new Error('Plan title is required when the plan details are empty');
+    }
+  }
+
   let parentMaterializedExists = false;
   let parentNeedsDependencyLog = false;
   if (parentPlan) {
@@ -246,17 +253,27 @@ export async function handleAddCommand(
     await writeNewPlan(plan, { config, repoRoot, projectContext });
   }
 
-  log(chalk.green('\u2713 Created plan stub:'), `plan ${planId}`);
+  // The write gives the plan a different ID if another process took this one in the meantime.
+  const createdPlanId = getPlanByUuid(db, plan.uuid!)?.plan_id ?? planId;
+
+  log(chalk.green('\u2713 Created plan stub:'), `plan ${createdPlanId}`);
+  if (needsTitle && plan.title) {
+    log(`  Generated title: ${plan.title}`);
+  }
   log(`  Next step: Add plan detail and run the generate process.`);
   log(
     chalk.gray(
-      `  Tip: Use ${chalk.white(`tim materialize ${planId}`)} to write this plan to a file for editing`
+      `  Tip: Use ${chalk.white(`tim materialize ${createdPlanId}`)} to write this plan to a file for editing`
     )
   );
 
   if (parentPlan) {
     if (parentNeedsDependencyLog) {
-      log(chalk.gray(`  Updated parent plan ${parentPlan.id} to include dependency on ${planId}`));
+      log(
+        chalk.gray(
+          `  Updated parent plan ${parentPlan.id} to include dependency on ${createdPlanId}`
+        )
+      );
     }
     if (isReopenableCompletedStatus(parentPlan.status)) {
       log(chalk.yellow(`  Parent plan "${parentPlan.title}" marked as in_progress`));
@@ -264,6 +281,6 @@ export async function handleAddCommand(
   }
 
   if (options.edit) {
-    await editMaterializedPlan(planId, repoRoot, options.editor);
+    await editMaterializedPlan(createdPlanId, repoRoot, options.editor);
   }
 }

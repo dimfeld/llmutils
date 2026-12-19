@@ -199,7 +199,10 @@ export type ListReadyPlansArguments = z.infer<typeof listReadyPlansParameters>;
 
 export const createPlanParameters = z
   .object({
-    title: z.string().describe('Plan title'),
+    title: z
+      .string()
+      .optional()
+      .describe('Plan title. If omitted, a title is generated from the goal and details.'),
     goal: z.string().optional().describe('High-level goal'),
     details: z.string().optional().describe('Plan details (markdown)'),
     priority: prioritySchema.optional().describe('Priority level'),

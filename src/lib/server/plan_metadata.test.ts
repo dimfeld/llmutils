@@ -17,6 +17,7 @@ import {
 import { getOrCreateProject } from '$tim/db/project.js';
 import { materializePlan, resolveProjectContext } from '$tim/plan_materialize.js';
 import { readPlanFile, writePlanFile } from '$tim/plans.js';
+import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '$tim/test_title_server.js';
 import { clearAllTimCaches } from '../../testing.js';
 import {
   PlanMetadataValidationError,
@@ -91,7 +92,7 @@ describe('plan metadata validation helpers', () => {
         basePlanUuid: 'plan-base',
         dependencyUuids: ['plan-dependency', 'plan-dependency'],
       },
-      { currentPlanUuid: 'plan-current', requireTitle: true }
+      { currentPlanUuid: 'plan-current' }
     );
 
     expect(normalized).toEqual({
@@ -149,9 +150,9 @@ describe('plan metadata validation helpers', () => {
     expect(normalized.tags).toEqual(['blocked', 'feature']);
   });
 
-  test('requires a title only when requested', async () => {
+  test('rejects a blank title but permits an omitted one', async () => {
     await expect(
-      normalizeWebPlanMetadataInput(db, projectId, {}, { requireTitle: true })
+      normalizeWebPlanMetadataInput(db, projectId, { title: '  ' })
     ).rejects.toMatchObject({
       kind: 'validation_failed',
       field: 'title',
@@ -330,6 +331,30 @@ describe('createPlanFromWeb', () => {
       simple: 0,
     });
     expect(syncOperationRows()).toEqual([{ operation_type: 'plan.create', status: 'applied' }]);
+  });
+
+  test('generates a title from the goal and details when the title is blank', async () => {
+    await fs.writeFile(
+      path.join(projectRoot, '.tim', 'config', 'tim.yml'),
+      JSON.stringify({ modelApiKeys: TITLE_SERVER_API_KEYS })
+    );
+    const server = startTitleServer(() => titleResponse('Add CSV export'));
+    try {
+      const result = await createPlanFromWeb(db, { projectId, title: ' ', goal: 'Export reports' });
+      expect(getPlanByUuid(db, result.planUuid)).toMatchObject({
+        title: 'Add CSV export',
+        goal: 'Export reports',
+      });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('rejects a plan with no title, goal, or details', async () => {
+    await expect(
+      createPlanFromWeb(db, { projectId, title: '', note: 'Only a note' })
+    ).rejects.toMatchObject({ kind: 'validation_failed', field: 'title' });
+    expect(syncOperationRows()).toEqual([]);
   });
 
   test('creates a plan with relationships, tags, simple flag, status, and priority', async () => {
