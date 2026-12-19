@@ -19,12 +19,11 @@ import {
 } from '$tim/db/correct.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
-import { HEARTBEAT_TIMEOUT_MS } from '$tim/run_liveness.js';
 
 import {
   interruptDeadRuns,
   PeriodicRunner,
-  terminateProcess,
+  stopRunProcess,
   type PeriodicRunnerOptions,
 } from './periodic_runner.js';
 import {
@@ -160,18 +159,11 @@ export class CorrectRunner extends PeriodicRunner {
     for (const run of runs) {
       this.watchedRunIds.add(run.id);
     }
-    const kill = this.options.killProcess ?? terminateProcess;
-    const staleBefore = new Date(now.getTime() - HEARTBEAT_TIMEOUT_MS).toISOString();
     interruptDeadRuns(runs, {
       now,
       maxDurationMs: MAX_RUN_DURATION_MS,
       isProcessAlive: this.options.isProcessAlive,
-      stopRun: (run) => {
-        // Without a recent heartbeat, the ID can belong to a different process now.
-        if (run.pid !== null && run.heartbeat_at >= staleBefore) {
-          kill(run.pid);
-        }
-      },
+      stopRun: (run) => stopRunProcess(run, now, this.options.killProcess),
       interrupt: (run, reason) => {
         console.warn(`[correct] Run ${run.id} interrupted: ${reason}`);
         finishCorrectRun(this.db, run.id, 'interrupted', { error: reason });

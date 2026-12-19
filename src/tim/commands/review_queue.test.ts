@@ -93,9 +93,10 @@ describe('review queue', (): void => {
 
   test('shares slots between processes and removes a crashed owner', async (): Promise<void> => {
     const modulePath = path.resolve('src/tim/commands/review_queue.ts');
+    // The timer keeps the process alive. Bun exits when only an unsettled promise remains.
     const script = `import { withReviewQueue } from ${JSON.stringify(modulePath)};
       await withReviewQueue({ queuePath: process.argv[1], concurrency: 1, pollIntervalMs: 5,
-        run: async () => { console.log('started'); await new Promise(() => {}); } });`;
+        run: async () => { console.log('started'); await new Promise(() => setInterval(() => {}, 1000)); } });`;
     const child = Bun.spawn([process.execPath, '-e', script, queuePath], {
       stdout: 'pipe',
       stderr: 'pipe',

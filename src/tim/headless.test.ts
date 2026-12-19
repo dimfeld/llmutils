@@ -390,6 +390,7 @@ describe('runWithHeadlessAdapterIfEnabled', () => {
       'run-prompt',
       'shell',
       'correct',
+      'scheduled-task',
     ] as const) {
       expect(shouldRecordHeadlessJobForTests(command)).toBe(false);
     }

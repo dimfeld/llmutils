@@ -18,6 +18,7 @@ import { TriageBotRunner } from '$lib/server/triage_bot.js';
 import { CorrectRunner } from '$lib/server/correct.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
+import { ScheduledTaskRunner } from '$lib/server/scheduled_tasks.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
@@ -29,6 +30,7 @@ import {
   getCorrectRunner,
   getBoardflowInboxRunner,
   getBoardflowKbRunner,
+  getScheduledTaskRunner,
   getSessionDiscoveryClient,
   getSessionInitPromise,
   getSessionManager,
@@ -46,6 +48,7 @@ import {
   setCorrectRunner,
   setBoardflowInboxRunner,
   setBoardflowKbRunner,
+  setScheduledTaskRunner,
   setSessionInitPromise,
   setSessionManager,
   setSlackNotifier,
@@ -110,6 +113,7 @@ function registerCurrentShutdownHandlers(): void {
     getCorrectRunner()?.stop();
     getBoardflowInboxRunner()?.stop();
     getBoardflowKbRunner()?.stop();
+    getScheduledTaskRunner()?.stop();
     getDailyDigestScheduler()?.stop();
     getSlackNotifier()?.stop();
     getWebhookPoller()?.stop();
@@ -233,6 +237,23 @@ function ensureBoardflowKbRunner(db: Database): boolean {
   return true;
 }
 
+function ensureScheduledTaskRunner(db: Database): boolean {
+  if (getScheduledTaskRunner()) return false;
+  const runner = new ScheduledTaskRunner(db, {
+    // The process of a run can add an inbox item, but it cannot send events to the browser.
+    onInboxChange: (projectIds) => {
+      try {
+        getSessionManager().emitInboxUpdate(projectIds);
+      } catch {
+        // The session manager may not be initialized yet.
+      }
+    },
+  });
+  runner.start();
+  setScheduledTaskRunner(runner);
+  return true;
+}
+
 export const init: ServerInit = async () => {
   const existingPromise = getSessionInitPromise();
   if (existingPromise) {
@@ -246,6 +267,7 @@ export const init: ServerInit = async () => {
     ensureCorrectRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
+    ensureScheduledTaskRunner(db);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -311,6 +333,7 @@ export const init: ServerInit = async () => {
     ensureCorrectRunner(db);
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
+    ensureScheduledTaskRunner(db);
     const shouldRunSync = shouldRunSyncService(config);
     const shouldRunSlack = shouldStartSlackNotifier(config);
     const shouldRunDigest = shouldStartDailyDigest(db, config);
@@ -359,6 +382,7 @@ export const init: ServerInit = async () => {
     correctRunner: false,
     boardflowInboxRunner: false,
     boardflowKbRunner: false,
+    scheduledTaskRunner: false,
     syncService: false,
   };
 
@@ -372,6 +396,7 @@ export const init: ServerInit = async () => {
     createdResources.correctRunner = ensureCorrectRunner(db);
     createdResources.boardflowInboxRunner = ensureBoardflowInboxRunner(db, config);
     createdResources.boardflowKbRunner = ensureBoardflowKbRunner(db);
+    createdResources.scheduledTaskRunner = ensureScheduledTaskRunner(db);
     const sessionManager = existingServer
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
@@ -476,6 +501,10 @@ export const init: ServerInit = async () => {
     if (createdResources.boardflowKbRunner) {
       getBoardflowKbRunner()?.stop();
       setBoardflowKbRunner(null);
+    }
+    if (createdResources.scheduledTaskRunner) {
+      getScheduledTaskRunner()?.stop();
+      setScheduledTaskRunner(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

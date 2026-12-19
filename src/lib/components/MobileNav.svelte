@@ -1,5 +1,6 @@
 <script lang="ts">
   import Activity from '@lucide/svelte/icons/activity';
+  import CalendarClock from '@lucide/svelte/icons/calendar-clock';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
@@ -44,6 +45,7 @@
     activity: Activity,
     settings: Settings,
     corrections: Repeat,
+    scheduled: CalendarClock,
   };
 
   let moreOpen = $state(false);

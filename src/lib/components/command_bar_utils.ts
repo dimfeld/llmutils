@@ -81,6 +81,11 @@ export const ALL_NAV_ITEMS: NavItem[] = [
     slug: 'corrections',
     keywords: 'corrections correct repeated review findings mistakes',
   },
+  {
+    label: 'Scheduled',
+    slug: 'scheduled',
+    keywords: 'scheduled tasks schedule cron recurring agent runs',
+  },
   { label: 'Settings', slug: 'settings', keywords: 'settings configuration' },
 ];
 

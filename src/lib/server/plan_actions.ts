@@ -596,6 +596,19 @@ export async function spawnBoardflowKbRunProcess(
   );
 }
 
+export async function spawnScheduledTaskRunProcess(
+  { scheduledTaskId, runId }: { scheduledTaskId: number; runId: number },
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(
+    `scheduled task run ${runId}`,
+    null,
+    ['scheduled-task', 'run', String(scheduledTaskId), '--run-id', String(runId)],
+    cwd,
+    { TIM_HIDE_PLAN_DETAILS: '1' }
+  );
+}
+
 export async function spawnAutoreviewProcess(
   planId: number,
   cwd: string

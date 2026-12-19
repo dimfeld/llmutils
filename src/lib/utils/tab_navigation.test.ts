@@ -3,6 +3,7 @@ import {
   BASE_TABS,
   PROJECT_TABS,
   baseTabSlugs,
+  isProjectOnlyTab,
   projectTabSlugs,
   resolvePreservedTabForProjectSwitch,
   resolveTabSlugForIndex,
@@ -22,7 +23,7 @@ describe('tab_navigation', () => {
     ]);
   });
 
-  test('PROJECT_TABS puts Triage between Shepherd and Inbox, and appends Settings and Corrections', () => {
+  test('PROJECT_TABS puts Triage between Shepherd and Inbox, and appends the project-only tabs', () => {
     expect(PROJECT_TABS.map((t) => t.slug)).toEqual([
       'sessions',
       'active',
@@ -34,6 +35,7 @@ describe('tab_navigation', () => {
       'activity',
       'settings',
       'corrections',
+      'scheduled',
     ]);
   });
 
@@ -77,6 +79,11 @@ describe('tab_navigation', () => {
 
     test('Ctrl+9 resolves to settings for a specific project', () => {
       expect(resolveTabSlugForIndex('1', 9)).toBe('settings');
+    });
+
+    test('a project switch leaves the Scheduled tab, which is only for one project', () => {
+      expect(isProjectOnlyTab('scheduled')).toBe(true);
+      expect(resolvePreservedTabForProjectSwitch('scheduled')).toBe('sessions');
     });
 
     test('Ctrl+9 is out of range for the all-projects context', () => {

@@ -6,11 +6,13 @@ import {
   countTotalInboxItems,
   countUnreadInboxItems,
   dismissInboxItem,
+  getScheduledTaskRunId,
   INBOX_ITEM_KINDS,
   listRecentInboxItems,
   markAllReadBefore,
   markInboxItemsRead,
   pruneOldInboxItems,
+  scheduledTaskResultDedupeKey,
   type InboxItemRow,
   type UpsertInboxItemInput,
   upsertInboxItem,
@@ -272,11 +274,19 @@ describe('tim db/inbox_item', () => {
     expect(result.count).toBe(0);
   });
 
-  test('requires a PR URL for every kind but correct_report, which requires a project', () => {
-    for (const kind of INBOX_ITEM_KINDS.filter((item) => item !== 'correct_report')) {
+  test('requires a PR URL for every kind but the kinds that require a project', () => {
+    for (const kind of INBOX_ITEM_KINDS.filter(
+      (item) => item !== 'correct_report' && item !== 'scheduled_task_result'
+    )) {
       expect(() => upsertInboxItem(db, makeInput({ kind, prUrl: undefined }))).toThrow('PR URL');
     }
     expect(() => upsertInboxItem(db, { kind: 'correct_report' })).toThrow('needs a project');
+    expect(() => upsertInboxItem(db, { kind: 'scheduled_task_result', dedupeKey: 'x' })).toThrow(
+      'needs a project'
+    );
+    expect(() => upsertInboxItem(db, { kind: 'scheduled_task_result', projectId })).toThrow(
+      'dedupe key'
+    );
     expect(countTotalInboxItems(db, { projectId: 'all' })).toBe(0);
   });
 
@@ -295,6 +305,22 @@ describe('tim db/inbox_item', () => {
       read_at: null,
     });
     expect(listRecentInboxItems(db, { projectId })).toEqual([second]);
+  });
+
+  test('has one scheduled_task_result row for each run', () => {
+    const upsert = (runId: number): InboxItemRow =>
+      upsertInboxItem(db, {
+        projectId,
+        kind: 'scheduled_task_result',
+        dedupeKey: scheduledTaskResultDedupeKey(runId),
+      });
+    const first = upsert(12);
+    expect(getScheduledTaskRunId(first)).toBe(12);
+    expect(upsert(13).id).not.toBe(first.id);
+    expect(upsert(12)).toMatchObject({ id: first.id, event_count: 2 });
+    expect(
+      getScheduledTaskRunId(upsertInboxItem(db, { projectId, kind: 'correct_report' }))
+    ).toBeNull();
   });
 
   test('lists rows by event time with limit, read filtering, dismissal filtering, and project scopes', () => {

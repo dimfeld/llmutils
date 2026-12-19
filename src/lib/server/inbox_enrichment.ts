@@ -5,10 +5,15 @@ import {
   correctionsHref,
   planHref,
   prHref,
+  scheduledTaskRunHref,
   shepherdHref,
   type ObjectHref,
 } from '$lib/server/object_hrefs.js';
-import type { InboxItemKind, InboxItemRow } from '$tim/db/inbox_item.js';
+import {
+  getScheduledTaskRunId,
+  type InboxItemKind,
+  type InboxItemRow,
+} from '$tim/db/inbox_item.js';
 import {
   getLinkedPlansByPrUrl,
   listExistingPrStatusProjectNumbers,
@@ -50,6 +55,7 @@ function getActionType(kind: InboxItemKind): InboxActionType | null {
     case 'shepherd_bot':
     case 'pr_draft_prepared':
     case 'correct_report':
+    case 'scheduled_task_result':
       return null;
     default:
       return null;
@@ -69,6 +75,22 @@ function getLinkedPlansForItem(
     linkedPlansByPrUrl.get(prUrl) ??
     []
   );
+}
+
+function getViewHref(row: InboxItemRow, hasLocalPr: boolean): ObjectHref | null {
+  const runId = getScheduledTaskRunId(row);
+  if (runId !== null && row.project_id !== null) {
+    return scheduledTaskRunHref(row.project_id, runId);
+  }
+  if (row.kind === 'correct_report') {
+    return correctionsHref(row.project_id);
+  }
+  if (row.kind === 'pr_draft_prepared' && row.project_id !== null) {
+    return shepherdHref(row.project_id);
+  }
+  return hasLocalPr
+    ? prHref(row.project_id, row.pr_number, row.pr_url)
+    : prHref(null, null, row.pr_url);
 }
 
 /**
@@ -102,14 +124,7 @@ export function enrichInboxItems(db: Database, rows: InboxItemRow[]): EnrichedIn
 
     return {
       ...row,
-      viewHref:
-        row.kind === 'correct_report'
-          ? correctionsHref(row.project_id)
-          : row.kind === 'pr_draft_prepared' && row.project_id !== null
-            ? shepherdHref(row.project_id)
-            : hasLocalPr
-              ? prHref(row.project_id, row.pr_number, row.pr_url)
-              : prHref(null, null, row.pr_url),
+      viewHref: getViewHref(row, hasLocalPr),
       planHref: planHref(row.project_id, planUuid ?? null),
       action: {
         type: getActionType(row.kind),

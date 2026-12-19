@@ -57,6 +57,7 @@ const ONE_OFF_SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'correct',
   'boardflow-inbox',
   'boardflow-kb',
+  'scheduled-task',
   'review-guide',
   'review-guide-comment',
 ]);

@@ -87,6 +87,7 @@ describe('TabNav', () => {
       'activity',
       'settings',
       'corrections',
+      'scheduled',
     ]);
   });
 

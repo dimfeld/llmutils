@@ -756,7 +756,9 @@
               href={session.sessionInfo.returnTo}
               class="truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
             >
-              Return to review guide
+              {session.sessionInfo.command === 'scheduled-task'
+                ? 'Open scheduled task run'
+                : 'Return to review guide'}
             </a>
           {/if}
           {#if session.sessionInfo.workspacePath}

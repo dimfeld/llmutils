@@ -22,7 +22,8 @@ export type InboxKindIconKey =
   | 'check'
   | 'circle-x'
   | 'list-x'
-  | 'list-checks';
+  | 'list-checks'
+  | 'calendar-clock';
 
 const KIND_CONFIG: Record<
   InboxItemKind,
@@ -48,6 +49,11 @@ const KIND_CONFIG: Record<
   shepherd_bot: { label: 'Shepherd bot', iconKey: 'message-circle', countNoun: 'message' },
   pr_draft_prepared: { label: 'Draft preparation', iconKey: 'eye', countNoun: 'result' },
   correct_report: { label: 'Corrections report', iconKey: 'list-checks', countNoun: 'report' },
+  scheduled_task_result: {
+    label: 'Scheduled task result',
+    iconKey: 'calendar-clock',
+    countNoun: 'result',
+  },
 };
 
 export function getInboxIndicatorState(

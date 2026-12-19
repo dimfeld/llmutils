@@ -127,6 +127,11 @@ export type SpawnAndLogOutputOptions = {
   agentName?: string;
   quiet?: boolean;
   stdin?: string;
+  /**
+   * Start the process in its own process group, so that the caller can stop it with its children.
+   * The caller must also stop the group when tim exits.
+   */
+  detached?: boolean;
   formatStdout?: (output: string) => StructuredMessage | StructuredMessage[] | string;
   formatStderr?: (output: string) => string;
   /**
@@ -455,6 +460,7 @@ async function spawnTrackedProcess<T>(
       cwd: options?.cwd,
       env,
       stdio,
+      detached: options?.detached,
     });
     spawned = true;
     spawnedProcess = proc;

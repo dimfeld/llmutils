@@ -82,6 +82,7 @@ describe('command_bar_utils', () => {
       'import',
       'triage',
       'corrections',
+      'scheduled',
       'settings',
     ]);
   });
@@ -101,6 +102,7 @@ describe('command_bar_utils', () => {
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('plans/new');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('triage');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('corrections');
+    expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('scheduled');
   });
 
   test('detects clipboard values that look like import identifiers', () => {

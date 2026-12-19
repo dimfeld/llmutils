@@ -124,6 +124,20 @@ describe('getInboxRowDisplay', () => {
     });
   });
 
+  test('scheduled_task_result kind', () => {
+    const item = makeItem({
+      kind: 'scheduled_task_result',
+      pr_url: null,
+      pr_title: 'Daily check',
+      event_count: 2,
+    });
+    expect(getInboxRowDisplay(item)).toMatchObject({
+      kindLabel: 'Scheduled task result',
+      title: 'Daily check',
+      countLabel: '2 results',
+    });
+  });
+
   test('countLabel is null when event_count is 1', () => {
     const result = getInboxRowDisplay(makeItem({ event_count: 1 }));
     expect(result.countLabel).toBeNull();

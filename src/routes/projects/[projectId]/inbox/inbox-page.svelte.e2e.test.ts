@@ -78,7 +78,22 @@ vi.mock('$lib/remote/triage_bot.remote.js', () => ({
   getTriageItemDetail: vi.fn(),
   prepareTriageItemWork: vi.fn(),
 }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
+  startTrunkChat: vi.fn(),
+  getTrunkChatOptions: vi.fn(),
+}));
+// There are no proposals in these tests, so the section renders nothing.
+vi.mock('$lib/remote/scheduled_tasks.remote.js', () => ({
+  getScheduledTaskProposals: () => ({
+    current: [],
+    refresh: async (): Promise<void> => undefined,
+  }),
+  applyScheduledTaskProposal: vi.fn(),
+  dismissScheduledTaskProposal: vi.fn(),
+  editScheduledTaskProposal: vi.fn(),
+  getBoardflowLists: vi.fn(),
+  runScheduledTaskResultCommand: vi.fn(),
+}));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
@@ -615,15 +630,17 @@ describe('inbox full page', () => {
 
     renderPage(makeResponse());
 
-    expect(mocks.sessionManager.onEvent).toHaveBeenCalledTimes(1);
+    // The section with the proposals of scheduled tasks has its own subscription. It mounts first.
+    expect(mocks.sessionManager.onEvent).toHaveBeenCalledTimes(2);
+    const sendEvent = mocks.sessionCallbacks.at(-1);
     const intervalCall = setIntervalSpy.mock.calls.at(-1);
     const intervalId = setIntervalSpy.mock.results.at(-1)?.value;
     expect(intervalCall?.[1]).toBe(60_000);
 
-    mocks.sessionCallbacks[0]?.('inbox:updated');
+    sendEvent?.('inbox:updated');
     expect(mocks.inboxQuery.refresh).toHaveBeenCalledTimes(1);
 
-    mocks.sessionCallbacks[0]?.('session:update');
+    sendEvent?.('session:update');
     expect(mocks.inboxQuery.refresh).toHaveBeenCalledTimes(1);
 
     const pollCallback = intervalCall?.[0] as (() => void) | undefined;
@@ -633,7 +650,7 @@ describe('inbox full page', () => {
     unmountRendered?.();
     unmountRendered = null;
 
-    expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(mocks.unsubscribe).toHaveBeenCalledTimes(2);
     expect(clearIntervalSpy).toHaveBeenCalledWith(intervalId);
 
     setIntervalSpy.mockRestore();

@@ -10,6 +10,7 @@ import type { TriageBotRunner } from './triage_bot.js';
 import type { CorrectRunner } from './correct.js';
 import type { BoardflowInboxRunner } from './boardflow_inbox.js';
 import type { BoardflowKbRunner } from './boardflow_kb.js';
+import type { ScheduledTaskRunner } from './scheduled_tasks.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -40,6 +41,7 @@ interface SessionContextState {
   correctRunner: CorrectRunner | null;
   boardflowInboxRunner: BoardflowInboxRunner | null;
   boardflowKbRunner: BoardflowKbRunner | null;
+  scheduledTaskRunner: ScheduledTaskRunner | null;
   syncService: SyncServiceHandle | null;
   initPromise: Promise<SessionManager> | null;
 }
@@ -66,6 +68,7 @@ function getState(): SessionContextState {
     correctRunner: null,
     boardflowInboxRunner: null,
     boardflowKbRunner: null,
+    scheduledTaskRunner: null,
     syncService: null,
     initPromise: null,
   };
@@ -135,6 +138,14 @@ export function getBoardflowKbRunner(): BoardflowKbRunner | null {
 
 export function setBoardflowKbRunner(runner: BoardflowKbRunner | null): void {
   getState().boardflowKbRunner = runner;
+}
+
+export function getScheduledTaskRunner(): ScheduledTaskRunner | null {
+  return getState().scheduledTaskRunner ?? null;
+}
+
+export function setScheduledTaskRunner(runner: ScheduledTaskRunner | null): void {
+  getState().scheduledTaskRunner = runner;
 }
 
 export function getSessionManager(): SessionManager {

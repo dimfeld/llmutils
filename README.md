@@ -173,6 +173,26 @@ tim correct review                                # Go through the classes with 
 
 See [`docs/correct.md`](docs/correct.md) for the rules, the class states, and the known limits.
 
+### Scheduled tasks (`tim scheduled-task`)
+
+A scheduled task runs an agent prompt of a project on a cron schedule. The agent writes a summary and, if you permit it, proposals: a chat, a plan, a Boardflow issue, or a Boardflow project update. You review each proposal in the inbox of the web UI. You can edit it, and then apply or dismiss it.
+
+```bash
+tim scheduled-task add --name "Flaky tests" --cron "0 9 * * 1-5" \
+  --prompt "Find the tests that failed sometimes in the last week." --proposals chat,plan
+tim scheduled-task list
+tim scheduled-task run 3       # Run it now
+tim scheduled-task disable 3
+```
+
+- **Scheduled tab.** The **Scheduled** tab of a project has the same settings as the CLI, the run history, and a **Run now** button.
+- **Inbox.** A run makes an inbox item and runs the `notifications` command when there is something to report, or when the run fails.
+- **Result command.** A shell command can receive the result as JSON, immediately or after you select a button.
+- **Custom data.** Add a JSON Schema to get structured data in the result.
+- **Limits.** Scheduled runs start only while the web server is active, and only on the machine where you created the scheduled task. The agent gets the instruction not to push or change external systems, but tim does not prevent this.
+
+See [`docs/scheduled-tasks.md`](docs/scheduled-tasks.md) for all the rules.
+
 ### Boardflow inbox
 
 The web server can watch your Boardflow inbox (mentions, replies, assignments, status changes, and review requests) and show it on the **Inbox** tab. One tim project handles the whole inbox. Set it in the global config (`~/.config/tim/config.yml`):
@@ -460,6 +480,7 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 - **Plans** - searchable plan browser and plan detail pages
 - **Settings** - per-project settings such as branch prefix, project color, and sidebar visibility
 - **Corrections** - mistakes that repeat in code reviews, with a proposed prevention for each
+- **Scheduled** - agent prompts that run on a schedule, with their run history and results
 
 By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (`/projects/all/settings`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
 
@@ -1580,6 +1601,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
 - [`docs/correct.md`](docs/correct.md) - repeated review findings: outcome rules, class states, decisions, and the weekly run
+- [`docs/scheduled-tasks.md`](docs/scheduled-tasks.md) - scheduled agent prompts: schedule, result file, proposals, inbox, and the result command
 - [`docs/proof-generation.md`](docs/proof-generation.md) - proof scenarios and results, the fix loop, currency, manual checks, and PR artifact uploads
 - [`docs/agent-messaging.md`](docs/agent-messaging.md) - central reference for collaborative orchestration: flag, tool sets, agent types, naming, capacity, delivery, lifecycle, workspace coordination, TDD ordering, advisory vs formal review, and the mailbox transport
 - [`docs/agent-manager.md`](docs/agent-manager.md) - the orchestrator-owned agent manager: naming, capacity, start, list, send, and the finish/stop/terminal lifecycle

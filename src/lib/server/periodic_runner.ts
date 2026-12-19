@@ -1,4 +1,4 @@
-import { getDeadRunReason, type ProcessRun } from '$tim/run_liveness.js';
+import { getDeadRunReason, HEARTBEAT_TIMEOUT_MS, type ProcessRun } from '$tim/run_liveness.js';
 
 const TICK_INTERVAL_MS = 60_000;
 const INITIAL_DELAY_MS = 30_000;
@@ -93,6 +93,19 @@ export function interruptDeadRuns<T extends ProcessRun>(
     if (reason) {
       options.interrupt(run, reason);
     }
+  }
+}
+
+/** Stop the process of a run that took too long. */
+export function stopRunProcess(
+  run: ProcessRun,
+  now: Date,
+  kill: (pid: number) => void = terminateProcess
+): void {
+  // Without a recent heartbeat, the ID can belong to a different process now.
+  const staleBefore = new Date(now.getTime() - HEARTBEAT_TIMEOUT_MS).toISOString();
+  if (run.pid !== null && run.heartbeat_at >= staleBefore) {
+    kill(run.pid);
   }
 }
 

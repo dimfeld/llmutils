@@ -13,12 +13,17 @@ import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
 import { getServerContext } from '$lib/server/init.js';
 import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '$lib/server/launch_lock.js';
 import {
+  launchAgent,
+  launchGenerate,
+  launchTimCommand,
+  type PlanDetail,
+  type PlanDetailResult,
+} from '$lib/server/plan_launch.js';
+import {
   type SpawnProcessResult,
-  spawnAgentProcess,
   spawnAgentMultiProcess,
   spawnChatProcess,
   spawnUpdateDocsProcess,
-  spawnGenerateProcess,
   spawnRebaseProcess,
   spawnMergeProcess,
   spawnPrCreateProcess,
@@ -53,9 +58,6 @@ import { getProjectUuidForId, writePlanSetStatus } from '$tim/sync/write_router.
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { TIM_SESSION_RETURN_TO_ENV } from '$tim/headless.js';
 
-type PlanDetail = Awaited<ReturnType<typeof getPlanDetail>>;
-type PlanDetailResult = NonNullable<PlanDetail>;
-
 function isTasklessEpic(plan: Pick<PlanDetailResult, 'epic' | 'tasks'>): boolean {
   return plan.epic && plan.tasks.length === 0;
 }
@@ -64,128 +66,8 @@ const startGenerateSchema = z.object({
   planUuid: z.string().min(1),
 });
 
-function isPlanEligibleForGenerate(plan: PlanDetail): plan is PlanDetailResult {
-  return (
-    plan != null &&
-    plan.tasks.length === 0 &&
-    plan.status !== 'done' &&
-    plan.status !== 'needs_review' &&
-    plan.status !== 'review_deferred' &&
-    plan.status !== 'reviewed' &&
-    plan.status !== 'cancelled' &&
-    plan.status !== 'deferred'
-  );
-}
-
-function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResult {
-  if (
-    plan == null ||
-    plan.status === 'done' ||
-    plan.status === 'needs_review' ||
-    plan.status === 'review_deferred' ||
-    plan.status === 'reviewed' ||
-    plan.status === 'cancelled' ||
-    plan.status === 'deferred'
-  ) {
-    return false;
-  }
-
-  if (plan.tasks.length > 0 && plan.taskCounts.done >= plan.taskCounts.total) {
-    return false;
-  }
-
-  return true;
-}
-
 function isPlanEligibleForChat(plan: PlanDetail): plan is PlanDetailResult {
   return plan != null;
-}
-
-async function launchTimCommand(
-  commandName: string,
-  planUuid: string,
-  eligibilityCheck: (plan: PlanDetail) => plan is PlanDetailResult,
-  eligibilityError: string,
-  spawnProcess: (planId: number, cwd: string) => Promise<SpawnProcessResult>,
-  finishConfigOverride?: FinishConfig,
-  beforeSpawn?: (plan: PlanDetailResult, db: Database) => void | Promise<void>
-): Promise<
-  { status: 'started'; planId: number } | { status: 'already_running'; connectionId?: string }
-> {
-  const { db } = await getServerContext();
-  const plan = await getPlanDetail(db, planUuid, finishConfigOverride);
-
-  if (!plan) {
-    error(404, 'Plan not found');
-  }
-
-  if (!eligibilityCheck(plan)) {
-    error(400, eligibilityError);
-  }
-
-  const activeSession = getSessionManager().hasActiveSessionForPlan(plan.uuid);
-  if (activeSession.active) {
-    console.info(
-      `[web-ui] Not starting tim ${commandName} for plan ${plan.planId}; session ${activeSession.connectionId ?? 'unknown'} is already running`
-    );
-    return {
-      status: 'already_running',
-      connectionId: activeSession.connectionId,
-    };
-  }
-
-  if (isPlanLaunching(plan.uuid)) {
-    console.info(
-      `[web-ui] Not starting tim ${commandName} for plan ${plan.planId}; launch is already in progress`
-    );
-    return {
-      status: 'already_running',
-    };
-  }
-
-  const primaryWorkspacePath = getPrimaryWorkspacePath(db, plan.projectId);
-  if (!primaryWorkspacePath) {
-    error(400, 'Project does not have a primary workspace');
-  }
-
-  console.info(
-    `[web-ui] Starting tim ${commandName} for plan ${plan.planId} in ${primaryWorkspacePath}`
-  );
-  setLaunchLock(plan.uuid);
-
-  let result;
-  try {
-    await beforeSpawn?.(plan, db);
-    result = await spawnProcess(plan.planId, primaryWorkspacePath);
-  } catch (e) {
-    clearLaunchLock(plan.uuid);
-    throw e;
-  }
-
-  if (!result.success) {
-    console.error(
-      `[web-ui] tim ${commandName} for plan ${plan.planId} failed to start`,
-      result.error
-    );
-    clearLaunchLock(plan.uuid);
-    error(500, result.error);
-  }
-
-  // If the process already exited successfully (e.g. fast no-conflict rebase),
-  // clear the launch lock immediately since no session:update event will fire.
-  if (result.earlyExit) {
-    clearLaunchLock(plan.uuid);
-    console.info(
-      `[web-ui] tim ${commandName} for plan ${plan.planId} exited successfully during startup`
-    );
-  } else {
-    console.info(`[web-ui] tim ${commandName} for plan ${plan.planId} is running detached`);
-  }
-
-  return {
-    status: 'started',
-    planId: result.planId,
-  };
 }
 
 async function loadProjectFinishConfig(db: Database, projectId: number): Promise<FinishConfig> {
@@ -204,13 +86,7 @@ async function loadProjectFinishConfig(db: Database, projectId: number): Promise
 }
 
 export const startGenerate = command(startGenerateSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'generate',
-    planUuid,
-    isPlanEligibleForGenerate,
-    'Plan is not eligible for generate',
-    spawnGenerateProcess
-  );
+  return launchGenerate(planUuid);
 });
 
 const startAgentSchema = z.object({
@@ -218,13 +94,7 @@ const startAgentSchema = z.object({
 });
 
 export const startAgent = command(startAgentSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'agent',
-    planUuid,
-    isPlanEligibleForAgent,
-    'Plan is not eligible for agent',
-    spawnAgentProcess
-  );
+  return launchAgent(planUuid);
 });
 
 const startAgentMultiSchema = z.object({

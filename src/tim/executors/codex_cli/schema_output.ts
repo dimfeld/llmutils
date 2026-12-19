@@ -1,8 +1,26 @@
-import Ajv, { type AnySchema } from 'ajv';
+import Ajv, { type AnySchema, type ValidateFunction } from 'ajv';
 
 export interface SchemaValidationResult {
   valid: boolean;
   error?: string;
+}
+
+function createValidator(schema: unknown): { ajv: Ajv; validate: ValidateFunction } {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  return { ajv, validate: ajv.compile(schema as AnySchema) };
+}
+
+/** Say why a value is not a usable JSON Schema object, or return null when it is. */
+export function getOutputSchemaError(schema: unknown): string | null {
+  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
+    return 'The output schema must be a JSON object';
+  }
+  try {
+    createValidator(schema);
+    return null;
+  } catch (err) {
+    return `The output schema is not valid: ${(err as Error).message}`;
+  }
 }
 
 export function validateJsonOutputAgainstSchema(
@@ -20,8 +38,7 @@ export function validateJsonOutputAgainstSchema(
   }
 
   try {
-    const ajv = new Ajv({ allErrors: true, strict: false });
-    const validate = ajv.compile(schema as AnySchema);
+    const { ajv, validate } = createValidator(schema);
     if (validate(parsedOutput)) {
       return { valid: true };
     }

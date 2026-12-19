@@ -31,6 +31,7 @@
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { BOARDFLOW_INBOX_THREAD_PARAM } from '$lib/stores/boardflow_notifications.js';
   import BoardflowInboxSection from '$lib/components/BoardflowInboxSection.svelte';
+  import ScheduledTaskInboxSection from '$lib/components/ScheduledTaskInboxSection.svelte';
 
   const sessionManager = useSessionManager();
 
@@ -258,6 +259,10 @@
       focusThreadId={focusBoardflowThreadId}
       onFocused={clearFocusedThread}
     />
+
+    {#key projectId}
+      <ScheduledTaskInboxSection {projectId} />
+    {/key}
 
     {#if showLoading}
       <div class="rounded-lg border border-dashed border-border px-6 py-10 text-center">

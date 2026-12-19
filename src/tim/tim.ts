@@ -42,6 +42,7 @@ import { installStdinDebugTracing } from '../common/stdin_debug.js';
 import { executors } from './executors/index.js';
 import { handleCommandError } from './utils/commands.js';
 import { prioritySchema, statusSchema } from './planSchema.js';
+import { PROPOSAL_TYPES } from './scheduled_tasks/proposals.js';
 import { CleanupRegistry } from '../common/cleanup_registry.js';
 import { startMcpServer } from './mcp/server.js';
 import { enableAutoClaim } from './assignments/auto_claim.js';
@@ -2154,6 +2155,117 @@ boardflowKbCommand
     await handleBoardflowKbRunPendingCommand(command.parent.parent.opts()).catch(
       handleCommandError
     );
+  });
+
+const scheduledTaskCommand = program
+  .command('scheduled-task')
+  .description('Run agent prompts of a project on a schedule (needs an active web server)');
+
+/** Add the options that `add` and `set` have in common. */
+function addScheduledTaskSettingsOptions(command: Command): Command {
+  return command
+    .option('--prompt <text>', 'The instructions for the agent')
+    .option('--prompt-file <path>', 'Read the prompt from a file')
+    .option('--schema <json>', 'JSON Schema for the custom data of the result')
+    .option('--schema-file <path>', 'Read the JSON Schema from a file')
+    .option(
+      '--proposals <types>',
+      `Proposal types that the agent can use, with commas between them: ${PROPOSAL_TYPES.join(', ')}`
+    )
+    .option('--notify-when-empty', 'Make an inbox item also when there is nothing to report')
+    .option('--result-command <command>', 'Shell command that receives the result')
+    .option('--result-command-mode <mode>', 'When the result command starts: automatic or manual')
+    .option('--executor <name>', 'claude-code or codex-cli')
+    .option('--model <model>', 'Model of the executor')
+    .option('--project <id>', 'Project ID (default: the project of the current repository)');
+}
+
+addScheduledTaskSettingsOptions(
+  scheduledTaskCommand
+    .command('add')
+    .description('Create a scheduled task')
+    .requiredOption('--name <name>', 'Name of the scheduled task')
+    .requiredOption('--cron <expression>', 'Cron schedule with 5 fields, or a name such as @daily')
+    .option('--timezone <zone>', 'Time zone of the schedule (default: the one of the system)')
+    .option('--disabled', 'Create it without a next run')
+).action(async (options) => {
+  const { handleScheduledTaskAddCommand } = await import('./commands/scheduled_task.js');
+  await handleScheduledTaskAddCommand(options).catch(handleCommandError);
+});
+
+addScheduledTaskSettingsOptions(
+  scheduledTaskCommand
+    .command('set <scheduledTaskId>')
+    .description('Change the given settings of a scheduled task')
+    .option('--name <name>', 'Name of the scheduled task')
+    .option('--cron <expression>', 'Cron schedule with 5 fields, or a name such as @daily')
+    .option('--timezone <zone>', 'Time zone of the schedule')
+)
+  .option('--no-schema', 'Remove the JSON Schema')
+  .option('--no-proposals', 'Permit no proposals')
+  .option('--no-notify-when-empty', 'Make no inbox item when there is nothing to report')
+  .option('--no-result-command', 'Remove the result command')
+  .option('--no-model', 'Use the default model of the executor')
+  .action(async (scheduledTaskId, options) => {
+    const { handleScheduledTaskSetCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskSetCommand(scheduledTaskId, options).catch(handleCommandError);
+  });
+
+scheduledTaskCommand
+  .command('list')
+  .description('List the scheduled tasks of a project')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--json', 'Output as structured JSON')
+  .action(async (options) => {
+    const { handleScheduledTaskListCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskListCommand(options).catch(handleCommandError);
+  });
+
+scheduledTaskCommand
+  .command('show <scheduledTaskId>')
+  .description('Show the settings and the latest runs of a scheduled task')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .option('--json', 'Output as structured JSON')
+  .action(async (scheduledTaskId, options) => {
+    const { handleScheduledTaskShowCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskShowCommand(scheduledTaskId, options).catch(handleCommandError);
+  });
+
+for (const enabled of [true, false]) {
+  scheduledTaskCommand
+    .command(`${enabled ? 'enable' : 'disable'} <scheduledTaskId>`)
+    .description(enabled ? 'Turn a scheduled task on' : 'Turn a scheduled task off')
+    .option('--project <id>', 'Project ID (default: the project of the current repository)')
+    .action(async (scheduledTaskId, options) => {
+      const { handleScheduledTaskEnabledCommand } = await import('./commands/scheduled_task.js');
+      await handleScheduledTaskEnabledCommand(scheduledTaskId, enabled, options).catch(
+        handleCommandError
+      );
+    });
+}
+
+scheduledTaskCommand
+  .command('remove <scheduledTaskId>')
+  .description('Delete a scheduled task with its runs and its proposals')
+  .option('-y, --yes', 'Do not ask for a confirmation')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .action(async (scheduledTaskId, options) => {
+    const { handleScheduledTaskRemoveCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskRemoveCommand(scheduledTaskId, options).catch(handleCommandError);
+  });
+
+scheduledTaskCommand
+  .command('run <scheduledTaskId>')
+  .description('Run a scheduled task now, also when it is disabled')
+  .option('--project <id>', 'Project ID (default: the project of the current repository)')
+  .addOption(new Option('--run-id <id>', 'Use this run (for the web server)').hideHelp())
+  .action(async (scheduledTaskId, options, command) => {
+    const { handleScheduledTaskRunCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskRunCommand(
+      scheduledTaskId,
+      options,
+      command.parent.parent.opts()
+    ).catch(handleCommandError);
   });
 
 const prCommand = program.command('pr').description('GitHub PR commands');

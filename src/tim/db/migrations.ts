@@ -2310,43 +2310,7 @@ const migrations: Migration[] = [
     requiresFkOff: true,
     // The inbox item of a `tim correct` report has no PR. All other kinds still need a PR URL.
     up: `SELECT 1;`,
-    afterUp: (db: Database): void => {
-      if (!tableExists(db, 'inbox_item')) {
-        return;
-      }
-      const columns = `
-        id, project_id, kind, pr_url, pr_number, repo, pr_title, actor, event_count, summary,
-        dedupe_key, first_event_at, last_event_at, created_at, updated_at, read_at, dismissed_at
-      `;
-      db.exec(`
-        CREATE TABLE inbox_item_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          project_id INTEGER REFERENCES project(id) ON DELETE CASCADE,
-          kind TEXT NOT NULL,
-          pr_url TEXT CHECK(pr_url IS NOT NULL OR kind = 'correct_report'),
-          pr_number INTEGER,
-          repo TEXT,
-          pr_title TEXT,
-          actor TEXT,
-          event_count INTEGER NOT NULL DEFAULT 1,
-          summary TEXT,
-          dedupe_key TEXT NOT NULL UNIQUE,
-          first_event_at TEXT NOT NULL,
-          last_event_at TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
-          updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
-          read_at TEXT,
-          dismissed_at TEXT
-        );
-        INSERT INTO inbox_item_new (${columns}) SELECT ${columns} FROM inbox_item;
-        DROP TABLE inbox_item;
-        ALTER TABLE inbox_item_new RENAME TO inbox_item;
-        CREATE INDEX idx_inbox_item_project_last_event
-          ON inbox_item(project_id, last_event_at);
-        CREATE INDEX idx_inbox_item_read_at
-          ON inbox_item(read_at);
-      `);
-    },
+    afterUp: (db: Database): void => rebuildInboxItemTable(db, ['correct_report']),
   },
   {
     version: 86,
@@ -2399,7 +2363,137 @@ const migrations: Migration[] = [
     up: `SELECT 1;`,
     afterUp: rebuildPrDraftPreparationWithProving,
   },
+  {
+    version: 89,
+    requiresFkOff: true,
+    // Scheduled tasks: the definitions, the runs, and the proposals of the runs. Local-only (no
+    // sync). A run has a copy of the settings that it uses, so that an edit does not change an
+    // active run. The `type` of a proposal has no CHECK, so a new type needs no migration.
+    // `inbox_item` is rebuilt, because the item of a run has no PR.
+    up: `
+      CREATE TABLE IF NOT EXISTS scheduled_task (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        cron TEXT NOT NULL,
+        timezone TEXT NOT NULL,
+        output_schema TEXT,
+        proposal_types TEXT NOT NULL DEFAULT '[]',
+        notify_when_empty INTEGER NOT NULL DEFAULT 0,
+        result_command TEXT,
+        result_command_mode TEXT NOT NULL DEFAULT 'automatic'
+          CHECK(result_command_mode IN ('automatic', 'manual')),
+        executor TEXT NOT NULL,
+        model TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        next_run_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_task_project ON scheduled_task(project_id);
+
+      CREATE TABLE IF NOT EXISTS scheduled_task_run (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scheduled_task_id INTEGER NOT NULL REFERENCES scheduled_task(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'running'
+          CHECK(status IN ('running', 'completed', 'failed', 'interrupted')),
+        reason TEXT NOT NULL CHECK(reason IN ('schedule', 'manual')),
+        prompt TEXT NOT NULL,
+        output_schema TEXT,
+        proposal_types TEXT NOT NULL,
+        notify_when_empty INTEGER NOT NULL,
+        result_command TEXT,
+        result_command_mode TEXT NOT NULL,
+        executor TEXT NOT NULL,
+        model TEXT,
+        pid INTEGER,
+        started_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        heartbeat_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        finished_at TEXT,
+        summary TEXT,
+        nothing_to_report INTEGER NOT NULL DEFAULT 0,
+        data TEXT,
+        error TEXT,
+        command_pid INTEGER,
+        command_started_at TEXT,
+        command_finished_at TEXT,
+        command_exit_code INTEGER,
+        command_output TEXT,
+        command_error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_task_run_task
+        ON scheduled_task_run(scheduled_task_id, id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_task_run_active
+        ON scheduled_task_run(project_id) WHERE status = 'running';
+
+      CREATE TABLE IF NOT EXISTS scheduled_task_proposal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL REFERENCES scheduled_task_run(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        original_payload TEXT NOT NULL,
+        edited_payload TEXT,
+        state TEXT NOT NULL DEFAULT 'pending'
+          CHECK(state IN ('pending', 'applying', 'applied', 'dismissed')),
+        result TEXT,
+        error TEXT,
+        open_request TEXT,
+        claimed_at TEXT,
+        decided_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_task_proposal_run
+        ON scheduled_task_proposal(run_id);
+      CREATE INDEX IF NOT EXISTS idx_scheduled_task_proposal_state
+        ON scheduled_task_proposal(state, project_id);
+    `,
+    afterUp: (db: Database): void =>
+      rebuildInboxItemTable(db, ['correct_report', 'scheduled_task_result']),
+  },
 ];
+
+/** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */
+function rebuildInboxItemTable(db: Database, kindsWithoutPr: readonly string[]): void {
+  if (!tableExists(db, 'inbox_item')) {
+    return;
+  }
+  const kinds = kindsWithoutPr.map((kind) => `'${kind}'`).join(', ');
+  const columns = `
+    id, project_id, kind, pr_url, pr_number, repo, pr_title, actor, event_count, summary,
+    dedupe_key, first_event_at, last_event_at, created_at, updated_at, read_at, dismissed_at
+  `;
+  db.exec(`
+    CREATE TABLE inbox_item_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER REFERENCES project(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      pr_url TEXT CHECK(pr_url IS NOT NULL OR kind IN (${kinds})),
+      pr_number INTEGER,
+      repo TEXT,
+      pr_title TEXT,
+      actor TEXT,
+      event_count INTEGER NOT NULL DEFAULT 1,
+      summary TEXT,
+      dedupe_key TEXT NOT NULL UNIQUE,
+      first_event_at TEXT NOT NULL,
+      last_event_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+      updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+      read_at TEXT,
+      dismissed_at TEXT
+    );
+    INSERT INTO inbox_item_new (${columns}) SELECT ${columns} FROM inbox_item;
+    DROP TABLE inbox_item;
+    ALTER TABLE inbox_item_new RENAME TO inbox_item;
+    CREATE INDEX idx_inbox_item_project_last_event
+      ON inbox_item(project_id, last_event_at);
+    CREATE INDEX idx_inbox_item_read_at
+      ON inbox_item(read_at);
+  `);
+}
 
 /** The current columns of `pr_draft_preparation`, in table order. */
 const PR_DRAFT_PREPARATION_COLUMNS = [

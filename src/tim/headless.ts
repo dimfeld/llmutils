@@ -64,6 +64,7 @@ export type HeadlessCommand =
   | 'correct'
   | 'boardflow-inbox'
   | 'boardflow-kb'
+  | 'scheduled-task'
   | 'shell';
 
 interface RunWithHeadlessOptions<T> {
@@ -193,7 +194,8 @@ function shouldRecordJob(command: HeadlessCommand): boolean {
     command === 'triage-bot' ||
     command === 'correct' ||
     command === 'boardflow-inbox' ||
-    command === 'boardflow-kb'
+    command === 'boardflow-kb' ||
+    command === 'scheduled-task'
   ) {
     return false;
   }

@@ -6,6 +6,7 @@
  */
 
 import type { BoardflowCredentials } from './credentials.ts';
+import type { BoardflowIssueCategory, BoardflowIssuePriority } from './issue_fields.ts';
 
 export type BoardflowIssueStatus =
   | 'triage'
@@ -26,7 +27,7 @@ export const BOARDFLOW_OPEN_STATUSES: BoardflowIssueStatus[] = [
   'blocked',
 ];
 
-export type BoardflowIssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
+export type { BoardflowIssueCategory, BoardflowIssuePriority };
 
 export interface BoardflowPersonRef {
   id: string;
@@ -108,6 +109,30 @@ export interface BoardflowProject {
   id: string;
   name: string;
   description: string | null;
+  /** Present in lists and details of projects. */
+  status?: string;
+}
+
+export interface BoardflowCreateIssueInput {
+  title: string;
+  body: string;
+  status: 'triage' | 'open';
+  priority?: BoardflowIssuePriority;
+  category?: BoardflowIssueCategory;
+  project_id?: string;
+  assignee_person_id?: string;
+}
+
+export interface BoardflowProjectUpdateInput {
+  body: string;
+  /** From 0 to 100. */
+  progress?: number;
+}
+
+export interface BoardflowProjectUpdate {
+  id: string;
+  project_id: string;
+  url?: string;
 }
 
 export interface BoardflowMe {
@@ -372,6 +397,43 @@ export class BoardflowApi {
         body: { body, ...(options.replyToId ? { reply_to_id: options.replyToId } : {}) },
         headers: { 'Idempotency-Key': options.idempotencyKey },
       }
+    );
+  }
+
+  /** The projects that are not archived. */
+  async listProjects(): Promise<BoardflowProject[]> {
+    return this.list<BoardflowProject>('/projects', { limit: 200 });
+  }
+
+  /** The active people. This endpoint has no pages. */
+  async listPeople(): Promise<BoardflowPersonRef[]> {
+    return this.list<BoardflowPersonRef>('/people');
+  }
+
+  /**
+   * Create an issue. A retry with the same idempotency key and the same input returns the first
+   * issue. With a different input, the API answers with the code `idempotency_key_reused`.
+   */
+  async createIssue(
+    input: BoardflowCreateIssueInput,
+    options: { idempotencyKey: string }
+  ): Promise<BoardflowThreadSummary> {
+    return this.request<BoardflowThreadSummary>('POST', '/issues', {
+      body: input,
+      headers: { 'Idempotency-Key': options.idempotencyKey },
+    });
+  }
+
+  /** Post a status update of a project. The idempotency key works as in `createIssue()`. */
+  async postProjectUpdate(
+    projectId: string,
+    input: BoardflowProjectUpdateInput,
+    options: { idempotencyKey: string }
+  ): Promise<BoardflowProjectUpdate> {
+    return this.request<BoardflowProjectUpdate>(
+      'POST',
+      `/projects/${encodeURIComponent(projectId)}/updates`,
+      { body: input, headers: { 'Idempotency-Key': options.idempotencyKey } }
     );
   }
 

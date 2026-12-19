@@ -69,7 +69,8 @@ Surfaces already wired: lifecycle (`src/tim/lifecycle.ts`), post-apply
 (`executePostApplyCommand()` in `src/tim/actions.ts`), workspace post-clone /
 update (`src/tim/workspace/workspace_manager.ts`), the Claude and Codex
 executors (`src/tim/executors/claude_code*`, `src/tim/executors/codex_cli/*`),
-and the subagent, proof, review, run-prompt, and `agent_multi` flows. Internal
+the result command of a [scheduled task](scheduled-tasks.md#result-command), and
+the subagent, proof, review, run-prompt, and `agent_multi` flows. Internal
 git/jj plumbing is intentionally out of scope.
 
 When auditing post-apply (and similar shared-helper) coverage, include the
@@ -137,10 +138,12 @@ The schema does not require project-defined variables to use a `TIM_` prefix.
 It accepts shell-friendly uppercase names such as `DATABASE_URL` and
 `APP_INSTANCE`, while continuing to reserve the built-in `TIM_*` context names.
 
-Other `TIM_*` names that tim reads for its own process control — for example
+Other `TIM_*` names that tim reads or sets itself — for example
 `TIM_EXECUTOR`, `TIM_LINKED_PR_URL` (set by the web UI when spawning a
 PR-targeted command, so the session publishes `linkedPrUrl` immediately; see
-[web-interface.md](web-interface.md#server-side-infrastructure)), and the
+[web-interface.md](web-interface.md#server-side-infrastructure)),
+`TIM_SCHEDULED_TASK_NAME` and `TIM_SCHEDULED_TASK_RUN_ID` (set by tim for the
+result command of a scheduled task, and not read by tim), and the
 `TIM_GITHUB_APP_*` / `TIM_WEBHOOK_*` family — are **not**
 reserved at the schema level, and they should not be added to the schema's
 rejection set. Protect those variables later through **env composition and

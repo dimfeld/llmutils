@@ -148,8 +148,23 @@ describe('inbox remote functions', () => {
 
     rows.push(upsertInboxItem(currentDb, { projectId, kind: 'correct_report', prTitle: '1 new' }));
 
+    rows.push(
+      upsertInboxItem(currentDb, {
+        projectId,
+        kind: 'scheduled_task_result',
+        dedupeKey: 'scheduled_task_result:12',
+        prTitle: 'Daily check',
+      })
+    );
+
     const items = enrichInboxItems(currentDb, rows);
     expect(items.at(-1)).toMatchObject({
+      kind: 'scheduled_task_result',
+      viewHref: { href: `/projects/${projectId}/scheduled/runs/12`, external: false },
+      planHref: null,
+      action: { type: null },
+    });
+    expect(items.at(-2)).toMatchObject({
       kind: 'correct_report',
       pr_url: null,
       viewHref: { href: `/projects/${projectId}/corrections`, external: false },
@@ -258,7 +273,7 @@ describe('inbox remote functions', () => {
     });
   });
 
-  test('returns and counts comments, replies, and corrections reports only', async () => {
+  test('returns and counts comments, replies, corrections reports, and scheduled task results only', async () => {
     const comment = seedInboxItem({ kind: 'pr_comment', prNumber: 501 });
     const reply = seedInboxItem({ kind: 'review_thread_reply', prNumber: 502 });
     // Older versions wrote this notice for new review decisions.
@@ -268,23 +283,29 @@ describe('inbox remote functions', () => {
       dedupeKey: 'pr_decisions:https://github.com/example/repo/pull/503',
     });
     const report = seedInboxItem({ kind: 'correct_report', prNumber: null });
+    const result = seedInboxItem({
+      kind: 'scheduled_task_result',
+      prNumber: null,
+      dedupeKey: 'scheduled_task_result:12',
+    });
+    const visibleRows = [comment, reply, report, result];
     const hiddenKinds = INBOX_ITEM_KINDS.filter(
-      (kind) => kind !== 'pr_comment' && kind !== 'review_thread_reply' && kind !== 'correct_report'
+      (kind) => !visibleRows.some((row) => row.kind === kind)
     );
     hiddenKinds.forEach((kind, index) => seedInboxItem({ kind, prNumber: 510 + index }));
 
     const { getInboxItems } = await import('./inbox.remote.js');
     for (const includeRead of [false, true]) {
-      const result = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
-      expect(result.items.map((item) => item.id).sort()).toEqual(
-        [comment.id, reply.id, report.id].sort()
+      const response = await invokeQuery(getInboxItems, { projectId: 'all', includeRead });
+      expect(response.items.map((item) => item.id).sort()).toEqual(
+        visibleRows.map((row) => row.id).sort()
       );
-      expect(result.items.find((item) => item.id === report.id)?.viewHref).toEqual({
+      expect(response.items.find((item) => item.id === report.id)?.viewHref).toEqual({
         href: `/projects/${projectId}/corrections`,
         external: false,
       });
-      expect(result.unreadCount).toBe(3);
-      expect(result.totalCount).toBe(3);
+      expect(response.unreadCount).toBe(4);
+      expect(response.totalCount).toBe(4);
     }
   });
 

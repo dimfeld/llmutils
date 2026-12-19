@@ -16,25 +16,44 @@ export const INBOX_ITEM_KINDS = [
   'shepherd_bot',
   'pr_draft_prepared',
   'correct_report',
+  'scheduled_task_result',
 ] as const;
 
 export type InboxItemKind = (typeof INBOX_ITEM_KINDS)[number];
 
 /**
  * The kinds that the web inbox shows.
- * `correct_report` is about a project, not a PR, so the PR shepherd does not show it.
+ * `correct_report` and `scheduled_task_result` are about a project, not a PR, so the PR shepherd
+ * does not show them.
  */
 export const VISIBLE_INBOX_ITEM_KINDS: readonly InboxItemKind[] = [
   'pr_comment',
   'review_thread_reply',
   'correct_report',
+  'scheduled_task_result',
 ];
+
+const SCHEDULED_TASK_RESULT_KEY_PREFIX = 'scheduled_task_result:';
+
+/** Each run of a scheduled task has at most one inbox item. */
+export function scheduledTaskResultDedupeKey(runId: number): string {
+  return `${SCHEDULED_TASK_RESULT_KEY_PREFIX}${runId}`;
+}
+
+/** The run of a `scheduled_task_result` item, or null for the other kinds. */
+export function getScheduledTaskRunId(
+  row: Pick<InboxItemRow, 'kind' | 'dedupe_key'>
+): number | null {
+  return row.kind === 'scheduled_task_result'
+    ? Number(row.dedupe_key.slice(SCHEDULED_TASK_RESULT_KEY_PREFIX.length))
+    : null;
+}
 
 export interface InboxItemRow {
   id: number;
   project_id: number | null;
   kind: InboxItemKind;
-  /** Null only for `correct_report`. */
+  /** Null only for `correct_report` and `scheduled_task_result`. */
   pr_url: string | null;
   pr_number: number | null;
   repo: string | null;
@@ -54,13 +73,14 @@ export interface InboxItemRow {
 export interface UpsertInboxItemInput {
   projectId?: number | null;
   kind: InboxItemKind;
-  /** Required for all kinds but `correct_report`, which is about a project. */
+  /** Required for all kinds but `correct_report` and `scheduled_task_result`. */
   prUrl?: string | null;
   prNumber?: number | null;
   repo?: string | null;
   prTitle?: string | null;
   actor?: string | null;
   summary?: string | null;
+  /** Required for `scheduled_task_result`. See `scheduledTaskResultDedupeKey()`. */
   dedupeKey?: string;
   eventAt?: string | null;
 }
@@ -101,22 +121,28 @@ function addKindCondition(
   parameters.push(...kinds);
 }
 
-/** The PR URL to store, and the dedupe key for an input without its own key. */
+/** The PR URL and the dedupe key to store. */
 function resolveInboxItemTarget(input: UpsertInboxItemInput): {
   prUrl: string | null;
-  defaultDedupeKey: string;
+  dedupeKey: string;
 } {
+  if (input.kind === 'scheduled_task_result') {
+    if (input.projectId == null || !input.dedupeKey) {
+      throw new Error(`An inbox item of kind ${input.kind} needs a project and a dedupe key`);
+    }
+    return { prUrl: null, dedupeKey: input.dedupeKey };
+  }
   if (input.kind === 'correct_report') {
     if (input.projectId == null) {
       throw new Error('An inbox item of kind correct_report needs a project');
     }
-    return { prUrl: null, defaultDedupeKey: `${input.kind}:${input.projectId}` };
+    return { prUrl: null, dedupeKey: input.dedupeKey ?? `${input.kind}:${input.projectId}` };
   }
   if (!input.prUrl) {
     throw new Error(`An inbox item of kind ${input.kind} needs a PR URL`);
   }
   const prUrl = canonicalizePrUrl(input.prUrl);
-  return { prUrl, defaultDedupeKey: `${input.kind}:${prUrl}` };
+  return { prUrl, dedupeKey: input.dedupeKey ?? `${input.kind}:${prUrl}` };
 }
 
 export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): InboxItemRow {
@@ -124,8 +150,7 @@ export function upsertInboxItem(db: Database, input: UpsertInboxItemInput): Inbo
     throw new Error(`Unknown inbox item kind: ${String(input.kind)}`);
   }
 
-  const { prUrl, defaultDedupeKey } = resolveInboxItemTarget(input);
-  const dedupeKey = input.dedupeKey ?? defaultDedupeKey;
+  const { prUrl, dedupeKey } = resolveInboxItemTarget(input);
   const row = db
     .prepare(
       `
@@ -285,6 +310,18 @@ export function markInboxItemsRead(db: Database, ids: ReadonlyArray<number>): nu
     .all(...ids) as Array<{ project_id: number | null }>;
 
   return getDistinctProjectIds(rows);
+}
+
+/** Returns false when the item does not exist or was read before. */
+export function markInboxItemReadByKey(db: Database, dedupeKey: string): boolean {
+  return (
+    db
+      .prepare(
+        `UPDATE inbox_item SET read_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
+         WHERE dedupe_key = ? AND read_at IS NULL`
+      )
+      .run(dedupeKey).changes > 0
+  );
 }
 
 export function markAllReadBefore(db: Database, options: MarkAllReadBeforeOptions): number[] {

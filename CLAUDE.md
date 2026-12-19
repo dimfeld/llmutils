@@ -51,6 +51,7 @@ Read the relevant doc before working in these areas:
 - **Slack integration** → `docs/slack-integration.md`
 - **GitHub diffs** → `docs/github-diffs.md`
 - **Repeated review findings** (`tim correct`: findings, outcomes, mistake classes, proposals, decisions, weekly run) → `docs/correct.md`
+- **Scheduled tasks** (`tim scheduled-task`: schedule, result file, proposals, result command, how to add a proposal type) → `docs/scheduled-tasks.md`
 - **CI check classification, Actions logs, and `tim pr fix-ci`** → `docs/ci-check-logs.md`
 - **Git/jj patterns** → `docs/git-jj-patterns.md`
 - **OS process interaction** → `docs/os-process-interaction.md`

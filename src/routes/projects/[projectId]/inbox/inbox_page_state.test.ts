@@ -50,6 +50,7 @@ describe('getKindBadge', () => {
     'shepherd_bot',
     'pr_draft_prepared',
     'correct_report',
+    'scheduled_task_result',
   ];
 
   test.each(ALL_KINDS)('returns a label and dark-mode color classes for %s', (kind) => {

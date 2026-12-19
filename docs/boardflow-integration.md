@@ -261,6 +261,12 @@ The `boardflow_kb_run` table (local only, not synced) has a row for each run, wi
 
 Code: `src/lib/server/boardflow_kb.ts` (runner), `src/tim/db/boardflow_kb_run.ts` (table), `src/tim/commands/boardflow_kb.ts` (agent run).
 
+### Proposals of scheduled tasks
+
+A [scheduled task](scheduled-tasks.md) can propose a Boardflow issue (`boardflow_issue`) or a status update of a project (`boardflow_project_update`). tim writes to Boardflow only after you apply the proposal in the web interface. A new issue gets the status `triage`. Without credentials, you cannot select these types.
+
+The agent and the editors get the lists of projects and people from Boardflow. Each request has an idempotency key, so a second try after a lost answer does not make a second item. See [the key rules](scheduled-tasks.md#boardflow).
+
 ## Not supported
 
 Boardflow does not have these features, so tim does not support them for Boardflow:
@@ -275,7 +281,9 @@ When `tim generate` splits a Boardflow-linked plan into child plans, it does not
 
 - `src/common/boardflow/identifiers.ts`: parses keys, URLs and branch names
 - `src/common/boardflow/credentials.ts`: finds the credentials, and sets `BOARD_ENV_FILE` for child processes (`applyTimBoardflowEnvFile`)
-- `src/common/boardflow/api.ts`: the REST client
+- `src/common/boardflow/api.ts`: the REST client. `createIssue` and `postProjectUpdate` need an idempotency key. `listProjects` and `listPeople` supply the lists for scheduled tasks
+- `src/common/boardflow/issue_fields.ts`: the priorities, categories, and text limits of an issue. Browser code can import it
+- `src/tim/scheduled_tasks/boardflow.ts`: the credentials check and the lists for scheduled tasks
 - `src/common/issue_tracker/boardflow.ts`: the `IssueTrackerClient` implementation
 - `src/tim/boardflow_plan_links.ts`: the PR links and the final-plan rule for child plans
 - `src/tim/triage_bot/sources.ts`: `fetchBoardflowTriageItems`

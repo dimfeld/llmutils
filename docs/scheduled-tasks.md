@@ -1,0 +1,235 @@
+# Scheduled tasks
+
+A scheduled task is an agent prompt with a schedule, in one project. The agent writes a structured result, and you review this result in the web interface. tim does an action only after you apply a proposal, or through the result command that you set.
+
+## Terms
+
+- **Scheduled task**: a prompt with a schedule, in one project.
+- **Run**: one execution of a scheduled task.
+- **Result file**: the JSON file that the agent writes.
+- **Proposal**: one item in a result that you can edit, and then apply or dismiss. Each proposal has a **type**.
+- **Apply**: do the action of a proposal, such as start a chat.
+- **Result command**: an optional shell command that receives the result.
+
+In tim, a "task" is a part of a plan. Thus, do not use "task" alone for this feature in the code or in the UI.
+
+## Use
+
+You can do all of these actions in the **Scheduled** tab of a project, and also with the CLI:
+
+```bash
+tim scheduled-task add --name "Flaky tests" --cron "0 9 * * 1-5" \
+  --prompt-file prompts/flaky.md --proposals chat,plan
+tim scheduled-task list
+tim scheduled-task show 3                       # The settings and the latest runs
+tim scheduled-task set 3 --cron "0 7 * * 1" --timezone Europe/Berlin
+tim scheduled-task set 3 --no-proposals --result-command "./scripts/report.sh"
+tim scheduled-task disable 3
+tim scheduled-task enable 3
+tim scheduled-task run 3                        # Run it now in this terminal
+tim scheduled-task remove 3                     # Asks first. --yes does not ask
+```
+
+- The project is the one of the current repository. Use `--project <id>` to select a different one.
+- `list` and `show` have `--json`.
+- `set` changes only the settings that you give. `--no-schema`, `--no-proposals`, `--no-notify-when-empty`, `--no-result-command`, and `--no-model` remove a setting.
+
+| Setting                | Option                                               | Default                                       |
+| ---------------------- | ---------------------------------------------------- | --------------------------------------------- |
+| Prompt                 | `--prompt` or `--prompt-file`                        | Required                                      |
+| Schedule               | `--cron`                                             | Required                                      |
+| Time zone              | `--timezone`                                         | The time zone of the system                   |
+| Permitted proposals    | `--proposals` (names with commas between them)       | None                                          |
+| JSON Schema for `data` | `--schema` or `--schema-file`                        | None                                          |
+| Report an empty result | `--notify-when-empty`                                | Off                                           |
+| Result command         | `--result-command`                                   | None                                          |
+| Start of the command   | `--result-command-mode` with `automatic` or `manual` | `automatic`                                   |
+| Executor               | `--executor` with `claude-code` or `codex-cli`       | `claude-code`                                 |
+| Model                  | `--model`                                            | `opus` for Claude. Codex uses its own default |
+| State                  | `--disabled`                                         | On                                            |
+
+The CLI and the web interface use the same checks (`src/tim/scheduled_tasks/service.ts`).
+
+A run has a copy of the settings that it uses. An edit has an effect on the next run, and not on an active run. You cannot delete a scheduled task while one of its runs is active. Deletion also removes its runs, proposals, and inbox items.
+
+## Schedule
+
+The schedule is a cron expression with 5 fields (minute, hour, day, month, weekday), or a name such as `@daily`. It uses an IANA time zone, such as `America/New_York`. `Bun.cron.parse` calculates the times (`src/tim/scheduled_tasks/schedule.ts`).
+
+**Daylight saving time:**
+
+- When the clock goes forward, a fixed time that does not exist moves one hour later. A schedule for 02:30 runs at 03:30 on this day.
+- When the clock goes back, a fixed time that occurs twice runs only the first time.
+- A schedule for each hour, such as `30 * * * *`, also runs in the repeated hour.
+
+**When a run starts:**
+
+- The web server does a check each minute (`ScheduledTaskRunner` in `src/lib/server/scheduled_tasks.ts`). Without an active web server, no scheduled run starts. A run that starts with `tim scheduled-task run` does not need the web server.
+- Each project has at most one active run. Other scheduled tasks stay due, and start after it ends.
+- When times were missed, there is one late run, not one for each missed time. The next time is then calculated from now.
+- A project without a primary workspace starts no runs. Its scheduled tasks stay due.
+- When tim cannot calculate the next time (for example, the time zone does not exist any more), it stores one failed run and makes an inbox item. The scheduled task then has no next time until you correct its schedule or its time zone.
+- **Run now** and `tim scheduled-task run` also work for a scheduled task that is off. They do not change the next time.
+- A failed run does not start again by itself. The next run is at the next time of the schedule.
+
+## Run
+
+The web server starts `tim scheduled-task run <id> --run-id <run>` in the primary workspace. The command locks an auto workspace on the trunk branch, and starts the agent there. tim does not commit or push for the agent. The run is a session, so you can see its transcript in the **Sessions** tab.
+
+The prompt of the agent has:
+
+- Your instructions.
+- The rules: there is no user, and the agent must not commit, push, or change external systems, unless your instructions tell it to do this.
+- The summary of the last completed run.
+- The earlier proposals of this scheduled task that you did not decide on, or that you decided on in the last 30 days. The agent must not repeat them.
+- The path and the format of the result file.
+- For Boardflow proposal types, the lists of projects and people. When Boardflow does not answer, the run continues without the lists, and you select the project later.
+
+These rules are only instructions. tim does not prevent a commit, a push, or a write to an external system by the agent.
+
+### Result file
+
+The agent writes one JSON object to `<workspace>/.tim/tmp/scheduled-task-result-<run ID>.json`. The last message of the agent is not the result.
+
+```json
+{
+  "summary": "Two tests failed sometimes in the last week.",
+  "nothingToReport": false,
+  "proposals": [
+    { "type": "chat", "title": "Fix the sync test", "prompt": "The test ... Find and fix it." }
+  ],
+  "data": { "failures": 2 }
+}
+```
+
+| Field             | Rule                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `summary`         | Required. Markdown text.                                                                                     |
+| `nothingToReport` | Optional, default `false`.                                                                                   |
+| `proposals`       | Optional, default empty. Each item has a permitted `type` and the fields of this type, with no other fields. |
+| `data`            | Any JSON value. It is required when the scheduled task has a JSON Schema, and it must agree with the schema. |
+
+Other fields are errors. The run page shows `data`, and the result command receives it. `src/tim/scheduled_tasks/output.ts` has the checks.
+
+**Correction.** When the file is missing or not valid, tim starts one new agent session that corrects only the file. This session gets all the errors, the format, and the last message of the first session. When the file is then still not valid, the run fails.
+
+**A reported failure.** The executors mark a session as failed when its last message has a line such as `FAILED: ...`. A report about tests can have such a line, so a valid result file has precedence, and the run completes. Without a valid file, the run fails with the reported failure, and there is no correction. When the executor itself stops with an error, the run fails, also when a file exists.
+
+tim deletes the file before and after the run.
+
+### States of a run
+
+| State         | Meaning                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| `running`     | The process is active. It writes a heartbeat every 30 seconds.                                                |
+| `completed`   | The result is valid and stored.                                                                               |
+| `failed`      | The agent, the result, or the start of the process had an error.                                              |
+| `interrupted` | The process stopped, sent no heartbeat for 3 minutes, or took more than 2 hours. After 2 hours, tim stops it. |
+
+## Proposals
+
+| Type                       | Fields                                                                      | Action                                                                                                      |
+| -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `chat`                     | `title`, `prompt`                                                           | Start a chat on the trunk branch. You select the executor and the model.                                    |
+| `plan`                     | `title`, optional `goal`, `details`, `priority`                             | Create a plan, and optionally start `tim generate` or `tim agent`. With `agent`, the plan is a simple plan. |
+| `boardflow_issue`          | `title`, `body`, optional `priority`, `category`, `projectId`, `assigneeId` | Create an issue with the status `triage`.                                                                   |
+| `boardflow_project_update` | `body`, optional `projectId` and `progress` (an integer from 0 to 100)      | Post a status update of a project. Select the project before you apply it, if the agent did not.            |
+
+You can edit a proposal before you apply it. tim keeps the original text and your edits.
+
+### States of a proposal
+
+| State       | Meaning                                                                   |
+| ----------- | ------------------------------------------------------------------------- |
+| `pending`   | It waits for your decision. After a failed action, it also has the error. |
+| `applying`  | The action is active.                                                     |
+| `applied`   | The action occurred. The proposal has a link to what it made.             |
+| `dismissed` | You do not want it.                                                       |
+
+`applied` and `dismissed` are final. Only one action can have a proposal at a time, so two browser tabs do not make two items. When the server stops during an action, the proposal is `pending` again after 5 minutes, with a note to check if the action occurred.
+
+A plan that was created but did not start is `applied` with an error, so that a second try does not make a second plan.
+
+### Boardflow
+
+The Boardflow types need [credentials](boardflow-integration.md#setup). Without them, you cannot add these types to a scheduled task. A scheduled task that already has them keeps them, and the action gives an error.
+
+Each request to Boardflow has an idempotency key. The key is stored in `scheduled_task_proposal.open_request` before the request, so it also survives a stop of the server.
+
+| Answer of Boardflow                                                   | Key of the next attempt                                                                                                   |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| No valid answer, a 5xx, 408, 409, or 429                              | The same key. Boardflow returns the first item when it already made one.                                                  |
+| 401 or 403: the credentials are not accepted                          | The key of an earlier attempt without an answer, because that attempt possibly made an item. If there is none, a new key. |
+| A refusal: a different 4xx                                            | A new key, because Boardflow can connect the old key to the refused text.                                                 |
+| A refusal of text that you changed after an attempt without an answer | The key of the attempt without an answer, because that attempt possibly made an item.                                     |
+
+When you change the text after a lost answer, and Boardflow already made the item, Boardflow refuses the new text (`idempotency_key_reused`). tim then tells you to change the item in Boardflow, and to dismiss the proposal.
+
+### Add a proposal type
+
+A new type needs no migration. Add one entry to each of these maps. The compiler finds a missing entry.
+
+1. `PROPOSAL_TYPE_REGISTRY` in `src/tim/scheduled_tasks/proposals.ts`: the label, the zod schema of the fields, the text and the example for the agent, and the title. Set `needsBoardflow` when the action needs the Boardflow credentials. The form and the service then refuse the type without credentials, and the agent gets the lists of projects and people. Browser code imports this module, so do not import Bun, Node, or Ajv there.
+2. `PROPOSAL_ACTIONS` in `src/lib/server/scheduled_task_proposals.ts`: the zod schema of the options, and `apply`. `apply` must throw only when nothing was made, because the proposal is then pending again. Return a later problem as `error`.
+3. `PROPOSAL_EDITORS` in `src/lib/components/ScheduledTaskProposalCard.svelte`: a Svelte component with the props of `scheduled_task_proposal_editor.ts`.
+
+Do not remove or rename a type that has stored rows.
+
+## Inbox and notifications
+
+Each run has at most one inbox item (kind `scheduled_task_result`). It links to the run page. tim makes it when:
+
+- The result has proposals.
+- The result does not say `nothingToReport`.
+- **Report an empty result** is on.
+- The run failed or was interrupted.
+- The result command failed. This replaces the text of the item, and makes it unread again.
+
+For the same reasons, the process of the run also runs the `notifications` command of the config, with the event `scheduled_task_result`. It sends at most one notification. When an automatic result command fails, its failure replaces the notification of the result. A manual command sends its own notification when it fails. When the process cannot start, or when the run or the command is interrupted, there is an inbox item but no notification.
+
+The **Inbox** page shows the undecided proposals in their own section above the items, grouped by run. Reading or dismissing the inbox item does not change the proposals. After you decide on the last proposal of a run, its inbox item is marked as read, unless the result command failed. The number on the bell counts unread inbox items, and not proposals.
+
+## Result command
+
+The result command connects a scheduled task to other systems. tim runs it with `sh -c` after a run completes.
+
+- **Input.** It gets one line of JSON on stdin, with the fields of the result file: `summary`, `nothingToReport`, `proposals`, and, if it exists, `data`. The proposals have the text of the agent, not your edits.
+- **Directory.** It runs in the primary workspace of the project, not in the workspace of the agent.
+- **Environment.** It gets the [project environment](project-environment.md), `TIM_SCHEDULED_TASK_NAME`, and `TIM_SCHEDULED_TASK_RUN_ID`.
+- **Time limit.** After 10 minutes, tim sends SIGTERM to the command and its children, and SIGKILL 5 seconds later.
+- **Output.** tim stores the last 20,000 characters of stdout and stderr together. The run page shows them.
+- **Failure.** An exit code that is not 0 is a failure. The run stays `completed`, and its proposals stay available. tim makes or updates the inbox item.
+
+Example: `jq -r .summary >> ~/reports/flaky.md`
+
+| Mode        | Start                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `automatic` | In the process of the run, immediately after the result is stored.                          |
+| `manual`    | When you select the button in the inbox or on the run page. The web server process runs it. |
+
+The state is `not_started`, `running`, `succeeded`, or `failed`. Only one execution of the command of a run is active at a time. You can run the command again in both modes after it ends. After a success, the page asks for a confirmation first, because tim does not know if the command is safe to repeat. The inbox shows the button for an automatic command only after a failure.
+
+The command is the one that the scheduled task had when the run started. When the tim process of the command stops, the command is stopped too, and its state is `failed`.
+
+## Storage and retention
+
+The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal` are in the tim database (see [database.md](database.md#scheduled-tasks)). Once each day, the web server deletes runs that ended more than 90 days ago. A run with an undecided proposal stays.
+
+## Limits
+
+- **One node.** The tables do not sync. A scheduled task runs only on the machine where you created it.
+- **Active web server.** Scheduled runs start only while the web server is active.
+- **Instructions, not technical blocks.** See [Run](#run).
+- **Background children.** A result command that leaves a child process that keeps its output open counts as `running` until this child ends or the time limit passes. tim does not stop a process that left the process group, for example with `setsid`.
+- **Commands at the same time.** A result command is not part of the limit of one run for each project. Thus the commands of two runs can be active at the same time.
+- **A stop during an action.** When the server stops after a plan or a chat was made, but before this was stored, the proposal becomes pending again. A second try then makes a second item. Check this first, as the note tells you.
+
+## Code
+
+- `src/tim/db/scheduled_task.ts`: tables and state changes
+- `src/tim/scheduled_tasks/`: schedule, checks, prompt, result contract, proposal types, result command, notices
+- `src/tim/commands/scheduled_task.ts`, `scheduled_task_run.ts`: the CLI and the run
+- `src/lib/server/scheduled_tasks.ts`: the runner in the web server
+- `src/lib/server/scheduled_task_proposals.ts`: edit, apply, and dismiss
+- `src/lib/remote/scheduled_tasks.remote.ts`: the functions for the browser
+- `src/lib/components/ScheduledTask*.svelte`, `src/routes/projects/[projectId]/scheduled/`: the tab, the run page, and the inbox section

@@ -1,3 +1,5 @@
+import { getScheduledTaskRunPath } from '$tim/scheduled_tasks/run_path.js';
+
 export interface ObjectHref {
   href: string;
   external: boolean;
@@ -15,6 +17,10 @@ export function correctionsHref(projectId: number | null): ObjectHref | null {
   return projectId === null
     ? null
     : { href: `/projects/${projectId}/corrections`, external: false };
+}
+
+export function scheduledTaskRunHref(projectId: number, runId: number): ObjectHref {
+  return { href: getScheduledTaskRunPath(projectId, runId), external: false };
 }
 
 export function prHref(

@@ -84,6 +84,8 @@ export interface NormalizedPlanMetadataInput {
 
 export interface CreatePlanFromWebInput extends WebPlanMetadataInput {
   projectId: number | 'all';
+  /** The UUID of the new plan. With it, the caller can see after an error if the plan exists. */
+  planUuid?: string;
 }
 
 export interface UpdatePlanMetadataFromWebInput extends WebPlanMetadataInput {
@@ -817,7 +819,7 @@ export async function createPlanFromWeb(
     parentPlanIds
   );
   const planId = allocateNextPlanId(db, project, config);
-  const planUuid = crypto.randomUUID();
+  const planUuid = input.planUuid ?? crypto.randomUUID();
 
   const batch = await beginSyncBatch(db, config, {
     atomic: true,
