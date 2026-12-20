@@ -1,7 +1,6 @@
-import { timingSafeEqual } from 'node:crypto';
-
 import type { HeadlessMessage, HeadlessServerMessage } from '../../logging/headless_protocol.js';
 import { parseHeadlessServerMessage } from '../../logging/headless_message_utils.js';
+import { constantTimeEquals, getBearerToken } from '../../webhooks/security.js';
 
 const DEFAULT_AGENT_PATH = '/tim-agent';
 
@@ -35,16 +34,7 @@ export interface StartEmbeddedServerOptions {
 }
 
 function extractBearerToken(request: Request): string | null {
-  const authHeader = request.headers.get('authorization');
-  if (authHeader) {
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (match) {
-      return match[1];
-    }
-  }
-
-  const url = new URL(request.url);
-  return url.searchParams.get('token');
+  return getBearerToken(request) ?? new URL(request.url).searchParams.get('token');
 }
 
 function isAuthorized(request: Request, expectedToken?: string): boolean {
@@ -53,17 +43,7 @@ function isAuthorized(request: Request, expectedToken?: string): boolean {
   }
 
   const provided = extractBearerToken(request);
-  if (!provided) {
-    return false;
-  }
-
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expectedToken);
-  if (a.length !== b.length) {
-    return false;
-  }
-
-  return timingSafeEqual(a, b);
+  return provided ? constantTimeEquals(provided, expectedToken) : false;
 }
 
 export function startEmbeddedServer(

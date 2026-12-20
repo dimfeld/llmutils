@@ -3,7 +3,7 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { isProcessId } from '$common/session_process.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+import { getSessionManager, getWebSocketServerHandle } from '$lib/server/session_context.js';
 
 const sessionTargetSchema = z.object({
   connectionId: z.string(),
@@ -60,6 +60,23 @@ export const terminateExecutor = command(terminateExecutorSchema, async (target)
 export const endExecutor = command(terminateExecutorSchema, async (target) => {
   return getSessionManager().endExecutor(target.connectionId, target.executorId);
 });
+
+/** Returns a short-lived, single-use ticket that lets this browser open the terminal websocket. */
+export const createPtyTicket = command(
+  sessionTargetSchema,
+  async ({ connectionId }): Promise<string> => {
+    if (!getSessionManager().hasPtySession(connectionId)) {
+      error(404, 'Terminal session not found');
+    }
+
+    const server = getWebSocketServerHandle();
+    if (!server) {
+      error(503, 'The WebSocket server is not active');
+    }
+
+    return server.createPtyTicket(connectionId);
+  }
+);
 
 export const endSession = command(sessionTargetSchema, async (target) => {
   const ended = getSessionManager().endSession(target.connectionId);

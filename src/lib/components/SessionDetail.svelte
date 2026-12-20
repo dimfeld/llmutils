@@ -60,6 +60,7 @@
   import { getPlanTaskCounts } from '$lib/remote/plan_task_counts.remote.js';
   import { getPlanAttentionState } from '$lib/remote/plan_attention_state.remote.js';
   import { startAgent } from '$lib/remote/plan_actions.remote.js';
+  import { createPtyTicket } from '$lib/remote/session_actions.remote.js';
   import PlanAttentionActions from './PlanAttentionActions.svelte';
   import type { PlanAttentionReason } from '$lib/utils/dashboard_attention.js';
   import { resolve } from '$app/paths';
@@ -1020,6 +1021,7 @@
         <Terminal
           connectionId={session.connectionId}
           wsPort={ptyWebSocketPort}
+          requestTicket={(connectionId) => createPtyTicket({ connectionId })}
           cols={session.sessionInfo.cols}
           rows={session.sessionInfo.rows}
         />

@@ -841,6 +841,16 @@
           "description": "WebSocket URL for headless output streaming",
           "type": "string"
         },
+        "listenAddress": {
+          "description": "Address on which the WebSocket server of the web interface listens (default: 127.0.0.1). TIM_WS_LISTEN_ADDRESS overrides this value.",
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "description": "Bearer token that non-loopback clients of the WebSocket server of the web interface must send. TIM_WS_TOKEN overrides this value. Do not commit this value.",
+          "type": "string",
+          "minLength": 1
+        },
         "sessionRetention": {
           "description": "Memory limits for completed web sessions",
           "type": "object",

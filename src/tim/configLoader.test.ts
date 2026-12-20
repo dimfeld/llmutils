@@ -306,6 +306,29 @@ reviewGuide:
     expect(config.correct).toEqual({ authors: ['alice'], model: 'sonnet' });
   });
 
+  test('loadEffectiveConfig merges the local headless settings into the main settings', async () => {
+    await fs.writeFile(
+      path.join(configDir, 'tim.yml'),
+      yaml.stringify({
+        headless: { listenAddress: '0.0.0.0', sessionRetention: { maxInactiveSessions: 5 } },
+      })
+    );
+    await fs.writeFile(
+      path.join(configDir, 'tim.local.yml'),
+      yaml.stringify({
+        headless: { token: 'local-token', sessionRetention: { maxInactiveBytes: 10 } },
+      })
+    );
+
+    const config = await loadEffectiveConfig();
+
+    expect(config.headless).toEqual({
+      listenAddress: '0.0.0.0',
+      token: 'local-token',
+      sessionRetention: { maxInactiveSessions: 5, maxInactiveBytes: 10 },
+    });
+  });
+
   test('loadEffectiveConfig captures repository metadata from remote when using external storage', async () => {
     await fs.rm(path.join(configDir, 'tim.yml'), { force: true });
 

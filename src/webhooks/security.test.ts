@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import { constantTimeEquals, hasValidBearerToken, isSecureTransport } from './security.js';
+import {
+  constantTimeEquals,
+  getBearerToken,
+  hasValidBearerToken,
+  isSecureTransport,
+} from './security.js';
 
 describe('webhooks/security', () => {
   test('constantTimeEquals matches equal strings', () => {
@@ -20,6 +25,20 @@ describe('webhooks/security', () => {
 
     expect(hasValidBearerToken(request, 'shared-secret')).toBe(true);
     expect(hasValidBearerToken(request, 'wrong-secret')).toBe(false);
+  });
+
+  test.each([
+    ['Bearer shared-secret', 'shared-secret'],
+    ['bearer shared-secret', 'shared-secret'],
+    ['Basic shared-secret', null],
+    ['Bearer', null],
+    [undefined, null],
+  ])('getBearerToken reads the header %s', (authorization, expected) => {
+    const request = new Request('https://example.com/', {
+      headers: authorization ? { authorization } : {},
+    });
+
+    expect(getBearerToken(request)).toBe(expected);
   });
 
   test('isSecureTransport accepts https', () => {

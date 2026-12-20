@@ -733,6 +733,16 @@ describe('configSchema', () => {
       expect(result.headless?.url).toBe('ws://localhost:8123/tim-agent');
     });
 
+    test('accepts a listen address and a token, and applies no defaults', () => {
+      const headless = { listenAddress: '0.0.0.0', token: 'secret-token' };
+      expect(timConfigSchema.parse({ headless }).headless).toEqual(headless);
+      expect(timConfigSchema.parse({ headless: {} }).headless).toEqual({});
+    });
+
+    test.each(['listenAddress', 'token'])('rejects a blank headless %s', (key) => {
+      expect(() => timConfigSchema.parse({ headless: { [key]: ' ' } })).toThrow();
+    });
+
     test('makes headless field optional', () => {
       const result = timConfigSchema.parse({});
       expect(result.headless).toBeUndefined();

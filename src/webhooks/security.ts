@@ -24,16 +24,13 @@ export function constantTimeEquals(left: string, right: string): boolean {
   return timingSafeEqual(leftBuffer, rightBuffer);
 }
 
+/** Returns the token of an `Authorization: Bearer <token>` header, or null if there is none. */
+export function getBearerToken(request: Request): string | null {
+  const match = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i);
+  return match?.[1] ?? null;
+}
+
 export function hasValidBearerToken(request: Request, expectedToken: string): boolean {
-  const header = request.headers.get('authorization');
-  if (!header) {
-    return false;
-  }
-
-  const [scheme, token] = header.split(' ');
-  if (scheme?.toLowerCase() !== 'bearer' || !token) {
-    return false;
-  }
-
-  return constantTimeEquals(token, expectedToken);
+  const token = getBearerToken(request);
+  return token !== null && constantTimeEquals(token, expectedToken);
 }

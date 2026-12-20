@@ -7,11 +7,14 @@
   let {
     connectionId,
     wsPort,
+    requestTicket,
     cols = 80,
     rows = 24,
   }: {
     connectionId: string;
     wsPort: number;
+    /** Gets the single-use ticket that authorizes the websocket from a different machine. */
+    requestTicket: (connectionId: string) => Promise<string>;
     cols?: number;
     rows?: number;
   } = $props();
@@ -102,6 +105,11 @@
     ws.send(JSON.stringify({ type: 'resize', cols: nextCols, rows: nextRows }));
   }
 
+  /** Show a connection problem in the terminal, so that it is not only an empty screen. */
+  function showError(message: string): void {
+    term?.write(`\r\n${message}\r\n`);
+  }
+
   onMount(() => {
     void initialize();
   });
@@ -128,15 +136,29 @@
       return;
     }
     term = terminal;
+    term.focus();
+
+    let ticket: string;
+    try {
+      ticket = await requestTicket(connectionId);
+    } catch (error) {
+      console.warn(`Could not get a PTY ticket for connection ${connectionId}`, error);
+      showError('Could not get access to this terminal from the web server. Reload the page.');
+      return;
+    }
+    // The component may have been destroyed while the request was pending.
+    if (destroyed) return;
 
     // Match the page's scheme so an HTTPS-served UI doesn't trip mixed-content
     // blocking (the /pty Bun.serve server has no TLS of its own, so wss would
     // require an external terminator).
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${scheme}://${window.location.hostname}:${wsPort}/pty?connectionId=${encodeURIComponent(connectionId)}`;
+    const url = `${scheme}://${window.location.hostname}:${wsPort}/pty?connectionId=${encodeURIComponent(connectionId)}&ticket=${encodeURIComponent(ticket)}`;
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
+    let opened = false;
     socket.onopen = () => {
+      opened = true;
       // Flush the current terminal size: the initial autoResize measurement may
       // have fired (and been dropped) while the socket was still connecting.
       sendResize(lastCols, lastRows);
@@ -155,10 +177,14 @@
           `PTY websocket closed unexpectedly for connection ${connectionId} (code ${event.code})`
         );
       }
+      if (!opened) {
+        showError(
+          `Could not connect to the terminal on port ${wsPort}. If the web server is on a ` +
+            'different machine, set headless.listenAddress in its tim config, then restart it.'
+        );
+      }
     };
     ws = socket;
-
-    term.focus();
   }
 
   // The session detail page wraps SessionDetail (and therefore Terminal) in

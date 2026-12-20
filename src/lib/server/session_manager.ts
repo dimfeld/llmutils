@@ -1197,6 +1197,10 @@ export class SessionManager {
     return this.sessions.has(connectionId);
   }
 
+  hasPtySession(connectionId: string): boolean {
+    return this.sessions.get(connectionId)?.pty === true;
+  }
+
   pruneSessions(nowMs: number = this.now()): { removed: number; compacted: number } {
     let removed = 0;
     let compacted = 0;

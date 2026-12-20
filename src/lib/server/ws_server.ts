@@ -5,9 +5,12 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { resolveHeadlessUrl } from '$tim/headless.js';
 
 import { parseHeadlessMessage } from '../../logging/headless_message_utils.js';
+import { hasValidBearerToken } from '../../webhooks/security.js';
+import { PtyTicketStore } from './pty_tickets.js';
 import type { MessagePayload, SessionManager } from './session_manager.js';
 
 const DEFAULT_WS_PORT = 8123;
+const DEFAULT_LISTEN_ADDRESS = '127.0.0.1';
 const DEFAULT_AGENT_PATH = '/tim-agent';
 const NOTIFICATION_PATH = '/messages';
 const PTY_PATH = '/pty';
@@ -28,6 +31,8 @@ type WebSocketData = AgentWebSocketData | PtyWebSocketData;
 
 export interface WebSocketServerHandle {
   port: number;
+  /** Creates a short-lived, single-use ticket for one `/pty` connection to this session. */
+  createPtyTicket: (connectionId: string) => string;
   stop: () => void;
 }
 
@@ -47,6 +52,9 @@ function parsePortString(value?: string | null): number | null {
 export interface HeadlessServerConfig {
   port: number;
   agentPath: string;
+  listenAddress: string;
+  /** Secret. Do not send it to the browser. */
+  token?: string;
 }
 
 export function resolveHeadlessServerConfig(
@@ -77,7 +85,13 @@ export function resolveHeadlessServerConfig(
     port = envPort;
   }
 
-  return { port, agentPath };
+  const listenAddress =
+    process.env.TIM_WS_LISTEN_ADDRESS?.trim() ||
+    config.headless?.listenAddress ||
+    DEFAULT_LISTEN_ADDRESS;
+  const token = process.env.TIM_WS_TOKEN?.trim() || config.headless?.token;
+
+  return { port, agentPath, listenAddress, token };
 }
 
 /** @deprecated Use resolveHeadlessServerConfig instead */
@@ -118,6 +132,23 @@ function normalizeHostname(value: string): string {
 function isLoopbackHostname(value: string): boolean {
   const hostname = normalizeHostname(value);
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
+
+function isLoopbackAddress(address: string): boolean {
+  return address === '::1' || /^(::ffff:)?127\.\d+\.\d+\.\d+$/i.test(address);
+}
+
+/**
+ * A proxy on this machine (for example, `tailscale serve`) connects from a loopback address for
+ * remote clients, so a request with a forwarding header is not local.
+ */
+function isLocalRequest(request: Request, clientAddress: string | undefined): boolean {
+  return (
+    clientAddress !== undefined &&
+    isLoopbackAddress(clientAddress) &&
+    !request.headers.has('Forwarded') &&
+    !request.headers.has('X-Forwarded-For')
+  );
 }
 
 function isAllowedPtyOrigin(request: Request, requestUrl: URL): boolean {
@@ -172,12 +203,38 @@ export function startWebSocketServer(
   sessionManager: SessionManager,
   config: Pick<TimConfig, 'headless'>
 ): WebSocketServerHandle {
-  const { port, agentPath } = resolveHeadlessServerConfig(config);
+  const { port, agentPath, listenAddress, token } = resolveHeadlessServerConfig(config);
+  const ptyTickets = new PtyTicketStore();
+
+  if (!token && !isLoopbackHostname(listenAddress) && !isLoopbackAddress(listenAddress)) {
+    console.warn(
+      `[ws_server] The WebSocket server listens on ${listenAddress}, but no token is set. ` +
+        'It rejects non-loopback clients, except browser terminals. ' +
+        'Set TIM_WS_TOKEN or headless.token to let other clients connect.'
+    );
+  }
 
   const server = Bun.serve<WebSocketData>({
     port,
+    hostname: listenAddress,
     fetch(request, serverRef) {
       const url = new URL(request.url);
+      const ptyConnectionId = url.searchParams.get('connectionId')?.trim();
+      const ptyTicket = url.searchParams.get('ticket');
+      const hasValidPtyTicket =
+        url.pathname === PTY_PATH &&
+        !!ptyConnectionId &&
+        !!ptyTicket &&
+        ptyTickets.isValid(ptyTicket, ptyConnectionId);
+
+      // This check must stay before the path routing, so that it applies to all paths.
+      const isAuthorized =
+        isLocalRequest(request, serverRef.requestIP(request)?.address) ||
+        (token !== undefined && hasValidBearerToken(request, token)) ||
+        hasValidPtyTicket;
+      if (!isAuthorized) {
+        return new Response('Unauthorized\n', { status: 401 });
+      }
 
       if (url.pathname === agentPath) {
         if (request.method !== 'GET') {
@@ -218,8 +275,7 @@ export function startWebSocketServer(
           });
         }
 
-        const connectionId = url.searchParams.get('connectionId')?.trim();
-        if (!connectionId) {
+        if (!ptyConnectionId) {
           return new Response('Missing connectionId\n', { status: 400 });
         }
 
@@ -229,9 +285,12 @@ export function startWebSocketServer(
 
         if (
           serverRef.upgrade(request, {
-            data: { kind: 'pty', connectionId },
+            data: { kind: 'pty', connectionId: ptyConnectionId },
           })
         ) {
+          if (hasValidPtyTicket) {
+            ptyTickets.consume(ptyTicket);
+          }
           return;
         }
 
@@ -302,6 +361,7 @@ export function startWebSocketServer(
 
   return {
     port: server.port ?? port,
+    createPtyTicket: (connectionId: string): string => ptyTickets.create(connectionId),
     stop: () => server.stop(true),
   };
 }

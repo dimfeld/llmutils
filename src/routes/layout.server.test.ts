@@ -56,4 +56,12 @@ describe('routes/+layout.server', () => {
 
     expect(data.ptyWebSocketPort).toBe(9345);
   });
+
+  test('does not send the WebSocket server token to the browser', async () => {
+    currentConfig = { headless: { token: 'secret-token' } };
+
+    const data = await load({ cookies: createCookies() } as never);
+
+    expect(JSON.stringify(data)).not.toContain('secret-token');
+  });
 });

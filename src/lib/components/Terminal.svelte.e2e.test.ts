@@ -57,7 +57,7 @@ class FakeWebSocket {
 
   onmessage: ((e: MessageEvent) => void) | null = null;
   onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e: CloseEvent) => void) | null = null;
   onerror: ((e: Event) => void) | null = null;
 
   send = vi.fn();
@@ -88,6 +88,10 @@ import Terminal from './Terminal.svelte';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+async function requestTicket(connectionId: string): Promise<string> {
+  return `ticket for ${connectionId}`;
+}
 
 /** Return the single WTerm instance once it has been initialized. */
 async function waitForTerminal(): Promise<FakeWTerm> {
@@ -142,11 +146,11 @@ describe('Terminal.svelte', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   test('mounts and initializes a WTerm instance in its container div', async () => {
-    render(Terminal, { props: { connectionId: 'conn-mount', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-mount', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     expect(term.initCalled).toBe(true);
@@ -155,7 +159,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('uses the WTerm host as a fixed-height scrollback viewport', async () => {
-    render(Terminal, { props: { connectionId: 'conn-viewport', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-viewport', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const viewport = document.querySelector('[data-testid="pty-terminal-viewport"]');
@@ -167,15 +171,16 @@ describe('Terminal.svelte', () => {
   });
 
   test('connects to the PTY websocket with the correct URL', async () => {
-    render(Terminal, { props: { connectionId: 'my-session', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'my-session', wsPort: 8123, requestTicket } });
 
     const ws = await waitForWebSocket();
     expect(ws.url).toContain('/pty?connectionId=my-session');
     expect(ws.url).toContain(':8123');
+    expect(new URL(ws.url).searchParams.get('ticket')).toBe('ticket for my-session');
   });
 
   test('decodes incoming base64 pty_output text frames and writes the bytes to the terminal', async () => {
-    render(Terminal, { props: { connectionId: 'conn-incoming', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-incoming', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -191,7 +196,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('encodes typed keystrokes as base64 and sends them over the websocket', async () => {
-    render(Terminal, { props: { connectionId: 'conn-input', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-input', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -207,7 +212,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('sends a resize control frame when the terminal fires onResize', async () => {
-    render(Terminal, { props: { connectionId: 'conn-resize', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-resize', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -221,7 +226,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('does not send input when the websocket is not yet open', async () => {
-    render(Terminal, { props: { connectionId: 'conn-notopen', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-notopen', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -234,7 +239,9 @@ describe('Terminal.svelte', () => {
   });
 
   test('does not send resize when the websocket is not yet open', async () => {
-    render(Terminal, { props: { connectionId: 'conn-notopen-resize', wsPort: 8123 } });
+    render(Terminal, {
+      props: { connectionId: 'conn-notopen-resize', wsPort: 8123, requestTicket },
+    });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -246,7 +253,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('flushes the latest terminal size to the PTY once the websocket opens', async () => {
-    render(Terminal, { props: { connectionId: 'conn-flush-resize', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-flush-resize', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -267,7 +274,9 @@ describe('Terminal.svelte', () => {
   });
 
   test('closes the websocket and destroys the terminal on component unmount', async () => {
-    const { unmount } = render(Terminal, { props: { connectionId: 'conn-destroy', wsPort: 8123 } });
+    const { unmount } = render(Terminal, {
+      props: { connectionId: 'conn-destroy', wsPort: 8123, requestTicket },
+    });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -279,7 +288,7 @@ describe('Terminal.svelte', () => {
   });
 
   test('handles binary (ArrayBuffer) pty_output frames defensively', async () => {
-    render(Terminal, { props: { connectionId: 'conn-binary', wsPort: 8123 } });
+    render(Terminal, { props: { connectionId: 'conn-binary', wsPort: 8123, requestTicket } });
 
     const term = await waitForTerminal();
     const ws = await waitForWebSocket();
@@ -291,5 +300,63 @@ describe('Terminal.svelte', () => {
     const written = term.write.mock.calls[0][0] as Uint8Array;
     expect(written).toBeInstanceOf(Uint8Array);
     expect(new TextDecoder().decode(written)).toBe('binary output');
+  });
+
+  test('shows an error and does not connect when the ticket request fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(Terminal, {
+      props: {
+        connectionId: 'conn-no-ticket',
+        wsPort: 8123,
+        requestTicket: async (): Promise<string> => {
+          throw new Error('no ticket');
+        },
+      },
+    });
+
+    const term = await waitForTerminal();
+
+    await vi.waitFor(() =>
+      expect(term.write).toHaveBeenCalledWith(expect.stringContaining('Could not get access'))
+    );
+    expect(FakeWebSocket.latest).toBeUndefined();
+  });
+
+  test('does not connect when the component is destroyed while the ticket request is pending', async () => {
+    const pending = Promise.withResolvers<string>();
+    const requestPendingTicket = vi.fn((): Promise<string> => pending.promise);
+    const { unmount } = render(Terminal, {
+      props: { connectionId: 'conn-pending', wsPort: 8123, requestTicket: requestPendingTicket },
+    });
+    await vi.waitFor(() => expect(requestPendingTicket).toHaveBeenCalledOnce());
+
+    await unmount();
+    pending.resolve('late-ticket');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(FakeWebSocket.latest).toBeUndefined();
+  });
+
+  test('names the listen address setting when the websocket closes before it opens', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(Terminal, { props: { connectionId: 'conn-refused', wsPort: 8123, requestTicket } });
+    const term = await waitForTerminal();
+    const ws = await waitForWebSocket();
+
+    ws.onclose?.(new CloseEvent('close', { code: 1006, wasClean: false }));
+
+    expect(term.write).toHaveBeenCalledWith(expect.stringContaining('headless.listenAddress'));
+  });
+
+  test('does not show the connection error when an open websocket closes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(Terminal, { props: { connectionId: 'conn-closed', wsPort: 8123, requestTicket } });
+    const term = await waitForTerminal();
+    const ws = await waitForWebSocket();
+
+    ws.onopen?.();
+    ws.onclose?.(new CloseEvent('close', { code: 1006, wasClean: false }));
+
+    expect(term.write).not.toHaveBeenCalled();
   });
 });

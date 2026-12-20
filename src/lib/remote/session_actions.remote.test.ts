@@ -8,15 +8,19 @@ import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 
 import type { HeadlessServerMessage } from '$common/../logging/headless_protocol.js';
 import { SessionManager } from '$lib/server/session_manager.js';
+import { startWebSocketServer, type WebSocketServerHandle } from '$lib/server/ws_server.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 
 let currentManager: SessionManager;
+let currentServer: WebSocketServerHandle | null = null;
 
 vi.mock('$lib/server/session_context.js', () => ({
   getSessionManager: () => currentManager,
+  getWebSocketServerHandle: () => currentServer,
 }));
 
 import {
+  createPtyTicket,
   endSession,
   forceEndSession,
   dismissInactiveSessions,
@@ -41,6 +45,9 @@ describe('session remote actions', () => {
   });
 
   afterEach(() => {
+    currentServer?.stop();
+    currentServer = null;
+    vi.unstubAllEnvs();
     db.close(false);
   });
 
@@ -474,5 +481,42 @@ describe('session remote actions', () => {
         .sessions.map((session) => session.connectionId)
         .toSorted()
     ).toEqual(['conn-active']);
+  });
+
+  test('createPtyTicket returns a ticket that authorizes a PTY session that exists', async () => {
+    for (const [connectionId, pty] of [
+      ['conn-pty', true],
+      ['conn-agent', false],
+    ] as const) {
+      currentManager.handleWebSocketConnect(connectionId, () => {});
+      currentManager.handleWebSocketMessage(connectionId, {
+        type: 'session_info',
+        command: pty ? 'shell' : 'agent',
+        interactive: true,
+        pty,
+        workspacePath: '/tmp/ws',
+      });
+    }
+
+    await expect(
+      invokeCommand(createPtyTicket, { connectionId: 'conn-pty' })
+    ).rejects.toMatchObject({ status: 503 });
+
+    vi.stubEnv('TIM_WS_PORT', '0');
+    currentServer = startWebSocketServer(currentManager, {});
+
+    const ticket = await invokeCommand(createPtyTicket, { connectionId: 'conn-pty' });
+    const response = await fetch(
+      `http://127.0.0.1:${currentServer.port}/pty?connectionId=conn-pty&ticket=${ticket}`,
+      { headers: { 'X-Forwarded-For': '100.64.0.7' } }
+    );
+    // The request is authorized, but it is not a websocket upgrade.
+    expect(response.status).toBe(400);
+
+    for (const connectionId of ['conn-agent', 'missing']) {
+      await expect(invokeCommand(createPtyTicket, { connectionId })).rejects.toMatchObject({
+        status: 404,
+      });
+    }
   });
 });

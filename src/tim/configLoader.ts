@@ -262,6 +262,7 @@ function mergeConfigs(mainConfig: TimConfig, localConfig: TimConfig): TimConfig 
   mergeConfigKeyDeep('autoreview');
   mergeConfigKeyDeep('agents');
   mergeConfigKeyDeep('generate');
+  mergeConfigKeyDeep('headless');
   mergeConfigKeyDeep('review');
   mergeConfigKeyDeep('reviewGuide');
   mergeConfigKeyDeep('smallTasks');

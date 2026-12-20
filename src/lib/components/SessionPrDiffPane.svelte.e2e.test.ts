@@ -35,6 +35,7 @@ vi.mock('$lib/stores/ui_state.svelte.js', async (importOriginal) => {
   return { ...original, useUIState: () => store };
 });
 vi.mock('$lib/remote/session_actions.remote.js', () => ({
+  createPtyTicket: vi.fn(),
   sendSessionPromptResponse: vi.fn(),
   endExecutor: vi.fn(),
   terminateExecutor: vi.fn(),

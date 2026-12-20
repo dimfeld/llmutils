@@ -5,13 +5,16 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import type { HeadlessServerMessage } from '../../logging/headless_protocol.js';
+import type { TimConfig } from '$tim/configSchema.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { PTY_TICKET_LIFETIME_MS } from './pty_tickets.js';
 import { SessionManager } from './session_manager.js';
 import type { SessionManager as SessionManagerType } from './session_manager.js';
 import {
   resolveHeadlessServerConfig,
   resolveHeadlessServerPort,
   startWebSocketServer,
+  type WebSocketServerHandle,
 } from './ws_server.js';
 
 function createSessionManagerStub(): SessionManagerType {
@@ -32,7 +35,7 @@ let tempDir: string;
 interface RealPtyServerFixture {
   connectionId: string;
   manager: SessionManager;
-  server: { port: number; stop: () => void };
+  server: WebSocketServerHandle;
   agentMessages: HeadlessServerMessage[];
 }
 
@@ -56,7 +59,8 @@ function createTestDatabase(): Database {
 }
 
 function createRealPtyServerFixture(
-  connectionId = `conn-${crypto.randomUUID()}`
+  connectionId = `conn-${crypto.randomUUID()}`,
+  config: Pick<TimConfig, 'headless'> = {}
 ): RealPtyServerFixture {
   process.env.TIM_WS_PORT = '0';
 
@@ -73,7 +77,7 @@ function createRealPtyServerFixture(
     workspacePath: '/tmp/tim-pty-ws-test',
   });
 
-  const server = startWebSocketServer(manager, {});
+  const server = startWebSocketServer(manager, config);
   serversToStop.push(server);
 
   return { connectionId, manager, server, agentMessages };
@@ -186,10 +190,43 @@ async function openPtySocket(
   return ws;
 }
 
+/** A proxy on this machine adds this header for a remote client. */
+const REMOTE_HEADERS = { 'X-Forwarded-For': '100.64.0.7' };
+const TOKEN = 'secret-token';
+const ALL_PATHS = ['/tim-agent', '/messages', '/pty?connectionId=conn-1', '/not-a-route'];
+
+function findExternalIPv4Address(): string | undefined {
+  return Object.values(os.networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
+    .find((address) => address.family === 'IPv4' && !address.internal)?.address;
+}
+
+async function openSocket(url: string, headers: Record<string, string> = {}): Promise<WebSocket> {
+  const ws = new WebSocketWithHeaders(url, { headers });
+  socketsToClose.push(ws);
+  await waitForOpen(ws);
+  return ws;
+}
+
+async function postNotification(
+  baseUrl: string,
+  headers: Record<string, string> = {}
+): Promise<number> {
+  const response = await fetch(`${baseUrl}/messages`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message: 'Done', workspacePath: '/tmp/ws-server' }),
+  });
+  return response.status;
+}
+
 describe('lib/server/ws_server', () => {
   afterEach(async () => {
     delete process.env.TIM_WS_PORT;
+    delete process.env.TIM_WS_LISTEN_ADDRESS;
+    delete process.env.TIM_WS_TOKEN;
     delete process.env.TIM_HEADLESS_URL;
+    vi.restoreAllMocks();
 
     await Promise.all(socketsToClose.splice(0).map((socket) => closeWebSocket(socket)));
 
@@ -256,6 +293,7 @@ describe('lib/server/ws_server', () => {
     expect(config).toEqual({
       port: 8124,
       agentPath: '/',
+      listenAddress: '127.0.0.1',
     });
   });
 
@@ -269,6 +307,7 @@ describe('lib/server/ws_server', () => {
     expect(config).toEqual({
       port: 9000,
       agentPath: '/custom-path',
+      listenAddress: '127.0.0.1',
     });
   });
 
@@ -284,6 +323,7 @@ describe('lib/server/ws_server', () => {
     expect(config).toEqual({
       port: 7777,
       agentPath: '/custom-path',
+      listenAddress: '127.0.0.1',
     });
   });
 
@@ -611,5 +651,195 @@ describe('lib/server/ws_server', () => {
 
     ws.close();
     logSpy.mockRestore();
+  });
+
+  describe('listen address and authorization', () => {
+    test('resolves the listen address and token from config, and lets the environment override them', () => {
+      const config = { headless: { listenAddress: '0.0.0.0', token: 'config-token' } };
+      expect(resolveHeadlessServerConfig(config)).toMatchObject({
+        listenAddress: '0.0.0.0',
+        token: 'config-token',
+      });
+
+      process.env.TIM_WS_LISTEN_ADDRESS = ' 100.64.0.1 ';
+      process.env.TIM_WS_TOKEN = ' env-token ';
+      expect(resolveHeadlessServerConfig(config)).toMatchObject({
+        listenAddress: '100.64.0.1',
+        token: 'env-token',
+      });
+
+      process.env.TIM_WS_LISTEN_ADDRESS = ' ';
+      process.env.TIM_WS_TOKEN = ' ';
+      expect(resolveHeadlessServerConfig(config)).toMatchObject({
+        listenAddress: '0.0.0.0',
+        token: 'config-token',
+      });
+      expect(resolveHeadlessServerConfig({}).token).toBeUndefined();
+    });
+
+    test('passes the listen address to Bun.serve and uses loopback by default', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const serveSpy = vi.spyOn(Bun, 'serve');
+      process.env.TIM_WS_PORT = '0';
+
+      serversToStop.push(startWebSocketServer(createSessionManagerStub(), {}));
+      serversToStop.push(
+        startWebSocketServer(createSessionManagerStub(), { headless: { listenAddress: '0.0.0.0' } })
+      );
+
+      expect(serveSpy.mock.results.map((result) => result.value.hostname)).toEqual([
+        '127.0.0.1',
+        '0.0.0.0',
+      ]);
+    });
+
+    test('warns at startup only when a non-loopback listen address has no token', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      process.env.TIM_WS_PORT = '0';
+
+      for (const headless of [
+        {},
+        { listenAddress: 'localhost' },
+        { listenAddress: '0.0.0.0', token: TOKEN },
+      ]) {
+        serversToStop.push(startWebSocketServer(createSessionManagerStub(), { headless }));
+      }
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      serversToStop.push(
+        startWebSocketServer(createSessionManagerStub(), { headless: { listenAddress: '0.0.0.0' } })
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('TIM_WS_TOKEN'));
+    });
+
+    test('accepts local requests without a token when a token is configured', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1', {
+        headless: { token: TOKEN },
+      });
+
+      await openSocket(`ws://127.0.0.1:${server.port}/tim-agent`);
+      await openPtySocket(server.port, connectionId);
+      expect(await postNotification(`http://127.0.0.1:${server.port}`)).toBe(202);
+    });
+
+    test.each([
+      ['no token is sent', { token: TOKEN }, {}],
+      ['the token is wrong', { token: TOKEN }, { Authorization: 'Bearer wrong-token' }],
+      ['no token is configured', {}, { Authorization: 'Bearer ' + TOKEN }],
+      ['the client uses the Forwarded header', { token: TOKEN }, { Forwarded: 'for=100.64.0.7' }],
+    ])('rejects non-local requests on all paths when %s', async (_name, headless, headers) => {
+      const { server } = createRealPtyServerFixture('conn-1', { headless });
+      const requestHeaders = 'Forwarded' in headers ? headers : { ...REMOTE_HEADERS, ...headers };
+
+      for (const requestPath of ALL_PATHS) {
+        for (const method of ['GET', 'POST']) {
+          const response = await fetch(`http://127.0.0.1:${server.port}${requestPath}`, {
+            method,
+            headers: requestHeaders as Record<string, string>,
+          });
+          expect(response.status, `${method} ${requestPath}`).toBe(401);
+        }
+      }
+    });
+
+    test('does not accept the token in the query string', async () => {
+      const { server } = createRealPtyServerFixture('conn-1', { headless: { token: TOKEN } });
+
+      const response = await fetch(`http://127.0.0.1:${server.port}/tim-agent?token=${TOKEN}`, {
+        headers: REMOTE_HEADERS,
+      });
+
+      expect(response.status).toBe(401);
+    });
+
+    test('accepts non-local requests with the correct token on all paths', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1', {
+        headless: { token: TOKEN },
+      });
+      const headers = { ...REMOTE_HEADERS, Authorization: `Bearer ${TOKEN}` };
+
+      await openSocket(`ws://127.0.0.1:${server.port}/tim-agent`, headers);
+      await openPtySocket(server.port, connectionId, headers);
+      expect(await postNotification(`http://127.0.0.1:${server.port}`, headers)).toBe(202);
+      const unknown = await fetch(`http://127.0.0.1:${server.port}/not-a-route`, { headers });
+      expect(unknown.status).toBe(404);
+    });
+
+    const externalAddress = findExternalIPv4Address();
+    test.skipIf(!externalAddress)(
+      'requires the token for a real connection through a non-loopback interface',
+      async () => {
+        const { server } = createRealPtyServerFixture('conn-1', {
+          headless: { listenAddress: '0.0.0.0', token: TOKEN },
+        });
+        const baseUrl = `http://${externalAddress}:${server.port}`;
+
+        expect(await postNotification(baseUrl)).toBe(401);
+        expect(await postNotification(baseUrl, { Authorization: `Bearer ${TOKEN}` })).toBe(202);
+        expect(await postNotification(`http://127.0.0.1:${server.port}`)).toBe(202);
+      }
+    );
+  });
+
+  describe('PTY tickets', () => {
+    function ticketUrl(
+      server: WebSocketServerHandle,
+      ticket: string,
+      connectionId = 'conn-1',
+      requestPath = '/pty'
+    ): string {
+      return `http://127.0.0.1:${server.port}${requestPath}?connectionId=${connectionId}&ticket=${ticket}`;
+    }
+
+    test('a ticket opens one non-local PTY websocket, also when no token is configured', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1');
+      const url = ticketUrl(server, server.createPtyTicket(connectionId));
+
+      const ws = await openSocket(url.replace('http:', 'ws:'), REMOTE_HEADERS);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+
+      const reused = await fetch(url, { headers: REMOTE_HEADERS });
+      expect(reused.status).toBe(401);
+    });
+
+    test('a ticket is valid only for its connection and only for /pty', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1');
+      const ticket = server.createPtyTicket(connectionId);
+
+      for (const url of [
+        ticketUrl(server, ticket, 'conn-2'),
+        ticketUrl(server, ticket, 'conn-1', '/tim-agent'),
+        ticketUrl(server, ticket, 'conn-1', '/messages'),
+        ticketUrl(server, ticket, 'conn-1', '/not-a-route'),
+      ]) {
+        const response = await fetch(url, { headers: REMOTE_HEADERS });
+        expect(response.status, url).toBe(401);
+      }
+    });
+
+    test('a request with a foreign Origin is rejected and does not consume the ticket', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1');
+      const url = ticketUrl(server, server.createPtyTicket(connectionId));
+
+      const foreign = await fetch(url, {
+        headers: { ...REMOTE_HEADERS, Origin: 'https://evil.example.com' },
+      });
+      expect(foreign.status).toBe(403);
+
+      const ws = await openSocket(url.replace('http:', 'ws:'), REMOTE_HEADERS);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+    });
+
+    test('a ticket expires', async () => {
+      const { connectionId, server } = createRealPtyServerFixture('conn-1');
+      const url = ticketUrl(server, server.createPtyTicket(connectionId));
+      const expiresAt = Date.now() + PTY_TICKET_LIFETIME_MS;
+      vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+
+      const response = await fetch(url, { headers: REMOTE_HEADERS });
+
+      expect(response.status).toBe(401);
+    });
   });
 });

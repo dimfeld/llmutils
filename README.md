@@ -524,6 +524,35 @@ For production-style local serving:
 bun run web-prod
 ```
 
+### WebSocket server access
+
+The web server also has a WebSocket server on port 8123. It receives notifications (`POST /messages`) and connects browser terminals to `tim shell` sessions. By default, it listens only on `127.0.0.1`. Clients on the same machine need no configuration.
+
+To use `tim shell` terminals in a browser on a different machine, set a listen address, then restart the web server:
+
+```yaml
+headless:
+  listenAddress: 0.0.0.0
+```
+
+| Config value             | Environment variable    | Default     | Purpose                                             |
+| ------------------------ | ----------------------- | ----------- | --------------------------------------------------- |
+| `headless.listenAddress` | `TIM_WS_LISTEN_ADDRESS` | `127.0.0.1` | The address on which the WebSocket server listens.  |
+| `headless.token`         | `TIM_WS_TOKEN`          | none        | The token that clients on other machines must send. |
+
+An environment variable overrides the config value.
+
+- `0.0.0.0` listens on all IPv4 interfaces. Local clients continue to work. You can also use one address, such as the Tailscale address of the machine. Then clients that connect to `localhost:8123`, such as notification scripts, cannot connect. Clients on the same machine that use the Tailscale address must send the token.
+- A client that does not connect from a loopback address must send `Authorization: Bearer <token>`. If you do not set a token, the server rejects these clients.
+- A request with a `Forwarded` or `X-Forwarded-For` header is not local, because a proxy on the same machine (for example, `tailscale serve`) adds it for remote clients.
+- Browser terminals do not use the token. The web interface gets a ticket for each terminal connection. The ticket works one time and expires after 30 seconds.
+- If you open the web interface over HTTPS, the browser terminal uses `wss` on the same host name and WebSocket port. This server has no TLS, so a TLS proxy must serve that port.
+- Keep the token in `TIM_WS_TOKEN` or in a config file that you do not commit, such as the global config file.
+
+**Warning:** The web interface has no login. Each person who can open it can get a ticket and use your terminals. Protect the port of the web interface separately, for example with a firewall or Tailscale access rules.
+
+`TIM_WS_BEARER_TOKEN` is a different setting. It protects the embedded server of each agent, and the web interface does not show sessions that use it.
+
 ## Session windows
 
 Select **Chat** on a plan, **Chat with plan** on a plan review guide, or **Chat with PR** on a PR or its review guide, to open a chat in a floating window. The window title includes the plan number or PR number, so minimized chats are easy to identify. Select **Open in window** in any session to display it above the current page. When the focus is in a floating window, press `Ctrl+W` (`Cmd+W` on macOS) to close it or `Ctrl+M` (`Cmd+M`) to minimize it. Closing the window does not end the session. In a normal browser tab, the browser keeps `Ctrl+W` and closes the tab, so `Ctrl+W` works only in the installed app.
@@ -997,7 +1026,7 @@ tim shell --pr 456                     # Or for a PR head branch
 
 `tim shell` sets up/switches to the correct workspace (same options as `tim agent`) and spawns a `zsh -l` login shell inside a PTY in that directory. The shell is exposed as a `pty` session over the embedded session server (started without a bearer token so the web server can discover it), and the web server relays it to browser clients over a `/pty` websocket.
 
-**Web terminal view.** Opening a PTY session in the web UI renders a live `@wterm/dom` interactive terminal instead of the structured message list. The text input box is hidden — all input goes through the focused terminal. Output streams in real-time with full color and cursor-movement support. Resizing the browser window sends a resize event to the shell. When the shell exits, the session transitions to offline/ended. See `docs/web-interface.md` ("PTY Sessions") for the relay protocol and `Terminal.svelte` details.
+**Web terminal view.** Opening a PTY session in the web UI renders a live `@wterm/dom` interactive terminal instead of the structured message list. The text input box is hidden — all input goes through the focused terminal. Output streams in real-time with full color and cursor-movement support. Resizing the browser window sends a resize event to the shell. When the shell exits, the session transitions to offline/ended. To use the terminal in a browser on a different machine, see [WebSocket server access](#websocket-server-access). See `docs/web-interface.md` ("PTY Sessions") for the relay protocol and `Terminal.svelte` details.
 
 Update metadata and tasks:
 

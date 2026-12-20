@@ -882,6 +882,22 @@ export const timConfigSchema = z
     headless: z
       .object({
         url: z.string().optional().describe('WebSocket URL for headless output streaming'),
+        listenAddress: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            'Address on which the WebSocket server of the web interface listens (default: 127.0.0.1). TIM_WS_LISTEN_ADDRESS overrides this value.'
+          ),
+        token: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            'Bearer token that non-loopback clients of the WebSocket server of the web interface must send. TIM_WS_TOKEN overrides this value. Do not commit this value.'
+          ),
         sessionRetention: z
           .object({
             maxInactiveSessions: z.number().int().positive().optional(),
