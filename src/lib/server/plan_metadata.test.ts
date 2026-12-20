@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { clearConfigCache } from '$tim/configLoader.js';
-import { importAssignment } from '$tim/db/assignment.js';
 import { closeDatabaseForTesting, getDatabase, openDatabase } from '$tim/db/database.js';
 import {
   getPlanByUuid,
@@ -766,28 +765,6 @@ describe('updatePlanMetadataFromWeb', () => {
     });
   });
 
-  test('cleans up assignments for terminal and review status updates', async () => {
-    importAssignment(
-      db,
-      projectId,
-      planUuid,
-      6,
-      null,
-      'dimfeld',
-      'in_progress',
-      '2026-01-01T00:00:00.000Z',
-      '2026-01-01T00:00:00.000Z'
-    );
-
-    await updatePlanMetadataFromWeb(db, {
-      projectId,
-      planUuid,
-      status: 'needs_review',
-    });
-
-    expect(assignmentCount(planUuid)).toBe(0);
-  });
-
   test('runs parent completion cascade after status updates', async () => {
     const cascadeParentUuid = '12121212-1212-4121-8121-121212121212';
     const cascadeChildUuid = '34343434-3434-4343-8343-343434343434';
@@ -855,15 +832,6 @@ describe('updatePlanMetadataFromWeb', () => {
       dependencyUuids: options.dependencyUuids,
       tags: options.tags,
     });
-  }
-
-  function assignmentCount(uuid: string): number {
-    const row = db
-      .query<{ count: number }, [string]>(
-        'SELECT COUNT(*) AS count FROM assignment WHERE plan_uuid = ?'
-      )
-      .get(uuid);
-    return row?.count ?? 0;
   }
 
   function syncOperationRows(): Array<{ operation_type: string }> {

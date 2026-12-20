@@ -1027,6 +1027,8 @@ tim sync 123                             # Save edits of one materialized plan f
 tim sync                                 # Save edits of all materialized plan files
 ```
 
+`tim ready` shows all ready plans. It marks each plan that is active in a locked workspace. A plan is active in a workspace only while that workspace is locked for the plan; tim does not keep a plan assigned to a workspace after the lock ends. `tim ready --user <name>`, `tim list --user <name>`, and `tim list --mine` filter on the `assignedTo` field of the plan. See [Multi-Workspace Workflows](docs/multi-workspace-workflow.md).
+
 If the same text also changed in the database, for example in the web UI, `tim sync` and the commands that save the file first (such as `tim set`) stop with an error. The error names the field that conflicts. No edit is applied, and your file stays as it is. Put the original text back at that place and run the command again, or use `tim sync <planId> --force` to replace the plan in the database with your file.
 
 Open an interactive shell in a plan/branch/PR workspace:
@@ -1087,7 +1089,7 @@ tim set 123 --status needs_review
 
 `needs_attention` means execution failed before the plan was complete. Examine the failure, clarify instructions or fix the problem, then run the plan again. It remains incomplete and blocks dependent plans. The web UI shows it in the attention list and includes it in status filters and edit forms.
 
-`needs_review` means implementation work is complete enough to unblock dependent plans, and tim removes the assignment, but the workspace lock remains until final completion. `reviewed` sits between `needs_review` and `done`: it means the author has finished their own review and the linked PR has been marked ready for review, so the work is awaiting external review/merge. Like `needs_review`, `reviewed` counts as work-complete for dependency and stacked calculations (it stops blocking dependents), but it is not terminal. `done`, `cancelled`, and `deferred` are terminal lifecycle states.
+`needs_review` means implementation work is complete enough to unblock dependent plans, but the workspace lock remains until final completion. `reviewed` sits between `needs_review` and `done`: it means the author has finished their own review and the linked PR has been marked ready for review, so the work is awaiting external review/merge. Like `needs_review`, `reviewed` counts as work-complete for dependency and stacked calculations (it stops blocking dependents), but it is not terminal. `done`, `cancelled`, and `deferred` are terminal lifecycle states.
 
 When a plan is linked to a GitHub PR, these transitions happen automatically: marking the PR ready for review moves the plan `needs_review → reviewed`, converting the PR back to draft moves it `reviewed → needs_review`, and merging the PR auto-completes the plan to `done` (from `needs_review`, `review_deferred`, or `reviewed`).
 
@@ -1487,7 +1489,7 @@ proofGeneration:
 Three entry points trigger proof generation:
 
 - **Agent batch mode** – when `proofGeneration.mode` is `after-completion`, the agent runs the proof phase and the fix loop after the simplify pass and before the final review. The documentation update with the mode `after-review` is after the final review. The agent skips proof only when the plan already has a result that is current and not **Failed**. The log says why proof runs: no result, Failed, stale (with the changed files), or unknown. A proof error never blocks the remaining steps.
-- **CLI** – `tim proof <planId>` runs the phase manually and only reports. Add `--fix` to start the fix loop. Pass `--auto-workspace` to use the plan's assigned workspace, `--executor <name>` and `--model <model>` to override the configured defaults.
+- **CLI** – `tim proof <planId>` runs the phase manually and only reports. Add `--fix` to start the fix loop. Pass `--auto-workspace` to run in a free managed workspace instead of the current checkout (an epic always uses a workspace), `--executor <name>` and `--model <model>` to override the configured defaults.
 - **Epics** – `tim proof <epicId>` checks the finished product of all implemented child plans in one run, and stores the result on the epic. It always uses a workspace. `--fix` works only when the child plans end in one branch that is not merged. **Ready for Epic Proof** on the Active Work page lists the epics that need this run: all child plans are reviewed (or their PRs are not drafts), and the epic has no result, a stale result, or a result that is **Failed** or **Not verified**. Run proof before the last PR merges, because `--fix` is not possible after that. See [Epics](docs/proof-generation.md#epics).
 - **Web UI** – the **Generate Proof** action on the plan detail page launches `tim proof` as a detached session that streams output through the normal session-discovery infrastructure. The button is shown only when the project has `proofGeneration.instructions` configured and the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`. For an epic, one implemented child plan is sufficient.
 - **Results in the web UI** – the plan page and the PR page show a result label (**Failed**, **Not verified**, **Passed with gaps**, or **Passed**) with the counts and the run time. The label links to the proof page. The proof page shows the failures first, then the gaps with the action to verify them, the passes, and the outdated expectations. It also shows the fix history and the errors. When a failure can be fixed, the **Fix failures** button starts `tim proof <planId> --fix --only-failed`. Plans that have only proof files from before structured results show **No structured result**.
@@ -1638,7 +1640,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/linear-integration.md`](docs/linear-integration.md) - Linear setup and supported issue formats
 - [`docs/boardflow-integration.md`](docs/boardflow-integration.md) - Boardflow setup, issue formats, and supported features
 - [`docs/slack-integration.md`](docs/slack-integration.md) - Slack review notification setup and CLI reference
-- [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md) - workspace assignment, locking, and sync behavior
+- [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md) - active plans in workspaces, locking, and sync behavior
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
 - [`docs/correct.md`](docs/correct.md) - repeated review findings: outcome rules, class states, decisions, and the weekly run

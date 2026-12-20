@@ -17,7 +17,6 @@ vi.mock('../headless.js', async (importOriginal) => ({
   updateHeadlessSessionInfo: vi.fn(),
 }));
 
-import { claimAssignment, getAssignment } from '../db/assignment.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { setPlanBaseTracking } from '../db/plan.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
@@ -319,8 +318,6 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
         { cwdForIdentity: repo.workDir }
       );
       await seedPlan(repo, { parent: 9 });
-      const { projectId } = await resolveProjectContext(repo.workDir);
-      claimAssignment(getDatabase(), projectId, PLAN_UUID, 10);
       await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
       const upstream = await pushUpstream(repo, { 'upstream.txt': 'upstream\n' });
 
@@ -332,7 +329,6 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       expect(await originFile(repo, 'upstream.txt')).toBe('upstream');
       await expectMerged(repo);
       expect(await planStatus(repo, 9)).toBe('done');
-      expect(getAssignment(getDatabase(), projectId, PLAN_UUID)).toBeNull();
       expect(executorExecute).not.toHaveBeenCalled();
       // The checkout is on trunk.
       expect(await fs.readFile(path.join(repo.workDir, 'one.txt'), 'utf8')).toBe('one\n');

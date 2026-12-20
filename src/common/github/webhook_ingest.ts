@@ -35,7 +35,6 @@ import {
 } from './webhook_event_handlers.js';
 import { constructGitHubRepositoryId } from './pull_requests.js';
 import { getKnownRepoFullNames } from '../../tim/db/pr_status.js';
-import { removeAssignment } from '../../tim/db/assignment.js';
 import {
   getPlanByUuid,
   getPlanDependenciesByUuid,
@@ -282,7 +281,6 @@ async function autoCompleteMergedLinkedPlans(
     console.log(
       `[webhook-ingest] auto-updated plan ${plan.id ?? planUuid} status ${planRow.status} -> done after PR ${owner}/${repo}#${prNumber} merged`
     );
-    removeAssignment(db, project.id, planUuid);
 
     if (plan.parent != null) {
       completedParents.add(plan.parent);
@@ -338,21 +336,17 @@ async function applyDraftReadyStatusToLinkedPlans(
       continue;
     }
 
-    await routeSyncOperation(
-      db,
-      config,
-      (options) =>
-        setPlanScalarOperation(
-          project.uuid,
-          {
-            planUuid,
-            field: 'status',
-            value: targetStatus,
-            baseRevision: planRow.revision,
-          },
-          options
-        ),
-      { applyOptions: { cleanupAssignmentsOnStatusChange: false } }
+    await routeSyncOperation(db, config, (options) =>
+      setPlanScalarOperation(
+        project.uuid,
+        {
+          planUuid,
+          field: 'status',
+          value: targetStatus,
+          baseRevision: planRow.revision,
+        },
+        options
+      )
     );
     console.log(
       `[webhook-ingest] auto-updated plan ${planRow.plan_id ?? planUuid} status ${sourceStatus} -> ${targetStatus} after PR ${owner}/${repo}#${prNumber} ${transition}`

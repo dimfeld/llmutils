@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 
-import { claimAssignment } from '$tim/db/assignment.js';
 import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
@@ -13,7 +12,7 @@ import { insertProofRun } from '$tim/db/proof_run.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
-import { patchWorkspace, recordWorkspace } from '$tim/db/workspace.js';
+import { getWorkspaceByPath, patchWorkspace, recordWorkspace } from '$tim/db/workspace.js';
 import { acquireWorkspaceLock, getWorkspaceLock } from '$tim/db/workspace_lock.js';
 
 import {
@@ -1245,7 +1244,7 @@ describe('lib/server/db_queries', () => {
     ]);
   });
 
-  test('getPlanDetail returns dependency, assignment, tag, task, and parent metadata', async () => {
+  test('getPlanDetail returns dependency, tag, task, and parent metadata', async () => {
     const detail = await getPlanDetail(db, 'plan-blocked');
 
     expect(detail).not.toBeNull();
@@ -1254,12 +1253,6 @@ describe('lib/server/db_queries', () => {
       displayStatus: 'blocked',
       tags: ['backend', 'ui'],
       taskCounts: { done: 1, total: 2 },
-      assignment: {
-        planId: 103,
-        workspacePaths: ['/tmp/workspaces/blocked-plan'],
-        users: ['alice'],
-        status: 'in_progress',
-      },
       parent: {
         uuid: 'plan-parent',
         planId: 101,
@@ -1662,20 +1655,34 @@ describe('lib/server/db_queries', () => {
     ]);
   });
 
-  test('getPlanDetail assignment status reflects the live plan status, not the stale assignment row', async () => {
+  test('getPlanDetail lists the locked workspace whose plan_id names the plan', async () => {
+    const workspace = getWorkspaceByPath(db, '/tmp/workspaces/blocked-plan')!;
+    acquireWorkspaceLock(db, workspace.id, {
+      lockType: 'pid',
+      pid: process.pid,
+      hostname: 'devbox',
+      command: 'tim agent 103',
+    });
+
+    const detail = await getPlanDetail(db, 'plan-blocked');
+
+    expect(detail?.activeWorkspaces).toEqual([
+      {
+        workspaceId: workspace.id,
+        workspacePath: '/tmp/workspaces/blocked-plan',
+        lockType: 'pid',
+        hostname: 'devbox',
+      },
+    ]);
+  });
+
+  test('getPlanDetail lists no active workspace when the workspace is not locked', async () => {
+    // The workspace still names plan 113 in plan_id, but it has no lock.
     const detail = await getPlanDetail(db, 'plan-stale-assignment');
 
     expect(detail).not.toBeNull();
     expect(detail?.status).toBe('done');
-    // Assignment row has status='in_progress' but getPlanDetail should return
-    // the live plan status ('done'), not the stale assignment row status.
-    expect(detail?.assignment).toMatchObject({
-      planId: 113,
-      workspacePaths: ['/tmp/workspaces/stale-assignment'],
-      users: ['bob'],
-      status: 'done',
-      planStatus: 'done',
-    });
+    expect(detail?.activeWorkspaces).toEqual([]);
   });
 
   test('getPrimaryWorkspacePath returns the primary workspace path for a project', () => {
@@ -2422,7 +2429,7 @@ function seedPrimaryProject(db: Database, projectId: number): void {
     dependencyUuids: ['nonexistent-plan-uuid'],
   });
 
-  const workspace = recordWorkspace(db, {
+  recordWorkspace(db, {
     projectId,
     taskId: 'task-blocked-plan',
     workspacePath: '/tmp/workspaces/blocked-plan',
@@ -2431,10 +2438,7 @@ function seedPrimaryProject(db: Database, projectId: number): void {
     planTitle: 'Blocked plan',
   });
 
-  claimAssignment(db, projectId, 'plan-blocked', 103, workspace.id, 'alice');
-
-  // Plan whose status diverges from the assignment status (plan is done,
-  // but the assignment row still reads 'in_progress' from when it was claimed).
+  // A done plan that the plan_id of an unlocked workspace still names.
   nonSyncedUpsertPlan(db, projectId, {
     uuid: 'plan-stale-assignment',
     planId: 113,
@@ -2447,7 +2451,7 @@ function seedPrimaryProject(db: Database, projectId: number): void {
     sourceUpdatedAt: recentTimestamp,
   });
 
-  const staleWorkspace = recordWorkspace(db, {
+  recordWorkspace(db, {
     projectId,
     taskId: 'task-stale-assignment',
     workspacePath: '/tmp/workspaces/stale-assignment',
@@ -2455,10 +2459,6 @@ function seedPrimaryProject(db: Database, projectId: number): void {
     planId: '113',
     planTitle: 'Plan with stale assignment status',
   });
-
-  // Assignment is claimed while plan was in_progress; plan status later changed
-  // to done but assignment row still has status='in_progress'.
-  claimAssignment(db, projectId, 'plan-stale-assignment', 113, staleWorkspace.id, 'bob');
 }
 
 function seedSecondaryProject(db: Database, projectId: number): void {

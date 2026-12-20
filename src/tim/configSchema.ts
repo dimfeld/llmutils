@@ -842,16 +842,6 @@ export const timConfigSchema = z
           .describe('Path to workspace tracking file (default: ~/.config/tim/workspaces.json)'),
       })
       .optional(),
-    assignments: z
-      .object({
-        staleTimeout: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe('Number of days after which plan assignments are considered stale'),
-      })
-      .optional(),
     planAutocompleteStatus: z
       .enum(['needs_review', 'done'])
       .optional()
@@ -1579,6 +1569,5 @@ export function getDefaultConfig(): TimConfig {
     defaultExecutor: DEFAULT_EXECUTOR,
     workspaceCreation: undefined,
     prCreation: { draft: true },
-    assignments: { staleTimeout: 7 },
   };
 }

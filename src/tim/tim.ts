@@ -45,7 +45,6 @@ import { prioritySchema, statusSchema } from './planSchema.js';
 import { PROPOSAL_TYPES } from './scheduled_tasks/proposals.js';
 import { CleanupRegistry } from '../common/cleanup_registry.js';
 import { startMcpServer } from './mcp/server.js';
-import { enableAutoClaim } from './assignments/auto_claim.js';
 import { handleCleanupCommand } from './commands/cleanup.js';
 import { runWithLogger, warn } from '../logging.js';
 import {
@@ -1059,7 +1058,7 @@ program
   )
   .option('--no-workspace-sync', 'Disable automatic workspace round-trip sync')
   .option('--commit', 'Commit changes to jj/git after successful chat execution')
-  .option('--plan <planId>', 'Associate chat with a plan for branch/workspace assignment')
+  .option('--plan <planId>', 'Associate chat with a plan for branch and workspace selection')
   .option(
     '--branch <name>',
     'Check out this existing branch in an auto-selected workspace (cannot be used with --plan)'
@@ -1135,7 +1134,7 @@ program
     'Allow creating a new workspace. When used with --workspace, creates a new workspace with the specified ID. When used with --auto-workspace, always creates a new workspace instead of reusing existing ones.'
   )
   .option('--non-interactive', 'Do not prompt for user input (e.g., when clearing stale locks)')
-  .option('--plan <planId>', 'Plan ID to use for branch/workspace assignment')
+  .option('--plan <planId>', 'Plan ID to use for branch and workspace selection')
   .option('--branch <branch>', 'Branch to check out in the prepared workspace')
   .option('--pr <pr-url-or-number>', 'Pull request to check out in the prepared workspace')
   .option('--shell <path>', 'Shell binary to spawn (defaults to $SHELL or zsh)')
@@ -1203,9 +1202,6 @@ program
   .option('--show-files', 'Show file paths column')
   .option('-u, --user <username>', 'Filter by assignedTo username')
   .option('--mine', 'Show only plans assigned to current user')
-  .option('--assigned', 'Show only plans that are claimed in shared assignments')
-  .option('--unassigned', 'Show only plans that are not claimed in shared assignments')
-  .option('--here', 'Show only plans assigned to the current workspace')
   .option('--tag <tags...>', 'Filter by tag (repeatable)')
   .option(
     '--epic <id>',
@@ -1234,10 +1230,7 @@ program
   .option('--reverse', 'Reverse sort order')
   .option('--pending-only', 'Show pending and queued plans (exclude in_progress)')
   .option('--priority <priority>', 'Filter by priority: low, medium, high, urgent, maybe')
-  .option('--all', 'Show ready plans regardless of assignment ownership')
-  .option('--unassigned', 'Show only ready plans that are not currently claimed')
-  .option('--user <username>', 'Show ready plans claimed by the specified user')
-  .option('--here', 'Show only ready plans assigned to the current workspace')
+  .option('--user <username>', 'Show ready plans assigned to the specified user')
   .option('--has-tasks', 'Show only ready plans that have tasks defined')
   .option('--tag <tags...>', 'Filter ready plans by tag (repeatable)')
   .option(
@@ -1376,54 +1369,6 @@ program
     const { handleEditCommand } = await import('./commands/edit.js');
     const planId = parsePlanIdFromCliArg(planIdArg);
     await handleEditCommand(planId, options, command).catch(handleCommandError);
-  });
-
-const assignmentsCommand = program
-  .command('assignments')
-  .description('Inspect and manage shared plan assignments');
-
-assignmentsCommand
-  .command('claim <planId>')
-  .description('Assign a plan to the current workspace (and optionally user)')
-  .action(async (planIdArg, options, command) => {
-    const { handleClaimCommand } = await import('./commands/claim.js');
-    const planId = parsePlanIdFromCliArg(planIdArg);
-    await handleClaimCommand(planId, options, command).catch(handleCommandError);
-  });
-
-assignmentsCommand
-  .command('release <planId>')
-  .description('Release a plan assignment from the current workspace')
-  .option('--reset-status', 'Reset plan status to pending')
-  .action(async (planIdArg, options, command) => {
-    const { handleReleaseCommand } = await import('./commands/release.js');
-    const planId = parsePlanIdFromCliArg(planIdArg);
-    await handleReleaseCommand(planId, options, command).catch(handleCommandError);
-  });
-
-assignmentsCommand
-  .command('list')
-  .description('Show all shared assignments for the current repository')
-  .action(async (options, command) => {
-    const { handleAssignmentsListCommand } = await import('./commands/assignments.js');
-    await handleAssignmentsListCommand(options, command).catch(handleCommandError);
-  });
-
-assignmentsCommand
-  .command('clean-stale')
-  .description('Remove stale assignments that have not been updated recently')
-  .option('--yes', 'Skip the confirmation prompt')
-  .action(async (options, command) => {
-    const { handleAssignmentsCleanStaleCommand } = await import('./commands/assignments.js');
-    await handleAssignmentsCleanStaleCommand(options, command).catch(handleCommandError);
-  });
-
-assignmentsCommand
-  .command('show-conflicts')
-  .description('Explain assignment conflict behavior in the single-workspace model')
-  .action(async (options, command) => {
-    const { handleAssignmentsShowConflictsCommand } = await import('./commands/assignments.js');
-    await handleAssignmentsShowConflictsCommand(options, command).catch(handleCommandError);
   });
 
 const projectCommand = program.command('project').description('Manage known projects');
@@ -1664,7 +1609,7 @@ program
   .option('--tag <tags...>', 'Add tags to the plan (repeatable)')
   .option('--no-tag <tags...>', 'Remove tags from the plan')
   .option('--assign <username>', 'Assign the plan to a user')
-  .option('--no-assign', 'Remove the plan assignment')
+  .option('--no-assign', 'Remove the assigned user from the plan')
   .option('--epic', 'Mark the plan as an epic')
   .option('--no-epic', 'Mark the plan as not an epic')
   .option('--simple', 'Mark the plan as simple')
@@ -2968,7 +2913,6 @@ async function run() {
   installStdinDebugTracing();
   await loadEnv();
   applyTimBoardflowEnvFile();
-  enableAutoClaim();
 
   // Set up signal handlers for cleanup
   registerShutdownSignalHandlers();

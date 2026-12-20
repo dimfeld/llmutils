@@ -1809,23 +1809,18 @@
       {/if}
     </div>
 
-    <!-- Assignment -->
-    {#if plan.assignment}
+    <!-- Active workspace (locked for this plan) -->
+    {#if plan.activeWorkspaces.length > 0}
       <div>
         <h3 class="text-[11px] font-medium tracking-wide text-muted-foreground">
-          Assigned Workspace
+          Active Workspace
         </h3>
         <div class="mt-1 text-xs text-muted-foreground">
-          {#each plan.assignment.workspacePaths as wsPath (wsPath)}
+          {#each plan.activeWorkspaces as workspace (workspace.workspaceId)}
             <div class="mt-0.5 flex items-center gap-1">
-              <div class="min-w-0 truncate">{wsPath}</div>
+              <div class="min-w-0 truncate">{workspace.workspacePath}</div>
             </div>
           {/each}
-          {#if plan.assignment.users.length > 0}
-            <div class="mt-0.5 text-[11px] text-muted-foreground">
-              Users: {plan.assignment.users.join(', ')}
-            </div>
-          {/if}
         </div>
       </div>
     {/if}

@@ -817,17 +817,6 @@
         }
       }
     },
-    "assignments": {
-      "type": "object",
-      "properties": {
-        "staleTimeout": {
-          "description": "Number of days after which plan assignments are considered stale",
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
-        }
-      }
-    },
     "planAutocompleteStatus": {
       "description": "Target status for automatic plan completion transitions",
       "type": "string",

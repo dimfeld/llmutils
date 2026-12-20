@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getDefaultConfig, type TimConfig } from '../configSchema.js';
-import { claimAssignment, getAssignment } from './assignment.js';
 import { closeDatabaseForTesting, getDatabase } from './database.js';
 import {
   clearPlanBaseTracking,
@@ -15,7 +14,6 @@ import {
 } from './plan.js';
 import { clearPlanSyncContext, removePlanFromDb, syncPlanToDb } from './plan_sync.js';
 import { getProject } from './project.js';
-import { recordWorkspace } from './workspace.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { materializePlan, syncMaterializedPlan } from '../plan_materialize.js';
@@ -633,7 +631,7 @@ describe('tim db/plan_sync', () => {
     ]);
   });
 
-  test('removePlanFromDb removes the plan and its assignment', async () => {
+  test('removePlanFromDb removes the plan', async () => {
     const config = buildTestConfig(tasksDir);
     const planUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
@@ -647,17 +645,7 @@ describe('tim db/plan_sync', () => {
       },
       { config }
     );
-
-    const repository = await getRepositoryIdentity({ cwd: repoDir });
-    const project = getProject(getDatabase(), repository.repositoryId);
-    expect(project).not.toBeNull();
-    const workspace = recordWorkspace(getDatabase(), {
-      projectId: project!.id,
-      taskId: 'assigned-plan',
-      workspacePath: repoDir,
-    });
-    claimAssignment(getDatabase(), project!.id, planUuid, 12, workspace.id, 'dimfeld');
-    expect(getAssignment(getDatabase(), project!.id, planUuid)).not.toBeNull();
+    expect(getPlanByUuid(getDatabase(), planUuid)).not.toBeNull();
 
     await removePlanFromDb(planUuid, {
       config,
@@ -666,6 +654,5 @@ describe('tim db/plan_sync', () => {
     });
 
     expect(getPlanByUuid(getDatabase(), planUuid)).toBeNull();
-    expect(getAssignment(getDatabase(), project!.id, planUuid)).toBeNull();
   });
 });

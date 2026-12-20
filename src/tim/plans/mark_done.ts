@@ -17,7 +17,6 @@ import { resolvePlanByNumericId, resolvePlanByUuid, writePlanFile } from '../pla
 import { checkAndMarkParentDone as checkAndMarkParentDoneShared } from './parent_cascade.js';
 import type { PlanSchema } from '../planSchema.js';
 import { type PendingTaskResult, findPendingTask, findNextActionableItem } from './find_next.js';
-import { removePlanAssignment } from '../assignments/remove_plan_assignment.js';
 import { resolveWritablePath } from './resolve_writable_path.js';
 import { getCompletionStatus, isWorkComplete, isWorkCompleteStatus } from './plan_state_utils.js';
 
@@ -304,10 +303,6 @@ async function finalizeTaskMutation(
   }
 
   await writePlanFile(outputPath, planData, { cwdForIdentity: repoRoot });
-
-  if (planData.status === 'done') {
-    await removePlanAssignment(planData, repoRoot);
-  }
 
   const message = output.join('\n');
   log(boldMarkdownHeaders(message));

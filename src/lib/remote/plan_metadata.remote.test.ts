@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import { clearConfigCache } from '$tim/configLoader.js';
-import { importAssignment } from '$tim/db/assignment.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   getPlanByUuid,
@@ -304,17 +303,6 @@ describe('plan metadata remote commands', () => {
       parentUuid: cascadeParentUuid,
     });
     upsertPlanDependencies(currentDb, cascadeParentUuid, [cascadeChildUuid]);
-    importAssignment(
-      currentDb,
-      projectId,
-      cascadeChildUuid,
-      14,
-      null,
-      'dimfeld',
-      'in_progress',
-      '2026-01-01T00:00:00.000Z',
-      '2026-01-01T00:00:00.000Z'
-    );
 
     await invokeCommand(updatePlanMetadata, {
       projectId,
@@ -324,7 +312,6 @@ describe('plan metadata remote commands', () => {
 
     expect(getPlanByUuid(currentDb, cascadeChildUuid)?.status).toBe('done');
     expect(getPlanByUuid(currentDb, cascadeParentUuid)?.status).toBe('done');
-    expect(assignmentCount(cascadeChildUuid)).toBe(0);
     expect(syncOperationRows().map((row) => row.operation_type)).toEqual([
       'plan.set_scalar',
       'plan.set_scalar',
@@ -407,14 +394,5 @@ describe('plan metadata remote commands', () => {
         'SELECT operation_type FROM sync_operation ORDER BY rowid'
       )
       .all();
-  }
-
-  function assignmentCount(uuid: string): number {
-    const row = currentDb
-      .query<{ count: number }, [string]>(
-        'SELECT COUNT(*) AS count FROM assignment WHERE plan_uuid = ?'
-      )
-      .get(uuid);
-    return row?.count ?? 0;
   }
 });

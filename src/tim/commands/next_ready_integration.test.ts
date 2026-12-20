@@ -60,11 +60,6 @@ vi.mock('./prompts.js', () => ({
   parseIsoTimestamp: vi.fn(() => undefined),
 }));
 
-vi.mock('../assignments/auto_claim.js', () => ({
-  isAutoClaimEnabled: vi.fn(() => false),
-  autoClaimPlan: vi.fn(async () => {}),
-}));
-
 vi.mock('../workspace/workspace_roundtrip.js', () => ({
   prepareWorkspaceRoundTrip: vi.fn(async () => null),
   runPreExecutionWorkspaceSync: vi.fn(async () => {}),

@@ -13,7 +13,6 @@ import type { PlanSchema, PlanSchemaInput } from '../../planSchema.js';
 import type { ProofWithFixesResult, RunProofWithFixesOptions } from '../../proof/fix_loop.js';
 import { resetShutdownState, setShuttingDown } from '../../shutdown_state.js';
 import { checkAndMarkParentDone } from './parent_plans.js';
-import { removePlanAssignment } from '../../assignments/remove_plan_assignment.js';
 import { commitAll } from '../../../common/process.js';
 
 // Mock functions — declared with vi.hoisted() so they are available inside vi.mock() factories
@@ -170,10 +169,6 @@ vi.mock('../../actions.js', () => ({
 
 vi.mock('../simplify.js', () => ({
   runSimplify: runSimplifySpy,
-}));
-
-vi.mock('../../assignments/remove_plan_assignment.js', () => ({
-  removePlanAssignment: vi.fn(async () => {}),
 }));
 
 vi.mock('../update-docs.js', () => ({
@@ -413,7 +408,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     });
     requestDraftPreparationSpy.mockClear();
     updateProofResultInPrSpy.mockClear();
-    (removePlanAssignment as ReturnType<typeof vi.fn>).mockClear();
     resetShutdownState();
 
     // Reset per-test impls
@@ -903,10 +897,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalContent = await fs.readFile(planFile, 'utf-8');
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.status).toBe('needs_review');
-      expect(removePlanAssignment).not.toHaveBeenCalled();
     });
 
-    test('planAutocompleteStatus=done removes assignment when batch mode completes', async () => {
+    test('planAutocompleteStatus=done marks the plan done when batch mode completes', async () => {
       await createPlanFile({
         status: 'in_progress',
         uuid: 'plan-uuid-1',
@@ -948,14 +941,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalContent = await fs.readFile(planFile, 'utf-8');
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.status).toBe('done');
-      expect(removePlanAssignment).toHaveBeenCalledTimes(1);
-      expect(removePlanAssignment).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 1, uuid: 'plan-uuid-1' }),
-        tempDir
-      );
     });
 
-    test('planAutocompleteStatus=done keeps assignment when final review reopens the plan', async () => {
+    test('planAutocompleteStatus=done keeps the plan in progress when final review reopens it', async () => {
       await createPlanFile({
         status: 'in_progress',
         uuid: 'plan-uuid-1',
@@ -1013,7 +1001,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(finalPlan.status).toBe('in_progress');
       expect(handleReviewCommandSpy).toHaveBeenCalledTimes(1);
       expect(promptConfirmSpy).toHaveBeenCalledTimes(1);
-      expect(removePlanAssignment).not.toHaveBeenCalled();
     });
 
     test('parent plan status is updated when child completes', async () => {
@@ -2247,7 +2234,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const finalContent = await fs.readFile(planFile, 'utf-8');
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
       expect(finalPlan.status).toBe('needs_review');
-      expect(removePlanAssignment).not.toHaveBeenCalled();
       expect(runProofWithFixesSpy).toHaveBeenCalledTimes(1);
       expect(autoCreatePrForPlanSpy).toHaveBeenCalledTimes(1);
       expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
@@ -2394,7 +2380,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
         })
       );
       expect(await readStatus()).toBe('done');
-      expect(removePlanAssignment).toHaveBeenCalledTimes(1);
     });
 
     test('a single-iteration run has no final review when no fix session changed the code', async () => {
@@ -2442,7 +2427,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
       expect(handleReviewCommandSpy).toHaveBeenCalledTimes(1);
       expect(await readStatus()).toBe('needs_review');
-      expect(removePlanAssignment).not.toHaveBeenCalled();
       expect(autoCreatePrForPlanSpy).toHaveBeenCalledTimes(1);
       expect(autoUploadArtifactsToPrSpy).toHaveBeenCalledTimes(1);
       expect(runPrStackingSpy).toHaveBeenCalledTimes(1);

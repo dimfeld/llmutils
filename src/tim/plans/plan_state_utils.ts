@@ -171,7 +171,7 @@ export function isValidPlanStatus(status: string): status is PlanStatus {
 
 /**
  * Converts nullable/untrusted status text into a valid plan status.
- * @param status - Status value from persisted assignment/workspace records
+ * @param status - Status value from persisted records
  * @returns Valid PlanStatus when recognized; otherwise undefined
  */
 export function normalizePlanStatus(status: string | null): PlanStatus | undefined {

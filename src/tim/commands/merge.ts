@@ -14,7 +14,6 @@ import {
 import { spawnAndLogOutput } from '../../common/process.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
-import { removePlanAssignment } from '../assignments/remove_plan_assignment.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { DEFAULT_EXECUTOR } from '../executors/index.js';
@@ -532,7 +531,6 @@ async function pushTrunk(ctx: MergeContext, expectedTrunk: string): Promise<bool
 async function completePlan(ctx: MergeContext, repoRoot: string): Promise<void> {
   const { plan, config, baseDir } = ctx;
   await withPlanAutoSync(plan.id, repoRoot, () => setPlanStatusById(plan.id, 'done', repoRoot));
-  await removePlanAssignment(plan, repoRoot);
   if (plan.parent) {
     await checkAndMarkParentDone(plan.parent, config, {
       baseDir: repoRoot,

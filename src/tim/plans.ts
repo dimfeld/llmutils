@@ -1302,7 +1302,7 @@ export async function setPlanStatus(
 }
 
 /** Low-level status write. Callers are responsible for completion side effects
- * (assignment removal, parent cascade) when setting terminal statuses. */
+ * (parent cascade) when setting terminal statuses. */
 export async function setPlanStatusById(
   planId: number,
   newStatus: PlanSchema['status'],

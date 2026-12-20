@@ -4,7 +4,6 @@ import { deduplicatePrUrls } from '$common/github/identifiers.js';
 import { isProofArtifact } from '$tim/artifacts/proof.js';
 import { readLatestProofRun } from '$tim/db/proof_run.js';
 import { buildProofSummary, type ProofSummary } from '$tim/proof/summary.js';
-import { getAssignmentEntry, type AssignmentEntry } from '$tim/db/assignment.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import {
   listArtifactsForPlanUuid,
@@ -16,7 +15,11 @@ import {
   withRequiredCheckRollupStates,
   type PrStatusDetailWithRequiredChecks,
 } from '$lib/server/required_check_rollup.js';
-import { cleanStaleLocks, type WorkspaceLockRow } from '$tim/db/workspace_lock.js';
+import {
+  cleanStaleLocks,
+  getActiveWorkspacesForPlan,
+  type WorkspaceLockRow,
+} from '$tim/db/workspace_lock.js';
 import {
   getPlanByUuid,
   getPlanDependenciesByProject,
@@ -186,6 +189,13 @@ export interface ChildExternalDependencyInfo {
   title: string;
 }
 
+export interface PlanActiveWorkspace {
+  workspaceId: number;
+  workspacePath: string;
+  lockType: 'persistent' | 'pid';
+  hostname: string;
+}
+
 export interface PlanDetail extends EnrichedPlan {
   dependencies: EnrichedPlanDependency[];
   dependents: EnrichedPlanDependency[];
@@ -194,7 +204,8 @@ export interface PlanDetail extends EnrichedPlan {
   siblingGroup: EnrichedPlanDependency[];
   children: ChildPlanSummary[];
   childExternalDependencyStatuses: Record<string, ChildExternalDependencyInfo>;
-  assignment: AssignmentEntry | null;
+  /** Workspaces where the plan is active: locked, with `plan_id` naming the plan. */
+  activeWorkspaces: PlanActiveWorkspace[];
   parent: EnrichedPlanDependency | null;
   /** Issue tracker URLs of the plan, or of its parent plan when the plan has none. */
   linkedIssueUrls: string[];
@@ -1491,16 +1502,16 @@ export async function getPlanDetail(
   const dependencySummaries = (dependenciesByPlanUuid.get(planUuid) ?? []).map((dependency) =>
     toDependencySummary(dependency.depends_on_uuid, planByUuid, dependenciesByPlanUuid)
   );
-  const rawAssignment = getAssignmentEntry(db, plan.project_id, planUuid);
-  // Override status with the plan's live status to match the semantics of
-  // getAssignmentEntriesByProject which joins the plan table for status.
-  const assignment: AssignmentEntry | null = rawAssignment
-    ? {
-        ...rawAssignment,
-        planStatus: normalizePlanStatus(plan.status),
-        status: normalizePlanStatus(plan.status),
-      }
-    : null;
+  const activeWorkspaces: PlanActiveWorkspace[] = getActiveWorkspacesForPlan(
+    db,
+    plan.project_id,
+    plan.plan_id
+  ).map((workspace) => ({
+    workspaceId: workspace.workspaceId,
+    workspacePath: workspace.workspacePath,
+    lockType: workspace.lockType,
+    hostname: workspace.hostname,
+  }));
   const parent = plan.parent_uuid
     ? toDependencySummary(plan.parent_uuid, planByUuid, dependenciesByPlanUuid)
     : null;
@@ -1568,7 +1579,7 @@ export async function getPlanDetail(
     siblingGroup: siblingGroup.map(withPrReadiness),
     children,
     childExternalDependencyStatuses,
-    assignment,
+    activeWorkspaces,
     parent,
     linkedIssueUrls: resolvePlanIssueUrls(
       plan.issue,

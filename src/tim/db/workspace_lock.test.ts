@@ -10,6 +10,8 @@ import { recordWorkspace } from './workspace.js';
 import {
   acquireWorkspaceLock,
   cleanStaleLocks,
+  getActivePlanWorkspaces,
+  getActiveWorkspacesForPlan,
   getWorkspaceLock,
   releaseWorkspaceLock,
 } from './workspace_lock.js';
@@ -270,5 +272,101 @@ describe('tim db/workspace_lock', () => {
 
     db.prepare('DELETE FROM workspace WHERE id = ?').run(workspaceId);
     expect(getWorkspaceLock(db, workspaceId)).toBeNull();
+  });
+
+  describe('active plan workspaces', () => {
+    let projectId: number;
+
+    beforeEach(() => {
+      projectId = getOrCreateProject(db, 'repo-1').id;
+    });
+
+    function addWorkspace(workspacePath: string, planId: string | null): number {
+      return recordWorkspace(db, {
+        projectId,
+        taskId: workspacePath,
+        workspacePath,
+        planId,
+      }).id;
+    }
+
+    test('returns locked workspaces whose plan_id names the plan', () => {
+      const persistentId = addWorkspace('/tmp/workspace-a', '7');
+      const pidId = addWorkspace('/tmp/workspace-b', '7');
+      const otherPlanId = addWorkspace('/tmp/workspace-c', '8');
+      acquireWorkspaceLock(db, persistentId, {
+        lockType: 'persistent',
+        hostname: 'host-a',
+        command: 'tim workspace lock',
+      });
+      acquireWorkspaceLock(db, pidId, {
+        lockType: 'pid',
+        pid: process.pid,
+        hostname: 'host-b',
+        command: 'tim agent 7',
+      });
+      acquireWorkspaceLock(db, otherPlanId, {
+        lockType: 'persistent',
+        hostname: 'host-c',
+        command: 'tim workspace lock',
+      });
+
+      expect(getActiveWorkspacesForPlan(db, projectId, 7)).toEqual([
+        expect.objectContaining({
+          planId: 7,
+          workspaceId: persistentId,
+          workspacePath: '/tmp/workspace-a',
+          lockType: 'persistent',
+          pid: null,
+          hostname: 'host-a',
+        }),
+        expect.objectContaining({
+          planId: 7,
+          workspaceId: pidId,
+          workspacePath: '/tmp/workspace-b',
+          lockType: 'pid',
+          pid: process.pid,
+          hostname: 'host-b',
+        }),
+      ]);
+
+      const byPlan = getActivePlanWorkspaces(db, projectId);
+      expect([...byPlan.keys()].toSorted()).toEqual([7, 8]);
+      expect(byPlan.get(8)?.map((entry) => entry.workspaceId)).toEqual([otherPlanId]);
+    });
+
+    test('returns nothing for an unlocked workspace with a plan_id', () => {
+      addWorkspace('/tmp/workspace-a', '7');
+
+      expect(getActiveWorkspacesForPlan(db, projectId, 7)).toEqual([]);
+      expect(getActivePlanWorkspaces(db, projectId).size).toBe(0);
+    });
+
+    test('ignores a pid lock whose process is not alive', () => {
+      const id = addWorkspace('/tmp/workspace-a', '7');
+      acquireWorkspaceLock(db, id, {
+        lockType: 'pid',
+        pid: 2147483646,
+        hostname: 'host-a',
+        command: 'tim agent 7',
+      });
+
+      expect(getActiveWorkspacesForPlan(db, projectId, 7)).toEqual([]);
+    });
+
+    test('ignores a pid lock older than 24 hours', () => {
+      const id = addWorkspace('/tmp/workspace-a', '7');
+      acquireWorkspaceLock(db, id, {
+        lockType: 'pid',
+        pid: process.pid,
+        hostname: 'host-a',
+        command: 'tim agent 7',
+      });
+      db.prepare(
+        "UPDATE workspace_lock SET started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-25 hours') WHERE workspace_id = ?"
+      ).run(id);
+
+      expect(getActiveWorkspacesForPlan(db, projectId, 7)).toEqual([]);
+    });
   });
 });

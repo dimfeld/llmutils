@@ -261,11 +261,6 @@ vi.mock('../../plan_materialize.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../../assignments/auto_claim.js', () => ({
-  autoClaimPlan: vi.fn(async () => null),
-  isAutoClaimEnabled: vi.fn(() => false),
-}));
-
 vi.mock('../review.js', () => ({
   handleReviewCommand: vi.fn(async () => {}),
 }));

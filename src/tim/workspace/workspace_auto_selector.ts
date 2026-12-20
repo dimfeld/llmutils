@@ -2,9 +2,7 @@ import chalk from 'chalk';
 import * as fs from 'node:fs/promises';
 import { promptConfirm } from '../../common/input.js';
 import { log } from '../../logging.js';
-import { getAssignmentEntry } from '../db/assignment.js';
 import { getDatabase } from '../db/database.js';
-import { getProject } from '../db/project.js';
 import { deleteWorkspace } from '../db/workspace.js';
 import { WorkspaceLock, type LockInfo } from './workspace_lock.js';
 import { createWorkspace } from './workspace_manager.js';
@@ -32,8 +30,6 @@ export interface AutoSelectOptions {
   staleLockTimeout?: number;
   /** Whether to prefer creating new workspace over clearing stale locks */
   preferNewWorkspace?: boolean;
-  /** Current plan UUID for assignment-aware workspace preference */
-  preferredPlanUuid?: string;
   /** Whether a newly created workspace should create its branch */
   createBranch?: boolean;
   /** Base branch/revision to use for newly created workspaces */
@@ -113,7 +109,6 @@ export class WorkspaceAutoSelector {
     const {
       interactive = true,
       preferNewWorkspace = false,
-      preferredPlanUuid,
       createBranch,
       base,
       branchName,
@@ -172,40 +167,6 @@ export class WorkspaceAutoSelector {
           isNew: true,
           clearedStaleLock: false,
         });
-      }
-    }
-
-    if (preferredPlanUuid) {
-      const preferredWorkspacePath = getPreferredAssignedWorkspacePath(
-        repositoryId,
-        preferredPlanUuid
-      );
-
-      if (preferredWorkspacePath) {
-        const preferredWorkspace = eligibleWorkspaces.find(
-          (workspace) => workspace.workspacePath === preferredWorkspacePath
-        );
-
-        if (preferredWorkspace) {
-          const preferredLock = await WorkspaceLock.getLockInfoIncludingStale(
-            preferredWorkspace.workspacePath
-          );
-          if (!preferredLock) {
-            log(
-              `Selected assigned workspace for plan ${preferredPlanUuid}: ${preferredWorkspace.workspacePath}`
-            );
-            const { lockedBy: _lockedBy, ...workspaceWithoutLock } = preferredWorkspace;
-            return this.finalizeSelection({
-              workspace: workspaceWithoutLock,
-              isNew: false,
-              clearedStaleLock: false,
-            });
-          }
-
-          log(
-            `Assigned workspace for plan ${preferredPlanUuid} is locked, continuing auto-selection: ${preferredWorkspace.workspacePath}`
-          );
-        }
       }
     }
 
@@ -378,19 +339,6 @@ export class WorkspaceAutoSelector {
       }
     }
   }
-}
-
-function getPreferredAssignedWorkspacePath(
-  repositoryId: string,
-  planUuid: string
-): string | undefined {
-  const db = getDatabase();
-  const project = getProject(db, repositoryId);
-  if (!project) {
-    return undefined;
-  }
-
-  return getAssignmentEntry(db, project.id, planUuid)?.workspacePaths[0];
 }
 
 async function removeDeletedWorkspaceRecords(

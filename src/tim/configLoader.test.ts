@@ -502,7 +502,6 @@ reviewGuide:
         quality: 'production',
         issueTracker: 'github',
         defaultExecutor: DEFAULT_EXECUTOR,
-        assignments: { staleTimeout: 7 },
         postApplyCommands: [],
         prCreation: { draft: true },
         workspaceCreation: undefined,
@@ -523,6 +522,23 @@ postApplyCommands:
       expect(config).toHaveProperty('postApplyCommands');
       expect(config.postApplyCommands).toHaveLength(1);
       expect(config.postApplyCommands?.[0].title).toBe('Test Command');
+    });
+
+    test('loads an old config that contains the removed assignments key', async () => {
+      const configPath = path.join(tempDir, 'old-config.yml');
+      await createTestFile(
+        configPath,
+        `
+issueTracker: linear
+assignments:
+  staleTimeout: 7
+`
+      );
+
+      const config = await loadConfig(configPath);
+
+      expect(config.issueTracker).toBe('linear');
+      expect(config).not.toHaveProperty('assignments');
     });
 
     test('findLocalConfigPath returns local config path when it exists', async () => {
@@ -2005,7 +2021,6 @@ defaultExecutor: direct-call
       expect(config.issueTracker).toBe('github');
       expect(config.defaultExecutor).toBe(DEFAULT_EXECUTOR);
       expect(config.prCreation?.draft).toBe(true);
-      expect(config.assignments?.staleTimeout).toBe(7);
     });
 
     test('loadEffectiveConfig keeps defaults with global config and local overrides', async () => {
@@ -2046,7 +2061,6 @@ defaultExecutor: direct-call
         expect(config.issueTracker).toBe('linear');
         expect(config.defaultExecutor).toBe(DEFAULT_EXECUTOR);
         expect(config.prCreation?.draft).toBe(false);
-        expect(config.assignments?.staleTimeout).toBe(7);
       } finally {
         if (originalEnv !== undefined) {
           process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;

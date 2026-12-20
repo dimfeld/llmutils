@@ -48,7 +48,6 @@ import { isMediaHostConfigured } from '$tim/configSchema.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
-import { removeAssignment } from '$tim/db/assignment.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
 import { validateSelection, type AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
 import { getReviewsByPlanUuid } from '$tim/db/review.js';
@@ -472,7 +471,6 @@ export const finishPlanQuick = command(finishPlanQuickSchema, async ({ planUuid 
     planRow.revision
   );
 
-  removeAssignment(db, plan.projectId, planUuid);
   if (plan.parent?.planId) {
     await checkAndMarkParentDone(plan.parent.planId, effectiveConfig, {
       db,

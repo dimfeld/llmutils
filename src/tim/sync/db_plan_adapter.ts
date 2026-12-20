@@ -1,5 +1,4 @@
 import type { Database } from 'bun:sqlite';
-import { removeAssignment } from '../db/assignment.js';
 import {
   deletePlanStateInTransaction,
   getPlanByUuid,
@@ -177,7 +176,6 @@ export class DbPlanAdapter implements ApplyOperationToAdapter {
         })
       );
     }
-    removeAssignment(this.db, this.project.id, planUuid);
   }
 
   onTaskDeleted(taskUuid: string, revision: number): void {

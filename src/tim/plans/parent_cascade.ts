@@ -1,8 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { getGitRoot } from '../../common/git.js';
 import { warn } from '../../logging.js';
-import { removePlanAssignment } from '../assignments/remove_plan_assignment.js';
-import { removeAssignment } from '../db/assignment.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByPlanId, getPlansByParentUuid, getPlansByProject } from '../db/plan.js';
@@ -185,11 +183,6 @@ export async function checkAndMarkParentDone(
     );
 
     if (result && isWorkCompleteStatus(result.status)) {
-      if (result.status === 'done') {
-        if (result.uuid) {
-          removeAssignment(options.db, options.projectId, result.uuid);
-        }
-      }
       await options.onParentMarkedDone?.(result);
 
       if (result.parent) {
@@ -243,9 +236,6 @@ export async function checkAndMarkParentDone(
   });
 
   if (result && isWorkCompleteStatus(result.status)) {
-    if (result.status === 'done') {
-      await removePlanAssignment(result, options.baseDir);
-    }
     await options.onParentMarkedDone?.(result);
 
     if (result.parent) {

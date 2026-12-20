@@ -38,7 +38,6 @@ vi.mock('../assignments/workspace_identifier.js', () => ({
 
 import { WorkspaceLock } from '../workspace/workspace_lock.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { importAssignment } from '../db/assignment.js';
 import { getOrCreateProject, getProjectById, listProjects } from '../db/project.js';
 import { log, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
@@ -429,112 +428,47 @@ describe('workspace list command', () => {
     );
   });
 
-  test('table format shows most recent assignment in Plan column', async () => {
-    const workspaceDir = path.join(tempDir, 'workspace-assigned');
+  test('shows the plan as active only while the workspace is locked', async () => {
+    const workspaceDir = path.join(tempDir, 'workspace-active');
     await fs.mkdir(workspaceDir, { recursive: true });
 
     const workspaceEntry: WorkspaceInfo = {
-      taskId: 'task-assigned',
+      taskId: 'task-active',
       workspacePath: workspaceDir,
       createdAt: '2024-01-01T00:00:00.000Z',
       repositoryId: 'github.com/test/repo',
+      planId: '300',
     };
 
     await writeTrackingData({ [workspaceDir]: workspaceEntry });
 
-    const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com/test/repo');
-    const workspaceRow = getWorkspaceByPath(db, workspaceDir);
-    if (!workspaceRow) {
-      throw new Error('Workspace row was not created');
-    }
-
-    importAssignment(
-      db,
-      project.id,
-      'plan-100',
-      100,
-      workspaceRow.id,
-      'alice',
-      'in_progress',
-      '2024-01-01T00:00:00.000Z',
-      '2024-01-01T00:00:00.000Z'
-    );
-    importAssignment(
-      db,
-      project.id,
-      'plan-200',
-      200,
-      workspaceRow.id,
-      'alice',
-      'done',
-      '2024-01-02T00:00:00.000Z',
-      '2024-01-02T00:00:00.000Z'
-    );
-
     const { handleWorkspaceListCommand } = await import('./workspace.js');
-
-    await handleWorkspaceListCommand({ format: 'table', all: true }, {
-      parent: {
+    const runList = async (format: 'json' | 'table'): Promise<string> => {
+      consoleOutput.length = 0;
+      await handleWorkspaceListCommand({ format, all: true }, {
         parent: {
-          opts: () => ({ config: undefined }),
+          parent: {
+            opts: () => ({ config: undefined }),
+          },
         },
-      },
-    } as any);
-
-    const output = consoleOutput.join('\n');
-    expect(output).toContain('Plan');
-    expect(output).toContain('200 - pending');
-    expect(output).toContain('just now');
-  });
-
-  test('JSON output includes most recent assignment metadata', async () => {
-    const workspaceDir = path.join(tempDir, 'workspace-assigned-json');
-    await fs.mkdir(workspaceDir, { recursive: true });
-
-    const workspaceEntry: WorkspaceInfo = {
-      taskId: 'task-assigned-json',
-      workspacePath: workspaceDir,
-      createdAt: '2024-01-01T00:00:00.000Z',
-      repositoryId: 'github.com/test/repo',
+      } as any);
+      return consoleOutput.join('\n');
     };
 
-    await writeTrackingData({ [workspaceDir]: workspaceEntry });
-
-    const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com/test/repo');
-    const workspaceRow = getWorkspaceByPath(db, workspaceDir);
-    if (!workspaceRow) {
-      throw new Error('Workspace row was not created');
-    }
-
-    importAssignment(
-      db,
-      project.id,
-      'plan-300',
-      300,
-      workspaceRow.id,
-      'alice',
-      'in_progress',
-      '2024-01-03T00:00:00.000Z',
-      '2024-01-03T00:00:00.000Z'
-    );
-
-    const { handleWorkspaceListCommand } = await import('./workspace.js');
-
-    await handleWorkspaceListCommand({ format: 'json', all: true }, {
-      parent: {
-        parent: {
-          opts: () => ({ config: undefined }),
-        },
-      },
-    } as any);
-
-    const output = JSON.parse(consoleOutput.join('\n'));
+    // Not locked: the plan_id only describes the last use.
+    let output = JSON.parse(await runList('json'));
     expect(output).toHaveLength(1);
-    expect(output[0].mostRecentAssignment).toBe('300 - pending');
-    expect(output[0].mostRecentAssignmentPlanId).toBe(300);
-    expect(output[0].mostRecentAssignmentStatus).toBeUndefined();
+    expect(output[0].planId).toBe('300');
+    expect(output[0].activePlanId).toBeUndefined();
+
+    await WorkspaceLock.acquireLock(workspaceDir, 'tim agent', { type: 'persistent' });
+    try {
+      output = JSON.parse(await runList('json'));
+      expect(output[0].activePlanId).toBe('300');
+      expect(await runList('table')).toContain('300 (active)');
+    } finally {
+      await WorkspaceLock.releaseLock(workspaceDir, { force: true });
+    }
   });
 
   test('table format shows abbreviated paths with ~ for home directory', async () => {

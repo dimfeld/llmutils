@@ -2503,6 +2503,15 @@ const migrations: Migration[] = [
       DROP TABLE IF EXISTS project_setting_canonical;
     `,
   },
+  {
+    version: 94,
+    // Plans are no longer assigned to workspaces. A plan is active in a workspace only while the
+    // workspace is locked and its plan_id names the plan.
+    up: `
+      DROP INDEX IF EXISTS idx_assignment_workspace_id;
+      DROP TABLE IF EXISTS assignment;
+    `,
+  },
 ];
 
 /** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */

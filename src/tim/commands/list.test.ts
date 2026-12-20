@@ -79,8 +79,8 @@ vi.mock('../plans_db.js', () => ({
   loadPlansFromDb: vi.fn().mockReturnValue({ plans: new Map(), duplicates: {} }),
 }));
 
-vi.mock('../db/assignment.js', () => ({
-  getAssignmentEntriesByProject: vi.fn().mockReturnValue({}),
+vi.mock('../db/workspace_lock.js', () => ({
+  getActivePlanWorkspaces: vi.fn().mockReturnValue(new Map()),
 }));
 
 // Now import the module being tested
@@ -88,7 +88,7 @@ import { handleListCommand } from './list.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getRepositoryIdentity, getUserIdentity } from '../assignments/workspace_identifier.js';
 import { loadPlansFromDb } from '../plans_db.js';
-import { getAssignmentEntriesByProject } from '../db/assignment.js';
+import { getActivePlanWorkspaces, type ActivePlanWorkspace } from '../db/workspace_lock.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { log, error, warn } from '../../logging.js';
 import { table } from 'table';
@@ -98,7 +98,7 @@ describe('handleListCommand', () => {
   let tasksDir: string;
   let repoDir: string;
   let repositoryId: string;
-  let assignmentsData: Record<string, any>;
+  let activeWorkspaces: Map<number, ActivePlanWorkspace[]>;
   let currentUser: string | null;
   let dbPlans: any[];
   let dbPlanTasks: any[];
@@ -124,7 +124,7 @@ describe('handleListCommand', () => {
     tasksDir = path.join(repoDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
     repositoryId = 'list-tests';
-    assignmentsData = {};
+    activeWorkspaces = new Map();
     currentUser = 'alice';
     dbPlans = [];
     dbPlanTasks = [];
@@ -187,8 +187,7 @@ describe('handleListCommand', () => {
       return { plans, duplicates: {} } as any;
     });
 
-    const mockGetAssignmentEntriesByProject = vi.mocked(getAssignmentEntriesByProject);
-    mockGetAssignmentEntriesByProject.mockImplementation(() => assignmentsData);
+    vi.mocked(getActivePlanWorkspaces).mockImplementation(() => activeWorkspaces);
 
     const mockGetUserIdentity = vi.mocked(getUserIdentity);
     mockGetUserIdentity.mockImplementation(() => currentUser);
@@ -1526,173 +1525,68 @@ describe('handleListCommand', () => {
     expect(shownTitles).toEqual(['Dated Plan', 'Missing Created At 2']);
   });
 
-  test('includes workspace assignments in table output', async () => {
-    const now = new Date().toISOString();
-    const plan = {
+  function activeWorkspace(planId: number, workspacePath: string): ActivePlanWorkspace {
+    return {
+      planId,
+      workspaceId: planId,
+      workspacePath,
+      lockType: 'persistent',
+      pid: null,
+      hostname: 'test-host',
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  test('shows active workspaces in table output', async () => {
+    await createPlanFixture({
       id: 1,
-      uuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      title: 'Assigned Plan',
+      title: 'Active Plan',
       goal: 'Check workspace display',
+      status: 'in_progress',
+      tasks: [],
+      dependencies: [],
+    });
+    await createPlanFixture({
+      id: 2,
+      title: 'Assigned Plan',
       status: 'pending',
       tasks: [],
       dependencies: [],
-    };
+      assignedTo: 'bob',
+    });
 
-    await createPlanFixture(plan);
-
-    assignmentsData = {
-      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa': {
-        planId: 1,
-        workspacePaths: [repoDir, path.join(tempDir, 'other-workspace')],
-        users: ['alice', 'bob'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
+    activeWorkspaces = new Map([
+      [1, [activeWorkspace(1, repoDir), activeWorkspace(1, path.join(tempDir, 'other-workspace'))]],
+    ]);
 
     await handleListCommand({}, { parent: { opts: () => ({}) } });
 
     const tableData = mockTable.mock.calls[0][0];
-    const dataRow = tableData[1];
+    const rowsByTitle = new Map(tableData.slice(1).map((row: any[]) => [row[2], row]));
 
-    expect(dataRow[4]).toBe('this workspace (+1)');
+    expect((rowsByTitle.get('Active Plan') as any[])[4]).toBe('this workspace (+1)');
+    expect((rowsByTitle.get('Assigned Plan') as any[])[4]).toBe('bob');
   });
 
-  test('--assigned filters to plans with assignment entries', async () => {
-    const now = new Date().toISOString();
-
-    const plans = [
-      {
-        id: 1,
-        uuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        title: 'Assigned Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-      {
-        id: 2,
-        uuid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        title: 'Free Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-    ];
-
-    for (const plan of plans) {
-      await createPlanFixture(plan);
-    }
-
-    assignmentsData = {
-      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    await handleListCommand({ assigned: true }, { parent: { opts: () => ({}) } });
-
-    const tableData = mockTable.mock.calls[0][0];
-    expect(tableData).toHaveLength(2);
-    const titles = tableData.slice(1).map((row: any[]) => row[2]);
-    expect(titles).toEqual(['Assigned Plan']);
-  });
-
-  test('--unassigned filters out claimed plans', async () => {
-    const now = new Date().toISOString();
-
-    const plans = [
-      {
-        id: 1,
-        uuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        title: 'Assigned Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-      {
-        id: 2,
-        uuid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        title: 'Free Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-    ];
-
-    for (const plan of plans) {
-      await createPlanFixture(plan);
-    }
-
-    assignmentsData = {
-      'dddddddd-dddd-4ddd-8ddd-dddddddddddd': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    await handleListCommand({ unassigned: true }, { parent: { opts: () => ({}) } });
-
-    const tableData = mockTable.mock.calls[0][0];
-    expect(tableData).toHaveLength(2);
-    const titles = tableData.slice(1).map((row: any[]) => row[2]);
-    expect(titles).toEqual(['Free Plan']);
-  });
-
-  test('--user uses assignments for filtering', async () => {
-    const now = new Date().toISOString();
-
-    const plans = [
-      {
-        id: 1,
-        uuid: '01010101-0101-4010-8010-010101010101',
-        title: 'Alice Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-      {
-        id: 2,
-        uuid: '02020202-0202-4020-8020-020202020202',
-        title: 'Bob Plan',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      },
-    ];
-
-    for (const plan of plans) {
-      await createPlanFixture(plan);
-    }
-
-    assignmentsData = {
-      '01010101-0101-4010-8010-010101010101': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-      '02020202-0202-4020-8020-020202020202': {
-        planId: 2,
-        workspacePaths: [path.join(tempDir, 'bob-workspace')],
-        users: ['bob'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
+  test('--user filters by plan assignedTo only', async () => {
+    await createPlanFixture({
+      id: 1,
+      title: 'Alice Plan',
+      status: 'pending',
+      tasks: [],
+      dependencies: [],
+      assignedTo: 'alice',
+    });
+    await createPlanFixture({
+      id: 2,
+      title: 'Bob Plan',
+      status: 'pending',
+      tasks: [],
+      dependencies: [],
+      assignedTo: 'bob',
+    });
+    // An active workspace in the current repository does not make the plan Alice's.
+    activeWorkspaces = new Map([[2, [activeWorkspace(2, repoDir)]]]);
 
     await handleListCommand({ user: 'alice' }, { parent: { opts: () => ({}) } });
 
@@ -1702,34 +1596,27 @@ describe('handleListCommand', () => {
   });
 
   test('--mine uses current user identity when available', async () => {
-    const now = new Date().toISOString();
-
-    const plan = {
+    await createPlanFixture({
       id: 1,
-      uuid: '30303030-3030-4030-8030-303030303030',
       title: 'My Plan',
       status: 'pending',
       tasks: [],
       dependencies: [],
-    };
-
-    await createPlanFixture(plan);
-
-    assignmentsData = {
-      '30303030-3030-4030-8030-303030303030': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
+      assignedTo: 'alice',
+    });
+    await createPlanFixture({
+      id: 2,
+      title: 'Other Plan',
+      status: 'pending',
+      tasks: [],
+      dependencies: [],
+    });
 
     await handleListCommand({ mine: true }, { parent: { opts: () => ({}) } });
 
     const tableData = mockTable.mock.calls[0][0];
-    expect(tableData).toHaveLength(2);
+    const titles = tableData.slice(1).map((row: any[]) => row[2]);
+    expect(titles).toEqual(['My Plan']);
   });
 
   test('--mine warns when user identity is unavailable', async () => {

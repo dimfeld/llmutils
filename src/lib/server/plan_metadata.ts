@@ -9,7 +9,6 @@ import {
   type PlanRow,
 } from '$tim/db/plan.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
-import { removeAssignment } from '$tim/db/assignment.js';
 import { getProjectById, reserveNextPlanId, type Project } from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
@@ -395,7 +394,7 @@ function sortedUnique(values: string[]): string[] {
   return [...new Set(values)].toSorted();
 }
 
-function isAssignmentCleanupStatus(status: RawPlanStatus): boolean {
+function isWorkCompleteRawStatus(status: RawPlanStatus): boolean {
   return (
     status === 'done' ||
     status === 'needs_review' ||
@@ -492,11 +491,9 @@ async function applyWebStatusUpdateSideEffects(
   status: RawPlanStatus
 ): Promise<number[]> {
   const touchedPlanIds: number[] = [];
-  if (!isAssignmentCleanupStatus(status)) {
+  if (!isWorkCompleteRawStatus(status)) {
     return touchedPlanIds;
   }
-
-  removeAssignment(db, plan.project_id, plan.uuid);
 
   if (!plan.parent_uuid) {
     return touchedPlanIds;

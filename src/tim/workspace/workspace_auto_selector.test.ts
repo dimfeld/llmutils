@@ -5,7 +5,6 @@ import * as os from 'node:os';
 import { confirm } from '@inquirer/prompts';
 import { $ } from 'bun';
 
-import { claimAssignment } from '../db/assignment.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getOrCreateProject } from '../db/project.js';
 import { recordWorkspace } from '../db/workspace.js';
@@ -43,24 +42,6 @@ describe('WorkspaceAutoSelector', () => {
       workspaceType,
     });
     return row;
-  }
-
-  async function seedAssignmentForPlan(
-    repositoryId: string,
-    planUuid: string,
-    planId: number,
-    workspacePath: string
-  ) {
-    const db = getDatabase();
-    const project = getOrCreateProject(db, repositoryId);
-    const workspace = db
-      .prepare('SELECT id FROM workspace WHERE workspace_path = ?')
-      .get(workspacePath) as { id: number } | null;
-    if (!workspace) {
-      throw new Error(`Missing workspace for assignment seed: ${workspacePath}`);
-    }
-
-    claimAssignment(db, project.id, planUuid, planId, workspace.id, 'test-user');
   }
 
   beforeEach(async () => {
@@ -691,8 +672,8 @@ describe('WorkspaceAutoSelector', () => {
     expect(oldRow.disabled_at).not.toBeNull();
   });
 
-  test('selectWorkspace skips disabled workspaces even when assigned to the plan', async () => {
-    const disabledPath = path.join(testDir, 'workspace-auto-disabled-assigned');
+  test('selectWorkspace skips disabled workspaces even when they last ran the plan', async () => {
+    const disabledPath = path.join(testDir, 'workspace-auto-disabled-previous');
     await fs.mkdir(disabledPath, { recursive: true });
     await seedWorkspace(
       'github.com/test/repo',
@@ -702,9 +683,8 @@ describe('WorkspaceAutoSelector', () => {
       'auto'
     );
     getDatabase()
-      .prepare('UPDATE workspace SET disabled_at = ? WHERE workspace_path = ?')
-      .run(new Date().toISOString(), disabledPath);
-    await seedAssignmentForPlan('github.com/test/repo', 'plan-uuid-disabled', 5, disabledPath);
+      .prepare('UPDATE workspace SET disabled_at = ?, plan_id = ? WHERE workspace_path = ?')
+      .run(new Date().toISOString(), '5', disabledPath);
 
     const createWorkspaceSpy = vi
       .spyOn(await import('./workspace_manager.js'), 'createWorkspace')
@@ -712,7 +692,6 @@ describe('WorkspaceAutoSelector', () => {
 
     const result = await selector.selectWorkspace('task-new', '/test/plan-new.yml', {
       interactive: false,
-      preferredPlanUuid: 'plan-uuid-disabled',
     });
 
     expect(result).toBeNull();
@@ -800,91 +779,33 @@ describe('WorkspaceAutoSelector', () => {
     );
   });
 
-  test('selectWorkspace prefers assigned workspace for current plan when unlocked', async () => {
-    const assignedPath = path.join(testDir, 'workspace-assigned');
-    const otherPath = path.join(testDir, 'workspace-other');
-    await fs.mkdir(assignedPath, { recursive: true });
-    await fs.mkdir(otherPath, { recursive: true });
+  test('selectWorkspace does not return to the workspace that last ran the plan', async () => {
+    const previousPath = path.join(testDir, 'workspace-previous');
+    const newerPath = path.join(testDir, 'workspace-newer');
+    await fs.mkdir(previousPath, { recursive: true });
+    await fs.mkdir(newerPath, { recursive: true });
 
-    await seedWorkspace('github.com/test/repo', assignedPath, 'task-assigned', 'task-assigned');
-    await seedWorkspace('github.com/test/repo', otherPath, 'task-other', 'task-other');
-    await seedAssignmentForPlan(
-      'github.com/test/repo',
-      '11111111-1111-4111-8111-111111111111',
-      1,
-      assignedPath
+    await seedWorkspace('github.com/test/repo', previousPath, 'task-previous', 'task-previous');
+    await seedWorkspace('github.com/test/repo', newerPath, 'task-newer', 'task-newer');
+    const db = getDatabase();
+    // The workspace that last ran plan 7 is older, so it is not the first free choice.
+    db.prepare('UPDATE workspace SET created_at = ?, plan_id = ? WHERE workspace_path = ?').run(
+      new Date(Date.now() - 60_000).toISOString(),
+      '7',
+      previousPath
+    );
+    db.prepare('UPDATE workspace SET created_at = ? WHERE workspace_path = ?').run(
+      new Date().toISOString(),
+      newerPath
     );
 
-    const result = await selector.selectWorkspace('task-next', '/test/plan-next.yml', {
+    const result = await selector.selectWorkspace('task-7', '/test/plan-7.yml', {
       interactive: false,
-      preferredPlanUuid: '11111111-1111-4111-8111-111111111111',
+      planData: { id: 7, title: 'Plan 7', goal: 'Goal', details: '', status: 'pending', tasks: [] },
     });
 
     expect(result).not.toBeNull();
-    expect(result?.workspace.workspacePath).toBe(assignedPath);
-    expect(result?.workspace.taskId).toBe('task-assigned');
+    expect(result?.workspace.workspacePath).toBe(newerPath);
     expect(result?.isNew).toBe(false);
-    expect(result?.clearedStaleLock).toBe(false);
-  });
-
-  test('selectWorkspace ignores assigned primary workspace for current plan and uses non-primary workspace', async () => {
-    const assignedPrimaryPath = path.join(testDir, 'workspace-assigned-primary');
-    const fallbackPath = path.join(testDir, 'workspace-fallback-non-primary');
-    await fs.mkdir(assignedPrimaryPath, { recursive: true });
-    await fs.mkdir(fallbackPath, { recursive: true });
-
-    await seedWorkspace(
-      'github.com/test/repo',
-      assignedPrimaryPath,
-      'task-assigned-primary',
-      'task-assigned-primary',
-      'primary'
-    );
-    await seedWorkspace('github.com/test/repo', fallbackPath, 'task-fallback', 'task-fallback');
-    await seedAssignmentForPlan(
-      'github.com/test/repo',
-      '33333333-3333-4333-8333-333333333333',
-      3,
-      assignedPrimaryPath
-    );
-
-    const result = await selector.selectWorkspace('task-next', '/test/plan-next.yml', {
-      interactive: false,
-      preferredPlanUuid: '33333333-3333-4333-8333-333333333333',
-    });
-
-    expect(result).not.toBeNull();
-    expect(result?.workspace.workspacePath).toBe(fallbackPath);
-    expect(result?.workspace.taskId).toBe('task-fallback');
-    expect(result?.isNew).toBe(false);
-    expect(result?.clearedStaleLock).toBe(false);
-  });
-
-  test('selectWorkspace skips assigned workspace when locked and uses another unlocked workspace', async () => {
-    const assignedPath = path.join(testDir, 'workspace-assigned-locked');
-    const otherPath = path.join(testDir, 'workspace-fallback-unlocked');
-    await fs.mkdir(assignedPath, { recursive: true });
-    await fs.mkdir(otherPath, { recursive: true });
-
-    await seedWorkspace('github.com/test/repo', assignedPath, 'task-assigned', 'task-assigned');
-    await seedWorkspace('github.com/test/repo', otherPath, 'task-other', 'task-other');
-    await seedAssignmentForPlan(
-      'github.com/test/repo',
-      '22222222-2222-4222-8222-222222222222',
-      2,
-      assignedPath
-    );
-    await WorkspaceLock.acquireLock(assignedPath, 'tim agent');
-
-    const result = await selector.selectWorkspace('task-next', '/test/plan-next.yml', {
-      interactive: false,
-      preferredPlanUuid: '22222222-2222-4222-8222-222222222222',
-    });
-
-    expect(result).not.toBeNull();
-    expect(result?.workspace.workspacePath).toBe(otherPath);
-    expect(result?.workspace.taskId).toBe('task-other');
-    expect(result?.isNew).toBe(false);
-    expect(result?.clearedStaleLock).toBe(false);
   });
 });

@@ -5,7 +5,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { DATABASE_FILENAME, openDatabase } from '../../tim/db/database.js';
-import { claimAssignment, getAssignment } from '../../tim/db/assignment.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '../../tim/db/plan.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import {
@@ -628,7 +627,6 @@ describe('common/github/webhook_ingest', () => {
     for (const status of guardedStatuses) {
       linkPlanToPr(readyGuardUuids.get(status)!, pr.status.id);
     }
-    claimAssignment(db, projectId, readySourceUuid, 70, null, 'alice');
 
     enqueuePullRequestEvent({
       id: 70,
@@ -652,7 +650,6 @@ describe('common/github/webhook_ingest', () => {
       '[webhook-ingest] auto-updated plan 70 status needs_review -> reviewed after PR example/repo#70 became_ready'
     );
     logSpy.mockRestore();
-    expect(getAssignment(db, projectId, readySourceUuid)).not.toBeNull();
     for (const status of guardedStatuses) {
       expect(getPlanByUuid(db, readyGuardUuids.get(status)!)?.status).toBe(status);
     }
@@ -1323,7 +1320,6 @@ describe('common/github/webhook_ingest', () => {
     for (const status of guardedStatuses) {
       linkPlanToPr(draftGuardUuids.get(status)!, pr.status.id);
     }
-    claimAssignment(db, projectId, draftSourceUuid, 80, null, 'alice');
 
     enqueuePullRequestEvent({
       id: 71,
@@ -1340,7 +1336,6 @@ describe('common/github/webhook_ingest', () => {
     expect(result.errors).toEqual([]);
     expect(result.prsUpdated).toEqual(['https://github.com/example/repo/pull/71']);
     expect(getPlanByUuid(db, draftSourceUuid)?.status).toBe('needs_review');
-    expect(getAssignment(db, projectId, draftSourceUuid)).not.toBeNull();
     for (const status of guardedStatuses) {
       expect(getPlanByUuid(db, draftGuardUuids.get(status)!)?.status).toBe(status);
     }

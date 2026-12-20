@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { getArtifactByUuid } from '../db/artifact.js';
 import { runMigrations } from '../db/migrations.js';
-import { getAssignment, importAssignment } from '../db/assignment.js';
 import {
   getPlanByUuid,
   getPlanDependenciesByUuid,
@@ -492,7 +491,7 @@ describe('snapshots', () => {
   });
 
   test.each(['plan_deleted', 'never_existed'] as const)(
-    'a %s merge removes the plan, its assignment, and the references of other plans',
+    'a %s merge removes the plan and the references of other plans',
     (type) => {
       const db = createDb();
       seedPlan(db);
@@ -504,7 +503,6 @@ describe('snapshots', () => {
         basePlanUuid: PLAN_UUID,
         dependencyUuids: [PLAN_UUID],
       });
-      seedAssignment(db);
 
       const affected = mergeSnapshot(
         db,
@@ -527,10 +525,6 @@ describe('snapshots', () => {
       });
       expect(getPlanDependenciesByUuid(db, SECOND_PLAN_UUID)).toEqual([]);
       expect(hasTombstone(db, 'plan', `plan:${PLAN_UUID}`)).toBe(true);
-      if (type === 'plan_deleted') {
-        const projectId = getProjectByUuid(db, PROJECT_UUID)!.id;
-        expect(getAssignment(db, projectId, PLAN_UUID)).toBeNull();
-      }
 
       // A later snapshot of the plan creates it again.
       mergeSnapshot(db, {
@@ -557,25 +551,6 @@ describe('snapshots', () => {
     expect(affected).toEqual([PLAN_UUID]);
     expect(getPlanTasksByUuid(db, PLAN_UUID)).toEqual([]);
     expect(hasTombstone(db, 'task', `task:${TASK_UUID}`)).toBe(true);
-  });
-
-  test.each([
-    ['done', true],
-    ['needs_review', true],
-    ['review_deferred', true],
-    ['reviewed', true],
-    ['cancelled', true],
-    ['in_progress', false],
-  ] as const)('a plan merge with status %s removes the assignment: %s', (status, removed) => {
-    const db = createDb();
-    seedPlan(db);
-    seedAssignment(db);
-
-    mergeSnapshot(db, planSnapshot(db, { status, revision: 2 }));
-
-    expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe(status);
-    const projectId = getProjectByUuid(db, PROJECT_UUID)!.id;
-    expect(getAssignment(db, projectId, PLAN_UUID) === null).toBe(removed);
   });
 
   test('a project setting merge sets and deletes the visible setting', () => {
@@ -667,20 +642,6 @@ function hasTombstone(db: Database, entityType: string, entityKey: string): bool
     db
       .prepare('SELECT 1 FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
       .get(entityType, entityKey) !== null
-  );
-}
-
-function seedAssignment(db: Database): void {
-  importAssignment(
-    db,
-    getProjectByUuid(db, PROJECT_UUID)!.id,
-    PLAN_UUID,
-    1,
-    null,
-    'agent',
-    'in_progress',
-    '2026-01-01T00:00:00.000Z',
-    '2026-01-01T00:00:00.000Z'
   );
 }
 

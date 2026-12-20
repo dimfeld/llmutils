@@ -9,7 +9,6 @@ Complete reference for tim command-line interface.
 - [Task Management Commands](#task-management-commands)
 - [Prompt Commands](#prompt-commands)
 - [Workspace Commands](#workspace-commands)
-- [Assignment Commands](#assignment-commands)
 - [PR Commands](#pr-commands)
 - [Review Guide Commands](#review-guide-commands)
 - [Repeated Review Finding Commands](#repeated-review-finding-commands)
@@ -241,7 +240,7 @@ tim set 123 --no-issue https://github.com/org/repo/issues/456
 tim set 123 --doc docs/design.md
 tim set 123 --no-doc docs/design.md
 
-# Assignment
+# Assigned user (not a workspace)
 tim set 123 --assign username
 tim set 123 --no-assign
 
@@ -317,35 +316,6 @@ tim workspace update --no-auto          # Reset to standard type
 ```
 
 Workspace types: `standard` (default), `primary` (push target, excluded from auto-selection), `auto` (dedicated pool for `--auto-workspace`). `--primary` and `--auto` are mutually exclusive.
-
-## Assignment Commands
-
-### tim assignments claim
-
-Claim a plan for the current workspace.
-
-```bash
-tim assignments claim 123
-```
-
-### tim assignments release
-
-Release a plan assignment.
-
-```bash
-tim assignments release 123
-tim assignments release 123 --reset-status         # Reset to pending
-```
-
-### tim assignments
-
-Manage assignments across workspaces.
-
-```bash
-tim assignments list
-tim assignments show-conflicts
-tim assignments clean-stale
-```
 
 ## PR Commands
 

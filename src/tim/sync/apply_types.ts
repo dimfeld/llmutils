@@ -13,8 +13,6 @@ export interface ApplyBatchResult {
 }
 
 export interface ApplyOperationOptions {
-  /** Set to false to keep the plan assignment when an operation sets a work-complete status. */
-  cleanupAssignmentsOnStatusChange?: boolean;
   skipUpdatedAt?: boolean;
   sourceCreatedAt?: string | null;
   sourceUpdatedAt?: string | null;

@@ -52,10 +52,6 @@ The log keeps operations for seven days, so a replay is only possible in this ti
 2. The engine keeps the requested ID. If a different plan already has this ID, the engine uses `max(MAX(plan_id), highest_plan_id) + 1`.
 3. Because of step 2, a creator must report the ID from the database, not the ID that it reserved. Use `getCreatedPlanId()`, the plan that `writePlanFile()` returns, or the writes that `writeImportedPlansToDbTransactionally()` returns.
 
-### Assignments
-
-When a `plan.set_scalar` operation changes the status to a work-complete status (`needs_review`, `review_deferred`, `reviewed`, `done`, or `cancelled`), the engine removes the assignment of the plan. A caller can keep the assignment with `applyOptions: { cleanupAssignmentsOnStatusChange: false }`. The webhook ingest does this.
-
 ### Permitted Direct SQL
 
 These places change plan state without an operation. Do not add more. The comment at the top of `src/tim/sync/write_router.ts` has the same list.

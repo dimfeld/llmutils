@@ -367,7 +367,6 @@ export async function setupWorkspace(
           fallbackToTrunkOnMissingBase: branchContext.fallbackToTrunkOnMissingBase,
           baseBranchSource: branchContext.baseBranchSource,
           ...(excludedWorkspacePaths.length > 0 ? { excludedWorkspacePaths } : {}),
-          ...(options.planUuid ? { preferredPlanUuid: options.planUuid } : {}),
         });
 
         if (!selectedWorkspace) {

@@ -11,17 +11,12 @@ import type { TimConfig } from '../../configSchema.js';
 import { closeDatabaseForTesting } from '../../db/database.js';
 import { clearPlanSyncContext } from '../../db/plan_sync.js';
 
-const { removeAssignmentSpy, getRepositoryIdentitySpy } = vi.hoisted(() => ({
-  removeAssignmentSpy: vi.fn(() => true),
+const { getRepositoryIdentitySpy } = vi.hoisted(() => ({
   getRepositoryIdentitySpy: vi.fn(async () => ({
     repositoryId: 'test-repo',
     remoteUrl: null,
     gitRoot: '',
   })),
-}));
-
-vi.mock('../../db/assignment.js', () => ({
-  removeAssignment: removeAssignmentSpy,
 }));
 
 vi.mock('../../assignments/workspace_identifier.js', () => ({
@@ -71,7 +66,6 @@ describe('Parent Plan Completion', () => {
       },
     };
 
-    removeAssignmentSpy.mockClear();
     getRepositoryIdentitySpy.mockClear();
     getRepositoryIdentitySpy.mockResolvedValue({
       repositoryId: 'test-repo',
@@ -177,7 +171,7 @@ describe('Parent Plan Completion', () => {
     expect(parent.changedFiles).toContain('file3.ts');
   });
 
-  test('removes parent assignment when agent check completes epic plan into needs_review', async () => {
+  test('agent check completes epic plan into needs_review', async () => {
     const parentPlan: PlanSchema = {
       id: 1,
       title: 'Parent Plan',
@@ -210,17 +204,10 @@ describe('Parent Plan Completion', () => {
     const childPath = path.join(tasksDir, 'child.yaml');
     await writeDbBackedPlan(childPath, childPlan);
 
-    removeAssignmentSpy.mockClear();
-
     await agentCheckAndMarkParentDone(1, config, tempDir);
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('needs_review');
-    expect(removeAssignmentSpy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(Number),
-      parent.uuid
-    );
   });
 
   test('agent check treats cancelled children as complete for parent completion', async () => {
@@ -261,17 +248,10 @@ describe('Parent Plan Completion', () => {
     };
     await writeDbBackedPlan(path.join(tasksDir, 'cancelled-child.yaml'), cancelledChild);
 
-    removeAssignmentSpy.mockClear();
-
     await agentCheckAndMarkParentDone(1, config, tempDir);
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('needs_review');
-    expect(removeAssignmentSpy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(Number),
-      parent.uuid
-    );
   });
 
   test('agent check keeps cancelled parent cancelled when all children are complete', async () => {
@@ -315,13 +295,10 @@ describe('Parent Plan Completion', () => {
       cancelledChild
     );
 
-    removeAssignmentSpy.mockClear();
-
     await agentCheckAndMarkParentDone(1, config, tempDir);
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('cancelled');
-    expect(removeAssignmentSpy).not.toHaveBeenCalled();
   });
 
   test('does not mark non-epic parent as done even when children complete', async () => {

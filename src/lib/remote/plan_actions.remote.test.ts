@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { claimAssignment, getAssignment } from '$tim/db/assignment.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
@@ -2258,16 +2257,8 @@ describe('plan remote actions', () => {
         lessonsAppliedAt: '2026-02-02T00:00:00.000Z',
       });
 
-      claimAssignment(currentDb, projectId, '11111111-1111-4111-8111-111111111101', 5005);
-      expect(
-        getAssignment(currentDb, projectId, '11111111-1111-4111-8111-111111111101')
-      ).not.toBeNull();
-
       await invokeCommand(finishPlanQuick, { planUuid: '11111111-1111-4111-8111-111111111101' });
 
-      expect(
-        getAssignment(currentDb, projectId, '11111111-1111-4111-8111-111111111101')
-      ).toBeNull();
       expect(getPlanByUuid(currentDb, '11111111-1111-4111-8111-111111111101')?.status).toBe('done');
       expect(getPlanByUuid(currentDb, '11111111-1111-4111-8111-111111111106')?.status).toBe('done');
     });

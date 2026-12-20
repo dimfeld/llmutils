@@ -1,6 +1,5 @@
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod/v4';
-import { removeAssignment } from '../db/assignment.js';
 import {
   getPlanByUuid,
   getPlanDependenciesByUuid,
@@ -136,15 +135,6 @@ export type EntitySnapshot =
   | DeletedProjectSnapshot
   | NeverExistedSnapshot
   | ProjectSettingSnapshot;
-
-// Keep in sync with isWorkCompleteStatus in src/tim/plans/plan_state_utils.ts.
-const ASSIGNMENT_CLEANUP_STATUSES = new Set([
-  'done',
-  'needs_review',
-  'review_deferred',
-  'reviewed',
-  'cancelled',
-]);
 
 const ProjectSnapshotSchema = z.object({
   type: z.literal('project'),
@@ -329,7 +319,6 @@ function writeSnapshot(db: Database, snapshot: EntitySnapshot): string[] {
         deletedRevision: null,
         originNodeId: 'snapshot',
       });
-      removeAssignment(db, project.id, snapshot.planUuid);
     }
     return changedPlanUuids;
   }
@@ -418,9 +407,6 @@ function mergePlanSnapshot(db: Database, snapshot: PlanSnapshot): string[] {
   // plan_artifact has a foreign key to the plan table, so write the artifacts after the plan.
   // The artifact tombstones above tell which files of removed rows to delete.
   replaceArtifactsForPlanSnapshot(db, plan.uuid, artifacts);
-  if (ASSIGNMENT_CLEANUP_STATUSES.has(plan.status)) {
-    removeAssignment(db, project.id, plan.uuid);
-  }
   // The plan files of these plans contain the numeric ID of this plan.
   return [plan.uuid, ...findReferringPlanUuids(db, plan.uuid)];
 }

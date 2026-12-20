@@ -2,7 +2,6 @@ import { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { getAssignment, importAssignment } from '../db/assignment.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { getArtifactByUuid } from '../db/artifact.js';
 import { runMigrations } from '../db/migrations.js';
@@ -683,20 +682,6 @@ function seedPlanRow(input: UpsertPlanInput): void {
   upsertPlanInTransaction(db, project.id, input);
 }
 
-function seedAssignment(planUuid = PLAN_UUID): void {
-  importAssignment(
-    db,
-    project.id,
-    planUuid,
-    1,
-    null,
-    'agent',
-    'in_progress',
-    '2026-01-01T00:00:00.000Z',
-    '2026-01-01T00:00:00.000Z'
-  );
-}
-
 function countRows(table: string): number {
   return (db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
 }
@@ -1202,48 +1187,6 @@ describe('plan operations', () => {
     });
   });
 
-  test('plan.set_scalar cleans local assignment when status reaches cleanup state', async () => {
-    seedPlan();
-    seedAssignment();
-    const op = await setPlanScalarOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, field: 'status', value: 'done' },
-      { originNodeId: NODE_A }
-    );
-
-    applyOperation(db, op);
-
-    expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
-  });
-
-  test('plan.set_scalar preserves local assignment for non-cleanup status transition', async () => {
-    seedPlan();
-    seedAssignment();
-    const op = await setPlanScalarOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, field: 'status', value: 'in_progress' },
-      { originNodeId: NODE_A }
-    );
-
-    applyOperation(db, op);
-
-    expect(getAssignment(db, project.id, PLAN_UUID)).not.toBeNull();
-  });
-
-  test('plan.set_scalar cleans local assignment when status transitions to reviewed', async () => {
-    seedPlan();
-    seedAssignment();
-    const op = await setPlanScalarOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, field: 'status', value: 'reviewed' },
-      { originNodeId: NODE_A }
-    );
-
-    applyOperation(db, op);
-
-    expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
-  });
-
   test.each(['simple', 'tdd', 'temp', 'epic'] as const)(
     'plan.set_scalar treats false %s as an unchanged boolean',
     async (field) => {
@@ -1270,20 +1213,6 @@ describe('plan operations', () => {
       });
     }
   );
-
-  test('plan.delete cleans local assignment for deleted plan', async () => {
-    seedPlan();
-    seedAssignment();
-    const op = await deletePlanOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A }
-    );
-
-    applyOperation(db, op);
-
-    expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
-  });
 
   test('plan.create with embedded tasks is atomic and idempotent', async () => {
     const op = await createPlanOperation(

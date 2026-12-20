@@ -1,6 +1,5 @@
 import { getGitRoot } from '../../common/git.js';
 import { log } from '../../logging.js';
-import { removePlanAssignment } from '../assignments/remove_plan_assignment.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByPlanId, type PlanRow } from '../db/plan.js';
@@ -86,7 +85,6 @@ export async function handleSetCommand(
       throw new Error('Only a plan with unfinished tasks can be queued.');
     }
     let modified = false;
-    let shouldRemoveAssignment = false;
     let oldParentIdToUpdate: number | undefined;
     let newParentIdToUpdate: number | undefined;
 
@@ -100,19 +98,6 @@ export async function handleSetCommand(
       plan.status = options.status;
       modified = true;
       log(`Updated status to ${options.status}`);
-
-      // The write engine removes the assignment when the status changes. This also removes it
-      // when the plan already has the requested status.
-      if (
-        plan.uuid &&
-        (plan.status === 'done' ||
-          plan.status === 'needs_review' ||
-          plan.status === 'review_deferred' ||
-          plan.status === 'reviewed' ||
-          plan.status === 'cancelled')
-      ) {
-        shouldRemoveAssignment = true;
-      }
     }
 
     if (options.dependsOn?.length) {
@@ -501,10 +486,6 @@ export async function handleSetCommand(
     log(
       `Plan ${refreshedPlanWithReferences.id} (${refreshedPlanWithReferences.title || 'Untitled plan'}) updated successfully`
     );
-
-    if (shouldRemoveAssignment) {
-      await removePlanAssignment(refreshedPlanWithReferences, repoRoot);
-    }
 
     const shouldCheckParentCompletion =
       Boolean(refreshedPlanWithReferences.parent) &&

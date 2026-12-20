@@ -1,6 +1,5 @@
 import { Database } from 'bun:sqlite';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { importAssignment } from '../db/assignment.js';
 import { runMigrations } from '../db/migrations.js';
 import { getOrCreateProject, type Project } from '../db/project.js';
 import { SyncEntityTypeSchema } from './entity_keys.js';
@@ -90,23 +89,10 @@ function seedExcludedRows(): Record<string, unknown[]> {
     `
   ).run(workspace.id);
 
-  importAssignment(
-    db,
-    project.id,
-    PLAN_UUID,
-    1,
-    workspace.id,
-    'agent',
-    'in_progress',
-    '2026-01-01T00:00:00.000Z',
-    '2026-01-01T00:00:00.000Z'
-  );
-
   return {
     pr_status: rows('pr_status'),
     webhook_log: rows('webhook_log'),
     workspace_lock: rows('workspace_lock'),
-    assignment: rows('assignment'),
   };
 }
 
@@ -122,7 +108,6 @@ const excludedNames = [
   'workspace',
   'workspace_lock',
   'launch_lock',
-  'assignment',
 ];
 
 describe('sync operation exclusions', () => {
@@ -329,17 +314,15 @@ describe('sync operation exclusions', () => {
     expect(rows('pr_status')).toEqual(before.pr_status);
     expect(rows('webhook_log')).toEqual(before.webhook_log);
     expect(rows('workspace_lock')).toEqual(before.workspace_lock);
-    expect(rows('assignment')).toEqual(before.assignment);
   });
 
-  test('synced terminal status change removes local assignment without touching other excluded tables', async () => {
+  test('synced terminal status change does not touch excluded tables', async () => {
     const before = seedExcludedRows();
     const create = await createPlanOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, numericPlanId: 1, title: 'Plan' },
       { originNodeId: NODE_ID }
     );
     applyOperation(db, create);
-    expect(rows('assignment')).toEqual(before.assignment);
 
     const setDone = await setPlanScalarOperation(
       PROJECT_UUID,
@@ -348,13 +331,12 @@ describe('sync operation exclusions', () => {
     );
     applyOperation(db, setDone);
 
-    expect(rows('assignment')).toEqual([]);
     expect(rows('pr_status')).toEqual(before.pr_status);
     expect(rows('webhook_log')).toEqual(before.webhook_log);
     expect(rows('workspace_lock')).toEqual(before.workspace_lock);
   });
 
-  test('synced plan delete removes local assignment without touching other excluded tables', async () => {
+  test('synced plan delete does not touch excluded tables', async () => {
     const before = seedExcludedRows();
     const create = await createPlanOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, numericPlanId: 1, title: 'Plan' },
@@ -369,7 +351,6 @@ describe('sync operation exclusions', () => {
     );
     applyOperation(db, del);
 
-    expect(rows('assignment')).toEqual([]);
     expect(rows('pr_status')).toEqual(before.pr_status);
     expect(rows('webhook_log')).toEqual(before.webhook_log);
     expect(rows('workspace_lock')).toEqual(before.workspace_lock);

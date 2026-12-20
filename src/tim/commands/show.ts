@@ -4,7 +4,7 @@
 import chalk from 'chalk';
 import * as clipboard from '../../common/clipboard.js';
 import { getCurrentBranchName } from '../../common/git.js';
-import { log, warn } from '../../logging.js';
+import { log } from '../../logging.js';
 import {
   findNextPlanFromCollection,
   findNextReadyDependencyFromCollection,
@@ -19,7 +19,7 @@ import {
   getCombinedTitleFromSummary,
 } from '../display_utils.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
-import { getAssignmentEntriesByProject, type AssignmentEntry } from '../db/assignment.js';
+import { getActiveWorkspacesForPlan } from '../db/workspace_lock.js';
 import { getDatabase } from '../db/database.js';
 import { getProject } from '../db/project.js';
 import {
@@ -38,14 +38,9 @@ import { findPlanFileOnDisk } from '../plans/find_plan_file.js';
 import { getParentChain } from '../utils/hierarchy.js';
 import { getPlanTool } from '../tools/index.js';
 
-interface AssignmentDisplayInfo {
-  entry?: AssignmentEntry;
+interface ActiveWorkspaceDisplayInfo {
+  /** Formatted paths of the workspaces that are locked for this plan. */
   formattedWorkspaces: string[];
-  users: string[];
-  assignedAt?: string;
-  updatedAt?: string;
-  currentWorkspace: string | null;
-  conflicts?: string[];
 }
 
 interface ShowCommandOptions {
@@ -76,31 +71,6 @@ function parseLeadingPlanIdFromBranchName(branchName: string | null | undefined)
   return match?.[1] ?? null;
 }
 
-function parseIsoTimestamp(value: string | undefined): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? undefined : parsed;
-}
-
-function formatTimestamp(value: string | undefined): string | null {
-  const parsed = parseIsoTimestamp(value);
-  return parsed !== undefined ? new Date(parsed).toLocaleString() : null;
-}
-
-function applyAssignmentStatus(plan: PlanSchema, entry?: AssignmentEntry): PlanSchema {
-  if (entry?.status) {
-    return {
-      ...plan,
-      status: entry.status,
-    };
-  }
-
-  return plan;
-}
-
 /**
  * Get status icon and color for a plan based on its status
  */
@@ -119,61 +89,18 @@ function getStatusIconAndColor(status: string | undefined): {
   }
 }
 
-function applyAssignmentsToPlans(
-  plans: Map<number, PlanSchema>,
-  assignments: Record<string, AssignmentEntry>
-): Map<number, PlanSchema> {
-  const result = new Map<number, PlanSchema>();
-
-  for (const [id, candidate] of plans.entries()) {
-    const entry = candidate.uuid ? assignments[candidate.uuid] : undefined;
-    const effectiveStatus = entry?.status ?? candidate.status ?? 'pending';
-    result.set(id, {
-      ...candidate,
-      status: effectiveStatus,
-    });
-  }
-
-  return result;
-}
-
-function buildAssignmentDisplayInfo(
-  plan: PlanSchema,
-  entry: AssignmentEntry | undefined,
+function buildActiveWorkspaceDisplayInfo(
+  activeWorkspacePaths: string[],
   currentWorkspace: string | null
-): AssignmentDisplayInfo {
-  const uniqueWorkspaces = Array.from(
-    new Set((entry?.workspacePaths ?? []).filter((workspace) => Boolean(workspace?.trim())))
-  );
-
-  const formattedWorkspaces = uniqueWorkspaces.map((workspace) => {
+): ActiveWorkspaceDisplayInfo {
+  const formattedWorkspaces = activeWorkspacePaths.map((workspace) => {
     const formatted = currentWorkspace
       ? formatWorkspacePath(workspace, { currentWorkspace })
       : formatWorkspacePath(workspace);
     return currentWorkspace && workspace === currentWorkspace ? chalk.green(formatted) : formatted;
   });
 
-  const users = Array.from(
-    new Set(
-      (entry?.users ?? []).filter((user) => Boolean(user && user.trim())).map((user) => user.trim())
-    )
-  );
-
-  if (users.length === 0 && plan.assignedTo && plan.assignedTo.trim().length > 0) {
-    users.push(plan.assignedTo.trim());
-  }
-
-  const conflicts = formattedWorkspaces.length > 1 ? formattedWorkspaces : undefined;
-
-  return {
-    entry,
-    formattedWorkspaces,
-    users,
-    assignedAt: entry?.assignedAt,
-    updatedAt: entry?.updatedAt,
-    currentWorkspace,
-    conflicts,
-  };
+  return { formattedWorkspaces };
 }
 
 function getPlanDisplayLocation(plan: Pick<PlanSchema, 'id'>, planPath?: string | null): string {
@@ -197,10 +124,10 @@ async function displayPlanInfo(
   resolvedPlanFile: string,
   allPlans: Map<number, PlanSchema>,
   options: any,
-  assignmentInfo: AssignmentDisplayInfo
+  activeWorkspaceInfo: ActiveWorkspaceDisplayInfo
 ): Promise<number> {
   // Display "ready" for pending plans whose dependencies are done
-  const actualStatus = assignmentInfo.entry?.status ?? plan.status ?? 'pending';
+  const actualStatus = plan.status ?? 'pending';
   const planForReady = {
     ...plan,
     status: actualStatus,
@@ -236,12 +163,6 @@ async function displayPlanInfo(
 
   let outputLines = 0;
 
-  if (!options.watch && assignmentInfo.conflicts) {
-    warn(
-      `${chalk.yellow('⚠')} Plan is claimed in multiple workspaces: ${assignmentInfo.conflicts.join(', ')}`
-    );
-  }
-
   if (options.short || options.watch) {
     const output = [];
     output.push(chalk.bold('\nPlan Summary:'));
@@ -255,27 +176,12 @@ async function displayPlanInfo(
     if (plan.basePlan) {
       output.push(`${chalk.cyan('Base Plan:')} ${formatReferencedPlan(plan.basePlan, allPlans)}`);
     }
-    if (assignmentInfo.entry) {
-      const workspaceLine =
-        assignmentInfo.formattedWorkspaces.length > 0
-          ? assignmentInfo.formattedWorkspaces.join(', ')
-          : chalk.gray('unassigned');
-      output.push(`${chalk.cyan('Workspace:')} ${workspaceLine}`);
-
-      if (assignmentInfo.users.length > 0) {
-        output.push(`${chalk.cyan('Users:')} ${assignmentInfo.users.join(', ')}`);
-      }
-
-      const assignedAtDisplay = formatTimestamp(assignmentInfo.assignedAt);
-      if (assignedAtDisplay) {
-        output.push(`${chalk.cyan('Assigned:')} ${assignedAtDisplay}`);
-      }
-
-      const updatedAtDisplay = formatTimestamp(assignmentInfo.updatedAt);
-      if (updatedAtDisplay && updatedAtDisplay !== assignedAtDisplay) {
-        output.push(`${chalk.cyan('Updated:')} ${updatedAtDisplay}`);
-      }
-    } else if (plan.assignedTo) {
+    if (activeWorkspaceInfo.formattedWorkspaces.length > 0) {
+      output.push(
+        `${chalk.cyan('Active In:')} ${activeWorkspaceInfo.formattedWorkspaces.join(', ')}`
+      );
+    }
+    if (plan.assignedTo) {
       output.push(`${chalk.cyan('Assigned To:')} ${plan.assignedTo}`);
     }
     if (plan.temp) {
@@ -331,27 +237,10 @@ async function displayPlanInfo(
     const tagsSummary = formatTagsSummary(plan.tags, { emptyValue: 'none' });
     const tagsDisplay = plan.tags && plan.tags.length > 0 ? tagsSummary : chalk.gray(tagsSummary);
     log(`${chalk.cyan('Tags:')} ${tagsDisplay}`);
-    if (assignmentInfo.entry) {
-      const workspaceLine =
-        assignmentInfo.formattedWorkspaces.length > 0
-          ? assignmentInfo.formattedWorkspaces.join(', ')
-          : chalk.gray('unassigned');
-      log(`${chalk.cyan('Workspace:')} ${workspaceLine}`);
-
-      if (assignmentInfo.users.length > 0) {
-        log(`${chalk.cyan('Users:')} ${assignmentInfo.users.join(', ')}`);
-      }
-
-      const assignedAtDisplay = formatTimestamp(assignmentInfo.assignedAt);
-      if (assignedAtDisplay) {
-        log(`${chalk.cyan('Assigned:')} ${assignedAtDisplay}`);
-      }
-
-      const updatedAtDisplay = formatTimestamp(assignmentInfo.updatedAt);
-      if (updatedAtDisplay && updatedAtDisplay !== assignedAtDisplay) {
-        log(`${chalk.cyan('Updated:')} ${updatedAtDisplay}`);
-      }
-    } else if (plan.assignedTo) {
+    if (activeWorkspaceInfo.formattedWorkspaces.length > 0) {
+      log(`${chalk.cyan('Active In:')} ${activeWorkspaceInfo.formattedWorkspaces.join(', ')}`);
+    }
+    if (plan.assignedTo) {
       log(`${chalk.cyan('Assigned To:')} ${plan.assignedTo}`);
     }
     if (plan.temp) {
@@ -601,13 +490,17 @@ export async function handleShowCommand(
   const repository = await getRepositoryIdentity({ cwd: pathContext.configBaseDir });
   const db = getDatabase();
 
-  const fetchAssignments = async (): Promise<Record<string, AssignmentEntry>> => {
+  const fetchActiveWorkspaceInfo = (
+    planIdToCheck: number | undefined
+  ): ActiveWorkspaceDisplayInfo => {
     const project = getProject(db, repository.repositoryId);
-    if (!project) {
-      return {};
-    }
-
-    return getAssignmentEntriesByProject(db, project.id);
+    const activeWorkspacePaths =
+      project && planIdToCheck !== undefined
+        ? getActiveWorkspacesForPlan(db, project.id, planIdToCheck).map(
+            (workspace) => workspace.workspacePath
+          )
+        : [];
+    return buildActiveWorkspaceDisplayInfo(activeWorkspacePaths, repository.gitRoot);
   };
 
   const loadPlanCollection = (): Map<number, PlanSchema> =>
@@ -713,7 +606,6 @@ export async function handleShowCommand(
     resolvedPlanFile = getPlanDisplayLocation(resolvedPlan.plan, resolvedPlan.planPath);
   }
 
-  let assignmentEntries = await fetchAssignments();
   let plan: PlanSchema | undefined =
     (selectedPlanId !== undefined ? allPlans.get(selectedPlanId) : undefined) ?? selectedPlan;
 
@@ -722,11 +614,8 @@ export async function handleShowCommand(
   }
   resolvedPlanFile ??= getPlanDisplayLocation(plan);
 
-  let plansWithAssignments = applyAssignmentsToPlans(allPlans, assignmentEntries);
-
-  let planAssignmentEntry = plan.uuid ? assignmentEntries[plan.uuid] : undefined;
-  let displayedPlan = applyAssignmentStatus(plan, planAssignmentEntry);
-  let assignmentInfo = buildAssignmentDisplayInfo(plan, planAssignmentEntry, repository.gitRoot);
+  let displayedPlan = plan;
+  let activeWorkspaceInfo = fetchActiveWorkspaceInfo(plan.id);
 
   // Watch mode implementation
   if (options.watch) {
@@ -762,35 +651,27 @@ export async function handleShowCommand(
           (selectedPlanId !== undefined ? updatedAllPlans.get(selectedPlanId) : undefined) ??
           displayedPlan;
 
-        assignmentEntries = await fetchAssignments();
-        plansWithAssignments = applyAssignmentsToPlans(updatedAllPlans, assignmentEntries);
-
-        const updatedPlanEntry = updatedPlan.uuid ? assignmentEntries[updatedPlan.uuid] : undefined;
-        const updatedDisplayedPlan = applyAssignmentStatus(updatedPlan, updatedPlanEntry);
-        const updatedAssignmentInfo = buildAssignmentDisplayInfo(
-          updatedPlan,
-          updatedPlanEntry,
-          repository.gitRoot
-        );
+        allPlans = updatedAllPlans;
+        const updatedActiveWorkspaceInfo = fetchActiveWorkspaceInfo(updatedPlan.id);
 
         previousLineCount = await displayPlanInfo(
-          updatedDisplayedPlan,
+          updatedPlan,
           resolvedPlanFile,
-          plansWithAssignments,
+          allPlans,
           options,
-          updatedAssignmentInfo
+          updatedActiveWorkspaceInfo
         );
 
-        displayedPlan = updatedDisplayedPlan;
-        assignmentInfo = updatedAssignmentInfo;
+        displayedPlan = updatedPlan;
+        activeWorkspaceInfo = updatedActiveWorkspaceInfo;
       } catch {
         // If there's an error reading the plan, just continue with the existing data
         previousLineCount = await displayPlanInfo(
           displayedPlan,
           resolvedPlanFile,
-          plansWithAssignments,
+          allPlans,
           options,
-          assignmentInfo
+          activeWorkspaceInfo
         );
       }
     };
@@ -799,9 +680,9 @@ export async function handleShowCommand(
     previousLineCount = await displayPlanInfo(
       displayedPlan,
       resolvedPlanFile,
-      plansWithAssignments,
+      allPlans,
       options,
-      assignmentInfo
+      activeWorkspaceInfo
     );
 
     // Set up interval to refresh every 5 seconds
@@ -812,13 +693,7 @@ export async function handleShowCommand(
   }
 
   // Normal (non-watch) display
-  await displayPlanInfo(
-    displayedPlan,
-    resolvedPlanFile,
-    plansWithAssignments,
-    options,
-    assignmentInfo
-  );
+  await displayPlanInfo(displayedPlan, resolvedPlanFile, allPlans, options, activeWorkspaceInfo);
 
   log('');
 

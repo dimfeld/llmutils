@@ -302,9 +302,9 @@ Artifact upload commands require both `mediaHost.baseUrl` and `MEDIA_HOST_API_KE
 
 There are three ways to trigger the phase:
 
-- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `decideAutomaticProof()` skips the phase only when the newest stored result is current and not **Failed**. See [Currency](#currency). A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, the assignment stays, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
+- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `decideAutomaticProof()` skips the phase only when the newest stored result is current and not **Failed**. See [Currency](#currency). A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
 - **CLI.** `tim proof <planId>` runs the phase manually. Useful flags:
-  - `--auto-workspace` — use the plan's assigned workspace (mirrors `tim chat` / `tim review`).
+  - `--auto-workspace` — lock a free managed workspace and check out the plan branch there. Without this flag, an ordinary plan runs in the current checkout. An epic always uses a workspace (see [Epics](#epics)).
   - `--executor <name>` and `--model <model>` — override the configured executor/model.
   - `--fix` — start the fix loop for failures. Without it, the command only reports and does not commit.
   - `--only-failed` — with `--fix`, start with a fix session for the stored failures. Without `--fix`, run proof for the failed scenarios. If no failure is stored, the command prints this and exits with 0.

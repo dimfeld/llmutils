@@ -3,11 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import yaml from 'yaml';
-import { claimAssignment } from '../db/assignment.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
 import { recordWorkspace } from '../db/workspace.js';
+import { acquireWorkspaceLock } from '../db/workspace_lock.js';
 
 // Mock logging functions
 vi.mock('../../logging.js', () => ({
@@ -78,7 +78,6 @@ describe('handleReadyCommand', () => {
   let repoDir: string;
   let configDir: string;
   let repositoryId: string;
-  let assignmentsData: Record<string, any>;
   let originalEnv: Partial<Record<string, string>>;
   let currentConfigPath: string | undefined;
 
@@ -103,7 +102,6 @@ describe('handleReadyCommand', () => {
     delete process.env.APPDATA;
     closeDatabaseForTesting();
     repositoryId = 'ready-tests';
-    assignmentsData = {};
     currentConfigPath = undefined;
 
     vi.mocked(loadEffectiveConfig).mockResolvedValue({
@@ -198,42 +196,40 @@ describe('handleReadyCommand', () => {
     });
   }
 
-  function syncAssignmentsDataToDb() {
+  /** Records a workspace whose plan_id names the plan, optionally with a lock. */
+  function recordPlanWorkspace(
+    planId: number,
+    workspacePath: string,
+    lock?: 'persistent' | 'stale-pid'
+  ): void {
     const db = getDatabase();
     const project = getOrCreateProject(db, repositoryId, {
       remoteUrl: 'https://example.com/repo.git',
     });
-
-    for (const [planUuid, entry] of Object.entries(assignmentsData)) {
-      const workspacePath = entry.workspacePaths?.[0] ?? null;
-      const user = entry.users?.[0] ?? null;
-      const workspaceId = workspacePath
-        ? recordWorkspace(db, {
-            projectId: project.id,
-            workspacePath,
-            taskId: `task-${workspacePath}`,
-          }).id
-        : null;
-
-      claimAssignment(db, project.id, planUuid, entry.planId ?? null, workspaceId, user);
-      db.prepare(
-        `
-        UPDATE assignment
-        SET status = ?, assigned_at = ?, updated_at = ?
-        WHERE project_id = ? AND plan_uuid = ?
-      `
-      ).run(
-        entry.status ?? 'claimed',
-        entry.assignedAt ?? new Date().toISOString(),
-        entry.updatedAt ?? new Date().toISOString(),
-        project.id,
-        planUuid
-      );
+    const workspace = recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath,
+      taskId: `task-${workspacePath}`,
+      planId: String(planId),
+    });
+    if (lock === 'persistent') {
+      acquireWorkspaceLock(db, workspace.id, {
+        lockType: 'persistent',
+        hostname: 'test-host',
+        command: 'tim agent',
+      });
+    } else if (lock === 'stale-pid') {
+      // A PID that is not alive makes the lock stale.
+      acquireWorkspaceLock(db, workspace.id, {
+        lockType: 'pid',
+        pid: 999_999_999,
+        hostname: 'test-host',
+        command: 'tim agent',
+      });
     }
   }
 
   async function runReady(options: any, command: any) {
-    syncAssignmentsDataToDb();
     await handleReadyCommand(options, command);
   }
 
@@ -766,7 +762,7 @@ describe('handleReadyCommand', () => {
     expect(headerRow).toBeDefined();
     expect(headerRow).toContain('ID');
     expect(headerRow).toContain('Title');
-    expect(headerRow).toContain('Workspace');
+    expect(headerRow).toContain('Active In');
 
     // Check data row exists
     expect(tableData[1]).toBeDefined();
@@ -775,7 +771,7 @@ describe('handleReadyCommand', () => {
     expect(dataRow[1]).toBe('Test plan');
     expect(dataRow[4]).toBe('-'); // no tags
     expect(dataRow[5]).toBe('1/2'); // 1 done out of 2 tasks
-    expect(dataRow[6]).toBe('unassigned');
+    expect(dataRow[6]).toBe('-');
   });
 
   // Test 13: JSON format works
@@ -824,10 +820,8 @@ describe('handleReadyCommand', () => {
     expect(plan.createdAt).toBe('2025-01-15T10:30:00Z');
     expect(plan.updatedAt).toBe('2025-01-20T14:22:00Z');
     expect(plan.filename).toBeDefined();
-    expect(plan.workspacePaths).toEqual([]);
-    expect(plan.users).toEqual([]);
-    expect(plan.isAssignedHere).toBe(false);
-    expect(plan.isUnassigned).toBe(true);
+    expect(plan.activeWorkspaces).toEqual([]);
+    expect(plan.isActive).toBe(false);
   });
 
   // Test 14: Verbose mode still renders ready plans without filename output
@@ -1008,209 +1002,95 @@ describe('handleReadyCommand', () => {
     expect(logOutput).toContain('Plan with numeric dependency');
   });
 
-  test('defaults to showing current workspace assignments and unassigned plans', async () => {
+  test('shows a ready plan that was used before in another, unlocked workspace', async () => {
     const now = new Date().toISOString();
+    const otherWorkspace = path.join(tempDir, 'other-workspace');
 
     await createPlan({
       id: 1,
-      uuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      title: 'Unassigned Plan',
-      status: 'pending',
+      title: 'Previously Used Plan',
+      status: 'in_progress',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
       createdAt: now,
     });
+    recordPlanWorkspace(1, otherWorkspace);
 
+    await runReady({ format: 'json' }, createCommand());
+
+    const result = JSON.parse(mockLog.mock.calls[0][0]);
+    expect(result.count).toBe(1);
+    expect(result.plans[0].title).toBe('Previously Used Plan');
+    expect(result.plans[0].activeWorkspaces).toEqual([]);
+    expect(result.plans[0].isActive).toBe(false);
+  });
+
+  test('marks a plan that is active in a locked workspace', async () => {
+    const now = new Date().toISOString();
+    const otherWorkspace = path.join(tempDir, 'other-workspace');
+
+    await createPlan({
+      id: 1,
+      title: 'Active Plan',
+      status: 'in_progress',
+      tasks: [{ title: 'Task', description: 'Do work', done: false }],
+      dependencies: [],
+      createdAt: now,
+    });
     await createPlan({
       id: 2,
-      uuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      title: 'Current Workspace Plan',
+      title: 'Idle Plan',
       status: 'pending',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
       createdAt: now,
     });
+    recordPlanWorkspace(1, otherWorkspace, 'persistent');
 
-    await createPlan({
-      id: 3,
-      uuid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      title: 'Other Workspace Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
+    await runReady({ format: 'json' }, createCommand());
 
-    assignmentsData = {
-      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': {
-        planId: 2,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'in_progress',
-        assignedAt: now,
-        updatedAt: now,
-      },
-      'cccccccc-cccc-4ccc-8ccc-cccccccccccc': {
-        planId: 3,
-        workspacePaths: [path.join(tempDir, 'other-workspace')],
-        users: ['bob'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
+    const result = JSON.parse(mockLog.mock.calls[0][0]);
+    expect(result.count).toBe(2);
+    const activePlan = result.plans.find((plan: any) => plan.id === 1);
+    const idlePlan = result.plans.find((plan: any) => plan.id === 2);
+    expect(activePlan.activeWorkspaces).toEqual([otherWorkspace]);
+    expect(activePlan.isActive).toBe(true);
+    expect(idlePlan.activeWorkspaces).toEqual([]);
 
-    const options = {};
-    const command = createCommand();
-
-    await runReady(options, command);
-
+    mockLog.mockClear();
+    await runReady({}, createCommand());
     const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
-
-    expect(logOutput).toContain('Unassigned Plan');
-    expect(logOutput).toContain('Current Workspace Plan');
-    expect(logOutput).not.toContain('Other Workspace Plan');
-    expect(mockWarn).not.toHaveBeenCalled();
+    expect(logOutput).toContain('Active in:');
+    expect(logOutput).toContain('Idle Plan');
   });
 
-  test('--all shows plans assigned to other workspaces', async () => {
+  test('does not mark a plan as active when the workspace lock is stale', async () => {
     const now = new Date().toISOString();
 
     await createPlan({
       id: 1,
-      uuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-      title: 'Other Workspace Plan',
-      status: 'pending',
+      title: 'Stale Lock Plan',
+      status: 'in_progress',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
       createdAt: now,
     });
+    recordPlanWorkspace(1, path.join(tempDir, 'other-workspace'), 'stale-pid');
 
-    assignmentsData = {
-      'dddddddd-dddd-4ddd-8ddd-dddddddddddd': {
-        planId: 1,
-        workspacePaths: [path.join(tempDir, 'other-workspace')],
-        users: ['carol'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
+    await runReady({ format: 'json' }, createCommand());
 
-    const options = { all: true };
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
-
-    expect(logOutput).toContain('Other Workspace Plan');
+    const result = JSON.parse(mockLog.mock.calls[0][0]);
+    expect(result.count).toBe(1);
+    expect(result.plans[0].activeWorkspaces).toEqual([]);
+    expect(result.plans[0].isActive).toBe(false);
   });
 
-  test('--unassigned filters out claimed plans', async () => {
+  test('--user filters by plan assignedTo', async () => {
     const now = new Date().toISOString();
 
     await createPlan({
       id: 1,
-      uuid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-      title: 'Available Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    await createPlan({
-      id: 2,
-      uuid: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
-      title: 'Claimed Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    assignmentsData = {
-      'ffffffff-ffff-4fff-8fff-ffffffffffff': {
-        planId: 2,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = { unassigned: true };
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
-
-    expect(logOutput).toContain('Available Plan');
-    expect(logOutput).not.toContain('Claimed Plan');
-  });
-
-  test('--user filters by assignment user', async () => {
-    const now = new Date().toISOString();
-
-    await createPlan({
-      id: 1,
-      uuid: '01010101-0101-4010-8010-010101010101',
       title: 'Alice Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    await createPlan({
-      id: 2,
-      uuid: '02020202-0202-4020-8020-020202020202',
-      title: 'Bob Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    assignmentsData = {
-      '01010101-0101-4010-8010-010101010101': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-      '02020202-0202-4020-8020-020202020202': {
-        planId: 2,
-        workspacePaths: [path.join(tempDir, 'bob-workspace')],
-        users: ['bob'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = { user: 'alice' };
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
-
-    expect(logOutput).toContain('Alice Plan');
-    expect(logOutput).not.toContain('Bob Plan');
-  });
-
-  test('--user falls back to plan assignedTo when assignments are missing', async () => {
-    const now = new Date().toISOString();
-
-    await createPlan({
-      id: 1,
-      title: 'Legacy Alice Plan',
       status: 'pending',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
@@ -1220,25 +1100,22 @@ describe('handleReadyCommand', () => {
 
     await createPlan({
       id: 2,
-      title: 'Legacy Bob Plan',
+      title: 'Bob Plan',
       status: 'pending',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
       assignedTo: 'bob',
       createdAt: now,
     });
+    // A workspace that was last used for Bob's plan does not change the user filter.
+    recordPlanWorkspace(2, repoDir, 'persistent');
 
-    assignmentsData = {};
-
-    const options = { user: 'alice' };
-    const command = createCommand();
-
-    await runReady(options, command);
+    await runReady({ user: 'alice' }, createCommand());
 
     const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
 
-    expect(logOutput).toContain('Legacy Alice Plan');
-    expect(logOutput).not.toContain('Legacy Bob Plan');
+    expect(logOutput).toContain('Alice Plan');
+    expect(logOutput).not.toContain('Bob Plan');
   });
 
   test('--user uses SQLite assignedTo values by default when DB state differs from local files', async () => {
@@ -1270,8 +1147,6 @@ describe('handleReadyCommand', () => {
       updatedAt: now,
     });
 
-    assignmentsData = {};
-
     await runReady({ user: 'alice' }, createCommand());
 
     const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
@@ -1280,165 +1155,35 @@ describe('handleReadyCommand', () => {
     expect(logOutput).not.toContain('Local Bob Plan');
   });
 
-  test('--user matches assigned users case-insensitively', async () => {
+  test('--user matches assignedTo case-insensitively', async () => {
     const now = new Date().toISOString();
 
     await createPlan({
       id: 1,
-      uuid: '11111111-1111-4111-8111-111111111111',
       title: 'Case Alice Plan',
       status: 'pending',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
+      assignedTo: 'alice',
       createdAt: now,
     });
 
     await createPlan({
       id: 2,
-      uuid: '22222222-2222-4222-8222-222222222222',
       title: 'Case Bob Plan',
       status: 'pending',
       tasks: [{ title: 'Task', description: 'Do work', done: false }],
       dependencies: [],
+      assignedTo: 'bob',
       createdAt: now,
     });
 
-    assignmentsData = {
-      '11111111-1111-4111-8111-111111111111': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-      '22222222-2222-4222-8222-222222222222': {
-        planId: 2,
-        workspacePaths: [path.join(tempDir, 'bob-workspace')],
-        users: ['bob'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = { user: 'ALICE' };
-    const command = createCommand();
-
-    await runReady(options, command);
+    await runReady({ user: 'ALICE' }, createCommand());
 
     const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
 
     expect(logOutput).toContain('Case Alice Plan');
     expect(logOutput).not.toContain('Case Bob Plan');
-  });
-
-  test('does not emit multi-workspace warning with normalized DB assignments', async () => {
-    const now = new Date().toISOString();
-
-    await createPlan({
-      id: 1,
-      uuid: '03030303-0303-4030-8030-030303030303',
-      title: 'Shared Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    assignmentsData = {
-      '03030303-0303-4030-8030-030303030303': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'pending',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = {};
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    expect(mockWarn).not.toHaveBeenCalled();
-  });
-
-  test('plan file status overrides assignment status', async () => {
-    const now = new Date().toISOString();
-
-    await createPlan({
-      id: 1,
-      uuid: '04040404-0404-4040-8040-040404040404',
-      title: 'In Progress via Assignment',
-      status: 'done',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-    });
-
-    assignmentsData = {
-      '04040404-0404-4040-8040-040404040404': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'in_progress',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = {};
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    const logOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
-
-    expect(logOutput).not.toContain('In Progress via Assignment');
-    expect(logOutput).toContain('No plans are currently ready to execute.');
-  });
-
-  test('json output includes assignment metadata', async () => {
-    const now = new Date().toISOString();
-
-    await createPlan({
-      id: 1,
-      uuid: '05050505-0505-4050-8050-050505050505',
-      goal: 'JSON plan',
-      title: 'JSON Plan',
-      status: 'pending',
-      tasks: [{ title: 'Task', description: 'Do work', done: false }],
-      dependencies: [],
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    assignmentsData = {
-      '05050505-0505-4050-8050-050505050505': {
-        planId: 1,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'in_progress',
-        assignedAt: now,
-        updatedAt: now,
-      },
-    };
-
-    const options = { format: 'json' };
-    const command = createCommand();
-
-    await runReady(options, command);
-
-    const jsonOutput = mockLog.mock.calls[0][0];
-    const result = JSON.parse(jsonOutput);
-
-    expect(result.count).toBe(1);
-    expect(result.plans[0].workspacePaths).toEqual([repoDir]);
-    expect(result.plans[0].users).toEqual(['alice']);
-    expect(result.plans[0].isAssignedHere).toBe(true);
-    expect(result.plans[0].isUnassigned).toBe(false);
   });
 
   test('filters ready plans by tag', async () => {

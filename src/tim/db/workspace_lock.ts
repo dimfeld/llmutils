@@ -216,3 +216,79 @@ export function cleanStaleLocks(db: Database): number {
 
   return deleteInTransaction.immediate(staleLocks);
 }
+
+export interface ActivePlanWorkspace {
+  planId: number;
+  workspaceId: number;
+  workspacePath: string;
+  lockType: 'persistent' | 'pid';
+  pid: number | null;
+  hostname: string;
+  startedAt: string;
+}
+
+interface ActivePlanWorkspaceRow extends WorkspaceLockRow {
+  plan_id: string;
+  workspace_path: string;
+}
+
+/**
+ * Returns the workspaces of a project that are locked for a plan, keyed by numeric plan ID.
+ * A plan is active in a workspace only while the workspace has a valid lock and its
+ * `plan_id` names the plan. Stale locks are ignored.
+ */
+export function getActivePlanWorkspaces(
+  db: Database,
+  projectId: number
+): Map<number, ActivePlanWorkspace[]> {
+  const rows = db
+    .prepare(
+      `
+      SELECT
+        w.plan_id,
+        w.workspace_path,
+        l.workspace_id,
+        l.lock_type,
+        l.pid,
+        l.started_at,
+        l.hostname,
+        l.command
+      FROM workspace w
+      JOIN workspace_lock l ON l.workspace_id = w.id
+      WHERE w.project_id = ? AND w.plan_id IS NOT NULL AND w.plan_id != ''
+      ORDER BY w.workspace_path
+    `
+    )
+    .all(projectId) as ActivePlanWorkspaceRow[];
+
+  const result = new Map<number, ActivePlanWorkspace[]>();
+  for (const row of rows) {
+    const planId = Number(row.plan_id);
+    if (!Number.isInteger(planId) || isLockStale(row)) {
+      continue;
+    }
+
+    const entries = result.get(planId) ?? [];
+    entries.push({
+      planId,
+      workspaceId: row.workspace_id,
+      workspacePath: row.workspace_path,
+      lockType: row.lock_type,
+      pid: row.pid,
+      hostname: row.hostname,
+      startedAt: row.started_at,
+    });
+    result.set(planId, entries);
+  }
+
+  return result;
+}
+
+/** Returns the workspaces where one plan is active. See {@link getActivePlanWorkspaces}. */
+export function getActiveWorkspacesForPlan(
+  db: Database,
+  projectId: number,
+  planId: number
+): ActivePlanWorkspace[] {
+  return getActivePlanWorkspaces(db, projectId).get(planId) ?? [];
+}

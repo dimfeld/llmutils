@@ -111,7 +111,6 @@ function config(minChangedLines = 400): TimConfig {
     defaultExecutor: 'claude-code',
     postApplyCommands: [],
     prCreation: { draft: true },
-    assignments: { staleTimeout: 7 },
     prStacking: { autoStack: true, minChangedLines, model: 'stack-model' },
   };
 }

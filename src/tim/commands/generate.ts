@@ -32,7 +32,6 @@ import {
   defaultModelForExecutor,
 } from '../executors/index.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
-import { autoClaimPlan, isAutoClaimEnabled } from '../assignments/auto_claim.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import {
   getWorkspaceInfoByPath,
@@ -263,23 +262,6 @@ export async function handleGenerateCommand(
         );
         if (materializedPlanFile) {
           currentPlanFile = materializedPlanFile;
-        }
-
-        // Auto-claim the plan if enabled (before execution, matching agent pattern)
-        if (isAutoClaimEnabled()) {
-          if (parsedPlan.uuid) {
-            try {
-              await autoClaimPlan(
-                { plan: parsedPlan, uuid: parsedPlan.uuid },
-                { cwdForIdentity: currentBaseDir }
-              );
-            } catch (err) {
-              const label = currentPlanId ?? parsedPlan.uuid;
-              warn(`Failed to auto-claim plan ${label}: ${err as Error}`);
-            }
-          } else {
-            warn(`Plan at ${currentPlanFile} is missing a UUID; skipping auto-claim.`);
-          }
         }
 
         await updateWorkspaceDescriptionFromPlan(currentBaseDir, parsedPlan);

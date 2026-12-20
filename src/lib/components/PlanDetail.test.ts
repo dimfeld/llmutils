@@ -179,7 +179,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     siblingGroup: [],
     children: [],
     childExternalDependencyStatuses: {},
-    assignment: null,
+    activeWorkspaces: [],
     parent: null,
     linkedIssueUrls: [],
     basePlan: null,

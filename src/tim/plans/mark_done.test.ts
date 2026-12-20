@@ -2,17 +2,12 @@ import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { removePlanAssignment } from '../assignments/remove_plan_assignment.js';
 import { markStepDone, markTaskDone, setTaskDone } from './mark_done.js';
 import { closeDatabaseForTesting } from '../db/database.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { readPlanFile, writePlanFile } from '../plans.js';
 import { getMaterializedPlanPath } from '../plan_materialize.js';
 import type { PlanSchema } from '../planSchema.js';
-
-vi.mock('../assignments/remove_plan_assignment.js', () => ({
-  removePlanAssignment: vi.fn(async () => {}),
-}));
 
 describe('markStepDone', () => {
   let tempDir: string;
@@ -121,34 +116,6 @@ describe('markStepDone', () => {
     expect(updatedPlan.status).toBe('done');
   });
 
-  test('preserves assignment removal until the plan reaches done', async () => {
-    const plan: PlanSchema = {
-      id: 1,
-      title: 'Assignment Preservation Plan',
-      goal: 'Verify assignment removal timing',
-      details: 'Test details',
-      status: 'in_progress',
-      tasks: [{ title: 'Task 1', description: 'Do task', done: false }],
-    };
-
-    const planPath = path.join(tasksDir, '1.yml');
-    await writePlanFile(planPath, plan, { cwdForIdentity: tempDir });
-
-    await markStepDone(1, {}, undefined, tempDir, {});
-    expect(removePlanAssignment).not.toHaveBeenCalled();
-
-    (removePlanAssignment as ReturnType<typeof vi.fn>).mockClear();
-
-    // Reset the plan by writing to both the original path and the materialized path
-    // so that withPlanAutoSync's sync doesn't restore the old state
-    await writePlanFile(planPath, plan, { cwdForIdentity: tempDir });
-    await writePlanFile(getMaterializedPlanPath(tempDir, 1), plan, { cwdForIdentity: tempDir });
-    await markStepDone(1, {}, undefined, tempDir, {
-      planAutocompleteStatus: 'done',
-    } as any);
-    expect(removePlanAssignment).toHaveBeenCalledTimes(1);
-  });
-
   test('does not auto-complete an in_progress plan with no tasks', async () => {
     const plan: PlanSchema = {
       id: 1,
@@ -228,7 +195,6 @@ describe('markStepDone', () => {
     const updatedPlan = await readPlanFile(getMaterializedPlanPath(tempDir, 1));
     expect(updatedPlan.status).toBe('needs_review');
     expect(updatedPlan.tasks.every((task) => task.done)).toBe(true);
-    expect(removePlanAssignment).not.toHaveBeenCalled();
   });
 });
 

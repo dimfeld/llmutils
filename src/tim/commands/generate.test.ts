@@ -54,11 +54,6 @@ vi.mock('./prompts.js', () => ({
   parseIsoTimestamp: vi.fn(() => undefined),
 }));
 
-vi.mock('../assignments/auto_claim.js', () => ({
-  isAutoClaimEnabled: vi.fn(),
-  autoClaimPlan: vi.fn(),
-}));
-
 vi.mock('../workspace/workspace_info.js', () => ({
   getWorkspaceInfoByPath: vi.fn(),
   patchWorkspaceInfo: vi.fn(),
@@ -116,7 +111,6 @@ import { buildExecutorAndLog, defaultModelForExecutor } from '../executors/index
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { resolvePlanByNumericId } from '../plans.js';
 import { buildPromptText } from './prompts.js';
-import { isAutoClaimEnabled, autoClaimPlan } from '../assignments/auto_claim.js';
 import {
   getWorkspaceInfoByPath,
   patchWorkspaceInfo,
@@ -161,8 +155,6 @@ describe('handleGenerateCommand', () => {
   const defaultModelForExecutorSpy = vi.mocked(defaultModelForExecutor);
   const setupWorkspaceSpy = vi.mocked(setupWorkspace);
   const buildPromptTextSpy = vi.mocked(buildPromptText);
-  const isAutoClaimEnabledSpy = vi.mocked(isAutoClaimEnabled);
-  const autoClaimPlanSpy = vi.mocked(autoClaimPlan);
   let trackedWorkspacePath: string | undefined;
   const getWorkspaceInfoByPathSpy = vi.mocked(getWorkspaceInfoByPath);
   const patchWorkspaceInfoSpy = vi.mocked(patchWorkspaceInfo);
@@ -190,8 +182,6 @@ describe('handleGenerateCommand', () => {
         }) as any
     );
     buildPromptTextSpy.mockResolvedValue('Generated prompt text');
-    isAutoClaimEnabledSpy.mockReturnValue(false);
-    autoClaimPlanSpy.mockResolvedValue(undefined as any);
     commitAllSpy.mockResolvedValue(0);
     getCurrentBranchNameSpy.mockResolvedValue('main');
     getTrunkBranchSpy.mockResolvedValue('main');
@@ -646,100 +636,6 @@ describe('handleGenerateCommand', () => {
     expect(commitAllSpy).not.toHaveBeenCalled();
   });
 
-  test('auto-claims plan when enabled', async () => {
-    const planPath = await createStubPlan(112, { uuid: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' });
-    isAutoClaimEnabledSpy.mockReturnValue(true);
-
-    mockExecutorExecute.mockImplementationOnce(async () => {
-      const plan = await readPlanFile(planPath);
-      plan.tasks = [{ title: 'Task 1', description: 'Description', done: false }];
-      await writePlanFile(planPath, plan);
-    });
-
-    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
-
-    expect(autoClaimPlanSpy).toHaveBeenCalledTimes(1);
-    expect(autoClaimPlanSpy.mock.calls[0][1]).toMatchObject({
-      cwdForIdentity: tempDir,
-    });
-  });
-
-  test('auto-claim uses workspace-aware cwdForIdentity', async () => {
-    const workspaceDir = path.join(tempDir, 'workspace-claim');
-    await fs.mkdir(workspaceDir, { recursive: true });
-    isAutoClaimEnabledSpy.mockReturnValue(true);
-
-    const planPath = await createStubPlan(113, { uuid: 'b2c3d4e5-f6a7-8901-bcde-f12345678901' });
-    const wsPlanPath = path.join(workspaceDir, path.basename(planPath));
-    await fs.copyFile(planPath, wsPlanPath);
-
-    setupWorkspaceSpy.mockResolvedValueOnce({
-      baseDir: workspaceDir,
-      planFile: wsPlanPath,
-      workspaceTaskId: 'ws-claim',
-      isNewWorkspace: true,
-    });
-
-    mockExecutorExecute.mockImplementationOnce(async () => {
-      const plan = await readPlanFile(wsPlanPath);
-      plan.tasks = [{ title: 'Task 1', description: 'Description', done: false }];
-      await writePlanFile(wsPlanPath, plan);
-    });
-
-    await handleGenerateCommand(
-      undefined,
-      { plan: planPath, workspace: 'ws-claim' },
-      buildCommand()
-    );
-
-    expect(autoClaimPlanSpy).toHaveBeenCalledTimes(1);
-    expect(autoClaimPlanSpy.mock.calls[0][1]).toMatchObject({
-      cwdForIdentity: workspaceDir,
-    });
-  });
-
-  test('auto-claim happens before executor execution', async () => {
-    const workspaceDir = path.join(tempDir, 'workspace-order');
-    await fs.mkdir(workspaceDir, { recursive: true });
-    isAutoClaimEnabledSpy.mockReturnValue(true);
-
-    const planPath = await createStubPlan(120, { uuid: 'c3d4e5f6-a7b8-9012-cdef-123456789012' });
-    const wsPlanPath = path.join(workspaceDir, path.basename(planPath));
-    await fs.copyFile(planPath, wsPlanPath);
-
-    setupWorkspaceSpy.mockResolvedValueOnce({
-      baseDir: workspaceDir,
-      planFile: wsPlanPath,
-      workspaceTaskId: 'ws-order',
-      isNewWorkspace: true,
-    });
-
-    // Track call ordering
-    const callOrder: string[] = [];
-    autoClaimPlanSpy.mockImplementation(async () => {
-      callOrder.push('autoClaimPlan');
-    });
-    mockExecutorExecute.mockImplementation(async () => {
-      callOrder.push('executorExecute');
-      const plan = await readPlanFile(wsPlanPath);
-      plan.tasks = [{ title: 'Task 1', description: 'Description', done: false }];
-      await writePlanFile(wsPlanPath, plan);
-    });
-
-    await handleGenerateCommand(
-      undefined,
-      { plan: planPath, workspace: 'ws-order' },
-      buildCommand()
-    );
-
-    // auto-claim should happen before executor execution
-    expect(callOrder).toEqual(['autoClaimPlan', 'executorExecute']);
-    // auto-claim should use workspace-aware baseDir
-    expect(autoClaimPlanSpy.mock.calls[0][1]).toMatchObject({
-      cwdForIdentity: workspaceDir,
-    });
-  });
-
   test('throws error when no plan option is provided', async () => {
     await expect(handleGenerateCommand(undefined, {}, buildCommand())).rejects.toThrow(
       'You must provide one and only one of'
@@ -1060,8 +956,6 @@ describe('handleGenerateCommand with --next-ready flag', () => {
       options.callback()
     );
     writePlanToDbSpy.mockResolvedValue({} as any);
-    vi.mocked(isAutoClaimEnabled).mockReturnValue(false);
-    vi.mocked(autoClaimPlan).mockResolvedValue(undefined as any);
     vi.mocked(commitAll).mockResolvedValue(0);
     vi.mocked(getCurrentBranchName).mockResolvedValue('main');
     vi.mocked(getTrunkBranch).mockResolvedValue('main');

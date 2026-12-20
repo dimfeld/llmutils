@@ -35,17 +35,6 @@ vi.mock('../workspace/workspace_manager.js', () => ({
   createWorkspace: vi.fn(async () => null),
 }));
 
-vi.mock('../assignments/claim_plan.js', () => ({
-  claimPlan: vi.fn(async () => ({
-    entry: { planId: 1, workspacePaths: [], users: [], assignedAt: '', updatedAt: '' },
-    created: true,
-    addedWorkspace: true,
-    addedUser: true,
-    warnings: [],
-    persisted: true,
-  })),
-}));
-
 vi.mock('../assignments/workspace_identifier.js', () => ({
   getRepositoryIdentity: vi.fn(async () => ({
     repositoryId: '',
@@ -64,14 +53,13 @@ import { log, warn, error } from '../../logging.js';
 import { getGitRoot } from '../../common/git.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { createWorkspace } from '../workspace/workspace_manager.js';
-import { claimPlan } from '../assignments/claim_plan.js';
 import {
   getRepositoryIdentity,
   getCurrentWorkspacePath,
   getUserIdentity,
 } from '../assignments/workspace_identifier.js';
 
-describe('handleWorkspaceAddCommand - plan claiming', () => {
+describe('handleWorkspaceAddCommand - branch creation', () => {
   let tempRoot: string;
   let repoDir: string;
   let tasksDir: string;
@@ -88,7 +76,6 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
   let mockWarn: ReturnType<typeof vi.mocked<typeof warn>>;
   let mockError: ReturnType<typeof vi.mocked<typeof error>>;
   let mockCreateWorkspace: ReturnType<typeof vi.mocked<typeof createWorkspace>>;
-  let mockClaimPlan: ReturnType<typeof vi.mocked<typeof claimPlan>>;
 
   let handleWorkspaceAddCommand: (
     planIdentifier: string | undefined,
@@ -102,7 +89,7 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
   const repositoryRemoteUrl = 'https://example.com/test-repo.git';
 
   beforeEach(async () => {
-    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-workspace-claim-test-'));
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-workspace-add-test-'));
     repoDir = path.join(tempRoot, 'repo');
     tasksDir = path.join(repoDir, 'tasks');
     configDir = path.join(tempRoot, 'config');
@@ -134,7 +121,6 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
     mockWarn = vi.mocked(warn);
     mockError = vi.mocked(error);
     mockCreateWorkspace = vi.mocked(createWorkspace);
-    mockClaimPlan = vi.mocked(claimPlan);
 
     vi.clearAllMocks();
 
@@ -151,22 +137,6 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
         taskId: 'task-123',
         planFilePathInWorkspace: undefined,
       };
-    });
-
-    // Mock claimPlan to track calls
-    mockClaimPlan.mockResolvedValue({
-      entry: {
-        planId: 1,
-        workspacePaths: [createdWorkspacePath],
-        users: ['test-user'],
-        assignedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      created: true,
-      addedWorkspace: true,
-      addedUser: true,
-      warnings: [],
-      persisted: true,
     });
 
     const config: TimConfig = {
@@ -206,7 +176,7 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
       id: 1,
       uuid: '11111111-1111-4111-8111-111111111111',
       title: 'Test Plan',
-      goal: 'Test workspace claiming',
+      goal: 'Test workspace creation',
       details: 'Test details',
       status: 'pending',
       tasks: [],
@@ -232,33 +202,7 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
-  test('claims plan when creating workspace with a plan that has a UUID', async () => {
-    const command = {
-      parent: {
-        parent: {
-          opts: () => ({}),
-        },
-      },
-    };
-
-    await handleWorkspaceAddCommand(1, {}, command);
-
-    // Check that claimPlan was called with the correct parameters
-    expect(mockClaimPlan).toHaveBeenCalledTimes(1);
-    const [planId, context] = mockClaimPlan.mock.calls[0];
-
-    expect(planId).toBe(1);
-    expect(context.uuid).toBe('11111111-1111-4111-8111-111111111111');
-    expect(context.repositoryId).toBe(repositoryId);
-    expect(context.repositoryRemoteUrl).toBe(repositoryRemoteUrl);
-    expect(context.workspacePath).toBe(createdWorkspacePath);
-    expect(context.user).toBe(currentUser);
-  });
-
-  test('does not attempt to claim when creating workspace without a plan', async () => {
-    // Reset the mock to clear calls from previous test
-    mockClaimPlan.mockClear();
-
+  test('does not create a branch by default when creating a workspace without a plan', async () => {
     const command = {
       parent: {
         parent: {
@@ -269,8 +213,6 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
 
     await handleWorkspaceAddCommand(undefined, {}, command);
 
-    // Check that claimPlan was not called
-    expect(mockClaimPlan).not.toHaveBeenCalled();
     expect(mockCreateWorkspace).toHaveBeenCalledWith(
       repoDir,
       expect.any(String),
@@ -323,30 +265,6 @@ describe('handleWorkspaceAddCommand - plan claiming', () => {
         workspaceCreation: expect.objectContaining({ createBranch: true }),
       }),
       expect.objectContaining({ createBranch: true })
-    );
-  });
-
-  test('warns but continues if plan claiming fails', async () => {
-    mockClaimPlan.mockImplementationOnce(async () => {
-      throw new Error('Test claim error');
-    });
-
-    const command = {
-      parent: {
-        parent: {
-          opts: () => ({}),
-        },
-      },
-    };
-
-    // Should not throw - should just warn
-    await handleWorkspaceAddCommand(1, {}, command);
-
-    expect(mockWarn).toHaveBeenCalledWith(
-      expect.stringContaining('Failed to claim plan in workspace')
-    );
-    expect(mockLog).toHaveBeenCalledWith(
-      expect.stringContaining('✓ Workspace created successfully!')
     );
   });
 });

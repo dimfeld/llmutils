@@ -244,14 +244,6 @@ vi.mock('../../actions.js', () => ({
   executePostApplyCommand: vi.fn(async () => true),
 }));
 
-vi.mock('../../assignments/auto_claim.js', () => ({
-  autoClaimPlan: vi.fn(async () => null),
-  isAutoClaimEnabled: vi.fn(() => false),
-  isAutoClaimDisabled: vi.fn(() => true),
-  enableAutoClaim: vi.fn(() => {}),
-  disableAutoClaim: vi.fn(() => {}),
-}));
-
 vi.mock('../review.js', () => ({
   handleReviewCommand: vi.fn(async () => {}),
 }));

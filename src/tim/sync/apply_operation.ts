@@ -1,5 +1,4 @@
 import type { Database } from 'bun:sqlite';
-import { removeAssignment } from '../db/assignment.js';
 import { deleteProjectSetting, setProjectSetting } from '../db/project_settings.js';
 import type { Project } from '../db/project.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
@@ -20,15 +19,6 @@ import {
 import { deleteProjectStateInTransaction } from './project_delete.js';
 import { hasSyncTombstone, recordSyncTombstone } from './tombstones.js';
 import type { SyncOperationEnvelope, SyncOperationPayload } from './types.js';
-
-// Keep in sync with isWorkCompleteStatus in src/tim/plans/plan_state_utils.ts.
-const ASSIGNMENT_CLEANUP_STATUSES = new Set([
-  'done',
-  'needs_review',
-  'review_deferred',
-  'reviewed',
-  'cancelled',
-]);
 
 /**
  * Applies one valid operation in the transaction of the caller. Returns the numeric ID of the
@@ -112,12 +102,7 @@ function applyPlanOperation(
   options: ApplyOperationOptions,
   baseRevisions: BaseRevisions
 ): void {
-  const { op } = envelope;
   const adapter = new DbPlanAdapter(db, project, envelope);
-  const priorStatus =
-    op.type === 'plan.set_scalar' && op.field === 'status'
-      ? adapter.getPlan(op.planUuid)?.status
-      : null;
   try {
     applyOperationTo(adapter, envelope, options, baseRevisions);
   } catch (error) {
@@ -125,16 +110,6 @@ function applyPlanOperation(
       throw toWriteError(db, adapter, envelope, error);
     }
     throw error;
-  }
-  if (
-    op.type === 'plan.set_scalar' &&
-    op.field === 'status' &&
-    typeof op.value === 'string' &&
-    priorStatus !== op.value &&
-    ASSIGNMENT_CLEANUP_STATUSES.has(op.value) &&
-    options.cleanupAssignmentsOnStatusChange !== false
-  ) {
-    removeAssignment(db, project.id, op.planUuid);
   }
   adapter.flush();
 }

@@ -280,7 +280,7 @@ describe('setupWorkspace', () => {
     );
   });
 
-  test('passes plan UUID to auto-workspace selector when provided', async () => {
+  test('does not pass a preferred plan to the auto-workspace selector', async () => {
     const autoWorkspacePath = path.join(tempDir, 'workspace-auto-plan-uuid');
     await fs.mkdir(autoWorkspacePath, { recursive: true });
 
@@ -322,7 +322,6 @@ describe('setupWorkspace', () => {
       branchName: undefined,
       planData: undefined,
       fallbackToTrunkOnMissingBase: false,
-      preferredPlanUuid: '11111111-1111-4111-8111-111111111111',
     });
   });
 

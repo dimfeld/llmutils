@@ -6,7 +6,6 @@ export interface ProjectDeleteSummary {
   plans: number;
   tasks: number;
   workspaces: number;
-  assignments: number;
   permissions: number;
   reviews: number;
   prStatuses: number;
@@ -34,11 +33,6 @@ export function getProjectDeleteSummary(db: Database, project: Project): Project
     workspaces: countRows(
       db,
       'SELECT COUNT(*) AS count FROM workspace WHERE project_id = ?',
-      project.id
-    ),
-    assignments: countRows(
-      db,
-      'SELECT COUNT(*) AS count FROM assignment WHERE project_id = ?',
       project.id
     ),
     permissions: countRows(

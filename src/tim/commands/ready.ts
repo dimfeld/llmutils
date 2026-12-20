@@ -9,9 +9,9 @@ import { table, type TableUserConfig } from 'table';
 import { log } from '../../logging.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { getAssignmentEntriesByProject, type AssignmentEntry } from '../db/assignment.js';
 import { getDatabase } from '../db/database.js';
 import { getProject } from '../db/project.js';
+import { getActivePlanWorkspaces } from '../db/workspace_lock.js';
 import {
   formatTagsSummary,
   formatWorkspacePath,
@@ -34,11 +34,8 @@ import { normalizeTags } from '../utils/tags.js';
 import { listReadyPlansTool } from '../tools/index.js';
 
 type ReadyPlan = PlanSchema & {
-  assignmentEntry?: AssignmentEntry;
-  assignedWorkspaces: string[];
-  assignedUsers: string[];
-  isAssignedHere: boolean;
-  isUnassigned: boolean;
+  /** Workspaces where the plan is active: locked, with `plan_id` naming the plan. */
+  activeWorkspaces: string[];
 };
 
 interface ReadyDisplayContext {
@@ -53,10 +50,7 @@ interface ReadyCommandOptions {
   pendingOnly?: boolean;
   priority?: string;
   verbose?: boolean;
-  all?: boolean;
-  unassigned?: boolean;
   user?: string;
-  here?: boolean;
   hasTasks?: boolean;
   tag?: string[];
   epic?: number;
@@ -178,25 +172,12 @@ function displayListFormat(
     const taskColor = taskCount === 0 ? chalk.red : chalk.green;
     log(taskColor(`  Tasks: ${taskDisplay}`));
 
-    // Assignment
-    if (plan.assignedWorkspaces.length > 0) {
-      const currentWorkspace = context.currentWorkspace;
-      const workspaceLabels = plan.assignedWorkspaces
-        .map((workspace) => {
-          const formatted = currentWorkspace
-            ? formatWorkspacePath(workspace, { currentWorkspace })
-            : formatWorkspacePath(workspace);
-          const isCurrent = currentWorkspace !== null && workspace === currentWorkspace;
-          return isCurrent ? chalk.green(formatted) : formatted;
-        })
+    // Active workspace
+    if (plan.activeWorkspaces.length > 0) {
+      const workspaceLabels = plan.activeWorkspaces
+        .map((workspace) => formatActiveWorkspace(workspace, context))
         .join(', ');
-      log(`  Workspace: ${workspaceLabels}`);
-    } else {
-      log(`  Workspace: ${chalk.gray('unassigned')}`);
-    }
-
-    if (plan.assignedUsers.length > 0) {
-      log(`  Users: ${plan.assignedUsers.join(', ')}`);
+      log(`  Active in: ${workspaceLabels}`);
     }
 
     if (plan.assignedTo) {
@@ -240,7 +221,7 @@ function displayTableFormat(
     chalk.bold('Priority'),
     chalk.bold('Tags'),
     chalk.bold('Tasks'),
-    chalk.bold('Workspace'),
+    chalk.bold('Active In'),
     chalk.bold('Deps'),
   ]);
 
@@ -256,21 +237,14 @@ function displayTableFormat(
     const doneTasks = plan.tasks?.filter((t) => t.done).length || 0;
     const taskDisplay = doneTasks > 0 ? `${doneTasks}/${taskCount}` : `${taskCount}`;
 
-    // Workspace summary
-    const currentWorkspace = context.currentWorkspace;
+    // Active workspace summary
     let workspaceDisplay = '-';
-    if (plan.assignedWorkspaces.length > 0) {
-      const formatted = plan.assignedWorkspaces.map((workspace) => {
-        const display = currentWorkspace
-          ? formatWorkspacePath(workspace, { currentWorkspace })
-          : formatWorkspacePath(workspace);
-        const isCurrent = currentWorkspace !== null && workspace === currentWorkspace;
-        return isCurrent ? chalk.green(display) : display;
-      });
+    if (plan.activeWorkspaces.length > 0) {
+      const formatted = plan.activeWorkspaces.map((workspace) =>
+        formatActiveWorkspace(workspace, context)
+      );
       const [first, ...rest] = formatted;
       workspaceDisplay = rest.length > 0 ? `${first} (+${rest.length})` : first;
-    } else {
-      workspaceDisplay = chalk.gray('unassigned');
     }
 
     // Dependency count
@@ -358,12 +332,8 @@ async function displayJsonFormat(plans: ReadyPlan[], context: ReadyDisplayContex
           : '',
       createdAt: plan.createdAt,
       updatedAt: plan.updatedAt,
-      workspacePaths: plan.assignedWorkspaces,
-      users: plan.assignedUsers,
-      isAssignedHere: plan.isAssignedHere,
-      isUnassigned: plan.isUnassigned,
-      assignmentUpdatedAt: plan.assignmentEntry?.updatedAt,
-      assignmentAssignedAt: plan.assignmentEntry?.assignedAt,
+      activeWorkspaces: plan.activeWorkspaces,
+      isActive: plan.activeWorkspaces.length > 0,
       currentWorkspace: context.currentWorkspace,
       tags: plan.tags ?? [],
     })),
@@ -397,18 +367,6 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
       : undefined;
   const normalizedUserFilter = userFilter?.toLowerCase();
 
-  if (options.all && options.unassigned) {
-    throw new Error('Cannot combine --all with --unassigned; choose one assignment filter.');
-  }
-
-  if (options.unassigned && normalizedUserFilter) {
-    throw new Error('Cannot combine --unassigned with --user filter.');
-  }
-
-  if (options.here && (options.all || options.unassigned || normalizedUserFilter)) {
-    throw new Error('Cannot combine --here with --all, --unassigned, or --user.');
-  }
-
   const globalOpts = command.parent.opts();
   const config = await loadEffectiveConfig(globalOpts.config);
   const repoRoot = await resolveRepoRoot(globalOpts.config, process.cwd());
@@ -422,33 +380,14 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
   let rawPlans: Map<number, PlanSchema>;
   ({ plans: rawPlans } = loadPlansFromDb(searchDir, repository.repositoryId));
 
-  const assignmentsLookup = loadAssignmentsLookup(repository.repositoryId);
+  const activeWorkspacesByPlan = loadActiveWorkspaces(repository.repositoryId);
 
   const enrichedPlans = new Map<number, ReadyPlan>();
   for (const [planId, plan] of rawPlans.entries()) {
-    const assignmentEntry = plan.uuid ? assignmentsLookup[plan.uuid] : undefined;
-    const assignedWorkspace = assignmentEntry?.workspacePaths.find(
-      (workspace): workspace is string => Boolean(workspace && workspace.trim())
-    );
-    const assignedWorkspaces = assignedWorkspace ? [assignedWorkspace] : [];
-    const assignedUser = assignmentEntry?.users.find((candidate): candidate is string =>
-      Boolean(candidate && candidate.trim())
-    );
-    const assignedUsers = assignedUser ? [assignedUser] : [];
-
-    const effectiveStatus = assignmentEntry?.status ?? plan.status ?? 'pending';
-
-    const readyPlan: ReadyPlan = {
+    enrichedPlans.set(planId, {
       ...plan,
-      status: effectiveStatus,
-      assignmentEntry,
-      assignedWorkspaces,
-      assignedUsers,
-      isAssignedHere: assignedWorkspaces.includes(repository.gitRoot),
-      isUnassigned: assignedWorkspaces.length === 0,
-    };
-
-    enrichedPlans.set(planId, readyPlan);
+      activeWorkspaces: activeWorkspacesByPlan.get(planId) ?? [],
+    });
   }
 
   const pendingOnly = options.pendingOnly ?? false;
@@ -461,28 +400,9 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
   }
 
   if (normalizedUserFilter) {
-    readyPlans = readyPlans.filter((plan) => {
-      if (
-        plan.assignedUsers.some((candidate) => candidate.toLowerCase() === normalizedUserFilter)
-      ) {
-        return true;
-      }
-
-      const fallbackAssignedTo = plan.assignedTo?.trim();
-      if (fallbackAssignedTo && fallbackAssignedTo.toLowerCase() === normalizedUserFilter) {
-        return true;
-      }
-
-      return false;
-    });
-  }
-
-  if (options.here) {
-    readyPlans = readyPlans.filter((plan) => plan.isAssignedHere);
-  } else if (options.unassigned) {
-    readyPlans = readyPlans.filter((plan) => plan.isUnassigned);
-  } else if (!options.all && !normalizedUserFilter) {
-    readyPlans = readyPlans.filter((plan) => plan.isUnassigned || plan.isAssignedHere);
+    readyPlans = readyPlans.filter(
+      (plan) => plan.assignedTo?.trim().toLowerCase() === normalizedUserFilter
+    );
   }
 
   if (options.hasTasks) {
@@ -520,24 +440,8 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
       log('Try without --pending-only to include in_progress plans.');
     }
 
-    if (options.unassigned) {
-      log('No unassigned plans are ready right now.');
-    } else if (userFilter) {
+    if (userFilter) {
       log(`No ready plans are assigned to user "${userFilter}".`);
-    } else if (options.all) {
-      log('All pending plans have incomplete dependencies.');
-    } else {
-      log('All ready plans are claimed in other workspaces or blocked by dependencies.');
-    }
-
-    if (!options.all) {
-      log(`Use ${chalk.bold('tim ready --all')} to include plans claimed in other workspaces.`);
-    }
-
-    if (!options.unassigned) {
-      log(
-        `Use ${chalk.bold('tim ready --unassigned')} to focus on unassigned plans that are ready.`
-      );
     }
 
     if (options.hasTasks) {
@@ -570,13 +474,31 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
   }
 }
 
-function loadAssignmentsLookup(repositoryId: string): Record<string, AssignmentEntry> {
+function formatActiveWorkspace(workspace: string, context: ReadyDisplayContext): string {
+  const currentWorkspace = context.currentWorkspace;
+  const formatted = currentWorkspace
+    ? formatWorkspacePath(workspace, { currentWorkspace })
+    : formatWorkspacePath(workspace);
+  return currentWorkspace !== null && workspace === currentWorkspace
+    ? chalk.green(formatted)
+    : chalk.yellow(formatted);
+}
+
+function loadActiveWorkspaces(repositoryId: string): Map<number, string[]> {
   const db = getDatabase();
   const project = getProject(db, repositoryId);
+  const result = new Map<number, string[]>();
   if (!project) {
-    return {};
+    return result;
   }
-  return getAssignmentEntriesByProject(db, project.id);
+
+  for (const [planId, workspaces] of getActivePlanWorkspaces(db, project.id)) {
+    result.set(
+      planId,
+      workspaces.map((workspace) => workspace.workspacePath)
+    );
+  }
+  return result;
 }
 
 export async function mcpListReadyPlans(

@@ -306,4 +306,4 @@ These patterns apply to any executor that manages a subprocess with piped stdio 
 
 - **Execution must always hold a lock.** Even when no workspace flags are provided and the command falls back to cwd, it must acquire a PID lock on cwd before returning. Early returns from the workspace selection branches must not skip this.
 - **`createWorkspace()` acquires persistent locks, not PID locks.** Persistent locks are not released by signal handlers. For signal-based cleanup to work, the persistent lock must be released and re-acquired as a PID lock after workspace creation. This is handled inside `setupWorkspace()`.
-- **Auto-claim should happen before executor execution** (after workspace setup), so the plan is assigned even if the executor fails or is interrupted. This matches the ordering in `agent`, `generate`, and `chat` commands.
+- **The lock is the link between the plan and the workspace.** `setupWorkspace()` records the plan in `workspace.plan_id`. The plan is active in the workspace only while the lock is held. There is no separate claim step.

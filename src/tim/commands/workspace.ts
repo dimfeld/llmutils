@@ -44,9 +44,7 @@ import {
 import type { PlanSchema } from '../planSchema.js';
 import type { TimConfig } from '../configSchema.js';
 import type { Command } from 'commander';
-import { claimPlan } from '../assignments/claim_plan.js';
-import { logClaimOutcome } from '../assignments/claim_logging.js';
-import { getRepositoryIdentity, getUserIdentity } from '../assignments/workspace_identifier.js';
+import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getIssueTracker } from '../../common/issue_tracker/factory.js';
 import { configForIssueSpec } from '../../common/issue_tracker/routing.js';
 import { importSingleIssue } from './import/import.js';
@@ -67,8 +65,6 @@ import {
   type WorkspaceInfo,
   type WorkspaceMetadataPatch,
 } from '../workspace/workspace_info.js';
-import { getAssignmentEntriesByProject } from '../db/assignment.js';
-import { getProject } from '../db/project.js';
 import type { WorkspaceType } from '../db/workspace.js';
 import { resolvePlanByNumericId } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
@@ -101,15 +97,8 @@ interface WorkspaceListEntry {
   createdAt: string;
   updatedAt?: string;
   disabledAt?: string;
-  mostRecentAssignment?: string;
-  mostRecentAssignmentPlanId?: number;
-  mostRecentAssignmentStatus?: string;
-}
-
-interface WorkspaceAssignmentSummary {
-  planId?: number;
-  status?: string;
-  updatedAt: string;
+  /** Plan that is active in this workspace: set only while the workspace has a valid lock. */
+  activePlanId?: string;
 }
 
 function resolveWorkspaceTypeOption(options: {
@@ -180,8 +169,7 @@ async function updateWorkspaceLockStatus(workspaces: WorkspaceInfo[]): Promise<W
 }
 
 async function buildWorkspaceListEntries(
-  workspaces: WorkspaceInfo[],
-  mostRecentAssignmentByWorkspace: Record<string, WorkspaceAssignmentSummary>
+  workspaces: WorkspaceInfo[]
 ): Promise<WorkspaceListEntry[]> {
   const entries: WorkspaceListEntry[] = [];
 
@@ -218,76 +206,11 @@ async function buildWorkspaceListEntries(
       createdAt: workspace.createdAt,
       updatedAt: workspace.updatedAt,
       disabledAt: workspace.disabledAt,
-      mostRecentAssignment: buildWorkspaceAssignmentDisplay(
-        mostRecentAssignmentByWorkspace[workspace.workspacePath]
-      ),
-      mostRecentAssignmentPlanId: mostRecentAssignmentByWorkspace[workspace.workspacePath]?.planId,
-      mostRecentAssignmentStatus:
-        mostRecentAssignmentByWorkspace[workspace.workspacePath]?.status ?? undefined,
+      activePlanId: workspace.lockedBy ? workspace.planId : undefined,
     });
   }
 
   return entries;
-}
-
-function buildWorkspaceAssignmentDisplay(assignment?: WorkspaceAssignmentSummary): string {
-  if (!assignment?.planId) {
-    return '-';
-  }
-
-  const status = assignment.status ? assignment.status.replace(/_/g, ' ') : 'pending';
-  return `${assignment.planId} - ${status}`;
-}
-
-async function resolveMostRecentAssignmentsForWorkspaces(
-  workspaces: WorkspaceInfo[]
-): Promise<Record<string, WorkspaceAssignmentSummary>> {
-  const db = getDatabase();
-  const mostRecentByWorkspacePath: Record<string, WorkspaceAssignmentSummary> = {};
-  const workspacePathsByRepository = new Map<string, Set<string>>();
-
-  for (const workspace of workspaces) {
-    if (!workspace.repositoryId) {
-      continue;
-    }
-
-    const repoPaths = workspacePathsByRepository.get(workspace.repositoryId) ?? new Set();
-    repoPaths.add(workspace.workspacePath);
-    workspacePathsByRepository.set(workspace.repositoryId, repoPaths);
-  }
-
-  for (const [repositoryId, workspacePaths] of workspacePathsByRepository) {
-    const project = getProject(db, repositoryId);
-    if (!project) {
-      continue;
-    }
-
-    const assignments = getAssignmentEntriesByProject(db, project.id);
-    for (const assignment of Object.values(assignments)) {
-      for (const workspacePath of assignment.workspacePaths) {
-        if (!workspacePaths.has(workspacePath)) {
-          continue;
-        }
-
-        const current = mostRecentByWorkspacePath[workspacePath];
-        const candidateUpdatedAt = Date.parse(assignment.updatedAt);
-        if (Number.isNaN(candidateUpdatedAt)) {
-          continue;
-        }
-
-        const currentUpdatedAt = current ? Date.parse(current.updatedAt) : Number.NaN;
-        if (Number.isNaN(currentUpdatedAt) || candidateUpdatedAt > currentUpdatedAt) {
-          mostRecentByWorkspacePath[workspacePath] = {
-            planId: assignment.planId,
-            status: assignment.status,
-            updatedAt: assignment.updatedAt,
-          };
-        }
-      }
-    }
-  }
-
-  return mostRecentByWorkspacePath;
 }
 
 export async function handleWorkspaceListCommand(options: WorkspaceListOptions, command: Command) {
@@ -327,11 +250,9 @@ export async function handleWorkspaceListCommand(options: WorkspaceListOptions, 
 
   // Update lock status for all workspaces
   const workspacesWithStatus = await updateWorkspaceLockStatus(workspaces);
-  const mostRecentAssignments =
-    await resolveMostRecentAssignmentsForWorkspaces(workspacesWithStatus);
 
   // Build enriched list entries with live branch info
-  const entries = await buildWorkspaceListEntries(workspacesWithStatus, mostRecentAssignments);
+  const entries = await buildWorkspaceListEntries(workspacesWithStatus);
 
   // Sort entries by recency (most recent first).
   entries.sort((a, b) => {
@@ -429,7 +350,7 @@ function outputWorkspaceTable(entries: WorkspaceListEntry[], showHeader: boolean
     const description = entry.description || '-';
     const branch = entry.branch || '-';
     const relativeUpdatedAt = formatRelativeTime(entry.updatedAt);
-    const plan = `${relativeUpdatedAt}\n${entry.mostRecentAssignment || '-'}`;
+    const plan = `${relativeUpdatedAt}\n${entry.activePlanId ? `${entry.activePlanId} (active)` : '-'}`;
 
     let status: string;
     if (entry.workspaceType === 'primary') {
@@ -1247,31 +1168,6 @@ export async function handleWorkspaceAddCommand(
       log('Plan status updated to in_progress in workspace');
     } catch (err) {
       warn(`Failed to update plan status in workspace: ${err as Error}`);
-    }
-  }
-
-  // Claim the plan in the new workspace
-  if (planData?.uuid) {
-    try {
-      const repository = await getRepositoryIdentity({ cwd: workspace.path });
-      const user = getUserIdentity();
-      const planLabel = String(planData.id);
-
-      const claimResult = await claimPlan(planData.id, {
-        uuid: planData.uuid,
-        repositoryId: repository.repositoryId,
-        repositoryRemoteUrl: repository.remoteUrl,
-        workspacePath: repository.gitRoot,
-        user,
-      });
-
-      logClaimOutcome(claimResult, {
-        planLabel,
-        workspacePath: repository.gitRoot,
-        user,
-      });
-    } catch (err) {
-      warn(`Failed to claim plan in workspace: ${err as Error}`);
     }
   }
 

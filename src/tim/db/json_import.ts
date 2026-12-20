@@ -3,19 +3,17 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as z from 'zod/v4';
 
-import type { AssignmentsFile } from './assignment.js';
 import type { RepositoryStorageMetadata } from '../external_storage_utils.js';
-import { statusSchema } from '../planSchema.js';
 import type { WorkspaceInfo } from '../workspace/workspace_info.js';
-import { importAssignment } from './assignment.js';
 import { setPermissions } from './permission.js';
 import { getOrCreateProject, updateProject } from './project.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import type { WorkspaceType } from './workspace.js';
-import { getWorkspaceByPath, recordWorkspace, setWorkspaceIssues } from './workspace.js';
+import { recordWorkspace, setWorkspaceIssues } from './workspace.js';
 
 interface RepositoryImportData {
-  assignments?: AssignmentsFile;
+  /** Project data from the legacy `assignments.json` file. Plan assignments are not imported. */
+  assignments?: LegacyAssignmentsFile;
   permissions?: SharedPermissionsFile;
   metadata?: RepositoryStorageMetadata;
 }
@@ -26,30 +24,18 @@ const nonEmptyString = z
   .trim()
   .describe('Non-empty string value');
 
-const assignmentEntrySchema = z
-  .object({
-    planId: z
-      .union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)])
-      .transform((value) => (typeof value === 'string' ? Number(value) : value))
-      .optional(),
-    workspacePaths: z.array(nonEmptyString).default([]),
-    workspaceOwners: z.record(nonEmptyString, nonEmptyString).optional(),
-    users: z.array(nonEmptyString).default([]),
-    status: statusSchema.optional(),
-    assignedAt: z.string().datetime(),
-    updatedAt: z.string().datetime(),
-  })
-  .passthrough();
-
-const assignmentsFileSchema = z
+// The legacy assignments.json file also stores project data. tim no longer imports the plan
+// assignments in it.
+const legacyAssignmentsFileSchema = z
   .object({
     repositoryId: nonEmptyString,
     repositoryRemoteUrl: z.string().min(1).optional().nullable(),
     version: z.number().int().nonnegative(),
-    assignments: z.record(z.guid(), assignmentEntrySchema),
     highestPlanId: z.number().int().nonnegative().optional(),
   })
   .passthrough();
+
+type LegacyAssignmentsFile = z.output<typeof legacyAssignmentsFileSchema>;
 
 const sharedPermissionsFileSchema = z
   .object({
@@ -77,13 +63,13 @@ function readJsonFile(filePath: string): unknown | null {
   }
 }
 
-function parseAssignmentsFile(filePath: string): AssignmentsFile | undefined {
+function parseAssignmentsFile(filePath: string): LegacyAssignmentsFile | undefined {
   const parsed = readJsonFile(filePath);
   if (!parsed) {
     return undefined;
   }
 
-  const result = assignmentsFileSchema.safeParse(parsed);
+  const result = legacyAssignmentsFileSchema.safeParse(parsed);
   return result.success ? result.data : undefined;
 }
 
@@ -191,46 +177,6 @@ function getRepositoryIdsFromDirectory(root: string): string[] {
     .map((entry) => entry.name);
 }
 
-function getComparableTimestamp(workspace: WorkspaceInfo | undefined): number {
-  if (!workspace) {
-    return Number.NEGATIVE_INFINITY;
-  }
-
-  const updatedAt = workspace.updatedAt ? Date.parse(workspace.updatedAt) : Number.NaN;
-  if (Number.isFinite(updatedAt)) {
-    return updatedAt;
-  }
-
-  const createdAt = workspace.createdAt ? Date.parse(workspace.createdAt) : Number.NaN;
-  if (Number.isFinite(createdAt)) {
-    return createdAt;
-  }
-
-  return Number.NEGATIVE_INFINITY;
-}
-
-function pickMostRecentWorkspacePath(
-  workspacePaths: string[],
-  workspacesByPath: Record<string, WorkspaceInfo>
-): string | undefined {
-  if (workspacePaths.length === 0) {
-    return undefined;
-  }
-
-  let bestPath: string | undefined;
-  let bestTimestamp = Number.NEGATIVE_INFINITY;
-
-  for (const workspacePath of workspacePaths) {
-    const nextTimestamp = getComparableTimestamp(workspacesByPath[workspacePath]);
-    if (nextTimestamp > bestTimestamp) {
-      bestTimestamp = nextTimestamp;
-      bestPath = workspacePath;
-    }
-  }
-
-  return bestPath ?? workspacePaths[0];
-}
-
 function updateHighestPlanId(db: Database, projectId: number, highestPlanId: number): void {
   db.prepare(
     `
@@ -299,7 +245,6 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
 
   const importInTransaction = db.transaction((): void => {
     const projectIds = new Map<string, number>();
-    const workspaceIdsByPath = new Map<string, number>();
 
     for (const [workspacePath, workspace] of Object.entries(workspacesByPath)) {
       const repositoryId = workspace.repositoryId?.trim();
@@ -330,8 +275,6 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
         planTitle: workspace.planTitle,
         workspaceType: resolveImportedWorkspaceType(workspace),
       });
-
-      workspaceIdsByPath.set(workspacePath, recordedWorkspace.id);
 
       if (workspace.issueUrls && workspace.issueUrls.length > 0) {
         setWorkspaceIssues(db, recordedWorkspace.id, workspace.issueUrls);
@@ -368,50 +311,8 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
         });
       }
 
-      if (!repositoryData.assignments) {
-        continue;
-      }
-
-      if (typeof repositoryData.assignments.highestPlanId === 'number') {
+      if (typeof repositoryData.assignments?.highestPlanId === 'number') {
         updateHighestPlanId(db, projectId, repositoryData.assignments.highestPlanId);
-      }
-
-      for (const [planUuid, assignment] of Object.entries(repositoryData.assignments.assignments)) {
-        const selectedWorkspacePath = pickMostRecentWorkspacePath(
-          assignment.workspacePaths,
-          workspacesByPath
-        );
-
-        let workspaceId: number | null = null;
-        if (selectedWorkspacePath) {
-          workspaceId = workspaceIdsByPath.get(selectedWorkspacePath) ?? null;
-
-          if (workspaceId === null) {
-            const workspace = getWorkspaceByPath(db, selectedWorkspacePath);
-            workspaceId = workspace?.id ?? null;
-            if (workspaceId !== null) {
-              workspaceIdsByPath.set(selectedWorkspacePath, workspaceId);
-            }
-          }
-        }
-
-        const ownerFromWorkspace =
-          selectedWorkspacePath && assignment.workspaceOwners
-            ? assignment.workspaceOwners[selectedWorkspacePath]
-            : undefined;
-        const claimedByUser = ownerFromWorkspace ?? assignment.users[0] ?? null;
-
-        importAssignment(
-          db,
-          projectId,
-          planUuid,
-          assignment.planId ?? null,
-          workspaceId,
-          claimedByUser,
-          assignment.status,
-          assignment.assignedAt,
-          assignment.updatedAt
-        );
       }
     }
   });

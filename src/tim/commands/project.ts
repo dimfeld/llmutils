@@ -90,7 +90,7 @@ export async function handleProjectDeleteCommand(
   const summary = getProjectDeleteSummary(db, project);
   log(chalk.yellow(`Project ${project.id}: ${project.repository_id}`));
   log(
-    `This will delete ${summary.plans} plans, ${summary.tasks} tasks, ${summary.workspaces} workspaces, ${summary.assignments} assignments, ${summary.permissions} permissions, and ${summary.reviews} reviews.`
+    `This will delete ${summary.plans} plans, ${summary.tasks} tasks, ${summary.workspaces} workspaces, ${summary.permissions} permissions, and ${summary.reviews} reviews.`
   );
 
   const confirmed =

@@ -166,7 +166,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     effectiveBaseBranch: null,
     effectiveBaseBranchSource: null,
     childExternalDependencyStatuses: {},
-    assignment: null,
+    activeWorkspaces: [],
     parent: null,
     prStatuses: [makePrStatusDetail()],
     reviewIssues: undefined,

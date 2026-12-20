@@ -1,95 +1,52 @@
 # Multi-Workspace Workflows with tim
 
-Managing large features often requires multiple active workspaces, or even multiple developers working on the same repository. tim's shared assignments system keeps those workspaces coordinated without forcing everyone to edit the same materialized plan file. This guide explains how assignments work, how to claim plans for specific workspaces and users, and resolve conflicts when they appear.
+Large features often need more than one active workspace. Each workspace is its own checkout of the repository. tim selects a workspace, locks it, and checks out the plan branch there. This guide explains how tim connects plans and workspaces, and how to see which plan is active in each workspace.
 
-## Quick Start
+## Plans and Workspaces
 
-1. **Set your user identity** (recommended):
+tim does not assign a plan to a workspace permanently. The link exists only while the workspace is locked:
 
-   ```bash
-   export TIM_USER="alice"
-   ```
+- `tim agent`, `tim generate`, `tim chat`, and `tim workspace add` record the plan in the `plan_id` column of the workspace and lock the workspace.
+- A plan is **active** in a workspace when the workspace has a valid lock and its `plan_id` names the plan. tim ignores stale locks (for example, a PID lock whose process stopped).
+- When the lock ends, the plan has no link to the workspace. `plan_id` stays as a record of the last use, but tim does not use it to select a workspace.
+- A plan does not go back to the workspace that it used before. Workspace auto-selection uses any free workspace and checks out the plan branch there.
 
-   tim falls back to `USER`, `USERNAME`, or `LOGNAME`, but setting `TIM_USER` keeps names consistent across shells and machines.
+The `assignedTo` plan field (a user name, set with `tim set --assign <user>`) is a different concept. It tells who owns the plan. It does not connect the plan to a workspace.
 
-2. **Clone the repository into multiple workspaces** as needed. Each workspace must be its own git checkout so tim can discover the correct workspace path.
+## Viewing Active Plans
 
-3. **Claim a plan** from the workspace that will execute it:
-
-   ```bash
-   tim assignments claim 42
-   ```
-
-   The claim records:
-   - The plan UUID and (if available) numeric ID
-   - The workspace's absolute path (resolved through symlinks)
-   - The active user identity
-   - Timestamps for when the assignment was created and last updated
-
-   Claims are stored in tim's SQLite database at `~/.config/tim/tim.db`.
-
-4. **Run your normal commands** (`tim agent`, `tim generate`, etc.). When auto-claiming is enabled (the default in the CLI), those commands call the claim workflow automatically before they start work.
-
-5. **Release the plan** when you leave the workspace or finish the task:
-
-   ```bash
-   tim assignments release 42
-   ```
-
-   Use `--reset-status` if you also want to move the plan back to `pending`.
-
-## Viewing Assignments
-
-The assignments database augments the existing plan metadata. Commands read both sources and merge them so workspaces always see the most relevant plans:
-
-- `tim ready` loads plans from SQLite (matching `tim list` behavior) and shows the current workspace's claims plus any unassigned plans. Add `--all`, `--unassigned`, or `--user <name>` to broaden the view.
-- `tim list --assigned` shows only claimed plans. Use `--unassigned` for the inverse.
-- `tim show 42` prints the workspace path, user, and claim timestamps.
-- `tim assignments list` provides a repository-wide overview of every assignment.
-
-Each plan is assigned to a single workspace at a time. If another workspace claims an already-assigned plan, tim prints a warning about reassigning and updates the assignment to the new workspace.
+- `tim ready` shows all ready plans. It marks each plan that is active in a locked workspace (`Active in:` in the list format, the **Active In** column in the table format, and `activeWorkspaces`/`isActive` in JSON).
+- `tim ready --user <name>` and `tim list --user <name>` / `tim list --mine` filter on the `assignedTo` field only.
+- `tim list` shows the active workspace in the **Workspace** column. When the plan is not active, the column shows `assignedTo`.
+- `tim show 42` shows `Active In:` when the plan is active in a locked workspace.
+- `tim workspace list` shows `<planId> (active)` in the **Plan** column of a locked workspace. The JSON output has `activePlanId`.
+- The plan detail page of the web interface shows **Active Workspace** while a workspace is locked for the plan.
 
 ## Working with Multiple Clones
 
-Each clone has its own git root, so the assignment system distinguishes workspaces by their database record. Some tips:
-
-- Always run tim commands from inside the workspace you want to associate with the plan. The CLI captures the current git root when claiming.
-- Symlinks are resolved automatically, ensuring claims stay stable even if the workspace path contains symlinked directories.
-- Claims survive git operations (branch switches, rebases, renames) because they are keyed by the plan UUID, not by filename.
+- Each workspace must be its own git or jj checkout, so that tim can find the correct workspace path.
+- Set `TIM_USER` so that `--mine` and `--assign` use the same user name on all shells and machines. tim falls back to `USER`, `USERNAME`, or `LOGNAME`.
 
 ### Example Workflow
 
 ```bash
-# Workspace A – feature implementation
-cd ~/dev/myapp-feature-a
-tim ready          # shows plans assigned here or unclaimed
-tim assignments claim 10       # mark plan 10 for this workspace
-tim agent 10       # executes and auto-claims if not already claimed
+# See what is ready, and which plans are active in other workspaces
+tim ready
 
-# Workspace B – documentation plan
-cd ~/dev/myapp-feature-b
-tim ready --unassigned
-tim assignments claim docs-uuid
-tim generate --plan docs-uuid
+# Run a plan in any free workspace (auto-selection)
+tim agent 10 --auto-workspace
 
-# Later, release plans when the work is complete
-tim assignments release 10
-tim assignments release docs-uuid --reset-status
+# See which workspace is active for the plan while the agent runs
+tim show 10
+tim workspace list
 ```
-
-## Team Coordination
-
-- Encourage everyone to set `TIM_USER` so claims identify the correct owner.
-- Use `tim ready --user alice` to see all of Alice's active plans regardless of workspace.
-- `tim assignments clean-stale` removes claims that have been idle longer than the configured timeout (defaults to 7 days). Pass `--yes` to skip confirmation.
 
 ## Troubleshooting
 
-| Symptom                                     | Explanation                                                                                                                                                                      | Resolution                                                                                            |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `auto-claim` warnings in tests or scripts   | Auto-claim is disabled unless the CLI enables it.                                                                                                                                | Import `enableAutoClaim()` from `src/tim/assignments/auto_claim.js` if you need it in custom tooling. |
-| Claims point to stale workspaces            | The workspace was deleted or renamed.                                                                                                                                            | Run `tim assignments clean-stale` or release the plan manually.                                       |
-| Plan still appears claimed after completion | tim removes the assignment when the plan status changes to `needs_review`, `review_deferred`, `reviewed`, `done`, or `cancelled`. Workspace locks stay for `needs_review` plans. | Verify the plan reached the correct status; re-run `tim assignments release <plan>` if necessary.     |
+| Symptom                                      | Explanation                                                                         | Resolution                                                      |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| A plan shows as active, but no process runs  | The workspace has a persistent lock.                                                | Run `tim workspace unlock` in that workspace.                   |
+| A plan does not go back to its old workspace | tim selects any free workspace. The old `plan_id` is only a record of the last use. | Run the command from that workspace without `--auto-workspace`. |
 
 ## Workspace Types
 
@@ -261,14 +218,10 @@ Implementation strategy:
 
 ## Related Commands
 
-- `tim assignments claim <plan>` - manually claim a plan
-- `tim assignments release <plan>` - remove the current workspace/user from a claim
 - `tim workspace add` - create a new workspace (or reuse an existing one with `--reuse`)
 - `tim workspace list` - list workspaces with status, name, and description
 - `tim workspace update` - update workspace name and description
 - `tim workspace push` - push a branch/bookmark between workspaces
 - `tim shell-integration` - generate shell function for workspace switching
-- `tim assignments list` - inspect all assignments for the repository
-- `tim assignments clean-stale` - remove claims older than the configured timeout
 
 Refer to the main README for detailed CLI usage and configuration examples.

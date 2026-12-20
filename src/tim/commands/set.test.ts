@@ -14,10 +14,6 @@ vi.mock('../../logging.js', () => ({
   error: vi.fn(),
 }));
 
-vi.mock('../db/assignment.js', () => ({
-  removeAssignment: vi.fn(() => true),
-}));
-
 vi.mock('../assignments/workspace_identifier.js', () => ({
   getRepositoryIdentity: vi.fn(async () => ({
     repositoryId: 'test-repo',
@@ -32,7 +28,6 @@ import type { PlanSchema } from '../planSchema.js';
 import type { TimConfig } from '../configSchema.js';
 import { getShadowPlanPath, materializePlan } from '../plan_materialize.js';
 import { log, warn, error } from '../../logging.js';
-import { removeAssignment } from '../db/assignment.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByPlanId, getPlanByUuid } from '../db/plan.js';
@@ -42,7 +37,6 @@ import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 const logSpy = vi.mocked(log);
 const warnSpy = vi.mocked(warn);
 const errorSpy = vi.mocked(error);
-const removeAssignmentSpy = vi.mocked(removeAssignment);
 const getRepositoryIdentitySpy = vi.mocked(getRepositoryIdentity);
 
 describe('tim set command', () => {
@@ -76,8 +70,6 @@ describe('tim set command', () => {
       remoteUrl: null,
       gitRoot: tempDir,
     });
-
-    removeAssignmentSpy.mockReturnValue(true);
   });
 
   afterEach(async () => {
@@ -168,10 +160,9 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(11, tempDir)).plan;
     expect(updatedPlan.status).toBe('in_progress');
-    expect(removeAssignmentSpy).not.toHaveBeenCalled();
   });
 
-  test('removes assignments when status set to done', async () => {
+  test('sets status to done', async () => {
     const planPath = await createTestPlan(111);
 
     await handleSetCommand(
@@ -184,11 +175,9 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(111, tempDir)).plan;
     expect(updatedPlan.status).toBe('done');
-    expect(removeAssignmentSpy).toHaveBeenCalled();
-    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
-  test('removes assignments when status set to cancelled', async () => {
+  test('sets status to cancelled', async () => {
     const planPath = await createTestPlan(112);
 
     await handleSetCommand(
@@ -201,11 +190,9 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(112, tempDir)).plan;
     expect(updatedPlan.status).toBe('cancelled');
-    expect(removeAssignmentSpy).toHaveBeenCalled();
-    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
-  test('removes assignments when status set to needs_review', async () => {
+  test('sets status to needs_review', async () => {
     const planPath = await createTestPlan(117);
 
     await handleSetCommand(
@@ -218,11 +205,9 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(117, tempDir)).plan;
     expect(updatedPlan.status).toBe('needs_review');
-    expect(removeAssignmentSpy).toHaveBeenCalled();
-    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
-  test('removes assignments when status set to review_deferred', async () => {
+  test('sets status to review_deferred', async () => {
     const planPath = await createTestPlan(117);
 
     await handleSetCommand(
@@ -235,11 +220,9 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(117, tempDir)).plan;
     expect(updatedPlan.status).toBe('review_deferred');
-    expect(removeAssignmentSpy).toHaveBeenCalled();
-    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
-  test('removes assignments when status set to reviewed', async () => {
+  test('sets status to reviewed', async () => {
     const planPath = await createTestPlan(118);
 
     await handleSetCommand(
@@ -252,31 +235,6 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(118, tempDir)).plan;
     expect(updatedPlan.status).toBe('reviewed');
-    expect(removeAssignmentSpy).toHaveBeenCalled();
-    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
-  });
-
-  test('logs warning when assignment removal fails', async () => {
-    // The status does not change, so the write engine does not remove the assignment itself.
-    await createTestPlan(113, { status: 'done' });
-    removeAssignmentSpy.mockImplementationOnce(() => {
-      throw new Error('lock failure');
-    });
-
-    await handleSetCommand(
-      113,
-      {
-        status: 'done',
-      },
-      globalOpts
-    );
-
-    const warnings = warnSpy.mock.calls.map((args) => args[0]);
-    expect(
-      warnings.some((message) =>
-        message.includes('Failed to remove assignment for plan 113: lock failure')
-      )
-    ).toBe(true);
   });
 
   test('marks epic parent done when last incomplete child is set to cancelled and the rest are done', async () => {

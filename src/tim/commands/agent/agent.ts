@@ -67,7 +67,6 @@ import { loadPlansForBoardflowAncestor, moveIssuesToInProgressForAgentRun } from
 import { markParentInProgress } from './parent_plans.js';
 import { SummaryCollector } from '../../summary/collector.js';
 import { writeOrDisplaySummary } from '../../summary/display.js';
-import { autoClaimPlan, isAutoClaimEnabled } from '../../assignments/auto_claim.js';
 import { runUpdateDocs } from '../update-docs.js';
 import { handleReviewCommand } from '../review.js';
 import { sendNotification } from '../../notifications.js';
@@ -788,22 +787,6 @@ export async function timAgent(
       | 'after-completion'
       | 'after-review'
       | 'manual' = options.updateDocs || config.updateDocs?.mode || 'never';
-
-    if (isAutoClaimEnabled() && !isShuttingDown()) {
-      if (planData.uuid) {
-        try {
-          await autoClaimPlan(
-            { plan: planData, uuid: planData.uuid },
-            { cwdForIdentity: currentBaseDir }
-          );
-        } catch (err) {
-          const label = planData.id ?? planData.uuid;
-          warn(`Failed to auto-claim plan ${label}: ${err as Error}`);
-        }
-      } else {
-        warn(`Plan at ${currentPlanFile} is missing a UUID; skipping auto-claim.`);
-      }
-    }
 
     // Initialize execution summary collection
     // Default enabled unless explicitly disabled by CLI or env var

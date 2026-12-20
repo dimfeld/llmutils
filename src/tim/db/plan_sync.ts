@@ -1,6 +1,5 @@
 import * as path from 'node:path';
 import { warn } from '../../logging.js';
-import { removeAssignment } from './assignment.js';
 import { getDatabase } from './database.js';
 import { deletePlan, getPlanByUuid, getPlansByProject, nonSyncedUpsertPlan } from './plan.js';
 import { getOrCreateProject } from './project.js';
@@ -344,13 +343,7 @@ export async function removePlanFromDb(
   }
 
   try {
-    const context = await resolvePlanSyncContext(options);
-    const db = getDatabase();
-    const removeInTransaction = db.transaction((projectId: number, nextPlanUuid: string): void => {
-      deletePlan(db, nextPlanUuid);
-      removeAssignment(db, projectId, nextPlanUuid);
-    });
-    removeInTransaction.immediate(context.projectId, planUuid);
+    deletePlan(getDatabase(), planUuid);
   } catch (error) {
     if (options.throwOnError) {
       throw error;

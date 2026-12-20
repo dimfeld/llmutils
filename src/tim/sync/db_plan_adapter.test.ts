@@ -1,6 +1,5 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { claimAssignment } from '../db/assignment.js';
 import { openDatabase } from '../db/database.js';
 import { getPlanByUuid, getPlanTasksByUuid, upsertPlanInTransaction } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
@@ -86,7 +85,6 @@ beforeEach(async () => {
     tags: ['tag'],
   });
 
-  claimAssignment(db, project.id, PLAN_UUID, 1, null, 'user');
   createReview(db, { projectId: project.id, planUuid: PLAN_UUID });
   db.run(`INSERT INTO pr_status (id, pr_url, owner, repo, pr_number, state, draft, last_fetched_at)
           VALUES (1, 'https://github.com/o/r/pull/1', 'o', 'r', 1, 'open', 0, 'now')`);
@@ -109,7 +107,7 @@ afterEach(() => {
 
 /** The rows that a delete of the plan row also deletes or changes. */
 function readRelatedRows(): unknown[][] {
-  return ['assignment', 'review', 'plan_pr', 'plan_artifact'].map((table) =>
+  return ['review', 'plan_pr', 'plan_artifact'].map((table) =>
     db.query(`SELECT * FROM ${table} WHERE plan_uuid = '${PLAN_UUID}'`).all()
   );
 }
@@ -248,7 +246,7 @@ describe('a write of a plan', () => {
       const plan = getPlanByUuid(db, PLAN_UUID)!;
       expect(Object.entries(plan).filter(([, value]) => value === null)).toEqual([]);
       const relatedRows = readRelatedRows();
-      expect(relatedRows.map((rows) => rows.length)).toEqual([1, 1, 1, 1]);
+      expect(relatedRows.map((rows) => rows.length)).toEqual([1, 1, 1]);
       const taskIds = new Map(
         getPlanTasksByUuid(db, PLAN_UUID).map((task) => [task.uuid, task.id])
       );

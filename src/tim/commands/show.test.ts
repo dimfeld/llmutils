@@ -68,8 +68,8 @@ vi.mock('../plan_display.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../db/assignment.js', () => ({
-  getAssignmentEntriesByProject: vi.fn().mockReturnValue({}),
+vi.mock('../db/workspace_lock.js', () => ({
+  getActiveWorkspacesForPlan: vi.fn().mockReturnValue([]),
 }));
 
 // Now import the module being tested
@@ -81,14 +81,14 @@ import { getDatabase } from '../db/database.js';
 import { getProject, getOrCreateProject } from '../db/project.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { resolvePlan } from '../plan_display.js';
-import { getAssignmentEntriesByProject } from '../db/assignment.js';
+import { getActiveWorkspacesForPlan, type ActivePlanWorkspace } from '../db/workspace_lock.js';
 
 describe('handleShowCommand', () => {
   let tempDir: string;
   let repoDir: string;
   let tasksDir: string;
   let repositoryId: string;
-  let assignmentsData: Record<string, any>;
+  let activeWorkspaces: ActivePlanWorkspace[];
   let dbPlans: any[];
   let dbPlanTasks: any[];
   let dbPlanDependencies: any[];
@@ -112,7 +112,7 @@ describe('handleShowCommand', () => {
     tasksDir = path.join(repoDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
     repositoryId = 'show-tests';
-    assignmentsData = {};
+    activeWorkspaces = [];
     dbPlans = [];
     dbPlanTasks = [];
     dbPlanDependencies = [];
@@ -200,8 +200,7 @@ describe('handleShowCommand', () => {
       return { plan, planPath: path.join(tasksDir, `${plan.id}.plan.md`) };
     });
 
-    const mockGetAssignmentEntriesByProject = vi.mocked(getAssignmentEntriesByProject);
-    mockGetAssignmentEntriesByProject.mockImplementation(() => assignmentsData);
+    vi.mocked(getActiveWorkspacesForPlan).mockImplementation(() => activeWorkspaces);
   });
 
   afterEach(async () => {
@@ -807,81 +806,54 @@ describe('handleShowCommand', () => {
     );
   });
 
-  test('displays workspace and user assignments when present', async () => {
-    const now = new Date().toISOString();
+  test('displays the active workspace when the plan has a locked workspace', async () => {
     const plan = {
       id: 8,
-      uuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      title: 'Assignment Plan',
-      goal: 'Show assignment info',
-      status: 'pending',
+      title: 'Active Plan',
+      goal: 'Show active workspace',
+      status: 'in_progress',
+      assignedTo: 'alice',
       tasks: [],
     };
 
     addDbPlan(plan);
 
-    assignmentsData = {
-      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa': {
+    activeWorkspaces = [
+      {
         planId: 8,
-        workspacePaths: [repoDir],
-        users: ['alice'],
-        status: 'in_progress',
-        assignedAt: now,
-        updatedAt: now,
+        workspaceId: 1,
+        workspacePath: repoDir,
+        lockType: 'persistent',
+        pid: null,
+        hostname: 'test-host',
+        startedAt: new Date().toISOString(),
       },
-    };
+    ];
 
-    const options = {};
-    const command = {
-      parent: {
-        opts: () => ({}),
-      },
-    };
+    await handleShowCommand(8, {}, { parent: { opts: () => ({}) } });
 
-    await handleShowCommand(8, options, command);
-
-    const output = logSpy.mock.calls.map((call) => call[0]).join('\n');
-    const stripped = stripAnsi(output);
-    expect(stripped).toContain('Workspace:');
-    expect(stripped).toContain('Users: alice');
+    expect(vi.mocked(getActiveWorkspacesForPlan)).toHaveBeenCalledWith(expect.anything(), 1, 8);
+    const output = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(output).toContain('Active In: this workspace');
+    expect(output).toContain('Assigned To: alice');
   });
 
-  test('warns when a plan is claimed in multiple workspaces', async () => {
-    const plan = {
+  test('does not display an active workspace when no workspace is locked for the plan', async () => {
+    addDbPlan({
       id: 9,
-      uuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      title: 'Conflicted Plan',
-      goal: 'Warn on conflicts',
+      title: 'Idle Plan',
+      goal: 'No active workspace',
       status: 'pending',
       tasks: [],
-    };
+    });
 
-    addDbPlan(plan);
+    await handleShowCommand(9, {}, { parent: { opts: () => ({}) } });
 
-    assignmentsData = {
-      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': {
-        planId: 9,
-        workspacePaths: [repoDir, path.join(tempDir, 'other-workspace')],
-        users: ['alice', 'bob'],
-        status: 'pending',
-        assignedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-    };
-
-    const options = {};
-    const command = {
-      parent: {
-        opts: () => ({}),
-      },
-    };
-
-    await handleShowCommand(9, options, command);
-
-    expect(warnSpy).toHaveBeenCalled();
+    const output = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(output).not.toContain('Active In:');
   });
 
-  test('falls back to assignedTo when no shared assignment exists', async () => {
+  test('displays assignedTo', async () => {
     const plan = {
       id: 10,
       title: 'Legacy Assignment Plan',
@@ -1038,7 +1010,7 @@ describe('inverse relationships', () => {
     vi.mocked(getDatabase).mockReturnValue(fakeDb as any);
     vi.mocked(getProject).mockReturnValue({ id: 1 } as any);
     vi.mocked(getOrCreateProject).mockReturnValue({ id: 1 } as any);
-    vi.mocked(getAssignmentEntriesByProject).mockReturnValue({});
+    vi.mocked(getActiveWorkspacesForPlan).mockReturnValue([]);
     vi.mocked(loadPlansFromDb).mockImplementation(() => {
       const plans = new Map();
       for (const plan of dbPlans) {

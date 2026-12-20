@@ -4,12 +4,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { claimAssignment } from '$tim/db/assignment.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { createReview } from '$tim/db/review.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
+import { acquireWorkspaceLock } from '$tim/db/workspace_lock.js';
 import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import type { PlanDetail } from './db_queries.js';
 import {
@@ -523,10 +523,12 @@ describe('lib/server/plans_browser', () => {
       expect(result!.planDetail).toMatchObject({
         uuid: 'feature-plan',
         displayStatus: 'in_progress',
-        assignment: {
-          workspacePaths: ['/tmp/workspaces/feature-plan'],
-          users: ['alice'],
-        },
+        activeWorkspaces: [
+          expect.objectContaining({
+            workspacePath: '/tmp/workspaces/feature-plan',
+            lockType: 'persistent',
+          }),
+        ],
         dependencies: [
           expect.objectContaining({
             uuid: 'dependency-done',
@@ -734,7 +736,11 @@ function seedProjects(db: Database, projectId: number, otherProjectId: number): 
     planTitle: 'Feature plan',
   });
 
-  claimAssignment(db, projectId, 'feature-plan', 402, workspace.id, 'alice');
+  acquireWorkspaceLock(db, workspace.id, {
+    lockType: 'persistent',
+    hostname: 'test-host',
+    command: 'tim workspace lock',
+  });
 }
 
 function daysAgo(days: number): string {

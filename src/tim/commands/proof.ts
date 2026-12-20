@@ -8,7 +8,6 @@ import { executePostApplyCommand } from '../actions.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
-import { getAssignmentEntry } from '../db/assignment.js';
 import { getLatestProofRun } from '../db/proof_run.js';
 import { buildTimEnvironmentTemplateContext } from '../environment.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
@@ -152,8 +151,6 @@ export async function handleProofCommand(
   }
 
   const { plan, planPath } = await resolvePlanByUuid(planUuid, repoRoot, { context });
-  const assignment = getAssignmentEntry(getDatabase(), context.projectId, planUuid);
-  const hasConfiguredWorkspace = (assignment?.workspacePaths.length ?? 0) > 0;
 
   let workspacePath = repoRoot;
   let workspacePlanPath = planPath ?? undefined;
@@ -161,8 +158,7 @@ export async function handleProofCommand(
   const epicTip = epicScope
     ? (await prepareEpicTips(epicScope, repoRoot, options.fix === true))[0]
     : undefined;
-  const workspaceMode =
-    epicTip !== undefined || options.autoWorkspace === true || hasConfiguredWorkspace;
+  const workspaceMode = epicTip !== undefined || options.autoWorkspace === true;
 
   await runWithHeadlessAdapterIfEnabled({
     enabled: !isTunnelActive(),

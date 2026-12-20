@@ -9,9 +9,9 @@ import { table } from 'table';
 import { log, warn } from '../../logging.js';
 import { getRepositoryIdentity, getUserIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { getAssignmentEntriesByProject, type AssignmentEntry } from '../db/assignment.js';
 import { getDatabase } from '../db/database.js';
 import { getProject } from '../db/project.js';
+import { getActivePlanWorkspaces } from '../db/workspace_lock.js';
 import {
   formatTagsSummary,
   formatWorkspacePath,
@@ -27,11 +27,8 @@ import { getParentChain, isUnderEpic } from '../utils/hierarchy.js';
 import { normalizeTags } from '../utils/tags.js';
 
 type ListPlan = PlanSchema & {
-  assignmentEntry?: AssignmentEntry;
-  assignedWorkspaces: string[];
-  assignedUsers: string[];
-  isAssigned: boolean;
-  isAssignedHere: boolean;
+  /** Workspaces where the plan is active: locked, with `plan_id` naming the plan. */
+  activeWorkspaces: string[];
 };
 
 type ListSortField = 'title' | 'status' | 'priority' | 'updated' | 'id' | 'created';
@@ -43,10 +40,8 @@ type SortValueInfo = {
 
 interface ListCommandOptions {
   all?: boolean;
-  assigned?: boolean;
   dir?: string;
   epic?: number;
-  here?: boolean;
   mine?: boolean;
   number?: number;
   reverse?: boolean;
@@ -54,7 +49,6 @@ interface ListCommandOptions {
   sort?: ListSortField;
   status?: string[];
   tag?: string[];
-  unassigned?: boolean;
   user?: string;
 }
 
@@ -111,14 +105,6 @@ export async function handleListCommand(
   const globalOpts = command.parent.opts();
   await loadEffectiveConfig(globalOpts.config);
 
-  if (options.assigned && options.unassigned) {
-    throw new Error('Cannot use --assigned and --unassigned together.');
-  }
-
-  if (options.here && (options.assigned || options.unassigned)) {
-    throw new Error('Cannot use --here with --assigned or --unassigned.');
-  }
-
   // Determine directory to search
   const searchDir = options.dir || process.cwd();
 
@@ -135,47 +121,19 @@ export async function handleListCommand(
   }
 
   const db = getDatabase();
-  let assignmentsLookup: Record<string, AssignmentEntry> = {};
   const project = getProject(db, repository.repositoryId);
-  if (project) {
-    assignmentsLookup = getAssignmentEntriesByProject(db, project.id);
-  }
+  const activeWorkspacesByPlan = project
+    ? getActivePlanWorkspaces(db, project.id)
+    : new Map<number, never[]>();
 
   const enrichedPlans = new Map<number, ListPlan>();
   for (const [planId, plan] of plans.entries()) {
-    const assignmentEntry = plan.uuid ? assignmentsLookup[plan.uuid] : undefined;
-    const assignedWorkspaces = Array.from(
-      new Set(
-        (assignmentEntry?.workspacePaths ?? []).filter((workspace): workspace is string =>
-          Boolean(workspace && workspace.trim())
-        )
-      )
-    );
-
-    const assignedUsers = Array.from(
-      new Set(
-        (assignmentEntry?.users ?? []).filter((user): user is string =>
-          Boolean(user && user.trim())
-        )
-      )
-    );
-
-    if (assignedUsers.length === 0 && plan.assignedTo && plan.assignedTo.trim().length > 0) {
-      assignedUsers.push(plan.assignedTo.trim());
-    }
-
-    const fallbackAssigned = assignedWorkspaces.length === 0 && assignedUsers.length > 0;
-
-    const listPlan: ListPlan = {
+    enrichedPlans.set(planId, {
       ...plan,
-      assignmentEntry,
-      assignedWorkspaces,
-      assignedUsers,
-      isAssigned: assignedWorkspaces.length > 0 || fallbackAssigned,
-      isAssignedHere: assignedWorkspaces.includes(repository.gitRoot),
-    };
-
-    enrichedPlans.set(planId, listPlan);
+      activeWorkspaces: (activeWorkspacesByPlan.get(planId) ?? []).map(
+        (workspace) => workspace.workspacePath
+      ),
+    });
   }
 
   // Filter plans based on status
@@ -195,17 +153,9 @@ export async function handleListCommand(
 
   if (userFilter) {
     const normalizedFilter = userFilter.toLowerCase();
-    planArray = planArray.filter((plan) => {
-      if (plan.assignedUsers.some((user) => user.toLowerCase() === normalizedFilter)) {
-        return true;
-      }
-
-      if (plan.assignedTo && plan.assignedTo.toLowerCase() === normalizedFilter) {
-        return true;
-      }
-
-      return false;
-    });
+    planArray = planArray.filter(
+      (plan) => plan.assignedTo?.trim().toLowerCase() === normalizedFilter
+    );
   }
 
   // Filter by search terms if provided
@@ -214,14 +164,6 @@ export async function handleListCommand(
       const title = getCombinedTitleFromSummary(plan).toLowerCase();
       return searchTerms.some((term: string) => title.includes(term.toLowerCase()));
     });
-  }
-
-  if (options.assigned) {
-    planArray = planArray.filter((plan) => plan.isAssigned);
-  } else if (options.unassigned) {
-    planArray = planArray.filter((plan) => !plan.isAssigned);
-  } else if (options.here) {
-    planArray = planArray.filter((plan) => plan.isAssignedHere);
   }
 
   const desiredTags = normalizeTags(options.tag);
@@ -461,8 +403,8 @@ export async function handleListCommand(
     }
 
     const workspaceDisplay = (() => {
-      if (plan.assignedWorkspaces.length > 0) {
-        const formatted = plan.assignedWorkspaces.map((workspace) => {
+      if (plan.activeWorkspaces.length > 0) {
+        const formatted = plan.activeWorkspaces.map((workspace) => {
           const display = formatWorkspacePath(workspace, { currentWorkspace: repository.gitRoot });
           return workspace === repository.gitRoot ? chalk.green(display) : display;
         });
@@ -470,15 +412,11 @@ export async function handleListCommand(
         return rest.length > 0 ? `${first} (+${rest.length})` : first;
       }
 
-      if (plan.assignedUsers.length > 0) {
-        return plan.assignedUsers.join(', ');
-      }
-
       if (plan.assignedTo) {
         return plan.assignedTo;
       }
 
-      return chalk.gray('unassigned');
+      return '-';
     })();
 
     const parentChain = getParentChain(plan, enrichedPlans);

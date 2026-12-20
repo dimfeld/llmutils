@@ -28,7 +28,6 @@ import {
 import { isShuttingDown } from '../../shutdown_state.js';
 import { materializePlan, syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
 import { getCompletionStatus } from '../../plans/plan_state_utils.js';
-import { removePlanAssignment } from '../../assignments/remove_plan_assignment.js';
 
 const FAST_NOOP_BATCH_RETRY_MS = 5 * 60 * 1000;
 const MAX_CONSECUTIVE_FAST_NOOP_BATCH_ITERATIONS = 3;
@@ -756,10 +755,6 @@ Available tasks:\n\n${taskDescriptions}`,
 
         if (isShuttingDown()) {
           break;
-        }
-
-        if (completionStatus === 'done' && planStillCompleteAfterReview && !proofFailuresRemain) {
-          await removePlanAssignment(updatedPlanData, baseDir);
         }
 
         const shouldRunAfterReviewDocs =
