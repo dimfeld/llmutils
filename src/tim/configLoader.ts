@@ -459,6 +459,34 @@ export async function findGlobalConfigPath(): Promise<string | null> {
   return null;
 }
 
+let warnedAboutOldSyncSection = false;
+
+/**
+ * Replaces the old `sync` section with the top-level `nodeId`. The section can have any content.
+ * Only `sync.nodeId` is used, and only when `nodeId` is not set. The config file does not change.
+ */
+function migrateOldSyncSection(config: TimConfig, configPath: string): TimConfig {
+  const { sync, ...rest } = config;
+  if (sync === undefined || sync === null) {
+    return rest;
+  }
+
+  const section = isConfigObject(sync) ? sync : {};
+  const oldNodeId =
+    typeof section.nodeId === 'string' && section.nodeId ? section.nodeId : undefined;
+  const hasOnlyNodeId = oldNodeId !== undefined && Object.keys(section).length === 1;
+  if (!hasOnlyNodeId && !warnedAboutOldSyncSection) {
+    warnedAboutOldSyncSection = true;
+    warn(
+      `Node sync was removed from tim, and the \`sync\` section in ${configPath} has no effect. ` +
+        'Move `sync.nodeId` to the top-level `nodeId` key, and then delete the `sync` section.'
+    );
+  }
+
+  const nodeId = rest.nodeId ?? oldNodeId;
+  return nodeId === undefined ? rest : { ...rest, nodeId };
+}
+
 /**
  * Loads, parses, and validates the tim configuration from a given file path.
  *
@@ -469,7 +497,7 @@ export async function findGlobalConfigPath(): Promise<string | null> {
  */
 export async function loadConfig(
   configPath: string | null,
-  options: { stripSync?: boolean; stripSlack?: boolean; stripGitHubWebhooks?: boolean } = {}
+  options: { stripNodeId?: boolean; stripSlack?: boolean; stripGitHubWebhooks?: boolean } = {}
 ): Promise<TimConfig> {
   if (configPath === null) {
     debugLog('No configuration file specified or found. Using default configuration.');
@@ -499,17 +527,18 @@ export async function loadConfig(
     throw new ConfigParseError(message);
   }
 
-  // Sync, Slack, and GitHub webhook behavior are machine-local: when loading repo/local configs, strip
+  // The node ID, Slack, and GitHub webhook behavior are machine-local: when loading repo/local configs, strip
   // those keys before validation so a misconfigured repo can't break loading
   // and can't smuggle machine-local config into the merge result.
   if (
-    (options.stripSync || options.stripSlack || options.stripGitHubWebhooks) &&
+    (options.stripNodeId || options.stripSlack || options.stripGitHubWebhooks) &&
     parsedYaml &&
     typeof parsedYaml === 'object' &&
     !Array.isArray(parsedYaml)
   ) {
     const configRecord = parsedYaml as Record<string, unknown>;
-    if (options.stripSync) {
+    if (options.stripNodeId) {
+      delete configRecord.nodeId;
       delete configRecord.sync;
     }
     if (options.stripSlack) {
@@ -543,7 +572,7 @@ export async function loadConfig(
 
   debugLog(`Successfully loaded and validated configuration from ${configPath}`);
 
-  return result.data;
+  return migrateOldSyncSection(result.data, configPath);
 }
 
 /**
@@ -579,6 +608,7 @@ let foundConfigs: Map<string, TimConfig> = new Map();
  * Clears the configuration cache. This is primarily for testing purposes.
  */
 export function clearConfigCache(): void {
+  warnedAboutOldSyncSection = false;
   foundConfigs.clear();
 }
 
@@ -612,7 +642,7 @@ function applyReadTimeDefaults(config: TimConfig): TimConfig {
   const defaultSlackDailyDigestTimezone = slackWorkspaces
     ? getDefaultSlackDailyDigestTimezone()
     : undefined;
-  const withSlackDefaults: TimConfig = slackWorkspaces
+  return slackWorkspaces
     ? {
         ...withTopLevelDefaults,
         slack: {
@@ -640,19 +670,6 @@ function applyReadTimeDefaults(config: TimConfig): TimConfig {
         },
       }
     : withTopLevelDefaults;
-
-  if (!withSlackDefaults.sync) {
-    return withSlackDefaults;
-  }
-
-  return {
-    ...withSlackDefaults,
-    sync: {
-      ...withSlackDefaults.sync,
-      disabled: withSlackDefaults.sync.disabled ?? false,
-      offline: withSlackDefaults.sync.offline ?? false,
-    },
-  };
 }
 
 /**
@@ -701,7 +718,7 @@ export async function loadEffectiveConfig(
     const baseConfig = getDefaultConfig();
     const config = configExists
       ? await loadConfig(configPath, {
-          stripSync: !configIsGlobal,
+          stripNodeId: !configIsGlobal,
           stripSlack: !configIsGlobal,
           stripGitHubWebhooks: !configIsGlobal,
         })
@@ -709,9 +726,10 @@ export async function loadEffectiveConfig(
     const localConfigPath = await findLocalConfigPath(configPath);
     let effectiveConfig: TimConfig;
 
-    // sync, Slack, and GitHub webhook config are machine-local and must come only from the global config
+    // The node ID, Slack, and GitHub webhook config are machine-local and must come only from the global config
     // (or an explicit --config pointing at the global file).
-    const machineLocalSync = globalConfig?.sync ?? (configIsGlobal ? config?.sync : undefined);
+    const machineLocalNodeId =
+      globalConfig?.nodeId ?? (configIsGlobal ? config?.nodeId : undefined);
     const machineLocalSlack = globalConfig?.slack ?? (configIsGlobal ? config?.slack : undefined);
     const machineLocalGitHubWebhooks =
       globalConfig?.githubWebhooks ?? (configIsGlobal ? config?.githubWebhooks : undefined);
@@ -729,7 +747,7 @@ export async function loadEffectiveConfig(
     if (localConfigPath) {
       try {
         const localConfig = await loadConfig(localConfigPath, {
-          stripSync: true,
+          stripNodeId: true,
           stripSlack: true,
           stripGitHubWebhooks: true,
         });
@@ -764,11 +782,11 @@ export async function loadEffectiveConfig(
       }
     }
 
-    // Restore machine-local sync from the global config; repo/local configs cannot influence it.
-    if (machineLocalSync !== undefined) {
-      effectiveConfig = { ...effectiveConfig, sync: machineLocalSync };
+    // Restore the machine-local node ID from the global config; repo/local configs cannot influence it.
+    if (machineLocalNodeId !== undefined) {
+      effectiveConfig = { ...effectiveConfig, nodeId: machineLocalNodeId };
     } else {
-      const { sync: _stripped, ...rest } = effectiveConfig;
+      const { nodeId: _stripped, ...rest } = effectiveConfig;
       effectiveConfig = rest as TimConfig;
     }
 

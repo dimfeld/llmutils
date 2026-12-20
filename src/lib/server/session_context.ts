@@ -1,6 +1,5 @@
 import type { SessionManager } from './session_manager.js';
 import type { SessionDiscoveryClient } from './session_discovery.js';
-import type { SyncServiceHandle } from './sync_service.js';
 import type { WebSocketServerHandle } from './ws_server.js';
 import type { AutoRunScheduler } from './auto_run.js';
 import type { PrShepherdMonitor } from './pr_shepherd.js';
@@ -11,6 +10,7 @@ import type { CorrectRunner } from './correct.js';
 import type { BoardflowInboxRunner } from './boardflow_inbox.js';
 import type { BoardflowKbRunner } from './boardflow_kb.js';
 import type { ScheduledTaskRunner } from './scheduled_tasks.js';
+import type { OperationLogPruner } from '$tim/sync/retention.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -42,7 +42,7 @@ interface SessionContextState {
   boardflowInboxRunner: BoardflowInboxRunner | null;
   boardflowKbRunner: BoardflowKbRunner | null;
   scheduledTaskRunner: ScheduledTaskRunner | null;
-  syncService: SyncServiceHandle | null;
+  operationLogPruner: OperationLogPruner | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -69,7 +69,7 @@ function getState(): SessionContextState {
     boardflowInboxRunner: null,
     boardflowKbRunner: null,
     scheduledTaskRunner: null,
-    syncService: null,
+    operationLogPruner: null,
     initPromise: null,
   };
 
@@ -203,12 +203,12 @@ export function setDailyDigestScheduler(
   getState().dailyDigestScheduler = dailyDigestScheduler;
 }
 
-export function getSyncService(): SyncServiceHandle | null {
-  return getState().syncService;
+export function getOperationLogPruner(): OperationLogPruner | null {
+  return getState().operationLogPruner ?? null;
 }
 
-export function setSyncService(syncService: SyncServiceHandle | null): void {
-  getState().syncService = syncService;
+export function setOperationLogPruner(pruner: OperationLogPruner | null): void {
+  getState().operationLogPruner = pruner;
 }
 
 export function getSessionInitPromise(): Promise<SessionManager> | null {

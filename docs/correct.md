@@ -102,7 +102,7 @@ correct:
 - `authors` selects the PRs by author. `tim correct run --author <login>` replaces it for one run.
 - `executor` and `model` are for the group and propose steps. The label step uses the executor for small tasks (`resolveSmallTaskExecutor()`).
 - `agents.reviewer.instructions` and `review.customInstructionsPath` select the reviewer instructions files that a proposal can change.
-- The project setting `correct` (`{ refreshIntervalDays }`, 1 to 365, or null for off) turns on the automatic runs. Set it on the **Corrections** tab of the web interface. It syncs between nodes.
+- The project setting `correct` (`{ refreshIntervalDays }`, 1 to 365, or null for off) turns on the automatic runs. Set it on the **Corrections** tab of the web interface.
 
 ## Runs
 
@@ -130,7 +130,7 @@ A returned class stays in each report until the user decides on it, but it is ne
 
 ## Storage
 
-All state is in the tim database, and is local to the node: `correct_run`, `correct_finding`, `correct_class`, and `correct_class_finding` (`src/tim/db/correct.ts`). See [Repeated review findings](database.md#repeated-review-findings). Plans that `accept` creates sync as usual.
+All state is in the tim database: `correct_run`, `correct_finding`, `correct_class`, and `correct_class_finding` (`src/tim/db/correct.ts`). See [Repeated review findings](database.md#repeated-review-findings).
 
 ## Safety rules
 
@@ -143,6 +143,5 @@ All state is in the tim database, and is local to the node: `correct_run`, `corr
 
 - **Prompt chunks.** The group prompt has a limit of 400,000 characters. When the findings do not fit, they are split into chunks, sorted by category and path. Two single findings of one mistake that are in different chunks are not joined into a new class.
 - **Completion time.** Plans have no completion time, so the last update of the plan at the first check after it was done is used. When a done plan changed before that check, the time is too late, and the class can miss evidence.
-- **More than one node.** The interval syncs, but runs and classes are local. Each node that has a running web server and a primary workspace for the project does its own runs, with its own classes and decisions.
 - **MCP tools.** The Claude agents can have the MCP servers of the user's Claude setup. The allowed tools do not include them, but the permissions in the user's Claude settings can allow them.
 - **Local data.** A run finds only the reviews that the local database has. It does not read from GitHub.

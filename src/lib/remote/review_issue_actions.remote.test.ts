@@ -13,7 +13,7 @@ import { createTaskFromIssue } from '$tim/commands/review.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
-import { setApplyBatchOperationHookForTesting } from '$tim/sync/apply.js';
+import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
@@ -44,13 +44,12 @@ describe('review issue remote actions', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    currentConfig = { sync: { nodeId: '00000000-0000-4000-8000-000000000001' } };
+    currentConfig = { nodeId: '00000000-0000-4000-8000-000000000001' };
     projectId = getOrCreateProject(currentDb, 'repo-review-issue-actions').id;
     ensurePlanCompatibilityColumns();
   });
 
   afterEach(() => {
-    setApplyBatchOperationHookForTesting(null);
     currentDb.close(false);
   });
 
@@ -202,8 +201,7 @@ describe('review issue remote actions', () => {
     expect(tasks[0]?.title).toBe(createTaskFromIssue(issue).title);
   });
 
-  test('convertReviewIssueToTask queues one persistent batch with removal, status, and task operations', async () => {
-    currentConfig = persistentConfig();
+  test('convertReviewIssueToTask applies one batch with removal, status, and task operations', async () => {
     const issue = makeIssue('major', 'bug', 'Queue this issue', 'src/queued.ts', 15);
     seedPlan({
       uuid: '00000000-0000-4000-8000-000000000152',
@@ -217,33 +215,21 @@ describe('review issue remote actions', () => {
       issueIndex: 0,
     });
 
-    expect(queuedOperationRows()).toEqual([
-      {
-        operation_type: 'project.upsert',
-        status: 'queued',
-        batch_id: null,
-      },
+    expect(operationRows()).toEqual([
       {
         operation_type: 'plan.set_scalar',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.add_task',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.remove_list_item',
-        status: 'queued',
         batch_id: expect.any(String),
       },
     ]);
-    const batchIds = new Set(
-      queuedOperationRows()
-        .filter((row) => row.operation_type !== 'project.upsert')
-        .map((row) => row.batch_id)
-    );
+    const batchIds = new Set(operationRows().map((row) => row.batch_id));
     expect(batchIds.size).toBe(1);
     expect(batchIds.has(null)).toBe(false);
   });
@@ -337,8 +323,7 @@ describe('review issue remote actions', () => {
     });
   });
 
-  test('convertAllReviewIssuesToTasks queues one persistent batch with all task additions and removals', async () => {
-    currentConfig = persistentConfig();
+  test('convertAllReviewIssuesToTasks applies one batch with all task additions and removals', async () => {
     const issues = [
       makeIssue('major', 'bug', 'First queued bulk issue', 'src/queued-first.ts', 3),
       makeIssue('minor', 'style', 'Second queued bulk issue', 'src/queued-second.ts', 4),
@@ -354,43 +339,29 @@ describe('review issue remote actions', () => {
       planUuid: '00000000-0000-4000-8000-000000000150',
     });
 
-    expect(queuedOperationRows()).toEqual([
-      {
-        operation_type: 'project.upsert',
-        status: 'queued',
-        batch_id: null,
-      },
+    expect(operationRows()).toEqual([
       {
         operation_type: 'plan.set_scalar',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.add_task',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.add_task',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.remove_list_item',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.remove_list_item',
-        status: 'queued',
         batch_id: expect.any(String),
       },
     ]);
-    const batchIds = new Set(
-      queuedOperationRows()
-        .filter((row) => row.operation_type !== 'project.upsert')
-        .map((row) => row.batch_id)
-    );
+    const batchIds = new Set(operationRows().map((row) => row.batch_id));
     expect(batchIds.size).toBe(1);
     expect(batchIds.has(null)).toBe(false);
   });
@@ -435,11 +406,7 @@ describe('review issue remote actions', () => {
       reviewIssues: [issue],
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw new Error('injected review issue batch failure');
-      }
-    });
+    failOperationAtIndex(currentDb, 0, 'injected review issue batch failure');
 
     await expect(
       invokeCommand(convertReviewIssueToTask, {
@@ -485,15 +452,13 @@ describe('review issue remote actions', () => {
 
     const plan = getPlanByUuid(currentDb, '00000000-0000-4000-8000-000000000155');
     expect(plan?.review_issues).toBeNull();
-    expect(queuedOperationRows()).toEqual([
+    expect(operationRows()).toEqual([
       {
         operation_type: 'plan.remove_list_item',
-        status: 'applied',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.remove_list_item',
-        status: 'applied',
         batch_id: expect.any(String),
       },
     ]);
@@ -507,11 +472,7 @@ describe('review issue remote actions', () => {
       reviewIssues: issues,
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw new Error('injected clear issues batch failure');
-      }
-    });
+    failOperationAtIndex(currentDb, 0, 'injected clear issues batch failure');
 
     await expect(
       invokeCommand(clearReviewIssues, { planUuid: '00000000-0000-4000-8000-000000000102' })
@@ -757,11 +718,7 @@ describe('review issue remote actions', () => {
     });
     linkPlanToPr(currentDb, '00000000-0000-4000-8000-000000000103', prStatus.status.id);
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw new Error('injected review issue task batch failure');
-      }
-    });
+    failOperationAtIndex(currentDb, 0, 'injected review issue task batch failure');
 
     await expect(
       invokeCommand(addReviewIssueToPlanTask, {
@@ -811,8 +768,7 @@ describe('review issue remote actions', () => {
     });
   });
 
-  test('addReviewIssueToPlanTask queues one persistent batch for status and task operations', async () => {
-    currentConfig = persistentConfig();
+  test('addReviewIssueToPlanTask applies one batch for status and task operations', async () => {
     const review = seedReview({
       prUrl: 'https://github.com/example/repo/pull/405',
       branch: 'feature/review-issue-persistent',
@@ -840,30 +796,17 @@ describe('review issue remote actions', () => {
       planUuid: '00000000-0000-4000-8000-000000000153',
     });
 
-    expect(queuedOperationRows()).toEqual([
-      {
-        operation_type: 'project.upsert',
-        status: 'queued',
-        batch_id: null,
-      },
+    expect(operationRows()).toEqual([
       {
         operation_type: 'plan.set_scalar',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.add_task',
-        status: 'queued',
         batch_id: expect.any(String),
       },
     ]);
-    expect(
-      new Set(
-        queuedOperationRows()
-          .filter((row) => row.operation_type !== 'project.upsert')
-          .map((row) => row.batch_id)
-      ).size
-    ).toBe(1);
+    expect(new Set(operationRows().map((row) => row.batch_id)).size).toBe(1);
   });
 
   function seedPlan({
@@ -968,29 +911,17 @@ describe('review issue remote actions', () => {
     }
   }
 
-  function persistentConfig(): TimConfig {
-    return {
-      sync: {
-        role: 'persistent',
-        nodeId: '00000000-0000-4000-8000-000000000001',
-        mainUrl: 'http://127.0.0.1:8124',
-        nodeToken: 'test-token',
-      },
-    };
-  }
-
-  function queuedOperationRows() {
+  function operationRows() {
     return currentDb
       .prepare(
         `
-          SELECT operation_type, status, batch_id
+          SELECT operation_type, batch_id
           FROM sync_operation
-          ORDER BY local_sequence
+          ORDER BY rowid
         `
       )
       .all() as Array<{
       operation_type: string;
-      status: string;
       batch_id: string | null;
     }>;
   }

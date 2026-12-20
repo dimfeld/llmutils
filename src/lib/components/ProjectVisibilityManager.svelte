@@ -10,6 +10,7 @@
     projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import SidebarVisibilityControl from './SidebarVisibilityControl.svelte';
 
   let {
@@ -50,7 +51,7 @@
       });
       await invalidateAll();
     } catch (err) {
-      errorMessage = `Could not update ${displayName(project)}: ${(err as Error).message || 'unknown error'}`;
+      errorMessage = `Could not update ${displayName(project)}: ${extractRemoteErrorMessage(err)}`;
     } finally {
       savingProjectId = null;
     }

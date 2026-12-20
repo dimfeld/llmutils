@@ -16,7 +16,7 @@ export interface DaemonProcessPayload {
 interface DaemonSubprocess {
   pid: number;
   exitCode: number | null;
-  signalCode?: string | null;
+  signalCode?: string | number | null;
   unref(): void;
 }
 
@@ -42,7 +42,7 @@ export interface DaemonProcessDependencies {
 export type DaemonProcessStatus =
   | { state: 'spawned'; pid: number }
   | { state: 'running'; pid: number }
-  | { state: 'exited'; pid: number; exitCode: number | null; signalCode?: string }
+  | { state: 'exited'; pid: number; exitCode: number | null; signalCode?: string | number }
   | { state: 'failed'; error: string };
 
 function wait(delayMs: number): Promise<void> {

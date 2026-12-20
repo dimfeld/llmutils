@@ -266,7 +266,7 @@ export function toPlanDetailView(plan: PlanDetail): PlanDetailView {
       message: artifact.message,
       deletedAt: artifact.deletedAt,
       createdAt: artifact.createdAt,
-      transferState: artifact.transferState,
+      fileExists: artifact.fileExists,
     })),
   };
 }

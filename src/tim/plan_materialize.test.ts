@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { clearAllTimCaches } from '../testing.js';
+import type { TimConfig } from './configSchema.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
 import {
@@ -26,6 +27,7 @@ import {
   syncMaterializedPlan,
   withPlanAutoSync,
 } from './plan_materialize.js';
+import { SyncWriteConflictError } from './sync/errors.js';
 import {
   generatePlanFileContent,
   readPlanFile,
@@ -36,8 +38,8 @@ import {
 import { handleCleanupMaterializedCommand } from './commands/cleanup-materialized.js';
 import { handleMaterializeCommand } from './commands/materialize.js';
 import { handleSyncCommand } from './commands/sync.js';
-import { refreshExistingPrimaryMaterializedPlans } from './materialized_projection_refresh.js';
-import { type CanonicalPlanSnapshot, mergeCanonicalRefresh } from './sync/snapshots.js';
+import { applyOperation } from './sync/apply.js';
+import { markPlanTaskDoneOperation } from './sync/operations.js';
 
 async function initializeGitRepository(repoDir: string): Promise<void> {
   await Bun.$`git init`.cwd(repoDir).quiet();
@@ -177,126 +179,18 @@ describe('tim plan_materialize', () => {
     return { db, project };
   }
 
-  function persistentSyncConfig(nodeId = 'materialize-persistent-node') {
-    return {
-      sync: {
-        role: 'persistent',
-        nodeId,
-        mainUrl: 'http://127.0.0.1:29999',
-        nodeToken: 'secret',
-        offline: true,
-      },
-    } as const;
-  }
-
-  function mainSyncConfig(nodeId = 'materialize-main-node') {
-    return {
-      sync: {
-        role: 'main',
-        nodeId,
-        nodeToken: 'secret',
-        allowedNodes: [],
-      },
-    } as const;
-  }
-
-  function localOperationConfig(nodeId = 'materialize-local-node') {
-    return {
-      sync: {
-        nodeId,
-      },
-    } as const;
-  }
+  const NODE_CONFIG: TimConfig = { nodeId: 'materialize-node' };
 
   function syncOperationRows() {
-    // Exclude the one-time bootstrap project.upsert announcement that
-    // persistent-mode writes queue ahead of a project's first operation;
-    // these tests assert on the plan operations themselves.
     return getDatabase()
-      .prepare(
-        "SELECT operation_type, status, payload FROM sync_operation WHERE operation_type != 'project.upsert' ORDER BY local_sequence"
-      )
-      .all() as Array<{ operation_type: string; status: string; payload: string }>;
+      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY rowid')
+      .all() as Array<{ operation_type: string; payload: string }>;
   }
 
   async function expectShadowMatchesFile(shadowPath: string, planPath: string): Promise<void> {
     expect(stripPlanRevisionMetadataFromContent(await fs.readFile(shadowPath, 'utf8'))).toBe(
       await fs.readFile(planPath, 'utf8')
     );
-  }
-
-  function nullableBoolean(value: number | null): boolean | null {
-    return value === null ? null : Boolean(value);
-  }
-
-  function parseStringArray(value: string | null): string[] | null {
-    return value ? (JSON.parse(value) as string[]) : null;
-  }
-
-  function parseUnknownArray(value: string | null): unknown[] | null {
-    return value ? (JSON.parse(value) as unknown[]) : null;
-  }
-
-  function projectionPlanSnapshot(
-    projectUuid: string,
-    planUuid: string,
-    overrides: Partial<CanonicalPlanSnapshot['plan']> = {}
-  ): CanonicalPlanSnapshot {
-    const db = getDatabase();
-    const row = getPlanByUuid(db, planUuid);
-    if (!row) {
-      throw new Error(`Missing plan ${planUuid}`);
-    }
-    const discoveredFromUuid =
-      row.discovered_from === null
-        ? null
-        : ((
-            db
-              .prepare('SELECT uuid FROM plan WHERE project_id = ? AND plan_id = ?')
-              .get(row.project_id, row.discovered_from) as { uuid: string } | null
-          )?.uuid ?? null);
-    return {
-      type: 'plan',
-      projectUuid,
-      plan: {
-        uuid: row.uuid,
-        planId: row.plan_id,
-        title: row.title,
-        goal: row.goal,
-        note: row.note,
-        details: row.details,
-        status: row.status,
-        priority: row.priority,
-        branch: row.branch,
-        simple: nullableBoolean(row.simple),
-        tdd: nullableBoolean(row.tdd),
-        discoveredFrom: discoveredFromUuid,
-        issue: parseStringArray(row.issue),
-        pullRequest: parseStringArray(row.pull_request),
-        assignedTo: row.assigned_to,
-        baseBranch: row.base_branch,
-        temp: nullableBoolean(row.temp),
-        docs: parseStringArray(row.docs),
-        changedFiles: parseStringArray(row.changed_files),
-        planGeneratedAt: row.plan_generated_at,
-        reviewIssues: parseUnknownArray(row.review_issues),
-        parentUuid: row.parent_uuid,
-        epic: Boolean(row.epic),
-        revision: row.revision,
-        tasks: getPlanTasksByUuid(db, planUuid).map((task) => ({
-          uuid: task.uuid ?? crypto.randomUUID(),
-          title: task.title,
-          description: task.description,
-          done: Boolean(task.done),
-          revision: task.revision,
-        })),
-        dependencyUuids: getPlanDependenciesByUuid(db, planUuid).map(
-          (dependency) => dependency.depends_on_uuid
-        ),
-        tags: getPlanTagsByUuid(db, planUuid).map((tag) => tag.tag),
-        ...overrides,
-      },
-    };
   }
 
   test('materializePlan and materializeRelatedPlans write editable copies with shadows', async () => {
@@ -606,7 +500,7 @@ Details
   });
 
   test('materialized shadows preserve plan and task revisions without dirtying the file', async () => {
-    const { db, project } = await seedProject();
+    await seedProject();
     const planPath = await materializePlan(3, repoDir);
     const shadowPath = getShadowPlanPath(repoDir, 3);
 
@@ -615,23 +509,6 @@ Details
     expect(fileContent).not.toContain('revision:');
     expect(shadowContent).toContain('revision: 1');
     expect(stripPlanRevisionMetadataFromContent(shadowContent)).toBe(fileContent);
-
-    db.prepare('UPDATE plan SET revision = ? WHERE project_id = ? AND plan_id = ?').run(
-      10,
-      project.id,
-      3
-    );
-
-    const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Edited from old revision';
-    await writePlanFile(planPath, editedPlan, { skipDb: true });
-
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
-
-    expect(JSON.parse(syncOperationRows()[0].payload)).toMatchObject({
-      type: 'plan.patch_text',
-      baseRevision: 1,
-    });
   });
 
   test('syncMaterializedPlan with force=true runs the DB sync path', async () => {
@@ -657,11 +534,10 @@ Details
     editedPlan.title = 'Force sync operation test';
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { force: true, config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { force: true, config: NODE_CONFIG });
 
     expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Force sync operation test');
     const rows = syncOperationRows();
-    expect(rows.map((row) => row.status)).toEqual(rows.map(() => 'queued'));
     expect(rows.map((row) => row.operation_type)).toContain('plan.patch_text');
   });
 
@@ -724,111 +600,62 @@ Details
     expect(saved?.goal).toBe('Primary goal');
   });
 
-  test('syncMaterializedPlan queues text patch operations on a persistent node', async () => {
+  test('syncMaterializedPlan applies text patch operations', async () => {
     const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
     const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Persistent file title';
+    editedPlan.title = 'Edited file title';
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rows = syncOperationRows();
-    expect(rows.map((row) => [row.operation_type, row.status])).toEqual([
-      ['plan.patch_text', 'queued'],
-    ]);
+    expect(rows.map((row) => row.operation_type)).toEqual(['plan.patch_text']);
     expect(JSON.parse(rows[0].payload)).toMatchObject({
       type: 'plan.patch_text',
       field: 'title',
       base: 'Primary plan',
-      new: 'Persistent file title',
-      baseRevision: 1,
+      new: 'Edited file title',
     });
-    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Persistent file title');
+    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Edited file title');
   });
 
-  test('syncMaterializedPlan projects queued file edits and re-renders from projection', async () => {
+  test('syncMaterializedPlan applies file edits and renders the file again', async () => {
     const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
     const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Projected materialized title';
+    editedPlan.title = 'Edited materialized title';
     editedPlan.tasks.push({
-      title: 'projected task',
-      description: 'visible before canonical ack',
+      title: 'added task',
+      description: 'added in the file',
       done: false,
     });
     await fs.writeFile(planPath, generatePlanFileContent(editedPlan), 'utf8');
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
-    expect(syncOperationRows().map((row) => [row.operation_type, row.status])).toEqual([
-      ['plan.patch_text', 'queued'],
-      ['plan.add_task', 'queued'],
+    expect(syncOperationRows().map((row) => row.operation_type)).toEqual([
+      'plan.patch_text',
+      'plan.add_task',
     ]);
-    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Projected materialized title');
+    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Edited materialized title');
     expect(
       getPlanTasksByUuid(db, '33333333-3333-4333-8333-333333333333').map((task) => task.title)
-    ).toContain('projected task');
-    expect(
-      (
-        db
-          .prepare('SELECT title FROM plan_canonical WHERE uuid = ?')
-          .get('33333333-3333-4333-8333-333333333333') as { title: string }
-      ).title
-    ).toBe('Primary plan');
-    expect(
-      (
-        db
-          .prepare('SELECT COUNT(*) AS count FROM task_canonical WHERE plan_uuid = ? AND title = ?')
-          .get('33333333-3333-4333-8333-333333333333', 'projected task') as { count: number }
-      ).count
-    ).toBe(0);
+    ).toContain('added task');
 
     const rematerializedPlan = await readPlanFile(planPath);
-    expect(rematerializedPlan.title).toBe('Projected materialized title');
+    expect(rematerializedPlan.title).toBe('Edited materialized title');
     expect(rematerializedPlan.tasks.at(-1)).toMatchObject({
-      title: 'projected task',
-      description: 'visible before canonical ack',
+      title: 'added task',
+      description: 'added in the file',
     });
     expect(rematerializedPlan.tasks.at(-1)?.uuid).toBeDefined();
     await expectShadowMatchesFile(getShadowPlanPath(repoDir, 3), planPath);
   });
 
-  test('materializePlan renders canonical refresh overlaid with pending file edits', async () => {
-    const { db, project } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-
-    const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Pending materialized title';
-    await writePlanFile(planPath, editedPlan, { skipDb: true });
-
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
-    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Pending materialized title');
-
-    mergeCanonicalRefresh(
-      db,
-      projectionPlanSnapshot(project.uuid, '33333333-3333-4333-8333-333333333333', {
-        title: 'Primary plan',
-        priority: 'urgent',
-        revision: 2,
-      })
-    );
-
-    const projectedRow = getPlanByPlanId(db, project.id, 3);
-    expect(projectedRow?.title).toBe('Pending materialized title');
-    expect(projectedRow?.priority).toBe('urgent');
-
-    await materializePlan(3, repoDir);
-
-    const renderedPlan = await readPlanFile(planPath);
-    expect(renderedPlan.title).toBe('Pending materialized title');
-    expect(renderedPlan.priority).toBe('urgent');
-    await expectShadowMatchesFile(getShadowPlanPath(repoDir, 3), planPath);
-  });
-
-  test('syncMaterializedPlan queues new task operations and writes generated task UUIDs back', async () => {
+  test('syncMaterializedPlan writes new task operations and writes generated task UUIDs back', async () => {
     await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
@@ -841,7 +668,7 @@ Details
     await fs.writeFile(planPath, generatePlanFileContent(editedPlan), 'utf8');
     expect((await readPlanFile(planPath)).tasks.at(-1)?.uuid).toBeUndefined();
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rows = syncOperationRows();
     expect(rows.map((row) => row.operation_type)).toEqual(['plan.add_task']);
@@ -858,7 +685,7 @@ Details
     expect(rematerializedPlan.tasks.at(-1)?.uuid).toBe(payload.taskUuid);
   });
 
-  test('syncMaterializedPlan queues task remove, done, and text operations', async () => {
+  test('syncMaterializedPlan writes task remove, done, and text operations', async () => {
     await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
@@ -874,7 +701,7 @@ Details
     editedPlan.tasks = [editedPlan.tasks[0]];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const payloads = syncOperationRows().map((row) => JSON.parse(row.payload));
     expect(payloads.map((payload) => payload.type)).toEqual([
@@ -919,7 +746,7 @@ Details
     };
     await fs.writeFile(planPath, generatePlanFileContent(editedPlan), 'utf8');
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const payloads = syncOperationRows().map((row) => JSON.parse(row.payload));
     const types = payloads.map((payload) => payload.type);
@@ -941,7 +768,7 @@ Details
     expect(persistedFile.tasks[1]?.uuid).not.toBe(secondTaskUuid);
   });
 
-  test('syncMaterializedPlan queues tag and list add/remove operations', async () => {
+  test('syncMaterializedPlan writes tag and list add/remove operations', async () => {
     await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
@@ -962,7 +789,7 @@ Details
     ];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows().map((row) => JSON.parse(row.payload))).toEqual([
       expect.objectContaining({ type: 'plan.remove_tag', tag: 'materialize' }),
@@ -1023,7 +850,7 @@ Details
     editedPlan.docs = ['docs/primary.md', 'docs/primary.md'];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows().map((row) => JSON.parse(row.payload))).toContainEqual(
       expect.objectContaining({
@@ -1047,7 +874,7 @@ Details
     editedPlan.docs = ['docs/primary.md'];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows().map((row) => JSON.parse(row.payload))).toContainEqual(
       expect.objectContaining({
@@ -1076,7 +903,7 @@ Details
     expect(saved?.updated_at).toBe('2024-02-01T00:00:00.000Z');
   });
 
-  test('syncMaterializedPlan applies base tracking locally without queueing sync operations', async () => {
+  test('syncMaterializedPlan applies base tracking without operations', async () => {
     const { db } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
@@ -1085,7 +912,7 @@ Details
     editedPlan.baseChangeId = 'local-base-change';
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows()).toEqual([]);
     const saved = getPlanByUuid(db, '33333333-3333-4333-8333-333333333333');
@@ -1093,21 +920,18 @@ Details
     expect(saved?.base_change_id).toBe('local-base-change');
   });
 
-  test('syncMaterializedPlan on a main node applies ops directly without queuing', async () => {
+  test('syncMaterializedPlan applies operations at once', async () => {
     const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
     const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Main-node title edit';
-    editedPlan.tags = ['main-node-tag'];
+    editedPlan.title = 'Edited title';
+    editedPlan.tags = ['edited-tag'];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: mainSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
-    // Main node applies ops directly — no queued rows
-    expect(syncOperationRows().filter((r) => r.status === 'queued')).toEqual([]);
-    // DB reflects the edit
-    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Main-node title edit');
+    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Edited title');
   });
 
   test('syncMaterializedPlan updates tasks when only the task list changes', async () => {
@@ -1191,7 +1015,7 @@ Details
     editedPlan.status = 'pending';
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: localOperationConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const saved = getPlanByPlanId(db, project.id, 3);
     expect(saved?.title).toBe('Fallback full overwrite title');
@@ -1200,13 +1024,12 @@ Details
     expect(operations.map((row) => row.operation_type)).toEqual(
       expect.arrayContaining(['plan.patch_text', 'plan.set_scalar'])
     );
-    expect(operations.every((row) => row.status === 'applied')).toBe(true);
     expect(await Bun.file(shadowPath).exists()).toBe(true);
     await expectShadowMatchesFile(shadowPath, planPath);
   });
 
   test('syncMaterializedPlan preserves task reorder edits when the shadow file is missing', async () => {
-    const { db } = await seedProject();
+    const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
     await fs.unlink(getShadowPlanPath(repoDir, 3));
 
@@ -1214,11 +1037,27 @@ Details
     editedPlan.tasks = [editedPlan.tasks[1], editedPlan.tasks[0]];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: localOperationConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const savedTasks = getPlanTasksByUuid(db, '33333333-3333-4333-8333-333333333333');
     expect(savedTasks.map((task) => task.uuid)).toEqual(editedPlan.tasks.map((task) => task.uuid));
     expect(savedTasks.map((task) => task.task_index)).toEqual([0, 1]);
+
+    // A later write of a task does not bring the old order back.
+    const write = await markPlanTaskDoneOperation(
+      project.uuid,
+      {
+        planUuid: '33333333-3333-4333-8333-333333333333',
+        taskUuid: savedTasks[1].uuid!,
+        done: !savedTasks[1].done,
+      },
+      { originNodeId: 'node' }
+    );
+    applyOperation(db, write);
+    expect(getPlanTasksByUuid(db, '33333333-3333-4333-8333-333333333333')).toEqual([
+      savedTasks[0],
+      { ...savedTasks[1], done: savedTasks[1].done ? 0 : 1, revision: savedTasks[1].revision + 1 },
+    ]);
   });
 
   test('syncMaterializedPlan uses op-batch DB baseline sync when the shadow file is malformed', async () => {
@@ -1237,7 +1076,7 @@ Details
     editedPlan.updatedAt = '2026-03-28T00:00:00.000Z';
     await writePlanFile(planPath, editedPlan, { skipDb: true, skipUpdatedAt: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: localOperationConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const saved = getPlanByPlanId(db, project.id, 3);
     expect(saved?.title).toBe('Fallback from malformed shadow');
@@ -1402,7 +1241,7 @@ Details
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
     const returnedPath = await syncMaterializedPlan(3, repoDir, {
-      config: persistentSyncConfig(),
+      config: NODE_CONFIG,
     });
 
     expect(returnedPath).toBe(planPath);
@@ -1433,7 +1272,7 @@ Details
     addTagPlan.tags = [...(addTagPlan.tags ?? []), 'x'];
     await fs.writeFile(planPath, generatePlanFileContent(addTagPlan), 'utf8');
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows().map((row) => row.operation_type)).toEqual(['plan.add_tag']);
     expect(await Bun.file(getMaterializedPlanPath(repoDir, 9)).exists()).toBe(false);
@@ -1445,7 +1284,7 @@ Details
     removeTagPlan.tags = (removeTagPlan.tags ?? []).filter((tag) => tag !== 'x');
     await fs.writeFile(planPath, generatePlanFileContent(removeTagPlan), 'utf8');
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rows = syncOperationRows();
     expect(rows.map((row) => row.operation_type)).toEqual(['plan.add_tag', 'plan.remove_tag']);
@@ -1476,7 +1315,7 @@ Details
     ];
     await fs.writeFile(planPath, generatePlanFileContent(editedPlan), 'utf8');
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rematerializedPlan = await readPlanFile(planPath);
     const addedTask = rematerializedPlan.tasks.find((task) => task.title === 'drift task');
@@ -1487,40 +1326,12 @@ Details
     expect(rematerializedPlan.id).toBe(3);
     await expectShadowMatchesFile(shadowPath, planPath);
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     expect(syncOperationRows().map((row) => row.operation_type)).toEqual(['plan.add_task']);
     expect(
       (await readPlanFile(planPath)).tasks.find((task) => task.title === 'drift task')?.uuid
     ).toBe(addedTask?.uuid);
-  });
-
-  test('projection refresh updates the old materialized path after numeric ID drift', async () => {
-    const { db, project } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-    const shadowPath = getShadowPlanPath(repoDir, 3);
-
-    db.prepare(
-      'UPDATE plan SET plan_id = ?, title = ?, revision = ? WHERE project_id = ? AND uuid = ?'
-    ).run(
-      9,
-      'Refreshed through uuid fallback',
-      2,
-      project.id,
-      '33333333-3333-4333-8333-333333333333'
-    );
-
-    const refreshed = refreshExistingPrimaryMaterializedPlans(db, [
-      '33333333-3333-4333-8333-333333333333',
-    ]);
-
-    expect(refreshed).toHaveLength(1);
-    expect(await fs.realpath(refreshed[0])).toBe(await fs.realpath(planPath));
-    expect(await Bun.file(getMaterializedPlanPath(repoDir, 9)).exists()).toBe(false);
-    expect((await readPlanFile(planPath)).id).toBe(3);
-    expect((await readPlanFile(planPath)).title).toBe('Refreshed through uuid fallback');
-    await expectShadowMatchesFile(shadowPath, planPath);
-    expect(await fs.readFile(shadowPath, 'utf8')).toContain('revision: 2');
   });
 
   test('syncMaterializedPlan skips missing shadow dependency references during diff', async () => {
@@ -1534,7 +1345,7 @@ Details
     editedPlan.title = 'Edited while stale dependency ref is gone';
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rows = syncOperationRows();
     expect(rows.map((row) => row.operation_type)).toEqual(['plan.patch_text']);
@@ -1550,13 +1361,9 @@ Details
     const lines = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`);
     const storedDetails = `${lines.join('\n')}\n`;
 
-    // Write the rows directly, because normal writes remove the trailing newline.
+    // Write the row directly, because normal writes remove the trailing newline.
     function setStoredDetails(details: string): void {
-      for (const table of ['plan', 'plan_canonical']) {
-        getDatabase()
-          .prepare(`UPDATE ${table} SET details = ? WHERE uuid = ?`)
-          .run(details, planUuid);
-      }
+      getDatabase().prepare('UPDATE plan SET details = ? WHERE uuid = ?').run(details, planUuid);
     }
 
     async function materializeAndAppend(): Promise<string> {
@@ -1570,7 +1377,7 @@ Details
 
     test.each([
       ['local', undefined],
-      ['persistent', persistentSyncConfig()],
+      ['persistent', NODE_CONFIG],
     ])('appended text syncs in %s mode, and a second sync is a no-op', async (_mode, config) => {
       const planPath = await materializeAndAppend();
 
@@ -1599,21 +1406,90 @@ Details
       );
     });
 
-    test('overlapping edits are still a conflict', async () => {
-      const planPath = await materializeAndAppend();
-      const content = await fs.readFile(planPath, 'utf8');
-      await fs.writeFile(planPath, content.replace('line 12\n', 'line 12 from file\n'));
-      const databaseDetails = storedDetails.replace('line 12\n', 'line 12 from database\n');
-      setStoredDetails(databaseDetails);
+    describe('a conflict between the file and the database', () => {
+      const databaseDetails = storedDetails.replace('line 3\n', 'line 3 from database\n');
 
-      await expect(syncMaterializedPlan(3, repoDir)).rejects.toThrow(
-        /Could not sync materialized plan 3/
-      );
-      expect(getPlanByUuid(getDatabase(), planUuid)?.details).toBe(databaseDetails);
+      /** The file has a new title and a details line that also changed in the database. */
+      async function makeConflict(): Promise<{
+        planPath: string;
+        readFiles: () => Promise<string[]>;
+      }> {
+        const planPath = await materializeAndAppend();
+        const content = await fs.readFile(planPath, 'utf8');
+        await fs.writeFile(
+          planPath,
+          content
+            .replace('title: Primary plan', 'title: Title from file')
+            .replace('line 3\n', 'line 3 from file\n')
+        );
+        setStoredDetails(databaseDetails);
+        const shadowPath = getShadowPlanPath(repoDir, 3);
+        return {
+          planPath,
+          readFiles: () =>
+            Promise.all([planPath, shadowPath].map((file) => fs.readFile(file, 'utf8'))),
+        };
+      }
+
+      function expectDatabaseUnchanged(): void {
+        expect(getPlanByUuid(getDatabase(), planUuid)).toMatchObject({
+          title: 'Primary plan',
+          details: databaseDetails,
+        });
+        expect(syncOperationRows()).toEqual([]);
+      }
+
+      test('applies no edit, keeps the files, and names the plan, the field, and the files', async () => {
+        const { planPath, readFiles } = await makeConflict();
+        const before = await readFiles();
+
+        const error = await syncMaterializedPlan(3, repoDir).catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(SyncWriteConflictError);
+        expect(error).toMatchObject({ reason: 'text_merge_failed', fieldPath: 'details' });
+        const { message } = error as Error;
+        expect(message).toMatch(/^The edits in the file of plan 3 conflict with a later change/);
+        expect(message).toContain('Conflict: The details of plan 3 changed in the same place');
+        expect(message).toContain(`Plan file: ${planPath}`);
+        expect(message).toContain(getShadowPlanPath(repoDir, 3));
+        expect(message).toContain('No edit from the file was applied');
+        expect(await readFiles()).toEqual(before);
+        expect(before[0]).toContain('title: Title from file');
+        expect(before[0]).toContain('line 3 from file');
+        expectDatabaseUnchanged();
+      });
+
+      test('a command that syncs first does not run and does not overwrite the file', async () => {
+        const { readFiles } = await makeConflict();
+        const before = await readFiles();
+        const command = vi.fn();
+
+        await expect(withPlanAutoSync(3, repoDir, command)).rejects.toThrow(SyncWriteConflictError);
+
+        expect(command).not.toHaveBeenCalled();
+        expect(await readFiles()).toEqual(before);
+        expectDatabaseUnchanged();
+      });
+
+      test('the advice in the message works: put the shadow text back, or use --force', async () => {
+        const { planPath } = await makeConflict();
+        const conflicting = await fs.readFile(planPath, 'utf8');
+
+        await fs.writeFile(planPath, conflicting.replace('line 3 from file\n', 'line 3\n'));
+        await syncMaterializedPlan(3, repoDir);
+        const saved = getPlanByUuid(getDatabase(), planUuid);
+        expect(saved?.title).toBe('Title from file');
+        expect(saved?.details).toBe(`${databaseDetails}\nappended text`);
+        expect(await fs.readFile(planPath, 'utf8')).toContain('line 3 from database');
+
+        await fs.writeFile(planPath, conflicting);
+        await syncMaterializedPlan(3, repoDir, { force: true });
+        expect(getPlanByUuid(getDatabase(), planUuid)?.details).toContain('line 3 from file');
+      });
     });
   });
 
-  test('syncMaterializedPlan rolls back a guarded conflict for overlapping text edits', async () => {
+  test('syncMaterializedPlan reports a title that changed in the database and in the file', async () => {
     const { db, project } = await seedProject();
     const planPath = await materializePlan(3, repoDir);
 
@@ -1627,14 +1503,12 @@ Details
     await writePlanFile(planPath, newerPlan, { skipDb: true, skipUpdatedAt: true });
 
     await expect(syncMaterializedPlan(3, repoDir)).rejects.toThrow(
-      /Could not sync materialized plan 3 before applying the command\.[\s\S]*Changed fields detected from the materialized file: title/
+      /Conflict: The title of plan 3 changed in the same place/
     );
 
     const saved = getPlanByPlanId(db, project.id, 3);
     expect(saved?.title).toBe('Older title from DB');
-    expect(
-      (db.prepare('SELECT COUNT(*) AS count FROM sync_conflict').get() as { count: number }).count
-    ).toBe(0);
+    expect(syncOperationRows()).toEqual([]);
   });
 
   test('withPlanAutoSync does not materialize a file when none exists yet', async () => {
@@ -2140,119 +2014,6 @@ Details
     );
   });
 
-  test('mergeCanonicalRefresh refreshes existing primary materialized files from projection', async () => {
-    const { db, project } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-
-    mergeCanonicalRefresh(
-      db,
-      projectionPlanSnapshot(project.uuid, '33333333-3333-4333-8333-333333333333', {
-        title: 'Canonical title after refresh',
-        revision: 10,
-      })
-    );
-
-    expect((await readPlanFile(planPath)).title).toBe('Canonical title after refresh');
-  });
-
-  test('mergeCanonicalRefresh refreshes materialized inbound owners after referenced plan renumber', async () => {
-    const { db, project } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-    expect((await readPlanFile(planPath)).dependencies).toEqual([2]);
-
-    mergeCanonicalRefresh(
-      db,
-      projectionPlanSnapshot(project.uuid, '22222222-2222-4222-8222-222222222222', {
-        planId: 9,
-        revision: 10,
-      })
-    );
-
-    expect(getPlanByUuid(db, '22222222-2222-4222-8222-222222222222')?.plan_id).toBe(9);
-    expect((await readPlanFile(planPath)).dependencies).toEqual([9]);
-  });
-
-  test.each([
-    [
-      'plan_deleted',
-      (projectUuid: string, planUuid: string) =>
-        ({
-          type: 'plan_deleted',
-          projectUuid,
-          planUuid,
-          deletedAt: '2026-05-01T00:00:00.000Z',
-        }) as const,
-    ],
-    [
-      'never_existed',
-      (_projectUuid: string, planUuid: string) =>
-        ({
-          type: 'never_existed',
-          entityKey: `plan:${planUuid}`,
-          targetType: 'plan',
-          planUuid,
-        }) as const,
-    ],
-  ])(
-    'mergeCanonicalRefresh removes primary materialized file and shadow after %s with no local refs',
-    async (_name, snapshotForPlan) => {
-      const { db, project } = await seedProject();
-      const planPath = await materializePlan(3, repoDir);
-      const shadowPath = getShadowPlanPath(repoDir, 3);
-
-      mergeCanonicalRefresh(
-        db,
-        snapshotForPlan(project.uuid, '33333333-3333-4333-8333-333333333333')
-      );
-
-      await expect(fs.access(planPath)).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(fs.access(shadowPath)).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(getPlanByPlanId(db, project.id, 3)).toBeNull();
-    }
-  );
-
-  test('mergeCanonicalRefresh leaves dirty primary materialized files untouched', async () => {
-    const { db, project } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-    const shadowPath = getShadowPlanPath(repoDir, 3);
-
-    const editedPlan = await readPlanFile(planPath);
-    editedPlan.title = 'Unsynced dirty file title';
-    await writePlanFile(planPath, editedPlan, { skipDb: true });
-
-    mergeCanonicalRefresh(
-      db,
-      projectionPlanSnapshot(project.uuid, '33333333-3333-4333-8333-333333333333', {
-        title: 'Canonical title after dirty refresh',
-        revision: 10,
-      })
-    );
-
-    expect(getPlanByPlanId(db, project.id, 3)?.title).toBe('Canonical title after dirty refresh');
-    expect((await readPlanFile(planPath)).title).toBe('Unsynced dirty file title');
-    expect((await readPlanFile(shadowPath)).title).toBe('Primary plan');
-  });
-
-  test('persistent materialized sync does not directly mutate projection for task reorders', async () => {
-    const { db } = await seedProject();
-    const planPath = await materializePlan(3, repoDir);
-    await fs.rm(getShadowPlanPath(repoDir, 3), { force: true });
-
-    const editedPlan = await readPlanFile(planPath);
-    editedPlan.tasks = [...editedPlan.tasks].toReversed();
-    await writePlanFile(planPath, editedPlan, { skipDb: true });
-
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
-
-    expect(
-      getPlanTasksByUuid(db, '33333333-3333-4333-8333-333333333333').map((task) => task.title)
-    ).toEqual(['implement', 'verify']);
-    expect((await readPlanFile(planPath)).tasks.map((task) => task.title)).toEqual([
-      'implement',
-      'verify',
-    ]);
-  });
-
   test('getPlanByPlanId rejects duplicate plan IDs within a project', async () => {
     const { db, project } = await seedProject();
 
@@ -2277,11 +2038,11 @@ Details
     editedPlan.docs = ['docs/batched.md'];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: persistentSyncConfig() });
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
 
     const rows = getDatabase()
       .prepare(
-        "SELECT operation_type, status, batch_id FROM sync_operation WHERE operation_type != 'project.upsert' ORDER BY local_sequence"
+        "SELECT operation_type, batch_id FROM sync_operation WHERE operation_type != 'project.upsert' ORDER BY rowid"
       )
       .all() as Array<{ operation_type: string; status: string; batch_id: string | null }>;
 

@@ -1,55 +1,25 @@
 import type { Database } from 'bun:sqlite';
 import { removeAssignment } from '../db/assignment.js';
-import {
-  deleteCanonicalProjectSettingRow,
-  deleteProjectionProjectSettingRow,
-  writeCanonicalProjectSettingRow,
-  writeProjectionProjectSettingRow,
-} from '../db/project_settings.js';
+import { deleteProjectSetting, setProjectSetting } from '../db/project_settings.js';
 import type { Project } from '../db/project.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
-import { SyncFifoGapError, SyncValidationError } from './errors.js';
-import { FIFO_TERMINAL_OPERATION_STATUSES, getOriginWatermark } from './origin_watermark.js';
-import { sqlPlaceholders } from './statuses.js';
-import { createSyncConflict } from './conflicts.js';
+import type { ApplyOperationOptions, BaseRevisions, ProjectRow } from './apply_types.js';
+import { applyArtifactOperationToDb } from './artifact_operations.js';
+import { DbPlanAdapter } from './db_plan_adapter.js';
+import { planKey, taskKey } from './entity_keys.js';
 import {
-  assertValidEnvelope,
-  type SyncOperationEnvelope,
-  type SyncOperationPayload,
-} from './types.js';
-import type { ApplyOperationOptions, ApplyOperationResult } from './apply_types.js';
-import { ApplyOperationToPreconditionError, applyOperationTo } from './operation_fold.js';
-import { CanonicalPlanAdapter } from './canonical_plan_adapter.js';
-import { createTextMergeConflict, currentBaseRevision } from './apply_conflicts.js';
+  SyncWriteConflictError,
+  SyncWriteRejectedError,
+  type SyncWriteConflictReason,
+} from './errors.js';
 import {
-  applyArtifactOperationToDb,
-  type ArtifactOperationPayload,
-} from './artifact_operations.js';
-import {
-  ConflictAccepted,
-  TERMINAL_OPERATION_STATUSES,
-  conflictBaseValue,
-  conflictFieldPath,
-  conflictIncomingValue,
-  conflictPatch,
-  getOperationByOriginSequence,
-  getOperationRow,
-  getPlan,
-  getTombstone,
-  insertReceivedOperation,
-  insertSequence,
-  isRecoverableTombstonedOperation,
-  markOperationApplied,
-  markOperationConflict,
-  rejectOperation,
-  rejectedResult,
-  resultFromRecordedOperation,
-  targetExists,
-  type Mutation,
-  type ProjectRow,
-  validationError,
-} from './apply_shared.js';
+  ApplyOperationToPreconditionError,
+  applyOperationTo,
+  type ApplyOperationToAdapter,
+} from './operation_fold.js';
 import { deleteProjectStateInTransaction } from './project_delete.js';
+import { hasSyncTombstone, recordSyncTombstone } from './tombstones.js';
+import type { SyncOperationEnvelope, SyncOperationPayload } from './types.js';
 
 // Keep in sync with isWorkCompleteStatus in src/tim/plans/plan_state_utils.ts.
 const ASSIGNMENT_CLEANUP_STATUSES = new Set([
@@ -60,382 +30,163 @@ const ASSIGNMENT_CLEANUP_STATUSES = new Set([
   'cancelled',
 ]);
 
-export function applyOperation(
-  db: Database,
-  envelopeInput: SyncOperationEnvelope,
-  options: ApplyOperationOptions = {}
-): ApplyOperationResult {
-  // Synced ops are limited to tim-owned project/plan/project-setting state. PR caches,
-  // webhooks, sessions, workspaces, locks, launch locks, assignments, materialized
-  // shadow metadata, and git/source history are excluded; touching them here is a bug.
-  const originalPayload = JSON.stringify((envelopeInput as { op: unknown }).op);
-  const envelope = assertValidEnvelope(envelopeInput);
-  const normalizedPayload = JSON.stringify(envelope.op);
-
-  const apply = db.transaction(
-    (nextEnvelope: SyncOperationEnvelope): ApplyOperationResult =>
-      applyOperationInTransaction(db, nextEnvelope, originalPayload, normalizedPayload, options)
-  );
-
-  const priorRow = getOperationRow(db, envelope.operationUuid);
-  const isReplay = !!priorRow && TERMINAL_OPERATION_STATUSES.has(priorRow.status);
-
-  const result = apply.immediate(envelope);
-  if (result.error) {
-    throw result.error;
-  }
-  if (!isReplay && result.status === 'applied' && result.resolvedNumericPlanId !== undefined) {
-    const op = envelope.op;
-    const requested =
-      op.type === 'plan.create' || op.type === 'plan.promote_task' ? op.numericPlanId : undefined;
-    const newPlanUuid =
-      op.type === 'plan.create'
-        ? op.planUuid
-        : op.type === 'plan.promote_task'
-          ? op.newPlanUuid
-          : undefined;
-    if (requested !== undefined && newPlanUuid && requested !== result.resolvedNumericPlanId) {
-      console.log(
-        `[sync] ${op.type} renumbered ${newPlanUuid} from ${requested} to ${result.resolvedNumericPlanId}`
-      );
-    }
-  }
-  return result;
-}
-
+/**
+ * Applies one valid operation in the transaction of the caller. Returns the numeric ID of the
+ * plan that the operation created, if it creates one. Throws `SyncWriteConflictError` or
+ * `SyncWriteRejectedError` when the operation cannot apply; the caller must then roll back.
+ *
+ * Operations change only project, plan, and project setting state. PR caches, webhooks, sessions,
+ * workspaces, locks, launch locks, materialized files, and source history do not belong here.
+ */
 export function applyOperationInTransaction(
   db: Database,
-  nextEnvelope: SyncOperationEnvelope,
-  originalPayload: string,
-  normalizedPayload: string,
-  options: ApplyOperationOptions = {},
-  batchId?: string,
-  batchAtomic = false
-): ApplyOperationResult {
-  const existing = getOperationRow(db, nextEnvelope.operationUuid);
-  if (existing && TERMINAL_OPERATION_STATUSES.has(existing.status)) {
-    return resultFromRecordedOperation(db, existing);
-  }
-
-  if (!existing) {
-    // Check for duplicate localSequence before inserting to avoid SQLiteError from the
-    // UNIQUE(origin_node_id, local_sequence) constraint.
-    const duplicateSeq = getOperationByOriginSequence(
-      db,
-      nextEnvelope.originNodeId,
-      nextEnvelope.localSequence,
-      nextEnvelope.operationUuid
-    );
-    if (duplicateSeq) {
-      throw validationError(
-        nextEnvelope,
-        `localSequence ${nextEnvelope.localSequence} is already used by ${duplicateSeq.operation_uuid}`
-      );
-    }
-    insertReceivedOperation(db, nextEnvelope, normalizedPayload, batchId, batchAtomic);
-  }
-
-  if (nextEnvelope.op.type === 'project.upsert') {
-    const fifoError = checkFifo(db, nextEnvelope);
-    if (fifoError) {
-      return {
-        status: 'deferred',
-        sequenceIds: [],
-        invalidations: [],
-        acknowledged: false,
-        error: fifoError,
-      };
-    }
-    const mutations = applyProjectUpsert(
-      db,
-      nextEnvelope as SyncOperationEnvelope & {
-        op: Extract<SyncOperationPayload, { type: 'project.upsert' }>;
-      }
-    );
-    const sequenceIds = mutations.map(
-      (mutation) => insertSequence(db, nextEnvelope, mutation).sequence
-    );
-    const invalidations = [...new Set(mutations.map((mutation) => mutation.targetKey))];
-    markOperationApplied(db, nextEnvelope.operationUuid, sequenceIds, invalidations);
-    return {
-      status: 'applied',
-      sequenceId: sequenceIds.at(-1),
-      sequenceIds,
-      invalidations,
-      acknowledged: true,
-    };
+  envelope: SyncOperationEnvelope,
+  options: ApplyOperationOptions,
+  baseRevisions: BaseRevisions
+): number | undefined {
+  const { op } = envelope;
+  if (op.type === 'project.upsert') {
+    upsertSyncedProject(db, {
+      uuid: op.projectUuid,
+      repositoryId: op.repositoryId,
+      remoteUrl: op.remoteUrl ?? null,
+      remoteLabel: op.remoteLabel ?? null,
+      highestPlanId: op.highestPlanId ?? 0,
+    });
+    return undefined;
   }
 
   const project = db
     .prepare('SELECT * FROM project WHERE uuid = ?')
-    .get(nextEnvelope.projectUuid) as Project | null;
+    .get(envelope.projectUuid) as Project | null;
+  if (op.type === 'project.delete') {
+    if (project) {
+      deleteProjectStateInTransaction(db, project);
+      recordSyncTombstone(db, {
+        entityType: 'project',
+        entityKey: envelope.targetKey,
+        projectUuid: envelope.projectUuid,
+        deletionOperationUuid: envelope.operationUuid,
+        deletedRevision: null,
+        originNodeId: envelope.originNodeId,
+      });
+    }
+    return undefined;
+  }
   if (!project) {
-    if (nextEnvelope.op.type === 'project.delete') {
-      markOperationApplied(db, nextEnvelope.operationUuid, [], []);
-      return {
-        status: 'applied',
-        sequenceIds: [],
-        invalidations: [],
-        acknowledged: true,
-      };
+    throw rejectedError(envelope, `Unknown project ${envelope.projectUuid}`);
+  }
+
+  if (op.type === 'project_setting.set' || op.type === 'project_setting.delete') {
+    applyProjectSetting(db, project, { ...envelope, op });
+    return undefined;
+  }
+
+  const deletedKey = findDeletedTarget(db, op);
+  if (deletedKey) {
+    if (op.type === 'plan.delete' || op.type === 'plan.remove_task') {
+      return undefined;
     }
-    const error = validationError(nextEnvelope, `Unknown project ${nextEnvelope.projectUuid}`);
-    rejectOperation(db, nextEnvelope.operationUuid, error.message);
-    return rejectedResult(error);
+    throw deletedError(envelope, deletedKey);
   }
 
-  const fifoError = checkFifo(db, nextEnvelope);
-  if (fifoError) {
-    return {
-      status: 'deferred',
-      sequenceIds: [],
-      invalidations: [],
-      acknowledged: false,
-      error: fifoError,
-    };
-  }
-
-  try {
-    const selfTombstone = getTombstone(db, nextEnvelope.targetType, nextEnvelope.targetKey);
-    // Task-scoped ops (anything carrying planUuid) must also honor the owning
-    // plan's tombstone so a task add/edit against a deleted plan is captured
-    // as a recoverable conflict instead of rejected with "Unknown plan".
-    const ownerPlanUuid =
-      'planUuid' in nextEnvelope.op &&
-      nextEnvelope.targetType !== 'plan' &&
-      typeof (nextEnvelope.op as { planUuid?: unknown }).planUuid === 'string'
-        ? (nextEnvelope.op as { planUuid: string }).planUuid
-        : null;
-    const ownerTombstone = ownerPlanUuid ? getTombstone(db, 'plan', `plan:${ownerPlanUuid}`) : null;
-    const tombstone = selfTombstone ?? ownerTombstone;
-    if (tombstone && nextEnvelope.op.type !== 'plan.create' && !targetExists(db, nextEnvelope.op)) {
-      if (nextEnvelope.op.type === 'plan.delete' || nextEnvelope.op.type === 'plan.remove_task') {
-        markOperationApplied(db, nextEnvelope.operationUuid, [], []);
-        return {
-          status: 'applied',
-          sequenceIds: [],
-          invalidations: [],
-          acknowledged: true,
-        };
-      }
-      if (isRecoverableTombstonedOperation(nextEnvelope.op)) {
-        const conflictId = createSyncConflict(db, {
-          envelope: nextEnvelope,
-          originalPayload,
-          normalizedPayload,
-          fieldPath: conflictFieldPath(nextEnvelope.op),
-          baseValue: conflictBaseValue(nextEnvelope.op),
-          incomingValue: conflictIncomingValue(nextEnvelope.op),
-          attemptedPatch: conflictPatch(nextEnvelope.op),
-          currentValue: null,
-          reason: 'tombstoned_target',
-        });
-        markOperationConflict(db, nextEnvelope.operationUuid, conflictId);
-        return {
-          status: 'conflict',
-          sequenceIds: [],
-          invalidations: [],
-          conflictId,
-          conflictReason: `tombstoned_target: ${nextEnvelope.targetKey} was deleted before ${nextEnvelope.op.type} could apply`,
-          acknowledged: true,
-        };
-      }
-      const error = validationError(nextEnvelope, 'Operation targets a tombstoned entity');
-      rejectOperation(db, nextEnvelope.operationUuid, error.message);
-      return rejectedResult(error);
-    }
-
-    let mutations: Mutation[];
-    try {
-      mutations = applyPayload(
-        db,
-        project,
-        nextEnvelope,
-        originalPayload,
-        normalizedPayload,
-        options
-      );
-    } catch (error) {
-      if (error instanceof ConflictAccepted) {
-        return {
-          status: 'conflict',
-          sequenceIds: [],
-          invalidations: [],
-          conflictId: error.conflictId,
-          conflictReason: error.message,
-          acknowledged: true,
-        };
-      }
-      throw error;
-    }
-    const sequenceIds = mutations.map(
-      (mutation) => insertSequence(db, nextEnvelope, mutation).sequence
-    );
-    const invalidations = [...new Set(mutations.map((mutation) => mutation.targetKey))];
-    const resolvedNumericPlanId = resolvedNumericPlanIdForOperation(db, nextEnvelope.op);
-    markOperationApplied(db, nextEnvelope.operationUuid, sequenceIds, invalidations, {
-      resolvedNumericPlanId,
-    });
-    return {
-      status: 'applied',
-      sequenceId: sequenceIds.at(-1),
-      sequenceIds,
-      invalidations,
-      resolvedNumericPlanId,
-      acknowledged: true,
-    };
-  } catch (error) {
-    if (error instanceof SyncValidationError) {
-      rejectOperation(db, nextEnvelope.operationUuid, error.message);
-      return rejectedResult(error);
-    }
-    throw error;
-  }
-}
-
-function checkFifo(db: Database, envelope: SyncOperationEnvelope): SyncFifoGapError | null {
-  const duplicateSequence = getOperationByOriginSequence(
-    db,
-    envelope.originNodeId,
-    envelope.localSequence,
-    envelope.operationUuid
-  );
-  if (duplicateSequence) {
-    throw validationError(
-      envelope,
-      `localSequence ${envelope.localSequence} is already used by ${duplicateSequence.operation_uuid}`
-    );
-  }
-
-  const row = db
-    .prepare(
-      `
-        SELECT MAX(local_sequence) AS max_sequence
-        FROM sync_operation
-        WHERE origin_node_id = ?
-          AND status IN (${sqlPlaceholders(FIFO_TERMINAL_OPERATION_STATUSES)})
-          AND operation_uuid <> ?
-      `
-    )
-    .get(envelope.originNodeId, ...FIFO_TERMINAL_OPERATION_STATUSES, envelope.operationUuid) as {
-    max_sequence: number | null;
-  };
-  // Pruned rows no longer count in MAX(local_sequence); the watermark keeps their floor.
-  const watermark = getOriginWatermark(db, envelope.originNodeId);
-  const maxSequence =
-    row.max_sequence === null && watermark === null
-      ? null
-      : Math.max(row.max_sequence ?? -1, watermark ?? -1);
-  if (maxSequence === null) {
-    // Existing operation constructors/tests have historically started at either
-    // 0 or 1. Once a terminal operation exists, the floor is strict max(seq)+1.
-    if (envelope.localSequence <= 1) {
-      return null;
-    }
-    return new SyncFifoGapError('Sync operation is waiting for earlier localSequence values', {
-      operationUuid: envelope.operationUuid,
-      originNodeId: envelope.originNodeId,
-      localSequence: envelope.localSequence,
-      expectedSequence: 1,
-    });
-  }
-  const expected = maxSequence + 1;
-  if (envelope.localSequence < expected) {
-    throw validationError(
-      envelope,
-      `localSequence ${envelope.localSequence} is below next expected sequence ${expected}`
-    );
-  }
-  if (envelope.localSequence > expected) {
-    return new SyncFifoGapError('Sync operation is waiting for earlier localSequence values', {
-      operationUuid: envelope.operationUuid,
-      originNodeId: envelope.originNodeId,
-      localSequence: envelope.localSequence,
-      expectedSequence: expected,
-    });
-  }
-  return null;
-}
-
-function applyPayload(
-  db: Database,
-  project: Project,
-  envelope: SyncOperationEnvelope,
-  originalPayload: string,
-  normalizedPayload: string,
-  options: ApplyOperationOptions
-): Mutation[] {
-  const op = envelope.op;
   switch (op.type) {
-    case 'plan.create':
-    case 'plan.set_scalar':
-    case 'plan.patch_text':
-    case 'plan.add_task':
-    case 'plan.update_task_text':
-    case 'plan.mark_task_done':
-    case 'plan.remove_task':
-    case 'plan.add_dependency':
-    case 'plan.remove_dependency':
-    case 'plan.add_tag':
-    case 'plan.remove_tag':
-    case 'plan.add_list_item':
-    case 'plan.remove_list_item':
-    case 'plan.delete':
-    case 'plan.set_parent':
-    case 'plan.promote_task':
-      return applyCanonicalPlanPayload(
-        db,
-        project,
-        { ...envelope, op },
-        originalPayload,
-        normalizedPayload,
-        options
-      );
-    case 'project.delete':
-      return applyProjectDelete(db, project, { ...envelope, op });
-    case 'project.upsert':
-      return applyProjectUpsert(db, { ...envelope, op });
-    case 'project_setting.set':
-    case 'project_setting.delete':
-      return applyProjectSetting(
-        db,
-        project,
-        { ...envelope, op },
-        originalPayload,
-        normalizedPayload
-      );
     case 'plan_artifact.attach':
     case 'plan_artifact.soft_delete':
     case 'plan_artifact.restore':
     case 'plan_artifact.hard_delete':
-      return applyArtifactPayload(db, { ...envelope, op });
-    default: {
-      const exhaustive: never = op;
-      return exhaustive;
-    }
+      applyArtifactOperationToDb(db, { ...envelope, op });
+      return undefined;
+    default:
+      applyPlanOperation(db, project, { ...envelope, op }, options, baseRevisions);
+      return createdPlanId(db, op);
   }
 }
 
-function applyProjectUpsert(
+type PlanOperationPayload = Extract<SyncOperationPayload, { type: `plan.${string}` }>;
+
+function applyPlanOperation(
   db: Database,
-  envelope: SyncOperationEnvelope & {
-    op: Extract<SyncOperationPayload, { type: 'project.upsert' }>;
+  project: ProjectRow,
+  envelope: SyncOperationEnvelope & { op: PlanOperationPayload },
+  options: ApplyOperationOptions,
+  baseRevisions: BaseRevisions
+): void {
+  const { op } = envelope;
+  const adapter = new DbPlanAdapter(db, project, envelope);
+  const priorStatus =
+    op.type === 'plan.set_scalar' && op.field === 'status'
+      ? adapter.getPlan(op.planUuid)?.status
+      : null;
+  try {
+    applyOperationTo(adapter, envelope, options, baseRevisions);
+  } catch (error) {
+    if (error instanceof ApplyOperationToPreconditionError) {
+      throw toWriteError(db, adapter, envelope, error);
+    }
+    throw error;
   }
-): Mutation[] {
-  upsertSyncedProject(db, {
-    uuid: envelope.op.projectUuid,
-    repositoryId: envelope.op.repositoryId,
-    remoteUrl: envelope.op.remoteUrl ?? null,
-    remoteLabel: envelope.op.remoteLabel ?? null,
-    highestPlanId: envelope.op.highestPlanId ?? 0,
-  });
-  return [
-    {
-      targetType: envelope.targetType,
-      targetKey: envelope.targetKey,
-      revision: envelope.op.highestPlanId ?? null,
-    },
-  ];
+  if (
+    op.type === 'plan.set_scalar' &&
+    op.field === 'status' &&
+    typeof op.value === 'string' &&
+    priorStatus !== op.value &&
+    ASSIGNMENT_CLEANUP_STATUSES.has(op.value) &&
+    options.cleanupAssignmentsOnStatusChange !== false
+  ) {
+    removeAssignment(db, project.id, op.planUuid);
+  }
+  adapter.flush();
+}
+
+function createdPlanId(db: Database, op: PlanOperationPayload): number | undefined {
+  const planUuid =
+    op.type === 'plan.create'
+      ? op.planUuid
+      : op.type === 'plan.promote_task'
+        ? op.newPlanUuid
+        : undefined;
+  if (!planUuid) {
+    return undefined;
+  }
+  const row = db.prepare('SELECT plan_id FROM plan WHERE uuid = ?').get(planUuid) as {
+    plan_id: number;
+  } | null;
+  return row?.plan_id;
+}
+
+/**
+ * Returns the key of the deleted plan or task that the operation targets. A plan.create can use
+ * the UUID of a deleted plan, and a plan or task that exists again is not deleted.
+ */
+function findDeletedTarget(
+  db: Database,
+  op: Extract<SyncOperationPayload, { type: `plan.${string}` | `plan_artifact.${string}` }>
+): string | null {
+  switch (op.type) {
+    case 'plan.create':
+      return null;
+    case 'plan.promote_task':
+      return isDeleted(db, 'plan', op.newPlanUuid) ? planKey(op.newPlanUuid) : null;
+    case 'plan.add_task':
+    case 'plan.update_task_text':
+    case 'plan.mark_task_done':
+    case 'plan.remove_task':
+      if (isDeleted(db, 'plan', op.planUuid)) {
+        return planKey(op.planUuid);
+      }
+      return isDeleted(db, 'task', op.taskUuid) ? taskKey(op.taskUuid) : null;
+    default:
+      return isDeleted(db, 'plan', op.planUuid) ? planKey(op.planUuid) : null;
+  }
+}
+
+function isDeleted(db: Database, entityType: 'plan' | 'task', uuid: string): boolean {
+  const table = entityType === 'plan' ? 'plan' : 'plan_task';
+  return (
+    hasSyncTombstone(db, entityType, `${entityType}:${uuid}`) &&
+    db.prepare(`SELECT 1 FROM ${table} WHERE uuid = ?`).get(uuid) === null
+  );
 }
 
 export function upsertSyncedProject(
@@ -455,9 +206,8 @@ export function upsertSyncedProject(
     .prepare('SELECT * FROM project WHERE repository_id = ?')
     .get(input.repositoryId) as Project | null;
   if (byUuid && byRepository && byUuid.id !== byRepository.id) {
-    throw new SyncValidationError(
-      `Project UUID ${input.uuid} and repository ${input.repositoryId} refer to different local projects`,
-      { issues: [] }
+    throw new SyncWriteRejectedError(
+      `Project UUID ${input.uuid} and repository ${input.repositoryId} refer to different local projects`
     );
   }
   const existing = byUuid ?? byRepository;
@@ -504,100 +254,9 @@ export function upsertSyncedProject(
     .prepare('SELECT * FROM project WHERE uuid = ?')
     .get(input.uuid) as Project | null;
   if (!project) {
-    throw new SyncValidationError(`Failed to upsert synced project ${input.uuid}`, { issues: [] });
+    throw new Error(`Project ${input.uuid} was not found after the upsert`);
   }
   return project;
-}
-
-function applyArtifactPayload(
-  db: Database,
-  envelope: SyncOperationEnvelope & { op: ArtifactOperationPayload }
-): Mutation[] {
-  return applyArtifactOperationToDb(db, envelope, { recordTombstone: true });
-}
-
-function applyProjectDelete(
-  db: Database,
-  project: Project,
-  envelope: SyncOperationEnvelope & {
-    op: Extract<SyncOperationPayload, { type: 'project.delete' }>;
-  }
-): Mutation[] {
-  deleteProjectStateInTransaction(db, project);
-  return [{ targetType: envelope.targetType, targetKey: envelope.targetKey, revision: null }];
-}
-
-function applyCanonicalPlanPayload(
-  db: Database,
-  project: ProjectRow,
-  envelope: SyncOperationEnvelope,
-  originalPayload: string,
-  normalizedPayload: string,
-  options: ApplyOperationOptions
-): Mutation[] {
-  const adapter = new CanonicalPlanAdapter(db, project, envelope);
-  const priorStatus =
-    envelope.op.type === 'plan.set_scalar' && envelope.op.field === 'status'
-      ? adapter.getPlan(envelope.op.planUuid)?.status
-      : null;
-  try {
-    const mutations = applyOperationTo(adapter, envelope, options);
-    if (
-      envelope.op.type === 'plan.set_scalar' &&
-      envelope.op.field === 'status' &&
-      typeof envelope.op.value === 'string' &&
-      priorStatus !== envelope.op.value &&
-      ASSIGNMENT_CLEANUP_STATUSES.has(envelope.op.value) &&
-      options.cleanupAssignmentsOnStatusChange !== false
-    ) {
-      removeAssignment(db, project.id, envelope.op.planUuid);
-    }
-    adapter.flush();
-    return [...mutations, ...adapter.extraMutations()];
-  } catch (error) {
-    if (error instanceof ApplyOperationToPreconditionError) {
-      if (error.code === 'text_merge_failed') {
-        const conflictId = createTextMergeConflict(
-          db,
-          adapter,
-          envelope,
-          originalPayload,
-          normalizedPayload
-        );
-        markOperationConflict(db, envelope.operationUuid, conflictId);
-        throw new ConflictAccepted(
-          conflictId,
-          `text_merge_failed: ${envelope.op.type} could not merge concurrent changes to ${conflictFieldPath(envelope.op) ?? envelope.targetKey}`
-        );
-      }
-      if (error.code === 'stale_revision') {
-        const currentValue = currentBaseRevision(adapter, envelope.op);
-        if (currentValue !== null) {
-          const conflictId = createSyncConflict(db, {
-            envelope,
-            originalPayload,
-            normalizedPayload,
-            fieldPath: conflictFieldPath(envelope.op),
-            baseValue:
-              'baseRevision' in envelope.op && typeof envelope.op.baseRevision === 'number'
-                ? envelope.op.baseRevision
-                : null,
-            incomingValue: conflictIncomingValue(envelope.op),
-            attemptedPatch: conflictPatch(envelope.op),
-            currentValue,
-            reason: 'stale_revision',
-          });
-          markOperationConflict(db, envelope.operationUuid, conflictId);
-          throw new ConflictAccepted(
-            conflictId,
-            `stale_revision: ${envelope.op.type} expected revision ${'baseRevision' in envelope.op ? envelope.op.baseRevision : 'unknown'}, current revision is ${currentValue}`
-          );
-        }
-      }
-      throw validationError(envelope, error.message);
-    }
-    throw error;
-  }
 }
 
 function applyProjectSetting(
@@ -605,89 +264,141 @@ function applyProjectSetting(
   project: ProjectRow,
   envelope: SyncOperationEnvelope & {
     op: Extract<SyncOperationPayload, { type: 'project_setting.set' | 'project_setting.delete' }>;
-  },
-  originalPayload: string,
-  normalizedPayload: string
-): Mutation[] {
+  }
+): void {
+  const { op } = envelope;
   const row = db
-    .prepare(
-      'SELECT setting, value, revision FROM project_setting WHERE project_id = ? AND setting = ?'
-    )
-    .get(project.id, envelope.op.setting) as { value: string; revision: number } | null;
-  if (envelope.op.type === 'project_setting.delete') {
-    if (!row) {
-      return [];
-    }
-    if (envelope.op.baseRevision !== undefined && envelope.op.baseRevision !== row.revision) {
-      return staleSettingConflict(db, envelope, originalPayload, normalizedPayload, row.value);
-    }
-    deleteCanonicalProjectSettingRow(db, project.id, envelope.op.setting);
-    deleteProjectionProjectSettingRow(db, project.id, envelope.op.setting);
-    return [
-      {
-        targetType: envelope.targetType,
-        targetKey: envelope.targetKey,
-        revision: row.revision + 1,
-      },
-    ];
+    .prepare('SELECT value, revision FROM project_setting WHERE project_id = ? AND setting = ?')
+    .get(project.id, op.setting) as { value: string; revision: number } | null;
+  // A write that gives the value that the setting already has is not a conflict.
+  if (op.type === 'project_setting.delete' ? !row : row?.value === JSON.stringify(op.value)) {
+    return;
   }
-  const nextValue = JSON.stringify(envelope.op.value);
-  if (row?.value === nextValue) {
-    return [];
+  if (row && op.baseRevision !== undefined && op.baseRevision !== row.revision) {
+    throw conflictError(
+      envelope,
+      'stale_revision',
+      `The project setting "${op.setting}" changed after it was read, so nothing was saved. ` +
+        'Load the current value and try again.'
+    );
   }
-  if (row && envelope.op.baseRevision !== undefined && envelope.op.baseRevision !== row.revision) {
-    return staleSettingConflict(db, envelope, originalPayload, normalizedPayload, row.value);
+  if (op.type === 'project_setting.delete') {
+    deleteProjectSetting(db, project.id, op.setting);
+    return;
   }
-  const nextRevision = (row?.revision ?? 0) + 1;
-  writeCanonicalProjectSettingRow(db, project.id, envelope.op.setting, envelope.op.value, {
-    revision: nextRevision,
+  setProjectSetting(db, project.id, op.setting, op.value, {
     updatedByNode: envelope.originNodeId,
   });
-  writeProjectionProjectSettingRow(db, project.id, envelope.op.setting, envelope.op.value, {
-    updatedByNode: envelope.originNodeId,
-  });
-  return [
-    { targetType: envelope.targetType, targetKey: envelope.targetKey, revision: nextRevision },
-  ];
 }
 
-function staleSettingConflict(
+function toWriteError(
   db: Database,
-  envelope: SyncOperationEnvelope,
-  originalPayload: string,
-  normalizedPayload: string,
-  currentValue: string
-): never {
-  const op = envelope.op as Extract<
-    SyncOperationPayload,
-    { type: 'project_setting.set' | 'project_setting.delete' }
-  >;
-  const conflictId = createSyncConflict(db, {
+  adapter: ApplyOperationToAdapter,
+  envelope: SyncOperationEnvelope & { op: PlanOperationPayload },
+  error: ApplyOperationToPreconditionError
+): SyncWriteConflictError | SyncWriteRejectedError {
+  switch (error.code) {
+    case 'text_merge_failed':
+    case 'stale_revision':
+      return conflictError(
+        envelope,
+        error.code,
+        `${describeConflict(adapter, envelope.op)} Nothing was applied.`,
+        error
+      );
+    case 'unknown_entity': {
+      const [entityType, uuid] = (error.entityKey ?? '').split(':');
+      if ((entityType === 'plan' || entityType === 'task') && isDeleted(db, entityType, uuid)) {
+        return deletedError(envelope, `${entityType}:${uuid}`);
+      }
+      return rejectedError(envelope, error.message, error);
+    }
+    default:
+      return rejectedError(envelope, error.message, error);
+  }
+}
+
+function describeConflict(adapter: ApplyOperationToAdapter, op: PlanOperationPayload): string {
+  const planLabel = (planUuid: string): string =>
+    `${adapter.getPlan(planUuid)?.plan_id ?? planUuid}`;
+  const taskLabel = (planUuid: string, taskUuid: string): string =>
+    `"${adapter.getTaskByUuid(taskUuid)?.title ?? taskUuid}" of plan ${planLabel(planUuid)}`;
+  const overlap = 'changed in the same place as this edit, so the two changes cannot be merged.';
+
+  switch (op.type) {
+    case 'plan.patch_text':
+      return `The ${op.field} of plan ${planLabel(op.planUuid)} ${overlap}`;
+    case 'plan.update_task_text':
+      return `The ${op.field} of task ${taskLabel(op.planUuid, op.taskUuid)} ${overlap}`;
+    case 'plan.remove_task':
+      return `Task ${taskLabel(op.planUuid, op.taskUuid)} changed after it was read, so it was not removed.`;
+    case 'plan.delete':
+      return `Plan ${planLabel(op.planUuid)} changed after it was read, so it was not deleted.`;
+    case 'plan.promote_task':
+      return `Plan ${planLabel(op.sourcePlanUuid)} changed after it was read, so its task was not promoted.`;
+    case 'plan.set_parent':
+      return `The parent of plan ${planLabel(op.planUuid)} changed after it was read, so the new parent was not set.`;
+    default:
+      return `The target of ${op.type} changed after it was read.`;
+  }
+}
+
+function conflictFieldPath(op: SyncOperationPayload): string | undefined {
+  switch (op.type) {
+    case 'plan.set_scalar':
+    case 'plan.patch_text':
+    case 'plan.update_task_text':
+      return op.field;
+    case 'plan.add_list_item':
+    case 'plan.remove_list_item':
+      return op.list;
+    case 'plan.add_task':
+    case 'plan.mark_task_done':
+    case 'plan.remove_task':
+      return 'tasks';
+    case 'plan.set_parent':
+      return 'parent';
+    case 'project_setting.set':
+    case 'project_setting.delete':
+      return op.setting;
+    default:
+      return undefined;
+  }
+}
+
+function deletedError(envelope: SyncOperationEnvelope, deletedKey: string): SyncWriteConflictError {
+  const [entityType, uuid] = deletedKey.split(':');
+  return conflictError(
     envelope,
-    originalPayload,
-    normalizedPayload,
-    fieldPath: op.setting,
-    baseValue: op.baseRevision,
-    incomingValue: op.type === 'project_setting.set' ? op.value : null,
-    currentValue,
-    reason: 'stale_revision',
-  });
-  markOperationConflict(db, envelope.operationUuid, conflictId);
-  throw new ConflictAccepted(
-    conflictId,
-    `stale_revision: ${envelope.op.type} for project setting ${op.setting} expected revision ${op.baseRevision}, current value is ${currentValue}`
+    'deleted',
+    `The ${entityType} ${uuid} was deleted, so this change was not applied.`
   );
 }
 
-function resolvedNumericPlanIdForOperation(
-  db: Database,
-  op: SyncOperationPayload
-): number | undefined {
-  if (op.type === 'plan.create') {
-    return getPlan(db, op.planUuid)?.plan_id;
-  }
-  if (op.type === 'plan.promote_task') {
-    return getPlan(db, op.newPlanUuid)?.plan_id;
-  }
-  return undefined;
+function conflictError(
+  envelope: SyncOperationEnvelope,
+  reason: SyncWriteConflictReason,
+  message: string,
+  cause?: unknown
+): SyncWriteConflictError {
+  return new SyncWriteConflictError(message, {
+    operationUuid: envelope.operationUuid,
+    targetKey: envelope.targetKey,
+    operationType: envelope.op.type,
+    fieldPath: conflictFieldPath(envelope.op),
+    reason,
+    cause,
+  });
+}
+
+function rejectedError(
+  envelope: SyncOperationEnvelope,
+  message: string,
+  cause?: unknown
+): SyncWriteRejectedError {
+  return new SyncWriteRejectedError(message, {
+    operationUuid: envelope.operationUuid,
+    targetKey: envelope.targetKey,
+    cause,
+  });
 }

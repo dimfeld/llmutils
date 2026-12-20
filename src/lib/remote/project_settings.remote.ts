@@ -12,6 +12,7 @@ import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import { getProjectById } from '$tim/db/project.js';
 import { deleteProjectSettingOperation, setProjectSettingOperation } from '$tim/sync/operations.js';
+import { SyncWriteConflictError } from '$tim/sync/errors.js';
 import {
   beginSyncBatch,
   getProjectUuidForId,
@@ -103,6 +104,14 @@ function validateProjectSettingUpdate(
   };
 }
 
+/** Shows the message of a conflict in the UI. SvelteKit hides the message of other errors. */
+function throwSettingWriteError(caughtError: unknown): never {
+  if (caughtError instanceof SyncWriteConflictError) {
+    error(409, caughtError.message);
+  }
+  throw caughtError;
+}
+
 export const updateProjectSetting = command(
   updateSettingSchema,
   async ({ projectId, setting, value, baseRevision }) => {
@@ -117,25 +126,28 @@ export const updateProjectSetting = command(
       };
     }
 
-    if (validatedUpdate.clear) {
-      await writeProjectSettingDelete(
-        db,
-        config,
-        projectId,
-        validatedUpdate.setting,
-        validatedUpdate.baseRevision
-      );
-      return;
+    try {
+      if (validatedUpdate.clear) {
+        await writeProjectSettingDelete(
+          db,
+          config,
+          projectId,
+          validatedUpdate.setting,
+          validatedUpdate.baseRevision
+        );
+      } else {
+        await writeProjectSettingSet(
+          db,
+          config,
+          projectId,
+          validatedUpdate.setting,
+          validatedUpdate.value,
+          validatedUpdate.baseRevision
+        );
+      }
+    } catch (caughtError) {
+      throwSettingWriteError(caughtError);
     }
-
-    await writeProjectSettingSet(
-      db,
-      config,
-      projectId,
-      validatedUpdate.setting,
-      validatedUpdate.value,
-      validatedUpdate.baseRevision
-    );
   }
 );
 
@@ -161,7 +173,6 @@ export const updateProjectSettings = command(
     const projectUuid = getProjectUuidForId(db, projectId);
     const batch = await beginSyncBatch(db, config, {
       reason: 'project_settings_update',
-      atomic: true,
     });
     for (const nextSetting of validatedUpdates) {
       if (nextSetting.clear) {
@@ -191,6 +202,10 @@ export const updateProjectSettings = command(
       );
     }
 
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (caughtError) {
+      throwSettingWriteError(caughtError);
+    }
   }
 );

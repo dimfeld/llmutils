@@ -48,7 +48,6 @@ describe('tim artifact add command', () => {
       planUuid: '22222222-2222-4222-8222-222222222222',
       projectUuid: context.projectUuid,
       message: 'tim-proof:run log',
-      transferState: null,
       fileExists: null,
     });
     expect(payload.uuid).toEqual(expect.any(String));

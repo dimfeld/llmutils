@@ -553,6 +553,8 @@ export function createStubPlanFromIssue(
 
   const stubPlan: PlanWithLegacyMetadata = {
     id: planId,
+    // The writers use the UUID, not the numeric ID, to know that this is a new plan.
+    uuid: crypto.randomUUID(),
     title: issueData.issue.title,
     details: issueData.plan,
     status: 'pending',

@@ -21,6 +21,7 @@ import {
   type SessionExecutorLifecycle,
 } from '../../../common/session_process_control.js';
 import type { ProcessId, SessionProcessUpdate } from '../../../common/session_process.js';
+import type { ProcessExitSignal } from '../../../common/process.js';
 import {
   CodexDynamicToolsCompatibilityError,
   type CodexDynamicToolDefinition,
@@ -109,7 +110,7 @@ export interface ConnectionOptions {
   onGracefulEnd?: () => void;
   onNotification?: (method: string, params: unknown) => void;
   onServerRequest?: (method: string, id: number, params: unknown) => Promise<unknown>;
-  onExit?: (info: { exitCode: number; signal?: NodeJS.Signals }) => void;
+  onExit?: (info: { exitCode: number; signal?: ProcessExitSignal }) => void;
 }
 
 interface PendingRequest {

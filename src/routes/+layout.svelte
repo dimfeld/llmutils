@@ -29,7 +29,6 @@
   import { getBoardflowInboxDot } from '$lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '$lib/components/RateLimitIndicator.svelte';
   import TrunkChatButton from '$lib/components/TrunkChatButton.svelte';
-  import SyncIndicator from '$lib/components/SyncIndicator.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Search from '@lucide/svelte/icons/search';
@@ -276,7 +275,6 @@
           <Tooltip.Content sideOffset={8}>Search (Cmd/Ctrl+K)</Tooltip.Content>
         </Tooltip.Root>
         <InboxIndicator />
-        <SyncIndicator />
         <RateLimitIndicator />
         <!-- On small screens these two are in the More menu of the bottom bar. -->
         <Tooltip.Root>

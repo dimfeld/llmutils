@@ -1,8 +1,13 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { runMigrations } from '$tim/db/migrations.js';
 import type { CorrectRunRow } from '$tim/db/correct.js';
 import type { CorrectRunnerOptions } from './correct.js';
 import type { ScheduledTaskRunnerOptions } from './scheduled_tasks.js';
+import type { SessionDiscoveryClient } from './session_discovery.js';
+import type { SessionManager } from './session_manager.js';
+import type { WebSocketServerHandle } from './ws_server.js';
 
 describe('hooks.server init', () => {
   const sessionShutdownKey = Symbol.for('tim.web.sessionShutdown');
@@ -22,8 +27,10 @@ describe('hooks.server init', () => {
     (sessionContext.setWebSocketServerHandle as unknown as (server: null) => void)(null);
     sessionContext.setSessionDiscoveryClient(null);
     sessionContext.setWebhookPoller(null);
+    sessionContext.setSlackNotifier(null);
     sessionContext.setDailyDigestScheduler(null);
-    sessionContext.setSyncService(null);
+    sessionContext.getOperationLogPruner()?.stop();
+    sessionContext.setOperationLogPruner(null);
     sessionContext.setSessionInitPromise(null);
     const globalState = globalThis as typeof globalThis & {
       [sessionShutdownKey]?: { cleanup: (() => void) | null };
@@ -40,8 +47,10 @@ describe('hooks.server init', () => {
     (sessionContext.setWebSocketServerHandle as unknown as (server: null) => void)(null);
     sessionContext.setSessionDiscoveryClient(null);
     sessionContext.setWebhookPoller(null);
+    sessionContext.setSlackNotifier(null);
     sessionContext.setDailyDigestScheduler(null);
-    sessionContext.setSyncService(null);
+    sessionContext.getOperationLogPruner()?.stop();
+    sessionContext.setOperationLogPruner(null);
     sessionContext.setSessionInitPromise(null);
     const globalState = globalThis as typeof globalThis & {
       [sessionShutdownKey]?: { cleanup: (() => void) | null };
@@ -54,7 +63,8 @@ describe('hooks.server init', () => {
     vi.doUnmock('$lib/server/auto_run.js');
     vi.doUnmock('$lib/server/daily_digest.js');
     vi.doUnmock('$lib/server/session_discovery.js');
-    vi.doUnmock('$lib/server/sync_service.js');
+    vi.doUnmock('$lib/server/slack_notifier.js');
+    vi.doUnmock('$tim/sync/retention.js');
     vi.doUnmock('$lib/server/webhook_poller.js');
     vi.doUnmock('$lib/server/ws_server.js');
   });
@@ -289,7 +299,6 @@ describe('hooks.server init', () => {
     const sessionContext = await import('./session_context.js');
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
     (sessionContext.setWebSocketServerHandle as unknown as (server: null) => void)(null);
-    sessionContext.setSyncService(null);
     sessionContext.setSessionInitPromise(null);
 
     const hooksReloaded = await import('../../hooks.server.js');
@@ -486,269 +495,134 @@ describe('hooks.server init', () => {
     expect(sessionContext.getWebhookPoller()).toBeNull();
   });
 
-  test('HMR re-init starts sync service when config becomes enabled after initial disabled init', async () => {
-    const config = { sync: { role: 'main', nodeId: 'main-node' } };
-    const db = { fake: true };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db });
-    const syncServiceHandle = {
-      role: 'main' as const,
-      port: 8124,
-      hostname: '127.0.0.1',
-      stop: vi.fn(),
-    };
-    const startSyncService = vi.fn().mockResolvedValue(syncServiceHandle);
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-    const onSpy = vi.spyOn(process, 'on');
+  describe('operation log pruner', () => {
+    const OLD = '2000-01-01T00:00:00.000Z';
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
-    }));
-
-    const sessionContext = await import('./session_context.js');
-    const fakeManager = {} as any;
-    sessionContext.setSessionInitPromise(Promise.resolve(fakeManager));
-    sessionContext.setSyncService(null);
-
-    const hooks = await import('../../hooks.server.js');
-
-    await hooks.init();
-
-    expect(startSyncService).toHaveBeenCalledWith(db, config);
-    expect(sessionContext.getSyncService()).toBe(syncServiceHandle);
-
-    const sigtermHandler = onSpy.mock.calls.find(([signal]) => signal === 'SIGTERM')?.[1];
-    expect(sigtermHandler).toEqual(expect.any(Function));
-  });
-
-  test('init stores the sync service when sync is enabled', async () => {
-    const config = { sync: { role: 'main', nodeId: 'main-node' } };
-    const db = { fake: true };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db });
-    const serverHandle = { port: 8123, stop: vi.fn() };
-    const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
-    const syncServiceHandle = { stop: vi.fn() };
-    const startSyncService = vi.fn().mockResolvedValue(syncServiceHandle);
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
-      const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
-      return {
-        ...actual,
-        startWebSocketServer,
-      };
-    });
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
-    }));
-
-    const hooks = await import('../../hooks.server.js');
-    const sessionContext = await import('./session_context.js');
-
-    await hooks.init();
-
-    expect(startSyncService).toHaveBeenCalledWith(db, config);
-    expect(sessionContext.getSyncService()).toBe(syncServiceHandle);
-  });
-
-  test('process shutdown stops the sync service', async () => {
-    const config = { sync: { role: 'main', nodeId: 'main-node' } };
-    const db = { fake: true };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db });
-    const serverHandle = { port: 8123, stop: vi.fn() };
-    const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
-    const syncServiceHandle = { stop: vi.fn() };
-    const startSyncService = vi.fn().mockResolvedValue(syncServiceHandle);
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-    const onSpy = vi.spyOn(process, 'on');
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
-
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
-      const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
-      return {
-        ...actual,
-        startWebSocketServer,
-      };
-    });
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
-    }));
-
-    const hooks = await import('../../hooks.server.js');
-
-    await hooks.init();
-
-    const sigtermHandler = onSpy.mock.calls.find(([signal]) => signal === 'SIGTERM')?.[1];
-    expect(sigtermHandler).toEqual(expect.any(Function));
-
-    (sigtermHandler as () => void)();
-
-    expect(syncServiceHandle.stop).toHaveBeenCalledTimes(1);
-    expect(exitSpy).toHaveBeenCalledWith(0);
-  });
-
-  test('init failure stops a sync service created during that attempt', async () => {
-    const config = { sync: { role: 'main', nodeId: 'main-node' } };
-    const db = { fake: true };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db });
-    const serverHandle = { port: 8123, stop: vi.fn() };
-    const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
-    const syncServiceHandle = { stop: vi.fn() };
-    const startSyncService = vi.fn().mockResolvedValue(syncServiceHandle);
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-    const failingDiscoveryClient = {
-      start: vi.fn().mockRejectedValue(new Error('discovery boom')),
-      stop: vi.fn(),
-    };
-
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
-      const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
-      return {
-        ...actual,
-        startWebSocketServer,
-      };
-    });
-    class FailingSessionDiscoveryClient {
-      constructor() {
-        return failingDiscoveryClient;
-      }
+    function createDbWithOldOperation(): Database {
+      const db = new Database(':memory:');
+      runMigrations(db);
+      db.prepare(
+        `INSERT INTO sync_operation (
+           operation_uuid, project_uuid, origin_node_id, target_key, operation_type, payload,
+           created_at, applied_at
+         ) VALUES (?, ?, 'node', 'plan:1', 'plan.add_tag', '{}', ?, ?)`
+      ).run(crypto.randomUUID(), crypto.randomUUID(), OLD, OLD);
+      return db;
     }
-    vi.doMock('$lib/server/session_discovery.js', () => ({
-      SessionDiscoveryClient: FailingSessionDiscoveryClient,
-    }));
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
-    }));
 
-    const hooks = await import('../../hooks.server.js');
-    const sessionContext = await import('./session_context.js');
+    function operationCount(db: Database): number {
+      return (db.prepare('SELECT COUNT(*) AS n FROM sync_operation').get() as { n: number }).n;
+    }
 
-    await expect(hooks.init()).rejects.toThrow('discovery boom');
-
-    expect(syncServiceHandle.stop).toHaveBeenCalledTimes(1);
-    expect(sessionContext.getSyncService()).toBeNull();
-  });
-
-  test('init failure during sync service startup tears down created resources', async () => {
-    const config = { sync: { role: 'main', nodeId: 'main-node' } };
-    const db = { fake: true };
-    const failure = new Error('sync boom');
-    const getServerContext = vi.fn().mockResolvedValue({ config, db });
-    const serverHandle = { port: 8123, stop: vi.fn() };
-    const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
-    const pollerHandle = { stop: vi.fn() };
-    const startWebhookPoller = vi.fn().mockReturnValue(pollerHandle);
-    const startSyncService = vi.fn().mockRejectedValue(failure);
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
-      const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
-      return {
-        ...actual,
+    function mockServer(db: Database, startWebSocketServer: () => unknown): void {
+      // The config has no sync section.
+      const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
+      vi.doMock('$lib/server/init.js', () => ({
+        getServerContext: vi.fn().mockResolvedValue({ config, db }),
+      }));
+      vi.doMock('$lib/server/ws_server.js', async () => ({
+        ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
         startWebSocketServer,
-      };
+      }));
+    }
+
+    test('starts with no sync config, and the shutdown stops it', async () => {
+      const db = createDbWithOldOperation();
+      mockServer(db, () => ({ port: 8123, stop: vi.fn() }));
+      const onSpy = vi.spyOn(process, 'on');
+      vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+      const sessionContext = await import('./session_context.js');
+      const hooks = await import('../../hooks.server.js');
+
+      await hooks.init();
+      expect(operationCount(db)).toBe(0);
+      const pruner = sessionContext.getOperationLogPruner();
+      expect(pruner).not.toBeNull();
+
+      await hooks.init();
+      expect(sessionContext.getOperationLogPruner()).toBe(pruner);
+
+      const stop = vi.spyOn(pruner!, 'stop');
+      const shutdown = onSpy.mock.calls.findLast(([signal]) => signal === 'SIGTERM')?.[1];
+      (shutdown as () => void)();
+      expect(stop).toHaveBeenCalledOnce();
     });
-    vi.doMock('$lib/server/webhook_poller.js', () => ({
-      isWebhookPollingEnabled: vi.fn().mockReturnValue(true),
-      startWebhookPoller,
-    }));
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
-    }));
 
-    const hooks = await import('../../hooks.server.js');
-    const sessionContext = await import('./session_context.js');
+    test('starts on re-init when the slot is empty', async () => {
+      const db = createDbWithOldOperation();
+      mockServer(db, vi.fn());
+      const sessionContext = await import('./session_context.js');
+      sessionContext.setSessionInitPromise(Promise.resolve({} as SessionManager));
+      const hooks = await import('../../hooks.server.js');
 
-    await expect(hooks.init()).rejects.toThrow('sync boom');
+      await hooks.init();
 
-    expect(serverHandle.stop).toHaveBeenCalledTimes(1);
-    expect(pollerHandle.stop).toHaveBeenCalledTimes(1);
-    expect(sessionContext.getWebSocketServerHandle()).toBeNull();
-    expect(sessionContext.getSessionDiscoveryClient()).toBeNull();
-    expect(sessionContext.getWebhookPoller()).toBeNull();
-    expect(sessionContext.getSyncService()).toBeNull();
-    expect(sessionContext.getSessionInitPromise()).toBeNull();
+      expect(operationCount(db)).toBe(0);
+      expect(sessionContext.getOperationLogPruner()).not.toBeNull();
+    });
+
+    test('is stopped and removed when startup fails', async () => {
+      const stop = vi.fn();
+      const startOperationLogPruner = vi.fn(() => ({ stop }));
+      vi.doMock('$tim/sync/retention.js', () => ({ startOperationLogPruner }));
+      mockServer(createDbWithOldOperation(), () => {
+        throw new Error('port in use');
+      });
+      const sessionContext = await import('./session_context.js');
+      const hooks = await import('../../hooks.server.js');
+
+      await expect(hooks.init()).rejects.toThrow('port in use');
+
+      expect(startOperationLogPruner).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(sessionContext.getOperationLogPruner()).toBeNull();
+    });
   });
 
-  test('init stops a stale sync service on HMR re-init when sync is disabled', async () => {
-    const staleSyncService = { stop: vi.fn() };
-    const config = { sync: { disabled: true } };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(false);
-    const startSyncService = vi.fn();
+  test('init with an existing server starts every missing service', async () => {
+    const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
+    const db = { fake: true };
+    const slackNotifier = { stop: vi.fn(), kick: vi.fn() };
+    const digestScheduler = { stop: vi.fn(), runNow: vi.fn() };
+    const startWebSocketServer = vi.fn();
+    const onSpy = vi.spyOn(process, 'on');
+    vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService: isSyncServiceEnabled,
-      startSyncService,
+    vi.doMock('$lib/server/init.js', () => ({
+      getServerContext: vi.fn().mockResolvedValue({ config, db }),
     }));
+    vi.doMock('$lib/server/slack_notifier.js', () => ({
+      shouldStartSlackNotifier: () => true,
+      startSlackNotifier: () => slackNotifier,
+    }));
+    vi.doMock('$lib/server/daily_digest.js', () => ({
+      shouldStartDailyDigest: () => true,
+      startDailyDigestScheduler: () => digestScheduler,
+      updateDailyDigestMessagesForPrUrls: vi.fn(),
+    }));
+    vi.doMock('$lib/server/ws_server.js', () => ({ startWebSocketServer }));
 
     const sessionContext = await import('./session_context.js');
-    const fakeManager = {} as any;
-    sessionContext.setSessionInitPromise(Promise.resolve(fakeManager));
-    sessionContext.setSyncService(staleSyncService);
-
+    sessionContext.setSessionManager({ stop: vi.fn() } as unknown as SessionManager);
+    sessionContext.setWebSocketServerHandle({
+      port: 8123,
+      stop: vi.fn(),
+    } as unknown as WebSocketServerHandle);
+    sessionContext.setSessionDiscoveryClient({
+      stop: vi.fn(),
+    } as unknown as SessionDiscoveryClient);
     const hooks = await import('../../hooks.server.js');
 
     await hooks.init();
 
-    expect(staleSyncService.stop).toHaveBeenCalledTimes(1);
-    expect(startSyncService).not.toHaveBeenCalled();
-    expect(sessionContext.getSyncService()).toBeNull();
-  });
+    expect(startWebSocketServer).not.toHaveBeenCalled();
+    expect(sessionContext.getSlackNotifier()).toBe(slackNotifier);
+    expect(sessionContext.getDailyDigestScheduler()).toBe(digestScheduler);
+    expect(sessionContext.getOperationLogPruner()).not.toBeNull();
 
-  test('init stops a stale persistent sync service on HMR re-init when sync.offline becomes true', async () => {
-    const staleSyncService = { stop: vi.fn() };
-    const config = {
-      sync: {
-        role: 'persistent',
-        nodeId: 'persistent-node',
-        mainUrl: 'ws://localhost:9999/sync/ws',
-        nodeToken: 'token',
-        offline: true,
-      },
-    };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
-    // The "enabled" check still reports true (offline does NOT change `enabled`),
-    // but `shouldRunSyncService` returns false because the persistent runner
-    // must not run while offline.
-    const isSyncServiceEnabled = vi.fn().mockReturnValue(true);
-    const shouldRunSyncService = vi.fn().mockReturnValue(false);
-    const startSyncService = vi.fn();
-
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/sync_service.js', () => ({
-      isSyncServiceEnabled,
-      shouldRunSyncService,
-      startSyncService,
-    }));
-
-    const sessionContext = await import('./session_context.js');
-    const fakeManager = {} as any;
-    sessionContext.setSessionInitPromise(Promise.resolve(fakeManager));
-    sessionContext.setSyncService(staleSyncService);
-
-    const hooks = await import('../../hooks.server.js');
-
-    await hooks.init();
-
-    expect(staleSyncService.stop).toHaveBeenCalledTimes(1);
-    expect(startSyncService).not.toHaveBeenCalled();
-    expect(sessionContext.getSyncService()).toBeNull();
+    const shutdown = onSpy.mock.calls.findLast(([signal]) => signal === 'SIGTERM')?.[1];
+    (shutdown as () => void)();
+    expect(slackNotifier.stop).toHaveBeenCalledOnce();
+    expect(digestScheduler.stop).toHaveBeenCalledOnce();
   });
 });

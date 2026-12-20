@@ -82,7 +82,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 1, endId: 1 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 1, endId: 1 })),
 }));
 
@@ -143,6 +142,7 @@ describe('Linear Plan File Structure Tests', () => {
         await fs.writeFile(filePath, schemaLine + yamlContent);
       }
       actualWrittenFiles.set(key, planData);
+      return planData;
     });
 
     vi.mocked(loadEffectiveConfig).mockResolvedValue({

@@ -33,7 +33,7 @@ Read the relevant doc before working in these areas:
 - **Refactoring** → `docs/refactoring.md`
 - **Web interface** (SvelteKit conventions, gotchas) → `docs/web-interface.md`
 - **Database** → `docs/database.md`
-- **Sync operations** (REQUIRED before changing synced plan/project mutations) → `docs/sync-operations-guide.md`
+- **Plan operations** (REQUIRED before changing plan, task, project setting, or artifact writes) → `docs/plan-operations-guide.md`
 - **Multi-workspace workflow** → `docs/multi-workspace-workflow.md`
 - **Project environment foundation** (`TIM_*` vars, reserved built-ins, renderer conventions) → `docs/project-environment.md`
 - **Agent messaging** (collaborative orchestration, flag states, tool sets, roles, naming, capacity, delivery, lifecycle, workspace coordination, advisory vs formal review, contracts, mailbox transport) → `docs/agent-messaging.md`
@@ -60,7 +60,6 @@ Read the relevant doc before working in these areas:
 - **Orchestrator instruction modes** (`orchestratorInstructionMode`, detailed vs delegated subagent instructions) → `docs/orchestrator-instruction-modes.md`
 - **Implementer / reviewer instructions** → `docs/implementer-instructions.md`, `docs/reviewer-instructions.md`
 - **Review iteration policy** (severity rubric, blocking gate, review scope tiers) → `docs/review-iteration-policy.md`
-- **Sync between nodes** → `docs/sync-between-nodes.md`
 - **Import command** → `docs/import_command.md`
 - **Proof generation** (scenario results, overall result rules, fix loop, currency/patch identity, manual checks, PR artifact uploads) → `docs/proof-generation.md`
 - **Safe path handling** (containment checks, symlink safety, denylists) → `docs/path-safety.md`

@@ -10,12 +10,7 @@ import {
 } from '$tim/db/plan.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { removeAssignment } from '$tim/db/assignment.js';
-import {
-  getProjectById,
-  previewNextPlanId,
-  reserveNextPlanId,
-  type Project,
-} from '$tim/db/project.js';
+import { getProjectById, reserveNextPlanId, type Project } from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import {
@@ -24,6 +19,7 @@ import {
   resolveProjectContext,
   syncMaterializedPlan,
 } from '$tim/plan_materialize.js';
+import { getCreatedPlanId } from '$tim/plans/new_plan.js';
 import { checkAndMarkParentDone } from '$tim/plans/parent_cascade.js';
 import {
   addPlanAddDependencyToBatch,
@@ -36,7 +32,6 @@ import {
   addPlanSetScalarToBatch,
   beginSyncBatch,
 } from '$tim/sync/write_router.js';
-import { resolveWriteMode, usesPlanIdReserve } from '$tim/sync/write_mode.js';
 import { generatePlanTitle } from '$tim/title_generation.js';
 import { validateTags } from '$tim/utils/tags.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
@@ -362,14 +357,10 @@ function getProjectMaxPlanId(db: Database, projectId: number): number {
   return row?.maxPlanId ?? 0;
 }
 
-function allocateNextPlanId(db: Database, project: Project, config: TimConfig): number {
+function allocateNextPlanId(db: Database, project: Project): number {
   const localMaxPlanId = getProjectMaxPlanId(db, project.id);
-  const writeMode = resolveWriteMode(config);
-  const allocation = usesPlanIdReserve(writeMode)
-    ? reserveNextPlanId(db, project.repository_id, localMaxPlanId, 1, project.remote_url)
-    : previewNextPlanId(db, project.repository_id, localMaxPlanId, 1, project.remote_url);
-
-  return allocation.startId;
+  return reserveNextPlanId(db, project.repository_id, localMaxPlanId, 1, project.remote_url)
+    .startId;
 }
 
 function getUpdateTargetPlan(db: Database, planUuid: string): PlanRow {
@@ -574,7 +565,6 @@ export async function updatePlanMetadataFromWeb(
       : [];
 
   const batch = await beginSyncBatch(db, config, {
-    atomic: true,
     reason: 'web plan metadata update',
   });
 
@@ -818,11 +808,10 @@ export async function createPlanFromWeb(
     gitRoot,
     parentPlanIds
   );
-  const planId = allocateNextPlanId(db, project, config);
+  const planId = allocateNextPlanId(db, project);
   const planUuid = input.planUuid ?? crypto.randomUUID();
 
   const batch = await beginSyncBatch(db, config, {
-    atomic: true,
     reason: 'web plan metadata create',
   });
   addPlanCreateToBatch(batch, {
@@ -850,10 +839,9 @@ export async function createPlanFromWeb(
   await batch.commit();
   await rematerializeExistingPrimaryPlans(gitRoot, existingMaterializedPlanIds);
 
-  const createdPlan = getPlanByUuid(db, planUuid);
   return {
     planUuid,
     projectId: project.id,
-    planId: createdPlan?.plan_id ?? planId,
+    planId: getCreatedPlanId(db, planUuid),
   };
 }

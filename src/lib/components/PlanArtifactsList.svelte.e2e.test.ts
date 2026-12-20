@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { PlanArtifactWithTransferState } from '$tim/artifacts/service.js';
+import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 
 const { pageState } = vi.hoisted(() => ({
   pageState: {
@@ -31,8 +31,8 @@ vi.mock('svelte-sonner', () => ({
 import PlanArtifactsList from './PlanArtifactsList.svelte';
 
 function makeArtifact(
-  overrides: Partial<PlanArtifactWithTransferState> = {}
-): PlanArtifactWithTransferState {
+  overrides: Partial<PlanArtifactWithFileState> = {}
+): PlanArtifactWithFileState {
   return {
     uuid: '11111111-1111-1111-1111-111111111111',
     planUuid: 'plan-uuid-1',
@@ -47,7 +47,7 @@ function makeArtifact(
     createdAt: '2026-05-12T10:00:00.000Z',
     updatedAt: '2026-05-12T10:00:00.000Z',
     revision: 1,
-    transferState: 'synced',
+    fileExists: true,
     ...overrides,
   };
 }

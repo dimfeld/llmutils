@@ -92,13 +92,10 @@ describe('plan metadata remote commands', () => {
       expect(getPlanTasksByUuid(currentDb, parentUuid)).toEqual([
         expect.objectContaining({ title: 'Completed task', done: 1 }),
       ]);
-      expect(
-        currentDb.query('SELECT status FROM plan_canonical WHERE uuid = ?').get(parentUuid)
-      ).toEqual({ status });
     }
     expect(syncOperationRows()).toEqual([
-      { operation_type: 'plan.set_scalar', status: 'applied' },
-      { operation_type: 'plan.set_scalar', status: 'applied' },
+      { operation_type: 'plan.set_scalar' },
+      { operation_type: 'plan.set_scalar' },
     ]);
   });
 
@@ -120,7 +117,7 @@ describe('plan metadata remote commands', () => {
       status: 'needs_review',
       simple: 1,
     });
-    expect(syncOperationRows()).toEqual([{ operation_type: 'plan.create', status: 'applied' }]);
+    expect(syncOperationRows()).toEqual([{ operation_type: 'plan.create' }]);
   });
 
   test('creates relationship metadata through the remote command', async () => {
@@ -352,45 +349,6 @@ describe('plan metadata remote commands', () => {
     expect(syncOperationRows()).toEqual([]);
   });
 
-  test('returns structured persistence errors from rejected writes', async () => {
-    vi.resetModules();
-    vi.doMock('$lib/server/plan_metadata.js', async () => {
-      const { SyncWriteRejectedError } = await import('$tim/sync/errors.js');
-      return {
-        createPlanFromWeb: async () => {
-          throw new SyncWriteRejectedError('Could not persist plan metadata', {
-            operationUuid: 'operation-persistence-failure',
-            targetKey: 'plan:plan-persistence-failure',
-            reason: 'disk write failed',
-          });
-        },
-        updatePlanMetadataFromWeb: async () => {
-          throw new Error('unexpected update call');
-        },
-      };
-    });
-
-    try {
-      const { createPlan } = await import('./plan_metadata.remote.js');
-
-      await expect(
-        invokeCommand(createPlan, {
-          projectId,
-          title: 'Remote persistence failure',
-        })
-      ).rejects.toMatchObject({
-        status: 500,
-        body: {
-          kind: 'persistence_failed',
-          message: 'disk write failed',
-        },
-      });
-    } finally {
-      vi.doUnmock('$lib/server/plan_metadata.js');
-      vi.resetModules();
-    }
-  });
-
   test('returns structured sync conflict errors from remote commands', async () => {
     vi.resetModules();
     vi.doMock('$lib/server/plan_metadata.js', async () => {
@@ -400,6 +358,8 @@ describe('plan metadata remote commands', () => {
           throw new SyncWriteConflictError('Plan metadata conflict', {
             operationUuid: 'operation-sync-conflict',
             targetKey: 'plan:plan-sync-conflict',
+            operationType: 'plan.patch_text',
+            reason: 'text_merge_failed',
             fieldPath: 'title',
           });
         },
@@ -441,10 +401,10 @@ describe('plan metadata remote commands', () => {
     });
   }
 
-  function syncOperationRows(): Array<{ operation_type: string; status: string }> {
+  function syncOperationRows(): Array<{ operation_type: string }> {
     return currentDb
-      .query<{ operation_type: string; status: string }, []>(
-        'SELECT operation_type, status FROM sync_operation ORDER BY local_sequence'
+      .query<{ operation_type: string }, []>(
+        'SELECT operation_type FROM sync_operation ORDER BY rowid'
       )
       .all();
   }

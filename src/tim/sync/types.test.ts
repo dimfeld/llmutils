@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import {
-  assertValidPayload,
   assertValidEnvelope,
   deriveTargetKey,
   ProjectSettingNameSchema,
@@ -26,7 +25,6 @@ function envelopeWithOp(op: SyncOperationEnvelope['op']): SyncOperationEnvelope 
     operationUuid: OPERATION_UUID,
     projectUuid: PROJECT_UUID,
     originNodeId: 'node-a',
-    localSequence: 1,
     createdAt: '2026-04-27T12:00:00.000Z',
     targetType: 'plan',
     targetKey: `plan:${PLAN_UUID}`,
@@ -35,8 +33,8 @@ function envelopeWithOp(op: SyncOperationEnvelope['op']): SyncOperationEnvelope 
 }
 
 describe('sync operation schemas', () => {
-  test('rejects unknown operation discriminator with SyncValidationError helper', () => {
-    expect(() => assertValidPayload({ type: 'unknown.operation' })).toThrow(SyncValidationError);
+  test('rejects unknown operation discriminator', () => {
+    expect(SyncOperationPayloadSchema.safeParse({ type: 'unknown.operation' }).success).toBe(false);
   });
 
   test('requires base and new strings for plan text patches', () => {
@@ -157,7 +155,7 @@ describe('sync operation schemas', () => {
       }).success
     ).toBe(false);
     // Offsets are rejected: planSchema's structuralReviewAt accepts UTC only, so
-    // an offset value applied from a peer would fail every later local plan write.
+    // an operation with an offset value would make every later plan write fail.
     expect(
       SyncOperationPayloadSchema.safeParse({
         type: 'plan.set_scalar',
@@ -251,7 +249,6 @@ describe('sync operation schemas', () => {
       {
         operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         originNodeId: 'node-a',
-        localSequence: 1,
       }
     );
     const second = await addPlanTagOperation(
@@ -260,7 +257,6 @@ describe('sync operation schemas', () => {
       {
         operationUuid: first.operationUuid,
         originNodeId: 'node-a',
-        localSequence: 2,
       }
     );
 
@@ -309,7 +305,6 @@ describe('sync operation schemas', () => {
       operationUuid: OPERATION_UUID,
       projectUuid: PROJECT_UUID,
       originNodeId: 'node-a',
-      localSequence: 1,
       createdAt: '2026-04-27T12:00:00.000Z',
       targetType: 'project_setting',
       targetKey: projectSettingKey(PROJECT_UUID, 'color'),
@@ -329,7 +324,6 @@ describe('sync operation schemas', () => {
       operationUuid: OPERATION_UUID,
       projectUuid: PROJECT_UUID,
       originNodeId: 'node-a',
-      localSequence: 1,
       createdAt: '2026-04-27T12:00:00.000Z',
       targetType: 'plan',
       targetKey: planKey(PLAN_UUID),
@@ -553,30 +547,6 @@ describe('sync operation schemas', () => {
     expect(
       SyncOperationPayloadSchema.safeParse({ ...base, size: MAX_ARTIFACT_BYTES + 1 }).success
     ).toBe(false);
-  });
-
-  test('localSequence must be a non-negative integer', () => {
-    const base = {
-      operationUuid: OPERATION_UUID,
-      projectUuid: PROJECT_UUID,
-      originNodeId: 'node-a',
-      createdAt: '2026-04-27T12:00:00.000Z',
-      targetType: 'plan',
-      targetKey: `plan:${PLAN_UUID}`,
-      op: { type: 'plan.add_tag', planUuid: PLAN_UUID, tag: 'x' },
-    };
-
-    expect(SyncOperationEnvelopeSchema.safeParse({ ...base, localSequence: 0 }).success).toBe(true);
-    expect(SyncOperationEnvelopeSchema.safeParse({ ...base, localSequence: 1 }).success).toBe(true);
-    expect(SyncOperationEnvelopeSchema.safeParse({ ...base, localSequence: -1 }).success).toBe(
-      false
-    );
-    expect(SyncOperationEnvelopeSchema.safeParse({ ...base, localSequence: 1.5 }).success).toBe(
-      false
-    );
-    expect(SyncOperationEnvelopeSchema.safeParse({ ...base, localSequence: 'abc' }).success).toBe(
-      false
-    );
   });
 
   test('deriveTargetKey returns plan key for plan-scoped operations', () => {

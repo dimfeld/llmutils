@@ -2,61 +2,22 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { LinkedIssueRef } from '../../../common/issue_tracker/types.js';
 import type { PlanSchema } from '../../planSchema.js';
-import type { PendingImportedPlanWrite } from './import_helpers.js';
-
-vi.mock('../../configLoader.js', () => ({
-  loadEffectiveConfig: vi.fn(),
-}));
 
 vi.mock('../../db/database.js', () => ({
   getDatabase: vi.fn(),
 }));
 
-vi.mock('../../db/plan.js', () => ({
-  nonSyncedUpsertPlan: vi.fn(),
-}));
-
-vi.mock('../../db/plan_sync.js', () => ({
-  toPlanUpsertInput: vi.fn(),
-}));
-
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(),
   reserveNextPlanId: vi.fn(),
-}));
-
-vi.mock('../../utils/references.js', () => ({
-  ensureReferences: vi.fn(),
 }));
 
 vi.mock('../../plan_materialize.js', () => ({
   resolveProjectContext: vi.fn(),
 }));
 
-vi.mock('../../plans.js', () => ({
-  applyPlanWritePostCommitUpdates: vi.fn(),
-  routePlanWriteIntoBatch: vi.fn(() => []),
-  writePlanFile: vi.fn(),
-}));
-
-vi.mock('../../sync/write_router.js', () => ({
-  beginSyncBatch: vi.fn(),
-}));
-
 import { getDatabase } from '../../db/database.js';
-import { nonSyncedUpsertPlan } from '../../db/plan.js';
-import { toPlanUpsertInput } from '../../db/plan_sync.js';
-import { previewNextPlanId, reserveNextPlanId } from '../../db/project.js';
-import { ensureReferences } from '../../utils/references.js';
+import { reserveNextPlanId } from '../../db/project.js';
 import { resolveProjectContext } from '../../plan_materialize.js';
-import { loadEffectiveConfig } from '../../configLoader.js';
-import { getDefaultConfig } from '../../configSchema.js';
-import {
-  applyPlanWritePostCommitUpdates,
-  routePlanWriteIntoBatch,
-  writePlanFile,
-} from '../../plans.js';
-import { beginSyncBatch } from '../../sync/write_router.js';
 import {
   applyBlockingIssueDependencies,
   getImportedIssueUrlsFromPlans,
@@ -80,24 +41,11 @@ function makePlan(id: number, overrides?: Partial<PlanSchema>): PlanSchema {
 }
 
 describe('import_helpers', () => {
-  const transactionImmediate = vi.fn();
-  const transaction = vi.fn();
-  const mockDb = { transaction } as never;
-  const batchCommit = vi.fn();
-  const mockBatch = { commit: batchCommit };
+  const mockDb = {} as never;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getDatabase).mockReturnValue(mockDb);
-    vi.mocked(beginSyncBatch).mockResolvedValue(mockBatch as never);
-    vi.mocked(routePlanWriteIntoBatch).mockReturnValue([]);
-    vi.mocked(loadEffectiveConfig).mockResolvedValue(getDefaultConfig());
-
-    transaction.mockImplementation((fn: () => void) => {
-      transactionImmediate.mockImplementation(() => fn());
-      return { immediate: transactionImmediate };
-    });
-
     vi.mocked(resolveProjectContext).mockResolvedValue({
       projectId: 10,
       maxNumericId: 5,
@@ -111,18 +59,6 @@ describe('import_helpers', () => {
       },
     } as never);
 
-    vi.mocked(ensureReferences).mockImplementation((plan: PlanSchema) => ({ updatedPlan: plan }));
-    vi.mocked(toPlanUpsertInput).mockImplementation((plan) => ({
-      planId: plan.id,
-      uuid: plan.uuid ?? `uuid-${plan.id}`,
-      filename: `${plan.id}.plan.md`,
-      status: plan.status ?? 'pending',
-      title: plan.title ?? `Plan ${plan.id}`,
-      tasks: [],
-      dependencyUuids: [],
-      tags: [],
-    }));
-    vi.mocked(nonSyncedUpsertPlan).mockReturnValue({} as never);
     vi.mocked(reserveNextPlanId).mockReturnValue({ startId: 50 } as never);
   });
 
@@ -131,49 +67,6 @@ describe('import_helpers', () => {
 
     expect(result).toEqual([]);
     expect(resolveProjectContext).not.toHaveBeenCalled();
-    expect(nonSyncedUpsertPlan).not.toHaveBeenCalled();
-  });
-
-  test('writeImportedPlansToDbTransactionally resolves uuids, references, and writes transactionally', async () => {
-    const randomUuidSpy = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('uuid-random');
-    const pendingWrites: PendingImportedPlanWrite[] = [
-      { plan: makePlan(1), filePath: null },
-      { plan: makePlan(2), filePath: null },
-    ];
-
-    const result = await writeImportedPlansToDbTransactionally('/tmp/repo', pendingWrites);
-
-    expect(result[0]?.plan.uuid).toBe('uuid-1');
-    expect(result[1]?.plan.uuid).toBe('uuid-random');
-    expect(ensureReferences).toHaveBeenCalledTimes(2);
-    expect(beginSyncBatch).toHaveBeenCalledWith(mockDb, expect.any(Object), { atomic: true });
-    expect(routePlanWriteIntoBatch).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(routePlanWriteIntoBatch).mock.calls[0]?.[5]).toEqual(
-      expect.any(Map<number, string>)
-    );
-    expect(batchCommit).toHaveBeenCalledTimes(1);
-    expect(applyPlanWritePostCommitUpdates).toHaveBeenCalledWith(mockDb, []);
-    expect(writePlanFile).not.toHaveBeenCalled();
-    expect(nonSyncedUpsertPlan).not.toHaveBeenCalled();
-    expect(transaction).not.toHaveBeenCalled();
-    expect(transactionImmediate).not.toHaveBeenCalled();
-
-    randomUuidSpy.mockRestore();
-  });
-
-  test('writeImportedPlansToDbTransactionally routes syncOnly writes through the same batch', async () => {
-    const pendingWrites: PendingImportedPlanWrite[] = [
-      { plan: makePlan(1), filePath: null, syncOnly: true },
-      { plan: makePlan(2), filePath: null },
-    ];
-
-    const result = await writeImportedPlansToDbTransactionally('/tmp/repo', pendingWrites);
-
-    expect(result.map((entry) => entry.plan.id)).toEqual([2]);
-    expect(writePlanFile).not.toHaveBeenCalled();
-    expect(routePlanWriteIntoBatch).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(routePlanWriteIntoBatch).mock.calls[0]?.[4]).toMatchObject({ id: 1 });
-    expect(vi.mocked(routePlanWriteIntoBatch).mock.calls[1]?.[4]).toMatchObject({ id: 2 });
   });
 
   test('writeImportedPlansToDbTransactionally throws when an imported plan id is missing', async () => {
@@ -209,12 +102,6 @@ describe('import_helpers', () => {
     const plans = new Map<number, PlanSchema>([[9, makePlan(9)]]);
 
     await expect(reserveImportedPlanStartId('/tmp/repo', 1, plans)).rejects.toThrow('db down');
-  });
-
-  test('reserveImportedPlanStartId propagates config load errors', async () => {
-    vi.mocked(loadEffectiveConfig).mockRejectedValueOnce(new Error('bad config'));
-
-    await expect(reserveImportedPlanStartId('/tmp/repo', 1)).rejects.toThrow('bad config');
   });
 
   test('getImportedIssueUrlsFromPlans deduplicates issue urls', () => {

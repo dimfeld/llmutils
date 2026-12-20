@@ -686,8 +686,7 @@ function updatePlanBaseTrackingLocalOnly(
   baseChangeId: string | null,
   options: { skipUpdatedAt?: boolean; sourceUpdatedAt?: string | null } = {}
 ): void {
-  // SYNC-EXEMPT: base commit/change tracking is machine-local state. Sync
-  // operations must not propagate it across nodes.
+  // Direct SQL: the base commit and change ID are machine-local, and no operation carries them.
   db.prepare(
     `UPDATE plan
      SET base_commit = ?,
@@ -1087,11 +1086,10 @@ async function routeValidatedPlanToDb(
   plan: PlanSchema,
   idToUuid: Map<number, string>,
   options: { skipUpdatedAt?: boolean } = {}
-): Promise<void> {
+): Promise<PlanSchema> {
   const existingRow = getPlanByUuid(db, plan.uuid!);
   const upsertInput = toPlanUpsertInput(plan, idToUuid);
   const batch = await beginSyncBatch(db, config, {
-    atomic: true,
     applyOptions: {
       skipUpdatedAt: options.skipUpdatedAt,
       sourceCreatedAt: upsertInput.sourceCreatedAt ?? null,
@@ -1107,6 +1105,11 @@ async function routeValidatedPlanToDb(
     skipUpdatedAt: options.skipUpdatedAt,
     sourceUpdatedAt: upsertInput.sourceUpdatedAt ?? null,
   });
+  if (existingRow) {
+    return plan;
+  }
+  // The engine gives a new plan a different ID if another plan already has the requested one.
+  return { ...plan, id: getPlanByUuid(db, plan.uuid!)?.plan_id ?? plan.id };
 }
 
 export function generatePlanFileContent(
@@ -1196,11 +1199,9 @@ async function writeValidatedPlanToDb(
   const { updatedPlan } = ensureReferences(plan, { planIdToUuid: idToUuid });
   const config = await loadConfigForPlanWrite(options);
 
-  await routeValidatedPlanToDb(db, config, projectId, updatedPlan, idToUuid, {
+  return routeValidatedPlanToDb(db, config, projectId, updatedPlan, idToUuid, {
     skipUpdatedAt: options?.skipUpdatedAt,
   });
-
-  return updatedPlan;
 }
 
 async function findExistingPlanUuid(
@@ -1237,6 +1238,7 @@ export async function writePlanToDb(
  * @param plan - The plan data to write
  * @param options - Optional flags to control write behavior
  * @param options.skipUpdatedAt - If true, does not update the updatedAt timestamp (useful for validation/renumbering operations)
+ * @returns The plan that was written. A new plan has the ID that it got in the database.
  */
 export async function writePlanFile(
   filePath: string | null,
@@ -1249,7 +1251,7 @@ export async function writePlanFile(
     context?: ProjectContext;
     config?: TimConfig;
   }
-): Promise<void> {
+): Promise<PlanSchema> {
   const absolutePath = filePath ? resolve(filePath) : null;
   if (!absolutePath && !options?.cwdForIdentity && !options?.context) {
     throw new Error('writePlanFile requires cwdForIdentity or context when filePath is null');
@@ -1273,11 +1275,10 @@ export async function writePlanFile(
     });
   }
 
-  if (skipFile || !absolutePath) {
-    return;
+  if (!skipFile && absolutePath) {
+    await Bun.write(absolutePath, generatePlanFileContent(plan));
   }
-
-  await Bun.write(absolutePath, generatePlanFileContent(plan));
+  return plan;
 }
 
 /**

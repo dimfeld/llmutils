@@ -18,7 +18,7 @@ import {
 import { recordWorkspace } from '$tim/db/workspace.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
-import { setApplyBatchOperationHookForTesting } from '$tim/sync/apply.js';
+import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import { withRequiredCheckRollupState } from '$lib/server/required_check_rollup.js';
@@ -270,7 +270,6 @@ describe('convertThreadToTask', () => {
   });
 
   afterEach(() => {
-    setApplyBatchOperationHookForTesting(null);
     resetLaunchLockState();
     currentDb.close(false);
   });
@@ -395,11 +394,7 @@ describe('convertThreadToTask', () => {
       thread,
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw new Error('injected review thread batch failure');
-      }
-    });
+    failOperationAtIndex(currentDb, 0, 'injected review thread batch failure');
 
     await expect(
       invokeCommand(convertThreadToTask, {
@@ -784,8 +779,7 @@ describe('convertThreadToTask', () => {
     expect(plan?.status).toBe('in_progress');
   });
 
-  test('queues one persistent batch for status and task operations', async () => {
-    currentConfig = persistentConfig();
+  test('applies one batch for status and task operations', async () => {
     const thread: StoredPrReviewThreadInput = {
       threadId: 'PRRT_thread_persistent',
       path: 'src/persistent.ts',
@@ -816,64 +810,40 @@ describe('convertThreadToTask', () => {
       threadId: 'PRRT_thread_persistent',
     });
 
-    expect(queuedOperationRows()).toEqual([
-      {
-        operation_type: 'project.upsert',
-        status: 'queued',
-        batch_id: null,
-      },
+    expect(operationRows()).toEqual([
       {
         operation_type: 'plan.set_scalar',
-        status: 'queued',
         batch_id: expect.any(String),
       },
       {
         operation_type: 'plan.add_task',
-        status: 'queued',
         batch_id: expect.any(String),
       },
     ]);
-    const batchIds = new Set(
-      queuedOperationRows()
-        .filter((row) => row.operation_type !== 'project.upsert')
-        .map((row) => row.batch_id)
-    );
+    const batchIds = new Set(operationRows().map((row) => row.batch_id));
     expect(batchIds.size).toBe(1);
     expect(batchIds.has(null)).toBe(false);
   });
 });
 
-function persistentConfig(): TimConfig {
-  return {
-    githubUsername: 'configured-user',
-    sync: {
-      role: 'persistent',
-      nodeId: '00000000-0000-4000-8000-000000000002',
-      mainUrl: 'http://127.0.0.1:8124',
-      nodeToken: 'test-token',
-    },
-  };
-}
-
 function defaultConfig(): TimConfig {
   return {
     githubUsername: 'configured-user',
-    sync: { nodeId: '00000000-0000-4000-8000-000000000002' },
+    nodeId: '00000000-0000-4000-8000-000000000002',
   };
 }
 
-function queuedOperationRows() {
+function operationRows() {
   return currentDb
     .prepare(
       `
-        SELECT operation_type, status, batch_id
+        SELECT operation_type, batch_id
         FROM sync_operation
-        ORDER BY local_sequence
+        ORDER BY rowid
       `
     )
     .all() as Array<{
     operation_type: string;
-    status: string;
     batch_id: string | null;
   }>;
 }

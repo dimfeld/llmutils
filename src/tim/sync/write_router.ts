@@ -1,24 +1,16 @@
 import type { Database } from 'bun:sqlite';
-import { warn } from '../../logging.js';
 import type { TimConfig } from '../configSchema.js';
-import { getProjectById, getProjectByUuid, markProjectSyncAnnounced } from '../db/project.js';
+import { getProjectById, getProjectByUuid } from '../db/project.js';
 import { getProjectSettingWithMetadata } from '../db/project_settings.js';
 import type { PlanRow } from '../db/plan.js';
 import { getPlanByUuid, getPlanTasksByUuid } from '../db/plan.js';
 import {
   applyBatch,
   applyOperation,
-  type ApplyBatchResult,
   type ApplyOperationOptions,
   type ApplyOperationResult,
 } from './apply.js';
 import { getLocalNodeId } from './config.js';
-import {
-  SyncFifoGapError,
-  SyncValidationError,
-  SyncWriteConflictError,
-  SyncWriteRejectedError,
-} from './errors.js';
 import {
   addPlanDependencyOperation,
   addPlanListItemOperation,
@@ -46,21 +38,11 @@ import {
   updatePlanTaskTextOperation,
   type SyncOperationConstructorOptions,
 } from './operations.js';
-import {
-  allocateLocalSequence,
-  allocateLocalSequenceRange,
-  enqueueBatch,
-  enqueueOperation,
-  type EnqueueBatchResult,
-  type EnqueueOperationResult,
-  type QueueableOperation,
-} from './queue.js';
 import type {
   SyncArtifactAttachPayload,
   SyncArtifactHardDeletePayload,
   SyncArtifactRestorePayload,
   SyncArtifactSoftDeletePayload,
-  SyncOperationBatchEnvelope,
   SyncOperationEnvelope,
   SyncPlanCreatePayload,
   SyncPlanCreateTask,
@@ -70,435 +52,99 @@ import type {
   SyncReviewIssueValue,
 } from './types.js';
 import { createBatchEnvelope } from './types.js';
-import { resolveWriteMode, type WriteMode } from './write_mode.js';
-import { repairClearedRejectedSequenceMarkers } from './sequence_repair.js';
-import { broadcastLocalMainSyncResult } from './server.js';
 
-export type SyncWriteResult =
-  | {
-      mode: 'applied';
-      operation: SyncOperationEnvelope;
-      result: ApplyOperationResult & { status: 'applied' };
-    }
-  | {
-      mode: 'conflict';
-      operation: SyncOperationEnvelope;
-      result: ApplyOperationResult & { status: 'conflict' };
-    }
-  | { mode: 'queued'; operation: SyncOperationEnvelope; result: EnqueueOperationResult }
-  | { mode: 'legacy' };
+/*
+ * Plan, task, setting, project, and artifact writes go through this module and the operation
+ * engine. Only these sites write plan rows with direct SQL:
+ *
+ * - applyRenumberDbState and restoreOriginalDbState in src/tim/commands/renumber.ts: bulk
+ *   changes of numeric plan IDs.
+ * - setPlanBaseTracking and clearPlanBaseTracking in src/tim/db/plan.ts, and
+ *   updatePlanBaseTrackingLocalOnly in src/tim/plans.ts and src/tim/plan_materialize.ts: the
+ *   machine-local columns base_commit and base_change_id.
+ * - alignTaskOrderWithMaterializedFileLocalOnly in src/tim/plan_materialize.ts: the task order
+ *   of a plan file that has no shadow file. There is no operation that moves a task.
+ * - syncMaterializedPlan and syncMaterializedPlanFromDbBaseline in src/tim/plan_materialize.ts:
+ *   updated_at, for the preserveUpdatedAt option.
+ * - removeUuidlessLegacyPlanRows in src/tim/commands/import/import_helpers.ts: old rows with
+ *   an empty UUID, as the precondition of the import batch.
+ * - the `tim sync backfill-uuids` command in src/tim/commands/backfill-uuids.ts: missing UUIDs.
+ *
+ * docs/plan-operations-guide.md has the same list.
+ */
 
-export type SyncBatchWriteResult =
-  | {
-      mode: 'applied';
-      batch: SyncOperationBatchEnvelope;
-      result: ApplyBatchResult & { status: 'applied' };
-    }
-  | { mode: 'queued'; batch: SyncOperationBatchEnvelope; result: EnqueueBatchResult }
-  | { mode: 'legacy' };
+export interface SyncWriteResult {
+  operation: SyncOperationEnvelope;
+  result: ApplyOperationResult;
+}
+
+/** Both lists are empty when the batch had no operations. */
+export interface SyncBatchWriteResult {
+  operations: SyncOperationEnvelope[];
+  results: ApplyOperationResult[];
+}
 
 type OperationBuilder = (
   options: SyncOperationConstructorOptions
 ) => Promise<SyncOperationEnvelope>;
 
-function getOperationFieldPath(operation: SyncOperationEnvelope): string | undefined {
-  const op = operation.op as { field?: unknown; list?: unknown };
-  if (typeof op.field === 'string') {
-    return op.field;
-  }
-  if (typeof op.list === 'string') {
-    return op.list;
-  }
-  return undefined;
-}
-
 export interface RouteSyncOperationOptions {
-  acceptConflict?: boolean;
   applyOptions?: ApplyOperationOptions;
 }
 
 export interface RouteSyncBatchOptions extends RouteSyncOperationOptions {
   reason?: string;
-  atomic?: boolean;
+  /**
+   * Runs in the same transaction as the batch, before the first operation. If it throws, or
+   * if the batch rolls back, its own writes also roll back.
+   */
   precondition?: () => void;
 }
 
-function shouldQueueOperation(mode: WriteMode): boolean {
-  return mode === 'sync-persistent';
-}
-
 /**
- * Projects are created locally (with a fresh UUID) through
- * `getOrCreateProject()` without any sync operation, so nothing about them
- * enters the operation log. Build a bootstrap `project.upsert` for every
- * project the given operations reference that has never been announced
- * (`sync_announced_at` unset) and is not already announced or deleted by the
- * operations themselves.
+ * Builds one operation and applies it. Throws `SyncWriteConflictError` or
+ * `SyncWriteRejectedError`, and changes nothing, when the operation cannot apply.
  */
-async function buildProjectAnnouncements(
-  db: Database,
-  originNodeId: string,
-  operations: SyncOperationEnvelope[]
-): Promise<SyncOperationEnvelope[]> {
-  const handled = new Set<string>();
-  for (const operation of operations) {
-    // Projects the caller already announces need no bootstrap upsert, and the
-    // main node applies project.delete for unknown projects as a no-op.
-    if (operation.op.type === 'project.upsert' || operation.op.type === 'project.delete') {
-      handled.add(operation.projectUuid);
-    }
-  }
-  const announcements: SyncOperationEnvelope[] = [];
-  for (const operation of operations) {
-    const projectUuid = operation.projectUuid;
-    if (handled.has(projectUuid)) {
-      continue;
-    }
-    handled.add(projectUuid);
-    const project = getProjectByUuid(db, projectUuid);
-    if (!project || project.sync_announced_at) {
-      continue;
-    }
-    announcements.push(
-      await upsertProjectOperation(
-        {
-          projectUuid: project.uuid,
-          repositoryId: project.repository_id,
-          remoteUrl: project.remote_url,
-          remoteLabel: project.remote_label,
-          highestPlanId: project.highest_plan_id,
-        },
-        { originNodeId, localSequence: 0 }
-      )
-    );
-  }
-  return announcements;
-}
-
-/**
- * Persistent-node side of project announcement: the main node would reject
- * every queued operation for a project it has never been told about with
- * "Unknown project", so enqueue the bootstrap `project.upsert` ahead of the
- * operations. Per-origin FIFO ordering guarantees it applies on main first.
- */
-async function enqueueProjectAnnouncements(
-  db: Database,
-  originNodeId: string,
-  operations: SyncOperationEnvelope[]
-): Promise<void> {
-  for (const announcement of await buildProjectAnnouncements(db, originNodeId, operations)) {
-    enqueueOperation(db, announcement as QueueableOperation);
-    markProjectSyncAnnounced(db, announcement.projectUuid);
-  }
-}
-
-/**
- * Main-node side of project announcement: locally created projects have no
- * sync_sequence entry, so peers never receive an invalidation for them and
- * cannot learn about the project until the next catch-up bootstrap. Apply a
- * bootstrap `project.upsert` before the project's first operation so the
- * project gains a sequence entry and connected peers are notified now.
- *
- * Announcement failures are logged rather than thrown: the user's write can
- * still apply locally (the project row exists), and an unannounced project is
- * repaired by the next sync-server bootstrap.
- */
-async function applyProjectAnnouncementsOnMain(
-  db: Database,
-  originNodeId: string,
-  operations: SyncOperationEnvelope[]
-): Promise<void> {
-  for (const template of await buildProjectAnnouncements(db, originNodeId, operations)) {
-    const applyAnnouncement = db.transaction((): ApplyOperationResult => {
-      repairClearedRejectedSequenceMarkers(db, { originNodeId });
-      const localSequence = allocateLocalSequence(db, originNodeId);
-      return applyOperation(db, { ...template, localSequence }, { localMainNodeId: originNodeId });
-    });
-    try {
-      const result = applyAnnouncement.immediate();
-      if (result.status !== 'applied') {
-        warn(
-          `Failed to announce project ${template.projectUuid} to sync peers: ${result.error?.message ?? result.status}`
-        );
-        continue;
-      }
-      broadcastLocalMainSyncResult(db, result);
-      markProjectSyncAnnounced(db, template.projectUuid);
-    } catch (error) {
-      warn(
-        `Failed to announce project ${template.projectUuid} to sync peers: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  }
-}
-
-/**
- * Record explicit project.upsert operations as announced once they are queued
- * (persistent nodes) or applied (main node).
- */
-function markProjectUpsertsAnnounced(db: Database, operations: SyncOperationEnvelope[]): void {
-  for (const operation of operations) {
-    if (operation.op.type === 'project.upsert') {
-      markProjectSyncAnnounced(db, operation.projectUuid);
-    }
-  }
-}
-
 export async function routeSyncOperation(
   db: Database,
   config: TimConfig,
   buildOperation: OperationBuilder,
   options: RouteSyncOperationOptions = {}
 ): Promise<SyncWriteResult> {
-  const mode = resolveWriteMode(config);
-  const originNodeId = await getLocalNodeId(config);
-
-  if (shouldQueueOperation(mode)) {
-    const operation = await buildOperation({ originNodeId, localSequence: 0 });
-    await enqueueProjectAnnouncements(db, originNodeId, [operation]);
-    const result = enqueueOperation(db, operation as QueueableOperation);
-    markProjectUpsertsAnnounced(db, [operation]);
-    return { mode: 'queued', operation: result.operation, result };
-  }
-
-  const operationTemplate = await buildOperation({ originNodeId, localSequence: 0 });
-  if (mode === 'sync-main') {
-    await applyProjectAnnouncementsOnMain(db, originNodeId, [operationTemplate]);
-  }
-  let operation: SyncOperationEnvelope = operationTemplate;
-  let result: ApplyOperationResult;
-  const applyLocalOperation = db.transaction((): ApplyOperationResult => {
-    repairClearedRejectedSequenceMarkers(db, { originNodeId });
-    const localSequence = allocateLocalSequence(db, originNodeId);
-    operation = {
-      ...operationTemplate,
-      localSequence,
-    };
-    return applyOperation(db, operation, {
-      ...options.applyOptions,
-      localMainNodeId: originNodeId,
-      preserveRequestedPlanIds: mode === 'local-operation',
-      cleanupAssignmentsOnStatusChange:
-        options.applyOptions?.cleanupAssignmentsOnStatusChange ?? mode !== 'local-operation',
-    });
-  });
-  try {
-    result = applyLocalOperation.immediate();
-  } catch (error) {
-    if (error instanceof SyncValidationError || error instanceof SyncFifoGapError) {
-      throw new SyncWriteRejectedError(error.message, {
-        operationUuid: operation.operationUuid,
-        targetKey: operation.targetKey,
-        reason: error.message,
-        cause: error,
-      });
-    }
-    throw error;
-  }
-  if (result.status === 'applied') {
-    if (mode === 'sync-main') {
-      broadcastLocalMainSyncResult(db, result);
-      markProjectUpsertsAnnounced(db, [operation]);
-    }
-    return {
-      mode: 'applied',
-      operation,
-      result: result as ApplyOperationResult & { status: 'applied' },
-    };
-  }
-  if (result.status === 'conflict') {
-    if (options.acceptConflict) {
-      return {
-        mode: 'conflict',
-        operation,
-        result: result as ApplyOperationResult & { status: 'conflict' },
-      };
-    }
-    throw new SyncWriteConflictError(
-      `Sync write for ${operation.targetKey} was accepted as an unresolved conflict`,
-      {
-        operationUuid: operation.operationUuid,
-        targetKey: operation.targetKey,
-        conflictId: result.conflictId,
-        operationType: operation.op.type,
-        fieldPath: getOperationFieldPath(operation),
-      }
-    );
-  }
-  if (result.status === 'rejected') {
-    const reason = result.error?.message ?? `Sync write for ${operation.targetKey} was rejected`;
-    throw new SyncWriteRejectedError(reason, {
-      operationUuid: operation.operationUuid,
-      targetKey: operation.targetKey,
-      reason,
-      cause: result.error,
-    });
-  }
-  throw new SyncWriteRejectedError(
-    `Sync write for ${operation.targetKey} was deferred unexpectedly`,
-    {
-      operationUuid: operation.operationUuid,
-      targetKey: operation.targetKey,
-      reason: result.error?.message ?? 'deferred',
-      cause: result.error,
-    }
-  );
+  const operation = await buildOperation({ originNodeId: await getLocalNodeId(config) });
+  return { operation, result: applyOperation(db, operation, options.applyOptions) };
 }
 
-export async function routeSyncBatch(
-  db: Database,
-  config: TimConfig,
-  input: {
-    originNodeId?: string;
-    reason?: string;
-    atomic?: boolean;
-    operations: SyncOperationEnvelope[];
-  },
-  options: RouteSyncBatchOptions = {}
-): Promise<SyncBatchWriteResult> {
-  const mode = resolveWriteMode(config);
-  return routeSyncBatchWithMode(db, config, mode, input, options);
-}
-
-async function routeSyncBatchWithMode(
-  db: Database,
-  config: TimConfig,
-  mode: WriteMode,
-  input: {
-    originNodeId?: string;
-    reason?: string;
-    atomic?: boolean;
-    operations: SyncOperationEnvelope[];
-  },
-  options: RouteSyncBatchOptions = {}
-): Promise<SyncBatchWriteResult> {
-  if (input.operations.length === 0) {
-    return { mode: 'legacy' };
-  }
-  const originNodeId = input.originNodeId ?? (await getLocalNodeId(config));
-
-  if (shouldQueueOperation(mode)) {
-    const batch = createBatchEnvelope({
-      originNodeId,
-      reason: input.reason ?? options.reason,
-      atomic: input.atomic ?? options.atomic,
-      operations: input.operations,
-    });
-    await enqueueProjectAnnouncements(db, originNodeId, batch.operations);
-    const result = enqueueBatch(db, batch, { precondition: options.precondition });
-    markProjectUpsertsAnnounced(db, batch.operations);
-    return { mode: 'queued', batch: result.batch, result };
-  }
-
-  options.precondition?.();
-  if (mode === 'sync-main') {
-    await applyProjectAnnouncementsOnMain(db, originNodeId, input.operations);
-  }
-  repairClearedRejectedSequenceMarkers(db, { originNodeId });
-  const localSequenceStart = allocateLocalSequenceRange(db, originNodeId, input.operations.length);
-  const operations = input.operations.map((operation, index) => ({
-    ...operation,
-    originNodeId,
-    localSequence: localSequenceStart + index,
-  }));
-  const batch = createBatchEnvelope({
-    originNodeId,
-    reason: input.reason ?? options.reason,
-    atomic: input.atomic ?? options.atomic,
-    operations,
-  });
-
-  const result = applyBatch(db, batch, {
-    ...options.applyOptions,
-    localMainNodeId: originNodeId,
-    preserveRequestedPlanIds: mode === 'local-operation',
-    cleanupAssignmentsOnStatusChange:
-      options.applyOptions?.cleanupAssignmentsOnStatusChange ?? mode !== 'local-operation',
-  });
-  const conflict = result.results.find(
-    (item): item is ApplyOperationResult & { status: 'conflict' } => item.status === 'conflict'
-  );
-  if (result.status === 'applied' && conflict && !batch.atomic && !options.acceptConflict) {
-    const operation = batch.operations[result.results.indexOf(conflict)];
-    throw new SyncWriteConflictError(
-      `Sync batch write for ${operation.targetKey} was accepted as an unresolved conflict`,
-      {
-        operationUuid: operation.operationUuid,
-        targetKey: operation.targetKey,
-        conflictId: conflict.conflictId,
-        operationType: operation.op.type,
-        fieldPath: getOperationFieldPath(operation),
-        reason: conflict.error?.message,
-      }
-    );
-  }
-  if (result.status === 'applied') {
-    if (mode === 'sync-main') {
-      broadcastLocalMainSyncResult(db, result);
-      markProjectUpsertsAnnounced(db, batch.operations);
-    }
-    return {
-      mode: 'applied',
-      batch,
-      result: result as ApplyBatchResult & { status: 'applied' },
-    };
-  }
-  if (result.status === 'conflict') {
-    const conflictIndex = result.results.findIndex((item) => item.status === 'conflict');
-    const conflictOperation = batch.operations[Math.max(0, conflictIndex)];
-    throw new SyncWriteConflictError(
-      result.error?.message ?? `Sync batch write for ${conflictOperation.targetKey} conflicted`,
-      {
-        operationUuid: conflictOperation.operationUuid,
-        targetKey: conflictOperation.targetKey,
-        conflictId: result.results[conflictIndex]?.conflictId,
-        operationType: conflictOperation.op.type,
-        fieldPath: getOperationFieldPath(conflictOperation),
-        reason:
-          result.results[conflictIndex]?.error?.message ??
-          result.results[conflictIndex]?.conflictReason ??
-          result.error?.message,
-      }
-    );
-  }
-  const failedIndex = result.results.findIndex(
-    (item) => item.status === 'rejected' || item.status === 'deferred'
-  );
-  const failedOperation = batch.operations[Math.max(0, failedIndex)];
-  const reason = result.error?.message ?? `Sync batch ${batch.batchId} was ${result.status}`;
-  throw new SyncWriteRejectedError(reason, {
-    operationUuid: failedOperation.operationUuid,
-    targetKey: failedOperation.targetKey,
-    reason,
-    cause: result.error,
-  });
-}
-
+/**
+ * Collects operations and applies all of them in one transaction. `commit()` throws
+ * `SyncWriteConflictError` or `SyncWriteRejectedError`, and changes nothing, when one of them
+ * cannot apply.
+ */
 export async function beginSyncBatch(
   db: Database,
   config: TimConfig,
   options: RouteSyncBatchOptions = {}
 ) {
-  const mode = resolveWriteMode(config);
   const originNodeId = await getLocalNodeId(config);
   const builders: OperationBuilder[] = [];
   return {
-    atomic: options.atomic === true,
     add(builder: OperationBuilder): void {
       builders.push(builder);
     },
     async commit(): Promise<SyncBatchWriteResult> {
-      const operations: SyncOperationEnvelope[] = [];
-      for (const [index, builder] of builders.entries()) {
-        operations.push(await builder({ originNodeId, localSequence: index }));
+      if (builders.length === 0) {
+        return { operations: [], results: [] };
       }
-      return routeSyncBatchWithMode(
-        db,
-        config,
-        mode,
-        { originNodeId, reason: options.reason, atomic: options.atomic, operations },
-        options
-      );
+      const operations: SyncOperationEnvelope[] = [];
+      for (const builder of builders) {
+        operations.push(await builder({ originNodeId }));
+      }
+      const batch = createBatchEnvelope({ originNodeId, reason: options.reason, operations });
+      const { results } = applyBatch(db, batch, {
+        ...options.applyOptions,
+        precondition: options.precondition,
+      });
+      return { operations: batch.operations, results };
     },
   };
 }

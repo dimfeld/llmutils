@@ -1,10 +1,5 @@
 import { ApplyOperationToPreconditionError } from '$tim/sync/operation_fold.js';
-import {
-  SyncConflictError,
-  SyncValidationError,
-  SyncWriteConflictError,
-  SyncWriteRejectedError,
-} from '$tim/sync/errors.js';
+import { SyncWriteConflictError, SyncWriteRejectedError } from '$tim/sync/errors.js';
 
 export type PlanMetadataErrorKind =
   | 'validation_failed'
@@ -12,8 +7,7 @@ export type PlanMetadataErrorKind =
   | 'project_mismatch'
   | 'invalid_reference'
   | 'cycle_detected'
-  | 'sync_conflict'
-  | 'persistence_failed';
+  | 'sync_conflict';
 
 export interface PlanMetadataErrorPayload {
   kind: PlanMetadataErrorKind;
@@ -49,8 +43,6 @@ export function planMetadataHttpStatus(kind: PlanMetadataErrorKind): number {
     case 'cycle_detected':
     case 'sync_conflict':
       return 409;
-    case 'persistence_failed':
-      return 500;
     default:
       return 500;
   }
@@ -61,23 +53,14 @@ export function toPlanMetadataRemoteError(error: unknown): PlanMetadataRemoteErr
     return buildRemoteError(error.kind, error.message, error.field);
   }
 
-  if (error instanceof SyncWriteConflictError || error instanceof SyncConflictError) {
-    return buildRemoteError('sync_conflict', error.message, syncConflictField(error));
+  if (error instanceof SyncWriteConflictError) {
+    return buildRemoteError('sync_conflict', error.message, error.fieldPath);
   }
 
   if (error instanceof SyncWriteRejectedError) {
-    return mapRejectedSyncWrite(error);
-  }
-
-  if (error instanceof SyncValidationError) {
-    if (/cycle/i.test(error.message)) {
-      return buildRemoteError('cycle_detected', error.message);
-    }
-    return buildRemoteError('validation_failed', error.message);
-  }
-
-  if (error instanceof ApplyOperationToPreconditionError) {
-    return mapPreconditionError(error);
+    const isCycle =
+      error.cause instanceof ApplyOperationToPreconditionError && error.cause.code === 'cycle';
+    return buildRemoteError(isCycle ? 'cycle_detected' : 'validation_failed', error.message);
   }
 
   return null;
@@ -96,46 +79,4 @@ function buildRemoteError(
       ...(field ? { field } : {}),
     },
   };
-}
-
-function mapRejectedSyncWrite(error: SyncWriteRejectedError): PlanMetadataRemoteError {
-  const cause = error.cause;
-  if (cause instanceof ApplyOperationToPreconditionError) {
-    return mapPreconditionError(cause);
-  }
-  if (cause instanceof SyncWriteConflictError || cause instanceof SyncConflictError) {
-    return buildRemoteError('sync_conflict', cause.message, syncConflictField(cause));
-  }
-  if (cause instanceof SyncValidationError) {
-    if (/cycle/i.test(cause.message)) {
-      return buildRemoteError('cycle_detected', cause.message);
-    }
-    return buildRemoteError('validation_failed', cause.message);
-  }
-
-  return buildRemoteError('persistence_failed', error.reason);
-}
-
-function mapPreconditionError(error: ApplyOperationToPreconditionError): PlanMetadataRemoteError {
-  switch (error.code) {
-    case 'cycle':
-      return buildRemoteError('cycle_detected', error.message);
-    case 'stale_revision':
-    case 'text_merge_failed':
-      return buildRemoteError('sync_conflict', error.message);
-    case 'unknown_entity':
-      return buildRemoteError('invalid_reference', error.message);
-    case 'duplicate_entity':
-    case 'invalid_operation':
-      return buildRemoteError('validation_failed', error.message);
-    default:
-      return buildRemoteError('persistence_failed', error.message);
-  }
-}
-
-function syncConflictField(error: SyncWriteConflictError | SyncConflictError): string | undefined {
-  if (error instanceof SyncWriteConflictError) {
-    return error.fieldPath;
-  }
-  return undefined;
 }

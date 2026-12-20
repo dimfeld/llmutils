@@ -217,7 +217,7 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 
 ## Limits
 
-- **One node.** The tables do not sync. A scheduled task runs only on the machine where you created it.
+- **One machine.** A scheduled task runs only on the machine where you created it.
 - **Active web server.** Scheduled runs start only while the web server is active.
 - **Instructions, not technical blocks.** See [Run](#run).
 - **Background children.** A result command that leaves a child process that keeps its output open counts as `running` until this child ends or the time limit passes. tim does not stop a process that left the process group, for example with `setsid`.

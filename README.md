@@ -70,7 +70,7 @@ Use `--dry-run` to inspect the files before writing them.
 
 In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project.
 
-Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued plans with unfinished tasks, plus taskless plans marked simple. It uses separate workspaces and counts live agent sessions against the project limit. The node that saves the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
+Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued plans with unfinished tasks, plus taskless plans marked simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
 
 Set `generate.queueWhenDone: true` in the project config to queue generated plans by default. You can still use `--queue` to queue a plan when this setting is off.
 
@@ -277,6 +277,16 @@ branchPrefix: di/
 requireBranchPrefix: true
 githubUsername: your-github-username
 ```
+
+Older versions of tim had node sync, with a `sync:` section in the global config. Node sync was removed. An old `sync:` section does not stop tim, but tim shows a warning when it has settings other than `nodeId`. To remove the warning, move `sync.nodeId` to the top level and delete the `sync:` section:
+
+```yaml
+nodeId: my-server
+```
+
+Keep the same ID. If it changes, the automatic plan queue stops on this machine until you save the queue setting again. `nodeId` has no effect in a repository config.
+
+Before you upgrade from a version that had node sync, stop the web server and all agent sessions, and make a copy of the database. The first command of the new version upgrades the database, and older versions cannot use it after that.
 
 Use environment variables for secrets. For Linear imports, set `LINEAR_API_KEY` in the shell or in the project workspace environment. For user-authenticated GitHub operations (issue import, PR status refreshes, review thread replies/resolution), set `GITHUB_TOKEN` or have an authenticated `gh` GitHub CLI installed. For Boardflow, set `issueTracker: boardflow` and run `board setup`, or set `BOARD_URL`, `BOARD_CLIENT_ID` and `BOARD_CLIENT_SECRET`. To give tim its own Boardflow credentials, put them in `~/.config/tim/boardflow.env`. When this file exists, tim uses it instead of the `board` CLI's file, and sets `BOARD_ENV_FILE` to it for all child processes, so the `board` CLI in agents uses the same credentials. To use Boardflow and Linear together, keep one as `issueTracker` and list the other in `additionalIssueTrackers`. Then URLs go to the tracker that owns them, and `BF-12` keys go to Boardflow. Child plans of a Boardflow-linked plan track progress on the parent's issue: the first child that starts moves it to `in_progress`, each child PR is related to it, and the PR of the final child closes it. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md).
 
@@ -873,7 +883,7 @@ reviewGuideComments:
   reviewConcurrency: 3
 ```
 
-The queue uses SQLite file locks in `review-queue.sqlite` under the tim configuration directory. The queue is local to the machine and is not synced between nodes.
+The queue uses SQLite file locks in `review-queue.sqlite` under the tim configuration directory. The queue is local to the machine.
 
 #### `/tim review` PR comments and the `tim-review` label
 
@@ -1013,8 +1023,11 @@ tim show 123
 tim plan show 123                         # Alias for tim show 123
 tim edit 123
 tim materialize 123
-tim sync 123
+tim sync 123                             # Save edits of one materialized plan file to the database
+tim sync                                 # Save edits of all materialized plan files
 ```
+
+If the same text also changed in the database, for example in the web UI, `tim sync` and the commands that save the file first (such as `tim set`) stop with an error. The error names the field that conflicts. No edit is applied, and your file stays as it is. Put the original text back at that place and run the command again, or use `tim sync <planId> --force` to replace the plan in the database with your file.
 
 Open an interactive shell in a plan/branch/PR workspace:
 
@@ -1074,7 +1087,7 @@ tim set 123 --status needs_review
 
 `needs_attention` means execution failed before the plan was complete. Examine the failure, clarify instructions or fix the problem, then run the plan again. It remains incomplete and blocks dependent plans. The web UI shows it in the attention list and includes it in status filters and edit forms.
 
-`needs_review` means implementation work is complete enough to unblock dependent plans, but the workspace assignment and lock remain until final completion. `reviewed` sits between `needs_review` and `done`: it means the author has finished their own review and the linked PR has been marked ready for review, so the work is awaiting external review/merge. Like `needs_review`, `reviewed` counts as work-complete for dependency and stacked calculations (it stops blocking dependents), but it is not terminal. `done`, `cancelled`, and `deferred` are terminal lifecycle states.
+`needs_review` means implementation work is complete enough to unblock dependent plans, and tim removes the assignment, but the workspace lock remains until final completion. `reviewed` sits between `needs_review` and `done`: it means the author has finished their own review and the linked PR has been marked ready for review, so the work is awaiting external review/merge. Like `needs_review`, `reviewed` counts as work-complete for dependency and stacked calculations (it stops blocking dependents), but it is not terminal. `done`, `cancelled`, and `deferred` are terminal lifecycle states.
 
 When a plan is linked to a GitHub PR, these transitions happen automatically: marking the PR ready for review moves the plan `needs_review → reviewed`, converting the PR back to draft moves it `reviewed → needs_review`, and merging the PR auto-completes the plan to `done` (from `needs_review`, `review_deferred`, or `reviewed`).
 
@@ -1110,12 +1123,12 @@ The shared marker helpers (`buildReferenceArtifactMessage`, `isReferenceArtifact
 
 #### Materialization during planning
 
-When `tim generate` runs against a plan, its reference artifacts are materialized into the execution workspace so the planning agent — and later the implementing agent — can read the actual files. Materialization walks the plan's parent chain (current plan first, then each ancestor), collects every non-deleted reference artifact whose file is present on this node, and copies them into a git-excluded per-plan cache at `.tim/reference-artifacts/<planId>/`. The cache is registered in `.git/info/exclude` alongside the issue-docs cache.
+When `tim generate` runs against a plan, its reference artifacts are materialized into the execution workspace so the planning agent — and later the implementing agent — can read the actual files. Materialization walks the plan's parent chain (current plan first, then each ancestor), collects every non-deleted reference artifact whose file is present, and copies them into a git-excluded per-plan cache at `.tim/reference-artifacts/<planId>/`. The cache is registered in `.git/info/exclude` alongside the issue-docs cache.
 
 - **Parent inheritance:** a subplan inherits its parents' reference artifacts, all flattened into the child's directory.
 - **Child-wins collisions:** when two plans in the chain contribute the same filename (case-insensitive), the nearest plan wins and the ancestor's copy is dropped with a warning.
 - **Clear-and-rebuild:** the per-plan directory is emptied on each run, so files from removed or soft-deleted artifacts do not linger.
-- **Skips:** soft-deleted artifacts and artifacts whose file lives on another node (`transferState === 'file-missing'`) are skipped with a warning rather than failing the run.
+- **Skips:** soft-deleted artifacts and artifacts whose file is missing are skipped with a warning rather than failing the run.
 - **ZIP archives:** a reference artifact whose filename ends in `.zip` is not written as a file; it is extracted into a subdirectory named after the archive (`<planId>/<archiveName>/…`), and that directory is what appears in the `## Reference Artifacts` listing. Entries that would escape the extraction directory (zip-slip) are skipped with a warning.
 
 Unlike the transient Linear issue-docs cache, reference artifacts are **persistent context**: the `tim generate` prompt includes a `## Reference Artifacts` section listing the materialized paths and telling the planning agent that these files will be present at the same paths during execution, so the generated plan and task descriptions may reference the paths directly instead of inlining their content.
@@ -1151,12 +1164,11 @@ The materializer lives in `src/tim/reference_artifacts.ts` (path constants in `s
   "updatedAt": "ISO timestamp",
   "deletedAt": null,
   "revision": 1,
-  "transferState": "synced | pending | in_progress | failed | file-missing | null",
   "fileExists": true
 }
 ```
 
-`transferState` is `null` when the command did not load transfer state; `fileExists` is `null` when the command did not check the filesystem.
+`fileExists` is `false` when the database has the artifact but its file is missing from the storage directory. `tim artifact list` and `tim artifact show` check the file. Commands that do not check it give `null`.
 
 Deletion has two tiers:
 
@@ -1167,9 +1179,9 @@ Deletion has two tiers:
 
 MCP tool `attach_plan_artifact` (input `{ planId, filePath, message?, reference? }`) exposes the add operation to agents running under the MCP server and returns `{ uuid, filename, mimeType, size }`. Setting `reference: true` marks the artifact as a reference artifact (see [Reference artifacts](#reference-artifacts)).
 
-Web UI: the plan detail page shows an **Artifacts** section beneath review issues with mime-type icons, inline thumbnails for images, filename, message, size, transfer state, and Delete/Restore actions. A drag-drop uploader and file picker post to `POST /api/artifacts`; downloads stream via `GET /api/artifacts/[artifactUuid]`, and the plan-level **Download ZIP** action streams all active artifacts via `GET /api/plans/[planUuid]/artifacts/archive`. Proof artifacts open with `?view=1` so screenshots, videos, markdown, text, and code-like files render directly in a new browser tab when possible. A toggle reveals soft-deleted artifacts.
+Web UI: the plan detail page shows an **Artifacts** section beneath review issues with mime-type icons, inline thumbnails for images, filename, message, size, a **File missing** badge, and Delete/Restore actions. A drag-drop uploader and file picker post to `POST /api/artifacts`; downloads stream via `GET /api/artifacts/[artifactUuid]`, and the plan-level **Download ZIP** action streams all active artifacts via `GET /api/plans/[planUuid]/artifacts/archive`. Proof artifacts open with `?view=1` so screenshots, videos, markdown, text, and code-like files render directly in a new browser tab when possible. A toggle reveals soft-deleted artifacts.
 
-Sync between nodes uses two channels: metadata flows through the standard sync operation engine (attach/soft-delete/restore/hard-delete operations are routed through `write_router`); binaries transfer via sidecar HTTP endpoints (`PUT`/`GET /internal/sync/artifacts/:uuid`) on the sync server. Per-node, per-artifact transfer state is tracked locally in `artifact_transfer` with bounded exponential-backoff retry (default max 5 attempts). Until bytes have transferred, list views surface a distinct `file-missing` state and the web download endpoint returns 409 with `file_missing` (and triggers a non-blocking download attempt) so missing binaries never look like a silent bug. Hard-deletes emit durable tombstones so a deleted artifact UUID cannot be resurrected by a stale attach.
+When the file of an artifact is missing, the download and ZIP endpoints return 409 with `file_missing`. A hard-delete keeps a tombstone, so a later attach operation with the same UUID cannot bring the artifact back.
 
 ## Configuration Reference Points
 
@@ -1192,6 +1204,7 @@ Important config areas:
 - `boardflow.issuePrefix` - the prefix of Boardflow issue keys (default `BF`)
 - `boardflowInbox` - global config: the tim project that handles the Boardflow inbox, and the inbox settings
 - `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`), `labelProjects` to send issues with a label to a different project, and `kbIntegration` (`executor`, `model`) for the agent that handles the knowledge base integration queue
+- `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs
@@ -1626,7 +1639,6 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/boardflow-integration.md`](docs/boardflow-integration.md) - Boardflow setup, issue formats, and supported features
 - [`docs/slack-integration.md`](docs/slack-integration.md) - Slack review notification setup and CLI reference
 - [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md) - workspace assignment, locking, and sync behavior
-- [`docs/sync-between-nodes.md`](docs/sync-between-nodes.md) - setup guide for syncing plans between machines
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
 - [`docs/correct.md`](docs/correct.md) - repeated review findings: outcome rules, class states, decisions, and the weekly run

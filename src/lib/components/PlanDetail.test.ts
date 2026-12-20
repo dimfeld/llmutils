@@ -30,10 +30,6 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   finishPlanQuick: vi.fn(),
 }));
 
-vi.mock('$lib/remote/sync_status.remote.js', () => ({
-  getPlanSyncStatus: vi.fn(() => ({ current: null })),
-}));
-
 vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
   updatePlanMetadata: vi.fn(),
 }));
@@ -43,10 +39,6 @@ vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
   convertReviewIssueToTask: vi.fn(),
   convertAllReviewIssuesToTasks: vi.fn(),
   clearReviewIssues: vi.fn(),
-}));
-
-vi.mock('$lib/remote/sync_status.remote.js', () => ({
-  getPlanSyncStatus: vi.fn(() => ({ current: null })),
 }));
 
 vi.mock('./PrStatusSection.svelte', () => ({
@@ -268,7 +260,7 @@ describe('PlanDetail', () => {
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z',
               revision: 1,
-              transferState: null,
+              fileExists: true,
             },
           ],
         }),
@@ -300,7 +292,7 @@ describe('PlanDetail', () => {
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z',
               revision: 1,
-              transferState: null,
+              fileExists: true,
             },
           ],
         }),
@@ -332,7 +324,7 @@ describe('PlanDetail', () => {
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z',
               revision: 1,
-              transferState: null,
+              fileExists: true,
             },
           ],
         }),
@@ -364,7 +356,7 @@ describe('PlanDetail', () => {
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z',
               revision: 1,
-              transferState: null,
+              fileExists: true,
             },
           ],
         }),

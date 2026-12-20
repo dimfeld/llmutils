@@ -49,19 +49,17 @@ function syncOperationCount(nodeId?: string): number {
 
 function syncOperationRowsForNode(nodeId: string): Array<{
   operation_type: string;
-  status: string;
   origin_node_id: string;
 }> {
   return getDatabase()
     .prepare(
-      `SELECT operation_type, status, origin_node_id
+      `SELECT operation_type, origin_node_id
        FROM sync_operation
        WHERE origin_node_id = ?
-       ORDER BY local_sequence`
+       ORDER BY rowid`
     )
     .all(nodeId) as Array<{
     operation_type: string;
-    status: string;
     origin_node_id: string;
   }>;
 }
@@ -311,9 +309,7 @@ describe('plans', () => {
       tasks: [],
     };
     await writePlanToDb(plan, { cwdForIdentity: repoDir });
-    for (const table of ['plan', 'plan_canonical']) {
-      db.prepare(`UPDATE ${table} SET details = ? WHERE uuid = ?`).run('one\ntwo\n', plan.uuid);
-    }
+    db.prepare('UPDATE plan SET details = ? WHERE uuid = ?').run('one\ntwo\n', plan.uuid);
 
     await writePlanToDb({ ...plan, title: 'New title' }, { cwdForIdentity: repoDir });
 
@@ -443,7 +439,7 @@ describe('plans', () => {
   test('writePlanToDb preserves updated_at when skipUpdatedAt is set in local-operation mode', async () => {
     const uuid = '51515151-5151-4151-8151-515151515151';
     const originalUpdatedAt = '2024-01-02T03:04:05.000Z';
-    const config = { sync: { nodeId: 'plans-test-node' } } as TimConfig;
+    const config = { nodeId: 'plans-test-node' } as TimConfig;
 
     await writePlanToDb(
       {
@@ -493,7 +489,7 @@ describe('plans', () => {
       {
         cwdForIdentity: repoDir,
         skipUpdatedAt: true,
-        config: { sync: { nodeId: 'plans-test-node' } },
+        config: { nodeId: 'plans-test-node' },
       }
     );
 
@@ -507,7 +503,7 @@ describe('plans', () => {
   test('writePlanToDb defers base tracking updates until after batch commit succeeds', async () => {
     const planAUuid = '53535353-5353-4353-8353-535353535353';
     const planBUuid = '54545454-5454-4454-8454-545454545454';
-    const config = { sync: { nodeId: 'plans-test-node' } } as TimConfig;
+    const config = { nodeId: 'plans-test-node' } as TimConfig;
 
     await writePlanToDb(
       {
@@ -556,7 +552,7 @@ describe('plans', () => {
   test('writePlanFile preserves updated_at when skipUpdatedAt is set', async () => {
     const uuid = '57575757-5757-4757-8757-575757575757';
     const originalUpdatedAt = '2024-03-04T05:06:07.000Z';
-    const config = { sync: { nodeId: 'plans-test-node' } } as TimConfig;
+    const config = { nodeId: 'plans-test-node' } as TimConfig;
 
     await writePlanFile(
       null,
@@ -593,7 +589,7 @@ describe('plans', () => {
   test('writePlanFile in local-operation mode emits applied sync operations and preserves DB state', async () => {
     const nodeId = 'plans-local-operation-writeplanfile-node';
     const uuid = '83838383-8383-4383-8383-838383838383';
-    const config = { sync: { nodeId } } as TimConfig;
+    const config = { nodeId } as TimConfig;
     const operationCountBefore = syncOperationCount();
 
     await writePlanFile(
@@ -620,15 +616,8 @@ describe('plans', () => {
     );
 
     const operationRows = syncOperationRowsForNode(nodeId);
-    expect(operationRows).toEqual([
-      { operation_type: 'plan.create', status: 'applied', origin_node_id: nodeId },
-    ]);
+    expect(operationRows).toEqual([{ operation_type: 'plan.create', origin_node_id: nodeId }]);
     expect(syncOperationCount()).toBe(operationCountBefore + 1);
-    expect(
-      getDatabase()
-        .prepare('SELECT next_sequence FROM tim_node_sequence WHERE node_id = ?')
-        .get(nodeId)
-    ).toEqual({ next_sequence: 1 });
 
     const resolved = await resolvePlanByNumericId(83, repoDir);
     expect(resolved.plan).toMatchObject({
@@ -654,7 +643,7 @@ describe('plans', () => {
   test('writePlanFile preserves duplicate list-field parity through operation routing', async () => {
     const nodeId = 'plans-local-operation-list-duplicates-node';
     const uuid = '83838383-8383-4383-8383-838383838384';
-    const config = { sync: { nodeId } } as TimConfig;
+    const config = { nodeId } as TimConfig;
 
     await writePlanFile(
       null,
@@ -711,20 +700,19 @@ describe('plans', () => {
     );
 
     const loaded = await loadConfig(configPath);
-    expect(loaded.sync?.nodeId).toMatch(
+    expect(loaded.nodeId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
     );
-    expect(syncOperationRowsForNode(loaded.sync!.nodeId!)).toEqual([
+    expect(syncOperationRowsForNode(loaded.nodeId!)).toEqual([
       {
         operation_type: 'plan.create',
-        status: 'applied',
-        origin_node_id: loaded.sync!.nodeId!,
+        origin_node_id: loaded.nodeId!,
       },
     ]);
   });
 
   test('writePlanFile creates a new DB row with a fresh UUID when the numeric id does not exist in DB', async () => {
-    const config = { sync: { nodeId: 'plans-new-file-row-node' } } as TimConfig;
+    const config = { nodeId: 'plans-new-file-row-node' } as TimConfig;
     const planPath = join(repoDir, '99.plan.md');
 
     // Write a new file for a plan that does NOT exist in the DB.
@@ -757,7 +745,7 @@ tasks: []
 
   test('writePlanFile preserves parent_uuid linkage when child file is new', async () => {
     const parentUuid = '70707070-7070-4070-8070-707070707070';
-    const config = { sync: { nodeId: 'plans-new-child-node' } } as TimConfig;
+    const config = { nodeId: 'plans-new-child-node' } as TimConfig;
 
     // Create the parent plan in the DB with a known UUID
     await writePlanToDb(

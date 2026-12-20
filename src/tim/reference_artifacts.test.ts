@@ -147,8 +147,8 @@ describe('reference_artifacts', () => {
 
   test('guards against a parent cycle without infinite looping', async () => {
     // Plan A's parent is Plan B and Plan B's parent is Plan A. The normal
-    // sync-aware write path rejects circular parents, so the cycle is forced
-    // directly on the projection table (mirroring how a corrupt/legacy DB
+    // write path rejects circular parents, so the cycle is forced
+    // directly on the plan table (mirroring how a corrupt/legacy DB
     // state could still reach the parent-chain walk).
     const planA = await makePlan(1, { title: 'A' });
     const planB = await makePlan(2, { title: 'B', parent: 1 });
@@ -185,7 +185,7 @@ describe('reference_artifacts', () => {
     expect(artifacts[0].uuid).toBe(kept.uuid);
   });
 
-  test('skips file-missing reference artifacts without crashing', async () => {
+  test('skips reference artifacts with a missing file without crashing', async () => {
     const plan = await makePlan(1);
     const present = await attachArtifact(plan.uuid, 'present.md', 'present content');
     const missing = await attachArtifact(plan.uuid, 'missing.md', 'missing content');

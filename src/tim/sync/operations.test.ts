@@ -34,13 +34,13 @@ const ARTIFACT_UUID = '77777777-7777-4777-8777-777777777777';
 const TASK_UUID = '55555555-5555-4555-8555-555555555555';
 const NEW_PLAN_UUID = '66666666-6666-4666-8666-666666666666';
 const PROVIDED_OPERATION_UUID = '44444444-4444-4444-8444-444444444444';
-const CONFIG = { sync: { nodeId: 'local-node', role: 'persistent' } } as TimConfig;
+const CONFIG = { nodeId: 'local-node' } as TimConfig;
 
 const OPERATION_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe('sync operation constructors', () => {
   test('constructors remove trailing whitespace only from new plan details', async () => {
-    const options = { originNodeId: 'node', localSequence: 1 };
+    const options = { originNodeId: 'node' };
     const created = await createPlanOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, title: 'Plan', details: 'one\ntwo\n' },
       options
@@ -89,7 +89,7 @@ describe('sync operation constructors', () => {
           dependencies: [OTHER_PLAN_UUID],
           tasks: [{ title: 'Initial task', description: 'Do it' }],
         },
-        { config: CONFIG, localSequence: 1 }
+        { config: CONFIG }
       ),
       await setPlanScalarOperation(
         PROJECT_UUID,
@@ -98,52 +98,52 @@ describe('sync operation constructors', () => {
           field: 'structural_review_at',
           value: '2026-03-04T14:00:00.000Z',
         },
-        { originNodeId: 'override-node', localSequence: 2 }
+        { originNodeId: 'override-node' }
       ),
       await patchPlanTextOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, field: 'details', base: 'old', new: 'new' },
-        { originNodeId: 'override-node', localSequence: 3 }
+        { originNodeId: 'override-node' }
       ),
       await addPlanTaskOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, title: 'New task' },
-        { originNodeId: 'override-node', localSequence: 4 }
+        { originNodeId: 'override-node' }
       ),
       await updatePlanTaskTextOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, taskUuid: TASK_UUID, field: 'title', base: 'Old', new: 'New' },
-        { originNodeId: 'override-node', localSequence: 5 }
+        { originNodeId: 'override-node' }
       ),
       await markPlanTaskDoneOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, taskUuid: TASK_UUID, done: true },
-        { originNodeId: 'override-node', localSequence: 6 }
+        { originNodeId: 'override-node' }
       ),
       await addPlanDependencyOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-        { originNodeId: 'override-node', localSequence: 7 }
+        { originNodeId: 'override-node' }
       ),
       await removePlanDependencyOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-        { originNodeId: 'override-node', localSequence: 8 }
+        { originNodeId: 'override-node' }
       ),
       await addPlanTagOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, tag: 'offline' },
-        { originNodeId: 'override-node', localSequence: 9 }
+        { originNodeId: 'override-node' }
       ),
       await removePlanTagOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, tag: 'offline' },
-        { originNodeId: 'override-node', localSequence: 10 }
+        { originNodeId: 'override-node' }
       ),
       await addPlanListItemOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, list: 'docs', value: 'docs/sync.md' },
-        { originNodeId: 'override-node', localSequence: 11 }
+        { originNodeId: 'override-node' }
       ),
       await removePlanListItemOperation(
         PROJECT_UUID,
@@ -152,16 +152,16 @@ describe('sync operation constructors', () => {
           list: 'reviewIssues',
           value: { severity: 'major', category: 'bug', content: 'stale issue' },
         },
-        { originNodeId: 'override-node', localSequence: 12 }
+        { originNodeId: 'override-node' }
       ),
       await deletePlanOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, baseRevision: 4 },
-        { originNodeId: 'override-node', localSequence: 13 }
+        { originNodeId: 'override-node' }
       ),
       await deleteProjectOperation(
         { projectUuid: PROJECT_UUID },
-        { originNodeId: 'override-node', localSequence: 14 }
+        { originNodeId: 'override-node' }
       ),
       await upsertProjectOperation(
         {
@@ -171,20 +171,20 @@ describe('sync operation constructors', () => {
           remoteLabel: 'example/repo',
           highestPlanId: 12,
         },
-        { originNodeId: 'override-node', localSequence: 15 }
+        { originNodeId: 'override-node' }
       ),
       await setProjectSettingOperation(
         { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue', baseRevision: 1 },
-        { originNodeId: 'override-node', localSequence: 16 }
+        { originNodeId: 'override-node' }
       ),
       await deleteProjectSettingOperation(
         { projectUuid: PROJECT_UUID, setting: 'color', baseRevision: 2 },
-        { originNodeId: 'override-node', localSequence: 17 }
+        { originNodeId: 'override-node' }
       ),
       await setPlanParentOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, newParentUuid: OTHER_PLAN_UUID },
-        { originNodeId: 'override-node', localSequence: 18 }
+        { originNodeId: 'override-node' }
       ),
       await promotePlanTaskOperation(
         PROJECT_UUID,
@@ -195,7 +195,7 @@ describe('sync operation constructors', () => {
           title: 'Promoted plan',
           description: 'From task',
         },
-        { originNodeId: 'override-node', localSequence: 19 }
+        { originNodeId: 'override-node' }
       ),
       await buildArtifactAttachOperation(
         {
@@ -208,19 +208,19 @@ describe('sync operation constructors', () => {
           sha256: 'abc123',
           message: 'before fix',
         },
-        { originNodeId: 'override-node', localSequence: 20 }
+        { originNodeId: 'override-node' }
       ),
       await buildArtifactSoftDeleteOperation(
         { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-        { originNodeId: 'override-node', localSequence: 21 }
+        { originNodeId: 'override-node' }
       ),
       await buildArtifactRestoreOperation(
         { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-        { originNodeId: 'override-node', localSequence: 22 }
+        { originNodeId: 'override-node' }
       ),
       await buildArtifactHardDeleteOperation(
         { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-        { originNodeId: 'override-node', localSequence: 23 }
+        { originNodeId: 'override-node' }
       ),
     ];
 
@@ -237,7 +237,7 @@ describe('sync operation constructors', () => {
     const operation = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'structural_review_at', value: null },
-      { originNodeId: 'override-node', localSequence: 1 }
+      { originNodeId: 'override-node' }
     );
 
     expect(() => SyncOperationEnvelopeSchema.parse(operation)).not.toThrow();
@@ -253,7 +253,7 @@ describe('sync operation constructors', () => {
     const generated = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
     expect(generated.operationUuid).toMatch(OPERATION_UUID_V4);
 
@@ -262,7 +262,6 @@ describe('sync operation constructors', () => {
       { planUuid: PLAN_UUID, tag: 'sync' },
       {
         originNodeId: 'node-a',
-        localSequence: 2,
         operationUuid: PROVIDED_OPERATION_UUID,
       }
     );
@@ -273,14 +272,14 @@ describe('sync operation constructors', () => {
     const defaulted = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { config: CONFIG, localSequence: 1 }
+      { config: CONFIG }
     );
     expect(defaulted.originNodeId).toBe('local-node');
 
     const overridden = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { config: CONFIG, originNodeId: 'spawner-node', localSequence: 2 }
+      { config: CONFIG, originNodeId: 'spawner-node' }
     );
     expect(overridden.originNodeId).toBe('spawner-node');
   });
@@ -296,7 +295,7 @@ describe('sync operation constructors', () => {
           { taskUuid: TASK_UUID, title: 'Provided task UUID', description: '' },
         ],
       },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
 
     expect(operation.op.type).toBe('plan.create');
@@ -311,7 +310,7 @@ describe('sync operation constructors', () => {
     const generated = await addPlanTaskOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, title: 'Task without uuid' },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
     expect(generated.op.type).toBe('plan.add_task');
     if (generated.op.type !== 'plan.add_task') throw new Error('expected plan.add_task');
@@ -320,7 +319,7 @@ describe('sync operation constructors', () => {
     const withProvided = await addPlanTaskOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, taskUuid: TASK_UUID, title: 'Task with uuid' },
-      { originNodeId: 'node-a', localSequence: 2 }
+      { originNodeId: 'node-a' }
     );
     if (withProvided.op.type !== 'plan.add_task') throw new Error('expected plan.add_task');
     expect(withProvided.op.taskUuid).toBe(TASK_UUID);
@@ -336,7 +335,7 @@ describe('sync operation constructors', () => {
         size: 1234,
         sha256: 'abc123',
       },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
     expect(generated.op.type).toBe('plan_artifact.attach');
     if (generated.op.type !== 'plan_artifact.attach') throw new Error('expected artifact attach');
@@ -352,7 +351,7 @@ describe('sync operation constructors', () => {
         size: 1234,
         sha256: 'abc123',
       },
-      { originNodeId: 'node-a', localSequence: 2 }
+      { originNodeId: 'node-a' }
     );
     if (withProvided.op.type !== 'plan_artifact.attach') {
       throw new Error('expected artifact attach');
@@ -364,7 +363,7 @@ describe('sync operation constructors', () => {
     const tagOp = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'check' },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
     expect(tagOp.targetType).toBe('plan');
     expect(tagOp.targetKey).toBe(`plan:${PLAN_UUID}`);
@@ -372,28 +371,28 @@ describe('sync operation constructors', () => {
     const taskOp = await markPlanTaskDoneOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, taskUuid: TASK_UUID, done: true },
-      { originNodeId: 'node-a', localSequence: 2 }
+      { originNodeId: 'node-a' }
     );
     expect(taskOp.targetType).toBe('task');
     expect(taskOp.targetKey).toBe(`task:${TASK_UUID}`);
 
     const settingOp = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-      { originNodeId: 'node-a', localSequence: 3 }
+      { originNodeId: 'node-a' }
     );
     expect(settingOp.targetType).toBe('project_setting');
     expect(settingOp.targetKey).toBe(`project_setting:${PROJECT_UUID}:color`);
 
     const projectOp = await deleteProjectOperation(
       { projectUuid: PROJECT_UUID },
-      { originNodeId: 'node-a', localSequence: 4 }
+      { originNodeId: 'node-a' }
     );
     expect(projectOp.targetType).toBe('project');
     expect(projectOp.targetKey).toBe(`project:${PROJECT_UUID}`);
 
     const artifactOp = await buildArtifactSoftDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: 'node-a', localSequence: 5 }
+      { originNodeId: 'node-a' }
     );
     expect(artifactOp.targetType).toBe('plan');
     expect(artifactOp.targetKey).toBe(`plan:${PLAN_UUID}`);
@@ -403,17 +402,17 @@ describe('sync operation constructors', () => {
     const tag = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'same' },
-      { originNodeId: 'node-a', localSequence: 1 }
+      { originNodeId: 'node-a' }
     );
     const dependency = await addPlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: 'node-a', localSequence: 2 }
+      { originNodeId: 'node-a' }
     );
     const listItem = await addPlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'changedFiles', value: 'src/a.ts' },
-      { originNodeId: 'node-a', localSequence: 3 }
+      { originNodeId: 'node-a' }
     );
 
     expect(tag.op).toMatchObject({ tag: 'same' });

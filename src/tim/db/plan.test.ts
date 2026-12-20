@@ -21,7 +21,6 @@ import {
   setPlanBranch,
   setPlanBaseTracking,
   nonSyncedUpsertPlan,
-  upsertCanonicalPlanInTransaction,
   upsertPlanDependencies,
   upsertPlanTasks,
 } from './plan.js';
@@ -430,7 +429,7 @@ describe('tim db/plan', () => {
     const planUuid = '11111111-1111-4111-8111-111111111111';
     const config = {
       ...getDefaultConfig(),
-      sync: { disabled: true, nodeId: '22222222-2222-4222-8222-222222222222' },
+      nodeId: '22222222-2222-4222-8222-222222222222',
     };
     nonSyncedUpsertPlan(db, projectId, {
       uuid: planUuid,
@@ -438,13 +437,6 @@ describe('tim db/plan', () => {
       baseBranch: 'feature/base',
       baseCommit: 'commit-1',
       baseChangeId: 'change-1',
-    });
-    // Canonical must be populated so that local-operation sync routing works
-    upsertCanonicalPlanInTransaction(db, projectId, {
-      uuid: planUuid,
-      planId: 83,
-      baseBranch: 'feature/base',
-      revision: 1,
     });
 
     await setPlanBaseTracking(db, config, planUuid, {
@@ -910,19 +902,12 @@ describe('tim db/plan', () => {
     const planUuid = '33333333-3333-4333-8333-333333333333';
     const config = {
       ...getDefaultConfig(),
-      sync: { disabled: true, nodeId: '44444444-4444-4444-8444-444444444444' },
+      nodeId: '44444444-4444-4444-8444-444444444444',
     };
     nonSyncedUpsertPlan(db, projectId, {
       uuid: planUuid,
       planId: 606,
       title: 'Local tracking',
-    });
-    // Canonical must be populated so that local-operation applies through the operation engine work
-    upsertCanonicalPlanInTransaction(db, projectId, {
-      uuid: planUuid,
-      planId: 606,
-      title: 'Local tracking',
-      revision: 1,
     });
 
     expect(getPlanByUuid(db, planUuid)?.revision).toBe(1);
@@ -954,16 +939,11 @@ describe('tim db/plan', () => {
     );
   });
 
-  test('setPlanBranch on a persistent node enqueues a plan.set_scalar op and applies optimistically', async () => {
+  test('setPlanBranch applies one plan.set_scalar operation', async () => {
     const planUuid = '55555555-5555-4555-8555-555555555555';
     const config = {
       ...getDefaultConfig(),
-      sync: {
-        role: 'persistent' as const,
-        nodeId: 'persistent-node-id-branch',
-        mainUrl: 'http://localhost:9999',
-        nodeToken: 'test-token',
-      },
+      nodeId: 'node-id-branch',
     };
 
     nonSyncedUpsertPlan(db, projectId, {
@@ -971,34 +951,17 @@ describe('tim db/plan', () => {
       planId: 700,
       title: 'Branch sync test',
     });
-    // Canonical must be populated for the projection rebuild to have a base state
-    upsertCanonicalPlanInTransaction(db, projectId, {
-      uuid: planUuid,
-      planId: 700,
-      title: 'Branch sync test',
-      revision: 1,
-    });
 
     expect(getPlanByUuid(db, planUuid)?.branch).toBeNull();
 
     await setPlanBranch(db, config, planUuid, 'feature/sync-branch');
 
-    // Optimistic apply: local DB reflects the change immediately
     expect(getPlanByUuid(db, planUuid)?.branch).toBe('feature/sync-branch');
 
-    // A plan.set_scalar op is enqueued (not directly applied to main), plus a
-    // one-time bootstrap project.upsert announcement ahead of it.
-    const announcements = db
-      .prepare(
-        "SELECT operation_type FROM sync_operation WHERE status = 'queued' AND operation_type = 'project.upsert'"
-      )
-      .all();
-    expect(announcements).toHaveLength(1);
-    const ops = db
-      .prepare(
-        "SELECT operation_type, payload FROM sync_operation WHERE status = 'queued' AND operation_type != 'project.upsert'"
-      )
-      .all() as Array<{ operation_type: string; payload: string }>;
+    const ops = db.prepare('SELECT operation_type, payload FROM sync_operation').all() as Array<{
+      operation_type: string;
+      payload: string;
+    }>;
     expect(ops).toHaveLength(1);
     expect(ops[0].operation_type).toBe('plan.set_scalar');
     const payload = JSON.parse(ops[0].payload);
@@ -1007,29 +970,17 @@ describe('tim db/plan', () => {
     expect(payload.value).toBe('feature/sync-branch');
   });
 
-  test('setPlanBaseTracking with baseBranch on a persistent node enqueues sync op but not for baseCommit/baseChangeId', async () => {
+  test('setPlanBaseTracking writes an operation for baseBranch but not for baseCommit/baseChangeId', async () => {
     const planUuid = '66666666-6666-4666-8666-666666666666';
     const config = {
       ...getDefaultConfig(),
-      sync: {
-        role: 'persistent' as const,
-        nodeId: 'persistent-node-id-base',
-        mainUrl: 'http://localhost:9999',
-        nodeToken: 'test-token',
-      },
+      nodeId: 'node-id-base',
     };
 
     nonSyncedUpsertPlan(db, projectId, {
       uuid: planUuid,
       planId: 701,
       title: 'Base tracking sync test',
-    });
-    // Canonical must be populated for the projection rebuild to have a base state
-    upsertCanonicalPlanInTransaction(db, projectId, {
-      uuid: planUuid,
-      planId: 701,
-      title: 'Base tracking sync test',
-      revision: 1,
     });
 
     await setPlanBaseTracking(db, config, planUuid, {
@@ -1038,18 +989,17 @@ describe('tim db/plan', () => {
       baseChangeId: 'change-id',
     });
 
-    // All fields appear in local DB immediately via optimistic apply
+    // All fields appear in local DB
     const plan = getPlanByUuid(db, planUuid);
     expect(plan?.base_branch).toBe('main');
     expect(plan?.base_commit).toBe('abc123');
     expect(plan?.base_change_id).toBe('change-id');
 
     // Only baseBranch emits a sync op; baseCommit and baseChangeId are local-only
-    const ops = db
-      .prepare(
-        "SELECT operation_type, payload FROM sync_operation WHERE status = 'queued' AND operation_type != 'project.upsert'"
-      )
-      .all() as Array<{ operation_type: string; payload: string }>;
+    const ops = db.prepare('SELECT operation_type, payload FROM sync_operation').all() as Array<{
+      operation_type: string;
+      payload: string;
+    }>;
     expect(ops).toHaveLength(1);
     expect(ops[0].operation_type).toBe('plan.set_scalar');
     const payload = JSON.parse(ops[0].payload);
@@ -1057,16 +1007,11 @@ describe('tim db/plan', () => {
     expect(payload.value).toBe('main');
   });
 
-  test('clearPlanBaseTracking on a persistent node enqueues sync op for base_branch only', async () => {
+  test('clearPlanBaseTracking writes an operation for base_branch only', async () => {
     const planUuid = '77777777-7777-4777-8777-777777777777';
     const config = {
       ...getDefaultConfig(),
-      sync: {
-        role: 'persistent' as const,
-        nodeId: 'persistent-node-id-clear',
-        mainUrl: 'http://localhost:9999',
-        nodeToken: 'test-token',
-      },
+      nodeId: 'node-id-clear',
     };
 
     nonSyncedUpsertPlan(db, projectId, {
@@ -1075,13 +1020,6 @@ describe('tim db/plan', () => {
       baseBranch: 'main',
       baseCommit: 'abc123',
       baseChangeId: 'change-1',
-    });
-    // Canonical must be populated for the projection rebuild to have a base state
-    upsertCanonicalPlanInTransaction(db, projectId, {
-      uuid: planUuid,
-      planId: 702,
-      baseBranch: 'main',
-      revision: 1,
     });
 
     await clearPlanBaseTracking(db, config, planUuid);
@@ -1093,11 +1031,10 @@ describe('tim db/plan', () => {
     expect(plan?.base_change_id).toBeNull();
 
     // Only one sync op emitted (for base_branch = null); baseCommit/baseChangeId are local-only
-    const ops = db
-      .prepare(
-        "SELECT operation_type, payload FROM sync_operation WHERE status = 'queued' AND operation_type != 'project.upsert'"
-      )
-      .all() as Array<{ operation_type: string; payload: string }>;
+    const ops = db.prepare('SELECT operation_type, payload FROM sync_operation').all() as Array<{
+      operation_type: string;
+      payload: string;
+    }>;
     expect(ops).toHaveLength(1);
     expect(ops[0].operation_type).toBe('plan.set_scalar');
     const payload = JSON.parse(ops[0].payload);

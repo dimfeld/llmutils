@@ -1,7 +1,7 @@
+import * as path from 'node:path';
 import { getDatabase } from '../../db/database.js';
-import { nonSyncedUpsertPlan, type PlanRow } from '../../db/plan.js';
-import { toPlanUpsertInput } from '../../db/plan_sync.js';
-import { previewNextPlanId, reserveNextPlanId } from '../../db/project.js';
+import { getPlanByUuid, type PlanRow } from '../../db/plan.js';
+import { reserveNextPlanId } from '../../db/project.js';
 import { ensureReferences } from '../../utils/references.js';
 import { resolveProjectContext } from '../../plan_materialize.js';
 import { needArrayOrUndefined } from '../../../common/cli.js';
@@ -10,7 +10,6 @@ import type { LinkedIssueRef } from '../../../common/issue_tracker/types.js';
 import { parseLinearIssueIdentifier } from '../../../common/linear.js';
 import { applyPlanWritePostCommitUpdates, routePlanWriteIntoBatch } from '../../plans.js';
 import { loadEffectiveConfig } from '../../configLoader.js';
-import { resolveWriteMode, usesPlanIdReserve } from '../../sync/write_mode.js';
 import { beginSyncBatch } from '../../sync/write_router.js';
 
 export type PendingImportedPlanWrite = {
@@ -57,24 +56,13 @@ export async function writeImportedPlansToDbTransactionally(
   });
 
   const config = await loadEffectiveConfig(undefined, { cwd: repoRoot, quiet: true });
-  const writeMode = resolveWriteMode(config);
-  const returnedWrites = preparedWrites.filter((entry) => !entry.syncOnly);
-  let precondition: (() => void) | undefined;
-  if (hasLegacyUuidlessRow(context.rows, preparedWrites)) {
-    if (writeMode === 'local-operation') {
-      writeImportedPlansViaLegacyTransaction(db, context.projectId, preparedWrites, idToUuid);
-      return returnedWrites;
-    }
-    precondition = () => {
-      removeUuidlessLegacyPlanRowsInTransaction(db, context.projectId, preparedWrites);
-    };
-  }
-
-  const batch = await beginSyncBatch(
-    db,
-    config,
-    precondition ? { atomic: true, precondition } : { atomic: true }
-  );
+  const batch = await beginSyncBatch(db, config, {
+    // The import replaces old rows that have an empty UUID. The delete is in the transaction
+    // of the batch, so a failed import also keeps these rows.
+    precondition: hasLegacyUuidlessRow(context.rows, preparedWrites)
+      ? () => removeUuidlessLegacyPlanRows(db, context.projectId, preparedWrites)
+      : undefined,
+  });
   const pendingRows = new Map(context.rows.map((row) => [row.uuid, row]));
   const pendingPlans = new Map<number, PlanSchema>();
   const postCommitUpdates = preparedWrites.flatMap((entry) => {
@@ -101,7 +89,52 @@ export async function writeImportedPlansToDbTransactionally(
   await batch.commit();
   applyPlanWritePostCommitUpdates(db, postCommitUpdates);
 
-  return returnedWrites;
+  return withDatabasePlanIds(
+    db,
+    preparedWrites.filter((entry) => !entry.syncOnly)
+  );
+}
+
+/**
+ * The engine gives a new plan a different ID if another plan already has the requested one.
+ * Put the IDs from the database in the returned plans, their references, and the file names.
+ */
+function withDatabasePlanIds(
+  db: ReturnType<typeof getDatabase>,
+  writes: PendingImportedPlanWrite[]
+): PendingImportedPlanWrite[] {
+  const newIds = new Map<number, number>();
+  for (const { plan } of writes) {
+    const row = getPlanByUuid(db, plan.uuid!);
+    if (row && row.plan_id !== plan.id) {
+      newIds.set(plan.id, row.plan_id);
+    }
+  }
+  if (newIds.size === 0) {
+    return writes;
+  }
+  const databaseId = (id: number): number => newIds.get(id) ?? id;
+  return writes.map(({ plan, filePath, ...entry }) => ({
+    ...entry,
+    plan: {
+      ...plan,
+      id: databaseId(plan.id),
+      parent: plan.parent && databaseId(plan.parent),
+      basePlan: plan.basePlan && databaseId(plan.basePlan),
+      dependencies: plan.dependencies?.map(databaseId),
+      references:
+        plan.references &&
+        Object.fromEntries(
+          Object.entries(plan.references).map(([id, uuid]) => [databaseId(Number(id)), uuid])
+        ),
+    },
+    filePath:
+      filePath &&
+      path.join(
+        path.dirname(filePath),
+        path.basename(filePath).replace(/^\d+(?=[-.])/, String(databaseId(plan.id)))
+      ),
+  }));
 }
 
 function hasLegacyUuidlessRow(
@@ -112,29 +145,7 @@ function hasLegacyUuidlessRow(
   return rows.some((row) => !row.uuid && writeIds.has(row.plan_id));
 }
 
-function writeImportedPlansViaLegacyTransaction(
-  db: ReturnType<typeof getDatabase>,
-  projectId: number,
-  writes: Array<{ plan: PlanSchema; filePath: string | null; syncOnly?: boolean }>,
-  idToUuid: Map<number, string>
-): void {
-  const writeAll = db.transaction(
-    (
-      nextProjectId: number,
-      nextWrites: Array<{ plan: PlanSchema; filePath: string | null; syncOnly?: boolean }>,
-      nextIdToUuid: Map<number, string>
-    ) => {
-      purgeUuidlessLegacyChildRows(db);
-      for (const entry of nextWrites) {
-        deleteUuidlessLegacyPlanRow(db, nextProjectId, entry.plan.id);
-        nonSyncedUpsertPlan(db, nextProjectId, toPlanUpsertInput(entry.plan, nextIdToUuid));
-      }
-    }
-  );
-  writeAll.immediate(projectId, writes, idToUuid);
-}
-
-function removeUuidlessLegacyPlanRowsInTransaction(
+function removeUuidlessLegacyPlanRows(
   db: ReturnType<typeof getDatabase>,
   projectId: number,
   writes: Array<{ plan: PlanSchema; filePath: string | null; syncOnly?: boolean }>
@@ -149,12 +160,6 @@ function purgeUuidlessLegacyChildRows(db: ReturnType<typeof getDatabase>): void 
   db.prepare('DELETE FROM plan_task WHERE plan_uuid = ?').run('');
   db.prepare('DELETE FROM plan_dependency WHERE plan_uuid = ? OR depends_on_uuid = ?').run('', '');
   db.prepare('DELETE FROM plan_tag WHERE plan_uuid = ?').run('');
-  db.prepare('DELETE FROM task_canonical WHERE plan_uuid = ?').run('');
-  db.prepare(
-    'DELETE FROM plan_dependency_canonical WHERE plan_uuid = ? OR depends_on_uuid = ?'
-  ).run('', '');
-  db.prepare('DELETE FROM plan_tag_canonical WHERE plan_uuid = ?').run('');
-  db.prepare('DELETE FROM plan_canonical WHERE uuid = ?').run('');
 }
 
 function deleteUuidlessLegacyPlanRow(
@@ -232,23 +237,13 @@ export async function reserveImportedPlanStartId(
 
   const db = getDatabase();
   const baselineMaxId = Math.max(context.maxNumericId, planMapMaxId);
-  const config = await loadEffectiveConfig(undefined, { cwd: repoRoot, quiet: true });
-  const writeMode = resolveWriteMode(config);
-  const result = usesPlanIdReserve(writeMode)
-    ? reserveNextPlanId(
-        db,
-        context.repository.repositoryId,
-        baselineMaxId,
-        count,
-        context.repository.remoteUrl
-      )
-    : previewNextPlanId(
-        db,
-        context.repository.repositoryId,
-        baselineMaxId,
-        count,
-        context.repository.remoteUrl
-      );
+  const result = reserveNextPlanId(
+    db,
+    context.repository.repositoryId,
+    baselineMaxId,
+    count,
+    context.repository.remoteUrl
+  );
   return result.startId;
 }
 

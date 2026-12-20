@@ -740,8 +740,11 @@ export async function createPlansFromIssue(
   }
 
   const persistedWrites = await writeImportedPlansToDbTransactionally(repoRoot, pendingWrites);
-  const parentWrite = persistedWrites.find((entry) => entry.plan.id === parentPlanId);
-  const parentUuid = parentWrite?.plan.uuid ?? allPlans.get(parentPlanId)?.uuid;
+  // Match by position, because a persisted plan can have a different ID than the requested one.
+  const parentIndex = pendingWrites
+    .filter((entry) => !entry.syncOnly)
+    .findIndex((entry) => entry.plan.id === parentPlanId);
+  const parentUuid = persistedWrites[parentIndex]?.plan.uuid ?? allPlans.get(parentPlanId)?.uuid;
   if (!parentUuid) {
     throw new Error('Failed to determine imported plan UUID');
   }

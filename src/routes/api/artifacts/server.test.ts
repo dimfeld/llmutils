@@ -17,7 +17,7 @@ let ctx: ArtifactCommandTestContext;
 
 vi.mock('$lib/server/init.js', () => ({
   getServerContext: async () => ({
-    config: ctx?.db ? { sync: { nodeId: '00000000-0000-4000-8000-000000000001' } } : {},
+    config: ctx?.db ? { nodeId: '00000000-0000-4000-8000-000000000001' } : {},
     db: ctx?.db,
   }),
 }));

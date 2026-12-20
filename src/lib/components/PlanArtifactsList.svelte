@@ -160,19 +160,12 @@
               ? `${downloadUrl}?view=1`
               : downloadUrl}
             {@const isDeleted = artifact.deletedAt !== null}
-            {@const fileMissing = artifact.transferState === 'file-missing'}
+            {@const fileMissing = !artifact.fileExists}
             {@const downloadable = !isDeleted && !fileMissing}
             {@const isPending = pendingUuids.has(artifact.uuid)}
             {@const isProof = isProofArtifact(artifact.message)}
             {@const isReference = isReferenceArtifact(artifact.message)}
-            {@const hasBadge =
-              fileMissing ||
-              artifact.transferState === 'pending' ||
-              artifact.transferState === 'in_progress' ||
-              artifact.transferState === 'failed' ||
-              isDeleted ||
-              isProof ||
-              isReference}
+            {@const hasBadge = fileMissing || isDeleted || isProof || isReference}
             <li
               class="group flex flex-col gap-2 rounded border border-border bg-card p-3 text-sm {isDeleted
                 ? 'opacity-60'
@@ -257,21 +250,9 @@
                   {#if fileMissing}
                     <span
                       class="rounded bg-yellow-100 px-1.5 py-0.5 text-[10px] font-medium text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-400"
-                      title="The file has not been downloaded to this node yet"
+                      title="The file is not in the artifact storage directory"
                     >
-                      Sync in progress
-                    </span>
-                  {:else if artifact.transferState === 'pending' || artifact.transferState === 'in_progress'}
-                    <span
-                      class="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
-                    >
-                      {artifact.transferState === 'pending' ? 'Pending' : 'Transferring'}
-                    </span>
-                  {:else if artifact.transferState === 'failed'}
-                    <span
-                      class="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-950/50 dark:text-red-400"
-                    >
-                      Transfer failed
+                      File missing
                     </span>
                   {/if}
 

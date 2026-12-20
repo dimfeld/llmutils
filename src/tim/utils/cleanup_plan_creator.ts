@@ -76,18 +76,12 @@ export async function createCleanupPlan(
   const planTitle = options.title || `${planContext.title} - Cleanup`;
 
   // Generate a unique numeric plan ID
-  const planId = await generateNumericPlanId(configBaseDir, { repoRoot: gitRoot });
-
-  // Create filename using plan ID + slugified title
-  const slugifiedTitle = slugify(planTitle);
-  const filename = `${planId}-${slugifiedTitle}.plan.md`;
-
-  // Construct the full path to the new plan file
-  const filePath = path.join(planDir, filename);
+  const reservedPlanId = await generateNumericPlanId(configBaseDir, { repoRoot: gitRoot });
 
   // Create the initial plan object adhering to PlanSchema
-  const plan: PlanSchema = {
-    id: planId,
+  const newPlan: PlanSchema = {
+    id: reservedPlanId,
+    uuid: crypto.randomUUID(),
     title: planTitle,
     goal: buildCleanupGoal(planContext, actionableIssues),
     details: buildCleanupDetails(
@@ -108,7 +102,7 @@ export async function createCleanupPlan(
 
   // Apply additional properties using the shared function
   updatePlanProperties(
-    plan,
+    newPlan,
     {
       issue: options.issue,
       doc: options.doc,
@@ -120,7 +114,10 @@ export async function createCleanupPlan(
 
   // Write the cleanup plan first so the DB can resolve its numeric ID when
   // the parent dependency list is persisted.
-  await writePlanFile(filePath, plan);
+  const plan = await writePlanFile(null, newPlan, { cwdForIdentity: gitRoot });
+  const planId = plan.id;
+  const filePath = path.join(planDir, `${planId}-${slugify(planTitle)}.plan.md`);
+  await writePlanFile(filePath, plan, { skipDb: true });
 
   // Update parent plan dependencies
   if (!referencedPlan.dependencies) {

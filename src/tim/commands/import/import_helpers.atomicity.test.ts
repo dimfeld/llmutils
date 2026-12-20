@@ -6,14 +6,25 @@ import yaml from 'yaml';
 
 import { clearAllTimCaches } from '../../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../../db/database.js';
-import { getPlanByPlanId, getPlanDependenciesByUuid } from '../../db/plan.js';
+import {
+  getPlanByPlanId,
+  getPlanByUuid,
+  getPlanDependenciesByUuid,
+  getPlanTagsByUuid,
+  getPlanTasksByUuid,
+  nonSyncedUpsertPlan,
+} from '../../db/plan.js';
 import { clearPlanSyncContext } from '../../db/plan_sync.js';
 import type { PlanSchema } from '../../planSchema.js';
 import { resolveProjectContext } from '../../plan_materialize.js';
-import { setApplyBatchOperationHookForTesting } from '../../sync/apply.js';
-import { writeImportedPlansToDbTransactionally } from './import_helpers.js';
+import { failOperationAtIndex } from '../../sync/failing_write.test-helpers.js';
+import {
+  reserveImportedPlanStartId,
+  writeImportedPlansToDbTransactionally,
+} from './import_helpers.js';
 
 const NODE_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_PLAN_UUID = '88888888-8888-4888-8888-888888888888';
 
 function makePlan(id: number): PlanSchema {
   return {
@@ -40,7 +51,6 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
 
     await fs.mkdir(path.join(tempDir, '.rmfilter'), { recursive: true });
     await fs.writeFile(
@@ -49,15 +59,12 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
         paths: {
           tasks: path.join(tempDir, 'tasks'),
         },
-        sync: {
-          nodeId: NODE_ID,
-        },
+        nodeId: NODE_ID,
       })
     );
   });
 
   afterEach(async () => {
-    setApplyBatchOperationHookForTesting(null);
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
@@ -72,11 +79,7 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
   });
 
   test('rolls back all imported plans when the apply batch fails', async () => {
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 2) {
-        throw new Error('injected import batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 2, 'injected import batch failure');
 
     await expect(
       writeImportedPlansToDbTransactionally(tempDir, [
@@ -86,7 +89,6 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
       ])
     ).rejects.toThrow('injected import batch failure');
 
-    setApplyBatchOperationHookForTesting(null);
     const context = await resolveProjectContext(tempDir);
     const db = getDatabase();
     expect(getPlanByPlanId(db, context.projectId, 1)).toBeNull();
@@ -95,11 +97,7 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
   });
 
   test('rolls back hierarchical bootstrap parent when a child create fails', async () => {
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 2) {
-        throw new Error('injected hierarchical import failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 2, 'injected hierarchical import failure');
 
     await expect(
       writeImportedPlansToDbTransactionally(tempDir, [
@@ -126,7 +124,6 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
       ])
     ).rejects.toThrow('injected hierarchical import failure');
 
-    setApplyBatchOperationHookForTesting(null);
     const context = await resolveProjectContext(tempDir);
     const db = getDatabase();
     expect(getPlanByPlanId(db, context.projectId, 1)).toBeNull();
@@ -160,7 +157,7 @@ describe('writeImportedPlansToDbTransactionally atomicity', () => {
   });
 });
 
-describe('writeImportedPlansToDbTransactionally legacy-data path', () => {
+describe('writeImportedPlansToDbTransactionally with existing rows', () => {
   let tempDir: string;
   let previousXdgConfigHome: string | undefined;
   let previousTimLoadGlobalConfig: string | undefined;
@@ -175,7 +172,6 @@ describe('writeImportedPlansToDbTransactionally legacy-data path', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
 
     await fs.mkdir(path.join(tempDir, '.rmfilter'), { recursive: true });
     await fs.writeFile(
@@ -184,15 +180,12 @@ describe('writeImportedPlansToDbTransactionally legacy-data path', () => {
         paths: {
           tasks: path.join(tempDir, 'tasks'),
         },
-        sync: {
-          nodeId: NODE_ID,
-        },
+        nodeId: NODE_ID,
       })
     );
   });
 
   afterEach(async () => {
-    setApplyBatchOperationHookForTesting(null);
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
@@ -211,206 +204,146 @@ describe('writeImportedPlansToDbTransactionally legacy-data path', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('local-operation mode uses legacy transaction when existing DB row has no UUID', async () => {
-    const initContext = await resolveProjectContext(tempDir);
+  /** Seeds an old plan row that has an empty UUID, with child rows. */
+  async function seedLegacyPlan(): Promise<number> {
+    const { projectId } = await resolveProjectContext(tempDir);
     const db = getDatabase();
-
-    // Insert a legacy plan row with empty UUID to simulate pre-UUID data
     db.prepare(
-      `INSERT INTO plan (uuid, project_id, plan_id, title, status, created_at, updated_at)
-       VALUES ('', ?, 1, 'Legacy Plan', 'pending', datetime('now'), datetime('now'))`
-    ).run(initContext.projectId);
+      `INSERT INTO plan (uuid, project_id, plan_id, title, status, revision, created_at, updated_at)
+         VALUES ('', ?, 1, 'Legacy Plan', 'pending', 3, '2024-01-01', '2024-01-01')`
+    ).run(projectId);
+    await writeImportedPlansToDbTransactionally(tempDir, [
+      { plan: { ...makePlan(8), uuid: OTHER_PLAN_UUID }, filePath: null },
+    ]);
+    db.prepare(
+      `INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, done, revision)
+       VALUES ('legacy-task', '', 0, 'Legacy task', '', 0, 1)`
+    ).run();
+    db.prepare("INSERT INTO plan_tag (plan_uuid, tag) VALUES ('', 'legacy-tag')").run();
+    db.prepare("INSERT INTO plan_dependency (plan_uuid, depends_on_uuid) VALUES ('', ?)").run(
+      OTHER_PLAN_UUID
+    );
+    return projectId;
+  }
 
-    await writeImportedPlansToDbTransactionally(tempDir, [{ plan: makePlan(1), filePath: null }]);
+  function readPlanTables(): Record<string, unknown[]> {
+    const db = getDatabase();
+    return Object.fromEntries(
+      ['plan', 'plan_task', 'plan_tag', 'plan_dependency', 'sync_operation'].map((table) => [
+        table,
+        db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all(),
+      ])
+    );
+  }
 
-    const updatedRow = getPlanByPlanId(getDatabase(), initContext.projectId, 1);
-    expect(updatedRow).not.toBeNull();
-    // Legacy row (uuid='') was replaced with a proper UUID row
-    expect(updatedRow!.uuid).not.toBe('');
-    expect(updatedRow!.title).toBe('Imported Plan 1');
+  test('an import replaces a plan row that has an empty UUID', async () => {
+    const projectId = await seedLegacyPlan();
+
+    const written = await writeImportedPlansToDbTransactionally(tempDir, [
+      { plan: makePlan(1), filePath: null, syncOnly: true },
+      { plan: { ...makePlan(2), parent: 1 }, filePath: null },
+      {
+        plan: {
+          ...makePlan(1),
+          tags: ['imported'],
+          dependencies: [2, 8],
+          tasks: [
+            {
+              uuid: crypto.randomUUID(),
+              title: 'Imported task',
+              description: 'From the issue',
+              done: false,
+            },
+          ],
+        },
+        filePath: null,
+      },
+    ]);
+
+    const db = getDatabase();
+    expect(written.map((entry) => entry.plan.id)).toEqual([2, 1]);
+    const plan = getPlanByPlanId(db, projectId, 1)!;
+    const child = getPlanByPlanId(db, projectId, 2)!;
+    expect(plan).toMatchObject({ title: 'Imported Plan 1' });
+    expect(plan.uuid).toBe(written[1].plan.uuid);
+    expect(child.parent_uuid).toBe(plan.uuid);
+    expect(getPlanTasksByUuid(db, plan.uuid).map((task) => task.title)).toEqual(['Imported task']);
+    expect(getPlanTagsByUuid(db, plan.uuid).map((row) => row.tag)).toEqual(['imported']);
+    expect(
+      getPlanDependenciesByUuid(db, plan.uuid)
+        .map((row) => row.depends_on_uuid)
+        .toSorted()
+    ).toEqual([child.uuid, OTHER_PLAN_UUID].toSorted());
+
+    for (const [table, rows] of Object.entries(readPlanTables())) {
+      for (const row of rows as Array<Record<string, unknown>>) {
+        expect([table, row.uuid, row.plan_uuid, row.depends_on_uuid]).not.toContain('');
+      }
+    }
   });
 
-  test('local-operation legacy path is atomic: rolls back all plans if any write fails', async () => {
-    const initContext = await resolveProjectContext(tempDir);
-    const db = getDatabase();
+  test('a failed import keeps the row with the empty UUID and changes no table', async () => {
+    await seedLegacyPlan();
+    const before = readPlanTables();
+    const firstPlan = { ...makePlan(1), uuid: crypto.randomUUID() };
+    const taskUuid = crypto.randomUUID();
+    const withTask = (id: number): PlanSchema => ({
+      ...makePlan(id),
+      tasks: [{ uuid: taskUuid, title: 'Task', description: '', done: false }],
+    });
 
-    // Insert two legacy rows
-    db.prepare(
-      `INSERT INTO plan (uuid, project_id, plan_id, title, status, created_at, updated_at)
-       VALUES ('', ?, 1, 'Legacy Plan 1', 'pending', datetime('now'), datetime('now'))`
-    ).run(initContext.projectId);
-
-    // Create a trigger that fails when inserting plan 2
-    db.prepare(
-      `CREATE TRIGGER fail_legacy_import_plan2
-       BEFORE INSERT ON plan
-       WHEN NEW.plan_id = 2
-       BEGIN
-         SELECT RAISE(FAIL, 'injected legacy import failure');
-       END`
-    ).run();
-
+    // The engine rejects the third plan, because its task UUID is in use.
     await expect(
       writeImportedPlansToDbTransactionally(tempDir, [
-        { plan: makePlan(1), filePath: null },
-        { plan: makePlan(2), filePath: null },
+        { plan: firstPlan, filePath: null },
+        { plan: withTask(2), filePath: null },
+        { plan: withTask(3), filePath: null },
       ])
-    ).rejects.toThrow('injected legacy import failure');
+    ).rejects.toThrow('Duplicate task UUIDs in plan.create');
 
-    // Plan 1's legacy row should be unchanged (the transaction rolled back)
-    const row1 = getPlanByPlanId(getDatabase(), initContext.projectId, 1);
-    expect(row1?.uuid).toBe('');
-    // Plan 2 was not written
-    expect(getPlanByPlanId(getDatabase(), initContext.projectId, 2)).toBeNull();
+    expect(readPlanTables()).toEqual(before);
   });
 
-  test('sync-persistent mode removes uuidless legacy row before routing through sync batch', async () => {
-    await fs.mkdir(path.join(tempDir, 'xdg-config', 'tim'), { recursive: true });
-    await fs.writeFile(
-      path.join(tempDir, 'xdg-config', 'tim', 'config.yml'),
-      yaml.stringify({
-        sync: {
-          role: 'persistent',
-          nodeId: NODE_ID,
-          mainUrl: 'http://127.0.0.1:29999',
-          nodeToken: 'secret',
-          offline: true,
-        },
-      })
-    );
-    clearAllTimCaches();
-    clearPlanSyncContext();
-
-    const initContext = await resolveProjectContext(tempDir);
+  test('an import reports the database IDs when other plans took the reserved IDs', async () => {
+    const { projectId } = await resolveProjectContext(tempDir);
+    const startId = await reserveImportedPlanStartId(tempDir, 2);
+    const [parentId, childId] = [startId, startId + 1];
     const db = getDatabase();
-
+    // An old row with an empty UUID has the ID of the parent. When the import removes this row in
+    // its transaction, a different plan takes the ID.
     db.prepare(
-      `INSERT INTO plan (uuid, project_id, plan_id, title, status, created_at, updated_at)
-       VALUES ('', ?, 1, 'Legacy Plan', 'pending', datetime('now'), datetime('now'))`
-    ).run(initContext.projectId);
+      `INSERT INTO plan (uuid, project_id, plan_id, title, status, revision, created_at, updated_at)
+         VALUES ('', ?, ?, 'Legacy Plan', 'pending', 1, '2024-01-01', '2024-01-01')`
+    ).run(projectId, parentId);
+    db.run(`
+      CREATE TEMP TRIGGER take_plan_id AFTER DELETE ON main.plan WHEN OLD.uuid = ''
+      BEGIN
+        INSERT INTO plan (uuid, project_id, plan_id, title, status, revision, created_at, updated_at)
+        VALUES ('${OTHER_PLAN_UUID}', OLD.project_id, OLD.plan_id, 'Other plan', 'pending', 1, '2024-01-01', '2024-01-01');
+      END
+    `);
 
-    await writeImportedPlansToDbTransactionally(tempDir, [{ plan: makePlan(1), filePath: null }]);
-
-    const operations = db
-      .prepare('SELECT operation_type, status FROM sync_operation ORDER BY local_sequence')
-      .all() as Array<{ operation_type: string; status: string }>;
-    expect(operations).toEqual([
-      // Bootstrap announcement queued ahead of the project's first operation
-      { operation_type: 'project.upsert', status: 'queued' },
-      { operation_type: 'plan.create', status: 'queued' },
+    const written = await writeImportedPlansToDbTransactionally(tempDir, [
+      { plan: makePlan(parentId), filePath: null, syncOnly: true },
+      {
+        plan: { ...makePlan(childId), parent: parentId },
+        filePath: path.join(tempDir, `${childId}-child.plan.md`),
+      },
+      {
+        plan: { ...makePlan(parentId), dependencies: [childId] },
+        filePath: path.join(tempDir, `${parentId}-parent.plan.md`),
+      },
     ]);
 
-    expect(
-      db
-        .prepare('SELECT COUNT(*) AS count FROM plan WHERE uuid = ? AND project_id = ?')
-        .get('', initContext.projectId)
-    ).toEqual({ count: 0 });
-
-    const projectedRow = getPlanByPlanId(db, initContext.projectId, 1);
-    expect(projectedRow).not.toBeNull();
-    expect(projectedRow!.uuid).not.toBe('');
-    expect(projectedRow!.title).toBe('Imported Plan 1');
-
-    expect(
-      db.prepare('SELECT COUNT(*) AS count FROM plan_canonical WHERE plan_id = ?').get(1)
-    ).toEqual({ count: 0 });
-  });
-
-  test('sync-main mode removes uuidless legacy row and applies canonically', async () => {
-    await fs.mkdir(path.join(tempDir, 'xdg-config', 'tim'), { recursive: true });
-    await fs.writeFile(
-      path.join(tempDir, 'xdg-config', 'tim', 'config.yml'),
-      yaml.stringify({
-        sync: {
-          role: 'main',
-          nodeId: NODE_ID,
-          allowedNodes: [],
-        },
-      })
-    );
-    clearAllTimCaches();
-    clearPlanSyncContext();
-
-    const initContext = await resolveProjectContext(tempDir);
-    const db = getDatabase();
-
-    db.prepare(
-      `INSERT INTO plan (uuid, project_id, plan_id, title, status, created_at, updated_at)
-       VALUES ('', ?, 1, 'Legacy Plan', 'pending', datetime('now'), datetime('now'))`
-    ).run(initContext.projectId);
-
-    await writeImportedPlansToDbTransactionally(tempDir, [{ plan: makePlan(1), filePath: null }]);
-
-    const operations = db
-      .prepare('SELECT operation_type, status FROM sync_operation ORDER BY local_sequence')
-      .all() as Array<{ operation_type: string; status: string }>;
-    expect(operations).toEqual([
-      // Bootstrap announcement applied ahead of the project's first operation
-      { operation_type: 'project.upsert', status: 'applied' },
-      { operation_type: 'plan.create', status: 'applied' },
-    ]);
-
-    expect(
-      db
-        .prepare('SELECT COUNT(*) AS count FROM plan WHERE uuid = ? AND project_id = ?')
-        .get('', initContext.projectId)
-    ).toEqual({ count: 0 });
-
-    const projectedRow = getPlanByPlanId(db, initContext.projectId, 1);
-    expect(projectedRow).not.toBeNull();
-    expect(projectedRow!.uuid).not.toBe('');
-    expect(projectedRow!.title).toBe('Imported Plan 1');
-
-    const canonicalRow = db
-      .prepare('SELECT uuid, title FROM plan_canonical WHERE plan_id = ? AND project_id = ?')
-      .get(1, initContext.projectId) as { uuid: string; title: string } | undefined;
-    expect(canonicalRow).toBeDefined();
-    expect(canonicalRow!.uuid).toBe(projectedRow!.uuid);
-    expect(canonicalRow!.title).toBe('Imported Plan 1');
-  });
-
-  test('sync-persistent legacy purge rolls back when sync batch commit fails', async () => {
-    await fs.mkdir(path.join(tempDir, 'xdg-config', 'tim'), { recursive: true });
-    await fs.writeFile(
-      path.join(tempDir, 'xdg-config', 'tim', 'config.yml'),
-      yaml.stringify({
-        sync: {
-          role: 'persistent',
-          nodeId: NODE_ID,
-          mainUrl: 'http://127.0.0.1:29999',
-          nodeToken: 'secret',
-          offline: true,
-        },
-      })
-    );
-    clearAllTimCaches();
-    clearPlanSyncContext();
-
-    const initContext = await resolveProjectContext(tempDir);
-    const db = getDatabase();
-
-    db.prepare(
-      `INSERT INTO plan (uuid, project_id, plan_id, title, status, created_at, updated_at)
-       VALUES ('', ?, 1, 'Legacy Plan', 'pending', datetime('now'), datetime('now'))`
-    ).run(initContext.projectId);
-    db.prepare(
-      `CREATE TRIGGER fail_import_sync_operation_insert
-       BEFORE INSERT ON sync_operation
-       BEGIN
-         SELECT RAISE(FAIL, 'injected sync batch failure');
-       END`
-    ).run();
-
-    await expect(
-      writeImportedPlansToDbTransactionally(tempDir, [{ plan: makePlan(1), filePath: null }])
-    ).rejects.toThrow('injected sync batch failure');
-
-    const legacyRow = getPlanByPlanId(db, initContext.projectId, 1);
-    expect(legacyRow).not.toBeNull();
-    expect(legacyRow!.uuid).toBe('');
-    expect(legacyRow!.title).toBe('Legacy Plan');
-    expect(db.prepare('SELECT COUNT(*) AS count FROM sync_operation').get()).toEqual({
-      count: 0,
-    });
+    const newParentId = childId + 1;
+    const [child, parent] = written;
+    expect(parent.plan).toMatchObject({ id: newParentId, dependencies: [childId] });
+    expect(parent.filePath).toBe(path.join(tempDir, `${newParentId}-parent.plan.md`));
+    expect(child.plan).toMatchObject({ id: childId, parent: newParentId });
+    expect(child.filePath).toBe(path.join(tempDir, `${childId}-child.plan.md`));
+    for (const { plan } of written) {
+      expect(getPlanByUuid(db, plan.uuid!)?.plan_id).toBe(plan.id);
+    }
+    expect(getPlanByPlanId(db, projectId, parentId)?.uuid).toBe(OTHER_PLAN_UUID);
   });
 });

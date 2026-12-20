@@ -48,8 +48,6 @@
     convertAllReviewIssuesToTasks,
     clearReviewIssues,
   } from '$lib/remote/review_issue_actions.remote.js';
-  import { getPlanSyncStatus } from '$lib/remote/sync_status.remote.js';
-  import { getEntityBadgeState } from './sync_indicator_state.js';
   import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import StatusBadge from './StatusBadge.svelte';
@@ -100,10 +98,6 @@
 
   const sessionManager = useSessionManager();
   const sessionWindows = useSessionWindows();
-
-  let planSyncQuery = $derived(plan.uuid ? getPlanSyncStatus({ planUuid: plan.uuid }) : null);
-  let planSyncStatus = $derived(planSyncQuery?.current ?? null);
-  let planSyncBadge = $derived(getEntityBadgeState(planSyncStatus));
 
   const INELIGIBLE_STATUSES = new Set([
     'done',
@@ -1190,19 +1184,6 @@
       {/if}
     </div>
     <h2 class="text-xl font-semibold text-foreground">{plan.title ?? 'Untitled'}</h2>
-    {#if planSyncBadge}
-      <span
-        class={[
-          'rounded-full px-2 py-0.5 text-xs font-medium',
-          planSyncBadge.tone === 'error'
-            ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-            : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-        ]}
-        title={planSyncBadge.title}
-      >
-        {planSyncBadge.label}
-      </span>
-    {/if}
   </div>
   {#if projectName}
     <div class="mt-0.5 text-sm text-muted-foreground">{projectName}</div>

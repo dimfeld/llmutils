@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { classifyArtifactPreview } from '$lib/utils/artifact_preview.js';
-import type { PlanArtifactWithTransferState } from '$tim/artifacts/service.js';
+import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 
 function makeArtifact(
-  overrides: Partial<PlanArtifactWithTransferState> = {}
-): PlanArtifactWithTransferState {
+  overrides: Partial<PlanArtifactWithFileState> = {}
+): PlanArtifactWithFileState {
   return {
     uuid: 'artifact-uuid',
     planUuid: 'plan-uuid',
@@ -20,7 +20,7 @@ function makeArtifact(
     createdAt: '2026-06-13T00:00:00.000Z',
     updatedAt: '2026-06-13T00:00:00.000Z',
     revision: 1,
-    transferState: null,
+    fileExists: true,
     ...overrides,
   };
 }

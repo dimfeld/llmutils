@@ -49,6 +49,7 @@ vi.mock('../../db/database.js', () => ({
 
 vi.mock('../../db/plan.js', () => ({
   nonSyncedUpsertPlan: vi.fn(),
+  getPlanByUuid: vi.fn(() => null),
 }));
 
 vi.mock('../../db/plan_sync.js', () => ({
@@ -56,7 +57,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 8 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 8 })),
 }));
 
@@ -221,7 +221,7 @@ describe('Hierarchical Linear Import', () => {
 
     vi.mocked(getIssueTracker).mockResolvedValue(mockLinearIssueTracker);
 
-    vi.mocked(writePlanFile).mockResolvedValue(undefined);
+    vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
     vi.mocked(getMaxNumericPlanId).mockResolvedValue(5);
     vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
     vi.mocked(resolvePlanByNumericId).mockResolvedValue({
@@ -399,12 +399,8 @@ describe('Hierarchical Linear Import', () => {
     expect(upsertPlanSpy).not.toHaveBeenCalled();
   });
 
-  test('sync-configured hierarchical import writes parent before new children', async () => {
-    mockConfig.sync = {
-      role: 'main',
-      nodeId: 'main-import-node',
-      allowedNodes: [],
-    };
+  test('hierarchical import writes parent before new children', async () => {
+    mockConfig.nodeId = 'import-node';
 
     await handleImportCommand('TEAM-123', { withSubissues: true });
 

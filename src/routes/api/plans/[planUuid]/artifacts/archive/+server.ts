@@ -9,7 +9,6 @@ import { quoteHeaderValue } from '$lib/server/http_headers.js';
 import { createStoredZip, type ZipEntryInput } from '$tim/artifacts/zip.js';
 import { listArtifactsForPlan } from '$tim/db/artifact.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
-import { enqueueMissingArtifactDownloads } from '$tim/sync/artifact_scheduling.js';
 
 function archiveFilename(planId: number | null | undefined): string {
   return `plan-${planId ?? 'artifacts'}-artifacts.zip`;
@@ -41,7 +40,7 @@ function zipSafeFilename(filename: string, used: Set<string>): string {
 }
 
 export const GET: RequestHandler = async ({ params }) => {
-  const { db, config } = await getServerContext();
+  const { db } = await getServerContext();
   const plan = getPlanByUuid(db, params.planUuid);
   if (!plan) {
     error(404, 'Plan not found');
@@ -72,20 +71,6 @@ export const GET: RequestHandler = async ({ params }) => {
   }
 
   if (missingArtifacts.length > 0) {
-    const sync = config.sync;
-    if (sync?.mainUrl && sync.nodeId && sync.disabled !== true && sync.offline !== true) {
-      void enqueueMissingArtifactDownloads({
-        db,
-        serverUrl: sync.mainUrl,
-        nodeId: sync.nodeId,
-      }).catch((caught) => {
-        console.warn(
-          `Failed to enqueue artifact downloads after archive file-missing response for plan ${params.planUuid}:`,
-          caught
-        );
-      });
-    }
-
     return json({ error: 'file_missing', artifacts: missingArtifacts }, { status: 409 });
   }
 

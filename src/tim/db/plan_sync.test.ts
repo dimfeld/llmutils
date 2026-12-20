@@ -205,17 +205,16 @@ describe('tim db/plan_sync', () => {
     expect(getPlanByUuid(db, childPlanUuid)?.base_plan_uuid).toBeNull();
 
     const operations = db
-      .prepare('SELECT operation_type, status, payload FROM sync_operation ORDER BY local_sequence')
+      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY rowid')
       .all() as Array<{
       operation_type: string;
-      status: string;
       payload: string;
     }>;
     const basePlanOps = operations.filter((row) => {
       const payload = JSON.parse(row.payload) as { field?: string };
       return row.operation_type === 'plan.set_scalar' && payload.field === 'base_plan_uuid';
     });
-    expect(basePlanOps.map((row) => row.status)).toEqual(['applied', 'applied']);
+    expect(basePlanOps).toHaveLength(2);
   });
 
   test('materializePlan writes basePlan to YAML frontmatter', async () => {

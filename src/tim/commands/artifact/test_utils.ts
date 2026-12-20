@@ -6,10 +6,7 @@ import * as path from 'node:path';
 import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
 import { closeDatabaseForTesting, getDatabase } from '../../db/database.js';
 import { getOrCreateProject } from '../../db/project.js';
-import {
-  upsertCanonicalPlanInTransaction,
-  upsertProjectionPlanInTransaction,
-} from '../../db/plan.js';
+import { upsertPlanInTransaction } from '../../db/plan.js';
 import { runWithLogger } from '../../../logging.js';
 import { ConsoleAdapter } from '../../../logging/console.js';
 
@@ -38,16 +35,12 @@ export async function setupArtifactCommandTest(): Promise<ArtifactCommandTestCon
     remoteUrl: repository.remoteUrl,
     lastGitRoot: tempDir,
   });
-  const plan = {
+  upsertPlanInTransaction(db, project.id, {
     uuid: '22222222-2222-4222-8222-222222222222',
     planId: 1,
     title: 'Artifact command plan',
-    status: 'pending' as const,
-    revision: 1,
-    forceOverwrite: true,
-  };
-  upsertCanonicalPlanInTransaction(db, project.id, plan);
-  upsertProjectionPlanInTransaction(db, project.id, plan);
+    status: 'pending',
+  });
 
   return {
     tempDir,

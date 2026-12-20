@@ -12,22 +12,17 @@ import {
   getPlanDependenciesByUuid,
   getPlanTagsByUuid,
   getPlanTasksByUuid,
-  upsertCanonicalPlanInTransaction,
   nonSyncedUpsertPlan,
-  upsertProjectionPlanInTransaction,
+  upsertPlanInTransaction,
   type UpsertPlanInput,
 } from '../db/plan.js';
-import { SyncFifoGapError, SyncValidationError } from './errors.js';
+import { applyBatch, applyOperation } from './apply.js';
 import {
-  applyBatch,
-  clonePlanWithBump,
-  applyOperation,
-  resolveSyncConflict,
-  setApplyBatchOperationHookForTesting,
-} from './apply.js';
-import { mergeCanonicalRefresh } from './snapshots.js';
-import { pruneSyncOperationHistory } from './retention.js';
-import { loadCanonicalSnapshot } from './server.js';
+  SyncWriteConflictError,
+  SyncWriteRejectedError,
+  type SyncWriteConflictReason,
+} from './errors.js';
+import { loadSnapshot, mergeSnapshot } from './snapshots.js';
 import {
   addPlanDependencyOperation,
   addPlanListItemOperation,
@@ -53,7 +48,7 @@ import {
   upsertProjectOperation,
   updatePlanTaskTextOperation,
 } from './operations.js';
-import { createBatchEnvelope } from './types.js';
+import { createBatchEnvelope, type SyncOperationEnvelope } from './types.js';
 
 const PROJECT_UUID = '11111111-1111-4111-8111-111111111111';
 const PLAN_UUID = '22222222-2222-4222-8222-222222222222';
@@ -79,53 +74,8 @@ beforeEach(() => {
   });
 });
 
-describe('apply helpers', () => {
-  test('clonePlanWithBump preserves updated_at when skipUpdatedAt is true', () => {
-    const plan = {
-      uuid: PLAN_UUID,
-      project_id: 1,
-      plan_id: 1,
-      title: 'Plan',
-      goal: null,
-      note: null,
-      details: null,
-      status: 'pending' as const,
-      priority: null,
-      branch: null,
-      simple: null,
-      tdd: null,
-      discovered_from: null,
-      issue: null,
-      pull_request: null,
-      assigned_to: null,
-      base_branch: null,
-      base_commit: null,
-      base_change_id: null,
-      temp: null,
-      docs: null,
-      changed_files: null,
-      plan_generated_at: null,
-      docs_updated_at: null,
-      lessons_applied_at: null,
-      structural_review_at: null,
-      review_issues: null,
-      parent_uuid: null,
-      epic: 0,
-      revision: 7,
-      created_at: '2026-01-01T00:00:00.000Z',
-      updated_at: '2026-01-02T00:00:00.000Z',
-    };
-
-    expect(clonePlanWithBump(plan, { title: 'Updated' }, { skipUpdatedAt: true })).toMatchObject({
-      title: 'Updated',
-      revision: 8,
-      updated_at: '2026-01-02T00:00:00.000Z',
-    });
-  });
-});
-
-describe('project.delete', () => {
-  test('project.upsert creates shared project fields on main', async () => {
+describe('project operations', () => {
+  test('project.upsert creates the shared project fields', async () => {
     db.prepare('DELETE FROM project WHERE uuid = ?').run(PROJECT_UUID);
 
     const operation = await upsertProjectOperation(
@@ -136,12 +86,10 @@ describe('project.delete', () => {
         remoteLabel: 'example/repo',
         highestPlanId: 7,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, operation);
+    applyOperation(db, operation);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations).toEqual([`project:${PROJECT_UUID}`]);
     expect(getProjectByUuid(db, PROJECT_UUID)).toMatchObject({
       uuid: PROJECT_UUID,
       repository_id: 'github.com__example__repo',
@@ -167,7 +115,7 @@ describe('project.delete', () => {
       `
     ).run(localUuid, PROJECT_UUID);
 
-    const result = applyOperation(
+    applyOperation(
       db,
       await upsertProjectOperation(
         {
@@ -177,11 +125,10 @@ describe('project.delete', () => {
           remoteLabel: null,
           highestPlanId: 3,
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
 
-    expect(result.status).toBe('applied');
     expect(getProjectByUuid(db, localUuid)).toBeNull();
     expect(getProject(db, 'github.com__example__repo')).toMatchObject({
       uuid: PROJECT_UUID,
@@ -191,34 +138,29 @@ describe('project.delete', () => {
     });
   });
 
-  test('applies through the sync engine and removes project-owned state', async () => {
+  test('project.delete removes the state of the project', async () => {
     seedPlan();
     await applyOperation(
       db,
       await setProjectSettingOperation(
         { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
 
     const operation = await deleteProjectOperation(
       { projectUuid: PROJECT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, operation);
+    applyOperation(db, operation);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations).toEqual([`project:${PROJECT_UUID}`]);
     expect(countRows('project')).toBe(0);
     expect(countRows('plan')).toBe(0);
-    expect(countRows('plan_canonical')).toBe(0);
     expect(countRows('plan_task')).toBe(0);
-    expect(countRows('task_canonical')).toBe(0);
     expect(countRows('project_setting')).toBe(0);
-    expect(countRows('project_setting_canonical')).toBe(0);
     expect(countRows('sync_operation')).toBe(2);
-    expect(sequenceTargets()).toContain(`project:${PROJECT_UUID}`);
-    expect(loadCanonicalSnapshot(db, `project:${PROJECT_UUID}`)).toMatchObject({
+    expect(loadSnapshot(db, `plan:${PLAN_UUID}`)?.type).not.toBe('plan');
+    expect(loadSnapshot(db, `project:${PROJECT_UUID}`)).toMatchObject({
       type: 'project_deleted',
       projectUuid: PROJECT_UUID,
     });
@@ -226,7 +168,7 @@ describe('project.delete', () => {
 });
 
 describe('plan_artifact operations', () => {
-  test('attach inserts artifact metadata and invalidates the owning plan', async () => {
+  test('attach inserts the artifact metadata', async () => {
     seedPlan();
 
     const operation = await buildArtifactAttachOperation(
@@ -240,14 +182,12 @@ describe('plan_artifact operations', () => {
         sha256: 'abc123',
         message: 'before fix',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, operation);
+    applyOperation(db, operation);
     const artifact = getArtifactByUuid(db, ARTIFACT_UUID);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations).toEqual([`plan:${PLAN_UUID}`]);
     expect(artifact).toMatchObject({
       uuid: ARTIFACT_UUID,
       planUuid: PLAN_UUID,
@@ -261,11 +201,6 @@ describe('plan_artifact operations', () => {
       revision: 1,
     });
     expect(artifact?.storagePath).toContain(`${ARTIFACT_UUID}.png`);
-    expect(
-      db
-        .prepare('SELECT uuid, revision FROM plan_artifact_canonical WHERE uuid = ?')
-        .get(ARTIFACT_UUID)
-    ).toEqual({ uuid: ARTIFACT_UUID, revision: 1 });
   });
 
   test('rejects oversized artifact attach metadata before inserting a row', () => {
@@ -276,7 +211,6 @@ describe('plan_artifact operations', () => {
         operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         projectUuid: PROJECT_UUID,
         originNodeId: NODE_A,
-        localSequence: 1,
         createdAt: '2026-04-27T12:00:00.000Z',
         targetType: 'plan',
         targetKey: `plan:${PLAN_UUID}`,
@@ -291,12 +225,9 @@ describe('plan_artifact operations', () => {
           sha256: 'oversized',
         },
       } as const)
-    ).toThrow(SyncValidationError);
+    ).toThrow(SyncWriteRejectedError);
 
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toBeUndefined();
-    expect(
-      db.prepare('SELECT uuid FROM plan_artifact_canonical WHERE uuid = ?').get(ARTIFACT_UUID)
-    ).toBeNull();
   });
 
   test('soft-delete, restore, and hard-delete update artifact state and tombstones', async () => {
@@ -313,25 +244,21 @@ describe('plan_artifact operations', () => {
           size: 64,
           sha256: 'def456',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
 
     const softDelete = await buildArtifactSoftDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, softDelete).invalidations).toEqual([`plan:${PLAN_UUID}`]);
+    applyOperation(db, softDelete);
     expect(getArtifactByUuid(db, ARTIFACT_UUID)?.deletedAt).toBe(softDelete.createdAt);
-    expect(
-      db
-        .prepare('SELECT deleted_at, revision FROM plan_artifact_canonical WHERE uuid = ?')
-        .get(ARTIFACT_UUID)
-    ).toEqual({ deleted_at: softDelete.createdAt, revision: 2 });
+    expect(getArtifactByUuid(db, ARTIFACT_UUID)?.revision).toBe(2);
 
     const restore = await buildArtifactRestoreOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 3 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, restore);
     expect(getArtifactByUuid(db, ARTIFACT_UUID)?.deletedAt).toBeNull();
@@ -341,14 +268,11 @@ describe('plan_artifact operations', () => {
 
     const hardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 4 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, hardDelete);
 
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toBeUndefined();
-    expect(
-      db.prepare('SELECT uuid FROM plan_artifact_canonical WHERE uuid = ?').get(ARTIFACT_UUID)
-    ).toBeNull();
     expect(
       db
         .prepare('SELECT entity_key FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
@@ -373,19 +297,19 @@ describe('plan_artifact operations', () => {
           size: 3,
           sha256: 'old',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
     const storagePath = getArtifactByUuid(db, ARTIFACT_UUID)!.storagePath;
     await fs.mkdir(path.dirname(storagePath), { recursive: true });
     await fs.writeFile(storagePath, 'old');
 
-    const snapshot = loadCanonicalSnapshot(db, `plan:${PLAN_UUID}`);
+    const snapshot = loadSnapshot(db, `plan:${PLAN_UUID}`);
     if (!snapshot || snapshot.type !== 'plan') {
       throw new Error('Expected plan snapshot');
     }
     snapshot.plan.artifacts = [];
-    mergeCanonicalRefresh(db, snapshot);
+    mergeSnapshot(db, snapshot);
 
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -406,14 +330,14 @@ describe('plan_artifact operations', () => {
           size: 3,
           sha256: 'old',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
     const storagePath = getArtifactByUuid(db, ARTIFACT_UUID)!.storagePath;
     await fs.mkdir(path.dirname(storagePath), { recursive: true });
     await fs.writeFile(storagePath, 'old');
 
-    const snapshot = loadCanonicalSnapshot(db, `plan:${PLAN_UUID}`);
+    const snapshot = loadSnapshot(db, `plan:${PLAN_UUID}`);
     if (!snapshot || snapshot.type !== 'plan') {
       throw new Error('Expected plan snapshot');
     }
@@ -421,7 +345,7 @@ describe('plan_artifact operations', () => {
     snapshot.plan.artifactTombstones = [
       { artifactUuid: ARTIFACT_UUID, deletedAt: '2026-01-01T00:00:00.000Z' },
     ];
-    mergeCanonicalRefresh(db, snapshot);
+    mergeSnapshot(db, snapshot);
 
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toBeUndefined();
     await vi.waitFor(async () => {
@@ -443,7 +367,7 @@ describe('plan_artifact operations', () => {
           size: 12,
           sha256: 'hash',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
     db.prepare(
@@ -460,11 +384,11 @@ describe('plan_artifact operations', () => {
       `
     ).run(ARTIFACT_UUID, PROJECT_UUID, PLAN_UUID, 'stale-delete', NODE_B);
 
-    const snapshot = loadCanonicalSnapshot(db, `plan:${PLAN_UUID}`);
+    const snapshot = loadSnapshot(db, `plan:${PLAN_UUID}`);
     if (!snapshot || snapshot.type !== 'plan') {
       throw new Error('Expected plan snapshot');
     }
-    mergeCanonicalRefresh(db, snapshot);
+    mergeSnapshot(db, snapshot);
 
     expect(
       db
@@ -474,23 +398,20 @@ describe('plan_artifact operations', () => {
 
     const softDelete = await buildArtifactSoftDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
     expect(() => applyOperation(db, softDelete)).not.toThrow();
     expect(getArtifactByUuid(db, ARTIFACT_UUID)?.deletedAt).toBe(softDelete.createdAt);
   });
 
-  test('missing-artifact hard-delete records tombstone and emits plan invalidation once', async () => {
+  test('a hard delete of a missing artifact records one tombstone, and a new attach is refused', async () => {
     seedPlan();
     const hardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, hardDelete);
+    applyOperation(db, hardDelete);
 
-    expect(result.invalidations).toEqual([`plan:${PLAN_UUID}`]);
-    expect(countRows('sync_sequence')).toBe(1);
-    expect(sequenceTargets()).toEqual([`plan:${PLAN_UUID}`]);
     expect(
       db
         .prepare('SELECT entity_key FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
@@ -499,13 +420,10 @@ describe('plan_artifact operations', () => {
 
     const repeatedHardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const repeatedResult = applyOperation(db, repeatedHardDelete);
+    applyOperation(db, repeatedHardDelete);
 
-    expect(repeatedResult.sequenceIds).toEqual([]);
-    expect(repeatedResult.invalidations).toEqual([]);
-    expect(countRows('sync_sequence')).toBe(1);
     expect(
       (
         db
@@ -526,16 +444,10 @@ describe('plan_artifact operations', () => {
         size: 12,
         sha256: 'stale',
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, staleAttach)).toThrow(SyncValidationError);
-    expect(getArtifactByUuid(db, ARTIFACT_UUID)).toBeUndefined();
-    expect(
-      db
-        .prepare('SELECT entity_key FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
-        .get('plan_artifact', ARTIFACT_UUID)
-    ).toEqual({ entity_key: ARTIFACT_UUID });
+    expectConflict(staleAttach, { reason: 'deleted', message: /permanently deleted/ });
   });
 
   test('duplicate artifact hard-delete does not rewrite an existing tombstone', async () => {
@@ -543,7 +455,7 @@ describe('plan_artifact operations', () => {
     seedPlan(OTHER_PLAN_UUID, 2, TASK_UUID_2);
     const hardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, hardDelete);
     const originalTombstone = db
@@ -558,13 +470,10 @@ describe('plan_artifact operations', () => {
 
     const duplicateHardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: OTHER_PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_B, localSequence: 1 }
+      { originNodeId: NODE_B }
     );
-    const duplicateResult = applyOperation(db, duplicateHardDelete);
+    applyOperation(db, duplicateHardDelete);
 
-    expect(duplicateResult.sequenceIds).toEqual([]);
-    expect(duplicateResult.invalidations).toEqual([]);
-    expect(countRows('sync_sequence')).toBe(1);
     expect(
       db
         .prepare(
@@ -593,23 +502,20 @@ describe('plan_artifact operations', () => {
           size: 64,
           sha256: 'abc123',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
 
     const mismatchedHardDelete = await buildArtifactHardDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, mismatchedHardDelete)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, mismatchedHardDelete)).toThrow(SyncWriteRejectedError);
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toMatchObject({ planUuid: OTHER_PLAN_UUID });
-    expect(
-      db.prepare('SELECT plan_uuid FROM plan_artifact_canonical WHERE uuid = ?').get(ARTIFACT_UUID)
-    ).toEqual({ plan_uuid: OTHER_PLAN_UUID });
   });
 
-  test('artifact operations reject unknown and tombstoned plans', async () => {
+  test('artifact operations refuse unknown and deleted plans', async () => {
     const unknownPlanAttach = await buildArtifactAttachOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -620,18 +526,14 @@ describe('plan_artifact operations', () => {
         size: 12,
         sha256: 'abc123',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    expect(() => applyOperation(db, unknownPlanAttach)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, unknownPlanAttach)).toThrow(SyncWriteRejectedError);
 
     seedPlan();
     applyOperation(
       db,
-      await deletePlanOperation(
-        PROJECT_UUID,
-        { planUuid: PLAN_UUID },
-        { originNodeId: NODE_A, localSequence: 2 }
-      )
+      await deletePlanOperation(PROJECT_UUID, { planUuid: PLAN_UUID }, { originNodeId: NODE_A })
     );
     const tombstonedPlanAttach = await buildArtifactAttachOperation(
       {
@@ -643,12 +545,12 @@ describe('plan_artifact operations', () => {
         size: 12,
         sha256: 'def456',
       },
-      { originNodeId: NODE_A, localSequence: 3 }
+      { originNodeId: NODE_A }
     );
-    expect(() => applyOperation(db, tombstonedPlanAttach)).toThrow(SyncValidationError);
+    expectConflict(tombstonedPlanAttach, { reason: 'deleted', message: /was deleted/ });
   });
 
-  test('artifact no-op state transitions do not emit additional sequence rows', async () => {
+  test('a second soft delete changes nothing', async () => {
     seedPlan();
     applyOperation(
       db,
@@ -662,29 +564,25 @@ describe('plan_artifact operations', () => {
           size: 64,
           sha256: 'def456',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
     const firstSoftDelete = await buildArtifactSoftDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, firstSoftDelete).invalidations).toEqual([`plan:${PLAN_UUID}`]);
-    expect(countRows('sync_sequence')).toBe(2);
+    applyOperation(db, firstSoftDelete);
 
     const secondSoftDelete = await buildArtifactSoftDeleteOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, artifactUuid: ARTIFACT_UUID },
-      { originNodeId: NODE_A, localSequence: 3 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, secondSoftDelete);
-
-    expect(result.status).toBe('applied');
-    expect(result.sequenceIds).toEqual([]);
-    expect(result.invalidations).toEqual([]);
-    expect(countRows('sync_sequence')).toBe(2);
+    const before = getArtifactByUuid(db, ARTIFACT_UUID);
+    applyOperation(db, secondSoftDelete);
+    expect(getArtifactByUuid(db, ARTIFACT_UUID)).toEqual(before);
   });
 
-  test('divergent same-UUID artifact attach is rejected with SyncValidationError', async () => {
+  test('an attach with the same UUID and other content is rejected', async () => {
     seedPlan();
     await applyOperation(
       db,
@@ -698,7 +596,7 @@ describe('plan_artifact operations', () => {
           size: 100,
           sha256: 'original-hash',
         },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       )
     );
 
@@ -712,9 +610,9 @@ describe('plan_artifact operations', () => {
         size: 100,
         sha256: 'tampered-hash',
       },
-      { originNodeId: NODE_B, localSequence: 1 }
+      { originNodeId: NODE_B }
     );
-    expect(() => applyOperation(db, divergentSha)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, divergentSha)).toThrow(SyncWriteRejectedError);
 
     const divergentSize = await buildArtifactAttachOperation(
       {
@@ -726,9 +624,9 @@ describe('plan_artifact operations', () => {
         size: 999,
         sha256: 'original-hash',
       },
-      { originNodeId: NODE_B, localSequence: 2 }
+      { originNodeId: NODE_B }
     );
-    expect(() => applyOperation(db, divergentSize)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, divergentSize)).toThrow(SyncWriteRejectedError);
 
     // Existing row preserved.
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toMatchObject({
@@ -737,85 +635,7 @@ describe('plan_artifact operations', () => {
     });
   });
 
-  test('divergent same-UUID attach is rejected when local projection has the row but canonical does not', async () => {
-    seedPlan();
-    // Simulate a locally-queued optimistic attach: projection row present,
-    // canonical row absent (pre-ack state on a persistent node).
-    db.prepare(
-      `
-        INSERT INTO plan_artifact (
-          uuid, plan_uuid, project_uuid, filename, mime_type, size, sha256,
-          message, storage_path, deleted_at, created_at, updated_at, revision
-        ) VALUES (?, ?, ?, 'local.png', 'image/png', 100, 'local-hash',
-          NULL, '/tmp/ignored', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1)
-      `
-    ).run(ARTIFACT_UUID, PLAN_UUID, PROJECT_UUID);
-
-    const divergent = await buildArtifactAttachOperation(
-      {
-        projectUuid: PROJECT_UUID,
-        planUuid: PLAN_UUID,
-        artifactUuid: ARTIFACT_UUID,
-        filename: 'remote.png',
-        mimeType: 'image/png',
-        size: 100,
-        sha256: 'remote-hash',
-      },
-      { originNodeId: NODE_B, localSequence: 1 }
-    );
-    expect(() => applyOperation(db, divergent)).toThrow(SyncValidationError);
-
-    // Local projection row preserved; canonical still absent.
-    expect(getArtifactByUuid(db, ARTIFACT_UUID)).toMatchObject({ sha256: 'local-hash' });
-    expect(
-      db.prepare('SELECT uuid FROM plan_artifact_canonical WHERE uuid = ?').get(ARTIFACT_UUID)
-    ).toBeNull();
-  });
-
-  test('matching attach with projection-only local row backfills canonical without clobbering projection', async () => {
-    seedPlan();
-    // Optimistic local attach state: projection populated at revision 2, canonical absent.
-    db.prepare(
-      `
-        INSERT INTO plan_artifact (
-          uuid, plan_uuid, project_uuid, filename, mime_type, size, sha256,
-          message, storage_path, deleted_at, created_at, updated_at, revision
-        ) VALUES (?, ?, ?, 'local.png', 'image/png', 100, 'matching-hash',
-          'local-msg', '/tmp/ignored', NULL, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', 2)
-      `
-    ).run(ARTIFACT_UUID, PLAN_UUID, PROJECT_UUID);
-
-    const matching = await buildArtifactAttachOperation(
-      {
-        projectUuid: PROJECT_UUID,
-        planUuid: PLAN_UUID,
-        artifactUuid: ARTIFACT_UUID,
-        filename: 'capture.png',
-        mimeType: 'image/png',
-        size: 100,
-        sha256: 'matching-hash',
-      },
-      { originNodeId: NODE_B, localSequence: 1 }
-    );
-    const result = applyOperation(db, matching);
-
-    expect(result.status).toBe('applied');
-    expect(result.invalidations).toEqual([`plan:${PLAN_UUID}`]);
-    // Canonical now populated.
-    expect(
-      db
-        .prepare('SELECT uuid, sha256 FROM plan_artifact_canonical WHERE uuid = ?')
-        .get(ARTIFACT_UUID)
-    ).toEqual({ uuid: ARTIFACT_UUID, sha256: 'matching-hash' });
-    // Projection row preserved at revision 2 (not clobbered back to 1).
-    expect(getArtifactByUuid(db, ARTIFACT_UUID)).toMatchObject({
-      sha256: 'matching-hash',
-      revision: 2,
-      filename: 'local.png',
-    });
-  });
-
-  test('replayed artifact attach does not overwrite higher-revision state', async () => {
+  test('a second attach of an artifact does not overwrite its newer state', async () => {
     seedPlan();
     const attachInput = {
       projectUuid: PROJECT_UUID,
@@ -826,10 +646,7 @@ describe('plan_artifact operations', () => {
       size: 512,
       sha256: 'abc123',
     };
-    applyOperation(
-      db,
-      await buildArtifactAttachOperation(attachInput, { originNodeId: NODE_A, localSequence: 1 })
-    );
+    applyOperation(db, await buildArtifactAttachOperation(attachInput, { originNodeId: NODE_A }));
     db.prepare(
       `
         UPDATE plan_artifact
@@ -840,11 +657,9 @@ describe('plan_artifact operations', () => {
 
     const staleAttach = await buildArtifactAttachOperation(attachInput, {
       originNodeId: NODE_A,
-      localSequence: 2,
     });
-    const result = applyOperation(db, staleAttach);
+    applyOperation(db, staleAttach);
 
-    expect(result.sequenceIds).toEqual([]);
     expect(getArtifactByUuid(db, ARTIFACT_UUID)).toMatchObject({
       deletedAt: '2026-01-02T00:00:00.000Z',
       revision: 3,
@@ -865,66 +680,7 @@ function seedPlan(uuid = PLAN_UUID, planId = 1, taskUuid = TASK_UUID): void {
 }
 
 function seedPlanRow(input: UpsertPlanInput): void {
-  const withRevision = {
-    revision: input.revision ?? 1,
-    ...input,
-    tasks: input.tasks?.map((task) => ({ revision: task.revision ?? 1, ...task })),
-  };
-  upsertCanonicalPlanInTransaction(db, project.id, withRevision);
-  upsertProjectionPlanInTransaction(db, project.id, input);
-}
-
-function mirrorProjectionPlanToCanonical(planUuid = PLAN_UUID): void {
-  db.prepare(
-    'DELETE FROM plan_dependency_canonical WHERE plan_uuid = ? OR depends_on_uuid = ?'
-  ).run(planUuid, planUuid);
-  db.prepare('DELETE FROM plan_tag_canonical WHERE plan_uuid = ?').run(planUuid);
-  db.prepare('DELETE FROM task_canonical WHERE plan_uuid = ?').run(planUuid);
-  db.prepare('DELETE FROM plan_canonical WHERE uuid = ?').run(planUuid);
-  db.prepare(
-    `
-      INSERT INTO plan_canonical (
-        uuid, project_id, plan_id, title, goal, note, details, status, priority,
-        branch, simple, tdd, discovered_from, issue, pull_request, assigned_to,
-        base_branch, base_commit, base_change_id, temp, docs, changed_files,
-        plan_generated_at, review_issues, docs_updated_at, lessons_applied_at,
-        parent_uuid, epic, revision, created_at, updated_at
-      )
-      SELECT
-        uuid, project_id, plan_id, title, goal, note, details, status, priority,
-        branch, simple, tdd, discovered_from, issue, pull_request, assigned_to,
-        base_branch, base_commit, base_change_id, temp, docs, changed_files,
-        plan_generated_at, review_issues, docs_updated_at, lessons_applied_at,
-        parent_uuid, epic, revision, created_at, updated_at
-      FROM plan
-      WHERE uuid = ?
-    `
-  ).run(planUuid);
-  db.prepare(
-    `
-      INSERT INTO task_canonical (uuid, plan_uuid, task_index, title, description, done, revision)
-      SELECT uuid, plan_uuid, task_index, title, description, done, revision
-      FROM plan_task
-      WHERE plan_uuid = ?
-    `
-  ).run(planUuid);
-  db.prepare(
-    `
-      INSERT OR IGNORE INTO plan_dependency_canonical (plan_uuid, depends_on_uuid)
-      SELECT plan_uuid, depends_on_uuid
-      FROM plan_dependency
-      WHERE plan_uuid = ?
-        AND EXISTS (SELECT 1 FROM plan_canonical WHERE uuid = plan_dependency.depends_on_uuid)
-    `
-  ).run(planUuid);
-  db.prepare(
-    `
-      INSERT OR IGNORE INTO plan_tag_canonical (plan_uuid, tag)
-      SELECT plan_uuid, tag
-      FROM plan_tag
-      WHERE plan_uuid = ?
-    `
-  ).run(planUuid);
+  upsertPlanInTransaction(db, project.id, input);
 }
 
 function seedAssignment(planUuid = PLAN_UUID): void {
@@ -945,22 +701,37 @@ function countRows(table: string): number {
   return (db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
 }
 
-function canonicalCounts() {
+/** Expects that the operation is refused as a conflict and that no table changes. */
+function expectConflict(
+  operation: SyncOperationEnvelope,
+  expected: { reason: SyncWriteConflictReason; message: RegExp; fieldPath?: string }
+): void {
+  const before = db.serialize();
+  let error: unknown;
+  try {
+    applyOperation(db, operation);
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error).toBeInstanceOf(SyncWriteConflictError);
+  expect(error).toMatchObject({
+    reason: expected.reason,
+    message: expect.stringMatching(expected.message),
+    fieldPath: expected.fieldPath,
+    operationUuid: operation.operationUuid,
+    targetKey: operation.targetKey,
+  });
+  expect(db.serialize().equals(before)).toBe(true);
+}
+
+function planRowCounts() {
   return {
     plan: countRows('plan'),
     planTask: countRows('plan_task'),
     planTag: countRows('plan_tag'),
     planDependency: countRows('plan_dependency'),
-    syncSequence: countRows('sync_sequence'),
+    syncOperation: countRows('sync_operation'),
   };
-}
-
-function sequenceTargets(): string[] {
-  return (
-    db.prepare('SELECT target_key FROM sync_sequence ORDER BY sequence').all() as Array<{
-      target_key: string;
-    }>
-  ).map((row) => row.target_key);
 }
 
 function highestPlanId(targetDb = db): number {
@@ -971,234 +742,146 @@ function highestPlanId(targetDb = db): number {
   ).highest_plan_id;
 }
 
-function ackMetadata(operationUuid: string): Record<string, unknown> {
-  const row = db
-    .prepare('SELECT ack_metadata FROM sync_operation WHERE operation_uuid = ?')
-    .get(operationUuid) as { ack_metadata: string } | null;
-  return row ? (JSON.parse(row.ack_metadata) as Record<string, unknown>) : {};
-}
+describe('plan operations', () => {
+  test('an operation keeps the local base tracking fields of the visible row', async () => {
+    seedPlan();
+    db.prepare('UPDATE plan SET base_commit = ?, base_change_id = ? WHERE uuid = ?').run(
+      'local-commit',
+      'local-change',
+      PLAN_UUID
+    );
+    const op = await setPlanScalarOperation(
+      PROJECT_UUID,
+      { planUuid: PLAN_UUID, field: 'base_branch', value: 'feature' },
+      { originNodeId: NODE_A }
+    );
 
-function operationRows(): Array<{
-  operation_uuid: string;
-  local_sequence: number;
-  status: string;
-  attempts: number;
-  last_error: string | null;
-}> {
-  return db
-    .prepare(
-      `SELECT operation_uuid, local_sequence, status, attempts, last_error
-       FROM sync_operation
-       ORDER BY local_sequence`
-    )
-    .all() as Array<{
-    operation_uuid: string;
-    local_sequence: number;
-    status: string;
-    attempts: number;
-    last_error: string | null;
-  }>;
-}
+    applyOperation(db, op);
+    expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
+      base_branch: 'feature',
+      base_commit: 'local-commit',
+      base_change_id: 'local-change',
+    });
+  });
 
-function operationPlanRefs(operationUuid: string) {
-  return db
-    .prepare(
-      'SELECT plan_uuid, role FROM sync_operation_plan_ref WHERE operation_uuid = ? ORDER BY role, plan_uuid'
-    )
-    .all(operationUuid) as Array<{ plan_uuid: string; role: string }>;
-}
-
-describe('main-node sync apply engine', () => {
-  test('batch rolls back every mutation when a later operation is invalid', async () => {
-    const create = await createPlanOperation(
+  test('one batch creates a parent and its child', async () => {
+    const parent = await createPlanOperation(
+      { projectUuid: PROJECT_UUID, planUuid: OTHER_PLAN_UUID, numericPlanId: 11, title: 'Parent' },
+      { originNodeId: NODE_A }
+    );
+    const child = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
         planUuid: PLAN_UUID,
-        numericPlanId: 20,
-        title: 'Parent',
+        numericPlanId: 12,
+        title: 'Child',
+        parentUuid: OTHER_PLAN_UUID,
       },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
+      { originNodeId: NODE_A }
     );
-    const invalidDependency = await addPlanDependencyOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const batch = createBatchEnvelope({
-      batchId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      originNodeId: NODE_A,
-      operations: [create, invalidDependency],
+
+    applyBatch(db, createBatchEnvelope({ originNodeId: NODE_A, operations: [parent, child] }));
+
+    expect(getPlanByUuid(db, OTHER_PLAN_UUID)).toMatchObject({ title: 'Parent', revision: 2 });
+    expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
+      title: 'Child',
+      parent_uuid: OTHER_PLAN_UUID,
+      revision: 1,
+    });
+    expect(
+      getPlanDependenciesByUuid(db, OTHER_PLAN_UUID).map((row) => row.depends_on_uuid)
+    ).toEqual([PLAN_UUID]);
+  });
+
+  test('plan.delete removes the parent, base plan, and dependency references of other plans', async () => {
+    seedPlan();
+    seedPlanRow({
+      uuid: OTHER_PLAN_UUID,
+      planId: 2,
+      title: 'Child',
+      parentUuid: PLAN_UUID,
+      forceOverwrite: true,
+    });
+    seedPlanRow({
+      uuid: THIRD_PLAN_UUID,
+      planId: 3,
+      title: 'Stacked plan',
+      basePlanUuid: PLAN_UUID,
+      dependencyUuids: [PLAN_UUID],
+      forceOverwrite: true,
     });
 
-    const result = applyBatch(db, batch);
-
-    expect(result.status).toBe('rejected');
-    expect(getPlanByUuid(db, PLAN_UUID)).toBeNull();
-    expect(operationRows()).toMatchObject([
-      {
-        operation_uuid: create.operationUuid,
-        local_sequence: 1,
-        status: 'rejected',
-        attempts: 1,
-      },
-      {
-        operation_uuid: invalidDependency.operationUuid,
-        local_sequence: 2,
-        status: 'rejected',
-        attempts: 1,
-      },
-    ]);
-    expect(operationRows()[1].last_error).toContain(`Unknown plan ${OTHER_PLAN_UUID}`);
-    expect(operationRows()[0].last_error).toContain(
-      'Operation rolled back because its batch did not commit'
+    const deletion = await deletePlanOperation(
+      PROJECT_UUID,
+      { planUuid: PLAN_UUID },
+      { originNodeId: NODE_A }
     );
-    expect(operationRows()[0].last_error).toContain(`Unknown plan ${OTHER_PLAN_UUID}`);
-    expect(countRows('sync_sequence')).toBe(0);
+    applyOperation(db, deletion);
 
-    // Make the originally-invalid dependency valid before replay. A real replay
-    // must return the persisted rejection rows instead of re-running validation
-    // against this changed canonical state.
-    seedPlan(OTHER_PLAN_UUID, 2, TASK_UUID_2);
-    const replay = applyBatch(db, batch);
-    expect(replay.status).toBe('rejected');
-    expect(replay.results.map((item) => item.status)).toEqual(['rejected', 'rejected']);
-    expect(countRows('sync_operation')).toBe(2);
-    expect(getPlanByUuid(db, PLAN_UUID)).toBeNull();
-    expect(countRows('plan_dependency')).toBe(0);
+    const expectNoReferences = (): void => {
+      expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.parent_uuid).toBeNull();
+      expect(getPlanByUuid(db, THIRD_PLAN_UUID)?.base_plan_uuid).toBeNull();
+      expect(getPlanDependenciesByUuid(db, THIRD_PLAN_UUID)).toEqual([]);
+    };
+    expectNoReferences();
+    expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.revision).toBe(2);
+    expect(getPlanByUuid(db, THIRD_PLAN_UUID)?.revision).toBe(2);
+
+    // A later write of these plans does not bring the references back.
+    for (const planUuid of [OTHER_PLAN_UUID, THIRD_PLAN_UUID]) {
+      const write = await setPlanScalarOperation(
+        PROJECT_UUID,
+        { planUuid, field: 'status', value: 'in_progress' },
+        { originNodeId: NODE_A }
+      );
+      applyOperation(db, write);
+    }
+    expectNoReferences();
   });
 
-  test('batch commits applied operations and accepted conflicts together', async () => {
-    seedPlan();
-    db.prepare('UPDATE plan SET details = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'alpha\nmain edit\ngamma\n',
-      PLAN_UUID
-    );
-    mirrorProjectionPlanToCanonical();
-    const tag = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    const conflictingText = await patchPlanTextOperation(
-      PROJECT_UUID,
-      {
-        planUuid: PLAN_UUID,
-        field: 'details',
-        base: 'alpha\nbeta\ngamma\n',
-        new: 'alpha\nremote edit\ngamma\n',
-      },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        originNodeId: NODE_A,
-        operations: [tag, conflictingText],
-      })
-    );
-
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'conflict']);
-    expect(getPlanTagsByUuid(db, PLAN_UUID).map((row) => row.tag)).toEqual(['sync']);
-    expect(countRows('sync_conflict')).toBe(1);
-    expect(countRows('sync_sequence')).toBe(1);
-  });
-
-  test('applyOperation records normalized plan refs for received operations', async () => {
-    seedPlan();
-    seedPlan(OTHER_PLAN_UUID, 2, TASK_UUID_2);
-    const op = await addPlanDependencyOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    expect(applyOperation(db, op).status).toBe('applied');
-    expect(operationPlanRefs(op.operationUuid)).toEqual([
-      { plan_uuid: OTHER_PLAN_UUID, role: 'depends_on' },
-      { plan_uuid: PLAN_UUID, role: 'target' },
-    ]);
-  });
-
-  test('canonical adapter writes canonical and projection rows for plan operations', async () => {
-    seedPlan();
-    const op = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'canonical' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    const result = applyOperation(db, op);
-
-    expect(result.status).toBe('applied');
-    expect(getPlanTagsByUuid(db, PLAN_UUID).map((row) => row.tag)).toEqual(['canonical']);
-    expect(
-      db.prepare('SELECT tag FROM plan_tag_canonical WHERE plan_uuid = ?').all(PLAN_UUID)
-    ).toEqual([{ tag: 'canonical' }]);
-    expect(db.prepare('SELECT revision FROM plan_canonical WHERE uuid = ?').get(PLAN_UUID)).toEqual(
-      { revision: 2 }
-    );
-  });
-
-  test('needs_attention syncs through canonical state, snapshots, and projection', async () => {
+  test('an operation and a snapshot merge keep needs_attention', async () => {
     seedPlan();
     const operation = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'needs_attention' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, operation).status).toBe('applied');
+    applyOperation(db, operation);
     expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe('needs_attention');
-    const snapshot = loadCanonicalSnapshot(db, `plan:${PLAN_UUID}`);
+    const snapshot = loadSnapshot(db, `plan:${PLAN_UUID}`);
     expect(snapshot).toMatchObject({ type: 'plan', plan: { status: 'needs_attention' } });
     if (!snapshot) throw new Error('Expected a snapshot');
-    mergeCanonicalRefresh(db, snapshot);
+    mergeSnapshot(db, snapshot);
     expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe('needs_attention');
   });
 
-  test('canonical adapter applies stale scalar revisions with last-writer-wins ordering', async () => {
+  test('a stale scalar write applies, and the last writer wins', async () => {
     seedPlan();
     const op = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe('in_progress');
-    expect(db.prepare('SELECT status FROM plan_canonical WHERE uuid = ?').get(PLAN_UUID)).toEqual({
-      status: 'in_progress',
-    });
-    expect(countRows('sync_conflict')).toBe(0);
   });
 
-  test('canonical adapter preserves cycle validation for dependency operations', async () => {
+  test('plan.add_dependency rejects a cycle that is in the stored dependencies', async () => {
     seedPlan();
     seedPlan(OTHER_PLAN_UUID, 2, TASK_UUID_2);
     db.prepare('INSERT INTO plan_dependency (plan_uuid, depends_on_uuid) VALUES (?, ?)').run(
       OTHER_PLAN_UUID,
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical(OTHER_PLAN_UUID);
     const op = await addPlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
   });
 
   test('plan.set_scalar rejects unknown base_plan_uuid references', async () => {
@@ -1207,10 +890,10 @@ describe('main-node sync apply engine', () => {
     const op = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'base_plan_uuid', value: unknownPlanUuid },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
   });
 
   test('plan.set_scalar sets and clears structural_review_at', async () => {
@@ -1219,154 +902,44 @@ describe('main-node sync apply engine', () => {
     const setOperation = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'structural_review_at', value: timestamp },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(applyOperation(db, setOperation).status).toBe('applied');
+    applyOperation(db, setOperation);
     expect(getPlanByUuid(db, PLAN_UUID)?.structural_review_at).toBe(timestamp);
 
     const clearOperation = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'structural_review_at', value: null },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(applyOperation(db, clearOperation).status).toBe('applied');
+    applyOperation(db, clearOperation);
     expect(getPlanByUuid(db, PLAN_UUID)?.structural_review_at).toBeNull();
   });
 
-  test('atomic batch rolls back applied operations when a later operation conflicts', async () => {
-    const seedColor = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, seedColor);
-    const abbreviation = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'abbreviation', value: 'AB', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    const staleColor = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'color', value: 'red', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaac',
-        originNodeId: NODE_A,
-        atomic: true,
-        operations: [abbreviation, staleColor],
-      })
-    );
-
-    expect(result.status).toBe('conflict');
-    expect(result.results.map((item) => item.status)).toEqual(['rejected', 'conflict']);
-    expect(result.results[1].conflictId).toBeUndefined();
-    expect(result.results[1].error?.message).toContain('Atomic batch aborted');
-    expect(operationRows().slice(1)).toMatchObject([
-      {
-        operation_uuid: abbreviation.operationUuid,
-        local_sequence: 2,
-        status: 'rejected',
-        attempts: 1,
-      },
-      {
-        operation_uuid: staleColor.operationUuid,
-        local_sequence: 3,
-        status: 'rejected',
-        attempts: 1,
-      },
-    ]);
-    expect(operationRows()[2].last_error).toContain(
-      'Atomic batch aborted: conflict diagnosed but not persisted: stale_revision'
-    );
-    expect(operationRows()[1].last_error).toContain('stale_revision');
-    expect(countRows('sync_conflict')).toBe(0);
-    expect(
-      db.prepare('SELECT value, revision FROM project_setting WHERE setting = ?').get('color')
-    ).toEqual({
-      value: '"blue"',
-      revision: 1,
-    });
-    expect(
-      db.prepare('SELECT value FROM project_setting WHERE setting = ?').get('abbreviation')
-    ).toBeNull();
-    expect(countRows('sync_sequence')).toBe(1);
-
-    const replay = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaac',
-        originNodeId: NODE_A,
-        atomic: true,
-        operations: [abbreviation, staleColor],
-      })
-    );
-    expect(replay.status).toBe('rejected');
-    expect(replay.results.map((item) => item.status)).toEqual(['rejected', 'rejected']);
-  });
-
-  test('non-atomic batch still commits applied operations when a later operation conflicts', async () => {
-    const seedColor = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, seedColor);
-    const abbreviation = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'abbreviation', value: 'AB', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    const staleColor = await setProjectSettingOperation(
-      { projectUuid: PROJECT_UUID, setting: 'color', value: 'red', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaad',
-        originNodeId: NODE_A,
-        operations: [abbreviation, staleColor],
-      })
-    );
-
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'conflict']);
-    expect(countRows('sync_conflict')).toBe(1);
-    expect(db.prepare('SELECT value FROM project_setting WHERE setting = ?').get('color')).toEqual({
-      value: '"blue"',
-    });
-    expect(
-      db.prepare('SELECT value FROM project_setting WHERE setting = ?').get('abbreviation')
-    ).toEqual({ value: '"AB"' });
-  });
-
-  test('atomic batch accepts multiple plan scalar ops with the same pre-batch baseRevision', async () => {
+  test('one batch can change two scalars with the same baseRevision', async () => {
     seedPlan();
     const status = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const priority = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'priority', value: 'high', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyBatch(
+    applyBatch(
       db,
       createBatchEnvelope({
         batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa101',
         originNodeId: NODE_A,
-        atomic: true,
         operations: [status, priority],
       })
     );
 
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'applied']);
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       status: 'in_progress',
       priority: 'high',
@@ -1374,13 +947,13 @@ describe('main-node sync apply engine', () => {
     });
   });
 
-  test('atomic batch accepts set_scalar and set_parent with the same pre-batch baseRevision', async () => {
+  test('one batch can change a scalar and the parent with the same baseRevision', async () => {
     seedPlan();
     seedPlan(OTHER_PLAN_UUID, 2, TASK_UUID_2);
     const status = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const parent = await setPlanParentOperation(
       PROJECT_UUID,
@@ -1390,21 +963,18 @@ describe('main-node sync apply engine', () => {
         previousParentUuid: null,
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyBatch(
+    applyBatch(
       db,
       createBatchEnvelope({
         batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa102',
         originNodeId: NODE_A,
-        atomic: true,
         operations: [status, parent],
       })
     );
 
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'applied']);
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       status: 'in_progress',
       parent_uuid: OTHER_PLAN_UUID,
@@ -1415,69 +985,33 @@ describe('main-node sync apply engine', () => {
     ).toEqual([PLAN_UUID]);
   });
 
-  test('non-atomic plan scalar batch applies stale revisions with last-writer-wins ordering', async () => {
-    seedPlan();
-    const status = await setPlanScalarOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    const priority = await setPlanScalarOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, field: 'priority', value: 'high', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa103',
-        originNodeId: NODE_A,
-        operations: [status, priority],
-      })
-    );
-
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'applied']);
-    expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
-      status: 'in_progress',
-      priority: 'high',
-      revision: 3,
-    });
-    expect(countRows('sync_conflict')).toBe(0);
-  });
-
-  test('atomic plan scalar batch applies stale revisions with last-writer-wins ordering', async () => {
+  test('a batch with stale scalar revisions applies', async () => {
     seedPlan();
     const status = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const priority = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'priority', value: 'high', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyBatch(
+    applyBatch(
       db,
       createBatchEnvelope({
         batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa104',
         originNodeId: NODE_A,
-        atomic: true,
         operations: [status, priority],
       })
     );
 
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'applied']);
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       status: 'in_progress',
       priority: 'high',
       revision: 3,
     });
-    expect(countRows('sync_conflict')).toBe(0);
   });
 
   test('stale plan text revisions merge when concurrent changes do not overlap', async () => {
@@ -1500,9 +1034,9 @@ describe('main-node sync apply engine', () => {
         new: 'one updated\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, concurrent).status).toBe('applied');
+    applyOperation(db, concurrent);
 
     const stale = await patchPlanTextOperation(
       PROJECT_UUID,
@@ -1513,19 +1047,17 @@ describe('main-node sync apply engine', () => {
         new: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten updated\n',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, stale);
+    applyOperation(db, stale);
 
-    expect(result.status).toBe('applied');
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       details: 'one updated\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten updated',
       revision: 3,
     });
-    expect(countRows('sync_conflict')).toBe(0);
   });
 
-  test('stale plan text revisions report a conflict only when edits overlap', async () => {
+  test('stale plan text edits conflict when they overlap', async () => {
     seedPlan();
     const concurrent = await patchPlanTextOperation(
       PROJECT_UUID,
@@ -1536,9 +1068,9 @@ describe('main-node sync apply engine', () => {
         new: 'alpha\nbeta from current\ngamma\n',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, concurrent).status).toBe('applied');
+    applyOperation(db, concurrent);
 
     const stale = await patchPlanTextOperation(
       PROJECT_UUID,
@@ -1549,20 +1081,20 @@ describe('main-node sync apply engine', () => {
         new: 'alpha\nbeta from incoming\ngamma\n',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, stale);
-
-    expect(result.status).toBe('conflict');
-    expect(result.conflictReason).toContain('text_merge_failed');
+    expectConflict(stale, {
+      reason: 'text_merge_failed',
+      message: /^The details of plan 1 changed in the same place.*Nothing was applied\.$/,
+      fieldPath: 'details',
+    });
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       details: 'alpha\nbeta from current\ngamma',
       revision: 2,
     });
-    expect(countRows('sync_conflict')).toBe(1);
   });
 
-  test('atomic batch accepts two task text ops with the same pre-batch task baseRevision', async () => {
+  test('one batch can change two task texts with the same baseRevision', async () => {
     seedPlan();
     const title = await updatePlanTaskTextOperation(
       PROJECT_UUID,
@@ -1574,7 +1106,7 @@ describe('main-node sync apply engine', () => {
         new: 'Renamed task',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const description = await updatePlanTaskTextOperation(
       PROJECT_UUID,
@@ -1586,22 +1118,19 @@ describe('main-node sync apply engine', () => {
         new: 'new description',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyBatch(
+    applyBatch(
       db,
       createBatchEnvelope({
         batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa105',
         originNodeId: NODE_A,
-        atomic: true,
         operations: [title, description],
       })
     );
 
     const task = getPlanTasksByUuid(db, PLAN_UUID)[0];
-    expect(result.status).toBe('applied');
-    expect(result.results.map((item) => item.status)).toEqual(['applied', 'applied']);
     expect(task).toMatchObject({
       title: 'Renamed task',
       description: 'new description',
@@ -1609,7 +1138,7 @@ describe('main-node sync apply engine', () => {
     });
   });
 
-  test('non-atomic task text operations merge by field despite stale task revisions', async () => {
+  test('task text operations merge by field with stale task revisions', async () => {
     seedPlan();
     const title = await updatePlanTaskTextOperation(
       PROJECT_UUID,
@@ -1621,7 +1150,7 @@ describe('main-node sync apply engine', () => {
         new: 'Renamed task',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const description = await updatePlanTaskTextOperation(
       PROJECT_UUID,
@@ -1633,11 +1162,11 @@ describe('main-node sync apply engine', () => {
         new: 'new description',
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(applyOperation(db, title).status).toBe('applied');
-    expect(applyOperation(db, description).status).toBe('applied');
+    applyOperation(db, title);
+    applyOperation(db, description);
     expect(getPlanTasksByUuid(db, PLAN_UUID)[0]).toMatchObject({
       title: 'Renamed task',
       description: 'new description',
@@ -1651,7 +1180,7 @@ describe('main-node sync apply engine', () => {
     const status = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 1 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const parent = await setPlanParentOperation(
       PROJECT_UUID,
@@ -1661,591 +1190,16 @@ describe('main-node sync apply engine', () => {
         previousParentUuid: null,
         baseRevision: 1,
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(applyOperation(db, status).status).toBe('applied');
-    expect(applyOperation(db, parent).status).toBe('applied');
+    applyOperation(db, status);
+    applyOperation(db, parent);
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       status: 'in_progress',
       parent_uuid: OTHER_PLAN_UUID,
       revision: 3,
     });
-  });
-
-  test('batch replay returns recorded results without applying twice', async () => {
-    seedPlan();
-    const firstTag = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'one' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    const secondTag = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'two' },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    const batch = createBatchEnvelope({
-      batchId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-      originNodeId: NODE_A,
-      operations: [firstTag, secondTag],
-    });
-
-    const first = applyBatch(db, batch);
-    const second = applyBatch(db, batch);
-
-    expect(second).toEqual(first);
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((row) => row.tag)
-        .toSorted()
-    ).toEqual(['one', 'two']);
-    expect(countRows('sync_sequence')).toBe(2);
-  });
-
-  test('batch enforces per-origin FIFO before committing any operation', async () => {
-    const first = await createPlanOperation(
-      { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, title: 'Late start' },
-      { originNodeId: NODE_A, localSequence: 5 }
-    );
-    const second = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: NODE_A, localSequence: 6 }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
-        originNodeId: NODE_A,
-        operations: [first, second],
-      })
-    );
-
-    expect(result.status).toBe('deferred');
-    expect(result.error).toBeInstanceOf(SyncFifoGapError);
-    expect(getPlanByUuid(db, PLAN_UUID)).toBeNull();
-    expect(countRows('sync_operation')).toBe(0);
-  });
-
-  test('atomic batch rejection persists FIFO floor so later operations can advance', async () => {
-    seedPlan();
-    const prior = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'prior' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    expect(applyOperation(db, prior).status).toBe('applied');
-    const invalidDependency = await addPlanDependencyOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sibling' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        originNodeId: NODE_A,
-        localSequence: 3,
-      }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
-        originNodeId: NODE_A,
-        atomic: true,
-        operations: [invalidDependency, sibling],
-      })
-    );
-
-    expect(result.status).toBe('rejected');
-    expect(operationRows().map((row) => [row.local_sequence, row.status])).toEqual([
-      [1, 'applied'],
-      [2, 'rejected'],
-      [3, 'rejected'],
-    ]);
-    expect(operationRows()[2].last_error).toContain(
-      'Operation rolled back because its batch did not commit'
-    );
-    expect(operationRows()[2].last_error).toContain(`Unknown plan ${OTHER_PLAN_UUID}`);
-    const next = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'next' },
-      {
-        operationUuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        originNodeId: NODE_A,
-        localSequence: 4,
-      }
-    );
-    expect(applyOperation(db, next).status).toBe('applied');
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((row) => row.tag)
-        .toSorted()
-    ).toEqual(['next', 'prior']);
-  });
-
-  test('pruned operations keep the per-origin FIFO floor through the watermark', async () => {
-    seedPlan();
-    for (const [localSequence, tag] of [
-      [1, 'one'],
-      [2, 'two'],
-    ] as const) {
-      const operation = await addPlanTagOperation(
-        PROJECT_UUID,
-        { planUuid: PLAN_UUID, tag },
-        { originNodeId: NODE_A, localSequence }
-      );
-      expect(applyOperation(db, operation).status).toBe('applied');
-    }
-
-    const pruned = pruneSyncOperationHistory(db, {
-      now: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-    });
-    expect(pruned).toEqual({ deleted: 2, complete: true });
-    expect(countRows('sync_operation')).toBe(0);
-
-    const reused = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'reused-sequence' },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    expect(() => applyOperation(db, reused)).toThrow(
-      'localSequence 2 is below next expected sequence 3'
-    );
-
-    const gap = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'gap' },
-      { originNodeId: NODE_A, localSequence: 4 }
-    );
-    expect(() => applyOperation(db, gap)).toThrow(SyncFifoGapError);
-
-    const next = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'three' },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-    expect(applyOperation(db, next).status).toBe('applied');
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((row) => row.tag)
-        .toSorted()
-    ).toEqual(['one', 'three', 'two']);
-  });
-
-  test('partial batch replay persists missing operation rejections so FIFO can advance', async () => {
-    seedPlan();
-    const first = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'first' },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const missing = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'missing' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const batch = createBatchEnvelope({
-      batchId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
-      originNodeId: NODE_A,
-      operations: [first, missing],
-    });
-
-    expect(applyBatch(db, batch).status).toBe('applied');
-    db.prepare('DELETE FROM sync_operation WHERE operation_uuid = ?').run(missing.operationUuid);
-
-    const replay = applyBatch(db, batch);
-
-    expect(replay.status).toBe('rejected');
-    expect(operationRows().map((row) => [row.local_sequence, row.status])).toEqual([
-      [1, 'applied'],
-      [2, 'rejected'],
-    ]);
-    expect(operationRows()[1].last_error).toContain(
-      'Operation rolled back because its batch did not commit'
-    );
-
-    const next = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'next' },
-      {
-        operationUuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        originNodeId: NODE_A,
-        localSequence: 3,
-      }
-    );
-    expect(applyOperation(db, next).status).toBe('applied');
-  });
-
-  test('batch rolls back via SyncValidationError catch path on duplicate-sequence collision and marks all results rejected', async () => {
-    seedPlan();
-    const applied = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'applied' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    expect(applyOperation(db, applied).status).toBe('applied');
-
-    const duplicateSequence = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'duplicate' },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sibling' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-
-    const result = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        originNodeId: NODE_A,
-        operations: [duplicateSequence, sibling],
-      })
-    );
-
-    expect(result.status).toBe('rejected');
-    expect(result.error).toBeInstanceOf(SyncValidationError);
-    expect(result.results.map((item) => item.status)).toEqual(['rejected', 'rejected']);
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((row) => row.tag)
-        .toSorted()
-    ).toEqual(['applied']);
-    expect(countRows('sync_operation')).toBe(2);
-    expect(operationRows()).toMatchObject([
-      {
-        operation_uuid: applied.operationUuid,
-        local_sequence: 1,
-        status: 'applied',
-      },
-      {
-        operation_uuid: sibling.operationUuid,
-        local_sequence: 2,
-        status: 'rejected',
-      },
-    ]);
-    expect(
-      db
-        .prepare(
-          `SELECT COUNT(*) AS count FROM sync_operation
-           WHERE operation_uuid IN (?, ?)`
-        )
-        .get(duplicateSequence.operationUuid, sibling.operationUuid)
-    ).toMatchObject({ count: 1 });
-
-    const replay = applyBatch(
-      db,
-      createBatchEnvelope({
-        batchId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        originNodeId: NODE_A,
-        operations: [duplicateSequence, sibling],
-      })
-    );
-    expect(replay.status).toBe('rejected');
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((row) => row.tag)
-        .toSorted()
-    ).toEqual(['applied']);
-  });
-
-  test('rolled-back batch persistence errors surface to caller', async () => {
-    seedPlan();
-    const cause = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'cause' },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaad',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sibling' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbd',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const originalTransaction = db.transaction.bind(db);
-    const persistError = new Error('persist failed');
-    let transactionCalls = 0;
-    const transactionSpy = vi.spyOn(db, 'transaction').mockImplementation(((fn: unknown) => {
-      transactionCalls += 1;
-      if (transactionCalls === 2) {
-        return {
-          immediate() {
-            throw persistError;
-          },
-        };
-      }
-      return originalTransaction(fn as Parameters<typeof originalTransaction>[0]);
-    }) as typeof db.transaction);
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index !== 0) {
-        return;
-      }
-      return {
-        status: 'rejected',
-        sequenceIds: [],
-        invalidations: [],
-        acknowledged: true,
-        error: new SyncValidationError('synthetic rejection', {
-          operationUuid: cause.operationUuid,
-          issues: [],
-        }),
-      };
-    });
-    try {
-      expect(() =>
-        applyBatch(
-          db,
-          createBatchEnvelope({
-            batchId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddf',
-            originNodeId: NODE_A,
-            operations: [cause, sibling],
-          })
-        )
-      ).toThrow(persistError);
-    } finally {
-      setApplyBatchOperationHookForTesting(null);
-      transactionSpy.mockRestore();
-    }
-  });
-
-  test('batch rollback preserves non-validation cause error and chains sibling errors', async () => {
-    seedPlan();
-    const cause = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'cause' },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sibling' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const originalError = new Error('synthetic non-validation rejection');
-
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index !== 0) {
-        return;
-      }
-      return {
-        status: 'rejected',
-        sequenceIds: [],
-        invalidations: [],
-        acknowledged: true,
-        error: originalError,
-      };
-    });
-    try {
-      const result = applyBatch(
-        db,
-        createBatchEnvelope({
-          batchId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddde',
-          originNodeId: NODE_A,
-          operations: [cause, sibling],
-        })
-      );
-
-      expect(result.status).toBe('rejected');
-      expect(result.error).toBe(originalError);
-      expect(result.results[0].error).toBe(originalError);
-      expect(result.results[1].error).toBeInstanceOf(SyncValidationError);
-      expect(result.results[1].error?.message).toContain(
-        'Operation rolled back because its batch did not commit'
-      );
-      expect(result.results[1].error?.message).toContain(originalError.message);
-      expect(result.results[1].error?.cause).toBe(originalError);
-    } finally {
-      setApplyBatchOperationHookForTesting(null);
-    }
-  });
-
-  test('secondary catch path: SyncValidationError thrown from hook preserves cause error and chains siblings', async () => {
-    seedPlan();
-    const cause = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'cause' },
-      {
-        operationUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaac',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'sibling' },
-      {
-        operationUuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc',
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-    const thrownError = new SyncValidationError('synthetic thrown validation error', {
-      operationUuid: cause.operationUuid,
-      issues: [],
-    });
-
-    // Hook THROWS (not returns) so the error escapes the transaction directly
-    // and hits the secondary catch path (lines 215-236) rather than BatchAbort.
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw thrownError;
-      }
-    });
-    try {
-      const result = applyBatch(
-        db,
-        createBatchEnvelope({
-          batchId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef',
-          originNodeId: NODE_A,
-          operations: [cause, sibling],
-        })
-      );
-
-      expect(result.status).toBe('rejected');
-      expect(result.error).toBe(thrownError);
-      // Cause's slot must retain the original thrown error, not a generic "rolled back" message.
-      expect(result.results[0].error).toBe(thrownError);
-      // Sibling's slot is a generic rollback error with .cause chained back to the original.
-      expect(result.results[1].error).toBeInstanceOf(SyncValidationError);
-      expect(result.results[1].error?.message).toContain(
-        'Operation rolled back because its batch did not commit'
-      );
-      expect(result.results[1].error?.message).toContain(thrownError.message);
-      expect(result.results[1].error?.cause).toBe(thrownError);
-      // No tags should have been applied.
-      expect(getPlanTagsByUuid(db, PLAN_UUID)).toEqual([]);
-    } finally {
-      setApplyBatchOperationHookForTesting(null);
-    }
-  });
-
-  test('secondary catch path: SyncFifoGapError thrown from hook produces deferred status', async () => {
-    seedPlan();
-    const cause = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'gap-cause' },
-      {
-        operationUuid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccf',
-        originNodeId: NODE_A,
-        localSequence: 5,
-      }
-    );
-    const sibling = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'gap-sibling' },
-      {
-        operationUuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddf',
-        originNodeId: NODE_A,
-        localSequence: 6,
-      }
-    );
-    const thrownGapError = new SyncFifoGapError('synthetic thrown gap error', {
-      operationUuid: cause.operationUuid,
-      originNodeId: NODE_A,
-      localSequence: 5,
-      expectedSequence: 1,
-    });
-
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw thrownGapError;
-      }
-    });
-    try {
-      const result = applyBatch(
-        db,
-        createBatchEnvelope({
-          batchId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
-          originNodeId: NODE_A,
-          operations: [cause, sibling],
-        })
-      );
-
-      expect(result.status).toBe('deferred');
-      expect(result.error).toBe(thrownGapError);
-      expect(result.results[0].status).toBe('deferred');
-      expect(result.results[0].error).toBe(thrownGapError);
-      expect(result.results[1].status).toBe('deferred');
-      expect(result.results[1].error?.cause).toBe(thrownGapError);
-      expect(getPlanTagsByUuid(db, PLAN_UUID)).toEqual([]);
-    } finally {
-      setApplyBatchOperationHookForTesting(null);
-    }
-  });
-
-  test('batch rejects duplicate operation UUIDs before applying', async () => {
-    seedPlan();
-    const first = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'one' },
-      {
-        operationUuid: '99999999-9999-4999-8999-999999999999',
-        originNodeId: NODE_A,
-        localSequence: 1,
-      }
-    );
-    const second = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'two' },
-      {
-        operationUuid: first.operationUuid,
-        originNodeId: NODE_A,
-        localSequence: 2,
-      }
-    );
-
-    expect(() =>
-      applyBatch(db, {
-        batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab',
-        originNodeId: NODE_A,
-        createdAt: new Date().toISOString(),
-        operations: [first, second],
-      })
-    ).toThrow(SyncValidationError);
-    expect(getPlanTagsByUuid(db, PLAN_UUID)).toEqual([]);
-    expect(countRows('sync_operation')).toBe(0);
   });
 
   test('plan.set_scalar cleans local assignment when status reaches cleanup state', async () => {
@@ -2254,12 +1208,11 @@ describe('main-node sync apply engine', () => {
     const op = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'done' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
   });
 
@@ -2269,12 +1222,11 @@ describe('main-node sync apply engine', () => {
     const op = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(getAssignment(db, project.id, PLAN_UUID)).not.toBeNull();
   });
 
@@ -2284,12 +1236,11 @@ describe('main-node sync apply engine', () => {
     const op = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'reviewed' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
   });
 
@@ -2308,13 +1259,11 @@ describe('main-node sync apply engine', () => {
       const op = await setPlanScalarOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, field, value: false },
-        { originNodeId: NODE_A, localSequence: 1 }
+        { originNodeId: NODE_A }
       );
 
-      const result = applyOperation(db, op);
+      applyOperation(db, op);
 
-      expect(result.status).toBe('applied');
-      expect(result.sequenceIds).toEqual([]);
       expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
         [field]: 0,
         revision: before.revision,
@@ -2328,12 +1277,11 @@ describe('main-node sync apply engine', () => {
     const op = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(getAssignment(db, project.id, PLAN_UUID)).toBeNull();
   });
 
@@ -2348,18 +1296,16 @@ describe('main-node sync apply engine', () => {
         tags: ['sync'],
         tasks: [{ taskUuid: TASK_UUID, title: 'Initial task', description: 'Do it' }],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const first = applyOperation(db, op);
     const second = applyOperation(db, op);
 
-    expect(first.status).toBe('applied');
     expect(second).toEqual(first);
     expect(getPlanByUuid(db, PLAN_UUID)?.revision).toBe(1);
     expect(db.prepare('SELECT COUNT(*) AS count FROM plan_task').get()).toMatchObject({ count: 1 });
     expect(getPlanTagsByUuid(db, PLAN_UUID).map((tag) => tag.tag)).toEqual(['sync']);
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.create preserves non-conflicting numericPlanId and advances project high-water mark', async () => {
@@ -2370,22 +1316,19 @@ describe('main-node sync apply engine', () => {
         numericPlanId: 42,
         title: 'Offline plan',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const result = applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(result.resolvedNumericPlanId).toBe(42);
-    expect(ackMetadata(op.operationUuid).resolvedNumericPlanId).toBe(42);
     expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(42);
     expect(highestPlanId()).toBe(42);
   });
 
-  test('plan.create renumbers a conflicting numericPlanId on the main node', async () => {
+  test('plan.create renumbers a conflicting numericPlanId', async () => {
     db.prepare('UPDATE project SET highest_plan_id = 5 WHERE id = ?').run(project.id);
     seedPlan(OTHER_PLAN_UUID, 5, TASK_UUID_2);
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -2393,53 +1336,20 @@ describe('main-node sync apply engine', () => {
         numericPlanId: 5,
         title: 'Renumbered plan',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const result = applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(result.resolvedNumericPlanId).toBe(6);
-    expect(ackMetadata(op.operationUuid).resolvedNumericPlanId).toBe(6);
     expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(6);
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.plan_id).toBe(5);
     expect(highestPlanId()).toBe(6);
-    expect(result.invalidations).toEqual([`plan:${PLAN_UUID}`]);
-    expect(sequenceTargets()).toEqual([`plan:${PLAN_UUID}`]);
-    expect(logSpy).toHaveBeenCalledWith(`[sync] plan.create renumbered ${PLAN_UUID} from 5 to 6`);
-    logSpy.mockRestore();
-
-    const persistentDb = new Database(':memory:');
-    runMigrations(persistentDb);
-    const persistentProject = getOrCreateProject(persistentDb, 'github.com__example__repo', {
-      uuid: PROJECT_UUID,
-      highestPlanId: 5,
-    });
-    nonSyncedUpsertPlan(persistentDb, persistentProject.id, {
-      uuid: PLAN_UUID,
-      planId: 5,
-      title: 'Renumbered plan',
-      status: 'pending',
-      forceOverwrite: true,
-    });
-    // Before canonical refresh: persistent node still has the offline-selected plan_id
-    expect(getPlanByUuid(persistentDb, PLAN_UUID)?.plan_id).toBe(5);
-
-    const snapshot = loadCanonicalSnapshot(db, `plan:${PLAN_UUID}`);
-    if (!snapshot) {
-      throw new Error('Expected canonical snapshot for renumbered plan');
-    }
-
-    mergeCanonicalRefresh(persistentDb, snapshot);
-
-    // After canonical refresh: persistent node reflects the main-node renumbered plan_id
-    expect(getPlanByUuid(persistentDb, PLAN_UUID)?.plan_id).toBe(6);
   });
 
   test('plan.create idempotent replay keeps the renumbered numericPlanId', async () => {
     db.prepare('UPDATE project SET highest_plan_id = 5 WHERE id = ?').run(project.id);
     seedPlan(OTHER_PLAN_UUID, 5);
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -2447,13 +1357,12 @@ describe('main-node sync apply engine', () => {
         numericPlanId: 5,
         title: 'Replay plan',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const first = applyOperation(db, op);
     const second = applyOperation(db, op);
 
-    expect(first.status).toBe('applied');
     expect(second).toEqual(first);
     expect(second.resolvedNumericPlanId).toBe(6);
     expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(6);
@@ -2462,15 +1371,10 @@ describe('main-node sync apply engine', () => {
         count: number;
       }
     ).toMatchObject({ count: 1 });
-    expect(logSpy).toHaveBeenCalledTimes(1);
-    logSpy.mockRestore();
   });
 
-  test('plan.create renumbers when requested ID equals project.highest_plan_id without an existing row', async () => {
-    // reserveNextPlanId on the main node bumps highest_plan_id to 10 but the
-    // local insert has not happened yet. An incoming plan.create requesting
-    // exactly 10 must NOT be preserved or it will collide with the pending
-    // local insert.
+  test('plan.create keeps a reserved ID that equals project.highest_plan_id', async () => {
+    // The creator got ID 10 from reserveNextPlanId(), which also set highest_plan_id to 10.
     db.prepare('UPDATE project SET highest_plan_id = 10 WHERE id = ?').run(project.id);
 
     const op = await createPlanOperation(
@@ -2478,23 +1382,22 @@ describe('main-node sync apply engine', () => {
         projectUuid: PROJECT_UUID,
         planUuid: PLAN_UUID,
         numericPlanId: 10,
-        title: 'Renumbered against high-water reservation',
+        title: 'Reserved ID',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const result = applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
-    expect(result.resolvedNumericPlanId).toBe(11);
-    expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(11);
-    expect(highestPlanId()).toBe(11);
+    expect(result.resolvedNumericPlanId).toBe(10);
+    expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(10);
+    expect(highestPlanId()).toBe(10);
   });
 
   test('plan.create renumber honors project.highest_plan_id ahead of MAX(plan_id)', async () => {
     // Simulate a CLI command that called reserveNextPlanId (advancing
     // highest_plan_id) but has not yet inserted its plan row. A conflicting
-    // sync plan.create must not pick the same reserved ID.
+    // plan.create must not pick the same reserved ID.
     seedPlan(OTHER_PLAN_UUID, 5);
     db.prepare('UPDATE project SET highest_plan_id = 10 WHERE id = ?').run(project.id);
 
@@ -2505,19 +1408,18 @@ describe('main-node sync apply engine', () => {
         numericPlanId: 5,
         title: 'Renumbered above highest',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const result = applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(result.resolvedNumericPlanId).toBe(11);
     expect(getPlanByUuid(db, PLAN_UUID)?.plan_id).toBe(11);
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.plan_id).toBe(5);
     expect(highestPlanId()).toBe(11);
   });
 
-  test('plan.create with parentUuid sequences and invalidates both child and parent', async () => {
+  test('plan.create with a parent increases the revision of the parent', async () => {
     seedPlan(OTHER_PLAN_UUID, 2);
     const parentBefore = getPlanByUuid(db, OTHER_PLAN_UUID)?.revision;
     const op = await createPlanOperation(
@@ -2528,18 +1430,11 @@ describe('main-node sync apply engine', () => {
         title: 'Child plan',
         parentUuid: OTHER_PLAN_UUID,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations.toSorted()).toEqual(
-      [`plan:${OTHER_PLAN_UUID}`, `plan:${PLAN_UUID}`].toSorted()
-    );
-    expect(sequenceTargets().toSorted()).toEqual(
-      [`plan:${OTHER_PLAN_UUID}`, `plan:${PLAN_UUID}`].toSorted()
-    );
     expect(getPlanByUuid(db, PLAN_UUID)?.revision).toBe(1);
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.revision).toBe((parentBefore ?? 0) + 1);
     expect(
@@ -2551,13 +1446,13 @@ describe('main-node sync apply engine', () => {
     ).toEqual({ count: 1 });
   });
 
-  test('plan.create ignores projection-only parent dependency edge during canonical apply', async () => {
+  test('plan.create with a parent does not change a parent that already has the dependency', async () => {
     seedPlan(OTHER_PLAN_UUID, 2);
     db.prepare('INSERT INTO plan_dependency (plan_uuid, depends_on_uuid) VALUES (?, ?)').run(
       OTHER_PLAN_UUID,
       PLAN_UUID
     );
-    const parentBefore = getPlanByUuid(db, OTHER_PLAN_UUID)?.revision;
+    const parentBefore = getPlanByUuid(db, OTHER_PLAN_UUID);
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -2566,124 +1461,49 @@ describe('main-node sync apply engine', () => {
         title: 'Child plan',
         parentUuid: OTHER_PLAN_UUID,
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations.toSorted()).toEqual(
-      [`plan:${OTHER_PLAN_UUID}`, `plan:${PLAN_UUID}`].toSorted()
-    );
-    expect(sequenceTargets().toSorted()).toEqual(
-      [`plan:${OTHER_PLAN_UUID}`, `plan:${PLAN_UUID}`].toSorted()
-    );
-    expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.revision).toBe((parentBefore ?? 0) + 1);
+    expect(getPlanByUuid(db, PLAN_UUID)?.parent_uuid).toBe(OTHER_PLAN_UUID);
+    expect(getPlanByUuid(db, OTHER_PLAN_UUID)).toEqual(parentBefore);
   });
 
-  test('FIFO gap defers later operations from the same node', async () => {
-    seedPlan();
-    const later = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'later' },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-
-    expect(() => applyOperation(db, later)).toThrow(SyncFifoGapError);
-    expect(
-      db
-        .prepare('SELECT status FROM sync_operation WHERE operation_uuid = ?')
-        .get(later.operationUuid)
-    ).toMatchObject({
-      status: 'received',
-    });
-  });
-
-  test('rejects op with localSequence below the highest seen for origin', async () => {
-    seedPlan();
-    const higher = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'higher' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, higher);
-    const before = canonicalCounts();
-
-    const late = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'late' },
-      { originNodeId: NODE_A, localSequence: 0 }
-    );
-
-    expect(() => applyOperation(db, late)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual(before);
-    expect(getPlanTagsByUuid(db, PLAN_UUID).map((tag) => tag.tag)).toEqual(['higher']);
-  });
-
-  test('rejects late seq when gap was already filled', async () => {
-    seedPlan();
-    for (const [sequence, tag] of [
-      [0, 'zero'],
-      [1, 'one'],
-      [2, 'two'],
-    ] as const) {
-      const op = await addPlanTagOperation(
-        PROJECT_UUID,
-        { planUuid: PLAN_UUID, tag },
-        { originNodeId: NODE_A, localSequence: sequence }
-      );
-      applyOperation(db, op);
-    }
-    const before = canonicalCounts();
-    const late = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'late-one' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    expect(() => applyOperation(db, late)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual(before);
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((tag) => tag.tag)
-        .toSorted()
-    ).toEqual(['one', 'two', 'zero']);
-  });
-
-  test('operations from different nodes apply in arrival order', async () => {
+  test('two operations that were prepared in one order apply in the other order', async () => {
     seedPlan();
     const opA = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'a' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const opB = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'b' },
-      { originNodeId: NODE_B, localSequence: 1 }
+      { originNodeId: NODE_B }
     );
 
     applyOperation(db, opB);
     applyOperation(db, opA);
 
     expect(getPlanTagsByUuid(db, PLAN_UUID).map((tag) => tag.tag)).toEqual(['a', 'b']);
-    expect(db.prepare('SELECT origin_node_id FROM sync_sequence ORDER BY sequence').all()).toEqual([
+    expect(db.prepare('SELECT origin_node_id FROM sync_operation ORDER BY rowid').all()).toEqual([
       { origin_node_id: NODE_B },
       { origin_node_id: NODE_A },
     ]);
   });
 
-  test('set-like operations apply stale scalar revisions and no-op replay adds no sequence', async () => {
+  test('a stale status write and a repeated tag write apply', async () => {
     seedPlan();
     const statusOp = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'in_progress', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const tagOp = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, statusOp);
@@ -2691,56 +1511,49 @@ describe('main-node sync apply engine', () => {
     applyOperation(db, tagOp);
 
     expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe('in_progress');
-    expect(countRows('sync_sequence')).toBe(2);
   });
 
-  test('stale scalar op is accepted as a no-op when incoming already matches current', async () => {
+  test('a stale scalar write of the current value changes nothing', async () => {
     seedPlan();
     const statusOp = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'pending', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, statusOp);
+    applyOperation(db, statusOp);
 
-    expect(result.status).toBe('applied');
-    expect(result.sequenceIds).toEqual([]);
-    expect(countRows('sync_conflict')).toBe(0);
     expect(getPlanByUuid(db, PLAN_UUID)?.status).toBe('pending');
   });
 
-  test('stale text op is accepted as a no-op when incoming already matches current', async () => {
+  test('a stale text write of the current value is not a conflict', async () => {
     seedPlan();
     const details = getPlanByUuid(db, PLAN_UUID)!.details!;
     const detailsOp = await patchPlanTextOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'details', base: 'old\n', new: details, baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, detailsOp);
+    applyOperation(db, detailsOp);
 
-    expect(result.status).toBe('applied');
-    expect(result.sequenceIds).toEqual([]);
-    expect(countRows('sync_conflict')).toBe(0);
     expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe(details);
   });
 
-  test('unknown project and unknown non-create plan reject with SyncValidationError', async () => {
+  test('an unknown project and an unknown plan are rejected', async () => {
     const unknownProject = await addPlanTagOperation(
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    expect(() => applyOperation(db, unknownProject)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, unknownProject)).toThrow(SyncWriteRejectedError);
 
     const unknownPlan = await addPlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'sync' },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    expect(() => applyOperation(db, unknownPlan)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, unknownPlan)).toThrow(SyncWriteRejectedError);
   });
 
   test('text patch applies directly and cleanly merges non-overlapping current edits', async () => {
@@ -2753,14 +1566,13 @@ describe('main-node sync apply engine', () => {
         base: 'alpha\nbeta\ngamma\n',
         new: 'alpha\nBETA\ngamma\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, direct);
 
     db.prepare(
       "UPDATE plan SET details = details || '\ndelta\n', revision = revision + 1 WHERE uuid = ?"
     ).run(PLAN_UUID);
-    mirrorProjectionPlanToCanonical();
     const clean = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2769,7 +1581,7 @@ describe('main-node sync apply engine', () => {
         base: 'alpha\nBETA\ngamma\n',
         new: 'ALPHA\nBETA\ngamma\n',
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, clean);
 
@@ -2782,7 +1594,6 @@ describe('main-node sync apply engine', () => {
       'A\nC\nD\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2791,7 +1602,7 @@ describe('main-node sync apply engine', () => {
         base: 'A\nC\n',
         new: 'A\nB\nC\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -2805,7 +1616,6 @@ describe('main-node sync apply engine', () => {
       'Z\nA\nC\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2814,7 +1624,7 @@ describe('main-node sync apply engine', () => {
         base: 'A\nC\n',
         new: 'A\nB\nC\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -2828,7 +1638,6 @@ describe('main-node sync apply engine', () => {
       'alpha\nbeta\ngamma\ndelta\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2837,7 +1646,7 @@ describe('main-node sync apply engine', () => {
         base: 'alpha\nbeta\ngamma\n',
         new: 'alpha\ngamma\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -2851,7 +1660,6 @@ describe('main-node sync apply engine', () => {
       'main changed\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const beforeRevision = getPlanByUuid(db, PLAN_UUID)?.revision;
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
@@ -2861,14 +1669,13 @@ describe('main-node sync apply engine', () => {
         base: 'alpha\nbeta\ngamma\n',
         new: 'alpha\nbeta\ngamma\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
 
     expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('main changed\n');
     expect(getPlanByUuid(db, PLAN_UUID)?.revision).toBe(beforeRevision);
-    expect(countRows('sync_sequence')).toBe(0);
   });
 
   test('purely additive appended divergence merges when context is independent', async () => {
@@ -2877,7 +1684,6 @@ describe('main-node sync apply engine', () => {
       'A\ncurrent tail\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2886,7 +1692,7 @@ describe('main-node sync apply engine', () => {
         base: 'A\n',
         new: 'A\nincoming tail\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -2894,13 +1700,12 @@ describe('main-node sync apply engine', () => {
     expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('A\nincoming tail\ncurrent tail');
   });
 
-  test('unmergeable text patch records conflict without overwriting target field', async () => {
+  test('a text edit that overlaps a direct change of the database conflicts', async () => {
     seedPlan();
     db.prepare('UPDATE plan SET details = ?, revision = revision + 1 WHERE uuid = ?').run(
       'alpha\nmain edit\ngamma\n',
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await patchPlanTextOperation(
       PROJECT_UUID,
       {
@@ -2909,26 +1714,18 @@ describe('main-node sync apply engine', () => {
         base: 'alpha\nbeta\ngamma\n',
         new: 'alpha\nremote edit\ngamma\n',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
-    const conflict = db.prepare('SELECT * FROM sync_conflict').get() as Record<string, unknown>;
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    expect(conflict.reason).toBe('text_merge_failed');
-    expect(conflict.base_value).toBe('alpha\nbeta\ngamma\n');
-    expect(conflict.incoming_value).toBe('alpha\nremote edit\ngamma');
-    expect(conflict.current_value).toBe('alpha\nmain edit\ngamma\n');
-    expect(JSON.parse(conflict.normalized_payload as string)).toMatchObject({
-      type: 'plan.patch_text',
+    expectConflict(op, {
+      reason: 'text_merge_failed',
+      message: /^The details of plan 1 changed in the same place/,
+      fieldPath: 'details',
     });
     expect(getPlanByUuid(db, PLAN_UUID)?.details).toBe('alpha\nmain edit\ngamma\n');
-    expect(countRows('sync_sequence')).toBe(0);
   });
 
-  test('rejected plan.create leaves no canonical rows for unknown parent or dependency', async () => {
+  test('a rejected plan.create with an unknown parent or dependency writes nothing', async () => {
     const unknownParent = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -2939,16 +1736,16 @@ describe('main-node sync apply engine', () => {
         tags: ['should-not-write'],
         tasks: [{ taskUuid: TASK_UUID, title: 'Should not write' }],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, unknownParent)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual({
+    expect(() => applyOperation(db, unknownParent)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual({
       plan: 0,
       planTask: 0,
       planTag: 0,
       planDependency: 0,
-      syncSequence: 0,
+      syncOperation: 0,
     });
 
     const unknownDependency = await createPlanOperation(
@@ -2961,20 +1758,20 @@ describe('main-node sync apply engine', () => {
         tags: ['should-not-write'],
         tasks: [{ taskUuid: TASK_UUID_2, title: 'Should not write' }],
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, unknownDependency)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual({
+    expect(() => applyOperation(db, unknownDependency)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual({
       plan: 0,
       planTask: 0,
       planTag: 0,
       planDependency: 0,
-      syncSequence: 0,
+      syncOperation: 0,
     });
   });
 
-  test('rejected plan.create leaves no new canonical rows for cyclic parent dependency', async () => {
+  test('a rejected plan.create with a cycle writes nothing', async () => {
     seedPlanRow({
       uuid: OTHER_PLAN_UUID,
       planId: 2,
@@ -2982,7 +1779,7 @@ describe('main-node sync apply engine', () => {
       status: 'pending',
       forceOverwrite: true,
     });
-    const before = canonicalCounts();
+    const before = planRowCounts();
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -2994,14 +1791,14 @@ describe('main-node sync apply engine', () => {
         tags: ['should-not-write'],
         tasks: [{ taskUuid: TASK_UUID, title: 'Should not write' }],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual(before);
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual(before);
   });
 
-  test('plan.create with duplicate task UUIDs rejects with SyncValidationError and writes no canonical state', async () => {
+  test('plan.create with duplicate task UUIDs is rejected and writes nothing', async () => {
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -3013,35 +1810,38 @@ describe('main-node sync apply engine', () => {
           { taskUuid: TASK_UUID, title: 'Task two' },
         ],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual({
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual({
       plan: 0,
       planTask: 0,
       planTag: 0,
       planDependency: 0,
-      syncSequence: 0,
+      syncOperation: 0,
     });
   });
 
-  test('delete records tombstones and recoverable tombstoned edits become accepted conflicts', async () => {
+  test('plan.delete records a tombstone, and a later edit is a conflict', async () => {
     seedPlan();
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
     const edit = await patchPlanTextOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'details', base: 'old', new: 'new' },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, edit);
+    expectConflict(edit, {
+      reason: 'deleted',
+      message: /^The plan .* was deleted/,
+      fieldPath: 'details',
+    });
 
-    expect(result.status).toBe('conflict');
     expect(
       db.prepare('SELECT * FROM sync_tombstone WHERE entity_type = ?').all('plan')
     ).toMatchObject([
@@ -3052,17 +1852,14 @@ describe('main-node sync apply engine', () => {
         origin_node_id: NODE_A,
       },
     ]);
-    expect(db.prepare('SELECT reason FROM sync_conflict').get()).toEqual({
-      reason: 'tombstoned_target',
-    });
   });
 
-  test('plan.add_task against a tombstoned owning plan creates a sync_conflict', async () => {
+  test('plan.add_task to a deleted plan is a conflict', async () => {
     seedPlan();
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
     const add = await addPlanTaskOperation(
@@ -3073,38 +1870,13 @@ describe('main-node sync apply engine', () => {
         title: 'Recovered task',
         description: 'work done offline',
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, add);
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    expect(result.conflictId).toBeTruthy();
-    // Canonical state untouched: plan stays deleted, no new task row.
-    expect(getPlanByUuid(db, PLAN_UUID)).toBeNull();
-    expect(
-      db.prepare('SELECT COUNT(*) AS count FROM plan_task WHERE uuid = ?').get(TASK_UUID_2)
-    ).toMatchObject({ count: 0 });
-    const conflict = db.prepare('SELECT reason, original_payload FROM sync_conflict').get() as {
-      reason: string;
-      original_payload: string;
-    };
-    expect(conflict.reason).toBe('tombstoned_target');
-    // Full incoming payload preserved so resolution tooling can replay the addition.
-    const parsed = JSON.parse(conflict.original_payload) as {
-      type: string;
-      taskUuid: string;
-      title: string;
-      description: string;
-      planUuid: string;
-    };
-    expect(parsed).toMatchObject({
-      type: 'plan.add_task',
-      taskUuid: TASK_UUID_2,
-      title: 'Recovered task',
-      description: 'work done offline',
-      planUuid: PLAN_UUID,
+    expectConflict(add, {
+      reason: 'deleted',
+      message: /^The plan .* was deleted/,
+      fieldPath: 'tasks',
     });
   });
 
@@ -3113,7 +1885,7 @@ describe('main-node sync apply engine', () => {
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
 
@@ -3124,9 +1896,9 @@ describe('main-node sync apply engine', () => {
         numericPlanId: 30,
         title: 'Resurrected plan',
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    expect(applyOperation(db, resurrect).status).toBe('applied');
+    applyOperation(db, resurrect);
     expect(
       db
         .prepare('SELECT * FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
@@ -3141,22 +1913,19 @@ describe('main-node sync apply engine', () => {
         title: 'Task after resurrect',
         description: '',
       },
-      { originNodeId: NODE_A, localSequence: 3 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, add);
+    applyOperation(db, add);
 
-    expect(result.status).toBe('applied');
-    expect(result.conflictId).toBeUndefined();
     expect(getPlanTasksByUuid(db, PLAN_UUID).map((task) => task.uuid)).toContain(TASK_UUID_2);
-    expect(countRows('sync_conflict')).toBe(0);
   });
 
-  test('plan.update_task_text against a task whose owning plan is tombstoned creates a sync_conflict', async () => {
+  test('plan.update_task_text in a deleted plan is a conflict', async () => {
     seedPlan();
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
     const edit = await updatePlanTaskTextOperation(
@@ -3168,58 +1937,38 @@ describe('main-node sync apply engine', () => {
         base: 'old description',
         new: 'updated description',
       },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, edit);
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    const conflict = db.prepare('SELECT reason, original_payload FROM sync_conflict').get() as {
-      reason: string;
-      original_payload: string;
-    };
-    expect(conflict.reason).toBe('tombstoned_target');
-    expect(JSON.parse(conflict.original_payload)).toMatchObject({
-      type: 'plan.update_task_text',
-      taskUuid: TASK_UUID,
-      planUuid: PLAN_UUID,
-      new: 'updated description',
+    expectConflict(edit, {
+      reason: 'deleted',
+      message: /^The plan .* was deleted/,
+      fieldPath: 'description',
     });
   });
 
-  test('plan.mark_task_done against a task whose owning plan is tombstoned creates a sync_conflict', async () => {
+  test('plan.mark_task_done in a deleted plan is a conflict', async () => {
     seedPlan();
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
     const op = await markPlanTaskDoneOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, taskUuid: TASK_UUID, done: true },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    const conflict = db.prepare('SELECT reason, original_payload FROM sync_conflict').get() as {
-      reason: string;
-      original_payload: string;
-    };
-    expect(conflict.reason).toBe('tombstoned_target');
-    expect(JSON.parse(conflict.original_payload)).toMatchObject({
-      type: 'plan.mark_task_done',
-      taskUuid: TASK_UUID,
-      planUuid: PLAN_UUID,
-      done: true,
+    expectConflict(op, {
+      reason: 'deleted',
+      message: /^The plan .* was deleted/,
+      fieldPath: 'tasks',
     });
   });
 
-  test('graph operation targeting tombstoned plan rejects', async () => {
+  test('plan.add_dependency to a deleted plan is a conflict', async () => {
     seedPlan();
     seedPlanRow({
       uuid: OTHER_PLAN_UUID,
@@ -3231,16 +1980,16 @@ describe('main-node sync apply engine', () => {
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
     const dep = await addPlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, dep)).toThrow(SyncValidationError);
+    expectConflict(dep, { reason: 'deleted', message: /^The plan .* was deleted/ });
   });
 
   test('plan.mark_task_done applies, bumps plan revision, and is idempotent by UUID', async () => {
@@ -3248,7 +1997,7 @@ describe('main-node sync apply engine', () => {
     const op = await markPlanTaskDoneOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, taskUuid: TASK_UUID, done: true },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const first = applyOperation(db, op);
@@ -3257,7 +2006,6 @@ describe('main-node sync apply engine', () => {
     ).revision;
     const second = applyOperation(db, op); // replay
 
-    expect(first.status).toBe('applied');
     expect(second).toEqual(first); // same idempotent result
     const task = db
       .prepare('SELECT done, revision FROM plan_task WHERE uuid = ?')
@@ -3268,8 +2016,6 @@ describe('main-node sync apply engine', () => {
       db.prepare('SELECT revision FROM plan WHERE uuid = ?').get(PLAN_UUID) as { revision: number }
     ).revision;
     expect(planRevAfterSecond).toBe(planRevAfterFirst);
-    // mark_task_done produces 2 mutations (task + plan bump), so 2 sequence entries
-    expect(countRows('sync_sequence')).toBe(2);
   });
 
   test('plan.add_task is idempotent by task UUID', async () => {
@@ -3277,15 +2023,13 @@ describe('main-node sync apply engine', () => {
     const op = await addPlanTaskOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, taskUuid: TASK_UUID_2, title: 'New task', description: 'details' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
     applyOperation(db, op); // replay
 
     expect(db.prepare('SELECT COUNT(*) AS count FROM plan_task').get()).toMatchObject({ count: 2 });
-    // add_task produces 2 mutations (plan bump + task), so 2 sequence entries; replay adds none
-    expect(countRows('sync_sequence')).toBe(2);
   });
 
   test('plan.add_task inserts at the beginning without task_index collisions', async () => {
@@ -3293,7 +2037,6 @@ describe('main-node sync apply engine', () => {
     db.prepare(
       'INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, done, revision) VALUES (?, ?, ?, ?, ?, 0, 1)'
     ).run(TASK_UUID_3, PLAN_UUID, 1, 'Second task', '');
-    mirrorProjectionPlanToCanonical();
     const op = await addPlanTaskOperation(
       PROJECT_UUID,
       {
@@ -3302,7 +2045,7 @@ describe('main-node sync apply engine', () => {
         taskIndex: 0,
         title: 'Inserted first',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -3322,7 +2065,6 @@ describe('main-node sync apply engine', () => {
     db.prepare(
       'INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, done, revision) VALUES (?, ?, ?, ?, ?, 0, 1)'
     ).run(TASK_UUID_3, PLAN_UUID, 2, 'Third task', '');
-    mirrorProjectionPlanToCanonical();
     const op = await addPlanTaskOperation(
       PROJECT_UUID,
       {
@@ -3331,7 +2073,7 @@ describe('main-node sync apply engine', () => {
         taskIndex: 1,
         title: 'Inserted middle',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, op);
@@ -3350,18 +2092,16 @@ describe('main-node sync apply engine', () => {
       PLAN_UUID,
       'old-tag'
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await removePlanTagOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, tag: 'old-tag' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, op);
     applyOperation(db, op); // replay
 
     expect(getPlanTagsByUuid(db, PLAN_UUID).map((t) => t.tag)).not.toContain('old-tag');
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.remove_dependency applies and is idempotent', async () => {
@@ -3377,12 +2117,11 @@ describe('main-node sync apply engine', () => {
       PLAN_UUID,
       OTHER_PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await removePlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, op);
     applyOperation(db, op); // replay
@@ -3391,7 +2130,6 @@ describe('main-node sync apply engine', () => {
       .prepare('SELECT * FROM plan_dependency WHERE plan_uuid = ? AND depends_on_uuid = ?')
       .get(PLAN_UUID, OTHER_PLAN_UUID);
     expect(row).toBeNull();
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.remove_list_item removes an existing item and is idempotent', async () => {
@@ -3401,19 +2139,17 @@ describe('main-node sync apply engine', () => {
       JSON.stringify([issue]),
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await removePlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'reviewIssues', value: issue },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, op);
     applyOperation(db, op); // replay
 
     const plan = getPlanByUuid(db, PLAN_UUID);
     expect(JSON.parse(plan?.review_issues ?? 'null')).toBeNull();
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.add_list_item allows duplicate primitive values', async () => {
@@ -3422,17 +2158,15 @@ describe('main-node sync apply engine', () => {
       JSON.stringify(['https://example.com/1']),
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await addPlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'issue', value: 'https://example.com/1' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)?.issue ?? '[]')).toEqual([
       'https://example.com/1',
       'https://example.com/1',
@@ -3445,17 +2179,15 @@ describe('main-node sync apply engine', () => {
       JSON.stringify(['https://example.com/1', 'https://example.com/1']),
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await removePlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'issue', value: 'https://example.com/1' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)?.issue ?? '[]')).toEqual([
       'https://example.com/1',
     ]);
@@ -3467,12 +2199,12 @@ describe('main-node sync apply engine', () => {
     const first = await addPlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'reviewIssues', value: issue },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const second = await addPlanListItemOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, list: 'reviewIssues', value: issue },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
 
     applyOperation(db, first);
@@ -3481,7 +2213,6 @@ describe('main-node sync apply engine', () => {
 
     const plan = getPlanByUuid(db, PLAN_UUID);
     expect(JSON.parse(plan?.review_issues ?? '[]')).toEqual([issue]);
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.add_list_item compares object values with canonical key ordering', async () => {
@@ -3491,7 +2222,6 @@ describe('main-node sync apply engine', () => {
       JSON.stringify([existingIssue]),
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
     const op = await addPlanListItemOperation(
       PROJECT_UUID,
       {
@@ -3499,16 +2229,14 @@ describe('main-node sync apply engine', () => {
         list: 'reviewIssues',
         value: { severity: 'major', category: 'bug', content: 'Fix this' },
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)?.review_issues ?? '[]')).toEqual([
       existingIssue,
     ]);
-    expect(countRows('sync_sequence')).toBe(0);
   });
 
   test('plan.remove_list_item matches stored item using canonical key ordering', async () => {
@@ -3518,7 +2246,6 @@ describe('main-node sync apply engine', () => {
       JSON.stringify([storedIssue]),
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
 
     const op = await removePlanListItemOperation(
       PROJECT_UUID,
@@ -3527,14 +2254,12 @@ describe('main-node sync apply engine', () => {
         list: 'reviewIssues',
         value: { severity: 'major' as const, category: 'bug', content: 'Fix this' },
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)?.review_issues ?? 'null')).toBeNull();
-    expect(countRows('sync_sequence')).toBe(1);
   });
 
   test('plan.update_task_text merges cleanly', async () => {
@@ -3548,27 +2273,22 @@ describe('main-node sync apply engine', () => {
         base: 'old description',
         new: 'new description',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
     const task = db.prepare('SELECT description FROM plan_task WHERE uuid = ?').get(TASK_UUID) as {
       description: string;
     };
 
-    expect(result.status).toBe('applied');
     expect(task.description).toBe('new description');
   });
 
-  test('plan.update_task_text unmergeable conflict records sync_conflict and acks op', async () => {
+  test('an overlapping plan.update_task_text is a conflict', async () => {
     seedPlan();
-    // Simulate a main-node edit to task description
     db.prepare('UPDATE plan_task SET description = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'main-node edit',
+      'other edit',
       TASK_UUID
     );
-    db.prepare(
-      'UPDATE task_canonical SET description = ?, revision = revision + 1 WHERE uuid = ?'
-    ).run('main-node edit', TASK_UUID);
 
     const op = await updatePlanTaskTextOperation(
       PROJECT_UUID,
@@ -3577,105 +2297,14 @@ describe('main-node sync apply engine', () => {
         taskUuid: TASK_UUID,
         field: 'description',
         base: 'old description',
-        new: 'remote edit',
+        new: 'this edit',
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, op);
-    const conflict = db.prepare('SELECT * FROM sync_conflict').get() as Record<string, unknown>;
-    const task = db.prepare('SELECT description FROM plan_task WHERE uuid = ?').get(TASK_UUID) as {
-      description: string;
-    };
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    expect(conflict.reason).toBe('text_merge_failed');
-    expect(conflict.field_path).toBe('description');
-    expect(task.description).toBe('main-node edit'); // not overwritten
-    expect(countRows('sync_sequence')).toBe(0); // no canonical change
-  });
-
-  test('resolving a task text conflict uses the task revision', async () => {
-    seedPlan();
-    db.prepare('UPDATE plan_task SET description = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'main-node edit',
-      TASK_UUID
-    );
-    db.prepare(
-      'UPDATE task_canonical SET description = ?, revision = revision + 1 WHERE uuid = ?'
-    ).run('main-node edit', TASK_UUID);
-
-    const op = await updatePlanTaskTextOperation(
-      PROJECT_UUID,
-      {
-        planUuid: PLAN_UUID,
-        taskUuid: TASK_UUID,
-        field: 'description',
-        base: 'old description',
-        new: 'remote edit',
-      },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, op);
-    const conflict = db.prepare('SELECT conflict_id FROM sync_conflict').get() as {
-      conflict_id: string;
-    };
-
-    const resolved = resolveSyncConflict(db, conflict.conflict_id, {
-      mode: 'manual',
-      manualValue: 'resolved task text',
-      resolvedByNode: NODE_B,
-    });
-
-    expect(resolved.status).toBe('resolved_applied');
-    expect(db.prepare('SELECT description FROM plan_task WHERE uuid = ?').get(TASK_UUID)).toEqual({
-      description: 'resolved task text',
-    });
-    expect(
-      db.prepare('SELECT description FROM task_canonical WHERE uuid = ?').get(TASK_UUID)
-    ).toEqual({
-      description: 'resolved task text',
-    });
-  });
-
-  test('resolving a plan text conflict writes canonical and projection rows', async () => {
-    seedPlan();
-    db.prepare('UPDATE plan SET details = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'main-node edit',
-      PLAN_UUID
-    );
-    db.prepare('UPDATE plan_canonical SET details = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'main-node edit',
-      PLAN_UUID
-    );
-    const op = await patchPlanTextOperation(
-      PROJECT_UUID,
-      {
-        planUuid: PLAN_UUID,
-        field: 'details',
-        base: 'alpha\nbeta\ngamma\n',
-        new: 'incoming edit',
-      },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    const result = applyOperation(db, op);
-    const conflict = db.prepare('SELECT conflict_id FROM sync_conflict').get() as {
-      conflict_id: string;
-    };
-    const resolved = resolveSyncConflict(db, conflict.conflict_id, {
-      mode: 'manual',
-      manualValue: 'resolved text',
-      resolvedByNode: NODE_B,
-    });
-
-    expect(result.status).toBe('conflict');
-    expect(resolved.status).toBe('resolved_applied');
-    expect(db.prepare('SELECT details FROM plan WHERE uuid = ?').get(PLAN_UUID)).toEqual({
-      details: 'resolved text',
-    });
-    expect(db.prepare('SELECT details FROM plan_canonical WHERE uuid = ?').get(PLAN_UUID)).toEqual({
-      details: 'resolved text',
+    expectConflict(op, {
+      reason: 'text_merge_failed',
+      message: /^The description of task "Task one" of plan 1 changed in the same place/,
+      fieldPath: 'description',
     });
   });
 
@@ -3692,9 +2321,9 @@ describe('main-node sync apply engine', () => {
     const op = await setPlanParentOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, newParentUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
     const child = db.prepare('SELECT parent_uuid FROM plan WHERE uuid = ?').get(PLAN_UUID) as {
       parent_uuid: string | null;
@@ -3703,7 +2332,6 @@ describe('main-node sync apply engine', () => {
       .prepare('SELECT * FROM plan_dependency WHERE plan_uuid = ? AND depends_on_uuid = ?')
       .get(OTHER_PLAN_UUID, PLAN_UUID);
 
-    expect(result.status).toBe('applied');
     expect(child.parent_uuid).toBe(OTHER_PLAN_UUID);
     expect(dep).not.toBeNull();
   });
@@ -3716,7 +2344,7 @@ describe('main-node sync apply engine', () => {
       status: 'pending',
       forceOverwrite: true,
     });
-    const before = canonicalCounts();
+    const before = planRowCounts();
     const op = await createPlanOperation(
       {
         projectUuid: PROJECT_UUID,
@@ -3726,11 +2354,11 @@ describe('main-node sync apply engine', () => {
         parentUuid: OTHER_PLAN_UUID,
         dependencies: [OTHER_PLAN_UUID],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual(before);
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual(before);
   });
 
   test('set_parent rejects when child already depends on the new parent via plan_dependency', async () => {
@@ -3746,17 +2374,16 @@ describe('main-node sync apply engine', () => {
       PLAN_UUID,
       OTHER_PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical();
-    const before = canonicalCounts();
+    const before = planRowCounts();
 
     const op = await setPlanParentOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, newParentUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    expect(() => applyOperation(db, op)).toThrow(SyncValidationError);
-    expect(canonicalCounts()).toEqual(before);
+    expect(() => applyOperation(db, op)).toThrow(SyncWriteRejectedError);
+    expect(planRowCounts()).toEqual(before);
     expect(getPlanByUuid(db, PLAN_UUID)?.parent_uuid).toBeNull();
   });
 
@@ -3781,7 +2408,7 @@ describe('main-node sync apply engine', () => {
     const setOld = await setPlanParentOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, newParentUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setOld);
 
@@ -3789,7 +2416,7 @@ describe('main-node sync apply engine', () => {
     const setNew = await setPlanParentOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, newParentUuid: THIRD_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setNew);
 
@@ -3822,7 +2449,7 @@ describe('main-node sync apply engine', () => {
     const dep1 = await addPlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, dependsOnPlanUuid: OTHER_PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, dep1);
 
@@ -3830,9 +2457,9 @@ describe('main-node sync apply engine', () => {
     const cycleDep = await addPlanDependencyOperation(
       PROJECT_UUID,
       { planUuid: OTHER_PLAN_UUID, dependsOnPlanUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    expect(() => applyOperation(db, cycleDep)).toThrow(SyncValidationError);
+    expect(() => applyOperation(db, cycleDep)).toThrow(SyncWriteRejectedError);
   });
 
   test('plan.promote_task creates new plan and marks source task done', async () => {
@@ -3851,11 +2478,10 @@ describe('main-node sync apply engine', () => {
         tags: [],
         dependencies: [],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     const newPlan = getPlanByUuid(db, NEW_PLAN_UUID);
     expect(newPlan).not.toBeNull();
     expect(newPlan?.title).toBe('Promoted plan');
@@ -3865,12 +2491,11 @@ describe('main-node sync apply engine', () => {
     expect(task.done).toBe(1);
   });
 
-  test('plan.promote_task renumbers a conflicting numericPlanId through plan.create', async () => {
+  test('plan.promote_task renumbers a conflicting numericPlanId', async () => {
     db.prepare('UPDATE project SET highest_plan_id = 5 WHERE id = ?').run(project.id);
     seedPlan(PLAN_UUID, 1);
     seedPlan(OTHER_PLAN_UUID, 5, TASK_UUID_2);
     const NEW_PLAN_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000003';
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     const op = await promotePlanTaskOperation(
       PROJECT_UUID,
@@ -3884,19 +2509,13 @@ describe('main-node sync apply engine', () => {
         tags: [],
         dependencies: [],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     const result = applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
     expect(result.resolvedNumericPlanId).toBe(6);
-    expect(ackMetadata(op.operationUuid).resolvedNumericPlanId).toBe(6);
     expect(getPlanByUuid(db, NEW_PLAN_UUID)?.plan_id).toBe(6);
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.plan_id).toBe(5);
-    expect(logSpy).toHaveBeenCalledWith(
-      `[sync] plan.promote_task renumbered ${NEW_PLAN_UUID} from 5 to 6`
-    );
-    logSpy.mockRestore();
   });
 
   test('plan.promote_task is idempotent when new plan already exists', async () => {
@@ -3915,7 +2534,7 @@ describe('main-node sync apply engine', () => {
         tags: [],
         dependencies: [],
       },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, op);
     const second = applyOperation(db, op); // replay
@@ -3932,28 +2551,26 @@ describe('main-node sync apply engine', () => {
     // First set the setting
     const setOp = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'green' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setOp);
 
     // Delete it
     const delOp = await deleteProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color' },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, delOp);
+    applyOperation(db, delOp);
     applyOperation(db, delOp); // replay - should be no-op
 
-    expect(result.status).toBe('applied');
     const row = db.prepare('SELECT * FROM project_setting WHERE setting = ?').get('color');
     expect(row).toBeNull();
-    expect(countRows('sync_sequence')).toBe(2); // set + delete, no extra for replay
   });
 
-  test('project_setting.delete with stale baseRevision conflicts', async () => {
+  test('project_setting.delete with a stale baseRevision is a conflict', async () => {
     const setOp = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'green' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setOp);
     // Advance the revision
@@ -3961,33 +2578,29 @@ describe('main-node sync apply engine', () => {
 
     const delOp = await deleteProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, delOp);
-
-    expect(result.status).toBe('conflict');
-    expect(result.acknowledged).toBe(true);
-    const row = db.prepare('SELECT * FROM project_setting WHERE setting = ?').get('color');
-    expect(row).not.toBeNull(); // not deleted
+    expectConflict(delOp, {
+      reason: 'stale_revision',
+      message: /^The project setting "color" changed after it was read/,
+      fieldPath: 'color',
+    });
   });
 
   test('stale project setting set is accepted as a no-op when incoming already matches current', async () => {
     const setOp = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'green' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setOp);
     db.prepare('UPDATE project_setting SET revision = revision + 1 WHERE setting = ?').run('color');
 
     const staleSameValueOp = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'green', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    const result = applyOperation(db, staleSameValueOp);
+    applyOperation(db, staleSameValueOp);
 
-    expect(result.status).toBe('applied');
-    expect(result.sequenceIds).toEqual([]);
-    expect(countRows('sync_conflict')).toBe(0);
     expect(db.prepare('SELECT value FROM project_setting WHERE setting = ?').get('color')).toEqual({
       value: '"green"',
     });
@@ -3999,12 +2612,11 @@ describe('main-node sync apply engine', () => {
     db.prepare(
       'INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, done, revision) VALUES (?, ?, ?, ?, ?, 0, 1)'
     ).run(TASK_UUID_2, PLAN_UUID, 1, 'Second task', '');
-    mirrorProjectionPlanToCanonical();
 
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, del);
 
@@ -4021,7 +2633,7 @@ describe('main-node sync apply engine', () => {
     );
   });
 
-  test('plan.delete bumps and sequences every surviving dependent plan', async () => {
+  test('plan.delete increases the revision of each plan that depended on it', async () => {
     seedPlan(PLAN_UUID, 1);
     seedPlanRow({
       uuid: OTHER_PLAN_UUID,
@@ -4045,27 +2657,16 @@ describe('main-node sync apply engine', () => {
       THIRD_PLAN_UUID,
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical(OTHER_PLAN_UUID);
-    mirrorProjectionPlanToCanonical(THIRD_PLAN_UUID);
     const otherBefore = getPlanByUuid(db, OTHER_PLAN_UUID)?.revision;
     const thirdBefore = getPlanByUuid(db, THIRD_PLAN_UUID)?.revision;
     const op = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
-    const result = applyOperation(db, op);
+    applyOperation(db, op);
 
-    expect(result.status).toBe('applied');
-    expect(result.invalidations.toSorted()).toEqual(
-      [
-        `plan:${OTHER_PLAN_UUID}`,
-        `plan:${PLAN_UUID}`,
-        `plan:${THIRD_PLAN_UUID}`,
-        `task:${TASK_UUID}`,
-      ].toSorted()
-    );
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.revision).toBe((otherBefore ?? 0) + 1);
     expect(getPlanByUuid(db, THIRD_PLAN_UUID)?.revision).toBe((thirdBefore ?? 0) + 1);
     expect(
@@ -4073,38 +2674,9 @@ describe('main-node sync apply engine', () => {
         .prepare('SELECT COUNT(*) AS count FROM plan_dependency WHERE depends_on_uuid = ?')
         .get(PLAN_UUID)
     ).toEqual({ count: 0 });
-    expect(sequenceTargets().toSorted()).toEqual(result.invalidations.toSorted());
   });
 
-  test('plan.delete emits sequence rows for the deleted plan and each deleted task tombstone', async () => {
-    seedPlan();
-    db.prepare(
-      'INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, done, revision) VALUES (?, ?, ?, ?, ?, 0, 1)'
-    ).run(TASK_UUID_2, PLAN_UUID, 1, 'Second task', '');
-    mirrorProjectionPlanToCanonical();
-    const op = await deletePlanOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    applyOperation(db, op);
-
-    expect(sequenceTargets().toSorted()).toEqual(
-      [`plan:${PLAN_UUID}`, `task:${TASK_UUID}`, `task:${TASK_UUID_2}`].toSorted()
-    );
-    expect(
-      db
-        .prepare('SELECT target_type, target_key, revision FROM sync_sequence ORDER BY target_key')
-        .all()
-    ).toEqual([
-      { target_type: 'plan', target_key: `plan:${PLAN_UUID}`, revision: 2 },
-      { target_type: 'task', target_key: `task:${TASK_UUID}`, revision: 2 },
-      { target_type: 'task', target_key: `task:${TASK_UUID_2}`, revision: 2 },
-    ]);
-  });
-
-  test('plan.delete is idempotent on replay without resequencing dependents', async () => {
+  test('a replay of plan.delete does not change dependent plans', async () => {
     seedPlan(PLAN_UUID, 1);
     seedPlanRow({
       uuid: OTHER_PLAN_UUID,
@@ -4117,11 +2689,10 @@ describe('main-node sync apply engine', () => {
       OTHER_PLAN_UUID,
       PLAN_UUID
     );
-    mirrorProjectionPlanToCanonical(OTHER_PLAN_UUID);
     const op = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
 
     const first = applyOperation(db, op);
@@ -4129,157 +2700,23 @@ describe('main-node sync apply engine', () => {
     const second = applyOperation(db, op);
 
     expect(second).toEqual(first);
-    expect(countRows('sync_sequence')).toBe(3); // deleted plan + task tombstone + dependent
     expect(getPlanByUuid(db, OTHER_PLAN_UUID)?.revision).toBe(revisionAfterFirst);
   });
 
-  test('plan.delete with no dependents emits only deleted plan and task tombstone sequences', async () => {
-    seedPlan();
-    const op = await deletePlanOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-
-    const result = applyOperation(db, op);
-
-    expect(result.invalidations.toSorted()).toEqual(
-      [`plan:${PLAN_UUID}`, `task:${TASK_UUID}`].toSorted()
-    );
-    expect(sequenceTargets().toSorted()).toEqual(
-      [`plan:${PLAN_UUID}`, `task:${TASK_UUID}`].toSorted()
-    );
-  });
-
-  test('FIFO gap: re-submitting a deferred op succeeds after gap is filled', async () => {
-    seedPlan();
-
-    // Op with localSequence=2 arrives before localSequence=1
-    const opSeq2 = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'second' },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    expect(() => applyOperation(db, opSeq2)).toThrow(SyncFifoGapError);
-    // op is stored as 'received'
-    expect(
-      db
-        .prepare('SELECT status FROM sync_operation WHERE operation_uuid = ?')
-        .get(opSeq2.operationUuid)
-    ).toMatchObject({ status: 'received' });
-
-    // Now send the missing sequence=1 op
-    const opSeq1 = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'first' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    const res1 = applyOperation(db, opSeq1);
-    expect(res1.status).toBe('applied');
-
-    // Re-submit seq=2, now the gap is filled
-    const res2 = applyOperation(db, opSeq2);
-    expect(res2.status).toBe('applied');
-    expect(
-      getPlanTagsByUuid(db, PLAN_UUID)
-        .map((t) => t.tag)
-        .toSorted()
-    ).toEqual(['first', 'second'].toSorted());
-  });
-
-  test('duplicate localSequence from same node with different op UUID throws SyncValidationError', async () => {
-    seedPlan();
-
-    const op1 = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'alpha' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, op1);
-
-    // Different op UUID but same node + same localSequence
-    const op2 = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'beta' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    expect(() => applyOperation(db, op2)).toThrow(SyncValidationError);
-  });
-
-  test('sync_sequence advances once per real mutation and not on no-ops or conflicts', async () => {
-    seedPlan();
-
-    // Real mutation: add tag
-    const tagOp = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'x' },
-      { originNodeId: NODE_A, localSequence: 1 }
-    );
-    applyOperation(db, tagOp);
-    expect(countRows('sync_sequence')).toBe(1);
-
-    // No-op: add same tag again (idempotent)
-    const noop = await addPlanTagOperation(
-      PROJECT_UUID,
-      { planUuid: PLAN_UUID, tag: 'x' },
-      { originNodeId: NODE_A, localSequence: 2 }
-    );
-    applyOperation(db, noop);
-    expect(countRows('sync_sequence')).toBe(1); // no increment
-
-    // Conflict: unmergeable text patch
-    db.prepare('UPDATE plan SET details = ?, revision = revision + 1 WHERE uuid = ?').run(
-      'conflicting edit\n',
-      PLAN_UUID
-    );
-    mirrorProjectionPlanToCanonical();
-    const conflictOp = await patchPlanTextOperation(
-      PROJECT_UUID,
-      {
-        planUuid: PLAN_UUID,
-        field: 'details',
-        base: 'alpha\nbeta\ngamma\n',
-        new: 'alpha\nremote\ngamma\n',
-      },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-    applyOperation(db, conflictOp);
-    expect(countRows('sync_sequence')).toBe(1); // no increment on conflict
-  });
-
-  test('project setting stale replacement conflicts and reviewIssues list schema round-trips', async () => {
-    seedPlan();
+  test('project_setting.set with a stale baseRevision is a conflict', async () => {
     const setting = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-      { originNodeId: NODE_A, localSequence: 1 }
+      { originNodeId: NODE_A }
     );
     applyOperation(db, setting);
     const stale = await setProjectSettingOperation(
       { projectUuid: PROJECT_UUID, setting: 'color', value: 'red', baseRevision: 0 },
-      { originNodeId: NODE_A, localSequence: 2 }
+      { originNodeId: NODE_A }
     );
-    applyOperation(db, stale);
-    const reviewIssue = await addPlanListItemOperation(
-      PROJECT_UUID,
-      {
-        planUuid: PLAN_UUID,
-        list: 'reviewIssues',
-        value: { severity: 'major', category: 'bug', content: 'Fix this' },
-      },
-      { originNodeId: NODE_A, localSequence: 3 }
-    );
-    applyOperation(db, reviewIssue);
-
-    expect(db.prepare('SELECT value FROM project_setting WHERE setting = ?').get('color')).toEqual({
-      value: '"blue"',
-    });
-    expect(
-      db.prepare('SELECT reason FROM sync_conflict WHERE target_type = ?').get('project_setting')
-    ).toEqual({
+    expectConflict(stale, {
       reason: 'stale_revision',
+      message: /^The project setting "color" changed after it was read/,
+      fieldPath: 'color',
     });
-    expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)?.review_issues ?? '[]')).toEqual([
-      { severity: 'major', category: 'bug', content: 'Fix this' },
-    ]);
   });
 });

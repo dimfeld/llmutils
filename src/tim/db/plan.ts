@@ -5,10 +5,9 @@ import type { PlanSchema } from '../planSchema.js';
 import { getProjectById } from './project.js';
 import { isWorkCompleteStatus } from '../plans/plan_state_utils.js';
 
-// Canonical helpers write the main-node-confirmed mirror tables and require
-// explicit revisions from that canonical source. Projection helpers write the
-// user-visible working tables and keep the legacy local revision bump behavior.
-// Sync-aware code must route writes through sync/write_router.ts.
+// Code that changes plan state must route writes through sync/write_router.ts. The engine uses
+// writePlanStateInTransaction(), which writes the revisions that it gets. The upsert helpers below
+// increase the revisions themselves. They are for maintenance commands and tests.
 
 export interface PlanRow {
   uuid: string;
@@ -157,56 +156,14 @@ export interface UpsertPlanInput {
   parentUuid?: string | null;
   basePlanUuid?: string | null;
   epic?: boolean;
-  revision?: number;
   tasks?: Array<{
     uuid?: string;
     title: string;
     description: string;
     done?: boolean;
-    revision?: number;
   }>;
   dependencyUuids?: string[];
   tags?: string[];
-}
-
-export type UpsertCanonicalPlanInput = Omit<UpsertPlanInput, 'revision' | 'tasks'> & {
-  revision: number;
-  tasks?: Array<{
-    uuid?: string;
-    title: string;
-    description: string;
-    done?: boolean;
-    revision: number;
-  }>;
-};
-
-type PlanTableSet = {
-  plan: 'plan' | 'plan_canonical';
-  task: 'plan_task' | 'task_canonical';
-  dependency: 'plan_dependency' | 'plan_dependency_canonical';
-  tag: 'plan_tag' | 'plan_tag_canonical';
-};
-
-export type PlanTableSetKind = 'projection' | 'canonical';
-
-type RevisionWriteMode = 'auto' | 'explicit';
-
-const PROJECTION_PLAN_TABLES: PlanTableSet = {
-  plan: 'plan',
-  task: 'plan_task',
-  dependency: 'plan_dependency',
-  tag: 'plan_tag',
-};
-
-const CANONICAL_PLAN_TABLES: PlanTableSet = {
-  plan: 'plan_canonical',
-  task: 'task_canonical',
-  dependency: 'plan_dependency_canonical',
-  tag: 'plan_tag_canonical',
-};
-
-function getPlanTableSet(kind: PlanTableSetKind): PlanTableSet {
-  return kind === 'projection' ? PROJECTION_PLAN_TABLES : CANONICAL_PLAN_TABLES;
 }
 
 function parseTimestamp(value: string | null | undefined): number | null {
@@ -220,57 +177,12 @@ function parseTimestamp(value: string | null | undefined): number | null {
   return parsed;
 }
 
-function getPlanTasksByUuidFromTable(
+function replacePlanTasks(
   db: Database,
-  table: PlanTableSet['task'],
-  planUuid: string
-): PlanTaskRow[] {
-  return db
-    .prepare(`SELECT * FROM ${table} WHERE plan_uuid = ? ORDER BY task_index, id`)
-    .all(planUuid) as PlanTaskRow[];
-}
-
-function getPlanDependenciesByUuidFromTable(
-  db: Database,
-  table: PlanTableSet['dependency'],
-  planUuid: string
-): PlanDependencyRow[] {
-  return db
-    .prepare(
-      `
-      SELECT plan_uuid, depends_on_uuid
-      FROM ${table}
-      WHERE plan_uuid = ?
-      ORDER BY depends_on_uuid
-    `
-    )
-    .all(planUuid) as PlanDependencyRow[];
-}
-
-function getPlanTagsByUuidFromTable(
-  db: Database,
-  table: PlanTableSet['tag'],
-  planUuid: string
-): PlanTagRow[] {
-  return db
-    .prepare(`SELECT * FROM ${table} WHERE plan_uuid = ? ORDER BY tag`)
-    .all(planUuid) as PlanTagRow[];
-}
-
-function replacePlanTasksInTable(
-  db: Database,
-  table: PlanTableSet['task'],
   planUuid: string,
-  tasks: Array<{
-    uuid?: string;
-    title: string;
-    description: string;
-    done?: boolean;
-    revision?: number;
-  }>,
-  revisionMode: RevisionWriteMode
+  tasks: NonNullable<UpsertPlanInput['tasks']>
 ): boolean {
-  const existingTasks = getPlanTasksByUuidFromTable(db, table, planUuid);
+  const existingTasks = getPlanTasksByUuid(db, planUuid);
   const existingByUuid = new Map(
     existingTasks
       .filter((task): task is PlanTaskRow & { uuid: string } => typeof task.uuid === 'string')
@@ -286,23 +198,13 @@ function replacePlanTasksInTable(
       existing.description === task.description &&
       existing.done === done &&
       existing.task_index === index;
-    if (revisionMode === 'explicit' && typeof task.revision !== 'number') {
-      throw new Error('Canonical task writes require an explicit revision');
-    }
 
     return {
       uuid: task.uuid ?? crypto.randomUUID(),
       title: task.title,
       description: task.description,
       done,
-      revision:
-        revisionMode === 'explicit'
-          ? (task.revision ?? 1)
-          : existing
-            ? unchanged
-              ? existing.revision
-              : existing.revision + 1
-            : 1,
+      revision: existing ? (unchanged ? existing.revision : existing.revision + 1) : 1,
     };
   });
 
@@ -325,7 +227,7 @@ function replacePlanTasksInTable(
     return false;
   }
 
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
+  db.prepare('DELETE FROM plan_task WHERE plan_uuid = ?').run(planUuid);
 
   if (normalizedTasks.length === 0) {
     return true;
@@ -333,7 +235,7 @@ function replacePlanTasksInTable(
 
   const insertTask = db.prepare(
     `
-    INSERT INTO ${table} (
+    INSERT INTO plan_task (
       uuid,
       plan_uuid,
       task_index,
@@ -359,14 +261,13 @@ function replacePlanTasksInTable(
   return true;
 }
 
-function replacePlanDependenciesInTable(
+function replacePlanDependencies(
   db: Database,
-  table: PlanTableSet['dependency'],
   planUuid: string,
   dependencyUuids: string[]
 ): boolean {
   const nextDependencyUuids = [...new Set(dependencyUuids)].toSorted();
-  const existingDependencyUuids = getPlanDependenciesByUuidFromTable(db, table, planUuid).map(
+  const existingDependencyUuids = getPlanDependenciesByUuid(db, planUuid).map(
     (dependency) => dependency.depends_on_uuid
   );
   if (
@@ -378,7 +279,7 @@ function replacePlanDependenciesInTable(
     return false;
   }
 
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
+  db.prepare('DELETE FROM plan_dependency WHERE plan_uuid = ?').run(planUuid);
 
   if (nextDependencyUuids.length === 0) {
     return true;
@@ -386,7 +287,7 @@ function replacePlanDependenciesInTable(
 
   const insertDependency = db.prepare(
     `
-    INSERT INTO ${table} (
+    INSERT INTO plan_dependency (
       plan_uuid,
       depends_on_uuid
     ) VALUES (?, ?)
@@ -399,14 +300,9 @@ function replacePlanDependenciesInTable(
   return true;
 }
 
-function replacePlanTagsInTable(
-  db: Database,
-  table: PlanTableSet['tag'],
-  planUuid: string,
-  tags: string[]
-): boolean {
+function replacePlanTags(db: Database, planUuid: string, tags: string[]): boolean {
   const nextTags = [...new Set(tags)].toSorted();
-  const existingTags = getPlanTagsByUuidFromTable(db, table, planUuid).map((tag) => tag.tag);
+  const existingTags = getPlanTagsByUuid(db, planUuid).map((tag) => tag.tag);
   if (
     existingTags.length === nextTags.length &&
     existingTags.every((tag, index) => tag === nextTags[index])
@@ -414,7 +310,7 @@ function replacePlanTagsInTable(
     return false;
   }
 
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
+  db.prepare('DELETE FROM plan_tag WHERE plan_uuid = ?').run(planUuid);
 
   if (nextTags.length === 0) {
     return true;
@@ -422,7 +318,7 @@ function replacePlanTagsInTable(
 
   const insertTag = db.prepare(
     `
-    INSERT INTO ${table} (
+    INSERT INTO plan_tag (
       plan_uuid,
       tag
     ) VALUES (?, ?)
@@ -435,41 +331,33 @@ function replacePlanTagsInTable(
   return true;
 }
 
-export interface ReplacePlanStateInput {
+export interface PlanState {
   plan: PlanRow;
-  tasks: Array<Omit<PlanTaskRow, 'id'> & { id?: number }>;
-  dependencies: PlanDependencyRow[];
-  tags: PlanTagRow[];
+  tasks: Array<Omit<PlanTaskRow, 'id'>>;
+  dependencyUuids: string[];
+  tags: string[];
 }
 
-export function deletePlanStateFromTableSetInTransaction(
-  db: Database,
-  kind: PlanTableSetKind,
-  planUuid: string,
-  options: { deleteInboundDependencies?: boolean } = {}
-): void {
-  const tables = getPlanTableSet(kind);
-  const dependencyWhere = options.deleteInboundDependencies
-    ? 'plan_uuid = ? OR depends_on_uuid = ?'
-    : 'plan_uuid = ?';
-  db.prepare(`DELETE FROM ${tables.dependency} WHERE ${dependencyWhere}`).run(
-    ...(options.deleteInboundDependencies ? [planUuid, planUuid] : [planUuid])
+/** Deletes a plan and the dependencies that other plans have on it. */
+export function deletePlanStateInTransaction(db: Database, planUuid: string): void {
+  db.prepare('DELETE FROM plan_dependency WHERE plan_uuid = ?1 OR depends_on_uuid = ?1').run(
+    planUuid
   );
-  db.prepare(`DELETE FROM ${tables.tag} WHERE plan_uuid = ?`).run(planUuid);
-  db.prepare(`DELETE FROM ${tables.task} WHERE plan_uuid = ?`).run(planUuid);
-  db.prepare(`DELETE FROM ${tables.plan} WHERE uuid = ?`).run(planUuid);
+  db.prepare('DELETE FROM plan_tag WHERE plan_uuid = ?').run(planUuid);
+  db.prepare('DELETE FROM plan_task WHERE plan_uuid = ?').run(planUuid);
+  db.prepare('DELETE FROM plan WHERE uuid = ?').run(planUuid);
 }
 
-export function replacePlanStateInTableSetInTransaction(
-  db: Database,
-  kind: PlanTableSetKind,
-  state: ReplacePlanStateInput
-): void {
-  const tables = getPlanTableSet(kind);
-  const plan = state.plan;
+/**
+ * Writes the complete state of a plan, with the revisions and the updated_at that the state has.
+ * An existing plan row is updated and not replaced, because a delete of the row also deletes the
+ * artifacts, PR links, and plan reviews that refer to it. created_at of an existing plan stays.
+ */
+export function writePlanStateInTransaction(db: Database, state: PlanState): void {
+  const { plan } = state;
   db.prepare(
     `
-      INSERT INTO ${tables.plan} (
+      INSERT INTO plan (
         uuid, project_id, plan_id, title, goal, note, details, status, priority,
         branch, simple, tdd, discovered_from, issue, pull_request, assigned_to,
         base_branch, base_commit, base_change_id, temp, docs, changed_files,
@@ -547,73 +435,45 @@ export function replacePlanStateInTableSetInTransaction(
     plan.updated_at
   );
 
-  replaceExactPlanTasksInTable(db, tables.task, plan.uuid, state.tasks);
-  replaceExactPlanDependenciesInTable(
-    db,
-    tables.dependency,
-    plan.uuid,
-    state.dependencies.map((dependency) => dependency.depends_on_uuid)
-  );
-  replaceExactPlanTagsInTable(
-    db,
-    tables.tag,
-    plan.uuid,
-    state.tags.map((tag) => tag.tag)
-  );
+  writePlanTasks(db, plan.uuid, state.tasks);
+  replacePlanDependencies(db, plan.uuid, state.dependencyUuids);
+  replacePlanTags(db, plan.uuid, state.tags);
 }
 
-function replaceExactPlanTasksInTable(
-  db: Database,
-  table: PlanTableSet['task'],
-  planUuid: string,
-  tasks: Array<Omit<PlanTaskRow, 'id'> & { id?: number }>
-): void {
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
+function writePlanTasks(db: Database, planUuid: string, tasks: PlanState['tasks']): void {
+  const taskUuids = new Set(tasks.map((task) => task.uuid));
+  const deleteTask = db.prepare('DELETE FROM plan_task WHERE id = ?');
+  for (const existing of getPlanTasksByUuid(db, planUuid)) {
+    if (!taskUuids.has(existing.uuid)) {
+      deleteTask.run(existing.id);
+    }
+  }
+  // (plan_uuid, task_index) is unique, so move the old indexes out of the way first.
+  db.prepare('UPDATE plan_task SET task_index = -task_index - 1 WHERE plan_uuid = ?').run(planUuid);
+  const update = db.prepare(
+    `UPDATE plan_task SET task_index = ?, title = ?, description = ?, done = ?, revision = ?
+     WHERE uuid = ? AND plan_uuid = ?`
+  );
   const insert = db.prepare(
-    `INSERT INTO ${table} (uuid, plan_uuid, task_index, title, description, done, revision)
+    `INSERT INTO plan_task (task_index, title, description, done, revision, uuid, plan_uuid)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   );
-  for (const task of [...tasks].toSorted((a, b) => a.task_index - b.task_index)) {
+  for (const task of tasks) {
     if (!task.uuid) {
-      throw new Error('task missing uuid in exact plan state write');
+      throw new Error(`A task of plan ${planUuid} has no UUID`);
     }
-    insert.run(
-      task.uuid,
-      planUuid,
+    const values = [
       task.task_index,
       task.title,
       task.description,
       task.done,
-      task.revision
-    );
-  }
-}
-
-function replaceExactPlanDependenciesInTable(
-  db: Database,
-  table: PlanTableSet['dependency'],
-  planUuid: string,
-  dependencyUuids: string[]
-): void {
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
-  const insert = db.prepare(
-    `INSERT OR IGNORE INTO ${table} (plan_uuid, depends_on_uuid) VALUES (?, ?)`
-  );
-  for (const dependencyUuid of dependencyUuids) {
-    insert.run(planUuid, dependencyUuid);
-  }
-}
-
-function replaceExactPlanTagsInTable(
-  db: Database,
-  table: PlanTableSet['tag'],
-  planUuid: string,
-  tags: string[]
-): void {
-  db.prepare(`DELETE FROM ${table} WHERE plan_uuid = ?`).run(planUuid);
-  const insert = db.prepare(`INSERT OR IGNORE INTO ${table} (plan_uuid, tag) VALUES (?, ?)`);
-  for (const tag of tags) {
-    insert.run(planUuid, tag);
+      task.revision,
+      task.uuid,
+      planUuid,
+    ];
+    if (update.run(...values).changes === 0) {
+      insert.run(...values);
+    }
   }
 }
 
@@ -689,22 +549,13 @@ function planRowMatches(existing: PlanRow, values: PlanWriteValues): boolean {
   );
 }
 
-function getPlanByUuidFromTable(
+/** Increases the revision of the plan and of each task that changes. */
+export function upsertPlanInTransaction(
   db: Database,
-  table: PlanTableSet['plan'],
-  uuid: string
-): PlanRow | null {
-  return (db.prepare(`SELECT * FROM ${table} WHERE uuid = ?`).get(uuid) as PlanRow | null) ?? null;
-}
-
-function upsertPlanRowInTransaction(
-  db: Database,
-  tables: PlanTableSet,
   projectId: number,
-  input: UpsertPlanInput,
-  revisionMode: RevisionWriteMode
+  input: UpsertPlanInput
 ): PlanRow {
-  const existing = getPlanByUuidFromTable(db, tables.plan, input.uuid);
+  const existing = getPlanByUuid(db, input.uuid);
   const incomingTimestamp = parseTimestamp(input.sourceUpdatedAt);
   const effectiveUpdatedAt = incomingTimestamp === null ? null : (input.sourceUpdatedAt ?? null);
   const incomingCreatedAt = parseTimestamp(input.sourceCreatedAt);
@@ -721,16 +572,12 @@ function upsertPlanRowInTransaction(
   }
 
   const values = planWriteValues(projectId, input);
-  const explicitRevision = revisionMode === 'explicit' ? input.revision : undefined;
-  if (revisionMode === 'explicit' && typeof explicitRevision !== 'number') {
-    throw new Error('Canonical plan writes require an explicit revision');
-  }
   let planRowChanged = false;
 
   if (!existing) {
     db.prepare(
       `
-      INSERT INTO ${tables.plan} (
+      INSERT INTO plan (
         uuid,
         project_id,
         plan_id,
@@ -801,18 +648,15 @@ function upsertPlanRowInTransaction(
       values.parent_uuid,
       values.base_plan_uuid,
       values.epic,
-      explicitRevision ?? 1,
+      1,
       effectiveCreatedAt,
       effectiveUpdatedAt
     );
-  } else if (
-    !planRowMatches(existing, values) ||
-    (revisionMode === 'explicit' && existing.revision !== explicitRevision)
-  ) {
+  } else if (!planRowMatches(existing, values)) {
     planRowChanged = true;
     db.prepare(
       `
-      UPDATE ${tables.plan} SET
+      UPDATE plan SET
         project_id = ?,
         plan_id = ?,
         title = ?,
@@ -876,39 +720,21 @@ function upsertPlanRowInTransaction(
       values.parent_uuid,
       values.base_plan_uuid,
       values.epic,
-      explicitRevision ?? existing.revision + 1,
+      existing.revision + 1,
       effectiveUpdatedAt,
       input.uuid
     );
   }
 
-  const tasksChanged = replacePlanTasksInTable(
-    db,
-    tables.task,
-    input.uuid,
-    input.tasks ?? [],
-    revisionMode
-  );
-  const dependenciesChanged = replacePlanDependenciesInTable(
-    db,
-    tables.dependency,
-    input.uuid,
-    input.dependencyUuids ?? []
-  );
-  const tagsChanged = replacePlanTagsInTable(db, tables.tag, input.uuid, input.tags ?? []);
+  const tasksChanged = replacePlanTasks(db, input.uuid, input.tasks ?? []);
+  const dependenciesChanged = replacePlanDependencies(db, input.uuid, input.dependencyUuids ?? []);
+  const tagsChanged = replacePlanTags(db, input.uuid, input.tags ?? []);
 
-  if (
-    revisionMode === 'auto' &&
-    !planRowChanged &&
-    (tasksChanged || dependenciesChanged || tagsChanged) &&
-    existing
-  ) {
-    db.prepare(
-      `UPDATE ${tables.plan} SET revision = revision + 1, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
-    ).run(input.uuid);
+  if (existing && !planRowChanged && (tasksChanged || dependenciesChanged || tagsChanged)) {
+    increasePlanRevision(db, input.uuid);
   }
 
-  const row = getPlanByUuidFromTable(db, tables.plan, input.uuid);
+  const row = getPlanByUuid(db, input.uuid);
   if (!row) {
     throw new Error(`Failed to upsert plan ${input.uuid}`);
   }
@@ -916,264 +742,54 @@ function upsertPlanRowInTransaction(
   return row;
 }
 
-export function upsertProjectionPlanInTransaction(
-  db: Database,
-  projectId: number,
-  input: UpsertPlanInput
-): PlanRow {
-  return upsertPlanRowInTransaction(db, PROJECTION_PLAN_TABLES, projectId, input, 'auto');
-}
-
-export function upsertCanonicalPlanInTransaction(
-  db: Database,
-  projectId: number,
-  input: UpsertCanonicalPlanInput
-): PlanRow {
-  return upsertPlanRowInTransaction(db, CANONICAL_PLAN_TABLES, projectId, input, 'explicit');
-}
-
-function nullableBoolean(value: number | null): boolean | null {
-  return value === null ? null : Boolean(value);
-}
-
-function parseJsonArray<T>(value: string | null): T[] | null {
-  return value ? (JSON.parse(value) as T[]) : null;
-}
-
-export function mirrorProjectionPlanToCanonicalInTransaction(
-  db: Database,
-  projectId: number,
-  planUuid: string
-): PlanRow {
-  const row = getPlanByUuidFromTable(db, PROJECTION_PLAN_TABLES.plan, planUuid);
-  if (!row) {
-    throw new Error(`Cannot mirror missing projection plan ${planUuid}`);
-  }
-  const tasks = getPlanTasksByUuidFromTable(db, PROJECTION_PLAN_TABLES.task, planUuid).map(
-    (task) => ({
-      uuid: task.uuid ?? undefined,
-      title: task.title,
-      description: task.description,
-      done: task.done === 1,
-      revision: task.revision,
-    })
-  );
-  const dependencyUuids = getPlanDependenciesByUuidFromTable(
-    db,
-    PROJECTION_PLAN_TABLES.dependency,
-    planUuid
-  ).map((dependency) => dependency.depends_on_uuid);
-  const tags = getPlanTagsByUuidFromTable(db, PROJECTION_PLAN_TABLES.tag, planUuid).map(
-    (tag) => tag.tag
-  );
-
-  return upsertCanonicalPlanInTransaction(db, projectId, {
-    uuid: row.uuid,
-    planId: row.plan_id,
-    title: row.title,
-    goal: row.goal,
-    note: row.note,
-    details: row.details,
-    sourceCreatedAt: row.created_at,
-    sourceUpdatedAt: row.updated_at,
-    sourceDocsUpdatedAt: row.docs_updated_at,
-    sourceLessonsAppliedAt: row.lessons_applied_at,
-    sourceStructuralReviewAt: row.structural_review_at,
-    status: row.status,
-    priority: row.priority,
-    branch: row.branch,
-    simple: nullableBoolean(row.simple),
-    tdd: nullableBoolean(row.tdd),
-    discoveredFrom: row.discovered_from,
-    issue: parseJsonArray<string>(row.issue),
-    pullRequest: parseJsonArray<string>(row.pull_request),
-    assignedTo: row.assigned_to,
-    baseBranch: row.base_branch,
-    baseCommit: row.base_commit,
-    baseChangeId: row.base_change_id,
-    temp: nullableBoolean(row.temp),
-    docs: parseJsonArray<string>(row.docs),
-    changedFiles: parseJsonArray<string>(row.changed_files),
-    planGeneratedAt: row.plan_generated_at,
-    reviewIssues: parseJsonArray<NonNullable<PlanSchema['reviewIssues']>[number]>(
-      row.review_issues
-    ),
-    parentUuid: row.parent_uuid,
-    basePlanUuid: row.base_plan_uuid,
-    epic: Boolean(row.epic),
-    revision: row.revision,
-    tasks,
-    dependencyUuids,
-    tags,
-    forceOverwrite: true,
-  });
-}
-
 /**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper writes projection state and mirrors it to canonical for local/main
- * setup paths where canonical and projection are equivalent.
+ * Writes plan rows directly, without an operation. Code that changes plan state must use
+ * sync/write_router.ts.
  */
 export function nonSyncedUpsertPlan(
   db: Database,
   projectId: number,
   input: UpsertPlanInput
 ): PlanRow {
-  const upsertInTransaction = db.transaction(
-    (nextProjectId: number, nextInput: UpsertPlanInput): PlanRow => {
-      const row = upsertProjectionPlanInTransaction(db, nextProjectId, nextInput);
-      mirrorProjectionPlanToCanonicalInTransaction(db, nextProjectId, row.uuid);
-      return row;
-    }
-  );
-
-  return upsertInTransaction.immediate(projectId, input);
+  return db.transaction(() => upsertPlanInTransaction(db, projectId, input)).immediate();
 }
 
 /**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper writes projection state and mirrors it to canonical for local/main
- * setup paths where canonical and projection are equivalent.
+ * Writes task rows directly, without an operation. Code that changes plan state must use
+ * sync/write_router.ts.
  */
 export function upsertPlanTasks(
   db: Database,
   planUuid: string,
-  tasks: Array<{
-    uuid?: string;
-    title: string;
-    description: string;
-    done?: boolean;
-    revision?: number;
-  }>
+  tasks: NonNullable<UpsertPlanInput['tasks']>
 ): void {
-  const upsertTasksInTransaction = db.transaction(
-    (
-      nextPlanUuid: string,
-      nextTasks: Array<{
-        uuid?: string;
-        title: string;
-        description: string;
-        done?: boolean;
-        revision?: number;
-      }>
-    ): void => {
-      if (
-        replacePlanTasksInTable(db, PROJECTION_PLAN_TABLES.task, nextPlanUuid, nextTasks, 'auto')
-      ) {
-        db.prepare(
-          `UPDATE ${PROJECTION_PLAN_TABLES.plan} SET revision = revision + 1, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
-        ).run(nextPlanUuid);
-      }
-      const row = getPlanByUuidFromTable(db, PROJECTION_PLAN_TABLES.plan, nextPlanUuid);
-      if (row) {
-        mirrorProjectionPlanToCanonicalInTransaction(db, row.project_id, nextPlanUuid);
-      }
+  db.transaction((): void => {
+    if (replacePlanTasks(db, planUuid, tasks)) {
+      increasePlanRevision(db, planUuid);
     }
-  );
-
-  upsertTasksInTransaction.immediate(planUuid, tasks);
-}
-
-function insertPlanTaskIntoTable(
-  db: Database,
-  table: PlanTableSet['task'],
-  planUuid: string,
-  task: {
-    taskIndex: number;
-    title: string;
-    description: string;
-    done?: boolean;
-    uuid?: string;
-    revision?: number;
-  }
-): void {
-  db.prepare(
-    `
-    INSERT INTO ${table} (
-      uuid,
-      plan_uuid,
-      task_index,
-      title,
-      description,
-      done,
-      revision
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `
-  ).run(
-    task.uuid ?? crypto.randomUUID(),
-    planUuid,
-    task.taskIndex,
-    task.title,
-    task.description,
-    task.done ? 1 : 0,
-    task.revision ?? 1
-  );
-}
-
-export function insertProjectionPlanTask(
-  db: Database,
-  planUuid: string,
-  task: {
-    taskIndex: number;
-    title: string;
-    description: string;
-    done?: boolean;
-    uuid?: string;
-  }
-): void {
-  insertPlanTaskIntoTable(db, PROJECTION_PLAN_TABLES.task, planUuid, task);
-}
-
-export function insertCanonicalPlanTask(
-  db: Database,
-  planUuid: string,
-  task: {
-    taskIndex: number;
-    title: string;
-    description: string;
-    done?: boolean;
-    uuid?: string;
-    revision: number;
-  }
-): void {
-  if (typeof task.revision !== 'number') {
-    throw new Error('Canonical task writes require an explicit revision');
-  }
-  insertPlanTaskIntoTable(db, CANONICAL_PLAN_TABLES.task, planUuid, task);
+  }).immediate();
 }
 
 /**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper writes projection state and mirrors it to canonical for local/main
- * setup paths where canonical and projection are equivalent.
+ * Writes dependency rows directly, without an operation. Code that changes plan state must use
+ * sync/write_router.ts.
  */
 export function upsertPlanDependencies(
   db: Database,
   planUuid: string,
   dependencyUuids: string[]
 ): void {
-  const upsertDependenciesInTransaction = db.transaction(
-    (nextPlanUuid: string, nextDependencyUuids: string[]): void => {
-      if (
-        replacePlanDependenciesInTable(
-          db,
-          PROJECTION_PLAN_TABLES.dependency,
-          nextPlanUuid,
-          nextDependencyUuids
-        )
-      ) {
-        db.prepare(
-          `UPDATE ${PROJECTION_PLAN_TABLES.plan} SET revision = revision + 1, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
-        ).run(nextPlanUuid);
-      }
-      const row = getPlanByUuidFromTable(db, PROJECTION_PLAN_TABLES.plan, nextPlanUuid);
-      if (row) {
-        mirrorProjectionPlanToCanonicalInTransaction(db, row.project_id, nextPlanUuid);
-      }
+  db.transaction((): void => {
+    if (replacePlanDependencies(db, planUuid, dependencyUuids)) {
+      increasePlanRevision(db, planUuid);
     }
-  );
+  }).immediate();
+}
 
-  upsertDependenciesInTransaction.immediate(planUuid, dependencyUuids);
+function increasePlanRevision(db: Database, planUuid: string): void {
+  db.prepare(
+    `UPDATE plan SET revision = revision + 1, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
+  ).run(planUuid);
 }
 
 /** Parse a plan's stored `issue` column (a JSON array of issue URLs). */
@@ -1391,9 +1007,9 @@ async function setPlanBaseTrackingInternal(
   update: PlanBaseTrackingUpdate
 ): Promise<void> {
   // baseCommit and baseChangeId are intentionally local-only machine tracking fields.
-  // Apply them first so that if the sync-routed baseBranch write fails afterward,
+  // Apply them first so that if the baseBranch write fails afterward,
   // the local-only columns are still in a consistent state with each other.
-  // branch/baseBranch are synced canonical fields and route through the sync write router.
+  // branch/baseBranch are plan fields that operations carry, so they go through the write router.
   const updates: string[] = [];
   const values: Array<string | null> = [];
 
@@ -1511,17 +1127,11 @@ export function getPlanTagsByProject(db: Database, projectId: number): PlanTagRo
 }
 
 /**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper deletes projection state and mirrors the deletion to canonical for
- * local/main setup paths where canonical and projection are equivalent.
+ * Deletes a plan directly, without an operation. Code that changes plan state must use
+ * sync/write_router.ts.
  */
 export function deletePlan(db: Database, uuid: string): boolean {
-  const deleteInTransaction = db.transaction((nextUuid: string): boolean => {
-    const result = db.prepare('DELETE FROM plan WHERE uuid = ?').run(nextUuid);
-    db.prepare('DELETE FROM plan_canonical WHERE uuid = ?').run(nextUuid);
-    return result.changes > 0;
-  });
-  return deleteInTransaction.immediate(uuid);
+  return db.prepare('DELETE FROM plan WHERE uuid = ?').run(uuid).changes > 0;
 }
 
 export function getPlansNotInSet(db: Database, projectId: number, uuids: Set<string>): PlanRow[] {

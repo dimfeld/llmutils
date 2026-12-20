@@ -29,6 +29,8 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid, getPlanDependenciesByUuid, nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject, getProject } from '../db/project.js';
+import { applyOperation } from '../sync/apply.js';
+import { setPlanScalarOperation } from '../sync/operations.js';
 import { getMaterializedPlanPath, materializePlan } from '../plan_materialize.js';
 import { getGitRoot, getCurrentBranchName, getChangedFilesOnBranch } from '../../common/git.js';
 
@@ -164,6 +166,23 @@ describe('tim renumber', () => {
     const newPlan = await readPlanFile(path.join(tasksDir, '2-new.plan.md'));
     expect(newPlan.id).toBe(2); // Newer plan gets ID 2
     expect(newPlan.title).toBe('Newer plan');
+
+    // A later write of the plan does not bring the old ID back.
+    const db = getDatabase();
+    const { projectUuid } = db
+      .prepare(
+        `SELECT project.uuid AS projectUuid FROM project
+         JOIN plan ON plan.project_id = project.id WHERE plan.uuid = ?`
+      )
+      .get(newPlan.uuid!) as { projectUuid: string };
+    const write = await setPlanScalarOperation(
+      projectUuid,
+      { planUuid: newPlan.uuid!, field: 'status', value: 'in_progress' },
+      { originNodeId: 'node' }
+    );
+    applyOperation(db, write);
+    expect(getPlanByUuid(db, newPlan.uuid!)).toMatchObject({ plan_id: 2, status: 'in_progress' });
+    expect(getPlanByUuid(db, oldPlan.uuid!)?.plan_id).toBe(1);
   });
 
   test('dry run does not make changes', async () => {

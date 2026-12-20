@@ -7,7 +7,7 @@ import { recordJobStart } from '../db/job.js';
 import { storePrFixItems } from '../db/pr_fix_item.js';
 import { setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
 import { linkPlanToPr, setPrMergeQueueDequeue } from '../db/pr_status.js';
-import { upsertProjectionPlanInTransaction } from '../db/plan.js';
+import { upsertPlanInTransaction } from '../db/plan.js';
 import { insertProofRun } from '../db/proof_run.js';
 import { getOrCreateProject } from '../db/project.js';
 import { insertShepherdBotTrigger, listPendingShepherdBotTriggers } from '../db/shepherd_bot.js';
@@ -156,7 +156,7 @@ describe('shepherd bot prompt', () => {
   test('shows the proof result of a linked plan in one line', () => {
     const root = addFixturePr(db, 1, { head: 'feature' });
     setPrShepherdBotEnabled(db, root, true, null);
-    upsertProjectionPlanInTransaction(db, projectId, { uuid: 'plan-uuid', planId: 7 });
+    upsertPlanInTransaction(db, projectId, { uuid: 'plan-uuid', planId: 7 });
     linkPlanToPr(db, 'plan-uuid', root);
     insertProofRun(db, {
       runId: 'run-1',

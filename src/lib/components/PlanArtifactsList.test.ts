@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { PlanArtifactWithTransferState } from '$tim/artifacts/service.js';
+import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 import PlanArtifactsList from './PlanArtifactsList.svelte';
 
 const { pageState } = vi.hoisted(() => ({
@@ -29,8 +29,8 @@ vi.mock('svelte-sonner', () => ({
 }));
 
 function makeArtifact(
-  overrides: Partial<PlanArtifactWithTransferState> = {}
-): PlanArtifactWithTransferState {
+  overrides: Partial<PlanArtifactWithFileState> = {}
+): PlanArtifactWithFileState {
   return {
     uuid: '11111111-1111-1111-1111-111111111111',
     planUuid: 'plan-uuid-1',
@@ -45,7 +45,7 @@ function makeArtifact(
     createdAt: '2026-05-12T10:00:00.000Z',
     updatedAt: '2026-05-12T10:00:00.000Z',
     revision: 1,
-    transferState: 'synced',
+    fileExists: true,
     ...overrides,
   };
 }
@@ -101,33 +101,24 @@ describe('PlanArtifactsList', () => {
     expect(body).toContain('href="/api/artifacts/77777777-7777-7777-7777-777777777777"');
   });
 
-  test('shows Sync in progress badge when file is missing', () => {
+  test('shows File missing badge when file is missing', () => {
     const { body } = render(PlanArtifactsList, {
       props: {
-        artifacts: [makeArtifact({ transferState: 'file-missing' })],
+        artifacts: [makeArtifact({ fileExists: false })],
       },
     });
-    expect(body).toContain('Sync in progress');
+    expect(body).toContain('File missing');
   });
 
   test('does not render image thumbnail while image bytes are missing', () => {
     const { body } = render(PlanArtifactsList, {
       props: {
-        artifacts: [makeArtifact({ transferState: 'file-missing' })],
+        artifacts: [makeArtifact({ fileExists: false })],
       },
     });
     expect(body).not.toContain('<img');
     expect(body).toContain('screenshot.png');
-    expect(body).toContain('Sync in progress');
-  });
-
-  test('shows Transfer failed badge for failed transfers', () => {
-    const { body } = render(PlanArtifactsList, {
-      props: {
-        artifacts: [makeArtifact({ transferState: 'failed' })],
-      },
-    });
-    expect(body).toContain('Transfer failed');
+    expect(body).toContain('File missing');
   });
 
   test('renders empty state when no active artifacts', () => {
@@ -221,13 +212,13 @@ describe('PlanArtifactsList', () => {
         artifacts: [
           makeArtifact({
             uuid: '55555555-5555-5555-5555-555555555555',
-            transferState: 'file-missing',
+            fileExists: false,
           }),
         ],
       },
     });
     expect(body).toContain('screenshot.png');
-    expect(body).toContain('Sync in progress');
+    expect(body).toContain('File missing');
     expect(body).not.toContain('/api/artifacts/55555555-5555-5555-5555-555555555555');
     expect(body).not.toContain('<img');
   });

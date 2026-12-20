@@ -35,7 +35,7 @@ import {
   getSessionInitPromise,
   getSessionManager,
   getSlackNotifier,
-  getSyncService,
+  getOperationLogPruner,
   getWebSocketServerHandle,
   getWebhookPoller,
   setSessionDiscoveryClient,
@@ -52,16 +52,16 @@ import {
   setSessionInitPromise,
   setSessionManager,
   setSlackNotifier,
-  setSyncService,
+  setOperationLogPruner,
   setWebSocketServerHandle,
   setWebhookPoller,
 } from '$lib/server/session_context.js';
 import { shouldStartSlackNotifier, startSlackNotifier } from '$lib/server/slack_notifier.js';
 import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
 import { SessionManager } from '$lib/server/session_manager.js';
-import { shouldRunSyncService, startSyncService } from '$lib/server/sync_service.js';
 import { isWebhookPollingEnabled, startWebhookPoller } from '$lib/server/webhook_poller.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
+import { startOperationLogPruner } from '$tim/sync/retention.js';
 
 interface SessionShutdownState {
   cleanup: (() => void) | null;
@@ -104,7 +104,7 @@ function registerCurrentShutdownHandlers(): void {
   // at signal time, so HMR-started services replace the value in the slot rather
   // than capturing a stale handle. Do not refactor to capture handles by value.
   registerShutdownHandlers(() => {
-    getSyncService()?.stop();
+    getOperationLogPruner()?.stop();
     getAutoRunScheduler()?.stop();
     getPrShepherdMonitor()?.stop();
     getShepherdBotRunner()?.stop();
@@ -254,6 +254,12 @@ function ensureScheduledTaskRunner(db: Database): boolean {
   return true;
 }
 
+function ensureOperationLogPruner(db: Database): boolean {
+  if (getOperationLogPruner()) return false;
+  setOperationLogPruner(startOperationLogPruner({ db }));
+  return true;
+}
+
 export const init: ServerInit = async () => {
   const existingPromise = getSessionInitPromise();
   if (existingPromise) {
@@ -268,6 +274,7 @@ export const init: ServerInit = async () => {
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
     ensureScheduledTaskRunner(db);
+    ensureOperationLogPruner(db);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -301,19 +308,6 @@ export const init: ServerInit = async () => {
         registerCurrentShutdownHandlers();
       }
     }
-    const existingSyncService = getSyncService();
-    if (existingSyncService) {
-      if (!shouldRunSyncService(config)) {
-        existingSyncService.stop();
-        setSyncService(null);
-      }
-    } else if (shouldRunSyncService(config)) {
-      const syncService = await startSyncService(db, config);
-      if (syncService) {
-        setSyncService(syncService);
-        registerCurrentShutdownHandlers();
-      }
-    }
     return;
   }
 
@@ -322,7 +316,6 @@ export const init: ServerInit = async () => {
   const existingWebhookPoller = getWebhookPoller();
   const existingSlackNotifier = getSlackNotifier();
   const existingDailyDigestScheduler = getDailyDigestScheduler();
-  const existingSyncService = getSyncService();
   if (existingServer && existingDiscoveryClient) {
     const { config, db } = await getServerContext();
     ensureAutoRunScheduler(db, config);
@@ -334,37 +327,21 @@ export const init: ServerInit = async () => {
     ensureBoardflowInboxRunner(db, config);
     ensureBoardflowKbRunner(db);
     ensureScheduledTaskRunner(db);
-    const shouldRunSync = shouldRunSyncService(config);
-    const shouldRunSlack = shouldStartSlackNotifier(config);
-    const shouldRunDigest = shouldStartDailyDigest(db, config);
-    const syncReady = Boolean(existingSyncService) || !shouldRunSync;
-    const slackReady = Boolean(existingSlackNotifier) || !shouldRunSlack;
-    const digestReady = Boolean(existingDailyDigestScheduler) || !shouldRunDigest;
-    if (syncReady && slackReady && digestReady) {
-      return;
-    }
-
-    if (syncReady && !existingSlackNotifier && shouldRunSlack) {
+    ensureOperationLogPruner(db);
+    if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
       if (slackNotifier) {
         setSlackNotifier(slackNotifier);
-        registerCurrentShutdownHandlers();
       }
-      return;
     }
-
-    if (syncReady && slackReady && !existingDailyDigestScheduler && shouldRunDigest) {
+    if (!existingDailyDigestScheduler && shouldStartDailyDigest(db, config)) {
       const dailyDigestScheduler = startDailyDigestScheduler(db, config);
       if (dailyDigestScheduler) {
         setDailyDigestScheduler(dailyDigestScheduler);
-        registerCurrentShutdownHandlers();
       }
-      return;
     }
-
-    if (!existingSyncService && !shouldRunSync) {
-      return;
-    }
+    registerCurrentShutdownHandlers();
+    return;
   }
 
   const createdResources = {
@@ -383,7 +360,7 @@ export const init: ServerInit = async () => {
     boardflowInboxRunner: false,
     boardflowKbRunner: false,
     scheduledTaskRunner: false,
-    syncService: false,
+    operationLogPruner: false,
   };
 
   const initPromise = (async () => {
@@ -397,6 +374,7 @@ export const init: ServerInit = async () => {
     createdResources.boardflowInboxRunner = ensureBoardflowInboxRunner(db, config);
     createdResources.boardflowKbRunner = ensureBoardflowKbRunner(db);
     createdResources.scheduledTaskRunner = ensureScheduledTaskRunner(db);
+    createdResources.operationLogPruner = ensureOperationLogPruner(db);
     const sessionManager = existingServer
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
@@ -430,7 +408,6 @@ export const init: ServerInit = async () => {
     const dailyDigestScheduler =
       existingDailyDigestScheduler ??
       (shouldStartDailyDigest(db, config) ? startDailyDigestScheduler(db, config) : null);
-    let syncService = existingSyncService;
 
     // Store references before await so they are tracked for cleanup on failure.
     if (!existingServer) {
@@ -454,13 +431,6 @@ export const init: ServerInit = async () => {
     if (!existingDailyDigestScheduler && dailyDigestScheduler) {
       createdResources.dailyDigestScheduler = true;
       setDailyDigestScheduler(dailyDigestScheduler);
-    }
-    if (!existingSyncService) {
-      syncService = await startSyncService(db, config);
-    }
-    if (!existingSyncService && syncService) {
-      createdResources.syncService = true;
-      setSyncService(syncService);
     }
 
     await discoveryClient.start();
@@ -506,6 +476,10 @@ export const init: ServerInit = async () => {
       getScheduledTaskRunner()?.stop();
       setScheduledTaskRunner(null);
     }
+    if (createdResources.operationLogPruner) {
+      getOperationLogPruner()?.stop();
+      setOperationLogPruner(null);
+    }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();
       if (discoveryClient) {
@@ -518,13 +492,6 @@ export const init: ServerInit = async () => {
       if (webhookPoller) {
         webhookPoller.stop();
         setWebhookPoller(null);
-      }
-    }
-    if (createdResources.syncService) {
-      const syncService = getSyncService();
-      if (syncService) {
-        syncService.stop();
-        setSyncService(null);
       }
     }
     if (createdResources.slackNotifier) {

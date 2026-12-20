@@ -81,7 +81,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
 }));
 
@@ -128,7 +127,7 @@ describe('Issue Tracker Abstraction Integration Tests', () => {
     vi.mocked(limitLines).mockImplementation((text) => text);
     vi.mocked(checkbox).mockResolvedValue([]);
 
-    vi.mocked(writePlanFile).mockResolvedValue(undefined);
+    vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as never);
     vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
     vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -424,7 +423,7 @@ describe('Issue Tracker Abstraction Integration Tests', () => {
         vi.mocked(singleLineWithPrefix).mockImplementation((prefix, text) => prefix + text);
         vi.mocked(limitLines).mockImplementation((text) => text);
         vi.mocked(checkbox).mockResolvedValue([]);
-        vi.mocked(writePlanFile).mockResolvedValue(undefined);
+        vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as never);
         vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
         vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
         vi.mocked(loadPlansFromDb).mockReturnValue({
@@ -756,7 +755,7 @@ describe('Issue Tracker Abstraction Integration Tests', () => {
       vi.mocked(singleLineWithPrefix).mockImplementation((prefix, text) => prefix + text);
       vi.mocked(limitLines).mockImplementation((text) => text);
       vi.mocked(checkbox).mockResolvedValue([]);
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as never);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
       vi.mocked(loadPlansFromDb).mockReturnValue({

@@ -1,65 +1,36 @@
-export type ApplyOperationStatus =
-  | 'applied'
-  | 'conflict'
-  | 'rejected'
-  | 'deferred'
-  | 'failed_retryable';
-
-export type TargetKey = `${string}:${string}` | string;
+export type ProjectRow = { id: number; uuid: string };
 
 export interface ApplyOperationResult {
-  status: ApplyOperationStatus;
-  sequenceId?: number;
-  sequenceIds: number[];
-  invalidations: TargetKey[];
-  conflictId?: string;
-  conflictReason?: string;
-  acknowledged: boolean;
+  operationUuid: string;
+  /** The numeric ID of the plan that a plan.create or plan.promote_task operation made. */
   resolvedNumericPlanId?: number;
-  error?: Error;
-}
-
-export interface ApplyOperationOptions {
-  localMainNodeId?: string;
-  preserveRequestedPlanIds?: boolean;
-  cleanupAssignmentsOnStatusChange?: boolean;
-  skipUpdatedAt?: boolean;
-  sourceCreatedAt?: string | null;
-  sourceUpdatedAt?: string | null;
-  /**
-   * Per-batch baseline plan revisions captured before the batch's first op runs.
-   * Within an atomic batch, multiple operations on the same plan share a single
-   * pre-batch baseRevision; the canonical revision advances as earlier ops apply,
-   * so the per-op CAS check must validate against this baseline rather than the
-   * live canonical revision.
-   */
-  atomicBatchPlanBaseRevisions?: Map<string, number>;
-  /**
-   * Per-batch baseline task revisions captured before the batch's first op runs.
-   * Task text/removal operations carry task revisions in baseRevision, so they
-   * need the same atomic-batch baseline treatment as plan-level operations.
-   */
-  atomicBatchTaskBaseRevisions?: Map<string, number>;
 }
 
 export interface ApplyBatchResult {
   batchId: string;
-  status: 'applied' | 'rejected' | 'deferred' | 'conflict';
+  /** One result for each operation, in the order of the batch. */
   results: ApplyOperationResult[];
-  invalidations: TargetKey[];
-  sequenceIds: number[];
-  error?: Error;
 }
 
-export interface ResolveSyncConflictOptions {
-  mode: 'apply-current' | 'apply-incoming' | 'manual';
-  manualValue?: unknown;
-  resolvedByNode: string;
+export interface ApplyOperationOptions {
+  /** Set to false to keep the plan assignment when an operation sets a work-complete status. */
+  cleanupAssignmentsOnStatusChange?: boolean;
+  skipUpdatedAt?: boolean;
+  sourceCreatedAt?: string | null;
+  sourceUpdatedAt?: string | null;
 }
 
-export interface ResolveSyncConflictResult {
-  conflictId: string;
-  status: 'resolved_applied' | 'resolved_discarded';
-  sequenceIds: number[];
-  invalidations: TargetKey[];
+export interface ApplyBatchOptions extends ApplyOperationOptions {
+  /** Runs in the transaction of the batch, before the first operation. */
+  precondition?: () => void;
+}
+
+/**
+ * The revisions of plans and tasks before the first operation of a write. All operations of a
+ * write use the revisions that the caller read, but the stored revision increases with each
+ * operation. The check of a `baseRevision` must thus use these values.
+ */
+export interface BaseRevisions {
+  plans: Map<string, number>;
+  tasks: Map<string, number>;
 }

@@ -1,3 +1,4 @@
+import type { ProcessExitSignal } from '../../../common/process.js';
 import type {
   AgentInputAdapter,
   AgentLaunchCompletion,
@@ -48,7 +49,7 @@ export function isClaudePersistentAgentState(value: unknown): value is ClaudePer
  */
 export interface ClaudePersistentAgentCompletion extends AgentLaunchCompletion {
   readonly exitCode?: number;
-  readonly signal?: NodeJS.Signals | null;
+  readonly signal?: ProcessExitSignal | null;
   readonly killedByInactivity?: boolean;
   readonly resultText?: string;
   readonly lastCompletedAssistantMessage?: string;

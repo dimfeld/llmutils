@@ -10,7 +10,6 @@ import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { insertArtifact } from '$tim/db/artifact.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
-import { upsertPendingTransfer, markTransferSucceeded } from '$tim/db/artifact_transfer.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -2205,7 +2204,7 @@ describe('lib/server/db_queries', () => {
       ]);
     });
 
-    test('getPlanDetail surfaces file-missing when storage file is absent', async () => {
+    test('getPlanDetail reports a missing file when storage file is absent', async () => {
       insertArtifact(db, {
         uuid: 'dddddddd-0000-4000-8000-000000000001',
         planUuid: 'plan-pending',
@@ -2219,72 +2218,10 @@ describe('lib/server/db_queries', () => {
 
       const detail = await getPlanDetail(db, 'plan-pending');
       expect(detail?.artifacts).toHaveLength(1);
-      expect(detail?.artifacts[0].transferState).toBe('file-missing');
+      expect(detail?.artifacts[0].fileExists).toBe(false);
     });
 
-    test('getPlanDetail surfaces transfer state from artifact_transfer rows', async () => {
-      const storagePath = path.join(artifactTempDir, 'data', 'artifacts', 'xfer.txt');
-      await fs.mkdir(path.dirname(storagePath), { recursive: true });
-      await fs.writeFile(storagePath, 'data');
-
-      insertArtifact(db, {
-        uuid: 'eeeeeeee-0000-4000-8000-000000000001',
-        planUuid: 'plan-review',
-        projectUuid: 'test-project-uuid',
-        filename: 'xfer.txt',
-        mimeType: 'text/plain',
-        size: 4,
-        sha256: 'abc123',
-        storagePath,
-      });
-
-      upsertPendingTransfer(db, 'eeeeeeee-0000-4000-8000-000000000001', 'remote-node', 'upload');
-
-      const detail = await getPlanDetail(db, 'plan-review');
-      expect(detail?.artifacts[0].transferState).toBe('pending');
-    });
-
-    test('getPlanDetail shows synced when transfer succeeded and file is present', async () => {
-      const storagePath = path.join(artifactTempDir, 'data', 'artifacts', 'synced.txt');
-      await fs.mkdir(path.dirname(storagePath), { recursive: true });
-      await fs.writeFile(storagePath, 'data');
-
-      insertArtifact(db, {
-        uuid: 'ffffffff-0000-4000-8000-000000000001',
-        planUuid: 'plan-recently-done',
-        projectUuid: 'test-project-uuid',
-        filename: 'synced.txt',
-        mimeType: 'text/plain',
-        size: 4,
-        sha256: 'abc123',
-        storagePath,
-      });
-
-      markTransferSucceeded(db, 'ffffffff-0000-4000-8000-000000000001', 'remote-node', 'upload');
-
-      const detail = await getPlanDetail(db, 'plan-recently-done');
-      expect(detail?.artifacts[0].transferState).toBe('synced');
-    });
-
-    test('file-missing beats succeeded transfer row when file is absent', async () => {
-      insertArtifact(db, {
-        uuid: '11111111-aaaa-4000-8000-000000000001',
-        planUuid: 'plan-resolved-dependency',
-        projectUuid: 'test-project-uuid',
-        filename: 'gone.txt',
-        mimeType: 'text/plain',
-        size: 4,
-        sha256: 'abc123',
-        storagePath: '/nonexistent/gone.txt',
-      });
-
-      markTransferSucceeded(db, '11111111-aaaa-4000-8000-000000000001', 'remote-node', 'download');
-
-      const detail = await getPlanDetail(db, 'plan-resolved-dependency');
-      expect(detail?.artifacts[0].transferState).toBe('file-missing');
-    });
-
-    test('getPlanDetail returns null transferState when no transfer rows and file is present', async () => {
+    test('getPlanDetail reports that the file exists when it is present', async () => {
       const storagePath = path.join(artifactTempDir, 'data', 'artifacts', 'local.txt');
       await fs.mkdir(path.dirname(storagePath), { recursive: true });
       await fs.writeFile(storagePath, 'local');
@@ -2301,7 +2238,7 @@ describe('lib/server/db_queries', () => {
       });
 
       const detail = await getPlanDetail(db, 'plan-mixed-dependencies');
-      expect(detail?.artifacts[0].transferState).toBeNull();
+      expect(detail?.artifacts[0].fileExists).toBe(true);
     });
   });
 });

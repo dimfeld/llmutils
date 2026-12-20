@@ -7,10 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { TimConfig } from '$tim/configSchema.js';
 import { insertArtifact } from '$tim/db/artifact.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
-import {
-  upsertCanonicalPlanInTransaction,
-  upsertProjectionPlanInTransaction,
-} from '$tim/db/plan.js';
+import { upsertPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 
 let currentDb: Database;
@@ -82,10 +79,7 @@ describe('/api/plans/[planUuid]/artifacts/archive GET', () => {
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = {
-      sync: {
-        nodeId: 'archive-route-node',
-        mainUrl: 'http://127.0.0.1:9',
-      },
+      nodeId: 'archive-route-node',
     };
     const project = getOrCreateProject(currentDb, 'repo-artifact-archive', {
       uuid: PROJECT_UUID,
@@ -100,8 +94,7 @@ describe('/api/plans/[planUuid]/artifacts/archive GET', () => {
       revision: 1,
       forceOverwrite: true,
     };
-    upsertCanonicalPlanInTransaction(currentDb, project.id, plan);
-    upsertProjectionPlanInTransaction(currentDb, project.id, plan);
+    upsertPlanInTransaction(currentDb, project.id, plan);
   });
 
   afterEach(() => {

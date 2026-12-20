@@ -11,7 +11,7 @@ import {
 import { loadProofPageResult } from '$lib/server/proof_currency.js';
 import { classifyArtifactPreview, type ArtifactViewKind } from '$lib/utils/artifact_preview.js';
 import { isProofArtifact } from '$tim/artifacts/proof.js';
-import type { PlanArtifactWithTransferState } from '$tim/artifacts/service.js';
+import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 import type { PageServerLoad } from './$types';
 
 interface ArtifactViewFile {
@@ -26,7 +26,7 @@ interface ArtifactViewFile {
   downloadUrl: string;
 }
 
-async function toViewFile(artifact: PlanArtifactWithTransferState): Promise<ArtifactViewFile> {
+async function toViewFile(artifact: PlanArtifactWithFileState): Promise<ArtifactViewFile> {
   const viewKind = classifyArtifactPreview(artifact);
   const shouldReadContent = viewKind === 'markdown' || viewKind === 'html' || viewKind === 'source';
 

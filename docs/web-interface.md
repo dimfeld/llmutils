@@ -189,14 +189,14 @@ On the proof page, the user can check a gap by hand or accept a failure. The rul
 - **Commands.** `src/lib/remote/proof_manual_checks.remote.ts` has `addProofManualCheck` (plan UUID, scenario ID, check title, kind, and note) and `removeProofManualCheck`. The logic is in `src/lib/server/proof_manual_checks.ts`:
   - The note must not be empty after trim. The newest result must have the check with the state of the kind (`fail` for `accepted`, `not_verified` for `checked`). Else the command fails with 400. An unknown plan or manual check gives 404.
   - tim computes the checked patch with `computeTargetPatch()` for the comparison target. When tim cannot compute it, the patch is NULL, and the manual check shows as unknown.
-  - After a change, tim writes the proof block of the plan note with `updatePlanMetadataFromWeb()` (the synced web write path), and updates the PR description with `updateProofResultInPr()`. An error in these steps is a warning and does not fail the command.
+  - After a change, tim writes the proof block of the plan note with `updatePlanMetadataFromWeb()` (the web write path), and updates the PR description with `updateProofResultInPr()`. An error in these steps is a warning and does not fail the command.
   - The page calls `invalidateAll()` after each command.
 
 ## Deferred Review
 
 The `review_deferred` status means implementation is complete and review is set aside.
 The plan detail page has **Defer review** and **Resume review** buttons. They use the
-existing synced metadata write path. Deferred reviews are excluded from Active Work
+existing metadata write path. Deferred reviews are excluded from Active Work
 and active plan counts. The Plans tab has a **Review deferred** filter and a collapsed
 group for these plans. Selecting the filter opens the group. Dependency checks treat
 implementation as complete; review and merge checks still treat review as unfinished.
@@ -372,7 +372,6 @@ The Corrections tab (`src/routes/projects/[projectId]/corrections/`, numeric pro
 - **Review with agent**: a `SessionChatButton` with the `correctReview` target. `startCorrectReview` builds the prompt on the server and starts a trunk chat. The browser sends only the executor and the model, so the dialog hides its text fields (`modelOnly`). When no class waits for a decision, the server returns a message and starts no chat.
 - **Automatic runs**: `CorrectScheduleForm.svelte` saves the `correct` project setting (`correctSettingSchema`: `refreshIntervalDays`, a whole number from 1 to 365, or null for off) with `updateProjectSetting`.
 - **Runner**: `CorrectRunner` (`src/lib/server/correct.ts`, started from `hooks.server.ts`) does a check every minute. It starts a run when the interval has passed since the last run of any kind, also a failed or manual one. The range is at least 30 days. When the last completed run with a full range is older, the range starts at that run, so that there is no gap. The runner ends a run as `interrupted` after 3 minutes without a heartbeat, when its process is gone, or after 2 hours. `onRunEnded` is called once for each run that ended while the runner was active, and `hooks.server.ts` uses it to send `inbox:updated`. The run is a separate process that can add an inbox item but cannot send events to the browser. The timer and the check for dead runs (`periodic_runner.ts`) are shared with `TriageBotRunner`.
-- **More than one node**: the setting syncs, but runs, findings, and classes are local. Each node with a web server and a primary workspace for the project starts its own runs, as the triage bot does.
 
 ## Scheduled
 
@@ -416,9 +415,9 @@ The PR inbox uses the same push model with an `inbox:updated` event whose payloa
 
 ### Toolbar Inbox Indicator
 
-`InboxIndicator.svelte` is mounted in the global header next to the sync indicator. It queries `getInboxItems({ projectId: 'all' })`, so one bell aggregates unread items from every project. The query is consumed through its resource's `.current` value instead of top-level `await`; a temporary query error therefore does not tear down the always-mounted header.
+`InboxIndicator.svelte` is mounted in the global header. It queries `getInboxItems({ projectId: 'all' })`, so one bell aggregates unread items from every project. The query is consumed through its resource's `.current` value instead of top-level `await`; a temporary query error therefore does not tear down the always-mounted header.
 
-The bell is always visible: blue with an unread-count badge when items are unread, dim gray otherwise. Hovering it opens a dark popover with up to 10 rows. Each row shows a kind icon, PR title, kind label, repository and actor, relative time, and an aggregation count when several events were combined. Because the bell query omits `includeRead`, every row in the popover is unread by definition — rows are styled unread unconditionally (tinted background, bold title, blue dot) rather than branching on `read_at`, which would render a read-looking row only in the moment between a mark-read click and the refresh. Pure display derivation (trigger label, count wording, per-kind icon key and label) lives in `inbox_indicator_state.ts` with its own unit test, the same split as `sync_indicator_state.ts`.
+The bell is always visible: blue with an unread-count badge when items are unread, dim gray otherwise. Hovering it opens a dark popover with up to 10 rows. Each row shows a kind icon, PR title, kind label, repository and actor, relative time, and an aggregation count when several events were combined. Because the bell query omits `includeRead`, every row in the popover is unread by definition — rows are styled unread unconditionally (tinted background, bold title, blue dot) rather than branching on `read_at`, which would render a read-looking row only in the moment between a mark-read click and the refresh. Pure display derivation (trigger label, count wording, per-kind icon key and label) lives in `inbox_indicator_state.ts` with its own unit test.
 
 Opening the popover does not change read state. A row with an internal `viewHref` is a button that marks the item read and calls `goto()`; a row with an external `viewHref` is an anchor with `target="_blank" rel="noopener noreferrer"` that marks the item read on click. **Mark all read** appears only when something is unread and updates every project. The popover also has a loading state, an error state with a **Retry** button, and an **All caught up** empty state; mutation failures raise a toast through `extractRemoteErrorMessage` instead of breaking the header. The footer links to `/projects/{projectId}/inbox` using the current route's project, falling back to the first row's project, and is hidden when neither is known.
 
@@ -504,8 +503,8 @@ The Settings tab (`/projects/[projectId]/settings`) allows configuring per-proje
 - **Abbreviation** (string, max 4 chars): Custom abbreviation for the project avatar in collapsed sidebar mode. Overrides the auto-generated abbreviation from `getProjectAbbreviation()`. Setting to empty string clears the override.
 - **Color** (enum from `PROJECT_COLOR_PALETTE`): Custom avatar background color for collapsed sidebar mode. Overrides the auto-generated color from `getProjectColor()`. Setting to empty string clears the override.
 - **Branch Prefix** (string, max 20 chars): Prefix for auto-generated branch names (e.g. `di/`). Overrides the config file `branchPrefix` value for this project. If the prefix doesn't end with `/`, `-`, or `_`, a `/` is automatically appended.
-- **Automatic Plan Execution** (`autoRun` object): Enables execution of queued plans for this project and stores a required positive `maxConcurrent` limit and the runner node ID. The node that saves the enabled setting runs the queue. Its web service starts plans with unfinished tasks, or taskless simple plans, after their dependencies complete and counts live agent session files against the limit.
-- **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The setting syncs between nodes, but the preparation runs only on the node that ran the agent. See `pr_draft_preparation` in [the database guide](database.md).
+- **Automatic Plan Execution** (`autoRun` object): Enables execution of queued plans for this project and stores a required positive `maxConcurrent` limit and the ID of the machine that runs the queue (`runnerNodeId`). This is the `nodeId` of the machine whose web server saved the enabled setting. If the `nodeId` of that machine changes, the queue stops without an error. Its web service starts plans with unfinished tasks, or taskless simple plans, after their dependencies complete and counts live agent session files against the limit.
+- **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The preparation runs on the machine that ran the agent. See `pr_draft_preparation` in [the database guide](database.md).
 
 ### Sidebar Integration
 
@@ -543,7 +542,7 @@ The sessions system uses a discovery-based architecture where the web GUI discov
 - **Session discovery client** (`src/lib/server/session_discovery.ts`): Watches the session directory, manages WebSocket client connections to discovered agent processes, and feeds messages into SessionManager via `handleWebSocketConnect/Message/Disconnect`. Uses the session info file's `sessionId` as the `connectionId` for SessionManager. Session registration is gated on validated `session_info` (sessionId must match PID file); reconnections to existing offline sessions buffer messages until `replay_end` to protect existing session history.
 - **Session manager** (`src/lib/server/session_manager.ts`): Central state management singleton. Tracks active/offline/notification sessions, passes structured messages through to the client as-is (category set to `'structured'`), handles replay buffering, prompt tracking, and project resolution from DB. Display category computation (lifecycle, llmOutput, toolUse, etc.) is done client-side via `src/lib/utils/message_formatting.ts`. Also tracks SSE subscriber count via `registerSSESubscriber()`/`unregisterSSESubscriber()` and broadcasts `notification_subscribers_changed` messages to all connected agents when the count crosses the 0↔1 boundary, enabling agents to suppress duplicate command-based notifications when the web UI is open. Newly connected agents receive the current subscriber status immediately on WebSocket connect.
 - **Session context** (`src/lib/server/session_context.ts`): HMR-safe singleton (uses `Symbol.for`) exposing `getSessionManager()`, `getWsConnections()`, `getSessionDiscoveryClient()` / `setSessionDiscoveryClient()`, and `getWebhookPoller()` / `setWebhookPoller()` for use by SSE and API routes.
-- **Server init** (`src/hooks.server.ts`): Starts the WebSocket server, session discovery client, webhook poller, and Slack review-request notifier on SvelteKit boot via the `init` export.
+- **Server init** (`src/hooks.server.ts`): Starts the WebSocket server, session discovery client, webhook poller, Slack review-request notifier, and operation log pruner on SvelteKit boot via the `init` export. The pruner runs in all configurations (see [Operation Log Retention](plan-operations-guide.md#operation-log-retention)).
 
 ### Message Processing
 
@@ -833,7 +832,7 @@ Browser clients receive real-time updates via SSE and interact with sessions thr
 - SSE enqueue calls are wrapped in try/catch for resilience against closed streams
 - **Webhook poller** (`src/lib/server/webhook_poller.ts`): Periodic ingestion of webhook events via `ingestWebhookEventsWithInbox(db, { sessionManager })` (the shared wrapper around `ingestWebhookEvents` that also runs the inbox producer). Enabled by `TIM_WEBHOOK_POLL_INTERVAL` env var (seconds, minimum 5, clamped to max 86400). First poll is delayed 15 seconds after startup to avoid churn during HMR reloads. Uses an in-flight guard to skip overlapping ticks. Requires `TIM_WEBHOOK_SERVER_URL` and `WEBHOOK_INTERNAL_API_TOKEN` to also be set. Returns `null` (no-op) when not configured. Accepts an `onPrUpdated` callback invoked after successful ingestion with non-empty `prsUpdated`; wired in `hooks.server.ts` to emit `pr:updated` SSE events via `emitPrUpdatesForIngestResult()` from `src/lib/server/pr_event_utils.ts`. The same `hooks.server.ts` call passes the `sessionManager` option, which the orchestrator hands to the inbox producer so it can emit `inbox:updated`.
 - **Slack notifier** (`src/lib/server/slack_notifier.ts`): Background review-request notification loop. Starts when at least one Slack workspace has `reviewNotifier.enabled: true`, reads pending `pr_review_request` rows with `notified_at IS NULL`, groups them by PR, applies a fixed 30-second debounce, posts one Slack channel message per enabled repo/PR targeting an opted-in workspace, and marks rows notified after a confirmed send. When machine-local `githubWebhooks.ignoreSideEffectsBefore` is set, pending rows before that timestamp are marked notified without posting. It is kicked by the webhook poller's `onPrUpdated` callback and also runs about every 15 seconds so debounced requests can fire without another webhook.
-- **Shutdown**: `hooks.server.ts` registers SIGTERM/SIGINT handlers that stop the Slack notifier, webhook poller, discovery client, and WebSocket server, then call `process.exit(0)` for clean production shutdown. HMR-safe cleanup uses `Symbol.for` singleton pattern. Custom signal handlers suppress default Node.js termination, so explicit `process.exit()` is required.
+- **Shutdown**: `hooks.server.ts` registers SIGTERM/SIGINT handlers that stop the operation log pruner, Slack notifier, webhook poller, discovery client, and WebSocket server, then call `process.exit(0)` for clean production shutdown. HMR-safe cleanup uses `Symbol.for` singleton pattern. Custom signal handlers suppress default Node.js termination, so explicit `process.exit()` is required.
 
 ### Client-Side Session Store
 
@@ -1084,14 +1083,14 @@ The dialog closes immediately when the user selects a choice. The page shows the
 
 ## Plan Metadata Writes (Create / Edit)
 
-The sync-aware backend for web plan creation and metadata editing. This is the server foundation that create/edit UI plans call — no Svelte routes or forms live here, only the service and remote-function layer. Writes never touch SQLite directly; they flow through the sync write router (`src/tim/sync/write_router.ts`), operation folding, and the DB-first/materialization semantics in `docs/sync-operations-guide.md`. The backend reuses the _semantics_ of `tim add` and `tim set` but does not call the CLI handlers, which depend on CLI process context, terminal/editor behavior, and cwd-based project resolution.
+The backend for web plan creation and metadata editing. This is the server foundation that create/edit UI plans call — no Svelte routes or forms live here, only the service and remote-function layer. Writes never touch SQLite directly; they flow through the write router (`src/tim/sync/write_router.ts`), operation folding, and the DB-first/materialization semantics in `docs/plan-operations-guide.md`. The backend reuses the _semantics_ of `tim add` and `tim set` but does not call the CLI handlers, which depend on CLI process context, terminal/editor behavior, and cwd-based project resolution.
 
 Writable metadata fields are `title`, `goal`, `details`, `priority`, `status`, `simple`, `tags`, `parent`, `basePlan`, and `dependencies`. Referenced plans are always identified by **UUID** in payloads — numeric plan IDs are display/search affordances only and are not globally unique.
 
 ### Server Service (`src/lib/server/plan_metadata.ts`)
 
-- **`createPlanFromWeb(db, input)`**: Rejects non-concrete project IDs (`all` or non-positive), loads the project row and its preferred git root, loads repo-effective config from that git root, normalizes all fields, validates references, generates a title from the goal and details when the title is blank (`generatePlanTitle` in `src/tim/title_generation.ts`), allocates the next numeric plan ID (`reserveNextPlanId`/`previewNextPlanId` depending on write mode), builds a single `plan.create` operation in an atomic sync batch, rematerializes affected parent files, and returns `{ planUuid, projectId, planId }`.
-- **`updatePlanMetadataFromWeb(db, input)`**: Loads the target plan by UUID, validates route project ownership (route `all` is allowed for existing-plan edits, but the plan's _actual_ project controls validation/config/writes), normalizes submitted fields, computes diffs against current DB state, and adds only changed text/scalar/parent/dependency/tag operations to one atomic sync batch. Returns `{ planUuid }`.
+- **`createPlanFromWeb(db, input)`**: Rejects non-concrete project IDs (`all` or non-positive), loads the project row and its preferred git root, loads repo-effective config from that git root, normalizes all fields, validates references, generates a title from the goal and details when the title is blank (`generatePlanTitle` in `src/tim/title_generation.ts`), allocates the next numeric plan ID (`reserveNextPlanId`), builds a batch with a single `plan.create` operation, rematerializes affected parent files, and returns `{ planUuid, projectId, planId }`, where `planId` is the ID that the plan has in the database.
+- **`updatePlanMetadataFromWeb(db, input)`**: Loads the target plan by UUID, validates route project ownership (route `all` is allowed for existing-plan edits, but the plan's _actual_ project controls validation/config/writes), normalizes submitted fields, computes diffs against current DB state, and adds only changed text/scalar/parent/dependency/tag operations to one atomic batch. Returns `{ planUuid }`.
 - **Tag validation** loads the effective config from the **target project's preferred git root** (`getPreferredProjectGitRoot`), not `getServerContext().config`, then calls `validateTags()`.
 - **Reference validation** (`resolvePlanMetadataReferences`) enforces same-project references, missing-reference errors, self-reference rejection; parent/dependency cycle rejection and graph consistency are enforced downstream by `operation_fold.ts`.
 - **Status normalization** (`normalizePlanStatus`): Only persisted raw statuses are accepted (`pending`, `in_progress`, `needs_review`, `reviewed`, `done`, `cancelled`, `deferred`). Display-only statuses (`ready`, `blocked`, `recently_done`, exported as `displayOnlyPlanStatuses`) are rejected at this boundary.
@@ -1120,17 +1119,16 @@ Writable metadata fields are `title`, `goal`, `details`, `priority`, `status`, `
 
 ### Structured Remote Errors (`src/lib/server/plan_metadata_errors.ts`)
 
-Errors are surfaced as structured `error(status, body)` bodies so the UI can render predictable field- and form-level messages. The `PlanMetadataValidationError` class carries a `kind`, `message`, and optional `field`. `toPlanMetadataRemoteError()` maps both `PlanMetadataValidationError` and sync-layer errors (`SyncWriteConflictError`, `SyncConflictError`, `SyncValidationError`, `SyncWriteRejectedError`, `ApplyOperationToPreconditionError`) into the same shape. Error kinds and their HTTP statuses:
+Errors are surfaced as structured `error(status, body)` bodies so the UI can render predictable field- and form-level messages. The `PlanMetadataValidationError` class carries a `kind`, `message`, and optional `field`. `toPlanMetadataRemoteError()` maps both `PlanMetadataValidationError` and the errors of the operation engine (`SyncWriteConflictError` and `SyncWriteRejectedError`) into the same shape. Error kinds and their HTTP statuses:
 
-| Kind                 | Status | Meaning                             |
-| -------------------- | ------ | ----------------------------------- |
-| `validation_failed`  | 400    | Field/normalization failure         |
-| `invalid_reference`  | 400    | Unknown referenced plan UUID        |
-| `project_mismatch`   | 400    | Reference or route project mismatch |
-| `not_found`          | 404    | Project or plan not found           |
-| `cycle_detected`     | 409    | Parent/dependency cycle             |
-| `sync_conflict`      | 409    | Stale revision / text-merge failure |
-| `persistence_failed` | 500    | Other sync write failure            |
+| Kind                | Status | Meaning                                                |
+| ------------------- | ------ | ------------------------------------------------------ |
+| `validation_failed` | 400    | Field/normalization failure, or another rejected write |
+| `invalid_reference` | 400    | Unknown referenced plan UUID                           |
+| `project_mismatch`  | 400    | Reference or route project mismatch                    |
+| `not_found`         | 404    | Project or plan not found                              |
+| `cycle_detected`    | 409    | Parent/dependency cycle                                |
+| `sync_conflict`     | 409    | Stale revision, text-merge failure, or deleted target  |
 
 `App.Error` in `src/app.d.ts` is augmented with these `kind` values plus the optional `field`, so the client can read `err.body.field` to attach messages to form inputs.
 
@@ -1295,7 +1293,7 @@ The `PlanDetail` component displays review issues with per-issue action buttons 
 
 All mutations use `invalidateAll()` to refresh the page after completion.
 
-- **Remote commands** (`src/lib/remote/review_issue_actions.remote.ts`): `removeReviewIssue`, `convertReviewIssueToTask`, `convertAllReviewIssuesToTasks`, and `clearReviewIssues` are `command()` exports. Each reads the plan by UUID, parses `reviewIssues` JSON, and writes synced plan mutations through the batch write path. Task conversion actions append new tasks and set `status = 'in_progress'`.
+- **Remote commands** (`src/lib/remote/review_issue_actions.remote.ts`): `removeReviewIssue`, `convertReviewIssueToTask`, `convertAllReviewIssuesToTasks`, and `clearReviewIssues` are `command()` exports. Each reads the plan by UUID, parses `reviewIssues` JSON, and writes plan mutations through the batch write path. Task conversion actions append new tasks and set `status = 'in_progress'`.
 
 ## Rate Limit Indicator
 

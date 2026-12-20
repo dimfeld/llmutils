@@ -12,11 +12,99 @@ import {
   DATABASE_FILENAME,
 } from './database.js';
 import { runMigrations } from './migrations.js';
-import { upsertCanonicalPlanInTransaction, upsertProjectionPlanInTransaction } from './plan.js';
+import { upsertPlanInTransaction } from './plan.js';
 import { getOrCreateProject } from './project.js';
+import { applyOperation } from '../sync/apply.js';
+import {
+  addPlanTagOperation,
+  createPlanOperation,
+  deletePlanOperation,
+} from '../sync/operations.js';
 
 async function createTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+const CANONICAL_TABLES = {
+  plan_canonical: 'plan',
+  task_canonical: 'plan_task',
+  plan_dependency_canonical: 'plan_dependency',
+  plan_tag_canonical: 'plan_tag',
+  project_setting_canonical: 'project_setting',
+  plan_artifact_canonical: 'plan_artifact',
+};
+
+/**
+ * Replaces the operation log with the sync tables of version 91, and adds the canonical copies of
+ * the plan tables, for a test of an upgrade.
+ */
+function restoreOldSyncTables(db: Database): void {
+  db.exec(`
+    DROP TABLE sync_operation;
+    CREATE TABLE sync_operation (
+      operation_uuid TEXT PRIMARY KEY,
+      project_uuid TEXT NOT NULL,
+      origin_node_id TEXT NOT NULL,
+      batch_id TEXT,
+      local_sequence INTEGER NOT NULL,
+      target_type TEXT NOT NULL,
+      target_key TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      base_revision INTEGER,
+      base_hash TEXT,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      acked_at TEXT,
+      ack_metadata TEXT,
+      batch_atomic INTEGER NOT NULL DEFAULT 0,
+      payload_task_uuid TEXT
+    );
+    CREATE UNIQUE INDEX idx_sync_operation_origin_sequence
+      ON sync_operation(origin_node_id, local_sequence);
+    CREATE TABLE sync_operation_plan_ref (
+      operation_uuid TEXT NOT NULL REFERENCES sync_operation(operation_uuid) ON DELETE CASCADE,
+      project_uuid TEXT NOT NULL,
+      plan_uuid TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (operation_uuid, plan_uuid, role)
+    );
+    CREATE TABLE sync_conflict (
+      conflict_id TEXT PRIMARY KEY,
+      operation_uuid TEXT NOT NULL,
+      reason TEXT NOT NULL
+    );
+    CREATE TABLE sync_sequence (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_uuid TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_key TEXT NOT NULL,
+      revision INTEGER,
+      operation_uuid TEXT,
+      origin_node_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE tim_node_sequence (node_id TEXT PRIMARY KEY, next_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_origin_watermark (
+      origin_node_id TEXT PRIMARY KEY,
+      terminal_through_sequence INTEGER NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  for (const [canonicalTable, table] of Object.entries(CANONICAL_TABLES)) {
+    const { sql } = db
+      .query<{ sql: string }, [string]>('SELECT sql FROM sqlite_master WHERE name = ?')
+      .get(table)!;
+    db.exec(`
+      ${sql
+        .replace(/CREATE TABLE "?\w+"?/, `CREATE TABLE ${canonicalTable}`)
+        .replace('REFERENCES plan(uuid)', 'REFERENCES plan_canonical(uuid)')};
+      INSERT INTO ${canonicalTable} SELECT * FROM ${table};
+    `);
+  }
 }
 
 function seedSchemaVersionNine(db: Database): void {
@@ -351,18 +439,16 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(89);
+    expect(version?.version).toBe(93);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
-    for (const table of ['plan', 'plan_canonical']) {
-      const definition = db
-        .query<{ sql: string }, [string]>(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?"
-        )
-        .get(table);
-      expect(definition?.sql).toContain("'queued'");
-    }
+    const definition = db
+      .query<{ sql: string }, []>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'plan'"
+      )
+      .get();
+    expect(definition?.sql).toContain("'queued'");
 
     const tables = db
       .query<{ name: string }, []>(
@@ -393,16 +479,18 @@ describe('tim db/database', () => {
     expect(tables).toContain('branch_merge_requirements');
     expect(tables).toContain('branch_merge_requirement_source');
     expect(tables).toContain('branch_merge_requirement_check');
-    expect(tables).toContain('tim_node');
-    expect(tables).toContain('tim_node_sequence');
-    expect(tables).toContain('tim_node_cursor');
+    expect(tables).not.toContain('tim_node');
+    expect(tables).not.toContain('tim_node_sequence');
+    expect(tables).not.toContain('tim_node_cursor');
     expect(tables).toContain('sync_operation');
-    expect(tables).toContain('sync_conflict');
+    expect(tables).not.toContain('sync_conflict');
+    expect(tables).not.toContain('sync_operation_plan_ref');
+    expect(tables).not.toContain('sync_origin_watermark');
     expect(tables).toContain('sync_tombstone');
-    expect(tables).toContain('sync_sequence');
+    expect(tables).not.toContain('sync_sequence');
     expect(tables).toContain('plan_artifact');
-    expect(tables).toContain('plan_artifact_canonical');
-    expect(tables).toContain('artifact_transfer');
+    expect(tables.filter((name) => name.includes('canonical'))).toEqual([]);
+    expect(tables).not.toContain('artifact_transfer');
     expect(tables).not.toContain(['sync', 'pending', 'rollback'].join('_'));
 
     const planColumns = db
@@ -418,12 +506,6 @@ describe('tim db/database', () => {
     expect(planColumns).toContain('note');
     expect(planColumns).toContain('revision');
     expect(planColumns).not.toContain('filename');
-
-    const canonicalPlanColumns = db
-      .query<{ name: string }, []>("PRAGMA table_info('plan_canonical')")
-      .all()
-      .map((row) => row.name);
-    expect(canonicalPlanColumns).toContain('structural_review_at');
 
     const tombstoneColumns = db
       .query<{ name: string }, []>("PRAGMA table_info('sync_tombstone')")
@@ -456,20 +538,17 @@ describe('tim db/database', () => {
       .query<{ name: string }, []>("PRAGMA table_info('sync_operation')")
       .all()
       .map((row) => row.name);
-    expect(syncOperationColumns).toContain('batch_id');
-    expect(syncOperationColumns).not.toContain('payload_plan_uuid');
-    expect(syncOperationColumns).not.toContain('payload_secondary_plan_uuid');
-    expect(syncOperationColumns).toContain('payload_task_uuid');
-
-    const syncOperationPlanRefColumns = db
-      .query<{ name: string }, []>("PRAGMA table_info('sync_operation_plan_ref')")
-      .all()
-      .map((row) => row.name);
-    expect(syncOperationPlanRefColumns).toEqual([
+    expect(syncOperationColumns).toEqual([
       'operation_uuid',
+      'batch_id',
       'project_uuid',
-      'plan_uuid',
-      'role',
+      'origin_node_id',
+      'target_key',
+      'operation_type',
+      'payload',
+      'resolved_plan_id',
+      'created_at',
+      'applied_at',
     ]);
 
     const indices = db
@@ -496,30 +575,18 @@ describe('tim db/database', () => {
     expect(indices).toContain('idx_branch_merge_requirement_check_parent');
     expect(indices).toContain('idx_project_uuid_unique');
     expect(indices).toContain('idx_plan_task_uuid_unique');
-    expect(indices).toContain('idx_sync_operation_origin_sequence');
-    expect(indices).toContain('idx_sync_operation_project_status');
-    expect(indices).toContain('idx_sync_operation_status_updated');
-    expect(indices).toContain('idx_sync_operation_batch_id');
-    expect(indices).not.toContain('idx_sync_operation_payload_plan_uuid');
-    expect(indices).not.toContain('idx_sync_operation_payload_secondary_plan_uuid');
-    expect(indices).toContain('idx_sync_operation_payload_task_uuid');
-    expect(indices).toContain('idx_sync_operation_target_key');
-    expect(indices).toContain('idx_sync_operation_plan_ref_plan_uuid');
-    expect(indices).toContain('idx_sync_operation_plan_ref_project_plan');
-    expect(indices).toContain('idx_sync_conflict_project_status');
-    expect(indices).toContain('idx_sync_sequence_project_sequence');
-    expect(indices).toContain('idx_sync_sequence_bootstrap_target_unique');
-    expect(indices).toContain('idx_sync_sequence_operation_target_unique');
+    expect(indices.filter((name) => name.startsWith('idx_sync_'))).toEqual([
+      'idx_sync_operation_applied_at',
+      'idx_sync_tombstone_plan_artifact_plan',
+    ]);
     expect(indices).toContain('idx_plan_artifact_plan_deleted');
     expect(indices).toContain('idx_plan_artifact_created_at');
-    expect(indices).toContain('idx_plan_artifact_canonical_plan_deleted');
-    expect(indices).toContain('idx_plan_artifact_canonical_created_at');
-    expect(indices).toContain('idx_sync_tombstone_plan_artifact_plan');
+    expect(indices.filter((name) => name.includes('canonical'))).toEqual([]);
 
     db.close(false);
   });
 
-  test('v54 preserves plan data and accepts needs_attention in both tables', () => {
+  test('v54 preserves plan data and accepts needs_attention', () => {
     const db = openDatabase(':memory:');
     try {
       const project = getOrCreateProject(db, 'needs-attention-migration');
@@ -529,30 +596,25 @@ describe('tim db/database', () => {
         title: 'Keep this plan',
         status: 'in_progress' as const,
         sourceStructuralReviewAt: '2026-01-01T00:00:00.000Z',
-        tasks: [{ title: 'Keep this task', description: 'Unfinished', done: false, revision: 1 }],
-        revision: 7,
+        tasks: [{ title: 'Keep this task', description: 'Unfinished', done: false }],
       };
-      upsertProjectionPlanInTransaction(db, project.id, input);
-      upsertCanonicalPlanInTransaction(db, project.id, input);
-      const tables = ['plan', 'plan_canonical', 'plan_task', 'task_canonical'] as const;
+      upsertPlanInTransaction(db, project.id, input);
+      const tables = ['plan', 'plan_task'] as const;
       const before = tables.map((table) => db.query(`SELECT * FROM ${table}`).all());
+      restoreOldSyncTables(db);
       db.run('UPDATE schema_version SET version = 53');
       runMigrations(db);
       expect(tables.map((table) => db.query(`SELECT * FROM ${table}`).all())).toEqual(before);
-      for (const table of ['plan', 'plan_canonical']) {
-        db.run(`UPDATE ${table} SET status = 'needs_attention'`);
-        expect(db.query(`SELECT status FROM ${table}`).get()).toEqual({
-          status: 'needs_attention',
-        });
-        expect(() => db.run(`UPDATE ${table} SET status = 'invalid'`)).toThrow();
-      }
+      db.run("UPDATE plan SET status = 'needs_attention'");
+      expect(db.query('SELECT status FROM plan').get()).toEqual({ status: 'needs_attention' });
+      expect(() => db.run("UPDATE plan SET status = 'invalid'")).toThrow();
       expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally {
       db.close(false);
     }
   });
 
-  test('v55 preserves plan data and accepts review_deferred in both tables', () => {
+  test('v55 preserves plan data and accepts review_deferred', () => {
     const db = openDatabase(':memory:');
     try {
       const project = getOrCreateProject(db, 'review-deferred-migration');
@@ -562,30 +624,25 @@ describe('tim db/database', () => {
         title: 'Keep this plan',
         status: 'in_progress' as const,
         sourceStructuralReviewAt: '2026-01-01T00:00:00.000Z',
-        tasks: [{ title: 'Keep this task', description: 'Unfinished', done: false, revision: 1 }],
-        revision: 7,
+        tasks: [{ title: 'Keep this task', description: 'Unfinished', done: false }],
       };
-      upsertProjectionPlanInTransaction(db, project.id, input);
-      upsertCanonicalPlanInTransaction(db, project.id, input);
-      const tables = ['plan', 'plan_canonical', 'plan_task', 'task_canonical'] as const;
+      upsertPlanInTransaction(db, project.id, input);
+      const tables = ['plan', 'plan_task'] as const;
       const before = tables.map((table) => db.query(`SELECT * FROM ${table}`).all());
+      restoreOldSyncTables(db);
       db.run('UPDATE schema_version SET version = 54');
       runMigrations(db);
       expect(tables.map((table) => db.query(`SELECT * FROM ${table}`).all())).toEqual(before);
-      for (const table of ['plan', 'plan_canonical']) {
-        db.run(`UPDATE ${table} SET status = 'review_deferred'`);
-        expect(db.query(`SELECT status FROM ${table}`).get()).toEqual({
-          status: 'review_deferred',
-        });
-        expect(() => db.run(`UPDATE ${table} SET status = 'invalid'`)).toThrow();
-      }
+      db.run("UPDATE plan SET status = 'review_deferred'");
+      expect(db.query('SELECT status FROM plan').get()).toEqual({ status: 'review_deferred' });
+      expect(() => db.run("UPDATE plan SET status = 'invalid'")).toThrow();
       expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally {
       db.close(false);
     }
   });
 
-  test('runMigrations allows reviewed status in projection and canonical plan tables', () => {
+  test('runMigrations allows the reviewed status', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = openDatabase(dbPath);
 
@@ -610,21 +667,6 @@ describe('tim db/database', () => {
       );
       db.prepare(
         `
-          INSERT INTO plan_canonical (
-            uuid, project_id, plan_id, title, status, created_at, updated_at, revision
-          ) VALUES (?, ?, ?, ?, 'reviewed', ?, ?, ?)
-        `
-      ).run(
-        '33333333-3333-4333-8333-333333333333',
-        project.id,
-        2,
-        'Reviewed canonical insert',
-        '2026-01-01T00:00:00.000Z',
-        '2026-01-01T00:00:00.000Z',
-        1
-      );
-      db.prepare(
-        `
           INSERT INTO plan (
             uuid, project_id, plan_id, title, status, created_at, updated_at
           ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
@@ -637,29 +679,10 @@ describe('tim db/database', () => {
         '2026-01-01T00:00:00.000Z',
         '2026-01-01T00:00:00.000Z'
       );
-      db.prepare(
-        `
-          INSERT INTO plan_canonical (
-            uuid, project_id, plan_id, title, status, created_at, updated_at, revision
-          ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
-        `
-      ).run(
-        '55555555-5555-4555-8555-555555555555',
-        project.id,
-        4,
-        'Reviewed canonical update',
-        '2026-01-01T00:00:00.000Z',
-        '2026-01-01T00:00:00.000Z',
-        1
-      );
 
       db.prepare('UPDATE plan SET status = ? WHERE uuid = ?').run(
         'reviewed',
         '44444444-4444-4444-8444-444444444444'
-      );
-      db.prepare('UPDATE plan_canonical SET status = ? WHERE uuid = ?').run(
-        'reviewed',
-        '55555555-5555-4555-8555-555555555555'
       );
 
       expect(
@@ -668,18 +691,12 @@ describe('tim db/database', () => {
           .all()
           .map((row) => row.status)
       ).toEqual(['reviewed', 'reviewed']);
-      expect(
-        db
-          .query<{ status: string }, []>('SELECT status FROM plan_canonical ORDER BY plan_id')
-          .all()
-          .map((row) => row.status)
-      ).toEqual(['reviewed', 'reviewed']);
     } finally {
       db.close(false);
     }
   });
 
-  test('runMigrations v41 preserves projection and canonical plan rows', () => {
+  test('runMigrations v41 preserves the plan rows', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = openDatabase(dbPath);
 
@@ -703,22 +720,7 @@ describe('tim db/database', () => {
         '2026-01-02T00:00:00.000Z',
         7
       );
-      db.prepare(
-        `
-          INSERT INTO plan_canonical (
-            uuid, project_id, plan_id, title, goal, status, created_at, updated_at, revision
-          ) VALUES (?, ?, ?, ?, ?, 'needs_review', ?, ?, ?)
-        `
-      ).run(
-        '33333333-3333-4333-8333-333333333333',
-        project.id,
-        2,
-        'Canonical before v41',
-        'Keep canonical',
-        '2026-01-03T00:00:00.000Z',
-        '2026-01-04T00:00:00.000Z',
-        9
-      );
+      restoreOldSyncTables(db);
       db.exec(`
         DELETE FROM schema_version;
         INSERT INTO schema_version (version, import_completed, bootstrap_completed)
@@ -740,31 +742,12 @@ describe('tim db/database', () => {
         status: 'needs_review',
         revision: 7,
       });
-      expect(
-        db
-          .query<
-            { title: string | null; goal: string | null; status: string; revision: number },
-            []
-          >('SELECT title, goal, status, revision FROM plan_canonical WHERE uuid = ?')
-          .get('33333333-3333-4333-8333-333333333333')
-      ).toEqual({
-        title: 'Canonical before v41',
-        goal: 'Keep canonical',
-        status: 'needs_review',
-        revision: 9,
-      });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 89 }
+        { version: 93 }
       );
       expect(
         db
           .query<{ name: string }, []>("PRAGMA table_info('plan')")
-          .all()
-          .map((row) => row.name)
-      ).toContain('structural_review_at');
-      expect(
-        db
-          .query<{ name: string }, []>("PRAGMA table_info('plan_canonical')")
           .all()
           .map((row) => row.name)
       ).toContain('structural_review_at');
@@ -803,6 +786,7 @@ describe('tim db/database', () => {
       insertRequest.run(pr2, 'review-bot[bot]');
       insertRequest.run(pr2, 'bob');
 
+      restoreOldSyncTables(db);
       db.run('UPDATE schema_version SET version = 69');
       runMigrations(db);
 
@@ -854,6 +838,7 @@ describe('tim db/database', () => {
         unknown
       >;
 
+      restoreOldSyncTables(db);
       db.run('UPDATE schema_version SET version = 85');
       runMigrations(db);
 
@@ -881,38 +866,6 @@ describe('tim db/database', () => {
     }
   });
 
-  test('runMigrations v63 seeds the sync origin watermark from terminal operations', () => {
-    const db = new Database(':memory:');
-    try {
-      runMigrations(db);
-      const insert = db.prepare(
-        `INSERT INTO sync_operation (
-           operation_uuid, project_uuid, origin_node_id, local_sequence, target_type, target_key,
-           operation_type, payload, status, attempts, created_at, updated_at, batch_atomic
-         ) VALUES (?, '', ?, ?, 'plan', ?, 'plan.add_tag', '{}', ?, 0,
-           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 0)`
-      );
-      insert.run('op-a1', 'node-a', 1, 'k1', 'applied');
-      insert.run('op-a2', 'node-a', 4, 'k2', 'cleared_rejected');
-      insert.run('op-a3', 'node-a', 9, 'k3', 'queued');
-      insert.run('op-b1', 'node-b', 2, 'k4', 'acked');
-      db.run('DROP TABLE sync_origin_watermark');
-      db.run('UPDATE schema_version SET version = 62');
-
-      runMigrations(db);
-
-      expect(
-        db
-          .query<{ origin_node_id: string; terminal_through_sequence: number }, []>(
-            'SELECT origin_node_id, terminal_through_sequence FROM sync_origin_watermark ORDER BY origin_node_id'
-          )
-          .all()
-      ).toEqual([{ origin_node_id: 'node-a', terminal_through_sequence: 4 }]);
-    } finally {
-      db.close(false);
-    }
-  });
-
   test('openDatabase is idempotent across repeated opens', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
 
@@ -925,7 +878,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(89);
+    expect(version?.version).toBe(93);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1057,7 +1010,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(89);
+      expect(schemaVersion?.version).toBe(93);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1208,7 +1161,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(89);
+      expect(schemaVersion?.version).toBe(93);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1529,7 +1482,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(89);
+      ).toBe(93);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1550,42 +1503,24 @@ describe('tim db/database', () => {
       expect(setting?.revision).toBe(1);
       expect(setting?.updated_at).toBeTruthy();
       expect(setting?.updated_by_node).toBeNull();
-      const canonicalPlanColumns = db
-        .query<{ name: string }, []>("PRAGMA table_info('plan_canonical')")
-        .all()
-        .map((column) => column.name);
-      expect(canonicalPlanColumns).toContain('uuid');
-      expect(canonicalPlanColumns).toContain('revision');
-      const canonicalSettingColumns = db
-        .query<{ name: string }, []>("PRAGMA table_info('project_setting_canonical')")
-        .all()
-        .map((column) => column.name);
-      expect(canonicalSettingColumns).toEqual([
-        'project_id',
-        'setting',
-        'value',
-        'revision',
-        'updated_at',
-        'updated_by_node',
-      ]);
     } finally {
       db.close(false);
     }
   });
 
-  test('runMigrations v32 backfills canonical mirror tables from existing projection rows', () => {
+  test('runMigrations from v31 keeps the plan rows', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = new Database(dbPath);
 
     try {
       runMigrations(db);
+      restoreOldSyncTables(db);
       db.exec(`
         DROP TABLE IF EXISTS project_setting_canonical;
         DROP TABLE IF EXISTS plan_tag_canonical;
         DROP TABLE IF EXISTS plan_dependency_canonical;
         DROP TABLE IF EXISTS task_canonical;
         DROP TABLE IF EXISTS plan_canonical;
-        DROP TABLE IF EXISTS artifact_transfer;
         DROP TABLE IF EXISTS plan_artifact_canonical;
         DROP TABLE IF EXISTS plan_artifact;
 
@@ -1656,51 +1591,24 @@ describe('tim db/database', () => {
         );
       `);
 
+      const readPlanRows = (): unknown[] => [
+        db.query('SELECT uuid, revision, updated_at, base_commit FROM plan ORDER BY plan_id').all(),
+        db.query('SELECT * FROM plan_task ORDER BY id').all(),
+        db.query('SELECT * FROM plan_dependency').all(),
+        db.query('SELECT * FROM plan_tag').all(),
+        db.query('SELECT * FROM project_setting').all(),
+      ];
+      const before = readPlanRows();
+
       runMigrations(db);
 
-      expect(
-        db
-          .query<
-            { uuid: string; revision: number; updated_at: string; base_commit: string | null },
-            []
-          >('SELECT uuid, revision, updated_at, base_commit FROM plan_canonical ORDER BY plan_id')
-          .all()
-      ).toEqual(
-        db
-          .query<
-            { uuid: string; revision: number; updated_at: string; base_commit: string | null },
-            []
-          >('SELECT uuid, revision, updated_at, base_commit FROM plan ORDER BY plan_id')
-          .all()
-      );
-      expect(
-        db
-          .query<{ uuid: string | null; revision: number; done: number }, []>(
-            'SELECT uuid, revision, done FROM task_canonical ORDER BY id'
-          )
-          .all()
-      ).toEqual(
-        db
-          .query<{ uuid: string | null; revision: number; done: number }, []>(
-            'SELECT uuid, revision, done FROM plan_task ORDER BY id'
-          )
-          .all()
-      );
-      expect(db.query('SELECT * FROM plan_dependency_canonical').all()).toEqual(
-        db.query('SELECT * FROM plan_dependency').all()
-      );
-      expect(db.query('SELECT * FROM plan_tag_canonical').all()).toEqual(
-        db.query('SELECT * FROM plan_tag').all()
-      );
-      expect(db.query('SELECT * FROM project_setting_canonical').all()).toEqual(
-        db.query('SELECT * FROM project_setting').all()
-      );
+      expect(readPlanRows()).toEqual(before);
     } finally {
       db.close(false);
     }
   });
 
-  test('runMigrations v35 backfills canonical artifact rows from projection artifacts', () => {
+  test('runMigrations from v34 keeps the artifacts', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = new Database(dbPath);
 
@@ -1709,21 +1617,10 @@ describe('tim db/database', () => {
       const project = getOrCreateProject(db, 'repo-v35-artifacts', {
         uuid: '11111111-1111-4111-8111-111111111111',
       });
-      upsertCanonicalPlanInTransaction(db, project.id, {
+      upsertPlanInTransaction(db, project.id, {
         uuid: '22222222-2222-4222-8222-222222222222',
         planId: 1,
         title: 'Artifact plan',
-        status: 'pending',
-        revision: 1,
-        forceOverwrite: true,
-      });
-      upsertProjectionPlanInTransaction(db, project.id, {
-        uuid: '22222222-2222-4222-8222-222222222222',
-        planId: 1,
-        title: 'Artifact plan',
-        status: 'pending',
-        revision: 1,
-        forceOverwrite: true,
       });
       db.prepare(
         `
@@ -1747,6 +1644,7 @@ describe('tim db/database', () => {
         '2026-01-01T00:00:00.000Z',
         4
       );
+      restoreOldSyncTables(db);
       db.exec(`
         DROP TABLE plan_artifact_canonical;
         DELETE FROM schema_version;
@@ -1759,7 +1657,7 @@ describe('tim db/database', () => {
       expect(
         db
           .query<{ uuid: string; plan_uuid: string; revision: number }, []>(
-            'SELECT uuid, plan_uuid, revision FROM plan_artifact_canonical'
+            'SELECT uuid, plan_uuid, revision FROM plan_artifact'
           )
           .get()
       ).toEqual({
@@ -1770,6 +1668,384 @@ describe('tim db/database', () => {
     } finally {
       db.close(false);
     }
+  });
+
+  test('runMigrations v90 drops the node sync tables and keeps plan, task, and artifact rows', () => {
+    const db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
+    const count = (table: string): number =>
+      db.query<{ count: number }, []>(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count;
+
+    try {
+      restoreOldSyncTables(db);
+      db.exec(`
+        CREATE TABLE tim_node (
+          node_id TEXT PRIMARY KEY,
+          role TEXT NOT NULL CHECK(role IN ('main', 'persistent', 'ephemeral')),
+          label TEXT,
+          token_hash TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE tim_node_cursor (
+          node_id TEXT PRIMARY KEY,
+          last_known_sequence_id INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE artifact_transfer (
+          artifact_uuid TEXT NOT NULL REFERENCES plan_artifact(uuid) ON DELETE CASCADE,
+          node_id TEXT NOT NULL,
+          direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
+          status TEXT NOT NULL
+            CHECK(status IN ('pending', 'in_progress', 'succeeded', 'failed')),
+          last_attempt_at TEXT,
+          last_error TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          succeeded_at TEXT,
+          PRIMARY KEY (artifact_uuid, node_id, direction)
+        );
+        INSERT INTO project (id, uuid, repository_id) VALUES (1, 'project-1', 'repo-1');
+        INSERT INTO plan (uuid, project_id, plan_id, title) VALUES ('plan-1', 1, 1, 'Plan');
+        INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description)
+          VALUES ('task-1', 'plan-1', 0, 'Task', '');
+        INSERT INTO plan_artifact (
+          uuid, plan_uuid, project_uuid, filename, mime_type, size, sha256, storage_path
+        ) VALUES ('artifact-1', 'plan-1', 'project-1', 'a.txt', 'text/plain', 1, 'hash', '/tmp/a');
+        INSERT INTO artifact_transfer (artifact_uuid, node_id, direction, status)
+          VALUES ('artifact-1', 'laptop', 'upload', 'succeeded');
+        INSERT INTO tim_node VALUES ('laptop', 'persistent', NULL, NULL, '2026-01-01', '2026-01-01');
+        INSERT INTO tim_node_cursor VALUES ('laptop', 3, '2026-01-01');
+        UPDATE schema_version SET version = 89;
+      `);
+
+      runMigrations(db);
+
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 93 }]);
+      const tables = db
+        .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map(({ name }) => name);
+      for (const table of ['tim_node', 'tim_node_cursor', 'artifact_transfer']) {
+        expect(tables).not.toContain(table);
+      }
+      for (const table of ['project', 'plan', 'plan_task', 'plan_artifact']) {
+        expect([table, count(table)]).toEqual([table, 1]);
+      }
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test('runMigrations v91 drops project.sync_announced_at and keeps the project schema', () => {
+    const db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
+    const schemaObjects = (): unknown[] =>
+      db
+        .query(
+          `SELECT type, name FROM sqlite_master
+           WHERE type IN ('index', 'trigger') AND tbl_name IN ('project', 'plan')
+           ORDER BY type, name`
+        )
+        .all();
+    const projectColumns = (): string[] =>
+      db
+        .query<{ name: string }, []>('PRAGMA table_info(project)')
+        .all()
+        .map(({ name }) => name);
+
+    try {
+      const objects = schemaObjects();
+      const columns = projectColumns();
+      expect(columns).not.toContain('sync_announced_at');
+      restoreOldSyncTables(db);
+      db.exec(`
+        ALTER TABLE project ADD COLUMN sync_announced_at TEXT;
+        INSERT INTO project (id, uuid, repository_id, highest_plan_id, sync_announced_at)
+          VALUES (1, 'project-1', 'repo-1', 7, '2026-01-01');
+        INSERT INTO plan (uuid, project_id, plan_id, title) VALUES ('plan-1', 1, 1, 'Plan');
+        UPDATE schema_version SET version = 90;
+      `);
+
+      runMigrations(db);
+
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 93 }]);
+      expect(projectColumns()).toEqual(columns);
+      expect(schemaObjects()).toEqual(objects);
+      expect(db.query('SELECT uuid, highest_plan_id FROM project').all()).toEqual([
+        { uuid: 'project-1', highest_plan_id: 7 },
+      ]);
+      expect(() =>
+        db.run("INSERT INTO project (uuid, repository_id) VALUES ('project-1', 'repo-2')")
+      ).toThrow('UNIQUE');
+      db.run('DELETE FROM project WHERE id = 1');
+      expect(db.query('SELECT COUNT(*) AS count FROM plan').get()).toEqual({ count: 0 });
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test.each([88, 89, 91])(
+    'runMigrations from v%i keeps the applied operations, the plan data, and the tombstones',
+    async (version) => {
+      const db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
+      const projectUuid = '11111111-1111-4111-8111-111111111111';
+      const planUuid = '22222222-2222-4222-8222-222222222222';
+      const deletedUuid = '33333333-3333-4333-8333-333333333333';
+      const options = { originNodeId: 'node' };
+      const keptTables = ['project', 'plan', 'plan_task', 'sync_tombstone'];
+      const readKeptTables = (): unknown[] =>
+        keptTables.map((table) => db.query(`SELECT * FROM ${table}`).all());
+
+      try {
+        getOrCreateProject(db, 'repo-1', { uuid: projectUuid, highestPlanId: 3 });
+        for (const [index, uuid] of [deletedUuid, planUuid].entries()) {
+          const input = { projectUuid, planUuid: uuid, numericPlanId: index + 1, title: 'Plan' };
+          applyOperation(db, await createPlanOperation(input, options));
+        }
+        applyOperation(
+          db,
+          await deletePlanOperation(projectUuid, { planUuid: deletedUuid }, options)
+        );
+        const kept = readKeptTables();
+        expect(kept.map((rows) => (rows as unknown[]).length)).toEqual([1, 1, 0, 1]);
+
+        // This plan.create asked for ID 1 and got ID 2.
+        const create = await createPlanOperation(
+          { projectUuid, planUuid, numericPlanId: 1, title: 'Plan' },
+          options
+        );
+        restoreOldSyncTables(db);
+        const insert = db.prepare(`
+          INSERT INTO sync_operation (
+            operation_uuid, project_uuid, origin_node_id, batch_id, local_sequence, target_type,
+            target_key, operation_type, payload, status, created_at, updated_at, acked_at,
+            ack_metadata
+          ) VALUES (?, ?, 'node', ?, ?, 'plan', ?, ?, ?, ?, 'created', 'updated', ?, ?)
+        `);
+        const payload = JSON.stringify(create.op);
+        const statuses = ['applied', 'applied', 'rejected', 'conflict', 'cleared_rejected'];
+        for (const [index, status] of statuses.entries()) {
+          insert.run(
+            index === 0 ? create.operationUuid : `operation-${index}`,
+            projectUuid,
+            index === 0 ? 'batch' : null,
+            index,
+            create.targetKey,
+            create.op.type,
+            payload,
+            status,
+            index === 0 ? 'acked' : null,
+            index === 0 ? JSON.stringify({ resolvedNumericPlanId: 2, sequenceIds: [4] }) : null
+          );
+        }
+        db.run(
+          `INSERT INTO sync_operation_plan_ref VALUES ('${create.operationUuid}', 'p', 'u', 'target')`
+        );
+        db.run("INSERT INTO sync_conflict VALUES ('conflict', 'operation-3', 'stale_revision')");
+        db.run('UPDATE schema_version SET version = ?', [version]);
+
+        runMigrations(db);
+
+        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 93 }]);
+        expect(readKeptTables()).toEqual(kept);
+        const common = {
+          project_uuid: projectUuid,
+          origin_node_id: 'node',
+          target_key: create.targetKey,
+          operation_type: 'plan.create',
+          payload,
+          created_at: 'created',
+        };
+        expect(db.query('SELECT * FROM sync_operation ORDER BY rowid').all()).toEqual([
+          {
+            ...common,
+            operation_uuid: create.operationUuid,
+            batch_id: 'batch',
+            resolved_plan_id: 2,
+            applied_at: 'acked',
+          },
+          {
+            ...common,
+            operation_uuid: 'operation-1',
+            batch_id: null,
+            resolved_plan_id: null,
+            applied_at: 'updated',
+          },
+        ]);
+
+        // A replay of the kept operation returns its result, and a new write applies.
+        expect(applyOperation(db, create)).toEqual({
+          operationUuid: create.operationUuid,
+          resolvedNumericPlanId: 2,
+        });
+        expect(readKeptTables()).toEqual(kept);
+        applyOperation(
+          db,
+          await addPlanTagOperation(projectUuid, { planUuid, tag: 'new' }, options)
+        );
+        expect(db.query('SELECT tag FROM plan_tag').all()).toEqual([{ tag: 'new' }]);
+        expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+      } finally {
+        db.close(false);
+      }
+    }
+  );
+
+  describe('removal of the canonical tables', () => {
+    const PLAN_TABLES = Object.values(CANONICAL_TABLES);
+    const readPlanTables = (db: Database): unknown[] =>
+      PLAN_TABLES.map((table) => [table, db.query(`SELECT * FROM ${table}`).all()]);
+
+    /** Creates a database file of an old version, with one row or more in each plan table. */
+    function createOldDatabase(version: number, changes: string): string {
+      const dbPath = path.join(tempDir, DATABASE_FILENAME);
+      const db = openDatabase(dbPath);
+      db.exec(`
+        INSERT INTO project (id, uuid, repository_id) VALUES (1, 'project-1', 'repo-1');
+        INSERT INTO plan (uuid, project_id, plan_id, title, details, base_commit, revision) VALUES
+          ('plan-1', 1, 1, 'Parent', 'Text', 'abc', 4), ('plan-2', 1, 2, 'Child', NULL, NULL, 1);
+        UPDATE plan SET parent_uuid = 'plan-1' WHERE uuid = 'plan-2';
+        INSERT INTO plan_task (uuid, plan_uuid, task_index, title, description, revision) VALUES
+          ('task-1', 'plan-1', 0, 'First', 'One', 2), ('task-2', 'plan-1', 1, 'Second', 'Two', 1);
+        INSERT INTO plan_dependency VALUES ('plan-1', 'plan-2');
+        INSERT INTO plan_tag VALUES ('plan-1', 'tag');
+        INSERT INTO project_setting (project_id, setting, value, revision) VALUES (1, 'color', '1', 3);
+        INSERT INTO plan_artifact (
+          uuid, plan_uuid, project_uuid, filename, mime_type, size, sha256, storage_path
+        ) VALUES ('artifact-1', 'plan-1', 'project-1', 'a.txt', 'text/plain', 1, 'hash', '/tmp/a');
+      `);
+      restoreOldSyncTables(db);
+      db.exec(changes);
+      db.run('UPDATE schema_version SET version = ?', [version]);
+      db.close();
+      return dbPath;
+    }
+
+    test.each([88, 89, 92])(
+      'an upgrade from v%i keeps all visible rows, also when the canonical rows are different',
+      (version) => {
+        const dbPath = createOldDatabase(
+          version,
+          `UPDATE plan_canonical SET title = 'Old title', revision = 9;
+           UPDATE task_canonical SET done = 1;
+           DELETE FROM plan_tag_canonical;
+           DELETE FROM project_setting_canonical;`
+        );
+        const oldDb = new Database(dbPath);
+        const before = readPlanTables(oldDb);
+        oldDb.close();
+
+        const db = openDatabase(dbPath);
+        try {
+          expect(readPlanTables(db)).toEqual(before);
+          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 93 }]);
+          expect(
+            db.query("SELECT name FROM sqlite_master WHERE name LIKE '%canonical%'").all()
+          ).toEqual([]);
+          expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+        } finally {
+          db.close(false);
+        }
+      }
+    );
+
+    test.each([
+      [
+        'plan',
+        "DELETE FROM plan WHERE uuid = 'plan-2'",
+        'Plan 2 "Child" of project repo-1, UUID plan-2 (table plan_canonical)',
+      ],
+      [
+        'task',
+        "DELETE FROM plan_task WHERE uuid = 'task-2'",
+        'Task "Second" of plan 1 "Parent" of project repo-1 (table task_canonical, id 2)',
+      ],
+      [
+        'project setting',
+        'DELETE FROM project_setting',
+        'Setting "color" of project repo-1 (table project_setting_canonical, project_id 1)',
+      ],
+      [
+        'artifact',
+        'DELETE FROM plan_artifact',
+        'Artifact "a.txt" of plan 1 "Parent" of project repo-1, UUID artifact-1 (table plan_artifact_canonical)',
+      ],
+    ])(
+      'a %s that only a canonical table has stops the upgrade before the first migration',
+      (_type, deleteVisibleRow, description) => {
+        const dbPath = createOldDatabase(88, deleteVisibleRow);
+        const readContent = (): Buffer => {
+          const db = new Database(dbPath);
+          try {
+            return db.serialize();
+          } finally {
+            db.close();
+          }
+        };
+        const before = readContent();
+
+        expect(() => openDatabase(dbPath)).toThrow(
+          `Rows that exist only in an obsolete table: 1.\n- ${description}\nNothing was changed.`
+        );
+
+        expect(readContent().equals(before)).toBe(true);
+      }
+    );
+
+    test('the error of the upgrade lists 20 rows and gives the total number', () => {
+      const dbPath = createOldDatabase(
+        92,
+        Array.from(
+          { length: 25 },
+          (_, index) =>
+            `INSERT INTO plan_canonical (uuid, project_id, plan_id, title)
+             VALUES ('lost-${index}', 1, ${index + 10}, 'Lost');`
+        ).join('\n')
+      );
+
+      expect(() => openDatabase(dbPath)).toThrow(
+        /obsolete table: 25\.\n(- Plan \d+ "Lost" .*\n){20}- and 5 more\nNothing was changed/
+      );
+    });
+
+    test.each([
+      [
+        'a deleted plan with a task and an artifact',
+        `DELETE FROM plan WHERE uuid = 'plan-1';
+         INSERT INTO sync_tombstone VALUES ('plan', 'plan:plan-1', 'project-1', 'op', 5, 'now', 'node', NULL);`,
+      ],
+      [
+        'a deleted task',
+        `DELETE FROM plan_task WHERE uuid = 'task-2';
+         INSERT INTO sync_tombstone VALUES ('task', 'task:task-2', 'project-1', 'op', 2, 'now', 'node', NULL);`,
+      ],
+      [
+        'a deleted artifact',
+        `DELETE FROM plan_artifact;
+         INSERT INTO sync_tombstone
+           VALUES ('plan_artifact', 'artifact-1', 'project-1', 'op', 2, 'now', 'node', 'plan-1');`,
+      ],
+      [
+        'a task that has a new UUID in the visible table',
+        "UPDATE plan_task SET uuid = 'new-uuid' WHERE uuid = 'task-2'",
+      ],
+      ['a task without a UUID', "UPDATE task_canonical SET uuid = NULL WHERE uuid = 'task-2'"],
+      [
+        'a plan with an empty UUID that an import replaced',
+        "INSERT INTO plan_canonical (uuid, project_id, plan_id, title) VALUES ('', 1, 2, 'Child')",
+      ],
+    ])('%s does not stop the upgrade', (_name, changes) => {
+      const dbPath = createOldDatabase(88, changes);
+      const oldDb = new Database(dbPath);
+      const before = readPlanTables(oldDb);
+      oldDb.close();
+
+      const db = openDatabase(dbPath);
+      try {
+        expect(readPlanTables(db)).toEqual(before);
+      } finally {
+        db.close(false);
+      }
+    });
   });
 
   test.each([80, 83])('runMigrations adds the correct tables to a database at v%i', (version) => {
@@ -1790,12 +2066,13 @@ describe('tim db/database', () => {
       for (const table of tables) {
         db.run(`DROP TABLE ${table}`);
       }
+      restoreOldSyncTables(db);
       db.run('UPDATE schema_version SET version = ?', [version]);
 
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 89 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 93 }]);
     } finally {
       db.close(false);
     }
@@ -1812,6 +2089,7 @@ describe('tim db/database', () => {
 
     try {
       runMigrations(db);
+      restoreOldSyncTables(db);
       db.exec(`
         DROP TABLE inbox_item;
         CREATE TABLE inbox_item (
@@ -1892,6 +2170,7 @@ describe('tim db/database', () => {
         "kind = 'correct_report'"
       );
       expect(oldSql).not.toBe(sql);
+      restoreOldSyncTables(db);
       db.exec(`
         DROP TABLE scheduled_task_proposal;
         DROP TABLE scheduled_task_run;
@@ -1930,19 +2209,19 @@ describe('tim db/database', () => {
     }
   });
 
-  test('runMigrations v32 skips orphan legacy child rows while backfilling canonical tables', () => {
+  test('runMigrations from v31 accepts child rows that have no plan', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = new Database(dbPath);
 
     try {
       runMigrations(db);
+      restoreOldSyncTables(db);
       db.exec(`
         DROP TABLE IF EXISTS project_setting_canonical;
         DROP TABLE IF EXISTS plan_tag_canonical;
         DROP TABLE IF EXISTS plan_dependency_canonical;
         DROP TABLE IF EXISTS task_canonical;
         DROP TABLE IF EXISTS plan_canonical;
-        DROP TABLE IF EXISTS artifact_transfer;
         DROP TABLE IF EXISTS plan_artifact_canonical;
         DROP TABLE IF EXISTS plan_artifact;
 
@@ -2019,54 +2298,24 @@ describe('tim db/database', () => {
         PRAGMA foreign_keys = ON;
       `);
 
+      const readPlanRows = (): unknown[] => [
+        db.query('SELECT uuid, revision, updated_at, base_commit FROM plan ORDER BY plan_id').all(),
+        db.query('SELECT * FROM plan_task ORDER BY id').all(),
+        db.query('SELECT * FROM plan_dependency').all(),
+        db.query('SELECT * FROM plan_tag').all(),
+        db.query('SELECT * FROM project_setting').all(),
+      ];
+      const before = readPlanRows();
+
       runMigrations(db);
 
-      expect(
-        db
-          .query<
-            { uuid: string; revision: number; updated_at: string; base_commit: string | null },
-            []
-          >('SELECT uuid, revision, updated_at, base_commit FROM plan_canonical ORDER BY plan_id')
-          .all()
-      ).toEqual(
-        db
-          .query<
-            { uuid: string; revision: number; updated_at: string; base_commit: string | null },
-            []
-          >('SELECT uuid, revision, updated_at, base_commit FROM plan ORDER BY plan_id')
-          .all()
-      );
-      expect(
-        db
-          .query<{ uuid: string | null; revision: number; done: number }, []>(
-            'SELECT uuid, revision, done FROM task_canonical ORDER BY id'
-          )
-          .all()
-      ).toEqual([
-        {
-          uuid: '44444444-4444-4444-8444-444444444444',
-          revision: 5,
-          done: 0,
-        },
-      ]);
-      expect(db.query('SELECT * FROM plan_dependency_canonical').all()).toEqual([
-        {
-          plan_uuid: '22222222-2222-4222-8222-222222222222',
-          depends_on_uuid: '33333333-3333-4333-8333-333333333333',
-        },
-      ]);
-      expect(db.query('SELECT * FROM plan_tag_canonical').all()).toEqual([
-        {
-          plan_uuid: '22222222-2222-4222-8222-222222222222',
-          tag: 'sync',
-        },
-      ]);
+      expect(readPlanRows()).toEqual(before);
     } finally {
       db.close(false);
     }
   });
 
-  test('runMigrations backfills normalized sync operation plan references from schema version 29', () => {
+  test('runMigrations upgrades the operation log from schema version 29', () => {
     const dbPath = path.join(tempDir, DATABASE_FILENAME);
     const db = new Database(dbPath);
 
@@ -2128,7 +2377,7 @@ describe('tim db/database', () => {
         INSERT INTO sync_operation (
           operation_uuid, project_uuid, origin_node_id, local_sequence, target_type,
           target_key, operation_type, payload, status, created_at, updated_at
-        ) VALUES (?, ?, 'node-a', ?, 'plan', ?, ?, ?, 'queued', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+        ) VALUES (?, ?, 'node-a', ?, 'plan', ?, ?, ?, 'applied', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
       `);
       const projectUuid = '11111111-1111-4111-8111-111111111111';
       const planUuid = '22222222-2222-4222-8222-222222222222';
@@ -2195,35 +2444,15 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(89);
+      ).toBe(93);
 
-      const syncOperationColumns = db
-        .query<{ name: string }, []>("PRAGMA table_info('sync_operation')")
-        .all()
-        .map((row) => row.name);
-      expect(syncOperationColumns).not.toContain('payload_plan_uuid');
-      expect(syncOperationColumns).not.toContain('payload_secondary_plan_uuid');
-      expect(syncOperationColumns).toContain('payload_task_uuid');
-
-      const refs = db
-        .query<{ operation_uuid: string; plan_uuid: string; role: string }, []>(
-          'SELECT operation_uuid, plan_uuid, role FROM sync_operation_plan_ref ORDER BY operation_uuid, role, plan_uuid'
-        )
-        .all();
-      expect(refs).toEqual([
-        { operation_uuid: 'op-create', plan_uuid: dependencyUuid, role: 'dependency' },
-        { operation_uuid: 'op-create', plan_uuid: parentUuid, role: 'parent' },
-        { operation_uuid: 'op-create', plan_uuid: planUuid, role: 'target' },
-        { operation_uuid: 'op-dependency', plan_uuid: dependencyUuid, role: 'depends_on' },
-        { operation_uuid: 'op-dependency', plan_uuid: planUuid, role: 'target' },
-        { operation_uuid: 'op-parent', plan_uuid: newParentUuid, role: 'new_parent' },
-        { operation_uuid: 'op-parent', plan_uuid: previousParentUuid, role: 'previous_parent' },
-        { operation_uuid: 'op-parent', plan_uuid: planUuid, role: 'target' },
-        { operation_uuid: 'op-promote', plan_uuid: dependencyUuid, role: 'dependency' },
-        { operation_uuid: 'op-promote', plan_uuid: newPlanUuid, role: 'new_plan' },
-        { operation_uuid: 'op-promote', plan_uuid: parentUuid, role: 'parent' },
-        { operation_uuid: 'op-promote', plan_uuid: sourcePlanUuid, role: 'source' },
-        { operation_uuid: 'op-promote', plan_uuid: newPlanUuid, role: 'target' },
+      expect(
+        db.query('SELECT operation_uuid, operation_type FROM sync_operation ORDER BY rowid').all()
+      ).toEqual([
+        { operation_uuid: 'op-create', operation_type: 'plan.create' },
+        { operation_uuid: 'op-dependency', operation_type: 'plan.add_dependency' },
+        { operation_uuid: 'op-parent', operation_type: 'plan.set_parent' },
+        { operation_uuid: 'op-promote', operation_type: 'plan.promote_task' },
       ]);
     } finally {
       db.close(false);

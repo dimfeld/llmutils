@@ -177,7 +177,7 @@ describe('Parent Plan Completion', () => {
     expect(parent.changedFiles).toContain('file3.ts');
   });
 
-  test('keeps parent assignment when agent check completes epic plan into needs_review', async () => {
+  test('removes parent assignment when agent check completes epic plan into needs_review', async () => {
     const parentPlan: PlanSchema = {
       id: 1,
       title: 'Parent Plan',
@@ -216,7 +216,11 @@ describe('Parent Plan Completion', () => {
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('needs_review');
-    expect(removeAssignmentSpy).not.toHaveBeenCalled();
+    expect(removeAssignmentSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Number),
+      parent.uuid
+    );
   });
 
   test('agent check treats cancelled children as complete for parent completion', async () => {
@@ -263,7 +267,11 @@ describe('Parent Plan Completion', () => {
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('needs_review');
-    expect(removeAssignmentSpy).not.toHaveBeenCalled();
+    expect(removeAssignmentSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Number),
+      parent.uuid
+    );
   });
 
   test('agent check keeps cancelled parent cancelled when all children are complete', async () => {

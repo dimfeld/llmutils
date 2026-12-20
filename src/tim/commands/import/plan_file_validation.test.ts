@@ -83,7 +83,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
 }));
 
@@ -142,6 +141,7 @@ describe('Plan File Validation Tests', () => {
         await fs.writeFile(filePath, schemaLine + yamlContent);
       }
       actualWrittenFiles.set(key, planData);
+      return planData;
     });
 
     // Set up DB mocks

@@ -502,6 +502,7 @@ async function importHierarchicalIssue(
   const persistedWrites = await writeImportedPlansToDbTransactionally(repoRoot, pendingWrites);
 
   const persistedChildWrites = persistedWrites.slice(0, childWrites.length);
+  const writtenChildIds = persistedChildWrites.map((entry) => entry.plan.id);
   for (let i = 0; i < persistedChildWrites.length; i++) {
     const persistedChildWrite = persistedChildWrites[i];
     const existingChildPlan = childWrites[i]?.existingChildPlan ?? false;
@@ -516,19 +517,19 @@ async function importHierarchicalIssue(
   log(`${existingParentPlan ? 'Updated' : 'Created'} parent plan ${persistedParentWrite.plan.id}`);
   if (childPlanIds.length > 0) {
     log(
-      `Created/updated ${childPlanIds.length} child plan(s) with IDs: ${childPlanIds.join(', ')}`
+      `Created/updated ${childPlanIds.length} child plan(s) with IDs: ${writtenChildIds.join(', ')}`
     );
   }
 
   // Update parent plan dependencies if parent option was provided
   // (Only for the top-level parent plan created from the issue)
-  if (options.parent !== undefined && parentPlan.id !== undefined) {
-    await updateParentPlanDependencies(repoRoot, options.parent, parentPlan.id);
+  if (options.parent !== undefined) {
+    await updateParentPlanDependencies(repoRoot, options.parent, persistedParentWrite.plan.id);
   }
 
   return {
     successCount,
-    parentPlanId: existingParentPlan?.id ?? parentPlanId,
+    parentPlanId: persistedParentWrite.plan.id,
   };
 }
 
@@ -582,7 +583,6 @@ async function importHierarchicalIssueMerged(
     );
   }
 
-  let parentPlanId = existingParentPlan?.id;
   let parentPlanPath: string | null;
   let parentPlan: PlanSchema;
 
@@ -614,14 +614,12 @@ async function importHierarchicalIssueMerged(
       issue: [...new Set([...(currentPlan.issue || []), ...mergedIssueUrls])],
       updatedAt: new Date().toISOString(),
     };
-    parentPlanId = currentPlan.id;
   } else {
     const newId = await reserveImportedPlanStartId(repoRoot, 1, allPlans);
 
     parentPlan = createStubPlanFromIssue(hierarchicalData.parentIssue, newId);
     parentPlan.details = mergedDetailsSegments.join('\n\n');
     parentPlan.issue = mergedIssueUrls;
-    parentPlanId = newId;
     applyCommandOptions(parentPlan, options);
     addBlockingIssueDependencies(
       parentPlan,
@@ -638,18 +636,21 @@ async function importHierarchicalIssueMerged(
     parentPlanPath = path.join(planDir, filename);
   }
 
-  await writePlanFile(parentPlanPath, parentPlan, { cwdForIdentity: repoRoot, skipFile: true });
+  const writtenPlan = await writePlanFile(parentPlanPath, parentPlan, {
+    cwdForIdentity: repoRoot,
+    skipFile: true,
+  });
 
-  log(`${existingParentPlan ? 'Updated' : 'Created'} merged plan ${parentPlan.id}`);
+  log(`${existingParentPlan ? 'Updated' : 'Created'} merged plan ${writtenPlan.id}`);
   if (hierarchicalData.childIssues.length > 0) {
     log(`Merged ${hierarchicalData.childIssues.length} subissue(s) into the parent plan.`);
   }
 
-  if (options.parent !== undefined && parentPlanId !== undefined) {
-    await updateParentPlanDependencies(repoRoot, options.parent, parentPlanId);
+  if (options.parent !== undefined) {
+    await updateParentPlanDependencies(repoRoot, options.parent, writtenPlan.id);
   }
 
-  return { successCount: 1, parentPlanId };
+  return { successCount: 1, parentPlanId: writtenPlan.id };
 }
 
 /**
@@ -807,16 +808,16 @@ export async function importSingleIssue(
   addBlockingIssueDependencies(stubPlan, issueData.issue.blockedBy, allPlans);
 
   // Write the plan to DB only (no file)
-  await writePlanFile(null, stubPlan, { cwdForIdentity: repoRoot });
+  const { id: createdId } = await writePlanFile(null, stubPlan, { cwdForIdentity: repoRoot });
 
-  log(`Created plan ${newId}`);
+  log(`Created plan ${createdId}`);
 
   // Update parent plan dependencies if parent option was provided
   if (options.parent !== undefined) {
-    await updateParentPlanDependencies(repoRoot, options.parent, newId);
+    await updateParentPlanDependencies(repoRoot, options.parent, createdId);
   }
 
-  return { success: true, planId: newId };
+  return { success: true, planId: createdId };
 }
 
 function resolveHierarchicalImportMode(

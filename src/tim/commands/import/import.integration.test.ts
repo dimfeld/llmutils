@@ -82,7 +82,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
 }));
 
@@ -260,7 +259,7 @@ describe('handleImportCommand Integration Tests', () => {
     gitRootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-import-int-'));
 
     // Mock common dependencies
-    vi.mocked(writePlanFile).mockResolvedValue(undefined);
+    vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as never);
     vi.mocked(getMaxNumericPlanId).mockResolvedValue(5);
     vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 

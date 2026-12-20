@@ -8,7 +8,7 @@ import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
 import { resolveProjectContext } from '../plan_materialize.js';
-import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '../test_title_server.js';
 import { createPlanTool } from './create_plan.js';
 import type { ToolContext } from './context.js';
@@ -26,7 +26,6 @@ describe('createPlanTool references', () => {
   beforeEach(async () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
-    setApplyBatchOperationHookForTesting(null);
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-create-plan-test-'));
     tasksDir = path.join(tempDir, 'tasks');
@@ -45,7 +44,6 @@ describe('createPlanTool references', () => {
   afterEach(async () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
-    setApplyBatchOperationHookForTesting(null);
     if (tempDir) {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
@@ -115,15 +113,11 @@ describe('createPlanTool references', () => {
     await expect(fs.access(tasksDir)).rejects.toThrow();
   });
 
-  test('sync-enabled main node preserves previewed numeric ID without self-renumbering', async () => {
+  test('preserves previewed numeric ID without self-renumbering', async () => {
     await seedPlan({ id: 10, title: 'Existing Plan', goal: 'Seed' });
     context.config = {
       ...config,
-      sync: {
-        role: 'main',
-        nodeId: 'main-create-tool-test',
-        allowedNodes: [],
-      },
+      nodeId: 'main-create-tool-test',
     } as TimConfig;
 
     const result = await createPlanTool(
@@ -213,11 +207,7 @@ describe('createPlanTool references', () => {
       dependencies: [],
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 1) {
-        throw new Error('injected create plan batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 1, 'injected create plan batch failure');
 
     await expect(
       createPlanTool(
@@ -232,7 +222,6 @@ describe('createPlanTool references', () => {
       )
     ).rejects.toThrow('injected create plan batch failure');
 
-    setApplyBatchOperationHookForTesting(null);
     const { plan: parentPlan } = await resolvePlanByNumericId(1, tempDir);
     expect(parentPlan.status).toBe('done');
     expect(parentPlan.dependencies ?? []).toEqual([]);

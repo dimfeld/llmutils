@@ -8,7 +8,7 @@ import { getAssignmentEntry, type AssignmentEntry } from '$tim/db/assignment.js'
 import type { PlanSchema } from '$tim/planSchema.js';
 import {
   listArtifactsForPlanUuid,
-  type PlanArtifactWithTransferState,
+  type PlanArtifactWithFileState,
 } from '$tim/artifacts/service.js';
 import { getPrStatusByUrls, getPrStatusForPlan } from '$tim/db/pr_status.js';
 import { isWorkCompleteStatus, normalizePlanStatus } from '$tim/plans/plan_state_utils.js';
@@ -205,7 +205,7 @@ export interface PlanDetail extends EnrichedPlan {
   basePlanResolutionWarning: BasePlanResolutionWarning | null;
   prStatuses: PrStatusDetailWithRequiredChecks[];
   reviewIssues: PlanSchema['reviewIssues'];
-  artifacts: PlanArtifactWithTransferState[];
+  artifacts: PlanArtifactWithFileState[];
   /** The newest proof result. Null when the plan has no proof run and no proof artifact. */
   proofSummary: ProofSummary | null;
 }
@@ -217,15 +217,8 @@ export interface PlanDetailPrSummary {
 
 /** Artifact fields rendered by the plan-detail artifact list. */
 export type PlanDetailArtifact = Pick<
-  PlanArtifactWithTransferState,
-  | 'uuid'
-  | 'filename'
-  | 'mimeType'
-  | 'size'
-  | 'message'
-  | 'deletedAt'
-  | 'createdAt'
-  | 'transferState'
+  PlanArtifactWithFileState,
+  'uuid' | 'filename' | 'mimeType' | 'size' | 'message' | 'deletedAt' | 'createdAt' | 'fileExists'
 >;
 
 /** Browser-facing plan detail with heavyweight nested records reduced to display fields. */

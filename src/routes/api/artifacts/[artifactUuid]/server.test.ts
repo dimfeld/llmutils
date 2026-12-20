@@ -8,10 +8,7 @@ import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { insertArtifact } from '$tim/db/artifact.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import {
-  upsertCanonicalPlanInTransaction,
-  upsertProjectionPlanInTransaction,
-} from '$tim/db/plan.js';
+import { upsertPlanInTransaction } from '$tim/db/plan.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
@@ -46,10 +43,7 @@ describe('/api/artifacts/[artifactUuid] GET', () => {
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = {
-      sync: {
-        nodeId: 'download-route-node',
-        mainUrl: 'http://127.0.0.1:9',
-      },
+      nodeId: 'download-route-node',
     };
     const project = getOrCreateProject(currentDb, 'repo-artifact-download', {
       uuid: PROJECT_UUID,
@@ -64,8 +58,7 @@ describe('/api/artifacts/[artifactUuid] GET', () => {
       revision: 1,
       forceOverwrite: true,
     };
-    upsertCanonicalPlanInTransaction(currentDb, project.id, plan);
-    upsertProjectionPlanInTransaction(currentDb, project.id, plan);
+    upsertPlanInTransaction(currentDb, project.id, plan);
   });
 
   afterEach(() => {
@@ -484,40 +477,6 @@ describe('/api/artifacts/[artifactUuid] GET', () => {
     expect(response.status).toBe(409);
     const body = await response.json();
     expect(body).toMatchObject({ error: 'file_missing' });
-  });
-
-  test('enqueues a download transfer when local file is missing and sync is configured', async () => {
-    const uuid = '82000000-0000-4000-8000-000000000001';
-
-    insertArtifact(currentDb, {
-      uuid,
-      planUuid: PLAN_UUID,
-      projectUuid: PROJECT_UUID,
-      filename: 'needs-transfer.txt',
-      mimeType: 'text/plain',
-      size: 10,
-      sha256: 'transferetag',
-      storagePath: '/nonexistent/path/needs-transfer.txt',
-    });
-
-    await GET({
-      params: { artifactUuid: uuid },
-      request: makeRequest(uuid),
-      url: makeUrl(uuid),
-    } as never);
-
-    await vi.waitFor(() => {
-      const row = currentDb
-        .prepare(
-          `
-            SELECT status, direction
-            FROM artifact_transfer
-            WHERE artifact_uuid = ?
-          `
-        )
-        .get(uuid) as { status: string; direction: string } | null;
-      expect(row).toMatchObject({ status: 'pending', direction: 'download' });
-    });
   });
 
   test('streams actual file content on 200', async () => {

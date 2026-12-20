@@ -44,10 +44,6 @@ vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
   clearReviewIssues: vi.fn(),
 }));
 
-vi.mock('$lib/remote/sync_status.remote.js', () => ({
-  getPlanSyncStatus: vi.fn(() => ({ current: null })),
-}));
-
 vi.mock('./PrStatusSection.svelte', () => ({
   default: () => '',
 }));

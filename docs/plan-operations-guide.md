@@ -1,0 +1,227 @@
+# Plan Operations Guide
+
+This guide tells how `tim` changes plans, tasks, project settings, projects, and artifacts in its database, and how to add or change such a write. These changes go through the operation engine. Do not add direct SQL for them in a command handler.
+
+The code is in `src/tim/sync/`, and many names contain `sync`. The names are older than the removal of the sync between machines. `tim sync` saves the edits of materialized plan files. It also uses this engine.
+
+## Operation Flow
+
+1. CLI, web, or MCP code calls a `write*` function or a batch from `beginSyncBatch()` in `src/tim/sync/write_router.ts`.
+2. The router builds the operations and applies them at once with `applyOperation()` or `applyBatch()` in `src/tim/sync/apply.ts`. There is one write mode. An old `sync:` config section has no effect on it.
+3. The engine writes the tables of the entity (`plan`, `plan_task`, `plan_dependency`, `plan_tag`, `plan_artifact`, or `project_setting`), the tombstones, and the operation log. Each entity has one table. No other table has a copy of it.
+
+### Each Write Is Atomic
+
+A write is one operation or one batch. The engine does all its work in one immediate transaction. An immediate transaction takes the write lock at its start, so writes of different processes run one after the other. The order in which the operations were built has no effect.
+
+The steps in the transaction are:
+
+1. Check for a replay (see below).
+2. Run the `precondition` of the batch, if there is one. It can check state, and it can also change rows.
+3. Read the base revisions of the plans and tasks. All operations of the write compare their `baseRevision` with these values, because each operation increases the stored revision.
+4. Apply the operations, and add each one to the operation log.
+
+On any failure, all changes roll back, also the changes of the precondition and of `highest_plan_id`. Nothing about the failed write is stored. The caller can correct the cause and send the same write again.
+
+The engine can run in an open transaction of the caller. The write is then a savepoint. If it fails, only its own changes roll back. If the caller rolls back, the applied write also rolls back.
+
+### Errors
+
+The classes are in `src/tim/sync/errors.ts`.
+
+| Error                    | Cause                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SyncWriteConflictError` | The data changed after the caller read it. `reason` is `text_merge_failed`, `stale_revision`, or `deleted`. `fieldPath` names the field.   |
+| `SyncWriteRejectedError` | The write is not valid: the target never existed, a dependency cycle, or a batch of which only some operations were applied before.        |
+| `SyncValidationError`    | A `SyncWriteRejectedError` for an operation or a batch that does not agree with its schema, or that has the same operation UUID two times. |
+
+The messages are for the user, so write them in normal words. The web shows a conflict as status 409. `plan_metadata_errors.ts` does this for plan metadata, and `project_settings.remote.ts` for project settings.
+
+### Replay
+
+Each operation has a UUID, and `sync_operation.operation_uuid` is the primary key of the operation log. A caller that does not know if a write was applied can send the same write again:
+
+- If all operations of the write are in the log, the engine returns the recorded result, with `resolvedNumericPlanId`. It does not run the operations or the precondition.
+- If only some of them are in the log, the engine rejects the write.
+
+The log keeps operations for seven days, so a replay is only possible in this time.
+
+### Plan IDs
+
+1. A creator gets the ID from `reserveNextPlanId()`, which increases `project.highest_plan_id` at once. Two processes thus get different IDs.
+2. The engine keeps the requested ID. If a different plan already has this ID, the engine uses `max(MAX(plan_id), highest_plan_id) + 1`.
+3. Because of step 2, a creator must report the ID from the database, not the ID that it reserved. Use `getCreatedPlanId()`, the plan that `writePlanFile()` returns, or the writes that `writeImportedPlansToDbTransactionally()` returns.
+
+### Assignments
+
+When a `plan.set_scalar` operation changes the status to a work-complete status (`needs_review`, `review_deferred`, `reviewed`, `done`, or `cancelled`), the engine removes the assignment of the plan. A caller can keep the assignment with `applyOptions: { cleanupAssignmentsOnStatusChange: false }`. The webhook ingest does this.
+
+### Permitted Direct SQL
+
+These places change plan state without an operation. Do not add more. The comment at the top of `src/tim/sync/write_router.ts` has the same list.
+
+| Code                                                                                                                                                   | Change                                   | Reason                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------- |
+| `applyRenumberDbState()` and `restoreOriginalDbState()` in `commands/renumber.ts`                                                                      | Numeric plan IDs                         | One bulk change of many plans.              |
+| `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`          | Operations do not carry these columns.      |
+| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order                               | No operation moves a task.                  |
+| `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                             | The `preserveUpdatedAt` option.             |
+| `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID | It is the precondition of the import batch. |
+| `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                            | An operation needs a UUID.                  |
+
+## Add A New Operation
+
+Add the payload shape in `src/tim/sync/types.ts`:
+
+- Define a `Sync...PayloadSchema` and exported type.
+- Add it to `SyncOperationPayloadSchema`.
+- Add the operation string to `SyncOperationTypeSchema`.
+- Update `deriveTargetKey()`. Use the narrowest target type that represents the mutation: `project`, `plan`, `task`, or `project_setting`.
+- If the payload carries `projectUuid`, add envelope consistency validation.
+
+Add a constructor in `src/tim/sync/operations.ts`:
+
+- Use `buildEnvelope()` so operation UUIDs, origin node IDs, target keys, and schema validation stay consistent.
+- Generate entity UUIDs in the constructor when the operation creates entities.
+
+Route writes through `src/tim/sync/write_router.ts`:
+
+- Prefer `defineProjectOperationRoutes()` for plan-scoped operations that fit the existing shape.
+- Use a custom `write*` wrapper only when the payload does not have the standard `(projectUuid, input)` signature.
+- Commands should call router helpers, not `applyOperation()` or DB helpers directly.
+
+Update metadata in `src/tim/sync/operation_metadata.ts`:
+
+- Add the base-revision target to `BASE_REVISION_TARGETS`.
+
+## Add A New Plan Scalar
+
+Most new plan state is a new field on `plan.set_scalar`, not a new operation.
+`structuralReviewAt` (migration v50) and `lessonsAppliedAt` are the worked
+examples — follow either end to end. The touch points:
+
+1. `PlanSchema` in `src/tim/planSchema.ts`, plus the regenerated public JSON
+   schema (`schema/tim-plan-schema.json`, via `scripts/update-json-schemas.ts`).
+2. Migration adding the column to `plan`, using the guarded `afterUp`
+   `ALTER TABLE` pattern.
+3. `PlanRow`, `writePlanStateInTransaction()` (the engine uses it),
+   `upsertPlanInTransaction()`, and `planWriteValues()` in `src/tim/db/plan.ts`;
+   `planRowToSchemaInput` in `src/tim/plans_db.ts`.
+4. `EDITABLE_PLAN_FIELDS` and `diffPlanFields()` in `src/tim/plan_materialize.ts`.
+   A field missing here is **silently dropped** from plan-file edits, so cover it
+   with a materialize round-trip test for both a set value and null.
+5. The `plan.set_scalar` field enum and `validatePlanSetScalarFieldValue()` in
+   `src/tim/sync/types.ts`, the snapshot type, schema, `toPlanRow()`, and
+   `loadPlanSnapshot()` in `src/tim/sync/snapshots.ts`,
+   `operation_metadata.ts`, and `apply_operation.ts` / `operation_fold.ts`. The
+   exhaustive `never` switch in the validator surfaces the enum sites at compile
+   time — use `bun run check` as the completeness check for those, and this list
+   for the rest.
+6. Any code that snapshots a plan row for rollback, such as the renumber
+   rollback in `src/tim/commands/renumber.ts`. A field missed there is silently
+   cleared by a rollback instead of restored.
+
+**Validate operations with the same schema that plan validation uses.** For
+timestamps that means `planTimestampSchema` from `src/tim/planSchema.ts`, not the
+looser `SyncIsoTimestampSchema`, which also accepts a UTC offset. Every write
+path for a column — the `plan.set_scalar` validator, the plan payload schema, and
+the snapshot schema — must enforce the same contract. If an
+operation accepts a value that plan validation later rejects, every later write
+to that plan fails.
+
+## Apply
+
+The apply code lives in `src/tim/sync/apply_operation.ts` and shared plan semantics live in `src/tim/sync/operation_fold.ts`.
+
+- Plan and task mutations should usually be implemented in `operation_fold.ts` against the adapter interface.
+- Project or project-setting mutations may be implemented directly in `apply_operation.ts` when they are outside plan state.
+- `operation_fold.ts` reports a problem with `applyOperationToPrecondition()` and a code. `toWriteError()` in `apply_operation.ts` changes the code into a conflict or a rejection. Add the text for a new conflict in `describeConflict()`.
+- An operation on a deleted plan, task, or artifact is a conflict with the reason `deleted`. `findDeletedTarget()` finds it with the tombstones. Deletion of a plan or a task that is already deleted succeeds and changes nothing.
+- A hard-deleted artifact UUID cannot be attached again. Its tombstone stays.
+
+`DbPlanAdapter` in `src/tim/sync/db_plan_adapter.ts` reads and writes the plan rows.
+
+- `flush()` writes each plan that the operation changed. It loads and writes all columns, so a column that operations do not carry, such as `base_commit`, keeps its value.
+- `flush()` updates the rows of the plan and its tasks. It does not delete and insert them, because other tables refer to these rows with `ON DELETE CASCADE`: artifacts, PR links, and more. `db_plan_adapter.test.ts` does each operation on a plan with such rows.
+- Each operation increases the revision of a changed plan or task one time.
+- `onPlanDeleted()` removes the references of other plans to the deleted plan: dependencies, parent, and base plan. Add a new reference column there.
+- `applyProjectSetting()` writes project settings, and `applyArtifactOperationToDb()` writes artifacts.
+
+### Conflict Semantics
+
+Do not treat every revision mismatch as a conflict. A plan revision advances for
+changes to any field, list, or task, so the revision alone does not prove that
+two operations overlap.
+
+- `plan.set_scalar` uses last-writer-wins ordering. The order of the operation
+  log is the deterministic order.
+- `plan.patch_text` and `plan.update_task_text` use their `base` and `new`
+  values for a three-way merge. A stale revision is allowed when the patch
+  applies cleanly to the current value. Create a conflict only when the text
+  changes overlap and the patch cannot apply.
+  - If the exact merge fails, `mergeText()` tries the merge again without
+    trailing whitespace. Plan file parsers remove trailing whitespace, so the
+    base from a materialized file can differ from an older stored value only at
+    the end.
+  - Store new plan details without trailing whitespace. The operation
+    constructors use `normalizePlanDetails()` on the new value. Do not normalize
+    `base`, and do not normalize received operations during apply.
+- `plan.set_parent` may proceed across an unrelated revision change when the
+  current parent still matches `previousParentUuid`.
+- Destructive or identity-sensitive operations, such as task removal and plan
+  deletion, keep strict revision checks where the payload has no semantic
+  pre-state that can prove the operation is safe.
+
+- A project setting write compares `baseRevision` with the revision of the setting.
+  A write of the value that the setting already has is not a conflict.
+
+### Conflicts In Plan Files
+
+`syncMaterializedPlan()` compares the plan file with its shadow file, and sends
+all edits of the file in one batch. If one edit conflicts, no edit is applied.
+The plan file and the shadow file do not change, and the error names the plan,
+the field, and the two files. A command that syncs the file first, such as
+`tim set`, stops before its own change and before it writes the file again.
+
+The user has three options:
+
+- Put the shadow text back at the place that conflicts, and sync again. The
+  other edits are then applied, and the file gets the text of the database.
+- Run `tim sync <planId> --force` to replace the plan in the database with the
+  file.
+- Run `tim materialize <planId>` to discard the edits of the file.
+
+## Operation Log Retention
+
+The table `sync_operation` has one row for each applied operation. The log is for replay and for diagnosis. It is not the source of the plan data.
+
+The web server deletes the rows that are older than seven days (`OPERATION_LOG_RETENTION_MS`) when it starts and then each hour. `startOperationLogPruner()` in `src/tim/sync/retention.ts` does this work. It finds the rows with the index on `applied_at`. Each run deletes at most 20 batches of 500 rows, each in its own transaction. When more rows are left, the next run starts after 1 second.
+
+`sync_tombstone` rows have no age limit.
+
+## Snapshots
+
+`src/tim/sync/snapshots.ts` loads the full state of a project, plan, task, or project setting, and merges such a state into a database.
+
+- `loadSnapshot()` must return a snapshot for each target key of an operation.
+- `EntitySnapshotSchema` must validate the new snapshot type.
+- `mergeSnapshot()` must write the snapshot to the tables, with the revisions of the snapshot.
+- A reference to a plan that has a tombstone is not written. Thus a merge of a deleted plan removes the references of other plans to it.
+- The merge keeps the local-only fields, which are not in a snapshot: `base_commit`, `base_change_id`, `docs_updated_at`, `lessons_applied_at`, and review issues with severity `note`.
+- The merge does not refresh materialized plan files. It returns the UUIDs of the plans that can have changes, so that the caller can do this.
+- Deletion operations need a deleted/never-existed snapshot path.
+
+## Tests To Add
+
+At minimum, add focused tests in:
+
+- `src/tim/sync/types.test.ts` for schema and target-key behavior.
+- `src/tim/sync/operations.test.ts` for constructor round trips.
+- `src/tim/sync/apply.test.ts` for the result of the operation and its conflicts.
+- `src/tim/sync/apply_atomicity.test.ts` for rollback and replay, if the operation changes a new table.
+- `src/tim/sync/snapshots.test.ts` for snapshot load and merge.
+- Command tests when adding CLI or web entry points.
+
+A failed write must leave no row behind, also not in `sync_operation`. To make a write fail after its first operations changed rows, use `failOperationAtIndex()` in `src/tim/sync/failing_write.test-helpers.ts`.
+
+Run targeted tests first, then `bun run check` and the relevant broader test suite.

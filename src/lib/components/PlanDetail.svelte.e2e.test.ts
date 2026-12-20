@@ -44,10 +44,6 @@ vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
   clearReviewIssues: vi.fn(),
 }));
 
-vi.mock('$lib/remote/sync_status.remote.js', () => ({
-  getPlanSyncStatus: vi.fn(() => ({ current: null })),
-}));
-
 vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
   updatePlanMetadata: vi.fn(),
   queuePlanForAutoRun: vi.fn(),
@@ -194,7 +190,7 @@ function makeArtifact(deletedAt: string | null): PlanDetail['artifacts'][number]
     createdAt: '2026-03-18T10:00:00.000Z',
     updatedAt: '2026-03-18T10:00:00.000Z',
     revision: 1,
-    transferState: null,
+    fileExists: true,
   };
 }
 

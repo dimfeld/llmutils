@@ -1,10 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
-// Canonical helpers write the main-node-confirmed mirror table and require an
-// explicit revision from that canonical source. Projection helpers write the
-// user-visible working table and keep the legacy local revision bump behavior.
-// Sync-aware code must route writes through sync/write_router.ts.
+// Code that changes a setting must route writes through sync/write_router.ts.
 
 export interface ProjectSetting {
   project_id: number;
@@ -22,9 +19,6 @@ export interface ProjectSettingWithMetadata {
   updatedByNode: string | null;
 }
 
-type ProjectSettingTable = 'project_setting' | 'project_setting_canonical';
-type RevisionWriteMode = 'auto' | 'explicit';
-
 function canonicalJsonStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalJsonStringify(item)).join(',')}]`;
@@ -40,146 +34,65 @@ function canonicalJsonStringify(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function getProjectSettingRow(
-  db: Database,
-  table: ProjectSettingTable,
-  projectId: number,
-  setting: string
-): ProjectSetting | null {
-  return (
-    (db
-      .prepare(
-        `
-          SELECT project_id, setting, value, revision, updated_at, updated_by_node
-          FROM ${table}
-          WHERE project_id = ? AND setting = ?
-        `
-      )
-      .get(projectId, setting) as ProjectSetting | null) ?? null
-  );
-}
-
-export function writeProjectionProjectSettingRow(
+/**
+ * Writes a setting, if the value or the metadata is different. Without a revision in the options,
+ * the revision increases by one. Returns true if the row changed.
+ */
+export function setProjectSetting(
   db: Database,
   projectId: number,
   setting: string,
   value: unknown,
-  options: { revision?: number; updatedByNode?: string | null } = {}
-): boolean {
-  return writeProjectSettingRow(
-    db,
-    'project_setting',
-    projectId,
-    setting,
-    value,
-    options,
-    typeof options.revision === 'number' ? 'explicit' : 'auto'
-  );
-}
-
-export function writeCanonicalProjectSettingRow(
-  db: Database,
-  projectId: number,
-  setting: string,
-  value: unknown,
-  options: { revision: number; updatedAt?: string | null; updatedByNode?: string | null }
-): boolean {
-  return writeProjectSettingRow(
-    db,
-    'project_setting_canonical',
-    projectId,
-    setting,
-    value,
-    options,
-    'explicit'
-  );
-}
-
-function writeProjectSettingRow(
-  db: Database,
-  table: ProjectSettingTable,
-  projectId: number,
-  setting: string,
-  value: unknown,
-  options: { revision?: number; updatedAt?: string | null; updatedByNode?: string | null } = {},
-  revisionMode: RevisionWriteMode
+  options: { revision?: number; updatedAt?: string | null; updatedByNode?: string | null } = {}
 ): boolean {
   if (value === undefined) {
     throw new Error('Cannot set a project setting to undefined. Use deleteProjectSetting instead.');
   }
-  if (revisionMode === 'explicit' && typeof options.revision !== 'number') {
-    throw new Error('Explicit project setting writes require a revision');
-  }
-
-  const nextValueJson = JSON.stringify(value);
   const updatedByNode = options.updatedByNode ?? null;
-  const updatedAtSql = options.updatedAt === undefined ? SQL_NOW_ISO_UTC : '?';
-  const nextRevision = revisionMode === 'explicit' ? options.revision! : 1;
-  const existing = getProjectSettingRow(db, table, projectId, setting);
+  const existing = getProjectSettingWithMetadata(db, projectId, setting);
   if (
     existing &&
-    canonicalJsonStringify(JSON.parse(existing.value)) === canonicalJsonStringify(value) &&
-    existing.updated_by_node === updatedByNode &&
-    (options.updatedAt === undefined || existing.updated_at === options.updatedAt) &&
-    (revisionMode === 'auto' || existing.revision === nextRevision)
+    canonicalJsonStringify(existing.value) === canonicalJsonStringify(value) &&
+    existing.updatedByNode === updatedByNode &&
+    (options.updatedAt === undefined || existing.updatedAt === options.updatedAt) &&
+    (options.revision === undefined || existing.revision === options.revision)
   ) {
     return false;
   }
 
   db.prepare(
     `
-      INSERT INTO ${table} (
+      INSERT INTO project_setting (
         project_id,
         setting,
         value,
         revision,
         updated_at,
         updated_by_node
-      ) VALUES (?, ?, ?, ?, ${updatedAtSql}, ?)
+      ) VALUES (?, ?, ?, ?, ${options.updatedAt === undefined ? SQL_NOW_ISO_UTC : '?'}, ?)
       ON CONFLICT(project_id, setting) DO UPDATE SET
         value = excluded.value,
-        revision = ${revisionMode === 'explicit' ? 'excluded.revision' : `${table}.revision + 1`},
+        revision = excluded.revision,
         updated_at = excluded.updated_at,
         updated_by_node = excluded.updated_by_node
     `
   ).run(
     projectId,
     setting,
-    nextValueJson,
-    nextRevision,
+    JSON.stringify(value),
+    options.revision ?? (existing?.revision ?? 0) + 1,
     ...(options.updatedAt === undefined ? [] : [options.updatedAt]),
     updatedByNode
   );
   return true;
 }
 
-export function deleteProjectionProjectSettingRow(
-  db: Database,
-  projectId: number,
-  setting: string
-): boolean {
-  return deleteProjectSettingRow(db, 'project_setting', projectId, setting);
-}
-
-export function deleteCanonicalProjectSettingRow(
-  db: Database,
-  projectId: number,
-  setting: string
-): boolean {
-  return deleteProjectSettingRow(db, 'project_setting_canonical', projectId, setting);
-}
-
-function deleteProjectSettingRow(
-  db: Database,
-  table: ProjectSettingTable,
-  projectId: number,
-  setting: string
-): boolean {
-  const result = db
-    .prepare(`DELETE FROM ${table} WHERE project_id = ? AND setting = ?`)
-    .run(projectId, setting);
-
-  return result.changes > 0;
+export function deleteProjectSetting(db: Database, projectId: number, setting: string): boolean {
+  return (
+    db
+      .prepare('DELETE FROM project_setting WHERE project_id = ? AND setting = ?')
+      .run(projectId, setting).changes > 0
+  );
 }
 
 export function getProjectSetting(db: Database, projectId: number, setting: string): unknown {
@@ -265,63 +178,4 @@ export function getProjectSettingsWithMetadata(
   }
 
   return settings;
-}
-
-/**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper writes projection state and mirrors it to canonical for local/main
- * setup paths where canonical and projection are equivalent.
- */
-export function setProjectSetting(
-  db: Database,
-  projectId: number,
-  setting: string,
-  value: unknown,
-  options: { updatedByNode?: string | null } = {}
-): void {
-  const setInTransaction = db.transaction(
-    (
-      nextProjectId: number,
-      nextSetting: string,
-      nextValue: unknown,
-      updatedByNode: string | null
-    ): void => {
-      writeProjectionProjectSettingRow(db, nextProjectId, nextSetting, nextValue, {
-        updatedByNode,
-      });
-      const row = getProjectSettingRow(db, 'project_setting', nextProjectId, nextSetting);
-      if (row) {
-        writeCanonicalProjectSettingRow(
-          db,
-          nextProjectId,
-          nextSetting,
-          JSON.parse(row.value) as unknown,
-          {
-            revision: row.revision,
-            updatedAt: row.updated_at,
-            updatedByNode: row.updated_by_node,
-          }
-        );
-      }
-    }
-  );
-
-  setInTransaction.immediate(projectId, setting, value, options.updatedByNode ?? null);
-}
-
-/**
- * @deprecated Sync-aware code MUST go through write_router.ts. This legacy
- * helper deletes projection state and mirrors the deletion to canonical for
- * local/main setup paths where canonical and projection are equivalent.
- */
-export function deleteProjectSetting(db: Database, projectId: number, setting: string): boolean {
-  const deleteInTransaction = db.transaction(
-    (nextProjectId: number, nextSetting: string): boolean => {
-      const changed = deleteProjectionProjectSettingRow(db, nextProjectId, nextSetting);
-      deleteCanonicalProjectSettingRow(db, nextProjectId, nextSetting);
-      return changed;
-    }
-  );
-
-  return deleteInTransaction.immediate(projectId, setting);
 }

@@ -330,7 +330,7 @@ describe('createPlanFromWeb', () => {
       priority: 'medium',
       simple: 0,
     });
-    expect(syncOperationRows()).toEqual([{ operation_type: 'plan.create', status: 'applied' }]);
+    expect(syncOperationRows()).toEqual([{ operation_type: 'plan.create' }]);
   });
 
   test('generates a title from the goal and details when the title is blank', async () => {
@@ -523,10 +523,10 @@ describe('createPlanFromWeb', () => {
     });
   }
 
-  function syncOperationRows(): Array<{ operation_type: string; status: string }> {
+  function syncOperationRows(): Array<{ operation_type: string }> {
     return db
-      .query<{ operation_type: string; status: string }, []>(
-        'SELECT operation_type, status FROM sync_operation ORDER BY local_sequence'
+      .query<{ operation_type: string }, []>(
+        'SELECT operation_type FROM sync_operation ORDER BY rowid'
       )
       .all();
   }
@@ -750,11 +750,7 @@ describe('updatePlanMetadataFromWeb', () => {
     expect(
       getPlanDependenciesByUuid(db, planUuid).map((dependency) => dependency.depends_on_uuid)
     ).toEqual([oldDependencyUuid]);
-    expect(syncOperationRows()).toEqual([
-      { operation_type: 'plan.patch_text', status: 'rejected' },
-      { operation_type: 'plan.add_dependency', status: 'rejected' },
-      { operation_type: 'plan.remove_dependency', status: 'rejected' },
-    ]);
+    expect(syncOperationRows()).toEqual([]);
   });
 
   test('rejects invalid references before writing', async () => {
@@ -870,10 +866,10 @@ describe('updatePlanMetadataFromWeb', () => {
     return row?.count ?? 0;
   }
 
-  function syncOperationRows(): Array<{ operation_type: string; status: string }> {
+  function syncOperationRows(): Array<{ operation_type: string }> {
     return db
-      .query<{ operation_type: string; status: string }, []>(
-        'SELECT operation_type, status FROM sync_operation ORDER BY local_sequence'
+      .query<{ operation_type: string }, []>(
+        'SELECT operation_type FROM sync_operation ORDER BY rowid'
       )
       .all();
   }

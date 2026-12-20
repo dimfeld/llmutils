@@ -30,14 +30,14 @@ import { readPlanFile, resolvePlanByNumericId, writePlanFile } from '../plans.js
 import { handleSetCommand } from './set.js';
 import type { PlanSchema } from '../planSchema.js';
 import type { TimConfig } from '../configSchema.js';
-import { materializePlan } from '../plan_materialize.js';
+import { getShadowPlanPath, materializePlan } from '../plan_materialize.js';
 import { log, warn, error } from '../../logging.js';
 import { removeAssignment } from '../db/assignment.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
-import { getPlanByPlanId } from '../db/plan.js';
+import { getPlanByPlanId, getPlanByUuid } from '../db/plan.js';
 import { resolveProjectContext } from '../plan_materialize.js';
-import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 
 const logSpy = vi.mocked(log);
 const warnSpy = vi.mocked(warn);
@@ -56,7 +56,6 @@ describe('tim set command', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
 
     tempDir = await mkdtemp(path.join(tmpdir(), 'tim-set-test-'));
     tasksDir = path.join(tempDir, 'tasks');
@@ -86,7 +85,6 @@ describe('tim set command', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
     if (tempDir) {
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -186,9 +184,8 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(111, tempDir)).plan;
     expect(updatedPlan.status).toBe('done');
-    expect(removeAssignmentSpy).toHaveBeenCalledTimes(1);
-    const [callArgs] = removeAssignmentSpy.mock.calls;
-    expect(callArgs[2]).toBe(updatedPlan.uuid);
+    expect(removeAssignmentSpy).toHaveBeenCalled();
+    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
   test('removes assignments when status set to cancelled', async () => {
@@ -204,9 +201,8 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(112, tempDir)).plan;
     expect(updatedPlan.status).toBe('cancelled');
-    expect(removeAssignmentSpy).toHaveBeenCalledTimes(1);
-    const [callArgs] = removeAssignmentSpy.mock.calls;
-    expect(callArgs[2]).toBe(updatedPlan.uuid);
+    expect(removeAssignmentSpy).toHaveBeenCalled();
+    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
   test('removes assignments when status set to needs_review', async () => {
@@ -222,9 +218,8 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(117, tempDir)).plan;
     expect(updatedPlan.status).toBe('needs_review');
-    expect(removeAssignmentSpy).toHaveBeenCalledTimes(1);
-    const [callArgs] = removeAssignmentSpy.mock.calls;
-    expect(callArgs[2]).toBe(updatedPlan.uuid);
+    expect(removeAssignmentSpy).toHaveBeenCalled();
+    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
   test('removes assignments when status set to review_deferred', async () => {
@@ -240,9 +235,8 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(117, tempDir)).plan;
     expect(updatedPlan.status).toBe('review_deferred');
-    expect(removeAssignmentSpy).toHaveBeenCalledTimes(1);
-    const [callArgs] = removeAssignmentSpy.mock.calls;
-    expect(callArgs[2]).toBe(updatedPlan.uuid);
+    expect(removeAssignmentSpy).toHaveBeenCalled();
+    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
   test('removes assignments when status set to reviewed', async () => {
@@ -258,13 +252,13 @@ describe('tim set command', () => {
 
     const updatedPlan = (await resolvePlanByNumericId(118, tempDir)).plan;
     expect(updatedPlan.status).toBe('reviewed');
-    expect(removeAssignmentSpy).toHaveBeenCalledTimes(1);
-    const [callArgs] = removeAssignmentSpy.mock.calls;
-    expect(callArgs[2]).toBe(updatedPlan.uuid);
+    expect(removeAssignmentSpy).toHaveBeenCalled();
+    expect(removeAssignmentSpy.mock.calls.every((args) => args[2] === updatedPlan.uuid)).toBe(true);
   });
 
   test('logs warning when assignment removal fails', async () => {
-    const planPath = await createTestPlan(113);
+    // The status does not change, so the write engine does not remove the assignment itself.
+    await createTestPlan(113, { status: 'done' });
     removeAssignmentSpy.mockImplementationOnce(() => {
       throw new Error('lock failure');
     });
@@ -1038,17 +1032,12 @@ describe('tim set command', () => {
       parent: 212,
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 1) {
-        throw new Error('injected set parent batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 1, 'injected set parent batch failure');
 
     await expect(
       handleSetCommand(214, { status: 'in_progress', parent: 213 }, globalOpts)
     ).rejects.toThrow('injected set parent batch failure');
 
-    setApplyBatchOperationHookForTesting(null);
     const child = (await resolvePlanByNumericId(214, tempDir)).plan;
     const oldParent = (await resolvePlanByNumericId(212, tempDir)).plan;
     const newParent = (await resolvePlanByNumericId(213, tempDir)).plan;
@@ -1100,6 +1089,31 @@ describe('tim set command', () => {
 
     const updatedPlanA = (await resolvePlanByNumericId(207, tempDir)).plan;
     expect(updatedPlanA.parent).toBeUndefined();
+  });
+
+  test('changes nothing when the plan file conflicts with the database', async () => {
+    await createTestPlan(562);
+    await handleSetCommand(562, { priority: 'low' }, globalOpts);
+    const planFile = await materializePlan(562, tempDir);
+    const shadowFile = getShadowPlanPath(tempDir, 562);
+    const content = await readFile(planFile, 'utf8');
+    const { title, uuid } = (await resolvePlanByNumericId(562, tempDir)).plan;
+    await writeFile(planFile, content.replace(`title: ${title}`, 'title: From the file'));
+    const readFiles = (): Promise<string[]> =>
+      Promise.all([planFile, shadowFile].map((file) => readFile(file, 'utf8')));
+    const before = await readFiles();
+    expect(before[0]).toContain('title: From the file');
+    getDatabase().prepare("UPDATE plan SET title = 'From the web' WHERE uuid = ?").run(uuid!);
+
+    await expect(handleSetCommand(562, { priority: 'high' }, globalOpts)).rejects.toThrow(
+      /The title of plan 562 changed in the same place/
+    );
+
+    expect(await readFiles()).toEqual(before);
+    expect(getPlanByUuid(getDatabase(), uuid!)).toMatchObject({
+      title: 'From the web',
+      priority: 'low',
+    });
   });
 
   test('should detect parent cycles introduced by unsynced materialized parent files', async () => {
@@ -1276,7 +1290,7 @@ describe('tim set command', () => {
     expect(row?.base_plan_uuid).toBe(basePlan.uuid);
 
     const operations = getDatabase()
-      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY local_sequence')
+      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY rowid')
       .all() as Array<{ operation_type: string; payload: string }>;
     expect(
       operations.some((operation) => {
@@ -1306,7 +1320,7 @@ describe('tim set command', () => {
     expect(row?.base_plan_uuid).toBeNull();
 
     const operations = getDatabase()
-      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY local_sequence')
+      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY rowid')
       .all() as Array<{ operation_type: string; payload: string }>;
     expect(
       operations.some((operation) => {

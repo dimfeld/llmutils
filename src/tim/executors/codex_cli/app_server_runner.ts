@@ -39,6 +39,7 @@ import {
   getCurrentSessionProcessOwner,
   type SessionLogicalExecutorLifecycle,
 } from '../../../common/session_process_control.js';
+import type { ProcessExitSignal } from '../../../common/process.js';
 import { CodexRootSteeringBridge } from './codex_root_steering_bridge.js';
 import {
   createEndSessionToolProvider,
@@ -367,7 +368,7 @@ async function executeCodexStepViaAppServerInternal(
     }, timeout);
   };
 
-  const handleUnexpectedConnectionExit = (exitCode: number, signal?: NodeJS.Signals) => {
+  const handleUnexpectedConnectionExit = (exitCode: number, signal?: ProcessExitSignal) => {
     if (connectionExitError) {
       return;
     }

@@ -1,25 +1,27 @@
 import type { Database } from 'bun:sqlite';
 
 import type { TimConfig } from '../configSchema.js';
-import { previewNextPlanId, reserveNextPlanId } from '../db/project.js';
+import { getPlanByUuid } from '../db/plan.js';
+import { reserveNextPlanId } from '../db/project.js';
 import type { ProjectContext } from '../plan_materialize.js';
 import type { PlanSchema } from '../planSchema.js';
 import { preparePlanForWrite, writePlanFile } from '../plans.js';
-import { resolveWriteMode, usesPlanIdReserve } from '../sync/write_mode.js';
 import { ensureReferences } from '../utils/references.js';
 
-/** Get the ID for a new plan, and make a plan object with the usual defaults. This writes no plan. */
+/** Reserve the ID for a new plan, and make a plan object with the usual defaults. This writes no plan. */
 export function createPlanStub(
   db: Database,
-  config: TimConfig,
   projectContext: ProjectContext,
   fields: Partial<Omit<PlanSchema, 'id'>>
 ): PlanSchema {
   const { repository, maxNumericId } = projectContext;
-  const getNextId = usesPlanIdReserve(resolveWriteMode(config))
-    ? reserveNextPlanId
-    : previewNextPlanId;
-  const { startId } = getNextId(db, repository.repositoryId, maxNumericId, 1, repository.remoteUrl);
+  const { startId } = reserveNextPlanId(
+    db,
+    repository.repositoryId,
+    maxNumericId,
+    1,
+    repository.remoteUrl
+  );
   const now = new Date().toISOString();
   return {
     id: startId,
@@ -38,6 +40,18 @@ export function createPlanStub(
     tags: [],
     ...fields,
   };
+}
+
+/**
+ * Get the ID that a new plan has in the database. The write engine gives the plan a different
+ * ID than the reserved one if another plan took that ID in the meantime.
+ */
+export function getCreatedPlanId(db: Database, planUuid: string): number {
+  const row = getPlanByUuid(db, planUuid);
+  if (!row) {
+    throw new Error(`Plan ${planUuid} was not created`);
+  }
+  return row.plan_id;
 }
 
 /** Add the references of a new plan. The map also has the new plan. */

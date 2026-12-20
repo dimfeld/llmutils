@@ -9,7 +9,6 @@ import { needArrayOrUndefined } from '../../common/cli.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
-import { getPlanByUuid } from '../db/plan.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
@@ -25,7 +24,12 @@ import {
   resolvePlanByNumericId,
   routePlanWriteIntoBatch,
 } from '../plans.js';
-import { createPlanStub, prepareNewPlan, writeNewPlan } from '../plans/new_plan.js';
+import {
+  createPlanStub,
+  getCreatedPlanId,
+  prepareNewPlan,
+  writeNewPlan,
+} from '../plans/new_plan.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { beginSyncBatch } from '../sync/write_router.js';
 import { generatePlanTitle } from '../title_generation.js';
@@ -132,7 +136,7 @@ export async function handleAddCommand(
     }
   }
 
-  const plan = createPlanStub(db, config, projectContext, {
+  const plan = createPlanStub(db, projectContext, {
     title: planTitle,
     status: options.status || 'pending',
     priority: (options.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium',
@@ -238,7 +242,7 @@ export async function handleAddCommand(
     }
 
     const routedPlans = [updatedNewPlan, ...(referencedParent ? [referencedParent] : [])];
-    const batch = await beginSyncBatch(db, config, { atomic: true });
+    const batch = await beginSyncBatch(db, config);
     const postCommitUpdates = routedPlans.flatMap((routedPlan) =>
       routePlanWriteIntoBatch(batch, db, config, projectContext.projectId, routedPlan, idToUuid)
     );
@@ -253,8 +257,7 @@ export async function handleAddCommand(
     await writeNewPlan(plan, { config, repoRoot, projectContext });
   }
 
-  // The write gives the plan a different ID if another process took this one in the meantime.
-  const createdPlanId = getPlanByUuid(db, plan.uuid!)?.plan_id ?? planId;
+  const createdPlanId = getCreatedPlanId(db, plan.uuid!);
 
   log(chalk.green('\u2713 Created plan stub:'), `plan ${createdPlanId}`);
   if (needsTitle && plan.title) {

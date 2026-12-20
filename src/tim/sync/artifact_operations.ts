@@ -1,10 +1,8 @@
 import * as path from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { removeArtifactFile, resolveArtifactPath } from '../artifacts/storage.js';
-import type { PlanArtifact } from '../artifacts/types.js';
-import { recordSyncTombstone } from './conflicts.js';
-import type { Mutation } from './apply_shared.js';
-import { validationError } from './apply_shared.js';
+import { SyncWriteConflictError, SyncWriteRejectedError } from './errors.js';
+import { hasSyncTombstone, recordSyncTombstone } from './tombstones.js';
 import type { SyncOperationEnvelope, SyncOperationPayload } from './types.js';
 
 export type ArtifactOperationPayload = Extract<
@@ -37,7 +35,6 @@ export interface ArtifactSnapshotRow {
 export interface ArtifactTombstoneSnapshotRow {
   artifactUuid: string;
   deletedAt: string;
-  deletedBySequenceId?: number;
 }
 
 interface ArtifactDbRow {
@@ -56,7 +53,7 @@ interface ArtifactDbRow {
   revision: number;
 }
 
-export function rowToArtifactSnapshot(row: ArtifactDbRow): ArtifactSnapshotRow {
+function rowToArtifactSnapshot(row: ArtifactDbRow): ArtifactSnapshotRow {
   return {
     uuid: row.uuid,
     planUuid: row.plan_uuid,
@@ -79,7 +76,7 @@ export function listArtifactSnapshotsForPlan(
   planUuid: string
 ): ArtifactSnapshotRow[] {
   const rows = db
-    .prepare('SELECT * FROM plan_artifact_canonical WHERE plan_uuid = ? ORDER BY created_at, uuid')
+    .prepare('SELECT * FROM plan_artifact WHERE plan_uuid = ? ORDER BY created_at, uuid')
     .all(planUuid) as ArtifactDbRow[];
   return rows.map(rowToArtifactSnapshot);
 }
@@ -91,24 +88,21 @@ export function listArtifactTombstonesForPlan(
   const rows = db
     .prepare(
       `
-        SELECT t.entity_key, t.deleted_at, s.sequence
-        FROM sync_tombstone t
-        LEFT JOIN sync_sequence s ON s.operation_uuid = t.deletion_operation_uuid
-        WHERE t.entity_type = 'plan_artifact'
-          AND t.plan_uuid = ?
-        ORDER BY t.deleted_at, t.entity_key
+        SELECT entity_key, deleted_at
+        FROM sync_tombstone
+        WHERE entity_type = 'plan_artifact'
+          AND plan_uuid = ?
+        ORDER BY deleted_at, entity_key
       `
     )
     .all(planUuid) as Array<{
     entity_key: string;
     deleted_at: string;
-    sequence: number | null;
   }>;
 
   return rows.map((row) => ({
     artifactUuid: row.entity_key,
     deletedAt: row.deleted_at,
-    deletedBySequenceId: row.sequence ?? undefined,
   }));
 }
 
@@ -117,143 +111,105 @@ export function replaceArtifactsForPlanSnapshot(
   planUuid: string,
   artifacts: ArtifactSnapshotRow[]
 ): void {
-  // Snapshot merge reconciles both canonical and visible projection rows. A
-  // later projection rebuild layers still-active local artifact ops on top.
-  // Reconcile in place so unchanged projection rows do not cascade-delete
-  // local artifact_transfer state.
-  const localizedArtifacts = artifacts.map(localizeArtifactStoragePath);
-  reconcileArtifactRowsForPlan(db, 'plan_artifact_canonical', planUuid, localizedArtifacts);
-  reconcileArtifactRowsForPlan(db, 'plan_artifact', planUuid, localizedArtifacts);
-}
+  const existingRows = db
+    .prepare('SELECT uuid, storage_path FROM plan_artifact WHERE plan_uuid = ?')
+    .all(planUuid) as Array<{ uuid: string; storage_path: string }>;
+  const incomingUuids = new Set(artifacts.map((artifact) => artifact.uuid));
+  const removedStoragePaths: string[] = [];
 
-export function resetArtifactProjectionFromCanonical(db: Database, planUuid: string): void {
-  const rows = db
-    .prepare('SELECT * FROM plan_artifact_canonical WHERE plan_uuid = ? ORDER BY created_at, uuid')
-    .all(planUuid) as ArtifactDbRow[];
-  const artifacts = rows.map((row) => localizeArtifactStoragePath(rowToArtifactSnapshot(row)));
-  reconcileArtifactRowsForPlan(db, 'plan_artifact', planUuid, artifacts);
+  for (const existing of existingRows) {
+    if (!incomingUuids.has(existing.uuid)) {
+      db.prepare('DELETE FROM plan_artifact WHERE uuid = ?').run(existing.uuid);
+      if (hasSyncTombstone(db, 'plan_artifact', existing.uuid)) {
+        removedStoragePaths.push(existing.storage_path);
+      }
+    }
+  }
+
+  for (const artifact of artifacts) {
+    upsertArtifactRow(db, localizeArtifactStoragePath(artifact));
+  }
+  scheduleArtifactFileRemoval(db, removedStoragePaths);
 }
 
 export function applyArtifactOperationToDb(
   db: Database,
-  envelope: SyncOperationEnvelope & { op: ArtifactOperationPayload },
-  options: {
-    recordTombstone?: boolean;
-    allowMissingPlan?: boolean;
-    projectionOnly?: boolean;
-  } = {}
-): Mutation[] {
-  const tombstone = db
-    .prepare('SELECT entity_key FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
-    .get('plan_artifact', envelope.op.artifactUuid) as { entity_key: string } | null;
-  if (tombstone && envelope.op.type !== 'plan_artifact.hard_delete') {
-    if (options.projectionOnly) {
-      return [];
-    }
-    throw validationError(envelope, 'Operation targets a tombstoned artifact');
+  envelope: SyncOperationEnvelope & { op: ArtifactOperationPayload }
+): void {
+  const { op } = envelope;
+  if (
+    op.type !== 'plan_artifact.hard_delete' &&
+    hasSyncTombstone(db, 'plan_artifact', op.artifactUuid)
+  ) {
+    throw new SyncWriteConflictError(
+      `The artifact ${op.artifactUuid} was permanently deleted, so this change was not applied.`,
+      {
+        operationUuid: envelope.operationUuid,
+        targetKey: envelope.targetKey,
+        operationType: op.type,
+        reason: 'deleted',
+      }
+    );
+  }
+  if (!db.prepare('SELECT 1 FROM plan WHERE uuid = ?').get(op.planUuid)) {
+    throw rejected(envelope, `Unknown plan ${op.planUuid}`);
   }
 
-  const plan = db.prepare('SELECT revision FROM plan WHERE uuid = ?').get(envelope.op.planUuid) as {
-    revision: number;
-  } | null;
-  if (!plan) {
-    if (options.allowMissingPlan) {
-      return [];
-    }
-    throw validationError(envelope, `Unknown plan ${envelope.op.planUuid}`);
-  }
-  const mode: ArtifactApplyMode = options.projectionOnly
-    ? 'projection'
-    : 'canonical_and_projection';
-
-  let changed = false;
-  switch (envelope.op.type) {
+  switch (op.type) {
     case 'plan_artifact.attach':
-      changed = applyArtifactAttach(db, { ...envelope, op: envelope.op }, mode);
-      break;
+      applyArtifactAttach(db, { ...envelope, op });
+      return;
     case 'plan_artifact.soft_delete':
-      changed = applyArtifactSoftDelete(db, { ...envelope, op: envelope.op }, mode);
-      break;
+      applyArtifactSoftDelete(db, { ...envelope, op });
+      return;
     case 'plan_artifact.restore':
-      changed = applyArtifactRestore(db, { ...envelope, op: envelope.op }, mode);
-      break;
+      applyArtifactRestore(db, { ...envelope, op });
+      return;
     case 'plan_artifact.hard_delete':
-      changed = applyArtifactHardDelete(
-        db,
-        { ...envelope, op: envelope.op },
-        options.recordTombstone === true,
-        mode
-      );
-      break;
-    default:
-      throw new Error(`unhandled artifact op type ${(envelope.op as { type: string }).type}`);
+      applyArtifactHardDelete(db, { ...envelope, op });
+      return;
+    default: {
+      const exhaustive: never = op;
+      return exhaustive;
+    }
   }
-
-  if (!changed) {
-    return [];
-  }
-
-  return [
-    { targetType: 'plan', targetKey: `plan:${envelope.op.planUuid}`, revision: plan.revision },
-  ];
 }
 
-type ArtifactApplyMode = 'canonical_and_projection' | 'projection';
-
-function tablesForMode(
-  mode: ArtifactApplyMode
-): Array<'plan_artifact_canonical' | 'plan_artifact'> {
-  return mode === 'projection' ? ['plan_artifact'] : ['plan_artifact_canonical', 'plan_artifact'];
+function rejected(envelope: SyncOperationEnvelope, message: string): SyncWriteRejectedError {
+  return new SyncWriteRejectedError(message, {
+    operationUuid: envelope.operationUuid,
+    targetKey: envelope.targetKey,
+  });
 }
 
 function applyArtifactAttach(
   db: Database,
   envelope: SyncOperationEnvelope & {
     op: Extract<ArtifactOperationPayload, { type: 'plan_artifact.attach' }>;
-  },
-  mode: ArtifactApplyMode
-): boolean {
-  const tables = tablesForMode(mode);
-  const presence = new Map<'plan_artifact_canonical' | 'plan_artifact', boolean>();
-  for (const table of tables) {
-    const existing = db
-      .prepare(`SELECT uuid, plan_uuid, sha256, size FROM ${table} WHERE uuid = ?`)
-      .get(envelope.op.artifactUuid) as {
-      uuid: string;
-      plan_uuid: string;
-      sha256: string;
-      size: number;
-    } | null;
-    if (!existing) {
-      presence.set(table, false);
-      continue;
-    }
+  }
+): void {
+  const existing = db
+    .prepare('SELECT plan_uuid, sha256, size FROM plan_artifact WHERE uuid = ?')
+    .get(envelope.op.artifactUuid) as { plan_uuid: string; sha256: string; size: number } | null;
+  if (existing) {
     if (
       existing.plan_uuid !== envelope.op.planUuid ||
       existing.sha256 !== envelope.op.sha256 ||
       existing.size !== envelope.op.size
     ) {
-      throw validationError(
+      throw rejected(
         envelope,
-        `Divergent artifact attach for UUID ${envelope.op.artifactUuid} in ${table}: ` +
+        `Divergent artifact attach for UUID ${envelope.op.artifactUuid}: ` +
           `existing { planUuid: ${existing.plan_uuid}, sha256: ${existing.sha256}, size: ${existing.size} } ` +
           `vs incoming { planUuid: ${envelope.op.planUuid}, sha256: ${envelope.op.sha256}, size: ${envelope.op.size} }`
       );
     }
-    presence.set(table, true);
-  }
-
-  // Idempotent replay: when canonical already has a matching row (canonical mode
-  // implies projection was also written at insert-time), nothing to do. The same
-  // applies for projection-only mode when projection has the matching row.
-  const canonicalAlreadyHasRow =
-    mode === 'projection' ? presence.get('plan_artifact') : presence.get('plan_artifact_canonical');
-  if (canonicalAlreadyHasRow) {
-    return false;
+    // The artifact is already attached.
+    return;
   }
 
   const ext = path.extname(envelope.op.filename).toLowerCase();
-  const artifact = {
+  upsertArtifactRow(db, {
     uuid: envelope.op.artifactUuid,
     planUuid: envelope.op.planUuid,
     projectUuid: envelope.op.projectUuid,
@@ -272,149 +228,89 @@ function applyArtifactAttach(
     createdAt: envelope.createdAt,
     updatedAt: envelope.createdAt,
     revision: 1,
-  };
-  for (const table of tables) {
-    // Skip an existing projection row so a locally-queued higher-revision
-    // optimistic state isn't clobbered when canonical is being filled in.
-    if (presence.get(table)) continue;
-    upsertArtifactRow(db, table, artifact);
-  }
-  return true;
+  });
 }
 
 function applyArtifactSoftDelete(
   db: Database,
   envelope: SyncOperationEnvelope & {
     op: Extract<ArtifactOperationPayload, { type: 'plan_artifact.soft_delete' }>;
-  },
-  mode: ArtifactApplyMode
-): boolean {
-  let changed = false;
-  for (const table of tablesForMode(mode)) {
-    const result = db
-      .prepare(
-        `
-        UPDATE ${table}
-        SET deleted_at = ?,
-            updated_at = ?,
-            revision = revision + 1
-        WHERE uuid = ?
-          AND plan_uuid = ?
-          AND deleted_at IS NULL
-      `
-      )
-      .run(envelope.createdAt, envelope.createdAt, envelope.op.artifactUuid, envelope.op.planUuid);
-    changed ||= result.changes > 0;
   }
-  return changed;
+): void {
+  db.prepare(
+    `
+      UPDATE plan_artifact
+      SET deleted_at = ?,
+          updated_at = ?,
+          revision = revision + 1
+      WHERE uuid = ?
+        AND plan_uuid = ?
+        AND deleted_at IS NULL
+    `
+  ).run(envelope.createdAt, envelope.createdAt, envelope.op.artifactUuid, envelope.op.planUuid);
 }
 
 function applyArtifactRestore(
   db: Database,
   envelope: SyncOperationEnvelope & {
     op: Extract<ArtifactOperationPayload, { type: 'plan_artifact.restore' }>;
-  },
-  mode: ArtifactApplyMode
-): boolean {
-  let changed = false;
-  for (const table of tablesForMode(mode)) {
-    const result = db
-      .prepare(
-        `
-        UPDATE ${table}
-        SET deleted_at = NULL,
-            updated_at = ?,
-            revision = revision + 1
-        WHERE uuid = ?
-          AND plan_uuid = ?
-          AND deleted_at IS NOT NULL
-      `
-      )
-      .run(envelope.createdAt, envelope.op.artifactUuid, envelope.op.planUuid);
-    changed ||= result.changes > 0;
   }
-  return changed;
+): void {
+  db.prepare(
+    `
+      UPDATE plan_artifact
+      SET deleted_at = NULL,
+          updated_at = ?,
+          revision = revision + 1
+      WHERE uuid = ?
+        AND plan_uuid = ?
+        AND deleted_at IS NOT NULL
+    `
+  ).run(envelope.createdAt, envelope.op.artifactUuid, envelope.op.planUuid);
 }
 
 function applyArtifactHardDelete(
   db: Database,
   envelope: SyncOperationEnvelope & {
     op: Extract<ArtifactOperationPayload, { type: 'plan_artifact.hard_delete' }>;
-  },
-  shouldRecordTombstone: boolean,
-  mode: ArtifactApplyMode
-): boolean {
-  if (shouldRecordTombstone && hasArtifactTombstone(db, envelope.op.artifactUuid)) {
-    return false;
   }
-
-  const planUuids = artifactPlanUuids(db, envelope.op.artifactUuid, mode);
-  const mismatchedPlanUuid = planUuids.find((planUuid) => planUuid !== envelope.op.planUuid);
-  if (mismatchedPlanUuid) {
-    throw validationError(
-      envelope,
-      `Artifact ${envelope.op.artifactUuid} belongs to plan ${mismatchedPlanUuid}, not ${envelope.op.planUuid}`
-    );
+): void {
+  if (hasSyncTombstone(db, 'plan_artifact', envelope.op.artifactUuid)) {
+    return;
   }
 
   const existing = db
-    .prepare(
-      `
-        SELECT revision, storage_path AS storagePath FROM ${mode === 'projection' ? 'plan_artifact' : 'plan_artifact_canonical'}
-        WHERE uuid = ?
-      `
-    )
-    .get(envelope.op.artifactUuid) as Pick<PlanArtifact, 'revision' | 'storagePath'> | null;
+    .prepare('SELECT plan_uuid, revision, storage_path FROM plan_artifact WHERE uuid = ?')
+    .get(envelope.op.artifactUuid) as Pick<
+    ArtifactDbRow,
+    'plan_uuid' | 'revision' | 'storage_path'
+  > | null;
+  if (existing && existing.plan_uuid !== envelope.op.planUuid) {
+    throw rejected(
+      envelope,
+      `Artifact ${envelope.op.artifactUuid} belongs to plan ${existing.plan_uuid}, not ${envelope.op.planUuid}`
+    );
+  }
 
-  let changed = false;
-  for (const table of tablesForMode(mode)) {
-    const result = db
-      .prepare(`DELETE FROM ${table} WHERE uuid = ? AND plan_uuid = ?`)
-      .run(envelope.op.artifactUuid, envelope.op.planUuid);
-    changed ||= result.changes > 0;
+  db.prepare('DELETE FROM plan_artifact WHERE uuid = ?').run(envelope.op.artifactUuid);
+  recordSyncTombstone(db, {
+    entityType: 'plan_artifact',
+    entityKey: envelope.op.artifactUuid,
+    projectUuid: envelope.op.projectUuid,
+    planUuid: envelope.op.planUuid,
+    deletionOperationUuid: envelope.operationUuid,
+    deletedRevision: existing ? existing.revision + 1 : null,
+    originNodeId: envelope.originNodeId,
+  });
+  if (existing) {
+    scheduleArtifactFileRemoval(db, [existing.storage_path]);
   }
-  if (shouldRecordTombstone) {
-    recordSyncTombstone(db, {
-      entityType: 'plan_artifact',
-      entityKey: envelope.op.artifactUuid,
-      projectUuid: envelope.op.projectUuid,
-      planUuid: envelope.op.planUuid,
-      deletionOperationUuid: envelope.operationUuid,
-      deletedRevision: existing ? existing.revision + 1 : null,
-      originNodeId: envelope.originNodeId,
-    });
-    changed = true;
-  }
-  if (changed && existing?.storagePath) {
-    scheduleArtifactFileRemoval([existing.storagePath]);
-  }
-  return changed;
 }
 
-function hasArtifactTombstone(db: Database, artifactUuid: string): boolean {
-  const row = db
-    .prepare('SELECT 1 FROM sync_tombstone WHERE entity_type = ? AND entity_key = ?')
-    .get('plan_artifact', artifactUuid) as { 1: number } | null;
-  return row !== null;
-}
-
-function artifactPlanUuids(db: Database, artifactUuid: string, mode: ArtifactApplyMode): string[] {
-  const tables = tablesForMode(mode);
-  const selects = tables.map((table) => `SELECT plan_uuid FROM ${table} WHERE uuid = ?`);
-  const row = db.prepare(selects.join(' UNION ')).all(...tables.map(() => artifactUuid)) as Array<{
-    plan_uuid: string;
-  }>;
-  return row.map((nextRow) => nextRow.plan_uuid);
-}
-
-function upsertArtifactRow(
-  db: Database,
-  table: 'plan_artifact_canonical' | 'plan_artifact',
-  artifact: ArtifactSnapshotRow
-): void {
+function upsertArtifactRow(db: Database, artifact: ArtifactSnapshotRow): void {
   db.prepare(
     `
-      INSERT INTO ${table} (
+      INSERT INTO plan_artifact (
         uuid,
         plan_uuid,
         project_uuid,
@@ -460,53 +356,26 @@ function upsertArtifactRow(
   );
 }
 
-function reconcileArtifactRowsForPlan(
-  db: Database,
-  table: 'plan_artifact_canonical' | 'plan_artifact',
-  planUuid: string,
-  artifacts: ArtifactSnapshotRow[]
-): void {
-  const existingRows = db
-    .prepare(`SELECT uuid, storage_path FROM ${table} WHERE plan_uuid = ?`)
-    .all(planUuid) as Array<{ uuid: string; storage_path: string }>;
-  const incomingUuids = new Set(artifacts.map((artifact) => artifact.uuid));
-  const removedStoragePaths: string[] = [];
-
-  for (const existing of existingRows) {
-    if (!incomingUuids.has(existing.uuid)) {
-      db.prepare(`DELETE FROM ${table} WHERE uuid = ? AND plan_uuid = ?`).run(
-        existing.uuid,
-        planUuid
-      );
-      if (hasArtifactTombstone(db, existing.uuid)) {
-        removedStoragePaths.push(existing.storage_path);
-      }
-    }
+/**
+ * Removes artifact files after the current transaction. Transactions are synchronous, so the
+ * transaction is complete when the microtask runs. If it was rolled back, the row of the artifact
+ * exists again, and the file stays.
+ */
+function scheduleArtifactFileRemoval(db: Database, storagePaths: string[]): void {
+  const uniquePaths = Array.from(new Set(storagePaths.filter(Boolean)));
+  for (const storagePath of uniquePaths) {
+    queueMicrotask(() => {
+      void removeUnusedArtifactFile(db, storagePath).catch((error: unknown) => {
+        console.warn(`Failed to remove artifact file ${storagePath}:`, error);
+      });
+    });
   }
-
-  for (const artifact of artifacts) {
-    upsertArtifactRow(db, table, artifact);
-  }
-  scheduleArtifactFileRemoval(removedStoragePaths);
 }
 
-function scheduleArtifactFileRemoval(storagePaths: string[]): void {
-  const uniquePaths = Array.from(new Set(storagePaths.filter(Boolean)));
-  if (uniquePaths.length === 0) {
-    return;
+async function removeUnusedArtifactFile(db: Database, storagePath: string): Promise<void> {
+  if (!db.prepare('SELECT 1 FROM plan_artifact WHERE storage_path = ?').get(storagePath)) {
+    await removeArtifactFile(storagePath);
   }
-  queueMicrotask(() => {
-    void Promise.allSettled(uniquePaths.map((storagePath) => removeArtifactFile(storagePath))).then(
-      (results) => {
-        for (let index = 0; index < results.length; index += 1) {
-          const result = results[index];
-          if (result.status === 'rejected') {
-            console.warn(`Failed to remove artifact file ${uniquePaths[index]}:`, result.reason);
-          }
-        }
-      }
-    );
-  });
 }
 
 function localizeArtifactStoragePath(artifact: ArtifactSnapshotRow): ArtifactSnapshotRow {

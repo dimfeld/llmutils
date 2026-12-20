@@ -2,8 +2,6 @@
   import { invalidateAll, afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
   import { updateProjectSettings } from '$lib/remote/project_settings.remote.js';
-  import { getProjectSettingsSyncStatus } from '$lib/remote/sync_status.remote.js';
-  import { getSettingsBannerState } from '$lib/components/sync_indicator_state.js';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
@@ -15,6 +13,7 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import type { PageData } from './$types';
   import type { ProjectSidebarVisibility } from '$lib/server/db_queries.js';
   import ProjectVisibilityManager from '$lib/components/ProjectVisibilityManager.svelte';
@@ -101,13 +100,6 @@
   let errorMessage: string | null = $state(null);
 
   let numericProjectId = $derived(Number(data.projectId));
-  let syncStatusQuery = $derived(
-    Number.isFinite(numericProjectId)
-      ? getProjectSettingsSyncStatus({ projectId: numericProjectId })
-      : null
-  );
-  let syncStatus = $derived(syncStatusQuery?.current ?? null);
-  let syncMessage = $derived(getSettingsBannerState(syncStatus));
 
   afterNavigate(({ from, to }) => {
     if (from && to && from.url.pathname !== to.url.pathname) {
@@ -188,9 +180,8 @@
 
       await updateProjectSettings({ projectId: numericProjectId, settings: updates });
       await invalidateAll();
-      syncStatusQuery?.refresh();
     } catch (err) {
-      errorMessage = (err as Error).message || 'Failed to save settings';
+      errorMessage = extractRemoteErrorMessage(err);
     } finally {
       submitting = false;
     }
@@ -209,20 +200,6 @@
       <h1 class="text-xl font-semibold text-foreground">Project Settings</h1>
       <p class="mt-1 text-sm text-muted-foreground">Configure settings for this project.</p>
     </div>
-
-    {#if syncMessage}
-      <div
-        class={[
-          'mb-4 rounded-md border px-3 py-2 text-sm',
-          syncMessage.tone === 'error'
-            ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200'
-            : 'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200',
-        ]}
-        role="status"
-      >
-        {syncMessage.text}
-      </div>
-    {/if}
 
     <div class="space-y-6">
       <div class="rounded-lg border border-border p-4">

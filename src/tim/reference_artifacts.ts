@@ -7,10 +7,7 @@ import { getGitRoot } from '../common/git.js';
 import { warn } from '../logging.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { isReferenceArtifact } from './artifacts/reference.js';
-import {
-  listArtifactsForPlanUuid,
-  type PlanArtifactWithTransferState,
-} from './artifacts/service.js';
+import { listArtifactsForPlanUuid, type PlanArtifactWithFileState } from './artifacts/service.js';
 import type { PlanSchema } from './planSchema.js';
 import { ensureMaterializeDir } from './plan_materialize.js';
 import { loadPlansFromDb } from './plans_db.js';
@@ -23,7 +20,7 @@ import {
 export { getReferenceArtifactsDir, REFERENCE_ARTIFACTS_DIR };
 
 export type ReferenceArtifact = Pick<
-  PlanArtifactWithTransferState,
+  PlanArtifactWithFileState,
   'uuid' | 'filename' | 'storagePath'
 > & { sourcePlanId: number };
 
@@ -235,10 +232,10 @@ async function listReferenceArtifactCandidatesForPlan(
       return [];
     }
 
-    if (artifact.transferState === 'file-missing') {
+    if (!artifact.fileExists) {
       warn(
         `Skipping reference artifact ${artifact.uuid} from plan ${plan.id}: ` +
-          `artifact file is not present on this node.`
+          `the artifact file is missing.`
       );
       return [];
     }

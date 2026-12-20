@@ -17,7 +17,7 @@ import {
   addArtifactByPlanUuid,
   listArtifactsForPlanUuid,
   softDeleteArtifact,
-  type PlanArtifactWithTransferState,
+  type PlanArtifactWithFileState,
 } from '../artifacts/service.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
@@ -167,7 +167,7 @@ async function walkFiles(directory: string): Promise<string[]> {
 async function listProofArtifacts(
   planUuid: string,
   config: TimConfig
-): Promise<PlanArtifactWithTransferState[]> {
+): Promise<PlanArtifactWithFileState[]> {
   const artifacts = await listArtifactsForPlanUuid({ planUuid, config });
   return artifacts.filter((artifact) => isProofArtifact(artifact.message));
 }
@@ -392,11 +392,11 @@ function resolveEvidence(
 
 /** Selects the earlier artifacts that belong to scenarios or failures that this run kept. */
 function findRetainedArtifacts(
-  priorArtifacts: PlanArtifactWithTransferState[],
+  priorArtifacts: PlanArtifactWithFileState[],
   result: StoredProofResult,
   runId: string,
   newFiles: string[]
-): PlanArtifactWithTransferState[] {
+): PlanArtifactWithFileState[] {
   const directories = new Set<string>();
   const evidence = new Set<string>();
   for (const scenario of result.scenarios) {
@@ -488,7 +488,7 @@ export async function updateStoredProofResult(options: {
   );
 
   const artifacts = await listProofArtifacts(proofRun.planUuid, config);
-  const isDocument = (artifact: PlanArtifactWithTransferState): boolean =>
+  const isDocument = (artifact: PlanArtifactWithFileState): boolean =>
     PROOF_DOCUMENTS.includes(artifact.filename);
   const temporaryDir = options.artifactsDir
     ? undefined

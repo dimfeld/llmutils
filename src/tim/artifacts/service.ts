@@ -22,10 +22,14 @@ import {
   writePlanArtifactRestore,
   writePlanArtifactSoftDelete,
 } from '../sync/write_router.js';
-import type { ArtifactTransferStatus } from '../db/artifact_transfer.js';
 import { MAX_ARTIFACT_BYTES } from './constants.js';
 import { ArtifactTooLargeError } from './errors.js';
-import { getArtifactsRoot, removeArtifactFile, storeArtifactFile } from './storage.js';
+import {
+  artifactFileExists,
+  getArtifactsRoot,
+  removeArtifactFile,
+  storeArtifactFile,
+} from './storage.js';
 import type { PlanArtifact } from './types.js';
 
 const ORPHAN_SAFETY_WINDOW_MS = 60_000;
@@ -37,10 +41,9 @@ export class ArtifactNotFoundError extends Error {
   }
 }
 
-export type ArtifactTransferState = ArtifactTransferStatus | 'synced' | 'file-missing' | null;
-
-export type PlanArtifactWithTransferState = PlanArtifact & {
-  transferState: ArtifactTransferState;
+export type PlanArtifactWithFileState = PlanArtifact & {
+  /** False when the database has the artifact but its file is not in the storage directory. */
+  fileExists: boolean;
 };
 
 export interface ArtifactServiceOptions {
@@ -208,46 +211,6 @@ function safeOriginalFilename(sourcePath: string, originalFilename?: string): st
   return segments.join('/');
 }
 
-function transferStateMap(
-  db: Database,
-  artifactUuids: string[]
-): Map<string, ArtifactTransferState> {
-  if (artifactUuids.length === 0) {
-    return new Map();
-  }
-
-  const placeholders = artifactUuids.map(() => '?').join(', ');
-  const rows = db
-    .prepare(
-      `
-        SELECT artifact_uuid, status
-        FROM artifact_transfer
-        WHERE artifact_uuid IN (${placeholders})
-      `
-    )
-    .all(...artifactUuids) as Array<{ artifact_uuid: string; status: ArtifactTransferStatus }>;
-
-  const rank: Record<ArtifactTransferStatus, number> = {
-    failed: 4,
-    in_progress: 3,
-    pending: 2,
-    succeeded: 1,
-  };
-  const states = new Map<string, ArtifactTransferStatus>();
-  for (const row of rows) {
-    const current = states.get(row.artifact_uuid);
-    if (!current || rank[row.status] > rank[current]) {
-      states.set(row.artifact_uuid, row.status);
-    }
-  }
-  return new Map<string, ArtifactTransferState>(
-    Array.from(states, ([artifactUuid, status]) => [
-      artifactUuid,
-      status === 'succeeded' ? 'synced' : status,
-    ])
-  );
-}
-
 async function addArtifactForResolvedPlan(options: {
   db: Database;
   config: TimConfig;
@@ -316,40 +279,23 @@ export async function addArtifactByPlanUuid(
   });
 }
 
-async function artifactFileExists(storagePath: string): Promise<boolean> {
-  try {
-    const stat = await fs.stat(storagePath);
-    return stat.isFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return false;
-    }
-    throw error;
-  }
-}
-
 export async function listArtifactsForPlanUuid(
   options: ListArtifactsForPlanUuidOptions
-): Promise<PlanArtifactWithTransferState[]> {
+): Promise<PlanArtifactWithFileState[]> {
   const db = options.db ?? getDatabase();
   const { planUuid } = options;
   const artifacts = listArtifactsForPlan(db, planUuid, { includeDeleted: options.includeDeleted });
-  const states = transferStateMap(
-    db,
-    artifacts.map((artifact) => artifact.uuid)
+  return await Promise.all(
+    artifacts.map(async (artifact) => ({
+      ...artifact,
+      fileExists: await artifactFileExists(artifact.storagePath),
+    }))
   );
-  const fileExistsByIndex = await Promise.all(
-    artifacts.map((artifact) => artifactFileExists(artifact.storagePath))
-  );
-  return artifacts.map((artifact, index) => ({
-    ...artifact,
-    transferState: fileExistsByIndex[index] ? (states.get(artifact.uuid) ?? null) : 'file-missing',
-  }));
 }
 
 export async function listArtifacts(
   options: ListArtifactOptions
-): Promise<PlanArtifactWithTransferState[]> {
+): Promise<PlanArtifactWithFileState[]> {
   const { db, planUuid } = await resolveArtifactPlan(options);
   return await listArtifactsForPlanUuid({
     db,

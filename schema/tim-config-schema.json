@@ -26,83 +26,13 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
+    "nodeId": {
+      "description": "Stable ID of this machine. It is used only in the global config.",
+      "type": "string",
+      "minLength": 1
+    },
     "sync": {
-      "description": "Machine-local sync configuration for multi-node tim replication",
-      "type": "object",
-      "properties": {
-        "role": {
-          "type": "string",
-          "enum": [
-            "main",
-            "persistent",
-            "ephemeral"
-          ]
-        },
-        "nodeId": {
-          "type": "string"
-        },
-        "mainUrl": {
-          "type": "string"
-        },
-        "nodeToken": {
-          "type": "string"
-        },
-        "nodeTokenEnv": {
-          "type": "string"
-        },
-        "allowedNodes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "nodeId": {
-                "type": "string"
-              },
-              "label": {
-                "type": "string"
-              },
-              "tokenHash": {
-                "type": "string",
-                "pattern": "^[a-fA-F0-9]{64}$"
-              },
-              "tokenEnv": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "nodeId"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "serverPort": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "serverHost": {
-          "type": "string"
-        },
-        "requireSecureTransport": {
-          "type": "boolean"
-        },
-        "disabled": {
-          "type": "boolean"
-        },
-        "offline": {
-          "type": "boolean"
-        },
-        "pollIntervalSeconds": {
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
-        },
-        "sequenceRetentionDays": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false
+      "description": "Deprecated. Node sync was removed. Move `sync.nodeId` to the top-level `nodeId`."
     },
     "slack": {
       "description": "Machine-local Slack workspace configuration for outbound notifications",

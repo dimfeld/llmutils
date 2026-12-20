@@ -15,7 +15,7 @@ import { SyncValidationError } from './errors.js';
 
 /**
  * Sync operation conventions:
- * - `envelope.projectUuid` is the canonical project identity for every operation.
+ * - `envelope.projectUuid` is the project identity for every operation.
  * - Several payload types (`project.*`, `project_setting.*`, `plan.promote_task`,
  *   `plan.set_parent`, `plan_artifact.*`) carry a payload-level `projectUuid` that
  *   must match the envelope-level project UUID.
@@ -56,7 +56,7 @@ export type SyncPlanCreateTask = z.infer<typeof SyncPlanCreateTaskSchema>;
 
 export const SyncReviewIssueValueSchema = z.object({
   id: z.string().optional(),
-  // Review guide notes are local-only annotations and intentionally do not sync between nodes.
+  // Review guide notes stay on this machine. Operations and snapshots do not contain them.
   severity: z.enum(['critical', 'major', 'minor', 'info']),
   category: z.string().min(1),
   content: z.string().min(1),
@@ -93,9 +93,9 @@ export const SyncPlanCreatePayloadSchema = z.object({
   docsUpdatedAt: SyncIsoTimestampSchema.nullable().optional(),
   lessonsAppliedAt: SyncIsoTimestampSchema.nullable().optional(),
   // UTC-only, matching plan validation. See the structural_review_at case in
-  // validatePlanSetScalarFieldValue: every ingress path for this column must
-  // enforce the same contract, or a peer can write a value that later fails
-  // local plan validation.
+  // validatePlanSetScalarFieldValue: every write path for this column must
+  // enforce the same contract, or an operation can write a value that later fails
+  // plan validation.
   structuralReviewAt: planTimestampSchema.nullable().optional(),
   epic: z.boolean().optional(),
   parentUuid: SyncUuidSchema.nullable().optional(),
@@ -197,7 +197,7 @@ function validatePlanSetScalarFieldValue(
     case 'structural_review_at':
       // Deliberately stricter than SyncIsoTimestampSchema, which allows a UTC
       // offset. planTimestampSchema is the same schema plan validation uses, so
-      // a peer cannot write a value here that then fails local plan validation
+      // an operation cannot write a value here that then fails plan validation
       // and wedges every later write to that plan.
       if (!planTimestampSchema.nullable().safeParse(value).success) {
         addIssue(`${field} value must be a UTC ISO timestamp or null`);
@@ -470,16 +470,14 @@ export const SyncOperationTargetSchema = z.object({
 export type SyncOperationTarget = z.infer<typeof SyncOperationTargetSchema>;
 
 /**
- * Immutable sync operation envelope. `localSequence` is a per-origin-node FIFO
- * sequence allocated durably by the queue/apply layer; constructors only
- * validate that the caller supplied a non-negative integer.
+ * One plan, project, or setting operation. The operation log has `operationUuid` after the
+ * operation applies, so that the same operation cannot apply two times.
  */
 export const SyncOperationEnvelopeSchema = z
   .object({
     operationUuid: SyncOperationUuidSchema,
     projectUuid: SyncUuidSchema,
     originNodeId: z.string().min(1),
-    localSequence: z.number().int().nonnegative(),
     createdAt: SyncIsoTimestampSchema,
     targetType: SyncEntityTypeSchema,
     targetKey: z.string().min(1),
@@ -529,12 +527,10 @@ export const SyncOperationBatchEnvelopeSchema = z
     createdAt: SyncIsoTimestampSchema,
     operations: z.array(SyncOperationEnvelopeSchema).min(1),
     reason: z.string().min(1).optional(),
-    atomic: z.boolean().optional(),
   })
   .superRefine((batch, ctx) => {
     const projectUuids = new Set<string>();
     const operationUuids = new Map<string, number>();
-    let previousSequence: number | null = null;
     for (const [index, operation] of batch.operations.entries()) {
       projectUuids.add(operation.projectUuid);
       const firstIndex = operationUuids.get(operation.operationUuid);
@@ -554,14 +550,6 @@ export const SyncOperationBatchEnvelopeSchema = z
           message: 'operation originNodeId must match batch originNodeId',
         });
       }
-      if (previousSequence !== null && operation.localSequence !== previousSequence + 1) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['operations', index, 'localSequence'],
-          message: 'operation localSequence values must be strictly contiguous and ascending',
-        });
-      }
-      previousSequence = operation.localSequence;
     }
     if (projectUuids.size > 1) {
       ctx.addIssue({
@@ -647,7 +635,7 @@ export function deriveTargetKey(op: SyncOperationPayload): SyncOperationTarget {
 
 /**
  * For project_setting.* operations only. Other operation types use the
- * envelope-level projectUuid as their canonical project identity.
+ * envelope-level projectUuid as their project identity.
  */
 export function deriveProjectUuid(op: SyncOperationPayload): string {
   if (
@@ -663,6 +651,13 @@ export function deriveProjectUuid(op: SyncOperationPayload): string {
   );
 }
 
+function validationMessage(subject: string, issues: z.core.$ZodIssue[]): string {
+  const details = issues.map((issue) =>
+    issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+  );
+  return `Invalid ${subject}: ${details.join('; ')}`;
+}
+
 export function assertValidEnvelope(value: unknown): SyncOperationEnvelope {
   const result = SyncOperationEnvelopeSchema.safeParse(value);
   if (!result.success) {
@@ -670,7 +665,7 @@ export function assertValidEnvelope(value: unknown): SyncOperationEnvelope {
       value && typeof value === 'object' && 'operationUuid' in value
         ? String((value as { operationUuid?: unknown }).operationUuid)
         : undefined;
-    throw new SyncValidationError('Invalid sync operation envelope', {
+    throw new SyncValidationError(validationMessage('operation', result.error.issues), {
       operationUuid,
       issues: result.error.issues,
     });
@@ -685,7 +680,7 @@ export function assertValidBatchEnvelope(value: unknown): SyncOperationBatchEnve
       value && typeof value === 'object' && 'batchId' in value
         ? String((value as { batchId?: unknown }).batchId)
         : undefined;
-    throw new SyncValidationError('Invalid sync operation batch envelope', {
+    throw new SyncValidationError(validationMessage('batch', result.error.issues), {
       operationUuid: batchId,
       issues: result.error.issues,
     });
@@ -699,7 +694,6 @@ export function createBatchEnvelope(input: {
   createdAt?: string;
   operations: SyncOperationEnvelope[];
   reason?: string;
-  atomic?: boolean;
 }): SyncOperationBatchEnvelope {
   return assertValidBatchEnvelope({
     batchId: input.batchId ?? randomUUID(),
@@ -707,20 +701,5 @@ export function createBatchEnvelope(input: {
     createdAt: input.createdAt ?? new Date().toISOString(),
     operations: input.operations,
     reason: input.reason,
-    atomic: input.atomic,
   });
-}
-
-export function assertValidPayload(value: unknown): SyncOperationPayload {
-  const result = SyncOperationPayloadSchema.safeParse(value);
-  if (!result.success) {
-    throw new SyncValidationError('Invalid sync operation payload', {
-      issues: result.error.issues,
-    });
-  }
-  return result.data;
-}
-
-export function projectOperationTarget(projectUuid: string): SyncOperationTarget {
-  return { targetType: 'project', targetKey: projectKey(projectUuid) };
 }

@@ -18,7 +18,6 @@ import {
   getPlansByProject,
   getPlanTagsByUuid,
   getPlanTasksByUuid,
-  mirrorProjectionPlanToCanonicalInTransaction,
   type PlanRow,
 } from './db/plan.js';
 import { getOrCreateProject } from './db/project.js';
@@ -47,7 +46,6 @@ import {
   updatePlanTaskTextOperation,
 } from './sync/operations.js';
 import { beginSyncBatch, getProjectUuidForId } from './sync/write_router.js';
-import { resolveWriteMode } from './sync/write_mode.js';
 import type { SyncPlanListName, SyncReviewIssueValue } from './sync/types.js';
 import { SyncWriteConflictError } from './sync/errors.js';
 
@@ -448,8 +446,7 @@ function updatePlanBaseTrackingLocalOnly(
   baseCommit: string | null,
   baseChangeId: string | null
 ): void {
-  // SYNC-EXEMPT: base commit/change tracking is machine-local state. A
-  // materialized file may update it locally, but it must never emit sync ops.
+  // Direct SQL: the base commit and change ID are machine-local, and no operation carries them.
   db.prepare(
     `UPDATE plan SET base_commit = ?, base_change_id = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
   ).run(baseCommit, baseChangeId, planUuid);
@@ -588,27 +585,17 @@ async function routeMaterializedPlanChanges(
   db: Database,
   config: TimConfig,
   context: ProjectContext,
-  projectionRow: PlanRow,
+  planRow: PlanRow,
   shadowPlan: PlanSchema,
   filePlan: PlanSchema,
   changedFields: Set<EditablePlanField>,
-  source?: { filePath: string; shadowPath: string }
+  source: { planId: number; filePath: string; shadowPath: string }
 ): Promise<{ wroteTaskUuids: boolean }> {
   const projectUuid = getProjectUuidForId(db, context.projectId);
-  const planUuid = projectionRow.uuid;
-  const writeMode = resolveWriteMode(config);
-  if (writeMode !== 'sync-persistent') {
-    // Some deprecated write helpers still mirror projection to canonical after
-    // writing projection state. Pre-mirroring here keeps local/main materialized
-    // sync CAS checks pointed at canonical rows before the batch runs. This is
-    // intentionally outside the batch transaction: in local/main mode canonical
-    // and projection are equivalent, and any transient mismatch self-heals at
-    // the next mirror boundary.
-    mirrorProjectionPlanToCanonicalInTransaction(db, context.projectId, planUuid);
-  }
-  const baseRevision =
-    writeMode === 'sync-persistent' ? (shadowPlan.revision ?? projectionRow.revision) : undefined;
-  const batch = await beginSyncBatch(db, config, { reason: 'materialize_sync', atomic: true });
+  const planUuid = planRow.uuid;
+  const batch = await beginSyncBatch(db, config, {
+    reason: 'materialize_sync',
+  });
   let baseTrackingUpdate: { baseCommit: string | null; baseChangeId: string | null } | null = null;
 
   for (const field of ['title', 'goal', 'note', 'details'] as const) {
@@ -621,7 +608,6 @@ async function routeMaterializedPlanChanges(
             field,
             base: shadowPlan[field] ?? '',
             new: filePlan[field] ?? '',
-            baseRevision,
           },
           options
         )
@@ -638,7 +624,6 @@ async function routeMaterializedPlanChanges(
           field: 'status',
           value: filePlan.status,
           baseValue: shadowPlan.status,
-          baseRevision,
         },
         options
       )
@@ -696,7 +681,6 @@ async function routeMaterializedPlanChanges(
             field,
             value,
             baseValue,
-            baseRevision,
           },
           options
         )
@@ -726,7 +710,6 @@ async function routeMaterializedPlanChanges(
                 }
               )
             : null,
-          baseRevision,
         },
         options
       )
@@ -750,7 +733,6 @@ async function routeMaterializedPlanChanges(
                 missing: 'skip',
               })
             : null,
-          baseRevision,
         },
         options
       )
@@ -778,7 +760,6 @@ async function routeMaterializedPlanChanges(
                 missing: 'skip',
               })
             : null,
-          baseRevision,
         },
         options
       )
@@ -866,7 +847,7 @@ async function routeMaterializedPlanChanges(
           {
             planUuid,
             taskUuid,
-            baseRevision: task.revision ?? baseRevision,
+            baseRevision: task.revision,
           },
           options
         )
@@ -909,7 +890,7 @@ async function routeMaterializedPlanChanges(
               field: 'title',
               base: shadow.title,
               new: file.title,
-              baseRevision: shadow.revision ?? baseRevision,
+              baseRevision: shadow.revision,
             },
             options
           )
@@ -925,7 +906,7 @@ async function routeMaterializedPlanChanges(
               field: 'description',
               base: shadow.description ?? '',
               new: file.description ?? '',
-              baseRevision: shadow.revision ?? baseRevision,
+              baseRevision: shadow.revision,
             },
             options
           )
@@ -950,25 +931,15 @@ async function routeMaterializedPlanChanges(
   try {
     await batch.commit();
   } catch (error) {
-    if (error instanceof SyncWriteConflictError && source) {
-      const reason = materializedConflictReason(error.reason);
-      throw new SyncWriteConflictError(
-        formatMaterializedPlanSyncConflictMessage({
-          error,
-          planId: filePlan.id,
-          filePath: source.filePath,
-          shadowPath: source.shadowPath,
-          changedFields,
-        }),
-        {
-          operationUuid: error.operationUuid,
-          targetKey: error.targetKey,
-          conflictId: error.conflictId,
-          operationType: error.operationType,
-          fieldPath: error.fieldPath,
-          reason,
-        }
-      );
+    if (error instanceof SyncWriteConflictError) {
+      throw new SyncWriteConflictError(materializedPlanConflictMessage(error, source), {
+        operationUuid: error.operationUuid,
+        targetKey: error.targetKey,
+        operationType: error.operationType,
+        fieldPath: error.fieldPath,
+        reason: error.reason,
+        cause: error,
+      });
     }
     throw error;
   }
@@ -983,69 +954,50 @@ async function routeMaterializedPlanChanges(
   return { wroteTaskUuids };
 }
 
-function formatMaterializedPlanSyncConflictMessage(input: {
-  error: SyncWriteConflictError;
-  planId?: number;
-  filePath: string;
-  shadowPath: string;
-  changedFields: Set<EditablePlanField>;
-}): string {
-  const operation =
-    input.error.operationType && input.error.fieldPath
-      ? `${input.error.operationType} (${input.error.fieldPath})`
-      : (input.error.operationType ?? 'a sync operation');
-  const planLabel = input.planId ? `plan ${input.planId}` : input.error.targetKey;
-  const changed = [...input.changedFields].toSorted().join(', ') || 'unknown';
-  const reason = materializedConflictReason(input.error.reason);
-  const details = reason ? `\nConflict detail: ${reason}` : '';
-  const conflictId = input.error.conflictId ? `\nConflict ID: ${input.error.conflictId}` : '';
-
-  return (
-    `Could not sync materialized ${planLabel} before applying the command.\n` +
-    `The materialized file has local edits that conflict with the current database state while applying ${operation}.\n` +
-    `File: ${input.filePath}\n` +
-    `Shadow: ${input.shadowPath}\n` +
-    `Changed fields detected from the materialized file: ${changed}\n` +
-    `No part of this materialized-file sync batch was applied.\n` +
-    `To keep the file edits, reconcile the materialized file with the current DB plan and run the command again. ` +
-    `To discard the materialized file edits, run \`tim materialize ${input.planId ?? ''}\` to refresh it from the database.` +
-    details +
-    conflictId
-  );
-}
-
-function materializedConflictReason(reason: string | undefined): string | undefined {
-  if (!reason || reason.includes('conflict diagnosed but not persisted')) {
-    return undefined;
-  }
-  return reason;
+function materializedPlanConflictMessage(
+  conflict: SyncWriteConflictError,
+  source: { planId: number; filePath: string; shadowPath: string }
+): string {
+  return [
+    `The edits in the file of plan ${source.planId} conflict with a later change in the database.`,
+    `Conflict: ${conflict.message}`,
+    `Plan file: ${source.filePath}`,
+    `Shadow file (the text before your edits): ${source.shadowPath}`,
+    'No edit from the file was applied, and the file did not change.',
+    'To keep your other edits, put the shadow text back at the place that conflicts in the plan file, ' +
+      'and run the command again. The file then gets the text of the database, and you can edit it again. ' +
+      `To replace the plan in the database with the file, run \`tim sync ${source.planId} --force\`. ` +
+      `To discard your edits, run \`tim materialize ${source.planId}\`.`,
+  ].join('\n');
 }
 
 async function syncMaterializedPlanFromDbBaseline(
   db: Database,
   config: TimConfig,
   context: ProjectContext,
-  projectionRow: PlanRow,
+  planRow: PlanRow,
   dbPlan: PlanSchema,
   filePlan: PlanSchema,
   changedFields: Set<EditablePlanField>,
+  source: { planId: number; filePath: string; shadowPath: string },
   options: { preserveUpdatedAt?: string }
 ): Promise<{ wroteTaskUuids: boolean }> {
   const result = await routeMaterializedPlanChanges(
     db,
     config,
     context,
-    projectionRow,
+    planRow,
     dbPlan,
     filePlan,
-    changedFields
+    changedFields,
+    source
   );
   // preserveUpdatedAt is a local-only concern (editor-set timestamp). The sync
   // ops don't carry updatedAt, so apply it directly after ops complete.
   if (options.preserveUpdatedAt) {
     db.prepare('UPDATE plan SET updated_at = ? WHERE uuid = ?').run(
       options.preserveUpdatedAt,
-      projectionRow.uuid
+      planRow.uuid
     );
   }
   return result;
@@ -1077,9 +1029,8 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
       return false;
     }
 
-    // SYNC-EXEMPT: there is no operation type for task reordering yet. The
-    // shadow-missing recovery path must still honor the materialized file's
-    // task order, so only task_index is rewritten locally after op replay.
+    // Direct SQL: no operation moves a task. Without a shadow file, the plan file still decides
+    // the task order, so write only task_index after the operations were applied.
     db.transaction(() => {
       for (const taskUuid of desiredTaskUuids) {
         db.prepare('UPDATE plan_task SET task_index = -task_index - 1 WHERE uuid = ?').run(
@@ -1142,8 +1093,6 @@ export async function materializePlan(
   await ensureMaterializeDir(repoRoot);
 
   const resolvedContext = options.context ?? (await resolveProjectContext(repoRoot));
-  // Materialized files are user-facing state, so they render from the working
-  // projection tables. Canonical sync state stays behind the projector boundary.
   const row = getPlanByPlanId(getDatabase(), resolvedContext.projectId, planId);
   if (!row) {
     throw new Error(`Plan ${planId} was not found in the database for ${repoRoot}`);
@@ -1195,33 +1144,13 @@ export async function materializeRelatedPlans(
   return writtenPaths;
 }
 
-export function parseMaterializedFrontmatterFromContent(
-  content: string
-): Record<string, unknown> | null {
-  try {
-    const frontmatterMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-    if (!frontmatterMatch) {
-      return null;
-    }
-    const frontmatter = yaml.parse(frontmatterMatch[1]);
-    return frontmatter && typeof frontmatter === 'object'
-      ? (frontmatter as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Pre-validate that a materialized file's UUID matches the canonical DB row
+/** Pre-validate that a materialized file's UUID matches the DB row
  * before calling readPlanFile(), which has side effects (auto-UUID generation). */
-async function validateMaterializedFileUuid(
-  filePath: string,
-  canonicalUuid: string
-): Promise<void> {
+async function validateMaterializedFileUuid(filePath: string, expectedUuid: string): Promise<void> {
   const fileUuid = await readMaterializedFileUuid(filePath);
-  if (fileUuid !== canonicalUuid) {
+  if (fileUuid !== expectedUuid) {
     throw new Error(
-      `Materialized plan at ${filePath} contains UUID ${fileUuid}, expected ${canonicalUuid}`
+      `Materialized plan at ${filePath} contains UUID ${fileUuid}, expected ${expectedUuid}`
     );
   }
 }
@@ -1309,8 +1238,8 @@ export async function syncMaterializedPlan(
       `Materialized plan at ${filePath} contains UUID ${fileUuid}, expected ${pathPlanRow.uuid}`
     );
   }
-  const projectionRow = getPlanByUuid(getDatabase(), fileUuid);
-  if (!projectionRow) {
+  const planRow = getPlanByUuid(getDatabase(), fileUuid);
+  if (!planRow) {
     if (pathPlanRow) {
       throw new Error(
         `Materialized plan at ${filePath} contains UUID ${fileUuid}, expected ${pathPlanRow.uuid}`
@@ -1320,16 +1249,17 @@ export async function syncMaterializedPlan(
       `Plan ${fileUuid} from materialized file ${filePath} was not found in the database for ${repoRoot}`
     );
   }
-  if (projectionRow.project_id !== resolvedContext.projectId) {
+  if (planRow.project_id !== resolvedContext.projectId) {
     throw new Error(
-      `Materialized plan ${filePath} belongs to project ${projectionRow.project_id}, expected ${resolvedContext.projectId}`
+      `Materialized plan ${filePath} belongs to project ${planRow.project_id}, expected ${resolvedContext.projectId}`
     );
   }
-  await validateMaterializedFileUuid(filePath, projectionRow.uuid);
-  const hasNumericIdDrift = projectionRow.plan_id !== planId;
+  await validateMaterializedFileUuid(filePath, planRow.uuid);
+  const hasNumericIdDrift = planRow.plan_id !== planId;
 
   const plan = await readPlanFile(filePath);
   const shadowPath = getShadowPlanPath(repoRoot, planId);
+  const source = { planId, filePath, shadowPath };
   let shadowPlan: PlanSchema | null = null;
   let shadowCorrupt = false;
 
@@ -1345,13 +1275,7 @@ export async function syncMaterializedPlan(
     }
   }
 
-  if (
-    !options.force &&
-    !plan.updatedAt &&
-    projectionRow.updated_at &&
-    !shadowPlan &&
-    !shadowCorrupt
-  ) {
+  if (!options.force && !plan.updatedAt && planRow.updated_at && !shadowPlan && !shadowCorrupt) {
     warn(
       `Materialized plan ${planId} at ${filePath} is missing updatedAt. ` +
         `Skipping file→DB sync to protect newer DB state.`
@@ -1373,10 +1297,10 @@ export async function syncMaterializedPlan(
     return filePath;
   }
 
-  const dbPlan = getPlanSchemaFromRow(projectionRow, resolvedContext.uuidToPlanId);
+  const dbPlan = getPlanSchemaFromRow(planRow, resolvedContext.uuidToPlanId);
   const mergedPlan = options.force ? plan : mergePlanWithShadow(dbPlan, shadowPlan, plan);
   if (hasNumericIdDrift) {
-    mergedPlan.id = projectionRow.plan_id;
+    mergedPlan.id = planRow.plan_id;
   }
   if (options.preserveUpdatedAt && (options.force || !shadowPlan || changes?.hasChanges)) {
     mergedPlan.updatedAt = options.preserveUpdatedAt;
@@ -1389,18 +1313,18 @@ export async function syncMaterializedPlan(
       getDatabase(),
       config,
       resolvedContext,
-      projectionRow,
+      planRow,
       shadowPlan,
       plan,
       changes.changedFields,
-      { filePath, shadowPath }
+      source
     );
     // preserveUpdatedAt is a local-only concern (editor-set timestamp). The sync
     // ops don't carry updatedAt, so apply it directly after ops complete.
     if (options.preserveUpdatedAt) {
       getDatabase()
         .prepare('UPDATE plan SET updated_at = ? WHERE uuid = ?')
-        .run(options.preserveUpdatedAt, projectionRow.uuid);
+        .run(options.preserveUpdatedAt, planRow.uuid);
     }
     if (wroteTaskUuids && options.skipRematerialize) {
       // Non-skip sync persists UUIDs through the normal post-sync rematerialization.
@@ -1413,20 +1337,18 @@ export async function syncMaterializedPlan(
       getDatabase(),
       config,
       resolvedContext,
-      projectionRow,
+      planRow,
       dbPlan,
       mergedPlan,
       dbBaselineChanges.changedFields,
+      source,
       { preserveUpdatedAt: options.preserveUpdatedAt }
     );
-    const reorderedTasks =
-      resolveWriteMode(config) === 'sync-persistent'
-        ? false
-        : alignTaskOrderWithMaterializedFileLocalOnly(
-            getDatabase(),
-            projectionRow.uuid,
-            mergedPlan.tasks
-          );
+    const reorderedTasks = alignTaskOrderWithMaterializedFileLocalOnly(
+      getDatabase(),
+      planRow.uuid,
+      mergedPlan.tasks
+    );
     if (options.skipRematerialize) {
       const shadowPlanForPath = hasNumericIdDrift ? { ...mergedPlan, id: planId } : mergedPlan;
       const content = generatePlanFileContent(shadowPlanForPath);
@@ -1445,10 +1367,11 @@ export async function syncMaterializedPlan(
       getDatabase(),
       config,
       resolvedContext,
-      projectionRow,
+      planRow,
       dbPlan,
       mergedPlan,
       forceChanges.changedFields,
+      source,
       { preserveUpdatedAt: options.preserveUpdatedAt }
     );
   }
@@ -1459,7 +1382,7 @@ export async function syncMaterializedPlan(
         repoRoot,
         filePath,
         planId,
-        projectionRow.uuid,
+        planRow.uuid,
         resolvedContext.repository
       );
     } else {

@@ -8,7 +8,7 @@ import {
   getPlansByProject,
   getPlanTagsByUuid,
   getPlanTasksByUuid,
-  upsertProjectionPlanInTransaction,
+  upsertPlanInTransaction,
   type UpsertPlanInput,
 } from '../db/plan.js';
 import { getOrCreateProject, getProject } from '../db/project.js';
@@ -243,9 +243,9 @@ function applyRenumberDbState(
   const applyTransaction = db.transaction(() => {
     for (const [filePath, plan] of planEntries) {
       const _filename = dbFilenames.get(filePath) ?? path.basename(filePath);
-      // SYNC-EXEMPT: renumber is an explicit maintenance/repair command that rewrites
+      // Direct SQL: renumber is an explicit maintenance/repair command that rewrites
       // numeric IDs and must remain a single local DB transaction.
-      upsertProjectionPlanInTransaction(db, project.id, {
+      upsertPlanInTransaction(db, project.id, {
         ...toPlanUpsertInput(plan, idToUuid),
         forceOverwrite: true,
       });
@@ -330,9 +330,9 @@ function restoreOriginalDbState(repositoryId: string, snapshots: readonly Upsert
   const project = getOrCreateProject(db, repositoryId);
   const restoreTransaction = db.transaction(() => {
     for (const snapshot of snapshots) {
-      // SYNC-EXEMPT: rollback for the renumber maintenance transaction restores
+      // Direct SQL: the rollback for the renumber maintenance transaction restores
       // the exact local snapshot captured before file operations.
-      upsertProjectionPlanInTransaction(db, project.id, { ...snapshot, forceOverwrite: true });
+      upsertPlanInTransaction(db, project.id, { ...snapshot, forceOverwrite: true });
     }
   });
   restoreTransaction.immediate();

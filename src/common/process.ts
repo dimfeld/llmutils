@@ -169,11 +169,14 @@ export type SpawnAndLogOutputOptions = {
   _skipSelfSuspend?: boolean;
 };
 
+/** The signal that ended a process. Bun gives the number when the signal has no known name. */
+export type ProcessExitSignal = NodeJS.Signals | number;
+
 export type SpawnAndLogOutputResult = {
   exitCode: number;
   stdout: string;
   stderr: string;
-  signal: NodeJS.Signals | null;
+  signal: ProcessExitSignal | null;
   killedByInactivity: boolean;
 };
 

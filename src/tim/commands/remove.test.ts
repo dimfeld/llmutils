@@ -13,7 +13,7 @@ import { getOrCreateProject } from '../db/project.js';
 import { handleRemoveCommand } from './remove.js';
 import { getMaterializedPlanPath, resolveProjectContext } from '../plan_materialize.js';
 import { readPlanFile, writePlanFile } from '../plans.js';
-import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 import type { PlanSchema } from '../planSchema.js';
 
 describe('tim remove command', () => {
@@ -31,7 +31,6 @@ describe('tim remove command', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-remove-test-'));
     tasksDir = path.join(tempDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
@@ -52,7 +51,6 @@ describe('tim remove command', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -135,17 +133,12 @@ describe('tim remove command', () => {
       },
     });
 
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 1) {
-        throw new Error('injected remove batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 1, 'injected remove batch failure');
 
     await expect(handleRemoveCommand([1], { force: true }, makeCommand())).rejects.toThrow(
       'injected remove batch failure'
     );
 
-    setApplyBatchOperationHookForTesting(null);
     await expect(fs.stat(planPath)).resolves.toBeDefined();
     await expect(fs.stat(dependentPath)).resolves.toBeDefined();
 
@@ -205,22 +198,13 @@ describe('tim remove command', () => {
     const uuid2 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const plan1Path = await writePlan(1, { uuid: uuid1 });
     const plan2Path = await writePlan(2, { uuid: uuid2 });
-    let deleteCount = 0;
 
-    setApplyBatchOperationHookForTesting((_index, operation) => {
-      if (operation.op.type === 'plan.delete') {
-        deleteCount += 1;
-        if (deleteCount === 2) {
-          throw new Error('injected second delete failure');
-        }
-      }
-    });
+    failOperationAtIndex(getDatabase(), 1, 'injected second delete failure');
 
     await expect(handleRemoveCommand([1, 2], {}, makeCommand())).rejects.toThrow(
       'injected second delete failure'
     );
 
-    setApplyBatchOperationHookForTesting(null);
     await expect(fs.stat(plan1Path)).resolves.toBeDefined();
     await expect(fs.stat(plan2Path)).resolves.toBeDefined();
     expect(getPlanByUuid(getDatabase(), uuid1)).not.toBeNull();

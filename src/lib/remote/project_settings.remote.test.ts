@@ -107,7 +107,7 @@ describe('project settings remote actions', () => {
   });
 
   test('stores the local runner node with an enabled automatic queue', async () => {
-    currentConfig = { sync: { nodeId: 'node-a' } } as TimConfig;
+    currentConfig = { nodeId: 'node-a' } as TimConfig;
     await invokeCommand(updateProjectSetting, {
       projectId,
       setting: 'autoRun',
@@ -158,7 +158,8 @@ describe('project settings remote actions', () => {
         baseRevision: 0,
       })
     ).rejects.toMatchObject({
-      name: 'SyncWriteConflictError',
+      status: 409,
+      body: { message: expect.stringMatching(/featured.*changed/) },
     });
 
     expect(getProjectSetting(currentDb, projectId, 'featured')).toBe(true);
@@ -557,7 +558,7 @@ describe('project settings remote actions', () => {
   });
 
   test('successfully applies multiple settings in one batch', async () => {
-    currentConfig = { sync: { nodeId: 'node-b' } } as TimConfig;
+    currentConfig = { nodeId: 'node-b' } as TimConfig;
     await expect(
       invokeCommand(updateProjectSettings, {
         projectId,
@@ -606,7 +607,8 @@ describe('project settings remote actions', () => {
         ],
       })
     ).rejects.toMatchObject({
-      name: 'SyncWriteConflictError',
+      status: 409,
+      body: { message: expect.stringMatching(/featured.*changed/) },
     });
 
     expect(getProjectSetting(currentDb, projectId, 'featured')).toBe(true);
@@ -664,7 +666,8 @@ describe('project settings remote actions', () => {
         ],
       })
     ).rejects.toMatchObject({
-      name: 'SyncWriteConflictError',
+      status: 409,
+      body: { message: expect.stringMatching(/color.*changed/) },
     });
 
     // Neither setting should have changed
@@ -672,15 +675,9 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'color')).toBe('#e74c3c');
   });
 
-  test('persistent-mode multi-setting save queues one atomic batch', async () => {
+  test('a save of many settings applies one atomic batch', async () => {
     currentConfig = {
-      sync: {
-        role: 'persistent',
-        nodeId: 'persistent-project-settings-test',
-        mainUrl: 'http://127.0.0.1:8124',
-        nodeToken: 'secret-token',
-        offline: true,
-      },
+      nodeId: 'project-settings-test',
     } as TimConfig;
 
     await expect(
@@ -693,28 +690,20 @@ describe('project settings remote actions', () => {
       })
     ).resolves.toBeUndefined();
 
-    const allRows = currentDb
+    const rows = currentDb
       .prepare(
-        `SELECT operation_type, batch_id, batch_atomic, status
+        `SELECT operation_type, batch_id
          FROM sync_operation
-         ORDER BY local_sequence`
+         ORDER BY rowid`
       )
       .all() as Array<{
       operation_type: string;
       batch_id: string | null;
-      batch_atomic: number;
-      status: string;
     }>;
 
-    // The first queued write for a project also queues a bootstrap
-    // project.upsert announcement ahead of the batch.
-    expect(allRows[0]).toMatchObject({ operation_type: 'project.upsert', batch_id: null });
-    const rows = allRows.filter((row) => row.operation_type !== 'project.upsert');
     expect(rows).toHaveLength(2);
     expect(new Set(rows.map((row) => row.batch_id)).size).toBe(1);
     expect(rows.every((row) => row.batch_id !== null)).toBe(true);
-    expect(rows.every((row) => row.batch_atomic === 1)).toBe(true);
-    expect(allRows.every((row) => row.status === 'queued')).toBe(true);
   });
 
   test('rejects a batch before writing any settings when one value is invalid', async () => {

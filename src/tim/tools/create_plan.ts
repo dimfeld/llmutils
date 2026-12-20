@@ -15,11 +15,11 @@ import { validateTags } from '../utils/tags.js';
 import { ensureReferences } from '../utils/references.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid, type PlanRow } from '../db/plan.js';
-import { previewNextPlanId, reserveNextPlanId } from '../db/project.js';
+import { reserveNextPlanId } from '../db/project.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
+import { getCreatedPlanId } from '../plans/new_plan.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { beginSyncBatch } from '../sync/write_router.js';
-import { resolveWriteMode, usesPlanIdReserve } from '../sync/write_mode.js';
 import { generatePlanTitle } from '../title_generation.js';
 import type { ToolContext, ToolResult } from './context.js';
 import type { CreatePlanArguments } from './schemas.js';
@@ -44,22 +44,13 @@ export async function createPlanTool(
 
   const projectContext = await resolveProjectContext(context.gitRoot);
   const db = getDatabase();
-  const writeMode = resolveWriteMode(context.config);
-  const { startId: nextId } = usesPlanIdReserve(writeMode)
-    ? reserveNextPlanId(
-        db,
-        projectContext.repository.repositoryId,
-        projectContext.maxNumericId,
-        1,
-        projectContext.repository.remoteUrl
-      )
-    : previewNextPlanId(
-        db,
-        projectContext.repository.repositoryId,
-        projectContext.maxNumericId,
-        1,
-        projectContext.repository.remoteUrl
-      );
+  const { startId: nextId } = reserveNextPlanId(
+    db,
+    projectContext.repository.repositoryId,
+    projectContext.maxNumericId,
+    1,
+    projectContext.repository.remoteUrl
+  );
   const parentPlan =
     args.parent === undefined
       ? undefined
@@ -186,7 +177,7 @@ export async function createPlanTool(
     }
   }
 
-  const batch = await beginSyncBatch(db, context.config, { atomic: true });
+  const batch = await beginSyncBatch(db, context.config);
   const postCommitUpdates = [
     ...routePlanWriteIntoBatch(
       batch,
@@ -213,6 +204,7 @@ export async function createPlanTool(
   ];
   await batch.commit();
   applyPlanWritePostCommitUpdates(db, postCommitUpdates);
+  const createdId = getCreatedPlanId(db, updatedPlan.uuid!);
 
   // Re-materialize parent file after transaction if it existed
   if (parentPlan && parentMaterializedExists) {
@@ -238,21 +230,21 @@ export async function createPlanTool(
     }
     context.log?.info('Updated parent plan dependencies', {
       parentId: parentPlan!.id,
-      childId: nextId,
+      childId: createdId,
     });
   }
 
   context.log?.info('Created plan', {
-    planId: nextId,
-    planPath: `plan ${nextId}`,
+    planId: createdId,
+    planPath: `plan ${createdId}`,
   });
 
   const text = args.title?.trim()
-    ? `Created plan ${nextId}`
-    : `Created plan ${nextId} with generated title: ${title}`;
+    ? `Created plan ${createdId}`
+    : `Created plan ${createdId} with generated title: ${title}`;
   return {
     text,
-    data: { id: nextId, path: `plan ${nextId}` },
+    data: { id: createdId, path: `plan ${createdId}` },
     message: text,
   };
 }

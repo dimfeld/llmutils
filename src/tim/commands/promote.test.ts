@@ -5,10 +5,10 @@ import * as os from 'node:os';
 import yaml from 'yaml';
 import { getDefaultConfig } from '../configSchema.js';
 import { clearConfigCache } from '../configLoader.js';
-import { closeDatabaseForTesting } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
-import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 
 vi.mock('../../logging.js', () => ({
   log: vi.fn(),
@@ -59,7 +59,6 @@ describe('handlePromoteCommand', () => {
   beforeEach(async () => {
     // Clear mocks
     vi.clearAllMocks();
-    setApplyBatchOperationHookForTesting(null);
 
     // Clear plan cache
     clearConfigCache();
@@ -87,7 +86,6 @@ describe('handlePromoteCommand', () => {
 
   afterEach(async () => {
     vi.clearAllMocks();
-    setApplyBatchOperationHookForTesting(null);
     clearConfigCache();
     closeDatabaseForTesting();
     clearPlanSyncContext();
@@ -153,7 +151,7 @@ describe('handlePromoteCommand', () => {
     expect(logSpy).toHaveBeenCalled();
   });
 
-  test('sync-enabled main node preserves previewed promoted plan ID without self-renumbering', async () => {
+  test('preserves previewed promoted plan ID without self-renumbering', async () => {
     const originalPlan: PlanSchema = {
       id: 10,
       goal: 'Promote from sync main',
@@ -172,11 +170,7 @@ describe('handlePromoteCommand', () => {
     await createPlanFile('10', originalPlan);
     vi.mocked(loadEffectiveConfig).mockResolvedValue({
       paths: { tasks: tasksDir },
-      sync: {
-        role: 'main',
-        nodeId: 'main-promote-test',
-        allowedNodes: [],
-      },
+      nodeId: 'main-promote-test',
     } as any);
 
     await handlePromoteCommand(['10.1'], { config: configPath });
@@ -311,17 +305,12 @@ describe('handlePromoteCommand', () => {
     };
 
     await createPlanFile('1', originalPlan);
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 1) {
-        throw new Error('injected promote batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 1, 'injected promote batch failure');
 
     await expect(handlePromoteCommand(['1.1-2'], { config: configPath })).rejects.toThrow(
       'injected promote batch failure'
     );
 
-    setApplyBatchOperationHookForTesting(null);
     const parent = (await resolvePlanByNumericId(1, tempDir)).plan;
     expect(parent.tasks?.map((task) => task.title)).toEqual([
       'First promoted task',
@@ -330,7 +319,7 @@ describe('handlePromoteCommand', () => {
     ]);
     expect(parent.dependencies ?? []).toEqual([]);
 
-    const db = (await import('../db/database.js')).getDatabase();
+    const db = getDatabase();
     const context = await (await import('../plan_materialize.js')).resolveProjectContext(tempDir);
     expect(getPlanByPlanId(db, context.projectId, 2)).toBeNull();
     expect(getPlanByPlanId(db, context.projectId, 3)).toBeNull();

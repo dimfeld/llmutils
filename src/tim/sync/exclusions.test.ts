@@ -158,7 +158,7 @@ describe('sync operation exclusions', () => {
   });
 
   test('operation payloads do not carry materialized shadow paths', async () => {
-    const options = { originNodeId: NODE_ID, localSequence: 1 };
+    const options = { originNodeId: NODE_ID };
     const operations = [
       await createPlanOperation(
         { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, title: 'Plan' },
@@ -304,26 +304,26 @@ describe('sync operation exclusions', () => {
     const operations = [
       await createPlanOperation(
         { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, numericPlanId: 1, title: 'Plan' },
-        { originNodeId: NODE_ID, localSequence: 1 }
+        { originNodeId: NODE_ID }
       ),
       await addPlanTagOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, tag: 'sync' },
-        { originNodeId: NODE_ID, localSequence: 2 }
+        { originNodeId: NODE_ID }
       ),
       await setPlanScalarOperation(
         PROJECT_UUID,
         { planUuid: PLAN_UUID, field: 'status', value: 'in_progress' },
-        { originNodeId: NODE_ID, localSequence: 3 }
+        { originNodeId: NODE_ID }
       ),
       await setProjectSettingOperation(
         { projectUuid: PROJECT_UUID, setting: 'color', value: 'blue' },
-        { originNodeId: NODE_ID, localSequence: 4 }
+        { originNodeId: NODE_ID }
       ),
     ];
 
     for (const operation of operations) {
-      expect(applyOperation(db, operation).status).toBe('applied');
+      applyOperation(db, operation);
     }
 
     expect(rows('pr_status')).toEqual(before.pr_status);
@@ -336,17 +336,17 @@ describe('sync operation exclusions', () => {
     const before = seedExcludedRows();
     const create = await createPlanOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, numericPlanId: 1, title: 'Plan' },
-      { originNodeId: NODE_ID, localSequence: 1 }
+      { originNodeId: NODE_ID }
     );
-    expect(applyOperation(db, create).status).toBe('applied');
+    applyOperation(db, create);
     expect(rows('assignment')).toEqual(before.assignment);
 
     const setDone = await setPlanScalarOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID, field: 'status', value: 'done' },
-      { originNodeId: NODE_ID, localSequence: 2 }
+      { originNodeId: NODE_ID }
     );
-    expect(applyOperation(db, setDone).status).toBe('applied');
+    applyOperation(db, setDone);
 
     expect(rows('assignment')).toEqual([]);
     expect(rows('pr_status')).toEqual(before.pr_status);
@@ -358,16 +358,16 @@ describe('sync operation exclusions', () => {
     const before = seedExcludedRows();
     const create = await createPlanOperation(
       { projectUuid: PROJECT_UUID, planUuid: PLAN_UUID, numericPlanId: 1, title: 'Plan' },
-      { originNodeId: NODE_ID, localSequence: 1 }
+      { originNodeId: NODE_ID }
     );
-    expect(applyOperation(db, create).status).toBe('applied');
+    applyOperation(db, create);
 
     const del = await deletePlanOperation(
       PROJECT_UUID,
       { planUuid: PLAN_UUID },
-      { originNodeId: NODE_ID, localSequence: 2 }
+      { originNodeId: NODE_ID }
     );
-    expect(applyOperation(db, del).status).toBe('applied');
+    applyOperation(db, del);
 
     expect(rows('assignment')).toEqual([]);
     expect(rows('pr_status')).toEqual(before.pr_status);

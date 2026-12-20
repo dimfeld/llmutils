@@ -6,10 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getArtifactByUuid, insertArtifact } from '$tim/db/artifact.js';
-import {
-  upsertCanonicalPlanInTransaction,
-  upsertProjectionPlanInTransaction,
-} from '$tim/db/plan.js';
+import { upsertPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
@@ -60,7 +57,7 @@ describe('artifact remote actions', () => {
     process.env.XDG_DATA_HOME = path.join(tempDir, 'data');
 
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    currentConfig = { sync: { nodeId: '00000000-0000-4000-8000-000000000001' } };
+    currentConfig = { nodeId: '00000000-0000-4000-8000-000000000001' };
 
     const project = getOrCreateProject(currentDb, 'repo-artifact-remote', {
       uuid: PROJECT_UUID,
@@ -76,8 +73,7 @@ describe('artifact remote actions', () => {
       revision: 1,
       forceOverwrite: true,
     };
-    upsertCanonicalPlanInTransaction(currentDb, project.id, plan);
-    upsertProjectionPlanInTransaction(currentDb, project.id, plan);
+    upsertPlanInTransaction(currentDb, project.id, plan);
   });
 
   afterEach(() => {
@@ -93,9 +89,9 @@ describe('artifact remote actions', () => {
     await fsp.rm(tempDir, { recursive: true, force: true });
   });
 
-  function sequenceCount(): number {
+  function operationCount(): number {
     return (
-      currentDb.prepare('SELECT COUNT(*) AS count FROM sync_sequence').get() as { count: number }
+      currentDb.prepare('SELECT COUNT(*) AS count FROM sync_operation').get() as { count: number }
     ).count;
   }
 
@@ -138,13 +134,13 @@ describe('artifact remote actions', () => {
       ).rejects.toMatchObject({ status: 404 });
     });
 
-    test('emits a sync_sequence entry (write-router was invoked)', async () => {
+    test('writes an operation', async () => {
       const uuid = '10000000-aaaa-4000-8000-000000000004';
       makeArtifact(uuid);
 
-      const seqBefore = sequenceCount();
+      const countBefore = operationCount();
       await invokeCommand(softDeleteArtifact, { uuid });
-      expect(sequenceCount()).toBeGreaterThan(seqBefore);
+      expect(operationCount()).toBe(countBefore + 1);
     });
   });
 
@@ -176,13 +172,13 @@ describe('artifact remote actions', () => {
       ).rejects.toMatchObject({ status: 404 });
     });
 
-    test('emits a sync_sequence entry', async () => {
+    test('writes an operation', async () => {
       const uuid = '20000000-aaaa-4000-8000-000000000003';
       makeArtifact(uuid, { deletedAt: '2026-01-01T00:00:00.000Z' });
 
-      const seqBefore = sequenceCount();
+      const countBefore = operationCount();
       await invokeCommand(restoreArtifact, { uuid });
-      expect(sequenceCount()).toBeGreaterThan(seqBefore);
+      expect(operationCount()).toBe(countBefore + 1);
     });
   });
 
@@ -222,13 +218,13 @@ describe('artifact remote actions', () => {
       ).rejects.toMatchObject({ status: 404 });
     });
 
-    test('emits a sync_sequence entry', async () => {
+    test('writes an operation', async () => {
       const uuid = '30000000-aaaa-4000-8000-000000000004';
       makeArtifact(uuid);
 
-      const seqBefore = sequenceCount();
+      const countBefore = operationCount();
       await invokeCommand(hardDeleteArtifact, { uuid });
-      expect(sequenceCount()).toBeGreaterThan(seqBefore);
+      expect(operationCount()).toBe(countBefore + 1);
     });
 
     test('does not remove storagePath when file is absent (idempotent unlink)', async () => {

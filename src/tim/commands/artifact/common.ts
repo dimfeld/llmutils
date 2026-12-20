@@ -3,7 +3,6 @@ import { getGitRoot } from '../../../common/git.js';
 import { loadEffectiveConfig } from '../../configLoader.js';
 import type { TimConfig } from '../../configSchema.js';
 import { resolveRepoRoot } from '../../plan_repo_root.js';
-import type { ArtifactTransferState } from '../../artifacts/service.js';
 import type { PlanArtifact } from '../../artifacts/types.js';
 
 export interface ArtifactCommandContext {
@@ -39,12 +38,10 @@ export interface CliArtifactJson {
   updatedAt: string;
   deletedAt: string | null;
   revision: number;
-  transferState: ArtifactTransferState | null;
   fileExists: boolean | null;
 }
 
 export interface SerializeArtifactForCliOptions {
-  transferState?: ArtifactTransferState | null;
   fileExists?: boolean | null;
 }
 
@@ -54,7 +51,6 @@ export function serializeArtifactForCli(
 ): CliArtifactJson {
   return {
     ...artifact,
-    transferState: options.transferState ?? null,
     fileExists: options.fileExists ?? null,
   };
 }

@@ -235,7 +235,7 @@ async function createClassPlan(
     userContext,
     isProposalCurrent: getCurrentProposal(withContext) !== null,
   });
-  const stub = createPlanStub(db, config, projectContext, { ...content, uuid, tags: [PLAN_TAG] });
+  const stub = createPlanStub(db, projectContext, { ...content, uuid, tags: [PLAN_TAG] });
   await writeNewPlan(stub, { config, repoRoot, projectContext });
   const plan = getPlanByUuid(db, uuid);
   if (!plan) {

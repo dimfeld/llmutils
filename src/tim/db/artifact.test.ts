@@ -193,39 +193,6 @@ describe('tim db/artifact', () => {
     expect(listArtifactsForPlan(db, 'plan-artifact', { includeDeleted: true })).toEqual([]);
   });
 
-  test('artifact cascade-deletes artifact_transfer rows when the artifact is deleted', () => {
-    insertArtifact(db, {
-      uuid: 'artifact-transfer-cascade',
-      planUuid: 'plan-artifact',
-      projectUuid,
-      filename: 'b.txt',
-      mimeType: 'text/plain',
-      size: 2,
-      sha256: 'hash-b',
-      storagePath: '/tmp/b.txt',
-    });
-    db.prepare(
-      `INSERT INTO artifact_transfer (artifact_uuid, node_id, direction, status)
-       VALUES ('artifact-transfer-cascade', 'node-1', 'upload', 'pending')`
-    ).run();
-
-    const beforeDelete = db
-      .prepare<{ count: number }, string>(
-        'SELECT count(*) as count FROM artifact_transfer WHERE artifact_uuid = ?'
-      )
-      .get('artifact-transfer-cascade');
-    expect(beforeDelete?.count).toBe(1);
-
-    hardDeleteArtifact(db, 'artifact-transfer-cascade');
-
-    const afterDelete = db
-      .prepare<{ count: number }, string>(
-        'SELECT count(*) as count FROM artifact_transfer WHERE artifact_uuid = ?'
-      )
-      .get('artifact-transfer-cascade');
-    expect(afterDelete?.count).toBe(0);
-  });
-
   test('lists purge candidates by threshold, plan status, and includeActive flag', () => {
     nonSyncedUpsertPlan(db, 1, {
       uuid: 'plan-in-progress-old',
@@ -329,42 +296,39 @@ describe('tim db/artifact', () => {
     ]);
   });
 
-  test('purge eligibility follows projection plan, not canonical, when they diverge', () => {
+  test('purge eligibility follows the current plan status', () => {
     nonSyncedUpsertPlan(db, 1, {
-      uuid: 'plan-divergent',
+      uuid: 'plan-reopened',
       planId: 5,
-      title: 'Divergent plan',
+      title: 'Reopened plan',
       status: 'done',
       sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
     });
     insertArtifact(db, {
-      uuid: 'artifact-divergent',
-      planUuid: 'plan-divergent',
+      uuid: 'artifact-reopened',
+      planUuid: 'plan-reopened',
       projectUuid,
-      filename: 'divergent.txt',
+      filename: 'reopened.txt',
       mimeType: 'text/plain',
       size: 1,
-      sha256: 'hash-divergent',
-      storagePath: '/tmp/divergent.txt',
+      sha256: 'hash-reopened',
+      storagePath: '/tmp/reopened.txt',
       createdAt: '2026-01-02T00:00:00.000Z',
       updatedAt: '2026-01-02T00:00:00.000Z',
     });
 
     const cutoff = '2026-01-05T00:00:00.000Z';
 
-    // Both projection and canonical agree: done + old → purgeable via the default
-    // completed-plan branch.
+    // Done + old → purgeable via the default completed-plan branch.
     expect(listArtifactsForPurge(db, { olderThanIso: cutoff }).map((r) => r.uuid)).toContain(
-      'artifact-divergent'
+      'artifact-reopened'
     );
 
-    // Diverge: projection back to in_progress while canonical still says done.
-    db.prepare("UPDATE plan SET status = 'in_progress' WHERE uuid = 'plan-divergent'").run();
+    db.prepare("UPDATE plan SET status = 'in_progress' WHERE uuid = 'plan-reopened'").run();
 
-    // Purge eligibility must follow the projection (user-visible) status — without
-    // --include-active, active artifacts on non-terminal plans must be excluded.
+    // Without --include-active, active artifacts on non-terminal plans must be excluded.
     expect(listArtifactsForPurge(db, { olderThanIso: cutoff }).map((r) => r.uuid)).not.toContain(
-      'artifact-divergent'
+      'artifact-reopened'
     );
   });
 });

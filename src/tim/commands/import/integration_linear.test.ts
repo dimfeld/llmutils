@@ -83,7 +83,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
 }));
 
@@ -263,7 +262,7 @@ describe('Linear Integration Tests', () => {
       vi.mocked(loadEffectiveConfig).mockResolvedValue(linearConfig);
       vi.mocked(getIssueTracker).mockResolvedValue(mockLinearClient);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(5);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -351,7 +350,7 @@ describe('Linear Integration Tests', () => {
       vi.mocked(loadEffectiveConfig).mockResolvedValue(linearConfig);
       vi.mocked(getIssueTracker).mockResolvedValue(mockLinearClient);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -440,7 +439,7 @@ describe('Linear Integration Tests', () => {
       vi.mocked(loadEffectiveConfig).mockResolvedValue(linearConfig);
       vi.mocked(getIssueTracker).mockResolvedValue(mockLinearClient);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -565,7 +564,7 @@ describe('Linear Integration Tests', () => {
       // Mock user selecting all issues
       vi.mocked(checkbox).mockResolvedValue(['TEAM-100', 'TEAM-101', 'TEAM-102']);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -664,7 +663,7 @@ describe('Linear Integration Tests', () => {
       vi.mocked(loadEffectiveConfig).mockResolvedValue(linearConfig);
       vi.mocked(getIssueTracker).mockResolvedValue(mockLinearClient);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(42);
       vi.mocked(readPlanFile).mockResolvedValue(existingPlan);
 
@@ -750,7 +749,7 @@ describe('Linear Integration Tests', () => {
       vi.mocked(loadEffectiveConfig).mockResolvedValue(linearConfig);
       vi.mocked(getIssueTracker).mockResolvedValue(mockLinearClient);
 
-      vi.mocked(writePlanFile).mockResolvedValue(undefined);
+      vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
       vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
       vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 
@@ -949,7 +948,7 @@ describe('Linear Integration Tests', () => {
           };
         });
 
-        vi.mocked(writePlanFile).mockResolvedValue(undefined);
+        vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
         vi.mocked(getMaxNumericPlanId).mockResolvedValue(0);
         vi.mocked(readPlanFile).mockResolvedValue({ issue: [] });
 

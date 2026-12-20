@@ -15,7 +15,6 @@ import { getServerContext } from '$lib/server/init.js';
 import { quoteHeaderValue } from '$lib/server/http_headers.js';
 import { getArtifactByUuid } from '$tim/db/artifact.js';
 import { artifactFileExists } from '$tim/artifacts/storage.js';
-import { enqueueMissingArtifactDownloads } from '$tim/sync/artifact_scheduling.js';
 
 function isViewableInline(filename: string, mimeType: string, viewMode: boolean): boolean {
   if (inlineArtifactMimeTypes.has(mimeType)) return true;
@@ -42,7 +41,7 @@ function contentDisposition(filename: string, mimeType: string, viewMode: boolea
 }
 
 export const GET: RequestHandler = async ({ params, request, url }) => {
-  const { db, config } = await getServerContext();
+  const { db } = await getServerContext();
   const artifact = getArtifactByUuid(db, params.artifactUuid);
   if (!artifact) {
     error(404, 'Artifact not found');
@@ -54,19 +53,6 @@ export const GET: RequestHandler = async ({ params, request, url }) => {
 
   const etag = quoteHeaderValue(artifact.sha256);
   if (!(await artifactFileExists(artifact.storagePath))) {
-    const sync = config.sync;
-    if (sync?.mainUrl && sync.nodeId && sync.disabled !== true && sync.offline !== true) {
-      void enqueueMissingArtifactDownloads({
-        db,
-        serverUrl: sync.mainUrl,
-        nodeId: sync.nodeId,
-      }).catch((caught) => {
-        console.warn(
-          `Failed to enqueue artifact download after file-missing response for ${artifact.uuid}:`,
-          caught
-        );
-      });
-    }
     return json({ error: 'file_missing' }, { status: 409 });
   }
 

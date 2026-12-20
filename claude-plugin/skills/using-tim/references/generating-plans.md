@@ -118,7 +118,9 @@ tim materialize 123
 tim sync 123
 ```
 
-`tim materialize` writes the plan to `.tim/plans/<planId>.plan.md` where it can be read and edited with standard file editing tools. After making changes, `tim sync` reads the file and writes the changes back to the database. Use `tim sync --force` if the file appears stale relative to the database.
+`tim materialize` writes the plan to `.tim/plans/<planId>.plan.md` where it can be read and edited with standard file editing tools. After making changes, `tim sync` reads the file and writes the changes back to the database.
+
+`tim sync` merges your edits with changes that were made in the database after the file was written. If both changed the same text, it stops with an error that names the field, and it applies none of your edits. Put the original text back at that place in the file and sync again. Do not use `tim sync --force` to get past this error unless you want the file to replace the plan in the database, because it discards the database changes.
 
 If no plan ID is given, `tim sync` scans all `.plan.md` files in `.tim/plans/` and syncs any that have been modified.
 

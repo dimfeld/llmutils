@@ -28,7 +28,7 @@ slack:
     personal: { token: '${SLACK_PERSONAL_TOKEN}' }
 ```
 
-The `slack` block is machine-local, mirroring `sync`: tim strips it from repo and local config and restores it only from the global config. Put workspace tokens in `~/.config/tim/config.yml`; do not put them in `.tim/config/tim.yml` or `tim.local.yml`.
+The `slack` block is machine-local: tim strips it from repo and local config and restores it only from the global config. Put workspace tokens in `~/.config/tim/config.yml`; do not put them in `.tim/config/tim.yml` or `tim.local.yml`.
 
 Each workspace has:
 

@@ -22,7 +22,7 @@ import {
   updatePrReviewGuideRun,
 } from '$tim/db/pr_review_guide_run.js';
 import { getPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
-import { upsertProjectionPlanInTransaction } from '$tim/db/plan.js';
+import { upsertPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { insertProofRun, readLatestProofRun } from '$tim/db/proof_run.js';
 import type { ProofCurrencyState } from '$tim/proof/currency.js';
@@ -601,7 +601,7 @@ describe('lib/server/draft_preparation', () => {
 
     /** The plan of the batch, with its branch on the tip PR, and its stored proof result. */
     function addPlan(prNumbers: number[], tipBranch: string, result?: StoredProofResult): void {
-      upsertProjectionPlanInTransaction(db, projectId, {
+      upsertPlanInTransaction(db, projectId, {
         uuid: 'plan',
         planId: PLAN_ID,
         title: 'Plan',

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ProcessExitSignal } from './process.js';
 import { listProcesses, type ProcessInfo } from './process_listing.js';
 import {
   createChildSessionProcessEnvironment,
@@ -55,7 +56,7 @@ export interface SessionExecutorLifecycle {
   updateMetadata(update: SessionProcessUpdate): void;
   markSpawned(handle: SessionChildProcessHandle): void;
   markSpawnFailed(): void;
-  markExited(details?: { exitCode?: number | null; signal?: NodeJS.Signals | null }): void;
+  markExited(details?: { exitCode?: number | null; signal?: ProcessExitSignal | null }): void;
 }
 
 export interface PrepareLogicalSessionExecutorOptions {
@@ -69,7 +70,7 @@ export interface SessionLogicalExecutorLifecycle {
   setGracefulEndHandler(handler: (() => void) | undefined): void;
   updateMetadata(update: SessionProcessUpdate): void;
   markStarted(): void;
-  markExited(details?: { exitCode?: number | null; signal?: NodeJS.Signals | null }): void;
+  markExited(details?: { exitCode?: number | null; signal?: ProcessExitSignal | null }): void;
 }
 
 interface TrackedExecutor extends SessionExecutorLifecycle {
@@ -112,11 +113,11 @@ function processControlEnvironment(
 }
 
 function exitDetails(
-  details: { exitCode?: number | null; signal?: NodeJS.Signals | null } | undefined
+  details: { exitCode?: number | null; signal?: ProcessExitSignal | null } | undefined
 ): SessionProcessExit {
   return {
     ...(details?.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
-    ...(details?.signal ? { signal: details.signal } : {}),
+    ...(details?.signal ? { signal: String(details.signal) } : {}),
   };
 }
 
@@ -419,7 +420,7 @@ export class SessionProcessOwner {
 
   private markExited(
     tracked: TrackedExecutor,
-    details?: { exitCode?: number | null; signal?: NodeJS.Signals | null }
+    details?: { exitCode?: number | null; signal?: ProcessExitSignal | null }
   ): void {
     if (tracked.finished) {
       return;

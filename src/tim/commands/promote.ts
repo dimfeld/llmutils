@@ -7,7 +7,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { getDefaultConfig } from '../configSchema.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getDatabase } from '../db/database.js';
-import { previewNextPlanId, reserveNextPlanId } from '../db/project.js';
+import { reserveNextPlanId } from '../db/project.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { resolveProjectContext } from '../plan_materialize.js';
@@ -19,9 +19,9 @@ import {
   routePlanWriteIntoBatch,
   writePlanFile,
 } from '../plans.js';
+import { getCreatedPlanId } from '../plans/new_plan.js';
 import { resolveWritablePath } from '../plans/resolve_writable_path.js';
 import { beginSyncBatch } from '../sync/write_router.js';
-import { resolveWriteMode, usesPlanIdReserve } from '../sync/write_mode.js';
 import { ensureReferences } from '../utils/references.js';
 
 export async function handlePromoteCommand(taskIds: string[], options: any) {
@@ -55,7 +55,6 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
   const repoRoot = await resolveRepoRoot(options.config, process.cwd());
   const db = getDatabase();
   let context = await resolveProjectContext(repoRoot);
-  const writeMode = resolveWriteMode(config);
 
   for (const [rawPlanId, taskInfo] of tasksByPlan) {
     const planId = parsePlanIdFromCliArg(rawPlanId);
@@ -77,21 +76,13 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
     }
 
     const allTasksPromoted = sortedTaskInfo.length === originalPlan.tasks.length;
-    const { startId } = usesPlanIdReserve(writeMode)
-      ? reserveNextPlanId(
-          db,
-          context.repository.repositoryId,
-          context.maxNumericId,
-          sortedTaskInfo.length,
-          context.repository.remoteUrl
-        )
-      : previewNextPlanId(
-          db,
-          context.repository.repositoryId,
-          context.maxNumericId,
-          sortedTaskInfo.length,
-          context.repository.remoteUrl
-        );
+    const { startId } = reserveNextPlanId(
+      db,
+      context.repository.repositoryId,
+      context.maxNumericId,
+      sortedTaskInfo.length,
+      context.repository.remoteUrl
+    );
 
     const newPlans: PlanSchema[] = [];
     const newPlanIds: number[] = [];
@@ -145,13 +136,14 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
       ),
       ensureReferences(updatedOriginalPlan, { planIdToUuid: idToUuid }).updatedPlan,
     ].map((plan) => preparePlanForWrite(plan));
-    const batch = await beginSyncBatch(db, config, { atomic: true });
+    const batch = await beginSyncBatch(db, config);
     const postCommitUpdates = routedPlans.flatMap((plan) =>
       routePlanWriteIntoBatch(batch, db, config, context.projectId, plan, idToUuid)
     );
     await batch.commit();
     applyPlanWritePostCommitUpdates(db, postCommitUpdates);
 
+    const createdPlanIds = newPlans.map((plan) => getCreatedPlanId(db, plan.uuid!));
     context = await resolveProjectContext(repoRoot);
     const outputPath = await resolveWritablePath(originalRow, repoRoot);
     if (outputPath) {
@@ -168,17 +160,18 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
 
     if (allTasksPromoted) {
       log(
-        `Updated plan ${planId}: now has 0 tasks remaining and depends on new plans ${newPlanIds.join(', ')}`
+        `Updated plan ${planId}: now has 0 tasks remaining and depends on new plans ${createdPlanIds.join(', ')}`
       );
     } else {
       log(
-        `Updated plan ${planId}: ${updatedTasks.length} tasks remaining, added dependencies on plans ${newPlanIds.join(', ')}`
+        `Updated plan ${planId}: ${updatedTasks.length} tasks remaining, added dependencies on plans ${createdPlanIds.join(', ')}`
       );
     }
 
-    for (const newPlan of newPlans) {
+    // Each promoted plan depends on the one before it.
+    for (const [index, newPlan] of newPlans.entries()) {
       log(
-        `Created new plan ${newPlan.id}: "${newPlan.title}"${newPlan.dependencies?.length ? ` (depends on ${newPlan.dependencies.join(', ')})` : ''}`
+        `Created new plan ${createdPlanIds[index]}: "${newPlan.title}"${index > 0 ? ` (depends on ${createdPlanIds[index - 1]})` : ''}`
       );
     }
   }

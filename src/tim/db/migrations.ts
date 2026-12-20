@@ -10,6 +10,8 @@ interface Migration {
   afterUp?: (db: Database) => void;
 }
 
+const CANONICAL_TABLE_REMOVAL_VERSION = 93;
+
 const migrations: Migration[] = [
   {
     version: 1,
@@ -2453,6 +2455,54 @@ const migrations: Migration[] = [
     afterUp: (db: Database): void =>
       rebuildInboxItemTable(db, ['correct_report', 'scheduled_task_result']),
   },
+  {
+    version: 90,
+    // Node sync was removed: drop the peer list, the peer cursors, and the artifact transfer
+    // state. No other table refers to these tables, so the drops do not cascade.
+    up: `
+      DROP TABLE IF EXISTS artifact_transfer;
+      DROP TABLE IF EXISTS tim_node_cursor;
+      DROP TABLE IF EXISTS tim_node;
+    `,
+  },
+  {
+    version: 91,
+    // The marker of the removed project announcements. No index, trigger, or constraint uses it.
+    up: `SELECT 1;`,
+    afterUp: (db: Database) => {
+      if (tableExists(db, 'project') && tableColumns(db, 'project').has('sync_announced_at')) {
+        db.exec('ALTER TABLE project DROP COLUMN sync_announced_at');
+      }
+    },
+  },
+  {
+    version: 92,
+    // The operation log keeps only applied operations, and an operation has no sequence. Rejected
+    // writes and conflicts are not stored. sync_operation_plan_ref has a foreign key to
+    // sync_operation, so it must go first. sync_tombstone stays.
+    up: `
+      DROP TABLE IF EXISTS sync_operation_plan_ref;
+      DROP TABLE IF EXISTS sync_conflict;
+      DROP TABLE IF EXISTS sync_sequence;
+      DROP TABLE IF EXISTS tim_node_sequence;
+      DROP TABLE IF EXISTS sync_origin_watermark;
+    `,
+    afterUp: rebuildSyncOperationAsAppliedLog,
+  },
+  {
+    version: CANONICAL_TABLE_REMOVAL_VERSION,
+    // The second copy of the plan data. runMigrations() first makes sure that these tables have no
+    // data that the other tables do not have. plan_canonical is the parent of three of the tables,
+    // so it must go last.
+    up: `
+      DROP TABLE IF EXISTS plan_artifact_canonical;
+      DROP TABLE IF EXISTS plan_tag_canonical;
+      DROP TABLE IF EXISTS plan_dependency_canonical;
+      DROP TABLE IF EXISTS task_canonical;
+      DROP TABLE IF EXISTS plan_canonical;
+      DROP TABLE IF EXISTS project_setting_canonical;
+    `,
+  },
 ];
 
 /** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */
@@ -2842,6 +2892,43 @@ function getCurrentVersion(db: Database): number {
   return row?.version ?? 0;
 }
 
+function rebuildSyncOperationAsAppliedLog(db: Database): void {
+  db.run(`
+    CREATE TABLE sync_operation_new (
+      operation_uuid TEXT PRIMARY KEY,
+      batch_id TEXT,
+      project_uuid TEXT NOT NULL,
+      origin_node_id TEXT NOT NULL,
+      target_key TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      resolved_plan_id INTEGER,
+      created_at TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    )
+  `);
+  if (tableExists(db, 'sync_operation')) {
+    db.run(`
+      INSERT INTO sync_operation_new (
+        operation_uuid, batch_id, project_uuid, origin_node_id, target_key, operation_type,
+        payload, resolved_plan_id, created_at, applied_at
+      )
+      SELECT
+        operation_uuid, batch_id, project_uuid, origin_node_id, target_key, operation_type,
+        payload,
+        CASE WHEN json_valid(ack_metadata)
+          THEN json_extract(ack_metadata, '$.resolvedNumericPlanId') END,
+        created_at,
+        COALESCE(acked_at, updated_at)
+      FROM sync_operation
+      WHERE status = 'applied'
+    `);
+    db.run('DROP TABLE sync_operation');
+  }
+  db.run('ALTER TABLE sync_operation_new RENAME TO sync_operation');
+  db.run('CREATE INDEX idx_sync_operation_applied_at ON sync_operation(applied_at)');
+}
+
 function tableExists(db: Database, tableName: string): boolean {
   return Boolean(
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(tableName)
@@ -3096,6 +3183,157 @@ function addSyncTombstonePlanUuidColumn(db: Database): void {
   `);
 }
 
+const MAX_LISTED_CANONICAL_ONLY_ROWS = 20;
+
+/**
+ * Throws an error if an obsolete *_canonical table has a plan, task, project setting, or artifact
+ * that the visible table does not have. Such a row would be lost.
+ *
+ * These rows do not stop the upgrade:
+ * - A row that a tombstone explains: the user deleted the plan, task, or artifact.
+ * - A task, if the same plan has a visible task with the same title and description. `tim renumber`
+ *   and `tim sync backfill-uuids` wrote a new task UUID to the visible table only.
+ * - A plan with an empty UUID, if the project has a visible plan with the same number. An import
+ *   replaces such a plan with one that has a UUID.
+ * - The tasks and artifacts of a plan that is not visible. The check of the plan covers them.
+ */
+function assertNoCanonicalOnlyRows(db: Database): void {
+  const descriptions: string[] = [];
+  const isDeleted = (entityType: string, key: string): string =>
+    `EXISTS (SELECT 1 FROM sync_tombstone WHERE entity_type = '${entityType}' AND entity_key = ${key})`;
+
+  if (tableExists(db, 'plan_canonical')) {
+    const plans = db
+      .prepare(
+        `
+          SELECT c.plan_id, c.uuid, c.title, project.repository_id
+          FROM plan_canonical c
+          LEFT JOIN project ON project.id = c.project_id
+          WHERE NOT EXISTS (SELECT 1 FROM plan WHERE plan.uuid = c.uuid)
+            AND NOT ${isDeleted('plan', "'plan:' || c.uuid")}
+            AND NOT (c.uuid = '' AND EXISTS (
+              SELECT 1 FROM plan WHERE plan.project_id = c.project_id AND plan.plan_id = c.plan_id
+            ))
+          ORDER BY c.project_id, c.plan_id
+        `
+      )
+      .all() as Array<{
+      plan_id: number;
+      uuid: string;
+      title: string | null;
+      repository_id: string | null;
+    }>;
+    for (const row of plans) {
+      descriptions.push(
+        `Plan ${row.plan_id} "${row.title ?? ''}" of project ${row.repository_id}, ` +
+          `UUID ${row.uuid || '(empty)'} (table plan_canonical)`
+      );
+    }
+  }
+
+  if (tableExists(db, 'task_canonical')) {
+    const tasks = db
+      .prepare(
+        `
+          SELECT c.id, c.title, plan.plan_id, plan.title AS plan_title, project.repository_id
+          FROM task_canonical c
+          JOIN plan ON plan.uuid = c.plan_uuid
+          LEFT JOIN project ON project.id = plan.project_id
+          WHERE NOT EXISTS (SELECT 1 FROM plan_task WHERE plan_task.uuid = c.uuid)
+            AND NOT ${isDeleted('task', "'task:' || c.uuid")}
+            AND NOT EXISTS (
+              SELECT 1 FROM plan_task
+              WHERE plan_task.plan_uuid = c.plan_uuid
+                AND plan_task.title = c.title
+                AND plan_task.description = c.description
+            )
+          ORDER BY plan.project_id, plan.plan_id, c.task_index
+        `
+      )
+      .all() as Array<{
+      id: number;
+      title: string;
+      plan_id: number;
+      plan_title: string | null;
+      repository_id: string | null;
+    }>;
+    for (const row of tasks) {
+      descriptions.push(
+        `Task "${row.title}" of plan ${row.plan_id} "${row.plan_title ?? ''}" ` +
+          `of project ${row.repository_id} (table task_canonical, id ${row.id})`
+      );
+    }
+  }
+
+  if (tableExists(db, 'project_setting_canonical')) {
+    const settings = db
+      .prepare(
+        `
+          SELECT c.setting, c.project_id, project.repository_id
+          FROM project_setting_canonical c
+          LEFT JOIN project ON project.id = c.project_id
+          WHERE NOT EXISTS (
+            SELECT 1 FROM project_setting
+            WHERE project_setting.project_id = c.project_id AND project_setting.setting = c.setting
+          )
+          ORDER BY c.project_id, c.setting
+        `
+      )
+      .all() as Array<{ setting: string; project_id: number; repository_id: string | null }>;
+    for (const row of settings) {
+      descriptions.push(
+        `Setting "${row.setting}" of project ${row.repository_id} ` +
+          `(table project_setting_canonical, project_id ${row.project_id})`
+      );
+    }
+  }
+
+  if (tableExists(db, 'plan_artifact_canonical')) {
+    const artifacts = db
+      .prepare(
+        `
+          SELECT c.uuid, c.filename, plan.plan_id, plan.title AS plan_title, project.repository_id
+          FROM plan_artifact_canonical c
+          JOIN plan ON plan.uuid = c.plan_uuid
+          LEFT JOIN project ON project.id = plan.project_id
+          WHERE NOT EXISTS (SELECT 1 FROM plan_artifact WHERE plan_artifact.uuid = c.uuid)
+            AND NOT ${isDeleted('plan_artifact', 'c.uuid')}
+          ORDER BY plan.project_id, plan.plan_id, c.filename
+        `
+      )
+      .all() as Array<{
+      uuid: string;
+      filename: string;
+      plan_id: number;
+      plan_title: string | null;
+      repository_id: string | null;
+    }>;
+    for (const row of artifacts) {
+      descriptions.push(
+        `Artifact "${row.filename}" of plan ${row.plan_id} "${row.plan_title ?? ''}" ` +
+          `of project ${row.repository_id}, UUID ${row.uuid} (table plan_artifact_canonical)`
+      );
+    }
+  }
+
+  if (descriptions.length === 0) {
+    return;
+  }
+  const listed = descriptions.slice(0, MAX_LISTED_CANONICAL_ONLY_ROWS).map((text) => `- ${text}`);
+  if (descriptions.length > listed.length) {
+    listed.push(`- and ${descriptions.length - listed.length} more`);
+  }
+  throw new Error(
+    `tim did not upgrade the database, because the upgrade would delete data. Rows that exist only in an obsolete table: ${descriptions.length}.\n` +
+      `${listed.join('\n')}\n` +
+      'Nothing was changed. To continue:\n' +
+      '1. Make a copy of the database file.\n' +
+      '2. If you need the data of a row, read it from the obsolete table with the sqlite3 program, and add it again with the version of tim that you used before.\n' +
+      '3. Delete the rows from the obsolete tables.\n' +
+      '4. Start this version of tim again.'
+  );
+}
+
 export function runMigrations(db: Database): void {
   db.run(`
     CREATE TABLE IF NOT EXISTS schema_version (
@@ -3135,6 +3373,12 @@ export function runMigrations(db: Database): void {
       'INSERT INTO schema_version (version, import_completed, bootstrap_completed) VALUES (?, ?, ?)'
     ).run(version, importCompleted, bootstrapCompleted);
   };
+
+  // Each migration has its own transaction. Do this check before the first one, because an older
+  // version of tim cannot use the database after an earlier migration of the same run.
+  if (currentVersion < CANONICAL_TABLE_REMOVAL_VERSION) {
+    assertNoCanonicalOnlyRows(db);
+  }
 
   for (const migration of migrations) {
     if (migration.version <= currentVersion) {

@@ -4,7 +4,6 @@ import * as path from 'node:path';
 
 import { getDefaultConfig } from '../../configSchema.js';
 import { addArtifact, softDeleteArtifact } from '../../artifacts/service.js';
-import { markTransferSucceeded, upsertPendingTransfer } from '../../db/artifact_transfer.js';
 import { handleArtifactListCommand } from './list.js';
 import {
   runWithConsoleLogger,
@@ -61,7 +60,7 @@ describe('tim artifact list command', () => {
     ]);
   });
 
-  test('JSON output includes all required fields including transferState', async () => {
+  test('JSON output includes all required fields including fileExists', async () => {
     const sourcePath = path.join(context.sourceDir, 'data.txt');
     await fs.writeFile(sourcePath, 'data');
     const artifact = await addArtifact({
@@ -92,29 +91,11 @@ describe('tim artifact list command', () => {
     expect(row.updatedAt).toEqual(expect.any(String));
     expect(row.deletedAt).toBeNull();
     expect(row.revision).toEqual(expect.any(Number));
-    expect(row.transferState).toBeNull();
-    expect(row.fileExists).toBeNull();
+    expect(row).not.toHaveProperty('transferState');
+    expect(row.fileExists).toBe(true);
   });
 
-  test('transfer state column reflects artifact_transfer rows', async () => {
-    const sourcePath = path.join(context.sourceDir, 'xfer.txt');
-    await fs.writeFile(sourcePath, 'xfer');
-    const artifact = await addArtifact({
-      planId: 1,
-      sourcePath,
-      config: getDefaultConfig(),
-      repoRoot: context.tempDir,
-    });
-    upsertPendingTransfer(context.db, artifact.uuid, 'remote-node', 'upload');
-
-    await handleArtifactListCommand('1', { json: true });
-    const payload = JSON.parse(consoleLog.mock.calls.at(-1)?.[0] as string) as Array<{
-      transferState: string | null;
-    }>;
-    expect(payload[0].transferState).toBe('pending');
-  });
-
-  test('JSON and text output show file-missing when local bytes are absent', async () => {
+  test('JSON and text output show a missing file when local bytes are absent', async () => {
     const sourcePath = path.join(context.sourceDir, 'missing.txt');
     await fs.writeFile(sourcePath, 'missing');
     const artifact = await addArtifact({
@@ -127,36 +108,17 @@ describe('tim artifact list command', () => {
 
     await handleArtifactListCommand('1', { json: true });
     const payload = JSON.parse(consoleLog.mock.calls.at(-1)?.[0] as string) as Array<{
-      transferState: string | null;
+      fileExists: boolean;
     }>;
-    expect(payload[0].transferState).toBe('file-missing');
+    expect(payload[0].fileExists).toBe(false);
 
     consoleLog.mockClear();
     await runWithConsoleLogger(() => handleArtifactListCommand('1', {}));
     const output = consoleLog.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(output).toContain('file-missing');
+    expect(output).toMatch(/\tmissing$/m);
   });
 
-  test('file-missing wins over a succeeded transfer row', async () => {
-    const sourcePath = path.join(context.sourceDir, 'succeeded-missing.txt');
-    await fs.writeFile(sourcePath, 'missing');
-    const artifact = await addArtifact({
-      planId: 1,
-      sourcePath,
-      config: getDefaultConfig(),
-      repoRoot: context.tempDir,
-    });
-    markTransferSucceeded(context.db, artifact.uuid, 'remote-node', 'download');
-    await fs.rm(artifact.storagePath, { force: true });
-
-    await handleArtifactListCommand('1', { json: true });
-    const payload = JSON.parse(consoleLog.mock.calls.at(-1)?.[0] as string) as Array<{
-      transferState: string | null;
-    }>;
-    expect(payload[0].transferState).toBe('file-missing');
-  });
-
-  test('JSON output for soft-deleted artifact has ISO deletedAt and null transferState', async () => {
+  test('JSON output for soft-deleted artifact has ISO deletedAt', async () => {
     const sourcePath = path.join(context.sourceDir, 'soft.txt');
     await fs.writeFile(sourcePath, 'soft');
     const artifact = await addArtifact({
@@ -175,11 +137,10 @@ describe('tim artifact list command', () => {
     expect(row).toBeDefined();
     expect(typeof row!.deletedAt).toBe('string');
     expect(() => new Date(row!.deletedAt as string).toISOString()).not.toThrow();
-    expect(row!.transferState).toBeNull();
-    expect(row!.fileExists).toBeNull();
+    expect(row!.fileExists).toBe(true);
   });
 
-  test('text output includes a TRANSFER column header', async () => {
+  test('text output includes a FILE column header', async () => {
     const sourcePath = path.join(context.sourceDir, 'hdr.txt');
     await fs.writeFile(sourcePath, 'hdr');
     await addArtifact({
@@ -191,7 +152,7 @@ describe('tim artifact list command', () => {
 
     await runWithConsoleLogger(() => handleArtifactListCommand('1', {}));
     const output = consoleLog.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(output).toContain('TRANSFER');
+    expect(output).toContain('\tFILE');
     expect(output).toContain('UUID');
   });
 });

@@ -1,15 +1,8 @@
 import type { PlanDependencyRow, PlanRow, PlanTagRow, PlanTaskRow } from '../db/plan.js';
 import * as diff from 'diff';
 import type { SyncOperationEnvelope, SyncOperationPayload } from './types.js';
-import type { ApplyOperationOptions } from './apply_types.js';
-
-type ProjectRow = { id: number; uuid: string };
-
-type Mutation = {
-  targetType: string;
-  targetKey: string;
-  revision: number | null;
-};
+import type { ApplyOperationOptions, BaseRevisions, ProjectRow } from './apply_types.js';
+import { planKey, taskKey } from './entity_keys.js';
 
 export const PLAN_TEXT_COLUMNS = {
   title: 'title',
@@ -91,10 +84,7 @@ export type ApplyOperationToTask = Omit<PlanTaskRow, 'id'> & { id?: number };
 
 export interface ApplyOperationToAdapter {
   readonly project: ProjectRow;
-  readonly skipPreconditionFailures?: boolean;
-  readonly baseRevisionMode?: 'strict' | 'projection';
   getPlan(planUuid: string): ApplyOperationToPlan | null;
-  getPlanForCreateDuplicateCheck?(planUuid: string): ApplyOperationToPlan | null;
   getTaskByUuid(taskUuid: string): ApplyOperationToTask | null;
   setPlan(plan: ApplyOperationToPlan): void;
   deletePlan(planUuid: string): void;
@@ -105,26 +95,24 @@ export interface ApplyOperationToAdapter {
   getTags(planUuid: string): PlanTagRow[];
   setTags(planUuid: string, tags: PlanTagRow[]): void;
   resolveLocalPlanId(planUuid: string | null | undefined): number | null;
-  resolvePlanCreateNumericPlanId(
-    requestedPlanId: number | undefined,
-    preserveRequestedPlanIds?: boolean
-  ): number;
-  onPlanDeleted?(planUuid: string): void;
-  onTaskDeleted?(taskUuid: string, revision: number): void;
+  resolvePlanCreateNumericPlanId(requestedPlanId: number | undefined): number;
+  onPlanDeleted(planUuid: string): void;
+  onTaskDeleted(taskUuid: string, revision: number): void;
 }
 
 export type ApplyOperationToPreconditionCode =
   | 'stale_revision'
   | 'text_merge_failed'
   | 'unknown_entity'
-  | 'duplicate_entity'
   | 'cycle'
   | 'invalid_operation';
 
 export class ApplyOperationToPreconditionError extends Error {
   constructor(
     message: string,
-    readonly code: ApplyOperationToPreconditionCode = 'invalid_operation'
+    readonly code: ApplyOperationToPreconditionCode = 'invalid_operation',
+    /** The key of the plan or task that the operation needs, for the code `unknown_entity`. */
+    readonly entityKey?: string
   ) {
     super(message);
     this.name = 'ApplyOperationToPreconditionError';
@@ -133,58 +121,36 @@ export class ApplyOperationToPreconditionError extends Error {
 
 export function applyOperationToPrecondition(
   message: string,
-  code?: ApplyOperationToPreconditionCode
+  code?: ApplyOperationToPreconditionCode,
+  entityKey?: string
 ): never {
-  throw new ApplyOperationToPreconditionError(message, code);
+  throw new ApplyOperationToPreconditionError(message, code, entityKey);
 }
 
 /**
- * Adapter-based operation fold used by both canonical apply and projection
- * rebuilds. Canonical apply uses strict CAS against the entity revision.
- * Projection replay uses field-aware stale checks: future revisions are skipped,
- * equal revisions apply normally, and stale revisions apply only when the op's
- * target field/sub-entity still matches the pre-state recorded in the payload.
- * This preserves unrelated pending edits over newer canonical snapshots without
- * letting stale same-field writes overwrite canonical state.
+ * Applies one plan operation to the plan state that the adapter holds. A stale base revision
+ * is a conflict only for the operation types in revisionMismatchIsConflict(), and only
+ * when the value is not already applied.
  */
 export function applyOperationTo(
   adapter: ApplyOperationToAdapter,
   envelope: SyncOperationEnvelope,
-  options: ApplyOperationOptions = {}
-): Mutation[] {
-  try {
-    return applyOperationToUnchecked(adapter, envelope, options);
-  } catch (error) {
-    if (adapter.skipPreconditionFailures && error instanceof ApplyOperationToPreconditionError) {
-      return [];
-    }
-    throw error;
-  }
-}
-
-function applyOperationToUnchecked(
-  adapter: ApplyOperationToAdapter,
-  envelope: SyncOperationEnvelope,
-  options: ApplyOperationOptions
-): Mutation[] {
+  options: ApplyOperationOptions,
+  baseRevisions: BaseRevisions
+): void {
   const op = envelope.op;
   if ('baseRevision' in op && typeof op.baseRevision === 'number') {
-    const baseTarget = getBaseRevisionTarget(adapter, op);
-    if (baseTarget) {
-      const baselineRevision =
-        adapter.baseRevisionMode !== 'projection' && baseTarget.exists
-          ? getAtomicBatchBaselineRevision(options, op, baseTarget)
-          : baseTarget.revision;
-      const isStale =
-        adapter.baseRevisionMode === 'projection'
-          ? shouldSkipProjectionBaseRevision(adapter, op, baseTarget)
-          : canonicalRevisionMismatchIsConflict(adapter, op, baseTarget, baselineRevision);
-      if (isStale && !incomingValueAlreadyApplied(adapter, op)) {
-        applyOperationToPrecondition(
-          `Stale base revision for plan ${baseTarget.planUuid}`,
-          'stale_revision'
-        );
-      }
+    const currentRevision = getBaselineRevision(adapter, op, baseRevisions);
+    if (
+      currentRevision !== null &&
+      currentRevision !== op.baseRevision &&
+      revisionMismatchIsConflict(adapter, op) &&
+      !incomingValueAlreadyApplied(adapter, op)
+    ) {
+      applyOperationToPrecondition(
+        `Expected revision ${op.baseRevision}, but the revision is ${currentRevision}`,
+        'stale_revision'
+      );
     }
   }
   validateAdapterPlanOperation(adapter, envelope);
@@ -307,15 +273,15 @@ function applyOperationToUnchecked(
     case 'project.upsert':
     case 'project.delete':
       throw new Error(
-        'applyOperationTo does not handle project/project_setting operations; use entity-specific apply/projection code instead'
+        'applyOperationTo does not handle project/project_setting operations; use the entity-specific apply code instead'
       );
     case 'plan_artifact.attach':
     case 'plan_artifact.soft_delete':
     case 'plan_artifact.restore':
     case 'plan_artifact.hard_delete':
-      // Artifact row projection is handled by src/tim/sync/artifact_operations.ts.
+      // src/tim/sync/artifact_operations.ts writes the artifact rows.
       // The plan-state fold has no in-memory plan/task/tag state to update here.
-      return [];
+      return;
     default: {
       const exhaustive: never = op;
       return exhaustive;
@@ -323,22 +289,13 @@ function applyOperationToUnchecked(
   }
 }
 
-function canonicalRevisionMismatchIsConflict(
+function revisionMismatchIsConflict(
   adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { baseRevision?: number }>,
-  target: BaseRevisionTarget,
-  baselineRevision: number
+  op: Extract<SyncOperationPayload, { baseRevision?: number }>
 ): boolean {
-  if (!target.exists) {
-    return true;
-  }
-  if (baselineRevision === op.baseRevision) {
-    return false;
-  }
-
   switch (op.type) {
     case 'plan.set_scalar':
-      // Scalars use last-writer-wins ordering at the main node. A revision can
+      // Scalars use last-writer-wins ordering. A revision can
       // advance because any other field, list, or task on the plan changed.
       return false;
     case 'plan.patch_text':
@@ -347,7 +304,7 @@ function canonicalRevisionMismatchIsConflict(
       // whether the concurrent edits overlap instead of rejecting on revision.
       return false;
     case 'plan.set_parent':
-      return !projectionParentPrestateMatches(adapter, op);
+      return !parentPrestateMatches(adapter, op);
     case 'plan.remove_task':
     case 'plan.delete':
     case 'plan.promote_task':
@@ -357,75 +314,37 @@ function canonicalRevisionMismatchIsConflict(
   }
 }
 
-type BaseRevisionTarget = {
-  planUuid: string;
-  taskUuid?: string;
-  revision: number;
-  exists: boolean;
-};
-
-function getBaseRevisionTarget(
+/**
+ * The revision that a `baseRevision` must match: the revision before the first operation of the
+ * write, or the current revision of a plan or task that the same write created. Returns null for
+ * operations without a revision check.
+ */
+function getBaselineRevision(
   adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { baseRevision?: number }>
-): BaseRevisionTarget | null {
+  op: Extract<SyncOperationPayload, { baseRevision?: number }>,
+  baseRevisions: BaseRevisions
+): number | null {
   switch (op.type) {
     case 'plan.update_task_text':
     case 'plan.remove_task': {
-      const task = adapter.getTasks(op.planUuid).find((item) => item.uuid === op.taskUuid);
-      return {
-        planUuid: op.planUuid,
-        taskUuid: op.taskUuid,
-        revision: task?.revision ?? -1,
-        exists: task !== undefined,
-      };
+      requireAdapterPlan(adapter, op.planUuid);
+      const task = requireAdapterTask(adapter, op.taskUuid, op.planUuid);
+      return baseRevisions.tasks.get(op.taskUuid) ?? task.revision;
     }
     case 'plan.promote_task': {
-      const plan = adapter.getPlan(op.sourcePlanUuid);
-      return {
-        planUuid: op.sourcePlanUuid,
-        revision: plan?.revision ?? -1,
-        exists: plan !== null,
-      };
+      const plan = requireAdapterPlan(adapter, op.sourcePlanUuid);
+      return baseRevisions.plans.get(op.sourcePlanUuid) ?? plan.revision;
     }
     case 'plan.set_scalar':
     case 'plan.patch_text':
     case 'plan.delete':
     case 'plan.set_parent': {
-      const plan = adapter.getPlan(op.planUuid);
-      return {
-        planUuid: op.planUuid,
-        revision: plan?.revision ?? -1,
-        exists: plan !== null,
-      };
+      const plan = requireAdapterPlan(adapter, op.planUuid);
+      return baseRevisions.plans.get(op.planUuid) ?? plan.revision;
     }
     default:
       return null;
   }
-}
-
-function getAtomicBatchBaselineRevision(
-  options: ApplyOperationOptions,
-  op: Extract<SyncOperationPayload, { baseRevision?: number }>,
-  target: BaseRevisionTarget
-): number {
-  if (
-    (op.type === 'plan.update_task_text' || op.type === 'plan.remove_task') &&
-    target.taskUuid &&
-    options.atomicBatchTaskBaseRevisions?.has(target.taskUuid)
-  ) {
-    return options.atomicBatchTaskBaseRevisions.get(target.taskUuid)!;
-  }
-  if (
-    (op.type === 'plan.set_scalar' ||
-      op.type === 'plan.patch_text' ||
-      op.type === 'plan.delete' ||
-      op.type === 'plan.set_parent' ||
-      op.type === 'plan.promote_task') &&
-    options.atomicBatchPlanBaseRevisions?.has(target.planUuid)
-  ) {
-    return options.atomicBatchPlanBaseRevisions.get(target.planUuid)!;
-  }
-  return target.revision;
 }
 
 function incomingValueAlreadyApplied(
@@ -465,81 +384,7 @@ function incomingValueAlreadyApplied(
   }
 }
 
-function shouldSkipProjectionBaseRevision(
-  adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { baseRevision?: number }>,
-  target: BaseRevisionTarget
-): boolean {
-  if (typeof op.baseRevision !== 'number') {
-    return false;
-  }
-  if (!target.exists || op.baseRevision > target.revision) {
-    return true;
-  }
-  if (op.baseRevision === target.revision) {
-    return false;
-  }
-
-  switch (op.type) {
-    case 'plan.set_scalar':
-      return !projectionScalarPrestateMatches(adapter, op);
-    case 'plan.patch_text':
-      return !projectionPlanTextPrestateMatches(adapter, op);
-    case 'plan.update_task_text':
-      return !projectionTaskTextPrestateMatches(adapter, op);
-    case 'plan.remove_task':
-      return false;
-    case 'plan.set_parent':
-      return !projectionParentPrestateMatches(adapter, op);
-    case 'plan.delete':
-    case 'plan.promote_task':
-      return true;
-    default:
-      return false;
-  }
-}
-
-function projectionScalarPrestateMatches(
-  adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { type: 'plan.set_scalar' }>
-): boolean {
-  if (!('baseValue' in op) || op.baseValue === undefined) {
-    return false;
-  }
-  const plan = adapter.getPlan(op.planUuid);
-  if (!plan) {
-    return false;
-  }
-  const current = (plan as unknown as Record<string, unknown>)[op.field];
-  const expected = normalizePlanScalarAdapterValue(adapter, op.field, op.baseValue);
-  return current === expected;
-}
-
-function projectionPlanTextPrestateMatches(
-  adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { type: 'plan.patch_text' }>
-): boolean {
-  const plan = adapter.getPlan(op.planUuid);
-  if (!plan) {
-    return false;
-  }
-  const column = PLAN_TEXT_COLUMNS[op.field];
-  return (plan[column] ?? '').toString() === op.base;
-}
-
-function projectionTaskTextPrestateMatches(
-  adapter: ApplyOperationToAdapter,
-  op: Extract<SyncOperationPayload, { type: 'plan.update_task_text' }>
-): boolean {
-  const task = adapter.getTasks(op.planUuid).find((item) => item.uuid === op.taskUuid);
-  if (!task) {
-    return false;
-  }
-  const column = TASK_TEXT_COLUMNS[op.field];
-  return (task[column] ?? '').toString() === op.base;
-}
-
-function projectionParentPrestateMatches(
+function parentPrestateMatches(
   adapter: ApplyOperationToAdapter,
   op: Extract<SyncOperationPayload, { type: 'plan.set_parent' }>
 ): boolean {
@@ -590,7 +435,7 @@ export function requireAdapterPlan(
 ): ApplyOperationToPlan {
   const plan = adapter.getPlan(planUuid);
   if (!plan || plan.project_id !== adapter.project.id) {
-    applyOperationToPrecondition(`Unknown plan ${planUuid}`, 'unknown_entity');
+    applyOperationToPrecondition(`Unknown plan ${planUuid}`, 'unknown_entity', planKey(planUuid));
   }
   return plan;
 }
@@ -602,7 +447,7 @@ export function requireAdapterTask(
 ): ApplyOperationToTask {
   const task = adapter.getTasks(planUuid).find((item) => item.uuid === taskUuid);
   if (!task) {
-    applyOperationToPrecondition(`Unknown task ${taskUuid}`, 'unknown_entity');
+    applyOperationToPrecondition(`Unknown task ${taskUuid}`, 'unknown_entity', taskKey(taskUuid));
   }
   return task;
 }
@@ -614,7 +459,7 @@ function validateAdapterPlanOperation(
   const op = envelope.op;
   switch (op.type) {
     case 'plan.create': {
-      if (getAdapterPlanForCreateDuplicateCheck(adapter, op.planUuid)) {
+      if (adapter.getPlan(op.planUuid)) {
         return;
       }
       const taskUuids = new Set<string>();
@@ -628,26 +473,26 @@ function validateAdapterPlanOperation(
         requireAdapterPlan(adapter, op.parentUuid);
         validateAdapterParentEdge(adapter, op.parentUuid, op.planUuid);
       }
-      if (op.discoveredFrom && adapter.baseRevisionMode !== 'projection') {
+      if (op.discoveredFrom) {
         requireAdapterPlan(adapter, op.discoveredFrom);
       }
-      if (op.basePlanUuid && adapter.baseRevisionMode !== 'projection') {
+      if (op.basePlanUuid) {
         requireAdapterPlan(adapter, op.basePlanUuid);
       }
       if (op.dependencies.some((dependencyUuid) => dependencyUuid === op.planUuid)) {
-        applyOperationToPrecondition('Adding dependency would create a cycle');
+        applyOperationToPrecondition('Adding dependency would create a cycle', 'cycle');
       }
       for (const dependencyUuid of new Set(op.dependencies)) {
         requireAdapterPlan(adapter, dependencyUuid);
         if (dependencyReachesAdapter(adapter, dependencyUuid, op.planUuid)) {
-          applyOperationToPrecondition('Adding dependency would create a cycle');
+          applyOperationToPrecondition('Adding dependency would create a cycle', 'cycle');
         }
         if (
           op.parentUuid &&
           (dependencyUuid === op.parentUuid ||
             dependencyReachesAdapter(adapter, dependencyUuid, op.parentUuid))
         ) {
-          applyOperationToPrecondition('Setting parent would create a dependency cycle');
+          applyOperationToPrecondition('Setting parent would create a dependency cycle', 'cycle');
         }
       }
       return;
@@ -675,7 +520,7 @@ function validateAdapterPlanOperation(
         op.planUuid === op.dependsOnPlanUuid ||
         dependencyReachesAdapter(adapter, op.dependsOnPlanUuid, op.planUuid)
       ) {
-        applyOperationToPrecondition('Adding dependency would create a cycle');
+        applyOperationToPrecondition('Adding dependency would create a cycle', 'cycle');
       }
       return;
     case 'plan.remove_dependency':
@@ -705,7 +550,7 @@ function validateAdapterPlanOperation(
           dependencyUuid === op.newPlanUuid ||
           dependencyReachesAdapter(adapter, dependencyUuid, op.newPlanUuid)
         ) {
-          applyOperationToPrecondition('Adding dependency would create a cycle');
+          applyOperationToPrecondition('Adding dependency would create a cycle', 'cycle');
         }
       }
       return;
@@ -765,7 +610,7 @@ function validateAdapterParentEdge(
     parentChainReachesAdapter(adapter, parentUuid, childUuid) ||
     dependencyReachesAdapter(adapter, childUuid, parentUuid)
   ) {
-    applyOperationToPrecondition('Setting parent would create a cycle');
+    applyOperationToPrecondition('Setting parent would create a cycle', 'cycle');
   }
 }
 
@@ -773,18 +618,18 @@ function applyOperationToPlanCreate(
   adapter: ApplyOperationToAdapter,
   envelope: SyncOperationEnvelope & { op: Extract<SyncOperationPayload, { type: 'plan.create' }> },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const op = envelope.op;
-  if (getAdapterPlanForCreateDuplicateCheck(adapter, op.planUuid)) {
-    return [];
+  if (adapter.getPlan(op.planUuid)) {
+    return;
   }
   if (op.parentUuid) {
     requireAdapterPlan(adapter, op.parentUuid);
   }
-  if (op.discoveredFrom && adapter.baseRevisionMode !== 'projection') {
+  if (op.discoveredFrom) {
     requireAdapterPlan(adapter, op.discoveredFrom);
   }
-  if (op.basePlanUuid && adapter.baseRevisionMode !== 'projection') {
+  if (op.basePlanUuid) {
     requireAdapterPlan(adapter, op.basePlanUuid);
   }
   for (const dependencyUuid of new Set(op.dependencies)) {
@@ -793,10 +638,7 @@ function applyOperationToPlanCreate(
   const plan: ApplyOperationToPlan = {
     uuid: op.planUuid,
     project_id: adapter.project.id,
-    plan_id: adapter.resolvePlanCreateNumericPlanId(
-      op.numericPlanId,
-      options.preserveRequestedPlanIds
-    ),
+    plan_id: adapter.resolvePlanCreateNumericPlanId(op.numericPlanId),
     title: op.title,
     goal: op.goal ?? null,
     note: op.note ?? null,
@@ -852,9 +694,6 @@ function applyOperationToPlanCreate(
       depends_on_uuid: dependsOnUuid,
     }))
   );
-  const mutations: Mutation[] = [
-    { targetType: 'plan', targetKey: envelope.targetKey, revision: 1 },
-  ];
   if (op.parentUuid) {
     const deps = adapter.getDependencies(op.parentUuid);
     if (!deps.some((dep) => dep.depends_on_uuid === op.planUuid)) {
@@ -864,21 +703,8 @@ function applyOperationToPlanCreate(
       ]);
       const parent = requireAdapterPlan(adapter, op.parentUuid);
       adapter.setPlan(clonePlanWithBump(parent, {}, options));
-      mutations.push({
-        targetType: 'plan',
-        targetKey: `plan:${op.parentUuid}`,
-        revision: parent.revision + 1,
-      });
     }
   }
-  return mutations;
-}
-
-function getAdapterPlanForCreateDuplicateCheck(
-  adapter: ApplyOperationToAdapter,
-  planUuid: string
-): ApplyOperationToPlan | null {
-  return adapter.getPlanForCreateDuplicateCheck?.(planUuid) ?? adapter.getPlan(planUuid);
 }
 
 function applyOperationToPlanScalar(
@@ -887,14 +713,13 @@ function applyOperationToPlanScalar(
     op: Extract<SyncOperationPayload, { type: 'plan.set_scalar' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const value = normalizePlanScalarAdapterValue(adapter, envelope.op.field, envelope.op.value);
   if ((plan as unknown as Record<string, unknown>)[envelope.op.field] === value) {
-    return [];
+    return;
   }
   adapter.setPlan(clonePlanWithBump(plan, { [envelope.op.field]: value }, options));
-  return [{ targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 }];
 }
 
 function applyOperationToPlanText(
@@ -903,7 +728,7 @@ function applyOperationToPlanText(
     op: Extract<SyncOperationPayload, { type: 'plan.patch_text' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const column = PLAN_TEXT_COLUMNS[envelope.op.field];
   const current = (plan[column] ?? '').toString();
@@ -912,10 +737,9 @@ function applyOperationToPlanText(
     applyOperationToPrecondition('text merge failed', 'text_merge_failed');
   }
   if (merged === current) {
-    return [];
+    return;
   }
   adapter.setPlan(clonePlanWithBump(plan, { [column]: merged }, options));
-  return [{ targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 }];
 }
 
 function applyOperationToAddTask(
@@ -924,11 +748,11 @@ function applyOperationToAddTask(
     op: Extract<SyncOperationPayload, { type: 'plan.add_task' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const tasks = adapter.getTasks(envelope.op.planUuid);
   if (tasks.some((task) => task.uuid === envelope.op.taskUuid)) {
-    return [];
+    return;
   }
   const index = envelope.op.taskIndex ?? tasks.length;
   const shifted = tasks.map((task) =>
@@ -950,10 +774,6 @@ function applyOperationToAddTask(
     ].toSorted((a, b) => a.task_index - b.task_index)
   );
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [
-    { targetType: 'plan', targetKey: `plan:${envelope.op.planUuid}`, revision: plan.revision + 1 },
-    { targetType: 'task', targetKey: `task:${envelope.op.taskUuid}`, revision: 1 },
-  ];
 }
 
 function applyOperationToTaskText(
@@ -962,7 +782,7 @@ function applyOperationToTaskText(
     op: Extract<SyncOperationPayload, { type: 'plan.update_task_text' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const tasks = adapter.getTasks(envelope.op.planUuid);
   const task = requireAdapterTask(adapter, envelope.op.taskUuid, envelope.op.planUuid);
@@ -973,7 +793,7 @@ function applyOperationToTaskText(
     applyOperationToPrecondition('text merge failed', 'text_merge_failed');
   }
   if (merged === current) {
-    return [];
+    return;
   }
   adapter.setTasks(
     envelope.op.planUuid,
@@ -984,10 +804,6 @@ function applyOperationToTaskText(
     )
   );
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [
-    { targetType: 'task', targetKey: `task:${envelope.op.taskUuid}`, revision: task.revision + 1 },
-    { targetType: 'plan', targetKey: `plan:${envelope.op.planUuid}`, revision: plan.revision + 1 },
-  ];
 }
 
 function applyOperationToMarkTaskDone(
@@ -996,13 +812,13 @@ function applyOperationToMarkTaskDone(
     op: Extract<SyncOperationPayload, { type: 'plan.mark_task_done' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const tasks = adapter.getTasks(envelope.op.planUuid);
   const task = requireAdapterTask(adapter, envelope.op.taskUuid, envelope.op.planUuid);
   const done = envelope.op.done ? 1 : 0;
   if (task.done === done) {
-    return [];
+    return;
   }
   adapter.setTasks(
     envelope.op.planUuid,
@@ -1011,10 +827,6 @@ function applyOperationToMarkTaskDone(
     )
   );
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [
-    { targetType: 'task', targetKey: `task:${envelope.op.taskUuid}`, revision: task.revision + 1 },
-    { targetType: 'plan', targetKey: `plan:${envelope.op.planUuid}`, revision: plan.revision + 1 },
-  ];
 }
 
 function applyOperationToRemoveTask(
@@ -1023,14 +835,14 @@ function applyOperationToRemoveTask(
     op: Extract<SyncOperationPayload, { type: 'plan.remove_task' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const tasks = adapter.getTasks(envelope.op.planUuid);
   const task = tasks.find((item) => item.uuid === envelope.op.taskUuid);
   if (!task) {
-    return [];
+    return;
   }
-  adapter.onTaskDeleted?.(envelope.op.taskUuid, task.revision);
+  adapter.onTaskDeleted(envelope.op.taskUuid, task.revision);
   adapter.setTasks(
     envelope.op.planUuid,
     tasks
@@ -1040,10 +852,6 @@ function applyOperationToRemoveTask(
       )
   );
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [
-    { targetType: 'task', targetKey: `task:${envelope.op.taskUuid}`, revision: task.revision + 1 },
-    { targetType: 'plan', targetKey: `plan:${envelope.op.planUuid}`, revision: plan.revision + 1 },
-  ];
 }
 
 function applyOperationToDependency(
@@ -1052,7 +860,7 @@ function applyOperationToDependency(
     op: Extract<SyncOperationPayload, { type: 'plan.add_dependency' | 'plan.remove_dependency' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   requireAdapterPlan(adapter, envelope.op.dependsOnPlanUuid);
   const deps = adapter.getDependencies(envelope.op.planUuid);
@@ -1067,11 +875,10 @@ function applyOperationToDependency(
           ]
       : deps.filter((dep) => dep.depends_on_uuid !== envelope.op.dependsOnPlanUuid);
   if (next === deps || next.length === deps.length) {
-    return [];
+    return;
   }
   adapter.setDependencies(envelope.op.planUuid, next);
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [{ targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 }];
 }
 
 function applyOperationToTag(
@@ -1080,7 +887,7 @@ function applyOperationToTag(
     op: Extract<SyncOperationPayload, { type: 'plan.add_tag' | 'plan.remove_tag' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const tags = adapter.getTags(envelope.op.planUuid);
   const exists = tags.some((tag) => tag.tag === envelope.op.tag);
@@ -1091,11 +898,10 @@ function applyOperationToTag(
         : [...tags, { plan_uuid: envelope.op.planUuid, tag: envelope.op.tag }]
       : tags.filter((tag) => tag.tag !== envelope.op.tag);
   if (next === tags || next.length === tags.length) {
-    return [];
+    return;
   }
   adapter.setTags(envelope.op.planUuid, next);
   adapter.setPlan(clonePlanWithBump(plan, {}, options));
-  return [{ targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 }];
 }
 
 function applyOperationToListItem(
@@ -1104,7 +910,7 @@ function applyOperationToListItem(
     op: Extract<SyncOperationPayload, { type: 'plan.add_list_item' | 'plan.remove_list_item' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   const column = LIST_COLUMNS[envelope.op.list];
   const current = parseJsonArray(plan[column]);
@@ -1121,34 +927,20 @@ function applyOperationToListItem(
         ? current
         : current.filter((_, itemIndex) => itemIndex !== index);
   if (next === current) {
-    return [];
+    return;
   }
   adapter.setPlan(
     clonePlanWithBump(plan, { [column]: next.length === 0 ? null : JSON.stringify(next) }, options)
   );
-  return [{ targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 }];
 }
 
 function applyOperationToPlanDelete(
   adapter: ApplyOperationToAdapter,
   envelope: SyncOperationEnvelope & { op: Extract<SyncOperationPayload, { type: 'plan.delete' }> }
-): Mutation[] {
-  const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
-  const tasks = adapter.getTasks(envelope.op.planUuid);
-  adapter.onPlanDeleted?.(envelope.op.planUuid);
+): void {
+  requireAdapterPlan(adapter, envelope.op.planUuid);
+  adapter.onPlanDeleted(envelope.op.planUuid);
   adapter.deletePlan(envelope.op.planUuid);
-  return [
-    { targetType: 'plan', targetKey: envelope.targetKey, revision: plan.revision + 1 },
-    ...tasks
-      .filter(
-        (task): task is ApplyOperationToTask & { uuid: string } => typeof task.uuid === 'string'
-      )
-      .map((task) => ({
-        targetType: 'task',
-        targetKey: `task:${task.uuid}`,
-        revision: task.revision + 1,
-      })),
-  ];
 }
 
 function applyOperationToSetParent(
@@ -1157,22 +949,16 @@ function applyOperationToSetParent(
     op: Extract<SyncOperationPayload, { type: 'plan.set_parent' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const plan = requireAdapterPlan(adapter, envelope.op.planUuid);
   if (envelope.op.newParentUuid) {
     requireAdapterPlan(adapter, envelope.op.newParentUuid);
   }
   if (plan.parent_uuid === envelope.op.newParentUuid) {
-    return [];
+    return;
   }
-  const mutations: Mutation[] = [];
   const oldParentUuid = plan.parent_uuid;
   adapter.setPlan(clonePlanWithBump(plan, { parent_uuid: envelope.op.newParentUuid }, options));
-  mutations.push({
-    targetType: 'plan',
-    targetKey: envelope.targetKey,
-    revision: plan.revision + 1,
-  });
   if (oldParentUuid) {
     const oldDeps = adapter.getDependencies(oldParentUuid);
     const nextOldDeps = oldDeps.filter((dep) => dep.depends_on_uuid !== envelope.op.planUuid);
@@ -1180,11 +966,6 @@ function applyOperationToSetParent(
       adapter.setDependencies(oldParentUuid, nextOldDeps);
       const oldParent = requireAdapterPlan(adapter, oldParentUuid);
       adapter.setPlan(clonePlanWithBump(oldParent, {}, options));
-      mutations.push({
-        targetType: 'plan',
-        targetKey: `plan:${oldParentUuid}`,
-        revision: oldParent.revision + 1,
-      });
     }
   }
   if (envelope.op.newParentUuid) {
@@ -1196,14 +977,8 @@ function applyOperationToSetParent(
       ]);
       const newParent = requireAdapterPlan(adapter, envelope.op.newParentUuid);
       adapter.setPlan(clonePlanWithBump(newParent, {}, options));
-      mutations.push({
-        targetType: 'plan',
-        targetKey: `plan:${envelope.op.newParentUuid}`,
-        revision: newParent.revision + 1,
-      });
     }
   }
-  return mutations;
 }
 
 function applyOperationToPromoteTask(
@@ -1212,12 +987,12 @@ function applyOperationToPromoteTask(
     op: Extract<SyncOperationPayload, { type: 'plan.promote_task' }>;
   },
   options: ApplyOperationOptions
-): Mutation[] {
+): void {
   const sourcePlan = requireAdapterPlan(adapter, envelope.op.sourcePlanUuid);
   const tasks = adapter.getTasks(envelope.op.sourcePlanUuid);
-  const task = requireAdapterTask(adapter, envelope.op.taskUuid, envelope.op.sourcePlanUuid);
+  requireAdapterTask(adapter, envelope.op.taskUuid, envelope.op.sourcePlanUuid);
   if (adapter.getPlan(envelope.op.newPlanUuid)) {
-    return [];
+    return;
   }
   const createEnvelope = {
     ...envelope,
@@ -1239,7 +1014,7 @@ function applyOperationToPromoteTask(
       tasks: [],
     },
   };
-  const mutations = applyOperationToPlanCreate(adapter, createEnvelope, options);
+  applyOperationToPlanCreate(adapter, createEnvelope, options);
   adapter.setTasks(
     envelope.op.sourcePlanUuid,
     tasks.map((item) =>
@@ -1249,13 +1024,4 @@ function applyOperationToPromoteTask(
     )
   );
   adapter.setPlan(clonePlanWithBump(sourcePlan, {}, options));
-  mutations.push(
-    { targetType: 'task', targetKey: `task:${envelope.op.taskUuid}`, revision: task.revision + 1 },
-    {
-      targetType: 'plan',
-      targetKey: `plan:${envelope.op.sourcePlanUuid}`,
-      revision: sourcePlan.revision + 1,
-    }
-  );
-  return mutations;
 }

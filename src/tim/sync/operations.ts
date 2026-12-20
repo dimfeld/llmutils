@@ -37,7 +37,6 @@ export interface SyncOperationConstructorOptions {
   config?: TimConfig;
   operationUuid?: string;
   originNodeId?: string;
-  localSequence: number;
   createdAt?: string;
 }
 
@@ -61,7 +60,6 @@ async function buildEnvelope<T extends SyncOperationPayload>(
     operationUuid: options.operationUuid ?? randomUUID(),
     projectUuid,
     originNodeId: await resolveOriginNodeId(options),
-    localSequence: options.localSequence,
     createdAt: options.createdAt ?? new Date().toISOString(),
     ...target,
     op,
@@ -77,7 +75,7 @@ function withTaskUuid(task: Omit<SyncPlanCreateTask, 'taskUuid'> & { taskUuid?: 
 }
 
 /**
- * Plan creation embeds initial tasks so the main-node apply transaction can
+ * Plan creation embeds initial tasks so that the apply transaction can
  * create the plan and its initial task list atomically. Later task additions
  * use explicit `plan.add_task` operations.
  */

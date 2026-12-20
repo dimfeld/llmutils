@@ -224,95 +224,6 @@ export const workspaceCleanupConfigSchema = z
 
 export type WorkspaceCleanupConfig = z.infer<typeof workspaceCleanupConfigSchema>;
 
-export const syncNodeRoleSchema = z.enum(['main', 'persistent', 'ephemeral']);
-
-export const syncAllowedNodeSchema = z
-  .object({
-    nodeId: z.string(),
-    label: z.string().optional(),
-    tokenHash: z
-      .string()
-      .regex(/^[a-fA-F0-9]{64}$/)
-      .optional(),
-    tokenEnv: z.string().optional(),
-  })
-  .strict()
-  .superRefine((node, ctx) => {
-    const tokenSourceCount = Number(Boolean(node.tokenHash)) + Number(Boolean(node.tokenEnv));
-    if (tokenSourceCount !== 1) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Exactly one of tokenHash or tokenEnv is required',
-        path: ['tokenHash'],
-      });
-    }
-  });
-
-export const syncConfigSchema = z
-  .object({
-    role: syncNodeRoleSchema.optional(),
-    nodeId: z.string().optional(),
-    mainUrl: z.string().optional(),
-    nodeToken: z.string().optional(),
-    nodeTokenEnv: z.string().optional(),
-    allowedNodes: z.array(syncAllowedNodeSchema).optional(),
-    serverPort: z.number().int().min(0).max(65535).optional(),
-    serverHost: z.string().optional(),
-    requireSecureTransport: z.boolean().optional(),
-    disabled: z.boolean().optional(),
-    offline: z.boolean().optional(),
-    pollIntervalSeconds: z.number().int().positive().optional(),
-    sequenceRetentionDays: z.number().positive().optional(),
-  })
-  .strict()
-  .superRefine((sync, ctx) => {
-    if (sync.nodeToken && sync.nodeTokenEnv) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Only one of nodeToken or nodeTokenEnv may be set',
-        path: ['nodeToken'],
-      });
-    }
-    if (sync.allowedNodes && sync.allowedNodes.length > 0 && sync.role !== 'main') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'sync.allowedNodes is only valid when sync.role is "main"',
-        path: ['allowedNodes'],
-      });
-    }
-    if (sync.serverPort !== undefined && sync.role !== 'main') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'sync.serverPort is only valid when sync.role is "main"',
-        path: ['serverPort'],
-      });
-    }
-    if (sync.serverHost !== undefined && sync.role !== 'main') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'sync.serverHost is only valid when sync.role is "main"',
-        path: ['serverHost'],
-      });
-    }
-    if (sync.allowedNodes && sync.allowedNodes.length > 0) {
-      const seen = new Set<string>();
-      for (const [index, node] of sync.allowedNodes.entries()) {
-        if (seen.has(node.nodeId)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `sync.allowedNodes contains duplicate nodeId: ${node.nodeId}`,
-            path: ['allowedNodes', index, 'nodeId'],
-          });
-        }
-        seen.add(node.nodeId);
-      }
-    }
-  });
-
-export type SyncNodeRole = z.infer<typeof syncNodeRoleSchema>;
-export type SyncAllowedNodeConfig = z.infer<typeof syncAllowedNodeSchema>;
-export type SyncConfigInput = z.infer<typeof syncConfigSchema>;
-
 export const slackWorkspaceConfigSchema = z
   .object({
     token: z.string().optional(),
@@ -639,10 +550,17 @@ export const timConfigSchema = z
       .nonnegative()
       .optional()
       .describe('Number of days to retain purge-eligible plan artifacts'),
-    /** Local node synchronization configuration. */
-    sync: syncConfigSchema
+    /** Stable ID of this machine. Read from the global config only. */
+    nodeId: z
+      .string()
+      .min(1)
       .optional()
-      .describe('Machine-local sync configuration for multi-node tim replication'),
+      .describe('Stable ID of this machine. It is used only in the global config.'),
+    /** Old node sync section. The loader moves `sync.nodeId` to `nodeId` and drops the rest. */
+    sync: z
+      .unknown()
+      .optional()
+      .describe('Deprecated. Node sync was removed. Move `sync.nodeId` to the top-level `nodeId`.'),
     /** Slack workspace configuration for outbound review-request notifications. */
     slack: slackConfigSchema
       .optional()

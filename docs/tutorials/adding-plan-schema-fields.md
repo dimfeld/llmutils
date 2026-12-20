@@ -10,7 +10,7 @@ When adding a new field to the plan schema, you'll typically need to update:
 2. Plan generation/processing logic
 3. Display commands (show, list)
 4. Modification commands (set)
-5. SQLite plan tables (if the field should be queryable across workspaces)
+5. The SQLite `plan` table and the operation engine
 6. Any filtering or query functionality
 
 ## Step 1: Update the Plan Schema
@@ -154,9 +154,9 @@ In `src/tim/tim.ts`, add the options to the set command:
 .option('--no-assign', 'Remove the plan assignment')
 ```
 
-## Step 5: Update the SQLite Plan Tables (if applicable)
+## Step 5: Update the SQLite Plan Table
 
-If the new field should be queryable across workspaces, add it to the SQLite `plan` table:
+The SQLite database is the source of truth for plans, and each entity has one table. Add the new field to the `plan` table. For a full list of the places to change, see "Add A New Plan Scalar" in `docs/plan-operations-guide.md`.
 
 ### Add a Database Migration
 
@@ -174,9 +174,14 @@ Add a new migration version in `src/tim/db/migrations.ts`:
 Update `src/tim/db/plan.ts`:
 
 1. Add the field to `PlanRow` and `UpsertPlanInput` interfaces
-2. Update the `nonSyncedUpsertPlan` function's INSERT and ON CONFLICT clauses to include the new column
+2. Add the column to `planWriteValues()` and to the INSERT and UPDATE statements in `upsertPlanInTransaction()`
+3. Add the column to `writePlanStateInTransaction()`. The operation engine writes plan rows with it, and a column that is missing there keeps its old value.
 
-### Update the Sync Module
+### Update the Operations
+
+Writes from the CLI, the web interface, and MCP go through the operation engine in `src/tim/sync/`. Add the field to the `plan.create` payload, to the `plan.set_scalar` field list, to `operation_fold.ts`, and to the plan snapshot in `snapshots.ts`. The guide tells how.
+
+### Update the Conversion Functions
 
 There are two conversion functions that map between plan schema and DB representations:
 
@@ -185,7 +190,7 @@ There are two conversion functions that map between plan schema and DB represent
 
 Both must be updated for the field to round-trip correctly through DB→file→DB.
 
-Not all plan schema fields need to be in SQLite — only add fields that benefit from centralized querying or are needed for faithful plan materialization.
+A field that is not in SQLite is lost when tim writes the plan file again from the database.
 
 ### Update the Shadow Diff Field List
 
@@ -244,7 +249,7 @@ Adding a new field to the plan schema involves:
 2. Ensuring the field is preserved during plan processing
 3. Adding display logic where appropriate
 4. Implementing modification commands
-5. Updating the SQLite plan tables (if the field should be queryable)
+5. Updating the SQLite `plan` table and the operation engine
 6. Adding the field to `EDITABLE_PLAN_FIELDS` in `plan_materialize.ts` (if user-editable)
 7. Adding any filtering or query functionality
 8. Testing all changes

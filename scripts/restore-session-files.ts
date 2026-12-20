@@ -87,7 +87,7 @@ function parseOptions(argv: string[]): RestoreOptions {
   return { dryRun, timeoutMs };
 }
 
-function runCommand(args: string[]): { output: string; exitCode: number } {
+function runCommand(args: string[]): { output: string; exitCode: number | null } {
   const result = Bun.spawnSync(args, {
     env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
     stdout: 'pipe',

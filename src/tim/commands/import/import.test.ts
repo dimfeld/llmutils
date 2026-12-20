@@ -49,7 +49,6 @@ vi.mock('../../db/plan_sync.js', () => ({
 }));
 
 vi.mock('../../db/project.js', () => ({
-  previewNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
   reserveNextPlanId: vi.fn(() => ({ startId: 6, endId: 6 })),
 }));
 
@@ -226,7 +225,7 @@ describe('handleImportCommand', () => {
 
     vi.mocked(getIssueTracker).mockResolvedValue(mockIssueTracker);
 
-    vi.mocked(writePlanFile).mockResolvedValue(undefined);
+    vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as PlanSchema);
     vi.mocked(resolvePlanByNumericId).mockImplementation((planId: number) => {
       const plan = currentPlansResult.plans.get(planId);
       if (!plan) {

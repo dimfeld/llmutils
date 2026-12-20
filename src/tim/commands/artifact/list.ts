@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { log } from '../../../logging.js';
 import { parsePlanIdFromCliArg } from '../../plans.js';
-import { listArtifacts, type PlanArtifactWithTransferState } from '../../artifacts/service.js';
+import { listArtifacts, type PlanArtifactWithFileState } from '../../artifacts/service.js';
 import { printJson, resolveArtifactCommandContext, serializeArtifactForCli } from './common.js';
 
 export interface ArtifactListOptions {
@@ -16,7 +16,7 @@ function truncate(value: string | null, max: number): string {
   return value.length > max ? `${value.slice(0, max - 3)}...` : value;
 }
 
-function renderRow(artifact: PlanArtifactWithTransferState): string {
+function renderRow(artifact: PlanArtifactWithFileState): string {
   const createdOrDeleted = artifact.deletedAt
     ? `DELETED ${artifact.deletedAt}`
     : artifact.createdAt;
@@ -27,7 +27,7 @@ function renderRow(artifact: PlanArtifactWithTransferState): string {
     artifact.mimeType,
     truncate(artifact.message, 36),
     createdOrDeleted,
-    artifact.transferState ?? '-',
+    artifact.fileExists ? 'present' : 'missing',
   ].join('\t');
 }
 
@@ -48,7 +48,7 @@ export async function handleArtifactListCommand(
   if (options.json) {
     printJson(
       artifacts.map((artifact) =>
-        serializeArtifactForCli(artifact, { transferState: artifact.transferState ?? null })
+        serializeArtifactForCli(artifact, { fileExists: artifact.fileExists })
       )
     );
     return;
@@ -59,7 +59,7 @@ export async function handleArtifactListCommand(
     return;
   }
 
-  log(['UUID', 'FILENAME', 'SIZE', 'MIME', 'MESSAGE', 'CREATED/DELETED', 'TRANSFER'].join('\t'));
+  log(['UUID', 'FILENAME', 'SIZE', 'MIME', 'MESSAGE', 'CREATED/DELETED', 'FILE'].join('\t'));
   for (const artifact of artifacts) {
     log(renderRow(artifact));
   }

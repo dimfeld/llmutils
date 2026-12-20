@@ -16,14 +16,8 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getOrCreateProject } from '../db/project.js';
-import { upsertCanonicalPlanInTransaction, upsertProjectionPlanInTransaction } from '../db/plan.js';
+import { upsertPlanInTransaction } from '../db/plan.js';
 import { getArtifactByUuid, insertArtifact } from '../db/artifact.js';
-import {
-  markTransferFailed,
-  markTransferInProgress,
-  markTransferSucceeded,
-  upsertPendingTransfer,
-} from '../db/artifact_transfer.js';
 import { MAX_ARTIFACT_BYTES } from './constants.js';
 import { getArtifactsRoot, resolveArtifactPath } from './storage.js';
 import {
@@ -61,16 +55,12 @@ describe('artifact service', () => {
       lastGitRoot: tempDir,
     });
     projectUuid = project.uuid;
-    const plan = {
+    upsertPlanInTransaction(db, project.id, {
       uuid: '11111111-1111-4111-8111-111111111111',
       planId: 1,
       title: 'Artifact service plan',
       status: 'pending',
-      revision: 1,
-      forceOverwrite: true,
-    };
-    upsertCanonicalPlanInTransaction(db, project.id, plan);
-    upsertProjectionPlanInTransaction(db, project.id, plan);
+    });
   });
 
   afterEach(async () => {
@@ -342,7 +332,7 @@ describe('artifact service', () => {
     }
   });
 
-  test('purge hard-deletes file-missing rows without counting missing bytes', async () => {
+  test('purge hard-deletes rows with a missing file without counting missing bytes', async () => {
     const sourcePath = path.join(sourceDir, 'missing-purge.txt');
     await fs.writeFile(sourcePath, 'missing bytes');
     const artifact = await addArtifact({
@@ -375,62 +365,7 @@ describe('artifact service', () => {
     expect(getArtifactByUuid(db, artifact.uuid)).toBeUndefined();
   });
 
-  test('listArtifacts includes transfer state from artifact_transfer table', async () => {
-    const sourcePath = path.join(sourceDir, 'xfer.txt');
-    await fs.writeFile(sourcePath, 'xfer');
-    const artifact = await addArtifact({
-      planId: 1,
-      sourcePath,
-      message: undefined,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-
-    // No transfer row and file present => transferState null
-    let results = await listArtifacts({ planId: 1, config: getDefaultConfig(), repoRoot: tempDir });
-    expect(results[0].transferState).toBeNull();
-
-    // Pending upload row => transferState 'pending'
-    upsertPendingTransfer(db, artifact.uuid, 'remote-node', 'upload');
-    results = await listArtifacts({ planId: 1, config: getDefaultConfig(), repoRoot: tempDir });
-    expect(results[0].transferState).toBe('pending');
-  });
-
-  test('listArtifacts reports the worst transfer state and maps succeeded to synced', async () => {
-    const sourcePath = path.join(sourceDir, 'multi-xfer.txt');
-    const syncedPath = path.join(sourceDir, 'synced-xfer.txt');
-    await fs.writeFile(sourcePath, 'multi');
-    await fs.writeFile(syncedPath, 'synced');
-    const artifact = await addArtifact({
-      planId: 1,
-      sourcePath,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-    const syncedArtifact = await addArtifact({
-      planId: 1,
-      sourcePath: syncedPath,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-
-    upsertPendingTransfer(db, artifact.uuid, 'pending-node', 'upload');
-    markTransferSucceeded(db, artifact.uuid, 'succeeded-node', 'download');
-    markTransferInProgress(db, artifact.uuid, 'failed-node', 'download');
-    markTransferFailed(db, artifact.uuid, 'failed-node', 'download', new Error('failed'));
-    markTransferSucceeded(db, syncedArtifact.uuid, 'succeeded-node', 'download');
-
-    const results = await listArtifacts({
-      planId: 1,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-    const byUuid = new Map(results.map((result) => [result.uuid, result]));
-    expect(byUuid.get(artifact.uuid)?.transferState).toBe('failed');
-    expect(byUuid.get(syncedArtifact.uuid)?.transferState).toBe('synced');
-  });
-
-  test('listArtifacts reports file-missing when bytes are absent with no transfer row', async () => {
+  test('listArtifacts reports whether the file of each artifact exists', async () => {
     const sourcePath = path.join(sourceDir, 'missing-no-transfer.txt');
     await fs.writeFile(sourcePath, 'missing');
     const artifact = await addArtifact({
@@ -439,33 +374,10 @@ describe('artifact service', () => {
       config: getDefaultConfig(),
       repoRoot: tempDir,
     });
+    const list = () => listArtifacts({ planId: 1, config: getDefaultConfig(), repoRoot: tempDir });
+    expect((await list())[0].fileExists).toBe(true);
+
     await fs.rm(artifact.storagePath, { force: true });
-
-    const results = await listArtifacts({
-      planId: 1,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-    expect(results[0].transferState).toBe('file-missing');
-  });
-
-  test('listArtifacts reports file-missing even when transfer row says succeeded', async () => {
-    const sourcePath = path.join(sourceDir, 'missing-succeeded.txt');
-    await fs.writeFile(sourcePath, 'missing');
-    const artifact = await addArtifact({
-      planId: 1,
-      sourcePath,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-    markTransferSucceeded(db, artifact.uuid, 'remote-node', 'download');
-    await fs.rm(artifact.storagePath, { force: true });
-
-    const results = await listArtifacts({
-      planId: 1,
-      config: getDefaultConfig(),
-      repoRoot: tempDir,
-    });
-    expect(results[0].transferState).toBe('file-missing');
+    expect((await list())[0].fileExists).toBe(false);
   });
 });

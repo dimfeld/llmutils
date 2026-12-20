@@ -93,9 +93,9 @@ Review-issue objects take a `state` disposition field with `rejected` and
 timestamp). The older `rejected` boolean remains supported for existing plan
 files and means `state: rejected`. These fields are declared in
 `src/tim/planSchema.ts` and mirrored in `SyncReviewIssueValueSchema`
-(`src/tim/sync/types.ts`), so dispositions sync between nodes like any other
+(`src/tim/sync/types.ts`), so plan operations keep them like any other part of a
 review issue. The change is additive and needs no DB migration: `review_issues`
-is a JSON TEXT column, and older nodes drop the unknown keys instead of failing.
+is a JSON TEXT column, and older tim versions drop the unknown keys instead of failing.
 
 `reviewIssueKey()` builds an issue's identity from `category`, `content`,
 `file`, and `line` only. Disposition fields are not identity, so changing a
@@ -212,8 +212,7 @@ across iterations. `structuralReviewAt` is the durable record: a nullable ISO
 timestamp on the plan that says the standalone `--structural-only` pass already
 ran for this plan at its completed state.
 
-It is a synced plan scalar (`structural_review_at` on `plan` and
-`plan_canonical`, migration v50), not a workspace-local file, because plans are
+It is a plan scalar (`structural_review_at` on `plan`, migration v50), not a workspace-local file, because plans are
 often rerun in a different workspace and a local marker would be lost.
 
 The marker is consumed at the start of each fresh batch iteration.

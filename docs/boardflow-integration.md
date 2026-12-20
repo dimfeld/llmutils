@@ -223,7 +223,7 @@ How it works:
 
 - The receiver checks the `Boardflow-Signature` header (HMAC-SHA256 of `"<t>.<raw body>"`) and rejects a timestamp that is more than 5 minutes from its clock. It stores the raw body with the event type `boardflow.<type>`, such as `boardflow.issue.delegated`. The key of the stored event is the body `id` (the activity event ID), so a retry or a redelivery of the same event is stored only once.
 - Boardflow events use the same stream and cursor as the GitHub events. The ingest code (`src/common/github/webhook_ingest.ts`) puts them in `IngestResult.boardflowAgentEvents`, and `ingestWebhookEventsWithInbox` sends them to `processBoardflowAgentEvents`. So all ingest paths (the poller, a manual refresh, `tim pr`) handle them.
-- The `boardflow_delegation` table (local only, not synced) has one row for each issue that was delegated to the agent. `issue.delegated` creates the row or sets it active again, and stores its `action`. `issue.undelegated` sets it inactive. `issue.message_created` and `issue.status_changed` update the issue fields and the last event. An event with a `seq` that is not newer than the stored `seq` does not change the row.
+- The `boardflow_delegation` table has one row for each issue that was delegated to the agent. `issue.delegated` creates the row or sets it active again, and stores its `action`. `issue.undelegated` sets it inactive. `issue.message_created` and `issue.status_changed` update the issue fields and the last event. An event with a `seq` that is not newer than the stored `seq` does not change the row.
 
 Code: `src/webhooks/boardflow.ts` (signature and relay event), `src/common/boardflow/agent_webhook.ts` (event parser), `src/tim/db/boardflow_delegation.ts` (table), `src/lib/server/boardflow_delegation.ts` (handler).
 
@@ -257,7 +257,7 @@ How it works:
 
 A run that fails, or whose process stops, does not start again by itself. The items stay in the queue, and the next event starts a run for all of them. A run has no time limit: to stop it, end its session in the web interface.
 
-The `boardflow_kb_run` table (local only, not synced) has a row for each run, with its status (`pending`, `running`, `done`, `failed`, or `skipped`) and a note that tells why it failed or was skipped. A unique index permits one pending and one running row.
+The `boardflow_kb_run` table has a row for each run, with its status (`pending`, `running`, `done`, `failed`, or `skipped`) and a note that tells why it failed or was skipped. A unique index permits one pending and one running row.
 
 Code: `src/lib/server/boardflow_kb.ts` (runner), `src/tim/db/boardflow_kb_run.ts` (table), `src/tim/commands/boardflow_kb.ts` (agent run).
 

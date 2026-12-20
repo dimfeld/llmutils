@@ -6,11 +6,7 @@ import * as path from 'node:path';
 
 import { DATABASE_FILENAME, openDatabase } from '../../tim/db/database.js';
 import { claimAssignment, getAssignment } from '../../tim/db/assignment.js';
-import {
-  getPlanByUuid,
-  upsertCanonicalPlanInTransaction,
-  nonSyncedUpsertPlan,
-} from '../../tim/db/plan.js';
+import { getPlanByUuid, nonSyncedUpsertPlan } from '../../tim/db/plan.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import {
   getWebhookCursor,
@@ -1640,7 +1636,7 @@ describe('common/github/webhook_ingest', () => {
     }
   );
 
-  test('ingestWebhookEvents queues the merged-plan completion when running on a persistent node', async () => {
+  test('ingestWebhookEvents completes the merged plan through a plan operation', async () => {
     const project = getOrCreateProject(db, 'github.com__example__repo');
     const planInput = {
       uuid: PERSISTENT_REVIEWED_PLAN_UUID,
@@ -1661,15 +1657,9 @@ describe('common/github/webhook_ingest', () => {
       ],
       forceOverwrite: true,
     };
-    upsertCanonicalPlanInTransaction(db, project.id, planInput);
     nonSyncedUpsertPlan(db, project.id, planInput);
     mocks.loadEffectiveConfig.mockResolvedValue({
-      sync: {
-        role: 'persistent',
-        nodeId: 'persistent-webhook-node',
-        mainUrl: 'http://main.example.test',
-        nodeToken: 'test-token',
-      },
+      nodeId: 'webhook-node',
     });
 
     enqueuePullRequestEvent({
@@ -1689,18 +1679,14 @@ describe('common/github/webhook_ingest', () => {
 
     const result = await ingestWebhookEvents(db);
     const plan = getPlanByUuid(db, PERSISTENT_REVIEWED_PLAN_UUID);
-    const queuedOps = db
-      .prepare(
-        "SELECT operation_type, payload FROM sync_operation WHERE status = 'queued' ORDER BY local_sequence"
-      )
+    const operations = db
+      .prepare('SELECT operation_type, payload FROM sync_operation ORDER BY rowid')
       .all() as Array<{ operation_type: string; payload: string }>;
 
     expect(result.errors).toEqual([]);
     expect(plan?.status).toBe('done');
-    // The first queued write also announces the project with a bootstrap
-    // project.upsert ahead of the plan operation.
-    expect(queuedOps.map((op) => op.operation_type)).toEqual(['project.upsert', 'plan.set_scalar']);
-    expect(JSON.parse(queuedOps[1]!.payload)).toMatchObject({
+    expect(operations.map((op) => op.operation_type)).toEqual(['plan.set_scalar']);
+    expect(JSON.parse(operations[0]!.payload)).toMatchObject({
       type: 'plan.set_scalar',
       planUuid: PERSISTENT_REVIEWED_PLAN_UUID,
       field: 'status',

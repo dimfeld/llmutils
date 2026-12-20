@@ -12,7 +12,6 @@ declare global {
         | 'cycle_detected'
         | 'sync_conflict'
         | 'github_submission_failed'
-        | 'persistence_failed'
         | 'persistence-failed';
       field?: string;
       githubReviewId?: number;

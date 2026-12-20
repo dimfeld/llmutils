@@ -101,9 +101,8 @@ export async function handleSetCommand(
       modified = true;
       log(`Updated status to ${options.status}`);
 
-      // Explicit `tim set --status` removes assignments for terminal-ish statuses.
-      // Auto-completion (mark_done.ts) preserves assignments for needs_review
-      // so the reviewer knows which workspace worked on the plan.
+      // The write engine removes the assignment when the status changes. This also removes it
+      // when the plan already has the requested status.
       if (
         plan.uuid &&
         (plan.status === 'done' ||
@@ -440,7 +439,7 @@ export async function handleSetCommand(
       }
     }
 
-    const batch = await beginSyncBatch(db, config, { atomic: true });
+    const batch = await beginSyncBatch(db, config);
     const postCommitUpdates = routedPlans.flatMap((routedPlan) =>
       routePlanWriteIntoBatch(
         batch,

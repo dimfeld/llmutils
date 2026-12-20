@@ -19,10 +19,7 @@ import { resolveProjectContext } from '../plan_materialize.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { parsePlanIdFromCliArg, resolvePlanByUuid } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
-import {
-  listArtifactsForPlanUuid,
-  type PlanArtifactWithTransferState,
-} from '../artifacts/service.js';
+import { listArtifactsForPlanUuid, type PlanArtifactWithFileState } from '../artifacts/service.js';
 import { isProofArtifact } from '../artifacts/proof.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid } from '../db/plan.js';
@@ -60,7 +57,7 @@ function getRootOptions(command: RootCommandLike | undefined): { config?: string
 }
 
 /** The results files are data for tim. The report shows the same result as text. */
-function isProofResultsFile(artifact: PlanArtifactWithTransferState): boolean {
+function isProofResultsFile(artifact: PlanArtifactWithFileState): boolean {
   return (
     isProofArtifact(artifact.message) &&
     (artifact.filename === PROOF_RESULTS_FILENAME ||
@@ -68,21 +65,17 @@ function isProofResultsFile(artifact: PlanArtifactWithTransferState): boolean {
   );
 }
 
-function isUploadableArtifact(artifact: PlanArtifactWithTransferState): boolean {
-  return (
-    artifact.deletedAt == null &&
-    artifact.transferState !== 'file-missing' &&
-    !isProofResultsFile(artifact)
-  );
+function isUploadableArtifact(artifact: PlanArtifactWithFileState): boolean {
+  return artifact.deletedAt == null && artifact.fileExists && !isProofResultsFile(artifact);
 }
 
 // Detected by filename only, matching buildArtifactCommentBody's filter, so a report.md is always
 // consumed as the comment body (never uploaded and then silently dropped from the artifact list).
-function isReportArtifact(artifact: PlanArtifactWithTransferState): boolean {
+function isReportArtifact(artifact: PlanArtifactWithFileState): boolean {
   return isReportArtifactFilename(artifact.filename);
 }
 
-function isImageArtifact(artifact: PlanArtifactWithTransferState): boolean {
+function isImageArtifact(artifact: PlanArtifactWithFileState): boolean {
   return artifact.mimeType.startsWith('image/');
 }
 
@@ -205,7 +198,7 @@ async function uploadArtifact(options: {
   baseUrl: string;
   apiKey: string;
   planUuid: string;
-  artifact: PlanArtifactWithTransferState;
+  artifact: PlanArtifactWithFileState;
 }): Promise<UploadedArtifactForComment> {
   const mediaPath = artifactMediaPath(
     options.planUuid,
@@ -255,7 +248,7 @@ async function uploadFullReportHtml(options: {
 async function uploadLinearImageArtifact(options: {
   client: IssueTrackerClient;
   planUuid: string;
-  artifact: PlanArtifactWithTransferState;
+  artifact: PlanArtifactWithFileState;
 }): Promise<UploadedArtifactForComment> {
   if (!options.client.uploadFile) {
     throw new Error('Linear issue tracker does not support direct file uploads');
@@ -293,7 +286,7 @@ async function postLinearArtifactsComments(options: {
   projectId?: number;
   mediaHost: { baseUrl: string; apiKey: string };
   reportMarkdown?: string;
-  artifacts: PlanArtifactWithTransferState[];
+  artifacts: PlanArtifactWithFileState[];
   fullReportUrl?: string;
   updatedAt: string;
 }): Promise<void> {
@@ -417,7 +410,7 @@ async function publishArtifacts(options: {
   config: TimConfig;
   projectId?: number;
   mediaHost: { baseUrl: string; apiKey: string };
-  artifacts: PlanArtifactWithTransferState[];
+  artifacts: PlanArtifactWithFileState[];
   targetPrs: PrReviewContext[];
 }): Promise<void> {
   const { planUuid, plan, config, projectId, mediaHost, artifacts, targetPrs } = options;

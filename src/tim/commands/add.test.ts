@@ -11,7 +11,7 @@ import { handleAddCommand } from './add.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
-import { setApplyBatchOperationHookForTesting } from '../sync/apply.js';
+import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -48,7 +48,6 @@ describe('tim add command', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
-    setApplyBatchOperationHookForTesting(null);
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-add-test-'));
     tasksDir = path.join(tempDir, 'tasks');
@@ -88,7 +87,6 @@ describe('tim add command', () => {
 
   afterEach(async () => {
     vi.clearAllMocks();
-    setApplyBatchOperationHookForTesting(null);
     clearAllTimCaches();
     closeDatabaseForTesting();
     clearPlanSyncContext();
@@ -174,18 +172,14 @@ describe('tim add command', () => {
     expect(plan.title).toBe('New Plan Title');
   });
 
-  test('sync-enabled main node preserves previewed numeric ID without self-renumbering', async () => {
+  test('preserves previewed numeric ID without self-renumbering', async () => {
     await createExistingPlan(10, { title: 'Existing Plan 10' });
 
     const configLoaderModule = await import('../configLoader.js');
     vi.mocked(configLoaderModule.loadEffectiveConfig).mockResolvedValue({
       ...getDefaultConfig(),
       paths: { tasks: tasksDir },
-      sync: {
-        role: 'main',
-        nodeId: 'main-add-test',
-        allowedNodes: [],
-      },
+      nodeId: 'main-add-test',
     } as never);
 
     const command = {
@@ -200,16 +194,12 @@ describe('tim add command', () => {
     expect(plan.title).toBe('Main Sync Plan');
   });
 
-  test('sync-enabled --edit can create an empty-title stub plan', async () => {
+  test('--edit can create an empty-title stub plan', async () => {
     const configLoaderModule = await import('../configLoader.js');
     vi.mocked(configLoaderModule.loadEffectiveConfig).mockResolvedValue({
       ...getDefaultConfig(),
       paths: { tasks: tasksDir },
-      sync: {
-        role: 'main',
-        nodeId: 'main-add-edit-test',
-        allowedNodes: [],
-      },
+      nodeId: 'main-add-edit-test',
     } as never);
     const { editMaterializedPlan } = await import('./materialized_edit.js');
     vi.mocked(editMaterializedPlan).mockResolvedValue(undefined);
@@ -227,12 +217,12 @@ describe('tim add command', () => {
     expect(editMaterializedPlan).toHaveBeenCalledWith(1, tempDir, undefined);
     expect(
       (
-        getDatabase().prepare('SELECT operation_type, status FROM sync_operation').all() as Array<{
+        getDatabase().prepare('SELECT operation_type FROM sync_operation').all() as Array<{
           operation_type: string;
           status: string;
         }>
       )[0]
-    ).toEqual({ operation_type: 'plan.create', status: 'applied' });
+    ).toEqual({ operation_type: 'plan.create' });
   });
 
   test('creates plan with numeric ID ignoring non-numeric plan files', async () => {
@@ -441,17 +431,12 @@ describe('tim add command', () => {
         opts: () => ({ config: path.join(tempDir, '.rmfilter', 'tim.yml') }),
       },
     };
-    setApplyBatchOperationHookForTesting((index) => {
-      if (index === 0) {
-        throw new Error('injected add parent batch failure');
-      }
-    });
+    failOperationAtIndex(getDatabase(), 0, 'injected add parent batch failure');
 
     await expect(handleAddCommand(['Atomic', 'Child'], { parent: 1 }, command)).rejects.toThrow(
       'injected add parent batch failure'
     );
 
-    setApplyBatchOperationHookForTesting(null);
     const parentPlan = (await resolvePlanByNumericId(1, tempDir)).plan;
     expect(parentPlan.status).toBe('done');
     expect(parentPlan.dependencies ?? []).toEqual([]);

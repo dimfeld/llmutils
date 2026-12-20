@@ -16,7 +16,7 @@ export interface ArtifactPreviewInput {
   filename: string;
   mimeType: string;
   size: number;
-  transferState?: string | null;
+  fileExists?: boolean;
 }
 
 export const inlineArtifactMimeTypes = new Set([
@@ -94,7 +94,7 @@ export function canPreviewArtifactAsText(filename: string, mimeType: string): bo
 }
 
 export function classifyArtifactPreview(artifact: ArtifactPreviewInput): ArtifactViewKind {
-  if (artifact.transferState === 'file-missing') return 'missing';
+  if (artifact.fileExists === false) return 'missing';
   if (
     artifact.size > TEXT_PREVIEW_MAX_BYTES &&
     isArtifactTextLike(artifact.filename, artifact.mimeType)

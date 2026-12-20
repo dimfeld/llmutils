@@ -6,14 +6,25 @@ import { clearAllTimCaches } from '../../testing.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile, writePlanToDb } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolvePlan } from '../plan_display.js';
+import { getPlanDetail } from '../../lib/server/db_queries.js';
+import { getPlanByPlanId } from '../db/plan.js';
+import { handleAddCommand } from './add.js';
 import { handleAddTaskCommand } from './add-task.js';
 import { handleRemoveTaskCommand } from './remove-task.js';
+import { handleSetCommand } from './set.js';
+import { handleSetTaskDoneCommand } from './set-task-done.js';
 import { handleShowCommand } from './show.js';
 import { persistReviewIssueDisposition } from './review.js';
+import { createPlanFromWeb, updatePlanMetadataFromWeb } from '../../lib/server/plan_metadata.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { managePlanTaskTool } from '../tools/index.js';
+import {
+  createPlanTool,
+  getPlanTool,
+  managePlanTaskTool,
+  updatePlanDetailsTool,
+} from '../tools/index.js';
 import {
   addPlanTaskParameters,
   mcpAddPlanTask,
@@ -26,7 +37,8 @@ import * as configLoaderModule from '../configLoader.js';
 import * as gitModule from '../../common/git.js';
 import * as clipboardModule from '../../common/clipboard.js';
 
-vi.mock('../../logging.js', () => ({
+vi.mock('../../logging.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../logging.js')>()),
   log: vi.fn(),
   warn: vi.fn(),
   error: vi.fn(),
@@ -318,6 +330,115 @@ describe('task management integration workflows', () => {
       const removeTime = Date.parse(afterRemove.updatedAt);
       expect(removeTime).toBeGreaterThanOrEqual(addTime);
     }
+  });
+
+  test('changes from the CLI, the web interface, and the MCP tools show in all of them', async () => {
+    const toolContext = { config: mcpContext.config, gitRoot: tempDir };
+    const globalOpts = command.parent.opts();
+    const db = getDatabase();
+    const task = { files: [], docs: [], steps: [] };
+    await writePlanToDb(
+      { id: 1, uuid: crypto.randomUUID(), title: 'Parent', goal: '', tasks: [] },
+      { cwdForIdentity: tempDir }
+    );
+    await writePlanToDb(
+      {
+        id: 2,
+        uuid: crypto.randomUUID(),
+        title: 'Child',
+        goal: '',
+        details: 'Start',
+        parent: 1,
+        tasks: [
+          { ...task, title: 'First', description: 'One' },
+          { ...task, title: 'Second', description: 'Two' },
+        ],
+      },
+      { cwdForIdentity: tempDir }
+    );
+    const { project_id: projectId, uuid: planUuid } = db
+      .prepare('SELECT project_id, uuid FROM plan WHERE plan_id = 2')
+      .get() as { project_id: number; uuid: string };
+    const getUuid = (planId: number): string => getPlanByPlanId(db, projectId, planId)!.uuid;
+
+    /** Reads plan 2 as the CLI, the MCP tool, and the web interface do. */
+    const expectPlan = async (expected: {
+      title?: string;
+      status?: string;
+      details?: string;
+      done?: boolean[];
+      dependencies?: number[];
+      tags?: string[];
+    }): Promise<void> => {
+      const { done, ...fields } = expected;
+      const plans = [
+        (await resolvePlanByNumericId(2, tempDir)).plan,
+        (await getPlanTool({ plan: 2 }, toolContext)).data!,
+      ];
+      for (const plan of plans) {
+        expect(plan).toMatchObject(fields);
+        if (done) {
+          expect(plan.tasks.map((item) => item.done)).toEqual(done);
+        }
+      }
+      const webPlan = (await getPlanDetail(db, planUuid))!;
+      const { title, status, details } = fields;
+      for (const [key, value] of Object.entries({ title, status, details, tags: fields.tags })) {
+        if (value !== undefined) {
+          expect(webPlan).toMatchObject({ [key]: value });
+        }
+      }
+      if (done) {
+        expect(webPlan.tasks.map((item) => item.done)).toEqual(done);
+      }
+      if (fields.dependencies) {
+        expect(webPlan.dependencyUuids).toEqual(fields.dependencies.map(getUuid));
+      }
+    };
+
+    // Each interface creates a plan, and the other interfaces can use it.
+    await handleAddCommand(['From', 'the', 'CLI'], {}, command);
+    const fromWeb = await createPlanFromWeb(db, { projectId, title: 'From the web' });
+    await createPlanTool({ title: 'From MCP' }, toolContext);
+    expect([3, 4, 5].map((id) => getPlanByPlanId(db, projectId, id)?.title)).toEqual([
+      'From the CLI',
+      'From the web',
+      'From MCP',
+    ]);
+    expect(fromWeb.planId).toBe(4);
+
+    await handleSetCommand(2, { status: 'in_progress', dependsOn: [4], tag: ['cli'] }, globalOpts);
+    await expectPlan({ status: 'in_progress', dependencies: [4], tags: ['cli'] });
+
+    await updatePlanMetadataFromWeb(db, {
+      projectId,
+      planUuid,
+      title: 'Web title',
+      status: 'pending',
+      tags: ['cli', 'web'],
+      dependencyUuids: [getUuid(5)],
+    });
+    await expectPlan({
+      title: 'Web title',
+      status: 'pending',
+      dependencies: [5],
+      tags: ['cli', 'web'],
+    });
+
+    await updatePlanDetailsTool({ plan: 2, details: 'MCP text', append: true }, toolContext);
+    await expectPlan({ title: 'Web title', details: expect.stringContaining('MCP text') });
+
+    await managePlanTaskTool(
+      { plan: 2, action: 'update', taskTitle: 'Second', done: true },
+      toolContext
+    );
+    await expectPlan({ done: [false, true] });
+
+    await handleSetTaskDoneCommand(2, { title: 'First' }, command);
+    await expectPlan({ status: 'needs_review', done: [true, true] });
+
+    await handleSetCommand(2, { status: 'done', noDependsOn: [5], noTag: ['web'] }, globalOpts);
+    await expectPlan({ title: 'Web title', status: 'done', dependencies: [], tags: ['cli'] });
   });
 
   test.each(['pending', 'review_deferred'] as const)(

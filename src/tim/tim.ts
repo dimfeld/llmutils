@@ -663,89 +663,31 @@ const syncCommand = program
     await handleSyncCommand(planId, options, command).catch(handleCommandError);
   });
 
-syncCommand
-  .command('status')
-  .description('Show node sync status and queue counts')
-  .action(async (options, command) => {
-    const { handleSyncStatusCommand } = await import('./commands/sync.js');
-    await handleSyncStatusCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('push')
-  .description('Flush pending sync operations to the main node once')
-  .option(
-    '--recover-stranded',
-    'Reset operations stuck in `sending` (use only when no other sync transport is running)'
-  )
-  .action(async (options, command) => {
-    const { handleSyncPushCommand } = await import('./commands/sync.js');
-    await handleSyncPushCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('run')
-  .description('Flush pending sync operations, then catch up once')
-  .option(
-    '--recover-stranded',
-    'Reset operations stuck in `sending` (use only when no other sync transport is running)'
-  )
-  .action(async (options, command) => {
-    const { handleSyncRunCommand } = await import('./commands/sync.js');
-    await handleSyncRunCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('catch-up')
-  .description('Fetch and apply canonical sync changes from the main node once')
-  .option('--full', 'Reset this node sync cursor to 0 before catching up')
-  .action(async (options, command) => {
-    const { handleSyncCatchUpCommand } = await import('./commands/sync.js');
-    await handleSyncCatchUpCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('bootstrap')
-  .description('Seed catch-up metadata for existing main-node sync data')
-  .action(async (options, command) => {
-    const { handleSyncBootstrapCommand } = await import('./commands/sync.js');
-    await handleSyncBootstrapCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('clear-rejected')
-  .description('Delete rejected sync operation records from the local database')
-  .action(async (options, command) => {
-    const { handleSyncClearRejectedCommand } = await import('./commands/sync.js');
-    await handleSyncClearRejectedCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('show-rejected')
-  .description('List rejected sync operation records in the local database')
-  .action(async (options, command) => {
-    const { handleSyncShowRejectedCommand } = await import('./commands/sync.js');
-    await handleSyncShowRejectedCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('conflicts')
-  .description('List open main-node sync conflicts')
-  .action(async (options, command) => {
-    const { handleSyncConflictsCommand } = await import('./commands/sync.js');
-    await handleSyncConflictsCommand(options, command).catch(handleCommandError);
-  });
-
-syncCommand
-  .command('resolve <conflictId>')
-  .description('Resolve a main-node sync conflict')
-  .option('--apply-incoming', 'Apply the incoming conflicted value')
-  .option('--apply-current', 'Discard the incoming value and keep current canonical state')
-  .option('--manual <jsonValue>', 'Apply an operator-supplied JSON value')
-  .action(async (conflictId, options, command) => {
-    const { handleSyncResolveCommand } = await import('./commands/sync.js');
-    await handleSyncResolveCommand(conflictId, options, command).catch(handleCommandError);
-  });
+// Node sync was removed. Each old subcommand gives a clear error; without these entries the name
+// is read as a plan ID.
+for (const name of [
+  'status',
+  'push',
+  'run',
+  'catch-up',
+  'bootstrap',
+  'clear-rejected',
+  'show-rejected',
+  'conflicts',
+  'resolve',
+]) {
+  syncCommand
+    .command(`${name} [args...]`, { hidden: true })
+    .allowUnknownOption()
+    .helpOption(false)
+    .action((): void => {
+      handleCommandError(
+        new Error(
+          `'tim sync ${name}' was removed together with node sync. To sync materialized plan files, use 'tim sync [planId]'.`
+        )
+      );
+    });
+}
 
 syncCommand
   .command('backfill-uuids')

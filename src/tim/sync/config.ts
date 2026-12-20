@@ -3,127 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { getTimConfigRoot } from '../../common/config_paths.js';
-import {
-  syncConfigSchema,
-  type SyncAllowedNodeConfig,
-  type SyncNodeRole,
-  type TimConfig,
-} from '../configSchema.js';
-
-export interface ResolvedSyncConfig {
-  enabled: boolean;
-  offline: boolean;
-  disabled: boolean;
-  role?: SyncNodeRole;
-  nodeId?: string;
-  mainUrl?: string;
-  nodeToken: string | null;
-  allowedNodes: SyncAllowedNodeConfig[];
-  serverPort?: number;
-  serverHost?: string;
-  requireSecureTransport?: boolean;
-  pollIntervalSeconds?: number;
-  sequenceRetentionDays: number;
-  validationErrors: string[];
-}
+import type { TimConfig } from '../configSchema.js';
 
 function globalConfigPath(): string {
   return path.join(getTimConfigRoot(), 'config.yml');
 }
-
-export function resolveNodeToken(sync: TimConfig['sync']): string | null {
-  if (!sync) {
-    return null;
-  }
-  if (sync.nodeToken) {
-    return sync.nodeToken;
-  }
-  if (sync.nodeTokenEnv) {
-    const value = process.env[sync.nodeTokenEnv];
-    return value && value.length > 0 ? value : null;
-  }
-  return null;
-}
-
-export function validateSyncConfig(config: TimConfig): string[] {
-  const sync = config.sync;
-  if (!sync) {
-    return [];
-  }
-
-  const errors: string[] = [];
-  const schemaResult = syncConfigSchema.safeParse(sync);
-  if (!schemaResult.success) {
-    for (const issue of schemaResult.error.issues) {
-      errors.push(`${issue.path.join('.') || 'sync'}: ${issue.message}`);
-    }
-  }
-
-  // When sync is explicitly disabled, skip role/transport requirement errors.
-  // The kill switch should produce a clean disabled state, not a state littered
-  // with bogus "required field missing" errors.
-  if (sync.disabled) {
-    return errors;
-  }
-
-  if (!sync.role) {
-    errors.push('sync.role is required to enable sync');
-  }
-
-  if (sync.role === 'persistent') {
-    if (!sync.mainUrl) {
-      errors.push('sync.mainUrl is required for persistent sync nodes');
-    }
-    if (!resolveNodeToken(sync)) {
-      errors.push(
-        'sync.nodeToken or a set sync.nodeTokenEnv is required for persistent sync nodes'
-      );
-    }
-  }
-
-  if (sync.role === 'main') {
-    for (const [index, node] of (sync.allowedNodes ?? []).entries()) {
-      const tokenSourceCount = Number(Boolean(node.tokenHash)) + Number(Boolean(node.tokenEnv));
-      if (tokenSourceCount !== 1) {
-        errors.push(`sync.allowedNodes.${index} must set exactly one of tokenHash or tokenEnv`);
-      }
-    }
-  }
-
-  return errors;
-}
-
-export function resolveSyncConfig(config: TimConfig): ResolvedSyncConfig {
-  const sync = config.sync;
-  const disabled = sync?.disabled ?? false;
-  const offline = sync?.offline ?? false;
-  const validationErrors = validateSyncConfig(config);
-  const nodeToken = resolveNodeToken(sync);
-  const role = sync?.role;
-  // Ephemeral nodes do not open their own connection to the main node — they
-  // sync via the persistent/main process that spawned them. They must therefore
-  // never resolve as "enabled" for the purposes of automatic sync startup.
-  const hasRoleRequirements =
-    role === 'main' || (role === 'persistent' && Boolean(sync?.mainUrl) && Boolean(nodeToken));
-
-  return {
-    enabled: Boolean(sync && !disabled && validationErrors.length === 0 && hasRoleRequirements),
-    offline,
-    disabled,
-    role,
-    nodeId: sync?.nodeId,
-    mainUrl: sync?.mainUrl,
-    nodeToken,
-    allowedNodes: sync?.allowedNodes ?? [],
-    serverPort: sync?.serverPort,
-    serverHost: sync?.serverHost,
-    requireSecureTransport: sync?.requireSecureTransport,
-    pollIntervalSeconds: sync?.pollIntervalSeconds,
-    sequenceRetentionDays: sync?.sequenceRetentionDays ?? 30,
-    validationErrors,
-  };
-}
-
 async function readGlobalConfigFile(): Promise<Record<string, unknown>> {
   const configPath = globalConfigPath();
   try {
@@ -150,38 +34,30 @@ async function writeGlobalConfigFile(config: Record<string, unknown>): Promise<v
   await fs.writeFile(configPath, yaml.dump(config), 'utf-8');
 }
 
+/** Returns the node ID of a raw config file. The config loader uses the same order. */
+function nodeIdFromFile(config: Record<string, unknown>): string | undefined {
+  const sync = config.sync as { nodeId?: unknown } | null | undefined;
+  return [config.nodeId, sync?.nodeId].find(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  );
+}
+
+/**
+ * Returns the stable ID of this machine. Writes a new `nodeId` to the global config only when
+ * neither the loaded config nor the config file has an ID.
+ */
 export async function ensureNodeId(config: TimConfig): Promise<string> {
-  if (config.sync?.nodeId) {
-    return config.sync.nodeId;
+  if (config.nodeId) {
+    return config.nodeId;
   }
 
-  const nodeId = randomUUID();
   const globalConfig = await readGlobalConfigFile();
-  const currentSync =
-    globalConfig.sync && typeof globalConfig.sync === 'object' && !Array.isArray(globalConfig.sync)
-      ? (globalConfig.sync as Record<string, unknown>)
-      : {};
-
-  globalConfig.sync = {
-    ...currentSync,
-    nodeId,
-  };
-
-  const validationResult = syncConfigSchema.safeParse(globalConfig.sync);
-  if (!validationResult.success) {
-    const details = validationResult.error.issues
-      .map((issue) => `- sync.${issue.path.join('.')}: ${issue.message}`)
-      .join('\n');
-    throw new Error(
-      `Cannot persist sync.nodeId because global sync config is invalid:\n${details}`
-    );
+  let nodeId = nodeIdFromFile(globalConfig);
+  if (!nodeId) {
+    nodeId = randomUUID();
+    await writeGlobalConfigFile({ ...globalConfig, nodeId });
   }
-
-  await writeGlobalConfigFile(globalConfig);
-  config.sync = {
-    ...config.sync,
-    nodeId,
-  };
+  config.nodeId = nodeId;
   return nodeId;
 }
 

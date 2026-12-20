@@ -418,7 +418,7 @@
       ></iframe>
     {:else if artifact.viewKind === 'missing'}
       <div class="rounded border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-        This artifact file is not available on this node yet.
+        This artifact file is missing.
       </div>
     {:else if artifact.viewKind === 'too_large'}
       <div class="rounded border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
