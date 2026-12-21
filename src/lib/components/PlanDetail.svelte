@@ -214,7 +214,7 @@
       starting: startingRebase,
     };
     const mergeItem: ActionItem = {
-      label: 'Merge to Main',
+      label: plan.epic ? 'Merge All to Main' : 'Merge to Main',
       startingLabel: 'Starting Merge…',
       onclick: handleMerge,
       colorClass: '',

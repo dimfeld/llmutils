@@ -39,6 +39,9 @@ interface TestRepo {
 
 const PLAN_UUID = '11111111-1111-4111-8111-111111111111';
 const PARENT_UUID = '22222222-2222-4222-8222-222222222222';
+const STACK_A_UUID = '33333333-3333-4333-8333-333333333333';
+const STACK_B_UUID = '44444444-4444-4444-8444-444444444444';
+const SIBLING_UUID = '55555555-5555-4555-8555-555555555555';
 const BRANCH = 'feature/plan';
 
 const jjAvailable = Bun.which('jj') !== null;
@@ -339,6 +342,69 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       ).toBe('main');
     });
 
+    vcsTest('merges the unmerged plans of the stack below the plan', async () => {
+      const repo = await createRepo(vcs);
+      await createBranch(repo, 'feature/a', 'main', [
+        { 'a.txt': 'draft\n' },
+        { 'a.txt': 'final\n' },
+      ]);
+      await createBranch(repo, 'feature/b', 'feature/a', [
+        { 'b.txt': 'b\n' },
+        { 'a.txt': 'from b\n' },
+      ]);
+      await createBranch(repo, BRANCH, 'feature/b', [
+        { 'one.txt': 'one\n' },
+        { 'two.txt': 'two\n' },
+      ]);
+      await writePlanToDb(
+        {
+          id: 8,
+          uuid: STACK_A_UUID,
+          title: 'Base A',
+          goal: 'A',
+          status: 'reviewed',
+          branch: 'feature/a',
+          tasks: [],
+        },
+        { cwdForIdentity: repo.workDir }
+      );
+      await writePlanToDb(
+        {
+          id: 9,
+          uuid: STACK_B_UUID,
+          title: 'Base B',
+          goal: 'B',
+          status: 'needs_review',
+          branch: 'feature/b',
+          basePlan: 8,
+          tasks: [],
+        },
+        { cwdForIdentity: repo.workDir }
+      );
+      await seedPlan(repo, { basePlan: 9 });
+      // The squash of plan A makes new commits. A merge of plan B that includes the original
+      // commits of plan A would conflict with them, and so would a merge of this plan that
+      // includes the original commits of plan B.
+      const upstream = await pushUpstream(repo, { 'upstream.txt': 'upstream\n' });
+
+      await merge();
+
+      expect(executorExecute).not.toHaveBeenCalled();
+      expect(await originSubjects(repo, `${upstream}..main`)).toEqual([
+        'Add the feature',
+        'Base B',
+        'Base A',
+      ]);
+      expect(await originFile(repo, 'a.txt')).toBe('from b');
+      expect(await originFile(repo, 'b.txt')).toBe('b');
+      expect(await originFile(repo, 'one.txt')).toBe('one');
+      expect(await originBranch(repo, 'feature/a')).toBe('');
+      expect(await originBranch(repo, 'feature/b')).toBe('');
+      expect(await planStatus(repo, 8)).toBe('done');
+      expect(await planStatus(repo, 9)).toBe('done');
+      await expectMerged(repo);
+    });
+
     slowVcsTest('uses the executor to resolve conflicts', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
@@ -466,6 +532,60 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
     await merge();
 
     expect(await originBranch(repo, 'main')).toBe(trunk);
+    await expectMerged(repo);
+  });
+
+  slowTest('merges all child plans of an epic and stops at an incomplete one', async () => {
+    const repo = await createRepo('git');
+    await writePlanToDb(
+      {
+        id: 9,
+        uuid: PARENT_UUID,
+        title: 'Epic',
+        goal: 'Epic goal',
+        status: 'in_progress',
+        epic: true,
+        tasks: [],
+      },
+      { cwdForIdentity: repo.workDir }
+    );
+    await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }]);
+    await createBranch(repo, 'feature/stacked', BRANCH, [{ 'stacked.txt': 'stacked\n' }]);
+    await seedPlan(repo, { parent: 9 });
+    const writeStacked = (status: PlanSchemaInput['status']): Promise<unknown> =>
+      writePlanToDb(
+        {
+          id: 11,
+          uuid: SIBLING_UUID,
+          title: 'Stacked child',
+          goal: 'Stacked',
+          status,
+          branch: 'feature/stacked',
+          basePlan: 10,
+          parent: 9,
+          tasks: [],
+        },
+        { cwdForIdentity: repo.workDir }
+      );
+    await writeStacked('in_progress');
+    const trunk = await originBranch(repo, 'main');
+
+    await expect(handleMergeCommand(9, {}, command)).rejects.toThrow(
+      'Epic 9 has child plans that are not complete: 11 (Stacked child): in_progress'
+    );
+    expect(await originBranch(repo, 'main')).toBe(trunk);
+
+    await writeStacked('needs_review');
+    await handleMergeCommand(9, {}, command);
+
+    expect(await originSubjects(repo, `${trunk}..main`)).toEqual([
+      'feature/stacked step 1',
+      'feature/plan step 1',
+    ]);
+    expect(await originFile(repo, 'stacked.txt')).toBe('stacked');
+    expect(await originBranch(repo, 'feature/stacked')).toBe('');
+    expect(await planStatus(repo, 11)).toBe('done');
+    expect(await planStatus(repo, 9)).toBe('done');
     await expectMerged(repo);
   });
 

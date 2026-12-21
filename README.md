@@ -781,12 +781,16 @@ tim pr fix-ci --pr 456 --auto-workspace              # Diagnose and fix the fail
 tim pr rebase --pr 456 --auto-workspace              # Rebase a PR onto its base branch and resolve conflicts
 tim pr comment https://github.com/owner/repo/pull/456 "Fixed the related feedback"
 tim rebase 123 --auto-workspace
-tim merge 123 --auto-workspace                        # Trunk-based projects: merge a completed plan to main
+tim merge 123 --auto-workspace                        # Trunk-based projects: merge a completed plan (and its stack, or all children of an epic) to main
 ```
 
 `tim merge <planId>` merges a completed plan directly to the trunk branch. It is available only in projects with `developmentWorkflow: trunk-based`, for plans with the status `needs_review`, `reviewed`, or `done`. The command squashes the plan branch into one commit, rebases it onto the latest trunk on `origin`, and pushes it as the new trunk. It never uses a force push for trunk. If there are conflicts, an agent resolves them (`--executor` and `--model` select the agent). If trunk moves during the push, tim rebases and pushes again, up to 3 times. Then tim sets the plan to `done` and deletes the plan branch locally and on `origin`.
 
-If the merge fails before the push, tim restores the plan branch and does not change the plan status. Then you can run the command again. tim refuses to merge if the checkout has uncommitted changes, if the local trunk has commits that are not on `origin`, or if the plan is stacked on a branch that is not merged yet. Merge the base plan first in that case. In the web UI, use **Merge to Main** on the plan detail page or on a plan that needs review.
+When the plan is stacked on other plans (`basePlan`), tim also merges the plans below it whose branches are still on `origin`. It merges them one at a time from the bottom of the stack, and each plan becomes one commit on trunk. All the plans in the stack must have the status `needs_review`, `reviewed`, or `done`.
+
+`tim merge <epicId>` merges all child plans of an epic, through all levels, and their stacks. Each child plan must have the status `needs_review`, `reviewed`, or `done`. tim ignores cancelled and deferred plans, and done plans whose branch is no longer on `origin`. Plans merge after their base plans and after the plans that they depend on.
+
+If the merge fails before the push, tim restores the plan branch and does not change the plan status. Then you can run the command again. When several plans merge and one of them fails, the plans before it stay merged, and the next run continues with the rest. tim refuses to merge if the checkout has uncommitted changes, if the local trunk has commits that are not on `origin`, or if the plan is stacked on a branch that is not merged yet and is not a plan. Merge that branch first in that case. In the web UI, use **Merge to Main** on the plan detail page or on a plan that needs review. On an epic whose child plans are all complete, use **Merge All to Main**.
 
 When no review thread is unresolved but a reviewer's latest review still requests changes, `tim pr fix` does not stop. It gives the agent the resolved threads that those reviewers took part in (up to 40, most recent first), together with the review summaries and conversation comments. The agent verifies whether each request is really done, fixes what is left, and tells you when nothing is left. In an interactive session, it also recommends a new review request.
 

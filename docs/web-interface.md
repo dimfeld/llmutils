@@ -1145,7 +1145,7 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 - **Finish**: For `needs_review` plans with no open follow-up items, and for epics with no open follow-up items in any status — sets the plan to `done`. A `done` plan with no open follow-up items can also run Update Docs from the Actions menu when docs or lessons are still pending
 - **Chat**: For any plan regardless of status — spawns `tim chat` with an executor selection dialog
 - **Rebase**: For plans with a branch — spawns `tim rebase` to update the branch onto the latest trunk
-- **Merge to Main**: For completed plans in trunk-based projects — spawns `tim merge` to squash the branch, push it as the new trunk, and set the plan to `done`
+- **Merge to Main**: For completed plans in trunk-based projects — spawns `tim merge` to squash the branch, push it as the new trunk, and set the plan to `done`. It also merges the unmerged plans of the stack below the plan. On an epic, the action is **Merge All to Main** and merges all child plans.
 
 ### Eligibility
 
@@ -1156,7 +1156,7 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 - **Action buttons** (`PlanDetail.svelte`): A planned plan shows Run Agent and no Generate. A plan that is not planned and not simple shows only Generate. A simple plan that is not planned shows Generate and Run Agent. A plan is planned when `planGeneratedAt` is set or (legacy) it has tasks (`isPlanPlanned` in `src/tim/plans/plan_state_utils.ts`). Components get `planned` and `runnable` from the server and do not import the helpers.
 - **Chat** (`isPlanEligibleForChat`): Any existing plan is eligible, including plans in terminal statuses (done, cancelled, deferred).
 - **Rebase** (`isPlanEligibleForRebase`): Plan status must be `in_progress`, `needs_review`, `reviewed`, or `done` (states where a branch is expected to exist).
-- **Merge to Main** (`isPlanEligibleForMerge` in `src/lib/utils/merge_eligibility.ts`, used by the server and the client): The project has `developmentWorkflow: trunk-based`, the plan status is `needs_review`, `reviewed`, or `done`, and the plan is not an epic.
+- **Merge to Main** (`isPlanEligibleForMerge` in `src/lib/utils/merge_eligibility.ts`, used by the server and the client): The project has `developmentWorkflow: trunk-based`, and the plan status is `needs_review`, `reviewed`, or `done`. An epic is eligible when it is not cancelled or deferred, and all its direct child plans that are not cancelled or deferred (at least one) have one of these statuses. `tim merge` checks the deeper levels.
 - **Queue Plan**: When project automatic execution is enabled, pending non-epic plans with complete dependencies can be queued. Follow-up item done counts do not matter. The metadata editor refuses to set `queued` for an epic, a plan in a work-complete status, or a plan that is not planned or simple. A plan that is not runnable (not planned and not simple) prompts for confirmation and is marked simple when queued. A planned plan is queued without a change to `simple`.
 
 ### Executor Selection Dialog

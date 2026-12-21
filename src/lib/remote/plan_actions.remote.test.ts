@@ -1836,11 +1836,47 @@ describe('plan remote actions', () => {
       }
     );
 
-    test('rejects other statuses and epics', async () => {
+    test('starts for an epic whose child plans are complete', async () => {
+      seedPlan({ uuid: 'merge-epic', planId: 3105, status: 'in_progress', epic: true });
+      seedPlan({ uuid: 'merge-child-1', planId: 3106, status: 'done', parentUuid: 'merge-epic' });
+      seedPlan({
+        uuid: 'merge-child-2',
+        planId: 3107,
+        status: 'needs_review',
+        parentUuid: 'merge-epic',
+      });
+      seedPlan({
+        uuid: 'merge-child-3',
+        planId: 3108,
+        status: 'cancelled',
+        parentUuid: 'merge-epic',
+      });
+
+      await expect(invokeCommand(startMerge, { planUuid: 'merge-epic' })).resolves.toEqual({
+        status: 'started',
+        planId: 3105,
+      });
+      expect(spawnMergeProcessMock).toHaveBeenCalledWith(3105, '/tmp/primary-workspace');
+    });
+
+    test('rejects other statuses and epics with incomplete or no child plans', async () => {
       seedPlan({ uuid: 'merge-in-progress', planId: 3101, status: 'in_progress' });
       seedPlan({ uuid: 'merge-epic', planId: 3103, status: 'needs_review', epic: true });
+      seedPlan({ uuid: 'merge-epic-open', planId: 3109, status: 'in_progress', epic: true });
+      seedPlan({
+        uuid: 'merge-open-child-1',
+        planId: 3110,
+        status: 'done',
+        parentUuid: 'merge-epic-open',
+      });
+      seedPlan({
+        uuid: 'merge-open-child-2',
+        planId: 3111,
+        status: 'in_progress',
+        parentUuid: 'merge-epic-open',
+      });
 
-      for (const planUuid of ['merge-in-progress', 'merge-epic']) {
+      for (const planUuid of ['merge-in-progress', 'merge-epic', 'merge-epic-open']) {
         await expect(invokeCommand(startMerge, { planUuid })).rejects.toMatchObject({
           status: 400,
           body: { message: 'Plan is not eligible for merge' },

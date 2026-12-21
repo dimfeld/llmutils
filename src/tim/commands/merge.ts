@@ -18,10 +18,11 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { DEFAULT_EXECUTOR } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
-import { materializePlan, withPlanAutoSync } from '../plan_materialize.js';
+import { materializePlan, resolveProjectContext, withPlanAutoSync } from '../plan_materialize.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolvePlanByNumericId, setPlanStatusById } from '../plans.js';
+import { loadPlansFromDb } from '../plans_db.js';
 import { resolveEffectivePlanBase } from '../plans/base_plan_resolution.js';
 import { checkAndMarkParentDone } from '../plans/parent_cascade.js';
 import { squashPlanBranch } from '../workspace/squash_plan_branch.js';
@@ -33,6 +34,7 @@ import {
   resolvePlanBranchName,
   resolveRebaseConflicts,
 } from './rebase_shared.js';
+import { MERGEABLE_PLAN_STATUSES, resolveMergeSequence } from './merge_sequence.js';
 import { pullWorkspaceRefIfExists } from './workspace.js';
 
 const MAX_PUSH_ATTEMPTS = 3;
@@ -74,14 +76,49 @@ export async function handleMergeCommand(
   if (config.developmentWorkflow !== 'trunk-based') {
     throw new Error('tim merge is available only when developmentWorkflow is "trunk-based".');
   }
-  if (plan.status !== 'needs_review' && plan.status !== 'reviewed' && plan.status !== 'done') {
+
+  const trunkBranch = await getTrunkBranch(repoRoot);
+  const { repository } = await resolveProjectContext(repoRoot);
+  const { plans } = loadPlansFromDb(repoRoot, repository.repositoryId);
+  plans.set(plan.id, plan);
+  const branchNames = new Map<number, string>();
+  async function branchOf(entry: PlanSchema): Promise<string> {
+    let branchName = branchNames.get(entry.id);
+    if (branchName === undefined) {
+      branchName = await resolvePlanBranchName(entry, repoRoot, config);
+      branchNames.set(entry.id, branchName);
+    }
+    return branchName;
+  }
+
+  // Validate the plan before the stack lookup, which contacts origin.
+  if (!plan.epic && !MERGEABLE_PLAN_STATUSES.has(plan.status)) {
     throw new Error(
       `Plan ${plan.id} has the status "${plan.status}". Only plans with the status needs_review, reviewed, or done can be merged.`
     );
   }
-  const branchName = await resolvePlanBranchName(plan, repoRoot, config);
-  if (branchName === (await getTrunkBranch(repoRoot))) {
-    throw new Error(`The branch of plan ${plan.id} is the trunk branch "${branchName}".`);
+  if (!plan.epic && (await branchOf(plan)) === trunkBranch) {
+    throw new Error(`The branch of plan ${plan.id} is the trunk branch "${trunkBranch}".`);
+  }
+
+  const sequence = await resolveMergeSequence({
+    target: plan,
+    plans,
+    hasRemoteBranch: async (entry) => remoteBranchExists(repoRoot, await branchOf(entry)),
+  });
+  for (const entry of sequence) {
+    if ((await branchOf(entry)) === trunkBranch) {
+      throw new Error(`The branch of plan ${entry.id} is the trunk branch "${trunkBranch}".`);
+    }
+  }
+  if (sequence.length === 0) {
+    log(`The work of epic ${plan.id} is already merged to ${trunkBranch}.`);
+    return;
+  }
+  if (sequence.length > 1 || sequence[0].id !== plan.id) {
+    log(
+      `Merging ${sequence.length} plans in this order: ${sequence.map((entry) => entry.id).join(', ')}`
+    );
   }
 
   await runWithHeadlessAdapterIfEnabled({
@@ -103,7 +140,7 @@ export async function handleMergeCommand(
             createBranch: false,
             planId: plan.id,
             planUuid: plan.uuid,
-            checkoutBranch: branchName,
+            checkoutBranch: await branchOf(sequence[0]),
             allowPrimaryWorkspaceWhenLocked: true,
           },
           baseDir,
@@ -120,49 +157,83 @@ export async function handleMergeCommand(
       const isJj = await getUsingJj(baseDir);
       await ensureCleanCheckout(baseDir, isJj, preparedWorkspace);
 
-      const trunkBranch = await getTrunkBranch(baseDir);
-      const ctx: MergeContext = {
-        baseDir,
-        isJj,
-        branchName,
-        trunkBranch,
-        trunkRef: isJj ? `${trunkBranch}@origin` : `origin/${trunkBranch}`,
-        plan,
-        planFile,
-        config,
-        options,
-      };
-
-      log(`Checking out ${branchName}...`);
-      const checkedOut = await pullWorkspaceRefIfExists(baseDir, branchName, 'origin', planFile, {
-        skipJjDescription: true,
-      });
-      if (!checkedOut) {
-        throw new Error(`Branch "${branchName}" does not exist locally or on origin.`);
-      }
-      await alignLocalTrunk(ctx);
-      await ensureBaseIsMerged(ctx);
-
-      const restoreBranch = await captureBranchState(ctx);
-      let trunkIsCurrent = false;
-      try {
-        await mergeBranchIntoTrunk(ctx);
-        trunkIsCurrent = true;
-        await completePlan(ctx, repoRoot);
-      } catch (err) {
-        // After the trunk push, only Git needs the original branch for a second run: a Git
-        // checkout of the branch fails if the branch is different from origin. In jj, the
-        // restore would also move the trunk bookmark back.
-        if (!trunkIsCurrent || !isJj) {
-          await restoreBranch();
+      // The heads of the branches that this run merged, as they were before the merge. A plan
+      // stacked on one of them still has its original commits.
+      const mergedHeads: string[] = [];
+      for (const entry of sequence) {
+        // Read the plan again, because the merge of a plan below it can change it.
+        const resolved = await resolvePlanByNumericId(entry.id, repoRoot);
+        const ctx: MergeContext = {
+          baseDir,
+          isJj,
+          branchName: await branchOf(entry),
+          trunkBranch,
+          trunkRef: isJj ? `${trunkBranch}@origin` : `origin/${trunkBranch}`,
+          plan: resolved.plan,
+          planFile: entry.id === plan.id ? planFile : (resolved.planPath ?? ''),
+          config,
+          options,
+        };
+        try {
+          mergedHeads.push(await mergePlan(ctx, repoRoot, mergedHeads));
+        } catch (err) {
+          if (mergedHeads.length > 0) {
+            const merged = sequence.slice(0, mergedHeads.length).map((done) => done.id);
+            warn(
+              `Plans ${merged.join(', ')} are merged to ${trunkBranch}. Plan ${entry.id} is not. Fix the problem and run "tim merge ${plan.id}" again to merge the rest.`
+            );
+          }
+          throw err;
         }
-        throw err;
       }
 
-      await deleteBranchAndCheckOutTrunk(ctx);
-      log(chalk.green(`✓ Plan ${plan.id} is merged to ${trunkBranch} and marked done.`));
+      if (sequence.length > 1) {
+        log(chalk.green(`✓ Merged ${sequence.length} plans to ${trunkBranch}.`));
+      }
     },
   });
+}
+
+/**
+ * Merge one plan branch to trunk, mark the plan done, and delete the branch. Returns the head of
+ * the branch before the merge.
+ */
+async function mergePlan(
+  ctx: MergeContext,
+  repoRoot: string,
+  mergedHeads: readonly string[]
+): Promise<string> {
+  const { baseDir, branchName, isJj, plan, planFile, trunkBranch } = ctx;
+  log(`Checking out ${branchName}...`);
+  const checkedOut = await pullWorkspaceRefIfExists(baseDir, branchName, 'origin', planFile, {
+    skipJjDescription: true,
+  });
+  if (!checkedOut) {
+    throw new Error(`Branch "${branchName}" does not exist locally or on origin.`);
+  }
+  await alignLocalTrunk(ctx);
+  await ensureBaseIsMerged(ctx);
+
+  const headBefore = await getCommitId(ctx, branchName);
+  const restoreBranch = await captureBranchState(ctx);
+  let trunkIsCurrent = false;
+  try {
+    await mergeBranchIntoTrunk(ctx, mergedHeads);
+    trunkIsCurrent = true;
+    await completePlan(ctx, repoRoot);
+  } catch (err) {
+    // After the trunk push, only Git needs the original branch for a second run: a Git
+    // checkout of the branch fails if the branch is different from origin. In jj, the
+    // restore would also move the trunk bookmark back.
+    if (!trunkIsCurrent || !isJj) {
+      await restoreBranch();
+    }
+    throw err;
+  }
+
+  await deleteBranchAndCheckOutTrunk(ctx);
+  log(chalk.green(`✓ Plan ${plan.id} is merged to ${trunkBranch} and marked done.`));
+  return headBefore;
 }
 
 /**
@@ -311,14 +382,17 @@ async function captureBranchState(ctx: MergeContext): Promise<() => Promise<void
  * Squash the plan branch, rebase it onto origin's trunk, and push it as the new trunk. Returns
  * when origin's trunk contains the plan's changes, and throws in all other cases.
  */
-async function mergeBranchIntoTrunk(ctx: MergeContext): Promise<void> {
+async function mergeBranchIntoTrunk(
+  ctx: MergeContext,
+  mergedHeads: readonly string[]
+): Promise<void> {
   const { branchName, trunkBranch, trunkRef } = ctx;
   if ((await listCommits(ctx, trunkRef, branchName)).length === 0) {
     log(`${branchName} is already merged to ${trunkBranch}.`);
     return;
   }
 
-  let baseRevision = await resolveBaseRevision(ctx);
+  let baseRevision = await resolveBaseRevision(ctx, mergedHeads);
   if ((await listCommits(ctx, baseRevision, branchName)).length === 0) {
     throw new Error(`Branch "${branchName}" has no commits after its base ${baseRevision}.`);
   }
@@ -342,8 +416,25 @@ async function mergeBranchIntoTrunk(ctx: MergeContext): Promise<void> {
   );
 }
 
-/** Find the commit after which the plan's own commits start. */
-async function resolveBaseRevision(ctx: MergeContext): Promise<string> {
+/**
+ * Find the commit after which the plan's own commits start. `mergedHeads` are the heads of the
+ * branches that this run already squash-merged, in merge order.
+ */
+async function resolveBaseRevision(
+  ctx: MergeContext,
+  mergedHeads: readonly string[]
+): Promise<string> {
+  // In Git, a branch stacked on a branch that this run merged still has the original commits of
+  // that branch. They end at its old head. In jj, the squash already moved the stacked commits.
+  for (const head of mergedHeads.toReversed()) {
+    if (
+      (await isAncestor(ctx, head, ctx.branchName)) &&
+      !(await isAncestor(ctx, head, ctx.trunkRef))
+    ) {
+      return head;
+    }
+  }
+
   const { baseCommit } = ctx.plan;
   // If the base plan was squashed onto trunk, the branch still has the base plan's original
   // commits. They end at the recorded base commit.

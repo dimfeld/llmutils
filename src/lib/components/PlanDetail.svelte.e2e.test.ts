@@ -318,9 +318,49 @@ describe('PlanDetail action selection', () => {
     }
   );
 
+  function makeChild(planId: number, status: string): PlanDetail['children'][number] {
+    return {
+      uuid: `child-${planId}`,
+      planId,
+      title: `Child ${planId}`,
+      status: status as PlanDetail['children'][number]['status'],
+      displayStatus: status as PlanDetail['children'][number]['status'],
+      taskCount: 0,
+      doneTaskCount: 0,
+      dependencies: [],
+    };
+  }
+
+  test('starts a merge of all child plans for an epic whose child plans are complete', async () => {
+    (startMerge as unknown as Mock).mockReset();
+    (startMerge as unknown as Mock).mockResolvedValueOnce({ status: 'started', planId: 1 });
+    renderPlan(
+      makePlanDetail({
+        epic: true,
+        status: 'in_progress',
+        displayStatus: 'in_progress',
+        prStatuses: [],
+        children: [makeChild(2, 'done'), makeChild(3, 'needs_review'), makeChild(4, 'cancelled')],
+      }),
+      { developmentWorkflow: 'trunk-based' }
+    );
+
+    await page.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: 'Merge All to Main' }).click();
+
+    await vi.waitFor(() => {
+      expect(startMerge).toHaveBeenCalledWith({ planUuid: 'plan-1' });
+    });
+  });
+
   test.each([
     { name: 'pr-based projects', workflow: 'pr-based', overrides: {} },
-    { name: 'epics', workflow: 'trunk-based', overrides: { epic: true } },
+    { name: 'epics without child plans', workflow: 'trunk-based', overrides: { epic: true } },
+    {
+      name: 'epics with an incomplete child plan',
+      workflow: 'trunk-based',
+      overrides: { epic: true, children: [makeChild(2, 'done'), makeChild(3, 'in_progress')] },
+    },
   ] as const)('hides Merge to Main for $name', async ({ workflow, overrides }) => {
     renderPlan(
       makePlanDetail({
@@ -335,7 +375,7 @@ describe('PlanDetail action selection', () => {
     await page.getByRole('button', { name: 'Actions' }).click();
     await expect.element(page.getByRole('menuitem', { name: 'Rebase' })).toBeInTheDocument();
     await expect
-      .element(page.getByRole('menuitem', { name: 'Merge to Main' }))
+      .element(page.getByRole('menuitem', { name: /^Merge (All )?to Main$/ }))
       .not.toBeInTheDocument();
   });
 
