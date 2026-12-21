@@ -27,7 +27,7 @@ import {
   runWorkspaceUpdateCommands,
 } from '../workspace/workspace_manager.js';
 import { deleteWorkspace, recordWorkspace } from '../db/workspace.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { getDatabase } from '../db/database.js';
 import {
   formatWorkspacePath,
@@ -2017,7 +2017,7 @@ export async function handleWorkspaceUpdateCommand(
   }
 
   if (!existingMetadata?.repositoryId) {
-    patch.repositoryId = await determineRepositoryId(workspacePath);
+    patch.repository = await getRepositoryIdentity({ cwd: workspacePath });
   }
 
   // Apply the patch
@@ -2071,10 +2071,7 @@ export async function handleWorkspaceRegisterCommand(
   const branch = await getCurrentBranchName(workspacePath);
 
   const db = getDatabase();
-  const project = getOrCreateProject(db, identity.repositoryId, {
-    origin: 'created',
-    remoteUrl: identity.remoteUrl ?? undefined,
-  });
+  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
   await writeProjectUpsert(db, config, {
     projectUuid: project.uuid,
     repositoryId: project.repository_id,

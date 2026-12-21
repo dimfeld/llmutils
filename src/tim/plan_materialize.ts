@@ -20,7 +20,7 @@ import {
   getPlanTasksByUuid,
   type PlanRow,
 } from './db/plan.js';
-import { getOrCreateProject, getProject } from './db/project.js';
+import { getOrCreateProjectForIdentity, getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
 import { generatePlanFileContent, PlanNotFoundError, readPlanFile } from './plans.js';
 import {
@@ -29,6 +29,7 @@ import {
   type PlanSchema,
   type TaskSchema,
 } from './planSchema.js';
+import { getPlanStorageDir } from './path_resolver.js';
 import { planRowToSchemaInput } from './plans_db.js';
 import {
   addPlanDependencyOperation,
@@ -258,11 +259,7 @@ export async function resolveOrCreateProjectContext(
 ): Promise<ExistingProjectContext> {
   const resolvedRepository = repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
   const db = getDatabase();
-  const project = getOrCreateProject(db, resolvedRepository.repositoryId, {
-    origin: 'created',
-    remoteUrl: resolvedRepository.remoteUrl,
-    lastGitRoot: resolvedRepository.gitRoot,
-  });
+  const project = getOrCreateProjectForIdentity(db, resolvedRepository, { origin: 'created' });
   return buildProjectContext(
     resolvedRepository,
     project.id,
@@ -366,11 +363,11 @@ function collectRelatedPlanRows(
 }
 
 export function getMaterializedPlanPath(repoRoot: string, planId: number): string {
-  return path.join(repoRoot, MATERIALIZED_DIR, `${planId}.plan.md`);
+  return path.join(getPlanStorageDir(repoRoot), `${planId}.plan.md`);
 }
 
 export function getShadowPlanPath(repoRoot: string, planId: number): string {
-  return path.join(repoRoot, MATERIALIZED_DIR, `.${planId}.plan.md.shadow`);
+  return path.join(getPlanStorageDir(repoRoot), `.${planId}.plan.md.shadow`);
 }
 
 export function getShadowPlanPathForFile(filePath: string): string {
@@ -1098,8 +1095,12 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
 }
 
 export async function ensureMaterializeDir(repoRoot: string): Promise<string> {
-  const directory = path.join(repoRoot, MATERIALIZED_DIR);
+  const directory = getPlanStorageDir(repoRoot);
   await mkdir(directory, { recursive: true });
+  if (directory !== path.join(repoRoot, MATERIALIZED_DIR)) {
+    // External storage of a directory project: there is no repository to exclude it from.
+    return directory;
+  }
 
   const infoExcludePath = await getGitInfoExcludePath(repoRoot);
   if (!infoExcludePath) {
@@ -1512,7 +1513,7 @@ function parseMaterializedFilename(filename: string): { planId: number } | null 
 export async function cleanupMaterializedPlans(
   repoRoot: string
 ): Promise<CleanupMaterializedPlansResult> {
-  const materializedDir = path.join(repoRoot, MATERIALIZED_DIR);
+  const materializedDir = getPlanStorageDir(repoRoot);
   const entries = await readdir(materializedDir).catch((error) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return [];

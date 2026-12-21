@@ -9,7 +9,7 @@ import {
   releaseWorkspaceLock,
   type WorkspaceLockRow,
 } from '../db/workspace_lock.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
 import { isDeferSignalExit } from '../shutdown_state.js';
 
@@ -78,24 +78,9 @@ export class WorkspaceLock {
       return existing.id;
     }
 
-    let repositoryId = `workspace:${workspacePath}`;
-    let remoteUrl: string | null = null;
-    let gitRoot = workspacePath;
-
-    try {
-      const identity = await getRepositoryIdentity({ cwd: workspacePath });
-      repositoryId = identity.repositoryId;
-      remoteUrl = identity.remoteUrl;
-      gitRoot = identity.gitRoot;
-    } catch {
-      // Some tests lock arbitrary directories that are not repositories.
-    }
-
-    const project = getOrCreateProject(db, repositoryId, {
-      origin: 'discovered',
-      remoteUrl,
-      lastGitRoot: gitRoot,
-    });
+    // A directory outside any project gets a discovered `local__` project here.
+    const identity = await getRepositoryIdentity({ cwd: workspacePath });
+    const project = getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
 
     const created = recordWorkspace(db, {
       projectId: project.id,

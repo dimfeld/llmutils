@@ -106,7 +106,7 @@ Each entity has one table, and no table has a second copy of the data. Older ver
 
 Plan materialization writes plan files from DB data to disk at well-known paths, enabling agents to edit plans as files while the DB remains the source of truth. Module: `src/tim/plan_materialize.ts`.
 
-**File layout**: All materialized plans live at `{repoRoot}/.tim/plans/{planId}.plan.md`. Every materialized plan is an editable working copy. `ensureMaterializeDir()` creates the directory and writes a `.gitignore` with `*.plan.md` to prevent accidental commits.
+**File layout**: Materialized plans live at `{repoRoot}/.tim/plans/{planId}.plan.md`. For a `directory` project, the directory is in external storage (see [Project Identity](#project-identity-repository_id)). Every materialized plan is an editable working copy. `ensureMaterializeDir()` creates the directory and writes a `.gitignore` with `*.plan.md` to prevent accidental commits.
 
 **Shadow copies**: Each materialized plan has an identical hidden shadow copy at `.tim/plans/.{planId}.plan.md.shadow`. The shadow records the exact state written during materialization and is used during sync to detect which fields the user actually changed (vs. round-tripped unchanged). Shadow files use the same YAML+markdown format as plan files and are parsed by `readShadowPlanFile()` — a side-effect-free parser that avoids the UUID auto-generation behavior of `readPlanFile()`.
 
@@ -639,6 +639,26 @@ Rules:
 - The derived name comes from `deriveProjectNameFromRepositoryId()` in `src/common/project_display.ts`: `owner/repo`, or only `repo` when the owner is the OS user (`getProjectNameUsername()`: `$USER`, else `os.userInfo().username`). An ID with no `__` is used as it is. Use `getProjectDisplayName(project)` to show a project name: it gives the stored name, or the derived name when there is none.
 - When a name is taken, `pickUniqueProjectName()` adds ` 2`, ` 3`, and so on. The migration and the promotion both use it.
 - Metadata writes go through the `project.upsert` operation (`writeProjectUpdate()` in `src/tim/sync/write_router.ts`). For `name`, `description`, `kind`, `origin`, and `archivedAt`, an absent field keeps the current value and `null` clears it (`kind` and `origin` cannot be cleared). A new row from an upsert without these fields is `discovered` and `repository`. A name that another project uses is refused with `SyncWriteRejectedError` before any write. Project snapshots carry the metadata, so a snapshot merge keeps it.
+
+### Project Identity (`repository_id`)
+
+`getRepositoryIdentity({ cwd })` in `src/tim/assignments/workspace_identifier.ts` finds the identity of a location. It only reads. The result has a `source`:
+
+- `remote`: the Git root has an origin remote. The ID is `host__owner__repo`, as before. There is no database query, and a project row may not exist yet (use `getProject()`).
+- `local`: the location belongs to an existing project with the ID `local__<project uuid>`, and `projectId` is set. A Git root without an origin remote matches a `local__` project that has a workspace row (any type) at exactly that path (`findLocalProjectByWorkspacePath()`). A location outside any Git/jj repository matches the `kind = 'directory'` project whose workspace path is the location or its deepest ancestor (`findDirectoryProjectForPath()`, one `IN` query). Both helpers are in `src/tim/db/project_location.ts`. A directory inside a Git repository always uses the repository identity.
+- `unregistered`: no remote and no project. `repositoryId` is the provisional `unregistered__<16 hex chars of sha256(path)>`. No row ever has this ID, so readers find no project.
+
+A filesystem-path origin remote (for example a workspace clone of a checkout without a remote) first tries the `local__` workspace-path lookup, then falls back to the remote-based ID. Paths are compared after `realpathWorkspacePath()` (`src/tim/assignments/workspace_path.ts`), the same normalization as stored workspace rows. `isGitRepository` tells a Git/jj root (`.git` or `.jj` at the root) from a plain directory.
+
+Write callers use `getOrCreateProjectForIdentity(db, identity, { origin })` in `src/tim/db/project.ts`, never `getOrCreateProject(db, identity.repositoryId)`. For an `unregistered` identity, one transaction makes a project with `repository_id = 'local__' || uuid`, `kind` `repository` (Git root) or `directory` (plain directory), a unique name from the folder name, and a primary workspace row at the location. It looks up the location again first, so a stale identity finds a project that was made in the meantime. It refuses a path that is a workspace of another project. `reserveNextPlanId(db, identity, ...)` takes an identity; `reserveNextPlanIdForProject()` is for callers that already have the project.
+
+Other rules:
+
+- `RepositoryConfigResolver` uses the identity for the external storage directory: `~/.config/tim/repositories/<repositoryId>/`. An unregistered location uses its provisional directory; config written there before the project exists is not used after the create.
+- Plan files of a `directory` project go to `~/.config/tim/repositories/local__<uuid>/.tim/plans` (`getPlanStorageDir()` in `src/tim/path_resolver.ts`), not into the user's directory. This is looked up on each call, so it works right after a command creates the project. Repository projects keep `<gitRoot>/.tim/plans`.
+- Migration 98 converts projects with `remote_url IS NULL` whose ID is a folder name (no `__`) or a `workspace:<path>` fallback ID to `local__<uuid>`. IDs with `__` are remote-based IDs (some rows never stored `remote_url`) and do not change. The known location (`last_git_root`, or the path of a `workspace:` ID) becomes the primary workspace when the project has none and no other project uses the path. A project with no name gets its old derived name. `<storage>/<old id>` is renamed to `<storage>/local__<uuid>` when the target does not exist, and the external config paths follow it; file errors are logged and do not fail the migration.
+- `tim project relocate` (`src/tim/projects/relocate_project.ts`) replaces the primary workspace path and `last_git_root` after a folder moves. It never creates a project.
+- Session info carries `repositoryId` (only for a non-`unregistered` identity). `SessionManager.resolveProjectId()` matches it first, then the Git remote, so sessions of projects without a remote link to their project.
 
 ### Project Settings
 

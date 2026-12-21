@@ -81,6 +81,8 @@ describe('tim cleanup-temp command', () => {
 
     // Create temporary directory structure
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-cleanup-temp-test-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(tempDir, '.git'));
     tasksDir = path.join(tempDir, '.tim', 'plans');
     await fs.mkdir(tasksDir, { recursive: true });
 

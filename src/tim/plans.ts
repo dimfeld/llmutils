@@ -14,7 +14,7 @@ import {
 import { getDatabase } from './db/database.js';
 import type { Database } from 'bun:sqlite';
 import { toPlanUpsertInput } from './db/plan_sync.js';
-import { getOrCreateProject, getProject } from './db/project.js';
+import { getOrCreateProjectForIdentity, getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
 import { normalizePlanDetails } from './plan_details.js';
 import { resolveProjectContext } from './plan_materialize.js';
@@ -1185,11 +1185,7 @@ async function writeValidatedPlanToDb(
     (await getRepositoryIdentity({ cwd: options?.cwdForIdentity ?? process.cwd() }));
   const projectId =
     projectContext?.projectId ??
-    getOrCreateProject(db, repository.repositoryId, {
-      origin: 'created',
-      remoteUrl: repository.remoteUrl,
-      lastGitRoot: repository.gitRoot,
-    }).id;
+    getOrCreateProjectForIdentity(db, repository, { origin: 'created' }).id;
 
   const idToUuid = new Map(
     (projectContext?.rows ?? getPlansByProject(db, projectId)).map((row) => [row.plan_id, row.uuid])

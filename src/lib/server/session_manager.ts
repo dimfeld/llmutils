@@ -27,7 +27,7 @@ import type {
 } from '../../logging/structured_messages.js';
 import type { OutputOrigin, TunnelMessage } from '../../logging/tunnel_protocol.js';
 import { debugLog } from '../../logging.js';
-import { listProjects } from '$tim/db/project.js';
+import { getProject, listProjects } from '$tim/db/project.js';
 import { parseGitRemoteUrl } from '$common/git_url_parser.js';
 import {
   RateLimitStore,
@@ -682,6 +682,7 @@ export class SessionManager {
           returnTo: message.returnTo,
           workspacePath: message.workspacePath,
           gitRemote: message.gitRemote,
+          repositoryId: message.repositoryId,
           terminalPaneId: message.terminalPaneId,
           terminalType: message.terminalType,
           buildSha: message.buildSha,
@@ -695,7 +696,7 @@ export class SessionManager {
           message.workspacePath,
           session.hostId
         );
-        session.projectId = this.resolveProjectId(message.gitRemote);
+        session.projectId = this.resolveProjectId(message.gitRemote, message.repositoryId);
 
         this.syncSessionPlanIndex(session, previousPlanUuid);
         this.syncSessionPrIndex(session, previousPrUrl);
@@ -1528,7 +1529,18 @@ export class SessionManager {
     }
   }
 
-  private resolveProjectId(gitRemote?: string | null): number | null {
+  /**
+   * Finds the project of a session: by repository ID first (this also links projects without a
+   * remote), then by Git remote.
+   */
+  private resolveProjectId(gitRemote?: string | null, repositoryId?: string | null): number | null {
+    if (repositoryId) {
+      const projectId = getProject(this.db, repositoryId)?.id;
+      if (projectId != null) {
+        return projectId;
+      }
+    }
+
     const normalizedRemote = normalizeSessionRemote(gitRemote);
     if (!normalizedRemote) {
       return null;

@@ -1,9 +1,9 @@
-import * as path from 'node:path';
 import { readdir } from 'node:fs/promises';
 import type { Command } from 'commander';
 import { Glob } from 'bun';
 import { log, warn } from '../../logging.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getPlanStorageDir } from '../path_resolver.js';
 import {
   getMaterializedPlanPath,
   resolveProjectContext,
@@ -20,7 +20,7 @@ function pluralize(count: number, singular: string, plural = `${singular}s`): st
 }
 
 async function getMaterializedPlanIds(repoRoot: string): Promise<number[]> {
-  const materializedDir = path.join(repoRoot, '.tim', 'plans');
+  const materializedDir = getPlanStorageDir(repoRoot);
   try {
     await readdir(materializedDir);
   } catch (error) {

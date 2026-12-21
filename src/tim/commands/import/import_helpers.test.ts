@@ -91,10 +91,12 @@ describe('import_helpers', () => {
 
     expect(reserveNextPlanId).toHaveBeenCalledWith(
       mockDb,
-      'repo-id',
+      expect.objectContaining({
+        repositoryId: 'repo-id',
+        remoteUrl: 'https://example.test/repo.git',
+      }),
       25,
-      3,
-      'https://example.test/repo.git'
+      3
     );
     expect(startId).toBe(50);
   });

@@ -184,6 +184,30 @@ describe('buildHeadlessSessionInfo', () => {
     });
   });
 
+  test('includes the repository ID only for a registered identity', async () => {
+    getRepositoryIdentitySpy.mockImplementationOnce(async () => ({
+      source: 'local',
+      projectId: 3,
+      repositoryId: 'local__abc',
+      remoteUrl: null,
+      gitRoot: '/home/user/notes',
+      isGitRepository: false,
+    }));
+    const registered = await buildHeadlessSessionInfo('chat', true);
+    expect(registered.repositoryId).toBe('local__abc');
+    expect(registered.gitRemote).toBeUndefined();
+
+    getRepositoryIdentitySpy.mockImplementationOnce(async () => ({
+      source: 'unregistered',
+      repositoryId: 'unregistered__0123456789abcdef',
+      remoteUrl: null,
+      gitRoot: '/home/user/Downloads',
+      isGitRepository: false,
+    }));
+    const unregistered = await buildHeadlessSessionInfo('chat', true);
+    expect(unregistered.repositoryId).toBeUndefined();
+  });
+
   test('strips credentials from remote URL before sending', async () => {
     getRepositoryIdentitySpy.mockImplementationOnce(async () => ({
       repositoryId: 'owner/repo',

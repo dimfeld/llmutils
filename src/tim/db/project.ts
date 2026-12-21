@@ -1,7 +1,15 @@
 import type { Database } from 'bun:sqlite';
 import * as os from 'node:os';
+import * as path from 'node:path';
 import { deriveProjectNameFromRepositoryId } from '../../common/project_display.js';
+import type { RepositoryIdentity } from '../assignments/workspace_identifier.js';
+import {
+  findDirectoryProjectForPath,
+  findLocalProjectByWorkspacePath,
+  localRepositoryIdForUuid,
+} from './project_location.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
+import { getWorkspaceByPath, recordWorkspace } from './workspace.js';
 
 export type ProjectKind = 'repository' | 'directory';
 export type ProjectOrigin = 'created' | 'discovered';
@@ -43,6 +51,8 @@ export interface CreateProjectOptions {
   origin: ProjectOrigin;
   /** Applied only on insert. Default `repository`. */
   kind?: ProjectKind;
+  /** Applied only on insert. The caller makes sure that no other project uses it. */
+  name?: string | null;
   uuid?: string;
   remoteUrl?: string | null;
   lastGitRoot?: string | null;
@@ -70,6 +80,13 @@ export function getProject(db: Database, repositoryId: string): Project | null {
     .get(repositoryId) as Record<string, unknown> | null;
 
   return mapRowToProject(row);
+}
+
+/** Finds a project by its name (case-insensitive). */
+export function getProjectByName(db: Database, name: string): Project | null {
+  return mapRowToProject(
+    db.prepare('SELECT * FROM project WHERE name = ? COLLATE NOCASE').get(name)
+  );
 }
 
 /** For repository names from GitHub or Boardflow, which can differ in case from the stored ID. */
@@ -173,9 +190,10 @@ export function getOrCreateProject(
           highest_plan_id,
           kind,
           origin,
+          name,
           created_at,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
       `
           )
           .run(
@@ -188,7 +206,8 @@ export function getOrCreateProject(
             createOptions.remoteLabel ?? null,
             createOptions.highestPlanId ?? 0,
             createOptions.kind ?? 'repository',
-            createOptions.origin
+            createOptions.origin,
+            createOptions.name ?? null
           ).changes > 0;
 
       let project = getProject(db, repoId);
@@ -261,54 +280,138 @@ export function updateProject(
   return updateAndFetch.immediate(projectId, updates);
 }
 
+/** Options for `getOrCreateProjectForIdentity`. Location fields come from the identity. */
+export type ProjectForIdentityOptions = Omit<
+  CreateProjectOptions,
+  'kind' | 'uuid' | 'remoteUrl' | 'lastGitRoot' | 'name'
+>;
+
+/**
+ * Returns the project of a repository identity, and creates it when it does not exist.
+ *
+ * - `remote` identity: `getOrCreateProject()` with the remote-based ID.
+ * - `local` identity: the matched `local__` project (with origin promotion).
+ * - `unregistered` identity: in one transaction, a new project with the ID `local__<uuid>`, kind
+ *   `repository` for a Git root or `directory` for a plain directory, and a primary workspace row
+ *   at the Git root (or directory), so that the next lookup finds it. When another process
+ *   created the project in the meantime, that project is returned.
+ */
+export function getOrCreateProjectForIdentity(
+  db: Database,
+  identity: RepositoryIdentity,
+  options: ProjectForIdentityOptions
+): Project {
+  if (identity.source !== 'unregistered') {
+    return getOrCreateProject(db, identity.repositoryId, {
+      ...options,
+      remoteUrl: identity.remoteUrl,
+      lastGitRoot: identity.gitRoot,
+    });
+  }
+
+  const createLocal = db.transaction((): Project => {
+    const location = identity.gitRoot;
+    // The identity can be stale: look again inside the write transaction.
+    const existing = identity.isGitRepository
+      ? findLocalProjectByWorkspacePath(db, location)
+      : (findDirectoryProjectForPath(db, location)?.project ?? null);
+    if (existing) {
+      return getOrCreateProject(db, existing.repository_id, options);
+    }
+
+    const workspace = getWorkspaceByPath(db, location);
+    if (workspace) {
+      const owner = getProjectById(db, workspace.project_id);
+      throw new Error(
+        `Cannot create a project for ${location}: the path is already a workspace of project ${owner?.repository_id ?? workspace.project_id}`
+      );
+    }
+
+    const uuid = crypto.randomUUID();
+    // The name derived from a `local__` ID means nothing, so name the project after its folder.
+    const project = getOrCreateProject(db, localRepositoryIdForUuid(uuid), {
+      ...options,
+      uuid,
+      name: pickUniqueProjectName(db, path.basename(location) || 'project'),
+      kind: identity.isGitRepository ? 'repository' : 'directory',
+      remoteUrl: null,
+      lastGitRoot: location,
+    });
+    recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath: location,
+      workspaceType: 'primary',
+    });
+    return project;
+  });
+
+  return createLocal.immediate();
+}
+
+/**
+ * Reserves plan IDs for the project of a repository identity. Creates the project when it does
+ * not exist (or promotes a discovered one), because the project now gets plans.
+ */
 export function reserveNextPlanId(
   db: Database,
-  repositoryId: string,
+  identity: RepositoryIdentity,
   localMaxId: number,
-  count = 1,
-  remoteUrl?: string | null
+  count = 1
 ): { startId: number; endId: number } {
+  validateReservationCount(count);
+  const reserveInTransaction = db.transaction(() => {
+    const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
+    return reservePlanIdsInProject(db, project.id, localMaxId, count);
+  });
+  return reserveInTransaction.immediate();
+}
+
+/** Reserves plan IDs for an existing project. */
+export function reserveNextPlanIdForProject(
+  db: Database,
+  projectId: number,
+  localMaxId: number,
+  count = 1
+): { startId: number; endId: number } {
+  validateReservationCount(count);
+  const reserveInTransaction = db.transaction(() =>
+    reservePlanIdsInProject(db, projectId, localMaxId, count)
+  );
+  return reserveInTransaction.immediate();
+}
+
+function validateReservationCount(count: number): void {
   if (!Number.isInteger(count) || count <= 0) {
     throw new Error(`count must be a positive integer, received: ${count}`);
   }
+}
 
-  const reserveInTransaction = db.transaction(
-    (
-      repoId: string,
-      localMax: number,
-      reservationCount: number,
-      remoteUrlValue?: string | null
-    ): { startId: number; endId: number } => {
-      getOrCreateProject(db, repoId, {
-        origin: 'created',
-        ...(remoteUrlValue !== undefined ? { remoteUrl: remoteUrlValue } : {}),
-      });
+function reservePlanIdsInProject(
+  db: Database,
+  projectId: number,
+  localMaxId: number,
+  count: number
+): { startId: number; endId: number } {
+  db.prepare(
+    `
+      UPDATE project
+      SET
+        highest_plan_id = max(highest_plan_id, ?) + ?,
+        updated_at = ${SQL_NOW_ISO_UTC}
+      WHERE id = ?
+    `
+  ).run(localMaxId, count, projectId);
 
-      db.prepare(
-        `
-        UPDATE project
-        SET
-          highest_plan_id = max(highest_plan_id, ?) + ?,
-          updated_at = ${SQL_NOW_ISO_UTC}
-        WHERE repository_id = ?
-      `
-      ).run(localMax, reservationCount, repoId);
+  const row = db.prepare('SELECT highest_plan_id FROM project WHERE id = ?').get(projectId) as {
+    highest_plan_id?: number;
+  } | null;
 
-      const row = db
-        .prepare('SELECT highest_plan_id FROM project WHERE repository_id = ?')
-        .get(repoId) as { highest_plan_id?: number } | null;
+  if (!row || typeof row.highest_plan_id !== 'number') {
+    throw new Error(`Failed to reserve plan IDs for project ${projectId}`);
+  }
 
-      if (!row || typeof row.highest_plan_id !== 'number') {
-        throw new Error(`Failed to reserve plan IDs for repository ${repoId}`);
-      }
-
-      const endId = row.highest_plan_id;
-      const startId = endId - reservationCount + 1;
-      return { startId, endId };
-    }
-  );
-
-  return reserveInTransaction.immediate(repositoryId, localMaxId, count, remoteUrl);
+  const endId = row.highest_plan_id;
+  return { startId: endId - count + 1, endId };
 }
 
 export function listProjects(db: Database): Project[] {

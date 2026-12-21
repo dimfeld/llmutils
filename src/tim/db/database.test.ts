@@ -439,7 +439,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(97);
+    expect(version?.version).toBe(98);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -745,7 +745,7 @@ describe('tim db/database', () => {
         revision: 7,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 97 }
+        { version: 98 }
       );
       expect(
         db
@@ -880,7 +880,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(97);
+    expect(version?.version).toBe(98);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1012,7 +1012,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(97);
+      expect(schemaVersion?.version).toBe(98);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1163,7 +1163,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(97);
+      expect(schemaVersion?.version).toBe(98);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1484,7 +1484,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(97);
+      ).toBe(98);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1722,7 +1722,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
       const tables = db
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
@@ -1734,6 +1734,168 @@ describe('tim db/database', () => {
         expect([table, count(table)]).toEqual([table, 1]);
       }
       expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close(false);
+    }
+  });
+
+  test('runMigrations v98 converts projects without a remote to local__ IDs', async () => {
+    process.env.XDG_CONFIG_HOME = path.join(tempDir, 'config');
+    const storageDir = path.join(tempDir, 'config', 'tim', 'repositories');
+    const repoA = path.join(tempDir, 'repoA');
+    const wsDir = path.join(tempDir, 'ws-dir');
+    const notesDir = path.join(tempDir, 'notes');
+    const sharedDir = path.join(tempDir, 'shared');
+    for (const dir of [repoA, wsDir, notesDir, sharedDir]) {
+      await fs.mkdir(dir, { recursive: true });
+    }
+    // Storage under the old ID of project 1, and under both IDs of project 4.
+    await fs.mkdir(path.join(storageDir, 'repoA', '.rmfilter', 'config'), { recursive: true });
+    await fs.writeFile(path.join(storageDir, 'repoA', '.rmfilter', 'config', 'tim.yml'), 'a: 1\n');
+    await fs.mkdir(path.join(storageDir, 'Notes'), { recursive: true });
+    await fs.mkdir(path.join(storageDir, 'local__u4'), { recursive: true });
+
+    const db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
+    try {
+      db.prepare(
+        `INSERT INTO project (id, uuid, repository_id, remote_url, last_git_root, name, origin, kind,
+           external_config_path, external_tasks_dir)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'repository', ?, ?)`
+      ).run(
+        1,
+        'u1',
+        'repoA',
+        null,
+        repoA,
+        'repoA',
+        'created',
+        path.join(storageDir, 'repoA', '.rmfilter', 'config', 'tim.yml'),
+        path.join(storageDir, 'repoA', 'tasks')
+      );
+      const insertProject = db.prepare(
+        `INSERT INTO project (id, uuid, repository_id, remote_url, last_git_root, name, origin, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'repository')`
+      );
+      insertProject.run(2, 'u2', `workspace:${wsDir}`, null, null, null, 'discovered');
+      insertProject.run(
+        3,
+        'u3',
+        'github.com__acme__repo',
+        'https://github.com/acme/repo.git',
+        '/src/acme',
+        'acme/repo',
+        'created'
+      );
+      insertProject.run(4, 'u4', 'Notes', null, notesDir, 'Notes', 'created');
+      insertProject.run(5, 'u5', 'other', null, sharedDir, null, 'discovered');
+      insertProject.run(6, 'u6', 'github.com__acme__no-url', null, null, 'acme/no-url', 'created');
+      db.exec(`
+        INSERT INTO plan (uuid, project_id, plan_id, title) VALUES ('plan-1', 1, 1, 'Plan');
+        INSERT INTO project_setting (project_id, setting, value) VALUES (1, 'color', '"red"');
+      `);
+      db.prepare(
+        'INSERT INTO workspace (project_id, workspace_path, workspace_type) VALUES (?, ?, ?)'
+      ).run(4, notesDir, 0);
+      db.prepare(
+        'INSERT INTO workspace (project_id, workspace_path, workspace_type) VALUES (?, ?, ?)'
+      ).run(3, sharedDir, 0);
+      db.run('UPDATE schema_version SET version = 97');
+
+      runMigrations(db);
+
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
+      expect(
+        db
+          .query(
+            'SELECT id, repository_id, name, last_git_root, external_config_path, external_tasks_dir FROM project ORDER BY id'
+          )
+          .all()
+      ).toEqual([
+        {
+          id: 1,
+          repository_id: 'local__u1',
+          name: 'repoA',
+          last_git_root: repoA,
+          external_config_path: path.join(
+            storageDir,
+            'local__u1',
+            '.rmfilter',
+            'config',
+            'tim.yml'
+          ),
+          external_tasks_dir: path.join(storageDir, 'local__u1', 'tasks'),
+        },
+        {
+          id: 2,
+          repository_id: 'local__u2',
+          name: 'ws-dir',
+          last_git_root: wsDir,
+          external_config_path: null,
+          external_tasks_dir: null,
+        },
+        {
+          id: 3,
+          repository_id: 'github.com__acme__repo',
+          name: 'acme/repo',
+          last_git_root: '/src/acme',
+          external_config_path: null,
+          external_tasks_dir: null,
+        },
+        {
+          id: 4,
+          repository_id: 'local__u4',
+          name: 'Notes',
+          last_git_root: notesDir,
+          external_config_path: null,
+          external_tasks_dir: null,
+        },
+        {
+          id: 5,
+          repository_id: 'local__u5',
+          name: 'other',
+          last_git_root: sharedDir,
+          external_config_path: null,
+          external_tasks_dir: null,
+        },
+        {
+          id: 6,
+          repository_id: 'github.com__acme__no-url',
+          name: 'acme/no-url',
+          last_git_root: null,
+          external_config_path: null,
+          external_tasks_dir: null,
+        },
+      ]);
+
+      // Plans and settings stay with the converted project.
+      expect(db.query('SELECT project_id FROM plan').all()).toEqual([{ project_id: 1 }]);
+      expect(db.query('SELECT project_id, setting FROM project_setting').all()).toEqual([
+        { project_id: 1, setting: 'color' },
+      ]);
+
+      // Known locations become primary workspaces. A path of another project is skipped.
+      expect(
+        db
+          .query(
+            'SELECT project_id, workspace_path, workspace_type FROM workspace ORDER BY project_id'
+          )
+          .all()
+      ).toEqual([
+        { project_id: 1, workspace_path: await fs.realpath(repoA), workspace_type: 1 },
+        { project_id: 2, workspace_path: await fs.realpath(wsDir), workspace_type: 1 },
+        { project_id: 3, workspace_path: sharedDir, workspace_type: 0 },
+        { project_id: 4, workspace_path: notesDir, workspace_type: 1 },
+      ]);
+
+      // The storage directory moves, unless the target exists.
+      expect(
+        await fs.readFile(
+          path.join(storageDir, 'local__u1', '.rmfilter', 'config', 'tim.yml'),
+          'utf8'
+        )
+      ).toBe('a: 1\n');
+      expect(await fs.stat(path.join(storageDir, 'repoA')).catch(() => null)).toBeNull();
+      expect((await fs.stat(path.join(storageDir, 'Notes'))).isDirectory()).toBe(true);
     } finally {
       db.close(false);
     }
@@ -1771,7 +1933,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
       expect(
         db
           .query('SELECT id, name, description, kind, origin, archived_at FROM project ORDER BY id')
@@ -1803,7 +1965,8 @@ describe('tim db/database', () => {
         },
         {
           id: 4,
-          name: null,
+          // v98 converts this project without a remote to a local__ ID and keeps its old name.
+          name: 'Downloads',
           description: null,
           kind: 'repository',
           origin: 'discovered',
@@ -1870,7 +2033,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
       expect(projectColumns()).toEqual(columns);
       expect(schemaObjects()).toEqual(objects);
       expect(db.query('SELECT uuid, highest_plan_id FROM project').all()).toEqual([
@@ -1921,7 +2084,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
       expect(schemaNames()).toEqual([]);
       expect(db.query('SELECT uuid FROM plan').all()).toEqual([{ uuid: 'plan-1' }]);
     } finally {
@@ -1942,7 +2105,8 @@ describe('tim db/database', () => {
         keptTables.map((table) => db.query(`SELECT * FROM ${table}`).all());
 
       try {
-        getOrCreateProject(db, 'repo-1', {
+        // A remote-based ID, so that the conversion of IDs without a remote (v98) keeps it.
+        getOrCreateProject(db, 'example.com__acme__repo-1', {
           origin: 'created',
           uuid: projectUuid,
           highestPlanId: 3,
@@ -1995,7 +2159,7 @@ describe('tim db/database', () => {
 
         runMigrations(db);
 
-        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
         expect(readKeptTables()).toEqual(kept);
         const common = {
           project_uuid: projectUuid,
@@ -2087,7 +2251,7 @@ describe('tim db/database', () => {
         const db = openDatabase(dbPath);
         try {
           expect(readPlanTables(db)).toEqual(before);
-          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
           expect(
             db.query("SELECT name FROM sqlite_master WHERE name LIKE '%canonical%'").all()
           ).toEqual([]);
@@ -2222,7 +2386,7 @@ describe('tim db/database', () => {
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 98 }]);
     } finally {
       db.close(false);
     }
@@ -2594,7 +2758,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(97);
+      ).toBe(98);
 
       expect(
         db.query('SELECT operation_uuid, operation_type FROM sync_operation ORDER BY rowid').all()

@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
+import { getOrCreateProjectForIdentity } from './db/project.js';
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
 import { addArtifact, addArtifactByPlanUuid, softDeleteArtifact } from './artifacts/service.js';
 import { buildReferenceArtifactMessage } from './artifacts/reference.js';
@@ -36,8 +37,11 @@ describe('reference_artifacts', () => {
     process.env.XDG_DATA_HOME = path.join(tempDir, 'data');
     closeDatabaseForTesting();
 
+    // The repository has no remote, so its project gets a `local__` ID when it is created.
     const repository = await getRepositoryIdentity({ cwd: repoRoot });
-    repositoryId = repository.repositoryId;
+    repositoryId = getOrCreateProjectForIdentity(getDatabase(), repository, {
+      origin: 'created',
+    }).repository_id;
   });
 
   afterEach(async () => {

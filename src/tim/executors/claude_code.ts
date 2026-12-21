@@ -28,7 +28,7 @@ import { getReviewOutputJsonSchemaString } from '../formatters/review_output_sch
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { addPermission } from '../db/permission.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { createExecutorTunnelServer, type TunnelServer } from '../../logging/tunnel_server.js';
 import { createPromptRequestHandler } from '../../logging/tunnel_prompt_handler.js';
@@ -443,10 +443,7 @@ export class ClaudeCodeExecutor implements Executor {
       try {
         const identity = await getRepositoryIdentity({ cwd: this.sharedOptions.baseDir });
         const db = getDatabase();
-        const project = getOrCreateProject(db, identity.repositoryId, {
-          origin: 'discovered',
-          remoteUrl: identity.remoteUrl,
-        });
+        const project = getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
         addPermission(db, project.id, 'allow', newRule);
       } catch (sharedErr) {
         debugLog('Could not save permission to shared storage:', sharedErr);

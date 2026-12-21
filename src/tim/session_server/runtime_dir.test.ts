@@ -157,6 +157,15 @@ describe('session_server/runtime_dir', () => {
     expect(() => readSessionInfoFile(filePath)).toThrow('invalid chatKind');
   });
 
+  test('reads the repository ID and rejects a non-string value', () => {
+    const info = createInfo({ pid: 41037, repositoryId: 'local__abc' });
+    const filePath = writeSessionInfoFile(info);
+    expect(readSessionInfoFile(filePath)).toEqual(info);
+
+    fs.writeFileSync(filePath, JSON.stringify({ ...info, repositoryId: 42 }), 'utf8');
+    expect(() => readSessionInfoFile(filePath)).toThrow('invalid repositoryId');
+  });
+
   test('readSessionInfoFile rejects invalid hostname values and listSessionInfoFiles ignores them', () => {
     const info = createInfo({ pid: 41034, sessionId: 'valid-hostname' });
     writeSessionInfoFile(info);

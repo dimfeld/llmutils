@@ -1,5 +1,8 @@
 import type { Database } from 'bun:sqlite';
-import { debugLog } from '../../logging.js';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { getTimConfigRoot } from '../../common/config_paths.js';
+import { debugLog, warn } from '../../logging.js';
 import { deriveProjectNameFromRepositoryId } from '../../common/project_display.js';
 import { getProjectNameUsername, pickUniqueProjectName } from './project.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
@@ -2561,7 +2564,167 @@ const migrations: Migration[] = [
     up: `SELECT 1;`,
     afterUp: addProjectMetadataColumns,
   },
+  {
+    version: 98,
+    // Projects without an origin remote get the stable ID `local__<uuid>`, and their known
+    // location becomes the primary workspace, so that the lookup by workspace path finds them.
+    up: `SELECT 1;`,
+    afterUp: convertProjectsWithoutRemoteToLocalIds,
+  },
 ];
+
+const WORKSPACE_ID_PREFIX = 'workspace:';
+
+/**
+ * Converts projects without a remote (folder-name IDs and `workspace:<path>` fallback IDs) to
+ * `local__<uuid>`. Plans, settings, and other rows keep their `project_id`, so they stay. IDs with
+ * a `__` separator come from a remote (`host__owner__repo`), even when `remote_url` was never
+ * stored, so they do not change.
+ *
+ * The external storage directory under the old ID is renamed. File errors are logged and do not
+ * fail the migration.
+ */
+function convertProjectsWithoutRemoteToLocalIds(db: Database): void {
+  if (!tableExists(db, 'project') || !tableExists(db, 'workspace')) {
+    return;
+  }
+
+  const rows = db
+    .prepare(
+      `
+        SELECT id, uuid, repository_id, name, last_git_root, external_config_path, external_tasks_dir
+        FROM project
+        WHERE remote_url IS NULL
+          AND substr(repository_id, 1, 7) != 'local__'
+          AND (
+            substr(repository_id, 1, ${WORKSPACE_ID_PREFIX.length}) = '${WORKSPACE_ID_PREFIX}'
+            OR instr(repository_id, '__') = 0
+          )
+        ORDER BY id
+      `
+    )
+    .all() as Array<{
+    id: number;
+    uuid: string;
+    repository_id: string;
+    name: string | null;
+    last_git_root: string | null;
+    external_config_path: string | null;
+    external_tasks_dir: string | null;
+  }>;
+
+  const storageBaseDir = path.join(getTimConfigRoot(), 'repositories');
+  const username = getProjectNameUsername();
+  const updateProjectRow = db.prepare(
+    `
+      UPDATE project
+      SET repository_id = ?, name = ?, last_git_root = ?, external_config_path = ?,
+        external_tasks_dir = ?, updated_at = ${SQL_NOW_ISO_UTC}
+      WHERE id = ?
+    `
+  );
+
+  for (const row of rows) {
+    const oldId = row.repository_id;
+    const newId = `local__${row.uuid}`;
+    const isWorkspaceId = oldId.startsWith(WORKSPACE_ID_PREFIX);
+    const location = isWorkspaceId ? oldId.slice(WORKSPACE_ID_PREFIX.length) : row.last_git_root;
+
+    // The old name came from the ID. Keep it, because a name derived from `local__` means nothing.
+    const name =
+      row.name ??
+      pickUniqueProjectName(
+        db,
+        isWorkspaceId
+          ? path.basename(location ?? '') || 'project'
+          : deriveProjectNameFromRepositoryId(oldId, username),
+        row.id
+      );
+
+    const renamed = renameExternalStorageDir(storageBaseDir, oldId, newId);
+    const movePath = (value: string | null): string | null => {
+      if (!renamed || !value) {
+        return value;
+      }
+      const oldDir = path.join(storageBaseDir, oldId);
+      return value === oldDir || value.startsWith(oldDir + path.sep)
+        ? path.join(storageBaseDir, newId, value.slice(oldDir.length))
+        : value;
+    };
+
+    updateProjectRow.run(
+      newId,
+      name,
+      row.last_git_root ?? location ?? null,
+      movePath(row.external_config_path),
+      movePath(row.external_tasks_dir),
+      row.id
+    );
+
+    if (location) {
+      recordMigratedPrimaryWorkspace(db, row.id, location);
+    }
+  }
+}
+
+/** Renames `<base>/<old id>` to `<base>/<new id>`. Returns true when the directory was moved. */
+function renameExternalStorageDir(baseDir: string, oldId: string, newId: string): boolean {
+  // `workspace:<path>` IDs contain slashes, so no storage directory exists under that name.
+  if (oldId.includes('/') || oldId.includes(path.sep)) {
+    return false;
+  }
+  const oldDir = path.join(baseDir, oldId);
+  const newDir = path.join(baseDir, newId);
+  try {
+    if (!fs.existsSync(oldDir) || fs.existsSync(newDir)) {
+      return false;
+    }
+    fs.renameSync(oldDir, newDir);
+    return true;
+  } catch (error) {
+    warn(`Could not rename tim storage directory ${oldDir} to ${newDir}: ${String(error)}`);
+    return false;
+  }
+}
+
+/**
+ * Makes `location` the primary workspace of a project that has none. A workspace row of the same
+ * project at that path is promoted. A path that another project uses is skipped.
+ */
+function recordMigratedPrimaryWorkspace(db: Database, projectId: number, location: string): void {
+  const hasPrimary = db
+    .prepare('SELECT 1 FROM workspace WHERE project_id = ? AND workspace_type = 1 LIMIT 1')
+    .get(projectId);
+  if (hasPrimary) {
+    return;
+  }
+
+  let workspacePath = path.resolve(location);
+  try {
+    workspacePath = fs.realpathSync(workspacePath);
+  } catch {
+    // A missing path is stored as it is. `tim project relocate` can fix it later.
+  }
+
+  const existing = db
+    .prepare('SELECT id, project_id FROM workspace WHERE workspace_path = ?')
+    .get(workspacePath) as { id: number; project_id: number } | null;
+  if (existing) {
+    if (existing.project_id === projectId) {
+      db.prepare(
+        `UPDATE workspace SET workspace_type = 1, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
+      ).run(existing.id);
+    }
+    return;
+  }
+
+  db.prepare(
+    `
+      INSERT INTO workspace (project_id, workspace_path, workspace_type, created_at, updated_at)
+      VALUES (?, ?, 1, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+    `
+  ).run(projectId, workspacePath);
+}
 
 /**
  * Adds the project metadata columns. A project with a plan, a primary workspace, or a setting is

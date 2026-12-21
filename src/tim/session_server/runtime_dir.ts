@@ -24,6 +24,7 @@ export interface SessionInfoFile {
   chatKind?: 'trunk' | 'directory';
   returnTo?: string;
   gitRemote?: string;
+  repositoryId?: string;
   startedAt: string;
   token?: boolean;
 }
@@ -115,6 +116,9 @@ function parseSessionInfoFile(value: unknown): SessionInfoFile {
   if (data.gitRemote != null && typeof data.gitRemote !== 'string') {
     throw new Error('Session info file has invalid gitRemote');
   }
+  if (data.repositoryId != null && typeof data.repositoryId !== 'string') {
+    throw new Error('Session info file has invalid repositoryId');
+  }
   if (data.token != null && typeof data.token !== 'boolean') {
     throw new Error('Session info file has invalid token');
   }
@@ -140,6 +144,7 @@ function parseSessionInfoFile(value: unknown): SessionInfoFile {
     chatKind: data.chatKind as 'trunk' | 'directory' | undefined,
     returnTo: data.returnTo as string | undefined,
     gitRemote: data.gitRemote as string | undefined,
+    repositoryId: data.repositoryId as string | undefined,
     startedAt: data.startedAt,
     token: data.token as boolean | undefined,
   };

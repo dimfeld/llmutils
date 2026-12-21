@@ -47,7 +47,7 @@ vi.mock('../db/pr_status.js', () => ({
 }));
 
 vi.mock('../db/project.js', () => ({
-  getOrCreateProject: vi.fn(),
+  getOrCreateProjectForIdentity: vi.fn(),
 }));
 
 vi.mock('../executors/index.js', () => ({
@@ -115,7 +115,7 @@ vi.mock('../lifecycle.js', () => ({
 import { getGitRoot, getMergeBase, getUsingJj } from '../../common/git.js';
 import { getDatabase } from '../db/database.js';
 import { createReview, getReviewIssues, insertReviewIssues, updateReview } from '../db/review.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { gatherPrContext, checkoutPrBranch, resolvePrUrl } from '../utils/pr_context_gathering.js';
@@ -130,7 +130,7 @@ const mockLoadEffectiveConfig = vi.mocked(loadEffectiveConfig);
 const mockGatherPrContext = vi.mocked(gatherPrContext);
 const mockResolvePrUrl = vi.mocked(resolvePrUrl);
 const mockGetRepositoryIdentity = vi.mocked(getRepositoryIdentity);
-const mockGetOrCreateProject = vi.mocked(getOrCreateProject);
+const mockGetOrCreateProjectForIdentity = vi.mocked(getOrCreateProjectForIdentity);
 const mockCreateReview = vi.mocked(createReview);
 const mockGetReviewIssues = vi.mocked(getReviewIssues);
 const mockInsertReviewIssues = vi.mocked(insertReviewIssues);
@@ -203,7 +203,7 @@ describe('review_pr diff repair', () => {
       remoteUrl: 'https://github.com/acme/repo.git',
       gitRoot: tempDir,
     });
-    mockGetOrCreateProject.mockReturnValue({ id: 7 } as any);
+    mockGetOrCreateProjectForIdentity.mockReturnValue({ id: 7 } as any);
     mockCreateReview.mockReturnValue({ id: 501 } as any);
     mockGetReviewIssues.mockReturnValue([]);
     mockCheckoutPrBranch.mockResolvedValue(headSha);

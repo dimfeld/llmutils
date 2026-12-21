@@ -2,7 +2,8 @@ import type { Database } from 'bun:sqlite';
 import * as path from 'node:path';
 import { getDatabase } from '../db/database.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
-import { getOrCreateProject, getProject, getProjectById } from '../db/project.js';
+import type { RepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getOrCreateProjectForIdentity, getProject, getProjectById } from '../db/project.js';
 import {
   dbValueToWorkspaceType,
   findWorkspacesByProjectId,
@@ -48,7 +49,8 @@ export interface WorkspaceMetadataPatch {
   planId?: string;
   planTitle?: string;
   issueUrls?: string[];
-  repositoryId?: string;
+  /** Moves the workspace to the project of this identity, and creates that project if needed. */
+  repository?: RepositoryIdentity;
   branch?: string;
   workspaceType?: WorkspaceType;
 }
@@ -161,9 +163,12 @@ export function patchWorkspaceInfo(
   if (patch.branch !== undefined) {
     patchInput.branch = patch.branch === '' ? null : patch.branch;
   }
-  if (patch.repositoryId !== undefined && patch.repositoryId !== '') {
-    getOrCreateProject(db, patch.repositoryId, { origin: 'discovered' });
-    patchInput.repositoryId = patch.repositoryId;
+  if (patch.repository !== undefined) {
+    if (!getWorkspaceByPath(db, workspacePath)) {
+      throw new Error(`Workspace not found: ${workspacePath}`);
+    }
+    const project = getOrCreateProjectForIdentity(db, patch.repository, { origin: 'discovered' });
+    patchInput.repositoryId = project.repository_id;
   }
   if (patch.workspaceType !== undefined) {
     patchInput.workspaceType = patch.workspaceType;

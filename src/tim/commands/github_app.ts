@@ -19,7 +19,12 @@ import {
 import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_requests.js';
 import { log, warn } from '../../logging.js';
 import { getDatabase, getDefaultDatabasePath } from '../db/database.js';
-import { getOrCreateProject, listProjects, updateProject, type Project } from '../db/project.js';
+import {
+  getOrCreateProjectForIdentity,
+  listProjects,
+  updateProject,
+  type Project,
+} from '../db/project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 
 export interface GitHubAppSetOptions {
@@ -99,17 +104,17 @@ async function resolveCurrentRepositoryInstallation(installations: AppInstallati
     return null;
   }
 
-  const parsed = parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId);
+  // Only a repository with an origin remote can have a GitHub App installation.
+  const parsed =
+    repoIdentity.source === 'remote'
+      ? parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId)
+      : null;
   if (!parsed) {
     return null;
   }
 
   const db = getDatabase();
-  const project = getOrCreateProject(db, repoIdentity.repositoryId, {
-    origin: 'discovered',
-    remoteUrl: repoIdentity.remoteUrl,
-    lastGitRoot: repoIdentity.gitRoot,
-  });
+  const project = getOrCreateProjectForIdentity(db, repoIdentity, { origin: 'discovered' });
   updateProjectRepositoryMetadata(project, repoIdentity.remoteUrl, repoIdentity.gitRoot);
 
   let installationId = findInstallationForOwner(parsed.owner, db);

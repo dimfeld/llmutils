@@ -11,7 +11,8 @@ import {
   upsertPlanInTransaction,
   type UpsertPlanInput,
 } from '../db/plan.js';
-import { getOrCreateProject, getProject } from '../db/project.js';
+import type { Database } from 'bun:sqlite';
+import { getProject, type Project } from '../db/project.js';
 import { reserveNextPlanId } from '../db/project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
@@ -19,7 +20,11 @@ import { NoFrontmatterError, readPlanFile, writePlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getCurrentBranchName, getChangedFilesOnBranch } from '../../common/git.js';
 import { getMaterializedPlanPath, materializePlan } from '../plan_materialize.js';
-import { getLegacyAwareSearchDir, resolvePlanPathContext } from '../path_resolver.js';
+import {
+  getLegacyAwareSearchDir,
+  getPlanStorageDir,
+  resolvePlanPathContext,
+} from '../path_resolver.js';
 import { debugLog, log } from '../../logging.js';
 import { ensureReferences } from '../utils/references.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
@@ -99,7 +104,7 @@ async function loadPlansForRenumbering(
   const planFiles: string[] = [];
   let maxNumericId = 0;
   const seenPlanUuids = new Set<string>();
-  const materializedDir = path.join(gitRoot, '.tim', 'plans');
+  const materializedDir = getPlanStorageDir(gitRoot);
 
   async function collectPlanFiles(dir: string): Promise<string[]> {
     const results: string[] = [];
@@ -214,13 +219,22 @@ interface MaterializedPlanRefresh {
   hadMaterializedFile: boolean;
 }
 
+/** Renumbering only changes existing plans, so the project must exist. */
+function requireRenumberProject(db: Database, repositoryId: string): Project {
+  const project = getProject(db, repositoryId);
+  if (!project) {
+    throw new Error(`Project ${repositoryId} was not found in the database`);
+  }
+  return project;
+}
+
 function applyRenumberDbState(
   repositoryId: string,
   plans: Iterable<readonly [string, Record<string, any>]>,
   dbFilenames: Map<string, string>
 ): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId, { origin: 'discovered' });
+  const project = requireRenumberProject(db, repositoryId);
   const planEntries = Array.from(
     plans,
     ([filePath, plan]) => [filePath, plan as PlanSchema] as const
@@ -260,10 +274,7 @@ function snapshotOriginalDbState(
   plans: Iterable<readonly [string, Record<string, any>]>
 ): UpsertPlanInput[] {
   const db = getDatabase();
-  const project = getProject(db, repositoryId);
-  if (!project) {
-    throw new Error(`Project ${repositoryId} was not found in the database`);
-  }
+  const project = requireRenumberProject(db, repositoryId);
 
   const snapshots: UpsertPlanInput[] = [];
   const seenUuids = new Set<string>();
@@ -327,7 +338,7 @@ function snapshotOriginalDbState(
 
 function restoreOriginalDbState(repositoryId: string, snapshots: readonly UpsertPlanInput[]): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId, { origin: 'discovered' });
+  const project = requireRenumberProject(db, repositoryId);
   const restoreTransaction = db.transaction(() => {
     for (const snapshot of snapshots) {
       // Direct SQL: the rollback for the renumber maintenance transaction restores
@@ -1726,13 +1737,7 @@ export async function handleRenumber(options: RenumberOptions, command: Renumber
     let nextIdStart: number;
     try {
       const db = getDatabase();
-      const result = reserveNextPlanId(
-        db,
-        repository.repositoryId,
-        maxNumericId,
-        plansToRenumber.length,
-        repository.remoteUrl
-      );
+      const result = reserveNextPlanId(db, repository, maxNumericId, plansToRenumber.length);
       nextIdStart = result.startId;
     } catch {
       // Fall back to local-only behavior if shared storage unavailable

@@ -123,6 +123,8 @@ describe('handleListCommand', () => {
     repoDir = path.join(tempDir, 'repo');
     tasksDir = path.join(repoDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(repoDir, '.git'));
     repositoryId = 'list-tests';
     activeWorkspaces = new Map();
     currentUser = 'alice';

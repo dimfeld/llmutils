@@ -27,6 +27,8 @@ describe('tim remove command DB cleanup flow', () => {
     closeDatabaseForTesting();
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-remove-db-order-test-'));
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await fs.mkdir(path.join(tempDir, '.git'));
     tasksDir = path.join(tempDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
 

@@ -1,3 +1,4 @@
+import { $ } from 'bun';
 import { afterEach, beforeEach, describe, expect, vi, test } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -152,6 +153,9 @@ describe('Agent workspace description auto-update', () => {
 
     await fs.mkdir(tasksDir, { recursive: true });
     await fs.mkdir(workspaceDir, { recursive: true });
+    // A remote gives the workspace a stable repository ID for the plan writes below.
+    await $`git init`.cwd(workspaceDir).quiet();
+    await $`git remote add origin https://github.com/example/repo.git`.cwd(workspaceDir).quiet();
 
     originalEnv = {
       XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
@@ -181,7 +185,7 @@ describe('Agent workspace description auto-update', () => {
     await writePlanFile(planFile, planContent, { cwdForIdentity: workspaceDir });
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com/example/repo', { origin: 'created' });
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       taskId: 'task-123',

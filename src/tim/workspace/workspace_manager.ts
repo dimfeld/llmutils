@@ -18,7 +18,7 @@ import {
 } from '../environment.js';
 import { WorkspaceLock } from './workspace_lock.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { recordWorkspace, setWorkspaceIssues, type WorkspaceType } from '../db/workspace.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { buildDescriptionFromPlan } from '../display_utils.js';
@@ -1518,26 +1518,17 @@ export async function createWorkspace(
     checkedOutRemoteBranch,
   };
 
-  // Record the workspace info for tracking
-  let repositoryId: string | undefined;
-  let repositoryRemoteUrl: string | null = null;
-  try {
-    const identity = await getRepositoryIdentity({ cwd: targetClonePath });
-    repositoryId = identity.repositoryId;
-    repositoryRemoteUrl = identity.remoteUrl;
-  } catch (error) {
-    log(`Warning: Failed to resolve repository identity for workspace: ${String(error)}`);
-  }
+  // Record the workspace for the project of the source repository. The clone of a repository
+  // without an origin remote has no remote (or a filesystem-path remote) of its own, so its
+  // identity comes from the source; its workspace row then lets lookups in the clone find the
+  // source project.
+  const identity = await getRepositoryIdentity({ cwd: mainRepoRoot });
 
   // Build description from plan data if available
   const description = options?.planData ? buildDescriptionFromPlan(options.planData) : undefined;
 
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId ?? `workspace:${targetClonePath}`, {
-    origin: 'discovered',
-    remoteUrl: repositoryRemoteUrl,
-    lastGitRoot: targetClonePath,
-  });
+  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
   const workspaceRow = recordWorkspace(db, {
     projectId: project.id,
     taskId,

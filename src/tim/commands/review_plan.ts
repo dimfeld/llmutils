@@ -1,4 +1,3 @@
-import * as path from 'node:path';
 import { getGitRoot, getMergeBase } from '../../common/git.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -7,7 +6,8 @@ import { getDatabase } from '../db/database.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { createReview } from '../db/review.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
-import { MATERIALIZED_DIR, materializeRelatedPlans } from '../plan_materialize.js';
+import { materializeRelatedPlans } from '../plan_materialize.js';
+import { getPlanStorageDir } from '../path_resolver.js';
 import { parsePlanIdFromCliArg, resolvePlanByNumericId } from '../plans.js';
 import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { getSignalExitCode, isShuttingDown, setDeferSignalExit } from '../shutdown_state.js';
@@ -111,7 +111,7 @@ export function buildPlanMetadata(
       ];
     }),
     siblingPlanDirectory:
-      context.siblingPlans.length > 0 ? path.join(context.gitRoot, MATERIALIZED_DIR) : undefined,
+      context.siblingPlans.length > 0 ? getPlanStorageDir(context.gitRoot) : undefined,
     baseBranch: context.diffResult.baseBranch,
     baseSha,
     headRef,

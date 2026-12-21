@@ -5,7 +5,7 @@ import * as path from 'node:path';
 
 import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
 import { closeDatabaseForTesting, getDatabase } from '../../db/database.js';
-import { getOrCreateProject } from '../../db/project.js';
+import { getOrCreateProjectForIdentity } from '../../db/project.js';
 import { upsertPlanInTransaction } from '../../db/plan.js';
 import { runWithLogger } from '../../../logging.js';
 import { ConsoleAdapter } from '../../../logging/console.js';
@@ -31,11 +31,7 @@ export async function setupArtifactCommandTest(): Promise<ArtifactCommandTestCon
   closeDatabaseForTesting();
   const db = getDatabase();
   const repository = await getRepositoryIdentity({ cwd: tempDir });
-  const project = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'created',
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: tempDir,
-  });
+  const project = getOrCreateProjectForIdentity(db, repository, { origin: 'created' });
   upsertPlanInTransaction(db, project.id, {
     uuid: '22222222-2222-4222-8222-222222222222',
     planId: 1,

@@ -119,6 +119,8 @@ describe('Linear Integration Tests', () => {
 
     // Create temporary directory for real filesystem operations
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'linear-integration-test-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(tempDir, '.git'));
     tasksDir = path.join(tempDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
 

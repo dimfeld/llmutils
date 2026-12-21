@@ -32,6 +32,8 @@ describe('tim remove command', () => {
     closeDatabaseForTesting();
     clearPlanSyncContext();
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-remove-test-'));
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await fs.mkdir(path.join(tempDir, '.git'));
     tasksDir = path.join(tempDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
 

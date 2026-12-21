@@ -1393,6 +1393,17 @@ projectCommand
     await handleProjectDeleteCommand(projectRef, options, command).catch(handleCommandError);
   });
 
+projectCommand
+  .command('relocate [project]')
+  .description(
+    'Point a project at its new directory after the directory moved. Without a project, choose from the projects whose directory is missing'
+  )
+  .option('--path <path>', 'The new directory (default: the current directory)')
+  .action(async (projectRef, options) => {
+    const { handleProjectRelocateCommand } = await import('./commands/project.js');
+    await handleProjectRelocateCommand(projectRef, options).catch(handleCommandError);
+  });
+
 const runnerCommand = program
   .command('runner')
   .description('Connect this machine to a tim server as a remote host')

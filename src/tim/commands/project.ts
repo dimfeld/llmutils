@@ -1,16 +1,25 @@
 import chalk from 'chalk';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { table, type TableUserConfig } from 'table';
-import { promptConfirm } from '../../common/input.js';
+import { promptConfirm, promptSelect } from '../../common/input.js';
 import { log } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import {
   getProject,
   getProjectById,
+  getProjectByName,
   getProjectByUuid,
   listProjects,
   type Project,
 } from '../db/project.js';
+import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getProjectDisplayName } from '../../common/project_display.js';
+import {
+  listProjectsWithMissingPrimaryWorkspace,
+  relocateProject,
+} from '../projects/relocate_project.js';
 import { getProjectDeleteSummary } from '../sync/project_delete.js';
 import { writeProjectDelete } from '../sync/write_router.js';
 
@@ -38,7 +47,11 @@ function resolveProject(projectRef: string): Project | null {
     return getProjectById(db, numericId);
   }
 
-  return getProjectByUuid(db, projectRef) ?? getProject(db, projectRef);
+  return (
+    getProjectByUuid(db, projectRef) ??
+    getProject(db, projectRef) ??
+    getProjectByName(db, projectRef)
+  );
 }
 
 export async function handleProjectListCommand(options: ProjectListOptions = {}): Promise<void> {
@@ -110,4 +123,70 @@ export async function handleProjectDeleteCommand(
   const config = await loadEffectiveConfig(globalOpts.config);
   await writeProjectDelete(db, config, { projectUuid: project.uuid });
   log(chalk.green(`Deleted project ${project.id} (${project.repository_id})`));
+}
+
+interface ProjectRelocateOptions {
+  path?: string;
+}
+
+function describeProject(project: Project): string {
+  return `${getProjectDisplayName(project)} (${project.repository_id})`;
+}
+
+/**
+ * Moves the primary workspace of a project to a new path (default: the current directory). With
+ * no project argument, offers the projects whose directory no longer exists. Never creates a
+ * project.
+ */
+export async function handleProjectRelocateCommand(
+  projectRef: string | undefined,
+  options: ProjectRelocateOptions = {}
+): Promise<void> {
+  const db = getDatabase();
+  const targetPath = path.resolve(options.path ?? process.cwd());
+
+  let project: Project | null;
+  if (projectRef) {
+    project = resolveProject(projectRef);
+    if (!project) {
+      throw new Error(`Project not found: ${projectRef}`);
+    }
+  } else {
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`Directory does not exist: ${targetPath}`);
+    }
+    const identity = await getRepositoryIdentity({ cwd: targetPath, db });
+    const current =
+      identity.source === 'unregistered' ? null : getProject(db, identity.repositoryId);
+    if (current) {
+      log(`${targetPath} already belongs to project ${describeProject(current)}. Nothing to do.`);
+      return;
+    }
+
+    const candidates = listProjectsWithMissingPrimaryWorkspace(db);
+    if (candidates.length === 0) {
+      log('No project has a missing directory. Nothing to do.');
+      return;
+    }
+
+    const projectId = await promptSelect({
+      message: `Which project moved to ${targetPath}?`,
+      choices: candidates.map((candidate) => ({
+        name: describeProject(candidate.project),
+        value: candidate.project.id,
+        description: `Missing directory: ${candidate.primaryWorkspacePath}`,
+      })),
+    });
+    project = getProjectById(db, projectId);
+    if (!project) {
+      throw new Error(`Project not found: ${projectId}`);
+    }
+  }
+
+  const result = await relocateProject(db, project, targetPath);
+  log(
+    chalk.green(
+      `Moved project ${describeProject(result.project)} from ${result.oldPath ?? '(no location)'} to ${result.newPath}`
+    )
+  );
 }

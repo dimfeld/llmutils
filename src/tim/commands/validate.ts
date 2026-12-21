@@ -8,7 +8,11 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { createPlanSchemas, type PlanSchema } from '../planSchema.js';
 import { readPlanFile, writePlanFile, writePlanToDb } from '../plans.js';
-import { getLegacyAwareSearchDir, resolvePlanPathContext } from '../path_resolver.js';
+import {
+  getLegacyAwareSearchDir,
+  getPlanStorageDir,
+  resolvePlanPathContext,
+} from '../path_resolver.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { findPlanFileOnDisk } from '../plans/find_plan_file.js';
 import { getMaterializedPlanPath } from '../plan_materialize.js';
@@ -274,7 +278,7 @@ async function findPlanFiles(
 
   await addFilesFromDir(scanDir);
 
-  const materializedDir = path.join(gitRoot, '.tim', 'plans');
+  const materializedDir = getPlanStorageDir(gitRoot);
   if (options.includeMaterialized && materializedDir !== scanDir) {
     await addFilesFromDir(materializedDir);
   }

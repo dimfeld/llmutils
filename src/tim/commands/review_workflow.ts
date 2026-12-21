@@ -10,7 +10,7 @@ import { parseLineRange } from '../../common/review_line_range.js';
 import { log, warn, error } from '../../logging.js';
 import type { TimConfig } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
-import { getOrCreateProject, getProject, type ProjectOrigin } from '../db/project.js';
+import { getOrCreateProjectForIdentity, getProject, type ProjectOrigin } from '../db/project.js';
 import {
   insertReviewIssues,
   type InsertReviewIssueInput,
@@ -202,11 +202,7 @@ export async function resolveProjectContextForRepo(
     return { repoRoot, projectId: getProject(db, repository.repositoryId)?.id ?? null };
   }
 
-  const project = getOrCreateProject(db, repository.repositoryId, {
-    origin: options.create.origin,
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: repository.gitRoot,
-  });
+  const project = getOrCreateProjectForIdentity(db, repository, { origin: options.create.origin });
   return { repoRoot, projectId: project.id };
 }
 

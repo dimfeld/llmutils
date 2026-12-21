@@ -9,7 +9,7 @@ import {
   type PlanRow,
 } from '$tim/db/plan.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
-import { getProjectById, reserveNextPlanId, type Project } from '$tim/db/project.js';
+import { getProjectById, reserveNextPlanIdForProject, type Project } from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import {
@@ -358,8 +358,7 @@ function getProjectMaxPlanId(db: Database, projectId: number): number {
 
 function allocateNextPlanId(db: Database, project: Project): number {
   const localMaxPlanId = getProjectMaxPlanId(db, project.id);
-  return reserveNextPlanId(db, project.repository_id, localMaxPlanId, 1, project.remote_url)
-    .startId;
+  return reserveNextPlanIdForProject(db, project.id, localMaxPlanId).startId;
 }
 
 function getUpdateTargetPlan(db: Database, planUuid: string): PlanRow {

@@ -68,7 +68,7 @@ vi.mock('../db/pr_status.js', () => ({
 }));
 
 vi.mock('../db/project.js', () => ({
-  getOrCreateProject: vi.fn(),
+  getOrCreateProjectForIdentity: vi.fn(),
 }));
 
 vi.mock('../executors/index.js', () => ({
@@ -158,7 +158,7 @@ import {
   updateReview,
 } from '../db/review.js';
 import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { gatherPrContext, checkoutPrBranch, resolvePrUrl } from '../utils/pr_context_gathering.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
@@ -188,7 +188,7 @@ const mockGetReviewIssues = vi.mocked(getReviewIssues);
 const mockInsertReviewIssues = vi.mocked(insertReviewIssues);
 const mockUpdateReview = vi.mocked(updateReview);
 const mockGetLinkedPlansByPrUrl = vi.mocked(getLinkedPlansByPrUrl);
-const mockGetOrCreateProject = vi.mocked(getOrCreateProject);
+const mockGetOrCreateProjectForIdentity = vi.mocked(getOrCreateProjectForIdentity);
 const mockBuildExecutorAndLog = vi.mocked(buildExecutorAndLog);
 const mockGatherPrContext = vi.mocked(gatherPrContext);
 const mockCheckoutPrBranch = vi.mocked(checkoutPrBranch);
@@ -594,7 +594,7 @@ describe('review_pr command', () => {
       remoteUrl: 'https://github.com/acme/repo.git',
       gitRoot: tempDir,
     });
-    mockGetOrCreateProject.mockReturnValue({ id: 7 } as any);
+    mockGetOrCreateProjectForIdentity.mockReturnValue({ id: 7 } as any);
     mockLoadEffectiveConfig.mockResolvedValue({
       terminalInput: true,
       review: {},

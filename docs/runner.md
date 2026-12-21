@@ -168,7 +168,7 @@ The page also shows the last error of a host, for example an incompatible protoc
 - **Runner timeout**: when the runner gets no `pong` for 45 seconds (3 intervals), it drops the connection and connects again. This finds a dead connection after the laptop wakes.
 - **Replacement**: when a host connects again before the server noticed that the old connection is dead, the new connection replaces the old one. The server closes the old one with close code 4003. The host shows as online one time.
 - **Reconnect**: the runner connects again after each connection loss, without user action. The wait starts at 1 second and doubles after each failure, up to 60 seconds. Each wait has a random part (50% to 100% of the value). There is no limit on attempts. A successful `welcome` resets the wait.
-- **Reports**: the runner sends its projects and workspaces after `welcome`, when the server sends `request_report`, and every 5 minutes. Projects are matched to server projects by repository ID. A project without an origin remote has a repository ID that includes its local path, so it shows as "not on server".
+- **Reports**: the runner sends its projects and workspaces after `welcome`, when the server sends `request_report`, and every 5 minutes. Projects are matched to server projects by repository ID. A project without an origin remote has the ID `local__<project uuid>`. Each database makes its own UUID, so such a project shows as "not on server". A runner that has not run migration 98 still reports the old folder-name ID.
 - **Protocol version**: the protocol has an integer version (now 1). It changes only for incompatible changes. Both sides ignore message types that they do not know.
 
 ## Session relay

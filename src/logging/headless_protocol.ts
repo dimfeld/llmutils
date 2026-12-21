@@ -31,6 +31,8 @@ export interface HeadlessSessionInfo {
   returnTo?: string;
   workspacePath?: string;
   gitRemote?: string;
+  /** The tim project's repository ID, when the location belongs to a known identity. */
+  repositoryId?: string;
   terminalPaneId?: string;
   terminalType?: string;
   buildSha?: string;

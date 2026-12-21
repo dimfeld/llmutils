@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getOrCreateProject, listProjects } from '../db/project.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
-import { recordWorkspace } from '../db/workspace.js';
+import { getPrimaryWorkspacePath, getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
 import { resetShutdownState, setDeferSignalExit } from '../shutdown_state.js';
 import { WorkspaceLock } from './workspace_lock';
 
@@ -73,18 +73,38 @@ describe('WorkspaceLock', () => {
     expect(await WorkspaceLock.isLocked(workspacePath)).toBe(false);
   });
 
-  test('acquireLock in an unknown directory creates a discovered project', async () => {
-    const unknownDir = path.join(tempDir, 'unknown-dir');
-    await fs.mkdir(unknownDir);
+  test('acquireLock in an unknown directory creates one discovered directory project', async () => {
+    const unknownDir = await fs.realpath(tempDir);
+    const lockDir = path.join(unknownDir, 'unknown-dir');
+    await fs.mkdir(path.join(lockDir, 'sub'), { recursive: true });
 
-    await WorkspaceLock.acquireLock(unknownDir, 'tim chat', { type: 'pid' });
-    await WorkspaceLock.releaseLock(unknownDir);
+    await WorkspaceLock.acquireLock(lockDir, 'tim chat', { type: 'pid' });
+    await WorkspaceLock.releaseLock(lockDir);
 
-    const project = listProjects(getDatabase()).find(
+    const db = getDatabase();
+    const created = listProjects(db).filter(
       (candidate) => candidate.repository_id !== 'workspace-lock-db-test-repo'
     );
-    expect(project?.repository_id).toBe('unknown-dir');
-    expect(project?.origin).toBe('discovered');
+    expect(created).toHaveLength(1);
+    const project = created[0];
+    expect(project.repository_id).toBe(`local__${project.uuid}`);
+    expect(project.kind).toBe('directory');
+    expect(project.origin).toBe('discovered');
+    expect(getPrimaryWorkspacePath(db, project.id)).toBe(lockDir);
+
+    // A second lock, in the directory or in a subdirectory, finds the same project.
+    await WorkspaceLock.acquireLock(lockDir, 'tim chat', { type: 'pid' });
+    await WorkspaceLock.releaseLock(lockDir);
+    const subDir = path.join(lockDir, 'sub');
+    await WorkspaceLock.acquireLock(subDir, 'tim chat', { type: 'pid' });
+    await WorkspaceLock.releaseLock(subDir);
+
+    expect(
+      listProjects(db).filter(
+        (candidate) => candidate.repository_id !== 'workspace-lock-db-test-repo'
+      )
+    ).toHaveLength(1);
+    expect(getWorkspaceByPath(db, subDir)?.project_id).toBe(project.id);
   });
 
   test('acquireLock fails when a persistent lock already exists', async () => {

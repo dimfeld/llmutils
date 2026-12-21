@@ -12,7 +12,7 @@ import { DEFAULT_EXECUTOR } from '../constants.js';
 import type { TimConfigInput } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { recordWorkspace } from '../db/workspace.js';
 import { getWorkspaceInfoByPath } from '../workspace/workspace_info.js';
 import { generateAlphanumericId } from '../id_utils.js';
@@ -119,10 +119,7 @@ async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
   }
 
   const db = getDatabase();
-  const project = getOrCreateProject(db, identity.repositoryId, {
-    origin: 'created',
-    remoteUrl: identity.remoteUrl,
-  });
+  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
   await writeProjectUpsert(db, await loadEffectiveConfig(), {
     projectUuid: project.uuid,
     repositoryId: project.repository_id,

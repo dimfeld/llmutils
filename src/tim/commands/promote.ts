@@ -79,10 +79,9 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
     const allTasksPromoted = sortedTaskInfo.length === originalPlan.tasks.length;
     const { startId } = reserveNextPlanId(
       db,
-      context.repository.repositoryId,
+      context.repository,
       context.maxNumericId,
-      sortedTaskInfo.length,
-      context.repository.remoteUrl
+      sortedTaskInfo.length
     );
 
     const newPlans: PlanSchema[] = [];

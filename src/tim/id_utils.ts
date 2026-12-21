@@ -77,13 +77,7 @@ export async function generateNumericPlanId(
   try {
     const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
     const db = getDatabase();
-    const result = reserveNextPlanId(
-      db,
-      repoIdentity.repositoryId,
-      localMaxId,
-      1,
-      repoIdentity.remoteUrl
-    );
+    const result = reserveNextPlanId(db, repoIdentity, localMaxId);
     return result.startId;
   } catch {
     // Fall back to local-only behavior if shared storage unavailable

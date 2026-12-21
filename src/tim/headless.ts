@@ -138,12 +138,15 @@ export async function buildHeadlessSessionInfo(
 ): Promise<HeadlessSessionInfo> {
   let workspacePath: string | undefined;
   let gitRemote: string | undefined;
+  let repositoryId: string | undefined;
   const weztermPaneId = process.env.WEZTERM_PANE?.trim();
 
   try {
     const repository = await getRepositoryIdentity();
     workspacePath = repository.gitRoot;
     gitRemote = repository.remoteUrl ? describeRemoteForLogging(repository.remoteUrl) : undefined;
+    // A provisional ID matches no project, so leave it out.
+    repositoryId = repository.source === 'unregistered' ? undefined : repository.repositoryId;
   } catch {
     // No-op: headless session metadata is best-effort.
   }
@@ -167,6 +170,7 @@ export async function buildHeadlessSessionInfo(
     returnTo,
     workspacePath,
     gitRemote,
+    repositoryId,
     terminalPaneId: weztermPaneId || undefined,
     terminalType: weztermPaneId ? 'wezterm' : undefined,
     buildSha: getBuildSha(),

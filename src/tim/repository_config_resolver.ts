@@ -1,15 +1,10 @@
-import { $ } from 'bun';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { getGitRoot } from '../common/git.js';
-import {
-  deriveRepositoryName,
-  fallbackRepositoryNameFromGitRoot,
-  parseGitRemoteUrl,
-} from '../common/git_url_parser.js';
 import { debugLog } from '../logging.js';
 import { describeRemoteForLogging, getExternalStorageBaseDir } from './external_storage_utils.js';
+import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { getDatabase } from './db/database.js';
 import { getProject, updateProject } from './db/project.js';
 
@@ -91,13 +86,15 @@ export class RepositoryConfigResolver {
   }
 
   private async resolveExternalConfig(gitRoot: string): Promise<RepositoryConfigResolution> {
-    const remoteUrl = await this.getOriginRemote(gitRoot);
-    const parsedRemote = remoteUrl ? parseGitRemoteUrl(remoteUrl) : null;
-    const fallbackName = fallbackRepositoryNameFromGitRoot(gitRoot);
-    const repositoryName = deriveRepositoryName(parsedRemote, {
-      fallbackName,
-      uniqueSalt: gitRoot,
-    });
+    const db = getDatabase();
+    const identity = await getRepositoryIdentity({ cwd: gitRoot, db });
+    // A filesystem-path remote of a `local__` project (a workspace clone) is not stored.
+    const remoteUrl = identity.source === 'remote' ? identity.remoteUrl : null;
+    // A `local__` project uses `local__<uuid>`. An unregistered location uses its provisional ID,
+    // which depends on the full path, so it does not collide with other locations. When a write
+    // command later creates the project, the project uses the new `local__<uuid>` directory; config
+    // that was written into the provisional directory before that is not used any more.
+    const repositoryName = identity.repositoryId;
 
     const repositoryConfigDir = path.join(getExternalStorageBaseDir(), repositoryName);
     const externalConfigDir = path.join(repositoryConfigDir, '.rmfilter', 'config');
@@ -111,16 +108,15 @@ export class RepositoryConfigResolver {
     debugLog(`Using external tim storage at ${repositoryConfigDir}`);
 
     try {
-      const db = getDatabase();
       const remoteLabel = remoteUrl ? describeRemoteForLogging(remoteUrl) : null;
       // Config loading only reads. A project row is created by commands that write
       // project data, so here we only refresh an existing row.
-      const project = getProject(db, repositoryName);
+      const project = identity.source === 'unregistered' ? null : getProject(db, repositoryName);
       const shouldUpdateProject =
         project !== null &&
         (project.remote_url !== (remoteUrl ?? null) ||
           project.remote_label !== (remoteLabel ?? null) ||
-          project.last_git_root !== gitRoot ||
+          project.last_git_root !== identity.gitRoot ||
           project.external_config_path !== externalConfigPath ||
           project.external_tasks_dir !== externalTasksDir);
 
@@ -128,7 +124,7 @@ export class RepositoryConfigResolver {
         updateProject(db, project.id, {
           remoteUrl,
           remoteLabel,
-          lastGitRoot: gitRoot,
+          lastGitRoot: identity.gitRoot,
           externalConfigPath,
           externalTasksDir,
         });
@@ -149,15 +145,5 @@ export class RepositoryConfigResolver {
       remoteUrl,
       gitRoot,
     };
-  }
-
-  private async getOriginRemote(gitRoot: string): Promise<string | null> {
-    const remoteResult = await $`git remote get-url origin`.cwd(gitRoot).quiet().nothrow();
-    if (remoteResult.exitCode !== 0) {
-      return null;
-    }
-
-    const remote = remoteResult.stdout.toString().trim();
-    return remote.length > 0 ? remote : null;
   }
 }

@@ -273,6 +273,21 @@ file under `.tim`, use `git add -f` for that file.
 
 You can also place a global configuration in `~/.config/tim/config.yml`.
 
+### Projects without a remote
+
+A repository with an origin remote is identified by its remote (for example `github.com__owner__repo`). A repository without an origin remote, and a plain directory outside any Git or jj repository, get the stable ID `local__<project uuid>`. tim finds these projects by their workspace path: the Git root of the repository, or the directory (or a parent directory) of a directory project. Plan files of a directory project go to `~/.config/tim/repositories/local__<uuid>/.tim/plans`, not into the directory.
+
+The ID does not depend on the path, so a project keeps its plans and settings when its folder moves. After a move, tell tim the new location:
+
+```bash
+cd /new/location/of/project
+tim project relocate            # choose from the projects whose directory is missing
+tim project relocate my-notes   # or name the project (ID, UUID, repository ID, or name)
+tim project relocate my-notes --path /new/location
+```
+
+`tim project relocate` replaces the project's primary workspace path. It refuses a path that does not exist, a path that another project uses, a repository with a different remote for a project with a remote, and a Git repository for a directory project. It never creates a project.
+
 Common project settings:
 
 ```yaml

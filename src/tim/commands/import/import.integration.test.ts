@@ -257,6 +257,8 @@ describe('handleImportCommand Integration Tests', () => {
     vi.clearAllMocks();
 
     gitRootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-import-int-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(gitRootDir, '.git'));
 
     // Mock common dependencies
     vi.mocked(writePlanFile).mockImplementation(async (_path, plan) => plan as never);

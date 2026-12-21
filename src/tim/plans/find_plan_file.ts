@@ -2,12 +2,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { access, constants as fsConstants, readdir, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import yaml from 'yaml';
-import { getMaterializedPlanPath, MATERIALIZED_DIR } from '../plan_materialize.js';
+import { getMaterializedPlanPath } from '../plan_materialize.js';
+import { getPlanStorageDir } from '../path_resolver.js';
 
 const PLAN_EXTENSION = '.plan.md';
 
 function getPlansDir(repoRoot: string): string {
-  return path.join(repoRoot, MATERIALIZED_DIR);
+  return getPlanStorageDir(repoRoot);
 }
 
 function isPlanFilename(filename: string): boolean {

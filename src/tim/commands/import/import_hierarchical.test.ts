@@ -201,6 +201,8 @@ describe('Hierarchical Linear Import', () => {
     vi.clearAllMocks();
 
     gitRootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-import-hier-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(gitRootDir, '.git'));
     mockConfig = {
       issueTracker: 'linear',
       paths: {

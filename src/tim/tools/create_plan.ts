@@ -47,10 +47,8 @@ export async function createPlanTool(
   const db = getDatabase();
   const { startId: nextId } = reserveNextPlanId(
     db,
-    projectContext.repository.repositoryId,
-    projectContext.maxNumericId,
-    1,
-    projectContext.repository.remoteUrl
+    projectContext.repository,
+    projectContext.maxNumericId
   );
   const parentPlan =
     args.parent === undefined

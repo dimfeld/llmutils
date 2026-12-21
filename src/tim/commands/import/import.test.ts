@@ -193,6 +193,8 @@ describe('handleImportCommand', () => {
     vi.clearAllMocks();
 
     gitRootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-import-unit-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(gitRootDir, '.git'));
     mockConfig = {
       issueTracker: 'github',
       paths: {

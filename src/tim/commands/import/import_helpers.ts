@@ -237,13 +237,7 @@ export async function reserveImportedPlanStartId(
 
   const db = getDatabase();
   const baselineMaxId = Math.max(context.maxNumericId, planMapMaxId);
-  const result = reserveNextPlanId(
-    db,
-    context.repository.repositoryId,
-    baselineMaxId,
-    count,
-    context.repository.remoteUrl
-  );
+  const result = reserveNextPlanId(db, context.repository, baselineMaxId, count);
   return result.startId;
 }
 

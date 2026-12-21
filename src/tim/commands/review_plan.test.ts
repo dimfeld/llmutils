@@ -45,7 +45,7 @@ vi.mock('../workspace/workspace_setup.js', async () => {
 
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { getReviewIssues, getReviewsByPlanUuid } from '../db/review.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { buildExecutorAndLog } from '../executors/index.js';
@@ -164,11 +164,7 @@ async function cloneCleanWorkspace(sourceRepoDir: string, workspaceDir: string):
 async function seedPlan(repoDir: string, options: { baseCommit?: string } = {}): Promise<number> {
   const db = getDatabase();
   const repository = await getRepositoryIdentity({ cwd: repoDir });
-  const project = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'created',
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: repository.gitRoot,
-  });
+  const project = getOrCreateProjectForIdentity(db, repository, { origin: 'created' });
   nonSyncedUpsertPlan(db, project.id, {
     uuid: PLAN_UUID,
     planId: 348,

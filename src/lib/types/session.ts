@@ -165,6 +165,8 @@ export interface HeadlessSessionInfo {
   returnTo?: string;
   workspacePath?: string;
   gitRemote?: string;
+  /** The tim project's repository ID. Links sessions of projects without a remote. */
+  repositoryId?: string;
   terminalPaneId?: string;
   terminalType?: string;
   buildSha?: string;

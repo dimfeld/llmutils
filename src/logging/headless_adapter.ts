@@ -881,6 +881,7 @@ export class HeadlessAdapter implements LoggerAdapter {
       chatKind: this.sessionInfo.chatKind,
       returnTo: this.sessionInfo.returnTo,
       gitRemote: this.sessionInfo.gitRemote,
+      repositoryId: this.sessionInfo.repositoryId,
       startedAt: this.serverStartedAt,
       token: this.bearerToken ? true : undefined,
     };

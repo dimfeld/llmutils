@@ -156,6 +156,8 @@ describe('resolvePlan', () => {
 
   it('loads the plan by numeric ID', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'plan-display-test-'));
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await mkdir(join(tempDir, '.git'));
     temporaryDirectories.push(tempDir);
     const planPath = join(tempDir, '0001.plan.yml');
     await writePlanFile(
@@ -190,6 +192,8 @@ describe('resolvePlan', () => {
     temporaryDirectories.push(tempDir);
     const tasksDir = join(tempDir, 'tasks');
     await mkdir(tasksDir, { recursive: true });
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await mkdir(join(tasksDir, '.git'));
     const planPath = getMaterializedPlanPath(tasksDir, 300);
     await mkdir(join(tasksDir, '.tim', 'plans'), { recursive: true });
     await writePlanFile(
@@ -231,6 +235,8 @@ describe('resolvePlan', () => {
 
   it('resolves plans by UUID and returns the existing materialized path', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'plan-display-uuid-test-'));
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await mkdir(join(tempDir, '.git'));
     temporaryDirectories.push(tempDir);
     const sourcePath = join(tempDir, '301.plan.md');
     const materializedPath = getMaterializedPlanPath(tempDir, 301);

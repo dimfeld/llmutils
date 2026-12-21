@@ -19,6 +19,7 @@ import {
   parseGitRemoteUrl,
 } from '../common/git_url_parser.js';
 import { getGitRoot } from '../common/git.js';
+import { provisionalRepositoryId } from './assignments/workspace_identifier.js';
 
 // Since js-yaml isn't working in tests, we'll use yaml
 import yaml from 'yaml';
@@ -256,7 +257,7 @@ reviewGuide:
   test('loadEffectiveConfig returns default config using external storage when repository lacks config', async () => {
     await fs.rm(path.join(configDir, 'tim.yml'), { force: true });
 
-    const repositoryName = fallbackRepositoryNameFromGitRoot(testDir);
+    const repositoryName = provisionalRepositoryId(await fs.realpath(testDir));
     const expectedRepositoryDir = path.join(
       fakeHomeDir,
       '.config',
@@ -448,7 +449,7 @@ reviewGuide:
   test('findConfigPath falls back to external repository config path when default config does not exist', async () => {
     await fs.rm(path.join(configDir, 'tim.yml'), { force: true });
 
-    const repositoryName = fallbackRepositoryNameFromGitRoot(testDir);
+    const repositoryName = provisionalRepositoryId(await fs.realpath(testDir));
     const expectedConfigPath = path.join(
       fakeHomeDir,
       '.config',

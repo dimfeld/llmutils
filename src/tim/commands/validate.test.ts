@@ -10,7 +10,7 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProjectForIdentity } from '../db/project.js';
 
 describe('validate command', () => {
   let tempDir: string;
@@ -50,10 +50,7 @@ describe('validate command', () => {
   }) => {
     const db = getDatabase();
     const repository = await getRepositoryIdentity({ cwd: tempDir });
-    const project = getOrCreateProject(db, repository.repositoryId, {
-      origin: 'created',
-      lastGitRoot: tempDir,
-    });
+    const project = getOrCreateProjectForIdentity(db, repository, { origin: 'created' });
 
     return nonSyncedUpsertPlan(db, project.id, {
       uuid: input.uuid,

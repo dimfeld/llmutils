@@ -15,13 +15,7 @@ export function createPlanStub(
   fields: Partial<Omit<PlanSchema, 'id'>>
 ): PlanSchema {
   const { repository, maxNumericId } = projectContext;
-  const { startId } = reserveNextPlanId(
-    db,
-    repository.repositoryId,
-    maxNumericId,
-    1,
-    repository.remoteUrl
-  );
+  const { startId } = reserveNextPlanId(db, repository, maxNumericId);
   const now = new Date().toISOString();
   return {
     id: startId,

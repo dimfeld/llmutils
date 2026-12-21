@@ -4,15 +4,39 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import type { RepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { DATABASE_FILENAME, openDatabase } from './database.js';
 import {
   getOrCreateProject,
+  getOrCreateProjectForIdentity,
   getProject,
   getProjectById,
   listProjects,
   reserveNextPlanId,
+  reserveNextPlanIdForProject,
   updateProject,
 } from './project.js';
+import { getPrimaryWorkspacePath, getWorkspaceByPath, recordWorkspace } from './workspace.js';
+
+function remoteIdentity(repositoryId: string, remoteUrl: string | null = null): RepositoryIdentity {
+  return {
+    source: 'remote',
+    repositoryId,
+    remoteUrl,
+    gitRoot: `/repos/${repositoryId}`,
+    isGitRepository: true,
+  };
+}
+
+function unregisteredIdentity(location: string, isGitRepository: boolean): RepositoryIdentity {
+  return {
+    source: 'unregistered',
+    repositoryId: `unregistered__${location}`,
+    remoteUrl: null,
+    gitRoot: location,
+    isGitRepository,
+  };
+}
 
 describe('tim db/project', () => {
   let tempDir: string;
@@ -99,7 +123,7 @@ describe('tim db/project', () => {
   test('reserveNextPlanId uses current highest when local max is lower', () => {
     getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 5 });
 
-    const reserved = reserveNextPlanId(db, 'repo-1', 3, 2);
+    const reserved = reserveNextPlanId(db, remoteIdentity('repo-1'), 3, 2);
     expect(reserved).toEqual({ startId: 6, endId: 7 });
 
     const project = getProject(db, 'repo-1');
@@ -109,7 +133,7 @@ describe('tim db/project', () => {
   test('reserveNextPlanId uses local max when it is higher than current', () => {
     getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 5 });
 
-    const reserved = reserveNextPlanId(db, 'repo-1', 10, 3);
+    const reserved = reserveNextPlanId(db, remoteIdentity('repo-1'), 10, 3);
     expect(reserved).toEqual({ startId: 11, endId: 13 });
 
     const project = getProject(db, 'repo-1');
@@ -119,8 +143,8 @@ describe('tim db/project', () => {
   test('reserveNextPlanId returns contiguous ranges across repeated reservations', () => {
     getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 1 });
 
-    const first = reserveNextPlanId(db, 'repo-1', 1, 2);
-    const second = reserveNextPlanId(db, 'repo-1', 1, 2);
+    const first = reserveNextPlanId(db, remoteIdentity('repo-1'), 1, 2);
+    const second = reserveNextPlanId(db, remoteIdentity('repo-1'), 1, 2);
 
     expect(first).toEqual({ startId: 2, endId: 3 });
     expect(second).toEqual({ startId: 4, endId: 5 });
@@ -133,8 +157,8 @@ describe('tim db/project', () => {
     try {
       getOrCreateProject(db, 'concurrent-test', { origin: 'created' });
 
-      const result1 = reserveNextPlanId(db, 'concurrent-test', 0, 5);
-      const result2 = reserveNextPlanId(db2, 'concurrent-test', 0, 3);
+      const result1 = reserveNextPlanId(db, remoteIdentity('concurrent-test'), 0, 5);
+      const result2 = reserveNextPlanId(db2, remoteIdentity('concurrent-test'), 0, 3);
 
       expect(result1).toEqual({ startId: 1, endId: 5 });
       expect(result2).toEqual({ startId: 6, endId: 8 });
@@ -147,7 +171,7 @@ describe('tim db/project', () => {
   });
 
   test('reserveNextPlanId creates project when missing', () => {
-    const reserved = reserveNextPlanId(db, 'repo-new', 4, 1);
+    const reserved = reserveNextPlanId(db, remoteIdentity('repo-new'), 4, 1);
     expect(reserved).toEqual({ startId: 5, endId: 5 });
 
     const project = getProject(db, 'repo-new');
@@ -156,13 +180,91 @@ describe('tim db/project', () => {
   });
 
   test('reserveNextPlanId propagates remote URL when creating project', () => {
-    reserveNextPlanId(db, 'repo-with-remote', 0, 1, 'https://example.com/repo.git');
+    reserveNextPlanId(db, remoteIdentity('repo-with-remote', 'https://example.com/repo.git'), 0, 1);
     const project = getProject(db, 'repo-with-remote');
     expect(project?.remote_url).toBe('https://example.com/repo.git');
   });
 
   test('reserveNextPlanId validates count', () => {
-    expect(() => reserveNextPlanId(db, 'repo-1', 0, 0)).toThrow(/positive integer/);
+    expect(() => reserveNextPlanId(db, remoteIdentity('repo-1'), 0, 0)).toThrow(/positive integer/);
+  });
+
+  test('reserveNextPlanIdForProject reserves IDs for an existing project', () => {
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 2 });
+    expect(reserveNextPlanIdForProject(db, project.id, 5)).toEqual({ startId: 6, endId: 6 });
+    expect(getProjectById(db, project.id)?.highest_plan_id).toBe(6);
+  });
+
+  describe('getOrCreateProjectForIdentity', () => {
+    test('creates a remote project as before', () => {
+      const project = getOrCreateProjectForIdentity(
+        db,
+        remoteIdentity('github.com__acme__one', 'https://github.com/acme/one.git'),
+        { origin: 'discovered' }
+      );
+      expect(project.repository_id).toBe('github.com__acme__one');
+      expect(project.remote_url).toBe('https://github.com/acme/one.git');
+      expect(project.last_git_root).toBe('/repos/github.com__acme__one');
+      expect(getPrimaryWorkspacePath(db, project.id)).toBeNull();
+    });
+
+    test('creates a local__ repository project with a primary workspace for an unregistered Git root', () => {
+      const identity = unregisteredIdentity('/repos/no-remote', true);
+      const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
+
+      expect(project.repository_id).toBe(`local__${project.uuid}`);
+      expect(project.kind).toBe('repository');
+      expect(project.origin).toBe('created');
+      expect(project.remote_url).toBeNull();
+      expect(project.last_git_root).toBe('/repos/no-remote');
+      expect(getPrimaryWorkspacePath(db, project.id)).toBe('/repos/no-remote');
+
+      // A stale unregistered identity finds the project that now exists.
+      const again = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
+      expect(again.id).toBe(project.id);
+      expect(listProjects(db)).toHaveLength(1);
+    });
+
+    test('creates a directory project for an unregistered plain directory', () => {
+      const project = getOrCreateProjectForIdentity(
+        db,
+        unregisteredIdentity('/home/user/notes', false),
+        { origin: 'discovered' }
+      );
+      expect(project.kind).toBe('directory');
+      expect(project.origin).toBe('discovered');
+      expect(getPrimaryWorkspacePath(db, project.id)).toBe('/home/user/notes');
+
+      // A later created origin promotes the project.
+      const promoted = getOrCreateProjectForIdentity(
+        db,
+        unregisteredIdentity('/home/user/notes', false),
+        { origin: 'created' }
+      );
+      expect(promoted.id).toBe(project.id);
+      expect(promoted.origin).toBe('created');
+    });
+
+    test('refuses a path that is a workspace of another project', () => {
+      const other = getOrCreateProject(db, 'github.com__acme__one', { origin: 'created' });
+      recordWorkspace(db, { projectId: other.id, workspacePath: '/repos/taken' });
+
+      expect(() =>
+        getOrCreateProjectForIdentity(db, unregisteredIdentity('/repos/taken', true), {
+          origin: 'created',
+        })
+      ).toThrow(/already a workspace of project github.com__acme__one/);
+      expect(listProjects(db)).toHaveLength(1);
+      expect(getWorkspaceByPath(db, '/repos/taken')?.project_id).toBe(other.id);
+    });
+
+    test('reserveNextPlanId creates a local__ project for an unregistered identity', () => {
+      const reserved = reserveNextPlanId(db, unregisteredIdentity('/repos/fresh', true), 0);
+      expect(reserved).toEqual({ startId: 1, endId: 1 });
+      const [project] = listProjects(db);
+      expect(project.repository_id).toBe(`local__${project.uuid}`);
+      expect(project.highest_plan_id).toBe(1);
+    });
   });
 
   test('listProjects returns projects ordered by repository_id', () => {
@@ -240,7 +342,7 @@ describe('tim db/project', () => {
 
     test('reserveNextPlanId promotes a discovered project', () => {
       getOrCreateProject(db, 'github.com__acme__one', { origin: 'discovered' });
-      reserveNextPlanId(db, 'github.com__acme__one', 0);
+      reserveNextPlanId(db, remoteIdentity('github.com__acme__one'), 0);
       expect(getProject(db, 'github.com__acme__one')?.origin).toBe('created');
     });
 

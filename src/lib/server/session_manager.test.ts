@@ -602,6 +602,54 @@ describe('lib/server/session_manager', () => {
     });
   });
 
+  test('links a session to a project without a remote by repository ID', () => {
+    const local = getOrCreateProject(db, 'local__session-uuid', {
+      origin: 'created',
+      kind: 'directory',
+    });
+    const remote = getOrCreateProject(db, 'example.com__acme__repo', {
+      origin: 'created',
+      remoteUrl: 'https://example.com/acme/repo.git',
+    });
+
+    manager.handleWebSocketConnect('conn-local', vi.fn());
+    manager.handleWebSocketMessage('conn-local', {
+      type: 'session_info',
+      command: 'chat',
+      interactive: true,
+      workspacePath: '/home/user/notes',
+      repositoryId: 'local__session-uuid',
+    });
+    // The repository ID wins over a remote that matches another project.
+    manager.handleWebSocketConnect('conn-both', vi.fn());
+    manager.handleWebSocketMessage('conn-both', {
+      type: 'session_info',
+      command: 'chat',
+      interactive: true,
+      workspacePath: '/home/user/notes-2',
+      repositoryId: 'local__session-uuid',
+      gitRemote: 'https://example.com/acme/repo.git',
+    });
+    // An unknown repository ID falls back to the remote.
+    manager.handleWebSocketConnect('conn-remote', vi.fn());
+    manager.handleWebSocketMessage('conn-remote', {
+      type: 'session_info',
+      command: 'agent',
+      interactive: true,
+      workspacePath: '/tmp/acme-repo',
+      repositoryId: 'example.com__acme__unknown',
+      gitRemote: 'https://example.com/acme/repo.git',
+    });
+
+    const sessions = new Map(
+      manager.getSessionSnapshot().sessions.map((session) => [session.connectionId, session])
+    );
+    expect(sessions.get('conn-local')?.projectId).toBe(local.id);
+    expect(sessions.get('conn-local')?.sessionInfo.repositoryId).toBe('local__session-uuid');
+    expect(sessions.get('conn-both')?.projectId).toBe(local.id);
+    expect(sessions.get('conn-remote')?.projectId).toBe(remote.id);
+  });
+
   test('tracks session lifecycle, emits events, and resolves project ids from git remote', () => {
     const project = getOrCreateProject(db, 'repo-1', {
       origin: 'created',

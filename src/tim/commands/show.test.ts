@@ -111,6 +111,8 @@ describe('handleShowCommand', () => {
     repoDir = path.join(tempDir, 'repo');
     tasksDir = path.join(repoDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(repoDir, '.git'));
     repositoryId = 'show-tests';
     activeWorkspaces = [];
     dbPlans = [];
@@ -883,6 +885,8 @@ describe('handleShowCommand', () => {
 describe('mcpGetPlan', () => {
   test('returns formatted plan context for the given plan id', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-mcp-get-plan-'));
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(tempDir, '.git'));
 
     try {
       const dbPlans = [
@@ -992,6 +996,8 @@ describe('inverse relationships', () => {
     repoDir = path.join(tempDir, 'repo');
     tasksDir = path.join(repoDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
+    // Mark the directory as a repository root, so plan paths stay in it.
+    await fs.mkdir(path.join(repoDir, '.git'));
     dbPlans = [];
     dbPlanTasks = [];
     dbPlanDependencies = [];

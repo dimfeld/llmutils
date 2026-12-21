@@ -34,6 +34,8 @@ describe('update-lessons command', () => {
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-update-lessons-test-'));
+    // A repository root, so plan files stay in the directory (not a directory project).
+    await fs.mkdir(path.join(tempDir, '.git'));
     otherDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-update-lessons-other-'));
     planFile = path.join(tempDir, 'test-plan.md');
     originalCwd = process.cwd();

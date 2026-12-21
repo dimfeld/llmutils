@@ -26,7 +26,7 @@ import { extractCommandAfterCd } from '../../../common/prefix_prompt_utils.js';
 import { debugLog, log } from '../../../logging.js';
 import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
 import { getDatabase } from '../../db/database.js';
-import { getOrCreateProject } from '../../db/project.js';
+import { getOrCreateProjectForIdentity } from '../../db/project.js';
 import { addPermission } from '../../db/permission.js';
 import {
   CLAUDE_AGENT_TOOL_NAMES,
@@ -362,10 +362,7 @@ export async function addPermissionToFile(
     try {
       const identity = await getRepositoryIdentity({ cwd: workingDirectory });
       const db = getDatabase();
-      const project = getOrCreateProject(db, identity.repositoryId, {
-        origin: 'discovered',
-        remoteUrl: identity.remoteUrl,
-      });
+      const project = getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
       addPermission(db, project.id, 'allow', newRule);
     } catch (sharedErr) {
       debugLog('Could not save permission to shared storage:', sharedErr);

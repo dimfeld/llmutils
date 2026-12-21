@@ -10,11 +10,20 @@ import {
   fallbackRepositoryNameFromGitRoot,
   parseGitRemoteUrl,
 } from '../../common/git_url_parser.js';
+import type { Database } from 'bun:sqlite';
+import { getDatabase } from '../db/database.js';
+import { getOrCreateProject, getProject } from '../db/project.js';
+import { recordWorkspace } from '../db/workspace.js';
 import {
   getCurrentWorkspacePath,
   getRepositoryIdentity,
   getUserIdentity,
+  provisionalRepositoryId,
 } from './workspace_identifier.js';
+
+function countRows(db: Database, table: 'project' | 'workspace'): number {
+  return (db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
+}
 
 describe('workspace_identifier', () => {
   let tempDir: string;
@@ -99,38 +108,171 @@ describe('workspace_identifier', () => {
     expect(identity.gitRoot).toBe(workspacePath);
   });
 
-  test('getRepositoryIdentity falls back to git root name when remote missing', async () => {
+  test('getRepositoryIdentity returns an unregistered identity for a repository without a remote', async () => {
     const repoDir = path.join(tempDir, 'NoRemoteRepo');
     await fs.mkdir(repoDir, { recursive: true });
     await $`git init`.cwd(repoDir).quiet();
+    const db = getDatabase();
+    const projectCountBefore = countRows(db, 'project');
+    const workspaceCountBefore = countRows(db, 'workspace');
 
     const identity = await getRepositoryIdentity({ cwd: repoDir });
     const workspacePath = realpathSync(repoDir);
-    const fallback = fallbackRepositoryNameFromGitRoot(workspacePath);
-    const expectedId = deriveRepositoryName(null, {
-      fallbackName: fallback,
-      uniqueSalt: workspacePath,
-    });
 
+    expect(identity.source).toBe('unregistered');
+    expect(identity.isGitRepository).toBe(true);
     expect(identity.remoteUrl).toBeNull();
-    expect(identity.repositoryId).toBe(expectedId);
+    expect(identity.gitRoot).toBe(workspacePath);
+    expect(identity.repositoryId).toBe(provisionalRepositoryId(workspacePath));
+    expect(identity.repositoryId).not.toContain('NoRemoteRepo');
+    expect(getProject(db, identity.repositoryId)).toBeNull();
+    expect(countRows(db, 'project')).toBe(projectCountBefore);
+    expect(countRows(db, 'workspace')).toBe(workspaceCountBefore);
   });
 
-  test('getRepositoryIdentity falls back to workspace name for jj repositories', async () => {
+  test('getRepositoryIdentity returns an unregistered identity for a jj repository without a project', async () => {
     const repoDir = path.join(tempDir, 'JjOnlyRepo');
     await fs.mkdir(path.join(repoDir, '.jj'), { recursive: true });
 
     const identity = await getRepositoryIdentity({ cwd: repoDir });
     const workspacePath = realpathSync(repoDir);
-    const fallback = fallbackRepositoryNameFromGitRoot(workspacePath);
-    const expectedId = deriveRepositoryName(null, {
-      fallbackName: fallback,
-      uniqueSalt: workspacePath,
+
+    expect(identity.source).toBe('unregistered');
+    expect(identity.isGitRepository).toBe(true);
+    expect(identity.remoteUrl).toBeNull();
+    expect(identity.gitRoot).toBe(workspacePath);
+  });
+
+  test('getRepositoryIdentity finds the local__ project of a repository without a remote by workspace path', async () => {
+    const repoDir = path.join(tempDir, 'RegisteredRepo');
+    await fs.mkdir(path.join(repoDir, 'nested'), { recursive: true });
+    await $`git init`.cwd(repoDir).quiet();
+    const db = getDatabase();
+    const project = getOrCreateProject(db, 'local__registered-uuid', { origin: 'created' });
+    recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath: realpathSync(repoDir),
+      workspaceType: 'standard',
     });
 
-    expect(identity.remoteUrl).toBeNull();
-    expect(identity.repositoryId).toBe(expectedId);
-    expect(identity.gitRoot).toBe(workspacePath);
+    const identity = await getRepositoryIdentity({ cwd: path.join(repoDir, 'nested') });
+
+    expect(identity).toMatchObject({
+      source: 'local',
+      projectId: project.id,
+      repositoryId: 'local__registered-uuid',
+      gitRoot: realpathSync(repoDir),
+      isGitRepository: true,
+    });
+  });
+
+  test('getRepositoryIdentity uses the workspace row for a clone with a filesystem-path remote', async () => {
+    const sourceDir = path.join(tempDir, 'SourceRepo');
+    const cloneDir = path.join(tempDir, 'CloneRepo');
+    await fs.mkdir(sourceDir, { recursive: true });
+    await fs.mkdir(cloneDir, { recursive: true });
+    await $`git init`.cwd(sourceDir).quiet();
+    await $`git init`.cwd(cloneDir).quiet();
+    await $`git remote add origin ${sourceDir}`.cwd(cloneDir).quiet();
+    const db = getDatabase();
+    const project = getOrCreateProject(db, 'local__source-uuid', { origin: 'created' });
+    recordWorkspace(db, { projectId: project.id, workspacePath: realpathSync(cloneDir) });
+
+    const identity = await getRepositoryIdentity({ cwd: cloneDir });
+
+    expect(identity.source).toBe('local');
+    expect(identity.repositoryId).toBe('local__source-uuid');
+  });
+
+  test('getRepositoryIdentity does not match a project of another kind by workspace path', async () => {
+    const repoDir = path.join(tempDir, 'RemoteOwnedRepo');
+    await fs.mkdir(repoDir, { recursive: true });
+    await $`git init`.cwd(repoDir).quiet();
+    const db = getDatabase();
+    const project = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' });
+    recordWorkspace(db, { projectId: project.id, workspacePath: realpathSync(repoDir) });
+
+    const identity = await getRepositoryIdentity({ cwd: repoDir });
+
+    expect(identity.source).toBe('unregistered');
+  });
+
+  describe('plain directories', () => {
+    function insertDirectoryProject(repositoryId: string, workspacePath: string): number {
+      const db = getDatabase();
+      const project = getOrCreateProject(db, repositoryId, {
+        origin: 'created',
+        kind: 'directory',
+      });
+      recordWorkspace(db, { projectId: project.id, workspacePath, workspaceType: 'primary' });
+      return project.id;
+    }
+
+    test('finds the directory project at cwd and from a subdirectory', async () => {
+      const notesDir = realpathSync(tempDir);
+      await fs.mkdir(path.join(notesDir, 'sub', 'deeper'), { recursive: true });
+      const projectId = insertDirectoryProject('local__notes', notesDir);
+
+      for (const cwd of [notesDir, path.join(notesDir, 'sub', 'deeper')]) {
+        const identity = await getRepositoryIdentity({ cwd });
+        expect(identity).toMatchObject({
+          source: 'local',
+          projectId,
+          repositoryId: 'local__notes',
+          gitRoot: notesDir,
+          isGitRepository: false,
+          remoteUrl: null,
+        });
+      }
+    });
+
+    test('picks the deepest of nested directory projects', async () => {
+      const outerDir = realpathSync(tempDir);
+      const innerDir = path.join(outerDir, 'inner');
+      await fs.mkdir(path.join(innerDir, 'leaf'), { recursive: true });
+      insertDirectoryProject('local__outer', outerDir);
+      const innerId = insertDirectoryProject('local__inner', innerDir);
+
+      const identity = await getRepositoryIdentity({ cwd: path.join(innerDir, 'leaf') });
+      expect(identity.source).toBe('local');
+      expect(identity.repositoryId).toBe('local__inner');
+      expect(identity.source === 'local' ? identity.projectId : null).toBe(innerId);
+
+      const outerIdentity = await getRepositoryIdentity({ cwd: outerDir });
+      expect(outerIdentity.repositoryId).toBe('local__outer');
+    });
+
+    test('a directory inside a Git repository uses the repository identity', async () => {
+      const repoDir = path.join(realpathSync(tempDir), 'repo');
+      const notesDir = path.join(repoDir, 'notes');
+      await fs.mkdir(notesDir, { recursive: true });
+      await $`git init`.cwd(repoDir).quiet();
+      await $`git remote add origin https://github.com/owner/repo.git`.cwd(repoDir).quiet();
+      insertDirectoryProject('local__notes-in-repo', notesDir);
+
+      const identity = await getRepositoryIdentity({ cwd: notesDir });
+      expect(identity.source).toBe('remote');
+      expect(identity.repositoryId).toBe('github.com__owner__repo');
+      expect(identity.gitRoot).toBe(repoDir);
+    });
+
+    test('an unrelated directory is unregistered and writes nothing', async () => {
+      const unrelatedDir = path.join(realpathSync(tempDir), 'Downloads');
+      await fs.mkdir(unrelatedDir);
+      const db = getDatabase();
+      const projectsBefore = db.prepare('SELECT * FROM project ORDER BY id').all();
+      const workspacesBefore = db.prepare('SELECT * FROM workspace ORDER BY id').all();
+
+      const identity = await getRepositoryIdentity({ cwd: unrelatedDir });
+
+      expect(identity.source).toBe('unregistered');
+      expect(identity.isGitRepository).toBe(false);
+      expect(identity.gitRoot).toBe(unrelatedDir);
+      expect(identity.repositoryId).not.toContain('Downloads');
+      expect(getProject(db, identity.repositoryId)).toBeNull();
+      expect(db.prepare('SELECT * FROM project ORDER BY id').all()).toEqual(projectsBefore);
+      expect(db.prepare('SELECT * FROM workspace ORDER BY id').all()).toEqual(workspacesBefore);
+    });
   });
 
   test('getUserIdentity prefers TIM_USER over other environment variables', () => {
