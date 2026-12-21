@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SessionData } from '$lib/types/session.js';
-  import { getPlanTaskCounts } from '$lib/remote/plan_task_counts.remote.js';
+  import { getPlanOpenFollowUpCount } from '$lib/remote/plan_task_counts.remote.js';
+  import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { formatCompactRelativeTime, formatRelativeTime } from '$lib/utils/time.js';
   import { projectChatLabel } from '$lib/utils/session_window_title.js';
@@ -36,17 +37,18 @@
   let hostLabel = $derived(session.hostId ? session.hostName || session.hostId : null);
   let needsAttention = $derived(sessionManager.hasSessionAttention(session));
   let planUuid = $derived(session.sessionInfo.planUuid);
-  let liveTaskCounts = $derived.by(() => {
-    const tasks = session.planTasks;
-    if (tasks.length === 0) return null;
-    return { done: tasks.filter((task) => task.done).length, total: tasks.length };
-  });
-  // Read the query resource instead of awaiting it, so that a row never suspends the
-  // session list while the counts load. The live plan tasks take precedence when present.
-  let queriedTaskCounts = $derived(
-    planUuid && !liveTaskCounts ? (getPlanTaskCounts({ planUuid }).current ?? null) : null
+  // The live follow-up items from the session stream take precedence over the query.
+  let liveOpenFollowUpCount = $derived(
+    session.planTasks.length > 0 ? session.planTasks.filter((task) => !task.done).length : null
   );
-  let taskCounts = $derived(liveTaskCounts ?? queriedTaskCounts);
+  // Read the query resource instead of awaiting it, so that a row never suspends the
+  // session list while the count loads.
+  let queriedOpenFollowUpCount = $derived(
+    planUuid && liveOpenFollowUpCount === null
+      ? (getPlanOpenFollowUpCount({ planUuid }).current?.open ?? 0)
+      : 0
+  );
+  let openFollowUpCount = $derived(liveOpenFollowUpCount ?? queriedOpenFollowUpCount);
   let workspaceLabel = $derived.by(() => {
     const workspacePath = session.sessionInfo.workspacePath;
     if (!workspacePath) {
@@ -126,9 +128,7 @@
         >
       {/if}
       <span class="min-w-0 flex-1 truncate">{session.sessionInfo.planTitle ?? ''}</span>
-      {#if taskCounts && taskCounts.total > 0}
-        <span class="shrink-0 tabular-nums">{taskCounts.done}/{taskCounts.total}</span>
-      {/if}
+      <OpenFollowUpsBadge count={openFollowUpCount} />
     </div>
   {:else if session.sessionInfo.linkedPrNumber != null || session.sessionInfo.linkedPrTitle}
     <div class="mt-0.5 flex min-w-0 items-center gap-1 pl-4 text-xs text-muted-foreground">

@@ -1157,7 +1157,7 @@
           issueId: issue.id,
           planUuid: linkedPlanUuid!,
         });
-        toast.success('Added review issue to plan as a task');
+        toast.success('Added review issue to plan as a follow-up item');
       },
       afterSuccess: async () => {
         await invalidateAll();

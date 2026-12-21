@@ -5,16 +5,12 @@ import { resolvePlanPathContext } from '../path_resolver.js';
 import {
   createPlanParameters,
   createPlanTool,
-  generateTasksParameters,
   getPlanParameters,
   getPlanTool,
   listReadyPlansParameters,
   listReadyPlansTool,
-  managePlanTaskParameters,
-  managePlanTaskTool,
   updatePlanDetailsParameters,
   updatePlanDetailsTool,
-  updatePlanTasksTool,
   type ToolContext,
   type ToolResult,
 } from '../tools/index.js';
@@ -23,7 +19,6 @@ type ToolCommandOptions = {
   json?: boolean;
   printSchema?: boolean;
   inputData?: unknown;
-  planIdOverride?: number;
 };
 
 type ToolHandler = {
@@ -40,17 +35,9 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     schema: createPlanParameters,
     fn: createPlanTool,
   },
-  'update-plan-tasks': {
-    schema: generateTasksParameters,
-    fn: updatePlanTasksTool,
-  },
   'update-plan-details': {
     schema: updatePlanDetailsParameters,
     fn: updatePlanDetailsTool,
-  },
-  'manage-plan-task': {
-    schema: managePlanTaskParameters,
-    fn: managePlanTaskTool,
   },
   'list-ready-plans': {
     schema: listReadyPlansParameters,
@@ -148,10 +135,7 @@ export async function handleToolCommand(
     };
 
     // Use inputData if provided, otherwise read from stdin
-    let rawInput = options.inputData ?? (await readJsonFromStdin());
-    if (options.planIdOverride !== undefined && rawInput !== null && typeof rawInput === 'object') {
-      rawInput = { ...(rawInput as Record<string, unknown>), plan: options.planIdOverride };
-    }
+    const rawInput = options.inputData ?? (await readJsonFromStdin());
     const parsedArgs = handler.schema.parse(rawInput);
     const result = await handler.fn(parsedArgs, context);
 

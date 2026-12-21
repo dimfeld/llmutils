@@ -44,7 +44,7 @@ vi.mock('$lib/stores/ui_state.svelte.js', () => ({
 }));
 
 vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
-  getPlanTaskCounts: () => Promise.resolve(null),
+  getPlanOpenFollowUpCount: () => Promise.resolve(null),
 }));
 
 vi.mock('$app/paths', () => ({

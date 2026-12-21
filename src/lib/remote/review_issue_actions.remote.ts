@@ -142,7 +142,7 @@ export const convertReviewIssueToTask = command(
           error(409, 'Review issues changed; refresh and try again');
         }
       },
-      legacyErrorMessage: 'Cannot convert review issue to task with sync-routed writes',
+      legacyErrorMessage: 'Cannot convert review issue to follow-up item with sync-routed writes',
     });
   }
 );
@@ -193,7 +193,7 @@ export const convertAllReviewIssuesToTasks = command(planUuidSchema, async ({ pl
         error(409, 'Review issues changed; refresh and try again');
       }
     },
-    legacyErrorMessage: 'Cannot convert review issues to tasks with sync-routed writes',
+    legacyErrorMessage: 'Cannot convert review issues to follow-up items with sync-routed writes',
   });
 });
 
@@ -242,7 +242,7 @@ export const deleteReviewIssue = command(reviewIssueSchema, async ({ reviewId, i
 
 function reviewIssueToTask(issue: ReviewIssueRow): ReviewFormatterIssue {
   if (issue.severity === 'note') {
-    error(400, 'Notes cannot be added to plans as tasks');
+    error(400, 'Notes cannot be added to plans as follow-up items');
   }
 
   return {
@@ -336,6 +336,6 @@ function assertReviewIssueCanBeAddedToPlanTask(
     .prepare(`SELECT 1 FROM plan_task WHERE plan_uuid = ? AND description LIKE ?`)
     .get(planUuid, `%${duplicateMarker}%`);
   if (existingTask) {
-    error(409, 'This review issue has already been converted to a task');
+    error(409, 'This review issue has already been converted to a follow-up item');
   }
 }

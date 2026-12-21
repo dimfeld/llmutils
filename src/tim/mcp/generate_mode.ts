@@ -22,55 +22,37 @@ import { loadPlansFromDb } from '../plans_db.js';
 import { findPlanFileOnDisk } from '../plans/find_plan_file.js';
 import { filterAndSortReadyPlans, formatReadyPlansAsJson } from '../ready_plans.js';
 import {
-  addPlanTaskTool,
   attachPlanArtifactParameters,
   attachPlanArtifactTool,
   createPlanTool,
-  generateTasksParameters,
   listReadyPlansParameters,
-  managePlanTaskTool,
-  managePlanTaskParameters,
   updatePlanDetailsParameters,
   updatePlanDetailsTool,
-  updatePlanTaskTool,
-  updatePlanTasksTool,
   createPlanParameters,
   getPlanParameters,
-  removePlanTaskTool,
 } from '../tools/index.js';
 import type {
-  AddPlanTaskArguments,
   AttachPlanArtifactArguments,
   CreatePlanArguments,
-  GenerateTasksArguments,
-  ManagePlanTaskArguments,
-  RemovePlanTaskArguments,
   UpdatePlanDetailsArguments,
   ToolResult,
 } from '../tools/index.js';
 import { normalizeContainerToEpic, type PlanSchema } from '../planSchema.js';
 import { isPlanPlanned } from '../plans/plan_state_utils.js';
+import { getOpenFollowUpItems } from '../plans/plan_checklist.js';
 
 export {
-  addPlanTaskParameters,
   attachPlanArtifactParameters,
   createPlanParameters,
-  generateTasksParameters,
   getPlanParameters,
   listReadyPlansParameters,
-  managePlanTaskParameters,
-  removePlanTaskParameters,
   updatePlanDetailsParameters,
 } from '../tools/schemas.js';
 export type {
-  AddPlanTaskArguments,
   AttachPlanArtifactArguments,
   CreatePlanArguments,
-  GenerateTasksArguments,
   GetPlanArguments,
   ListReadyPlansArguments,
-  ManagePlanTaskArguments,
-  RemovePlanTaskArguments,
   UpdatePlanDetailsArguments,
 } from '../tools/schemas.js';
 
@@ -390,7 +372,7 @@ If you split the plan in the Plan Split step, the child plan subagents already m
 
 ${implementationStepRules}
 
-Do not add structured tasks to the plan: do not run 'tim tools update-plan-tasks' and do not write a \`tasks:\` list. The implementation guide and the acceptance scenarios are the plan.
+Do not add structured tasks to the plan: do not write a \`tasks:\` list. The implementation guide and the acceptance scenarios are the plan.
 
 Then mark the plan planned with \`tim set ${planLabel} --planned\`.${splitNote}`,
   };
@@ -747,53 +729,8 @@ function wrapLogger(log: GenerateModeExecutionLogger, prefix: string): GenerateM
   };
 }
 
-type UpdatePlanTaskArguments = {
-  plan: number;
-  taskTitle?: string;
-  taskIndex?: number;
-  newTitle?: string;
-  newDescription?: string;
-  done?: boolean;
-};
-
 function toMcpResult(result: ToolResult): string {
   return result.text;
-}
-
-export async function mcpManagePlanTask(
-  args: ManagePlanTaskArguments,
-  context: GenerateModeRegistrationContext,
-  execContext?: { log: GenerateModeExecutionLogger }
-): Promise<string> {
-  const result = await managePlanTaskTool(args, { ...context, log: execContext?.log });
-  return toMcpResult(result);
-}
-
-export async function mcpAddPlanTask(
-  args: AddPlanTaskArguments,
-  context: GenerateModeRegistrationContext,
-  execContext?: { log: GenerateModeExecutionLogger }
-): Promise<string> {
-  const result = await addPlanTaskTool(args, { ...context, log: execContext?.log });
-  return toMcpResult(result);
-}
-
-export async function mcpRemovePlanTask(
-  args: RemovePlanTaskArguments,
-  context: GenerateModeRegistrationContext,
-  execContext?: { log: GenerateModeExecutionLogger }
-): Promise<string> {
-  const result = await removePlanTaskTool(args, { ...context, log: execContext?.log });
-  return toMcpResult(result);
-}
-
-export async function mcpUpdatePlanTask(
-  args: UpdatePlanTaskArguments,
-  context: GenerateModeRegistrationContext,
-  execContext?: { log: GenerateModeExecutionLogger }
-): Promise<string> {
-  const result = await updatePlanTaskTool(args, { ...context, log: execContext?.log });
-  return toMcpResult(result);
 }
 
 export async function mcpUpdatePlanDetails(
@@ -801,15 +738,6 @@ export async function mcpUpdatePlanDetails(
   context: GenerateModeRegistrationContext
 ): Promise<string> {
   const result = await updatePlanDetailsTool(args, context);
-  return toMcpResult(result);
-}
-
-export async function mcpUpdatePlanTasks(
-  args: GenerateTasksArguments,
-  context: GenerateModeRegistrationContext,
-  execContext: { log: GenerateModeExecutionLogger }
-): Promise<string> {
-  const result = await updatePlanTasksTool(args, { ...context, log: execContext.log });
   return toMcpResult(result);
 }
 
@@ -920,51 +848,9 @@ export function registerGenerateMode(
   // Skip tools when Claude Code plugin is present (it provides them)
   if (registerTools && !hasClaudePlugin) {
     server.addTool({
-      name: 'update-plan-tasks',
-      description:
-        'Replace the task list of a tim plan, and optionally update its title, goal, priority, and generated details. The `tasks` array becomes the new task list: pending tasks that are not in the array are removed. Completed tasks are always kept; an incoming task whose title matches a completed task (or that names it as [TASK-N], 1-based) keeps the completed version. `details` replaces only the content between the tim-generated delimiters (adding them if missing) and leaves other sections such as Research unchanged. Plan metadata (ID, parent, dependencies, issue links, status) is not changed, except that a completed plan is reopened to in_progress when the new task list has work left. Returns the plan path and the resulting task count. To add, edit, or remove a single task, use manage-plan-task instead.',
-      parameters: generateTasksParameters,
-      annotations: {
-        destructiveHint: true,
-        readOnlyHint: false,
-      },
-      execute: async (args, execContext) => {
-        try {
-          return await mcpUpdatePlanTasks(args, context, {
-            log: wrapLogger(execContext.log, '[update-plan-tasks] '),
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          throw new UserError(message);
-        }
-      },
-    });
-
-    server.addTool({
-      name: 'manage-plan-task',
-      description:
-        'Add, update, or remove one task in a tim plan. action="add" appends a new pending task to the end of the list and requires title and description. action="update" finds a task by taskTitle (case-insensitive partial match, preferred) or taskIndex (1-based) and changes only the fields you pass (title, description, done); it needs at least one of them, and it reopens a completed plan to in_progress if the plan has work left. action="remove" deletes the matched task, and the indexes of later tasks shift down by one. Returns a one-line confirmation with the task index. To replace the whole task list, use update-plan-tasks.',
-      parameters: managePlanTaskParameters,
-      annotations: {
-        destructiveHint: true,
-        readOnlyHint: false,
-      },
-      execute: async (args, execContext) => {
-        try {
-          return await mcpManagePlanTask(args, context, {
-            log: wrapLogger(execContext.log, '[manage-plan-task] '),
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          throw new UserError(message);
-        }
-      },
-    });
-
-    server.addTool({
       name: 'get-plan',
       description:
-        'Retrieve the full plan details by numeric ID. Returns the plan metadata, goal, details, tasks, and related information.',
+        'Retrieve the full plan details by numeric ID. Returns the plan metadata, goal, details, follow-up items, and related information.',
       parameters: getPlanParameters,
       annotations: {
         destructiveHint: false,
@@ -1018,7 +904,7 @@ export function registerGenerateMode(
     server.addTool({
       name: 'create-plan',
       description:
-        'Create a new pending tim plan with no tasks and return its new numeric ID and path. The IDs in parent, dependsOn, discoveredFrom, and basePlan must refer to existing plans, or the call fails. When parent is set, the new plan is also added to the parent\'s dependencies, and a completed parent is reopened to in_progress. Add tasks afterwards with update-plan-tasks or manage-plan-task. Do not use this tool as part of your internal "plan mode".',
+        'Create a new pending tim plan and return its new numeric ID and path. The IDs in parent, dependsOn, discoveredFrom, and basePlan must refer to existing plans, or the call fails. When parent is set, the new plan is also added to the parent\'s dependencies, and a completed parent is reopened to in_progress. Do not use this tool as part of your internal "plan mode".',
       parameters: createPlanParameters,
       annotations: {
         destructiveHint: true,
@@ -1065,8 +951,7 @@ export function registerGenerateMode(
         parent: plan.parent,
         dependencies: plan.dependencies,
         assignedTo: plan.assignedTo,
-        taskCount: plan.tasks?.length || 0,
-        completedTasks: plan.tasks?.filter((t) => t.done).length || 0,
+        openFollowUpCount: getOpenFollowUpItems(plan).length,
         createdAt: plan.createdAt,
         updatedAt: plan.updatedAt,
       }));
@@ -1080,7 +965,7 @@ export function registerGenerateMode(
   server.addResourceTemplate({
     uriTemplate: 'tim://plans/{planId}',
     name: 'Plan Details',
-    description: 'Full details of a specific plan including tasks and details',
+    description: 'Full details of a specific plan, including its details and follow-up items',
     mimeType: 'application/json',
     arguments: [
       {

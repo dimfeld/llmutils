@@ -3,6 +3,7 @@
   import StatusBadge from './StatusBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
   import PrStatusIndicator from './PrStatusIndicator.svelte';
+  import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
 
   let {
     plan,
@@ -72,11 +73,7 @@
     {#if plan.hasPullRequests}
       <PrStatusIndicator status={plan.prSummaryStatus} />
     {/if}
-    {#if plan.taskCounts.total > 0}
-      <span class="text-xs text-muted-foreground">
-        {plan.taskCounts.done}/{plan.taskCounts.total}
-      </span>
-    {/if}
+    <OpenFollowUpsBadge count={plan.taskCounts.total - plan.taskCounts.done} />
     {#if plan.displayStatus === 'needs_review' && plan.reviewIssueCount > 0}
       <span
         class="inline-flex items-center rounded-full bg-red-100 px-1.5 py-0.5 text-xs leading-none font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300"

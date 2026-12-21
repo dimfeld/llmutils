@@ -19,6 +19,7 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { useUIState } from '$lib/stores/ui_state.svelte.js';
   import SessionMessage from './SessionMessage.svelte';
+  import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
   import { formatMessageTimestamp } from '$lib/utils/message_formatting.js';
   import { sessionDisplayName } from '$lib/utils/session_window_title.js';
   import { summarizeHiddenToolCalls } from '$lib/utils/session_message_visibility.js';
@@ -57,7 +58,7 @@
   import { page } from '$app/state';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { getPlanTaskCounts } from '$lib/remote/plan_task_counts.remote.js';
+  import { getPlanOpenFollowUpCount } from '$lib/remote/plan_task_counts.remote.js';
   import { getPlanAttentionState } from '$lib/remote/plan_attention_state.remote.js';
   import { startAgent } from '$lib/remote/plan_actions.remote.js';
   import { createPtyTicket } from '$lib/remote/session_actions.remote.js';
@@ -300,8 +301,8 @@
   let planUuid = $derived(session.sessionInfo.planUuid);
   // A separate value, so that a new message does not parse the plan Markdown again.
   let planContent = $derived(session.planContent);
-  let taskCountsQuery = $derived(planUuid ? getPlanTaskCounts({ planUuid }) : null);
-  let taskCounts = $derived(taskCountsQuery?.current ?? null);
+  let openFollowUpQuery = $derived(planUuid ? getPlanOpenFollowUpCount({ planUuid }) : null);
+  let openFollowUpCount = $derived(openFollowUpQuery?.current?.open ?? 0);
 
   let offlinePlanUuid = $derived(session.status === 'offline' ? planUuid : null);
   let planAttentionQuery = $derived(
@@ -744,11 +745,7 @@
                 {@render planText()}
               </span>
             {/if}
-            {#if taskCounts && taskCounts.total > 0}
-              <span class="text-xs text-muted-foreground tabular-nums">
-                {taskCounts.done}/{taskCounts.total}
-              </span>
-            {/if}
+            <OpenFollowUpsBadge count={openFollowUpCount} />
           {/if}
           {#if session.sessionInfo.linkedPrNumber != null || session.sessionInfo.linkedPrUrl}
             {#snippet prText()}

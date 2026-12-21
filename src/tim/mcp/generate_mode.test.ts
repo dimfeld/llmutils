@@ -13,16 +13,11 @@ import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting } from '../db/database.js';
 import { resolvePlan } from '../plan_display.js';
 import {
-  generateTasksParameters,
   getPlanParameters,
   listReadyPlansParameters,
-  managePlanTaskParameters,
-  addPlanTaskParameters,
-  removePlanTaskParameters,
   updatePlanDetailsParameters,
   createPlanParameters,
   registerGenerateMode,
-  mcpManagePlanTask,
   loadGeneratePrompt,
   loadImplementPrompt,
   loadPlanPrompt,
@@ -31,7 +26,6 @@ import {
   type GenerateModeRegistrationContext,
 } from './generate_mode.js';
 import { mcpGetPlan } from '../commands/show.js';
-import { mcpUpdatePlanTasks } from './generate_mode.js';
 import { mcpListReadyPlans } from '../commands/ready.js';
 
 // Mock the modules at the top level
@@ -173,6 +167,25 @@ describe('tim MCP generate mode helpers', () => {
     expect(prompts.length).toBeGreaterThan(0);
     expect(resources.length).toBeGreaterThan(0);
     expect(resourceTemplates.length).toBeGreaterThan(0);
+  });
+
+  test('registerGenerateMode does not register the removed task-editing tools', () => {
+    const toolNames: string[] = [];
+    const server = {
+      addPrompt: () => {},
+      addTool: (tool: { name: string }) => {
+        toolNames.push(tool.name);
+      },
+      addResource: () => {},
+      addResourceTemplate: () => {},
+    } as any;
+
+    registerGenerateMode(server, context, { registerTools: true });
+
+    expect(toolNames).toContain('get-plan');
+    expect(toolNames).toContain('update-plan-details');
+    expect(toolNames).not.toContain('update-plan-tasks');
+    expect(toolNames).not.toContain('manage-plan-task');
   });
 
   test('planning loaders apply hobby quality and preserve production prompts', async () => {
@@ -953,44 +966,6 @@ describe('tim MCP generate mode helpers', () => {
     expect(messageText).toContain('satisfies the plan title');
   });
 
-  test('mcpUpdatePlanTasks updates plan with structured data', async () => {
-    const args = generateTasksParameters.parse({
-      plan: basePlan.id,
-      goal: 'Ship a high-quality feature',
-      details: 'Updated details about the plan.',
-      priority: 'high',
-      tasks: [
-        {
-          title: 'Implement core functionality',
-          description: 'Build the main feature',
-        },
-        {
-          title: 'Add tests',
-          description: 'Ensure coverage',
-        },
-      ],
-    });
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-    const result = await mcpUpdatePlanTasks(args, context, { log: stubLogger });
-    expect(result).toContain('Successfully updated plan');
-    expect(result).toContain('2 tasks');
-
-    // Verify the plan was actually updated
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(2);
-    expect(updated.tasks[0]?.title).toBe('Implement core functionality');
-    expect(updated.tasks[0]?.description).toBe('Build the main feature');
-    expect(updated.tasks[1]?.title).toBe('Add tests');
-    expect(updated.tasks[1]?.description).toBe('Ensure coverage');
-    expect(updated.details).toContain('Updated details about the plan.');
-    expect(updated.priority).toBe('high');
-  });
-
   test('mcpGetPlan retrieves plan details', async () => {
     const args = getPlanParameters.parse({ plan: basePlan.id });
     const result = await mcpGetPlan(args, context);
@@ -1000,578 +975,6 @@ describe('tim MCP generate mode helpers', () => {
     expect(result).toContain('Initial details about the plan.');
     expect(result).toContain('Status: done');
     expect(result).toContain('Priority: medium');
-  });
-
-  test('mcpUpdatePlanTasks adds delimiters on first update', async () => {
-    const args = generateTasksParameters.parse({
-      plan: basePlan.id,
-      details: 'First generated details.',
-      tasks: [
-        {
-          title: 'Task 1',
-          description: 'Description',
-        },
-      ],
-    });
-
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpUpdatePlanTasks(args, context, { log: stubLogger });
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.details).toContain('<!-- tim-generated-start -->');
-    expect(updated.details).toContain('<!-- tim-generated-end -->');
-    expect(updated.details).toContain('First generated details.');
-  });
-
-  test('mcpUpdatePlanTasks replaces content between delimiters on subsequent update', async () => {
-    // First update adds delimiters
-    const firstArgs = generateTasksParameters.parse({
-      plan: basePlan.id,
-      details: 'First generated details.',
-      tasks: [{ title: 'Task 1', description: 'Description' }],
-    });
-
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpUpdatePlanTasks(firstArgs, context, { log: stubLogger });
-
-    // Second update replaces content between delimiters
-    const secondArgs = generateTasksParameters.parse({
-      plan: basePlan.id,
-      details: 'Second generated details (updated).',
-      tasks: [{ title: 'Task 2', description: 'New description' }],
-    });
-
-    await mcpUpdatePlanTasks(secondArgs, context, { log: stubLogger });
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.details).toContain('<!-- tim-generated-start -->');
-    expect(updated.details).toContain('<!-- tim-generated-end -->');
-    expect(updated.details).toContain('Second generated details (updated).');
-    expect(updated.details).not.toContain('First generated details.');
-  });
-
-  test('mcpUpdatePlanTasks inserts delimiters before Research section', async () => {
-    // Set up plan with research section but no delimiters
-    const planWithResearch: PlanSchema = {
-      ...basePlan,
-      details: `Initial details about the plan.
-
-## Research
-
-### Key Findings
-- Found relevant authentication module`,
-    };
-    await writePlanFile(planPath, planWithResearch);
-
-    // Update with new generated details
-    const args = generateTasksParameters.parse({
-      plan: basePlan.id,
-      details: 'New generated details.',
-      tasks: [{ title: 'Task 1', description: 'Description' }],
-    });
-
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpUpdatePlanTasks(args, context, { log: stubLogger });
-
-    // Verify delimiters were inserted before Research section
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.details).toContain('<!-- tim-generated-start -->');
-    expect(updated.details).toContain('<!-- tim-generated-end -->');
-    expect(updated.details).toContain('New generated details.');
-    expect(updated.details).toContain('## Research');
-    expect(updated.details).toContain('Found relevant authentication module');
-
-    // Verify order: generated content comes before research
-    const generatedEndIndex = updated.details!.indexOf('<!-- tim-generated-end -->');
-    const researchIndex = updated.details!.indexOf('## Research');
-    expect(generatedEndIndex).toBeLessThan(researchIndex);
-  });
-
-  test('mcpUpdatePlanTasks preserves research section across multiple updates', async () => {
-    // Set up plan with research section
-    const planWithResearch: PlanSchema = {
-      ...basePlan,
-      details: `Initial details.
-
-## Research
-
-### Key Findings
-- Important research data that should be preserved`,
-    };
-    await writePlanFile(planPath, planWithResearch);
-
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    // First update
-    await mcpUpdatePlanTasks(
-      generateTasksParameters.parse({
-        plan: basePlan.id,
-        details: 'First update.',
-        tasks: [{ title: 'Task 1', description: 'Desc' }],
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    let updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.details).toContain('First update.');
-    expect(updated.details).toContain('## Research');
-    expect(updated.details).toContain('Important research data that should be preserved');
-
-    // Second update - research should still be preserved
-    await mcpUpdatePlanTasks(
-      generateTasksParameters.parse({
-        plan: basePlan.id,
-        details: 'Second update.',
-        tasks: [{ title: 'Task 2', description: 'Desc' }],
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.details).toContain('Second update.');
-    expect(updated.details).not.toContain('First update.');
-    expect(updated.details).toContain('## Research');
-    expect(updated.details).toContain('Important research data that should be preserved');
-  });
-
-  // Tests for unified mcpManagePlanTask function
-  test('mcpManagePlanTask with action=add creates task with metadata', async () => {
-    const args = managePlanTaskParameters.parse({
-      plan: basePlan.id,
-      action: 'add',
-      title: 'Investigate issue',
-      description: 'Reproduce the bug and identify the failing component.',
-      files: ['src/issues.ts'],
-      docs: ['docs/triage.md'],
-    });
-
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    const result = await mcpManagePlanTask(args, context, { log: stubLogger });
-    expect(result).toContain('Added task "Investigate issue"');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    const task = updated.tasks[0];
-    expect(task?.title).toBe('Investigate issue');
-    expect(task?.description).toContain('Reproduce the bug');
-    expect(task?.done).toBeFalsy();
-  });
-
-  test('mcpManagePlanTask with action=remove deletes by title and reports shifts', async () => {
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'First Task',
-        description: 'Initial task',
-      }),
-      context,
-      { log: stubLogger }
-    );
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Follow-up Task',
-        description: 'Secondary task',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    const result = await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'remove',
-        taskTitle: 'first',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    expect(result).toContain('Removed task "First Task"');
-    expect(result).toContain('have shifted');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    expect(updated.tasks[0]?.title).toBe('Follow-up Task');
-  });
-
-  test('mcpManagePlanTask with action=remove errors on missing selectors', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Existing Task',
-        description: 'Something to remove',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'remove',
-        }),
-        context
-      )
-    ).rejects.toThrow('Provide either taskTitle or taskIndex to remove a task.');
-  });
-
-  test('mcpManagePlanTask with action=update modifies task title by title selector', async () => {
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Original Task',
-        description: 'Original description',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    const result = await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'update',
-        taskTitle: 'original',
-        title: 'Updated Task Title',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    expect(result).toContain('Updated task "Original Task"');
-    expect(result).toContain('title to "Updated Task Title"');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    expect(updated.tasks[0]?.title).toBe('Updated Task Title');
-    expect(updated.tasks[0]?.description).toBe('Original description');
-  });
-
-  test('mcpManagePlanTask with action=update modifies description by index', async () => {
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task Title',
-        description: 'Original description',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    const result = await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'update',
-        taskIndex: 1, // 1-based index
-        description: 'Updated description with more details',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    expect(result).toContain('Updated task "Task Title"');
-    expect(result).toContain('description');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    expect(updated.tasks[0]?.title).toBe('Task Title');
-    expect(updated.tasks[0]?.description).toBe('Updated description with more details');
-  });
-
-  test('mcpManagePlanTask with action=update modifies done status', async () => {
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task to Complete',
-        description: 'Task description',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    const result = await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'update',
-        taskTitle: 'complete',
-        done: true,
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    expect(result).toContain('Updated task "Task to Complete"');
-    expect(result).toContain('done status to true');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    expect(updated.tasks[0]?.done).toBeTruthy();
-  });
-
-  test('mcpManagePlanTask with action=update modifies multiple fields at once', async () => {
-    const stubLogger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Multi-update Task',
-        description: 'Original description',
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    const result = await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'update',
-        taskIndex: 1, // 1-based index
-        title: 'Updated Title',
-        description: 'Updated description',
-        done: true,
-      }),
-      context,
-      { log: stubLogger }
-    );
-
-    expect(result).toContain('Updated task "Multi-update Task"');
-    expect(result).toContain('title to "Updated Title"');
-    expect(result).toContain('description');
-    expect(result).toContain('done status to true');
-
-    const updated = await readPlanFile(getMaterializedPlanPath(tmpDir, basePlan.id));
-    expect(updated.tasks).toHaveLength(1);
-    expect(updated.tasks[0]?.title).toBe('Updated Title');
-    expect(updated.tasks[0]?.description).toBe('Updated description');
-    expect(updated.tasks[0]?.done).toBeTruthy();
-  });
-
-  test('mcpManagePlanTask with action=update errors when no update fields provided', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          taskIndex: 1, // 1-based index
-        }),
-        context
-      )
-    ).rejects.toThrow(
-      'At least one of newTitle, newDescription, or done must be provided to update a task.'
-    );
-  });
-
-  test('mcpManagePlanTask with action=update errors when task title not found', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Existing Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          taskTitle: 'nonexistent',
-          title: 'Updated',
-        }),
-        context
-      )
-    ).rejects.toThrow('No task found with title containing "nonexistent"');
-  });
-
-  test('mcpManagePlanTask with action=update errors when index out of bounds', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          taskIndex: 5,
-          title: 'Updated',
-        }),
-        context
-      )
-    ).rejects.toThrow('Task index 5 is out of bounds');
-  });
-
-  test('mcpManagePlanTask with action=update errors on empty title', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          taskIndex: 1, // 1-based index
-          title: '   ',
-        }),
-        context
-      )
-    ).rejects.toThrow('New task title cannot be empty');
-  });
-
-  test('mcpManagePlanTask with action=update errors on empty description', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          taskIndex: 1, // 1-based index
-          description: '   ',
-        }),
-        context
-      )
-    ).rejects.toThrow('New task description cannot be empty');
-  });
-
-  test('mcpManagePlanTask with action=update errors on missing selectors', async () => {
-    await mcpManagePlanTask(
-      managePlanTaskParameters.parse({
-        plan: basePlan.id,
-        action: 'add',
-        title: 'Task',
-        description: 'Description',
-      }),
-      context
-    );
-
-    await expect(
-      mcpManagePlanTask(
-        managePlanTaskParameters.parse({
-          plan: basePlan.id,
-          action: 'update',
-          title: 'Updated',
-        }),
-        context
-      )
-    ).rejects.toThrow('Provide either taskTitle or taskIndex to update a task');
-  });
-
-  test('mcpManagePlanTask with action=add errors when title or description missing', async () => {
-    const args = managePlanTaskParameters.parse({
-      plan: basePlan.id,
-      action: 'add',
-      title: 'Only Title',
-      // description is missing
-    });
-
-    await expect(mcpManagePlanTask(args, context)).rejects.toThrow(
-      'title and description are required for add action'
-    );
   });
 });
 
@@ -2786,6 +2189,13 @@ describe('MCP Resources', () => {
   }
 
   describe('tim://plans/list', () => {
+    async function loadPlanList(): Promise<Array<Record<string, unknown>>> {
+      const { resources } = registerResources();
+      const resource = resources.find((entry) => entry.uri === 'tim://plans/list');
+      const payload = await resource!.load();
+      return JSON.parse(payload.text) as Array<Record<string, unknown>>;
+    }
+
     test('includes DB-only plans via the registered resource', async () => {
       await writePlanToDb(
         {
@@ -2800,23 +2210,20 @@ describe('MCP Resources', () => {
         { cwdForIdentity: tmpDir }
       );
 
-      const { resources } = registerResources();
-      const resource = resources.find((entry) => entry.uri === 'tim://plans/list');
-      const payload = await resource!.load();
-      const parsed = JSON.parse(payload.text);
+      const parsed = await loadPlanList();
 
       expect(parsed).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             id: 11,
             title: 'DB Only Plan',
-            taskCount: 1,
+            openFollowUpCount: 1,
           }),
         ])
       );
     });
 
-    test('returns all plans with summaries', async () => {
+    test('returns plan summaries with open follow-up counts', async () => {
       await createPlan({
         id: 5,
         title: 'Dependency Plan',
@@ -2832,180 +2239,52 @@ describe('MCP Resources', () => {
         status: 'pending',
         priority: 'high',
         tasks: [
-          { title: 'Task 1', description: 'Do task', done: false },
-          { title: 'Task 2', description: 'Do task', done: true },
+          { title: 'Item 1', description: 'Open item', done: false },
+          { title: 'Item 2', description: 'Done item', done: true },
+          { title: 'Item 3', description: 'Another open item', done: false },
         ],
         dependencies: [5],
         assignedTo: 'alice',
         createdAt: '2025-01-15T10:00:00Z',
-        updatedAt: '2025-01-20T10:00:00Z',
       });
 
       await createPlan({
         id: 2,
         title: 'Plan 2',
         goal: 'Goal 2',
-        status: 'done',
+        status: 'pending',
         priority: 'low',
         tasks: [],
         dependencies: [],
-        createdAt: '2025-01-16T10:00:00Z',
-        updatedAt: '2025-01-21T10:00:00Z',
       });
 
-      const { plans } = await loadPlansForRepo(tmpDir);
+      const parsed = await loadPlanList();
+      expect(parsed).toHaveLength(3);
 
-      const planList = Array.from(plans.values()).map((plan) => ({
-        id: plan.id,
-        title: plan.title,
-        goal: plan.goal,
-        status: plan.status,
-        priority: plan.priority,
-        parent: plan.parent,
-        dependencies: plan.dependencies,
-        assignedTo: plan.assignedTo,
-        taskCount: plan.tasks?.length || 0,
-        completedTasks: plan.tasks?.filter((t) => t.done).length || 0,
-        createdAt: plan.createdAt,
-        updatedAt: plan.updatedAt,
-      }));
-
-      expect(planList).toHaveLength(3);
-
-      const plan1 = planList.find((p) => p.id === 1);
-      expect(plan1).toBeDefined();
-      expect(plan1?.title).toBe('Plan 1');
-      expect(plan1?.goal).toBe('Goal 1');
-      expect(plan1?.status).toBe('pending');
-      expect(plan1?.priority).toBe('high');
-      expect(plan1?.taskCount).toBe(2);
-      expect(plan1?.completedTasks).toBe(1);
-      expect(plan1?.dependencies).toEqual([5]);
-      expect(plan1?.assignedTo).toBe('alice');
-
-      const plan2 = planList.find((p) => p.id === 2);
-      expect(plan2).toBeDefined();
-      expect(plan2?.title).toBe('Plan 2');
-      expect(plan2?.status).toBe('done');
-      expect(plan2?.taskCount).toBe(0);
-    });
-
-    test('returns valid JSON', async () => {
-      await createPlan({
-        id: 1,
-        title: 'Test Plan',
+      const plan1 = parsed.find((plan) => plan.id === 1);
+      expect(plan1).toMatchObject({
+        title: 'Plan 1',
+        goal: 'Goal 1',
         status: 'pending',
-        tasks: [],
-        dependencies: [],
+        priority: 'high',
+        dependencies: [5],
+        assignedTo: 'alice',
+        createdAt: '2025-01-15T10:00:00Z',
+        openFollowUpCount: 2,
       });
+      expect(plan1?.updatedAt).toBeDefined();
 
-      const { plans } = await loadPlansForRepo(tmpDir);
+      const plan2 = parsed.find((plan) => plan.id === 2);
+      expect(plan2).toMatchObject({ title: 'Plan 2', openFollowUpCount: 0 });
 
-      const planList = Array.from(plans.values()).map((plan) => ({
-        id: plan.id,
-        title: plan.title,
-        goal: plan.goal,
-        status: plan.status,
-        priority: plan.priority,
-        parent: plan.parent,
-        dependencies: plan.dependencies,
-        assignedTo: plan.assignedTo,
-        taskCount: plan.tasks?.length || 0,
-        completedTasks: plan.tasks?.filter((t) => t.done).length || 0,
-        createdAt: plan.createdAt,
-        updatedAt: plan.updatedAt,
-      }));
-
-      const jsonOutput = JSON.stringify(planList, null, 2);
-      expect(() => JSON.parse(jsonOutput)).not.toThrow();
-
-      const parsed = JSON.parse(jsonOutput);
-      expect(Array.isArray(parsed)).toBe(true);
-      expect(parsed).toHaveLength(1);
+      for (const plan of parsed) {
+        expect(plan).not.toHaveProperty('taskCount');
+        expect(plan).not.toHaveProperty('completedTasks');
+      }
     });
 
     test('returns empty array for no plans', async () => {
-      const { plans } = await loadPlansForRepo(tmpDir);
-
-      const planList = Array.from(plans.values());
-      expect(planList).toHaveLength(0);
-
-      const jsonOutput = JSON.stringify(planList, null, 2);
-      const parsed = JSON.parse(jsonOutput);
-      expect(Array.isArray(parsed)).toBe(true);
-      expect(parsed).toHaveLength(0);
-    });
-
-    test('includes all required fields', async () => {
-      await createPlan({
-        id: 5,
-        title: 'Dependency 5',
-        status: 'done',
-        tasks: [],
-        dependencies: [],
-      });
-      await createPlan({
-        id: 7,
-        title: 'Dependency 7',
-        status: 'done',
-        tasks: [],
-        dependencies: [],
-      });
-      await createPlan({
-        id: 10,
-        title: 'Parent 10',
-        status: 'pending',
-        tasks: [],
-        dependencies: [],
-      });
-
-      await createPlan({
-        id: 1,
-        title: 'Complete Plan',
-        goal: 'Test Goal',
-        status: 'in_progress',
-        priority: 'urgent',
-        parent: 10,
-        tasks: [
-          { title: 'Task 1', description: 'Do task', done: false },
-          { title: 'Task 2', description: 'Do task', done: true },
-        ],
-        dependencies: [5, 7],
-        assignedTo: 'bob',
-        createdAt: '2025-01-15T10:00:00Z',
-      });
-
-      const { plans } = await loadPlansForRepo(tmpDir);
-
-      const planList = Array.from(plans.values()).map((plan) => ({
-        id: plan.id,
-        title: plan.title,
-        goal: plan.goal,
-        status: plan.status,
-        priority: plan.priority,
-        parent: plan.parent,
-        dependencies: plan.dependencies,
-        assignedTo: plan.assignedTo,
-        taskCount: plan.tasks?.length || 0,
-        completedTasks: plan.tasks?.filter((t) => t.done).length || 0,
-        createdAt: plan.createdAt,
-        updatedAt: plan.updatedAt,
-      }));
-
-      const plan = planList[0];
-      expect(plan).toBeDefined();
-      expect(plan?.id).toBe(1);
-      expect(plan?.title).toBe('Complete Plan');
-      expect(plan?.goal).toBe('Test Goal');
-      expect(plan?.status).toBe('in_progress');
-      expect(plan?.priority).toBe('urgent');
-      expect(plan?.parent).toBe(10);
-      expect(plan?.dependencies).toEqual([5, 7]);
-      expect(plan?.assignedTo).toBe('bob');
-      expect(plan?.taskCount).toBe(2);
-      expect(plan?.completedTasks).toBe(1);
-      expect(plan?.createdAt).toBe('2025-01-15T10:00:00Z');
-      expect(plan?.updatedAt).toBeDefined(); // updatedAt is automatically set by writePlanFile
+      expect(await loadPlanList()).toEqual([]);
     });
   });
 
@@ -3340,12 +2619,8 @@ describe('MCP Resources', () => {
 describe('MCP tool schema JSON Schema compatibility', () => {
   test('all tool parameter schemas can be converted to JSON Schema', () => {
     const schemas = {
-      addPlanTaskParameters,
-      removePlanTaskParameters,
-      generateTasksParameters,
       getPlanParameters,
       updatePlanDetailsParameters,
-      managePlanTaskParameters,
       listReadyPlansParameters,
       createPlanParameters,
     };
@@ -3366,12 +2641,8 @@ describe('MCP tool schema JSON Schema compatibility', () => {
 
   test('each tool schema converts to valid JSON Schema structure', () => {
     const schemas = [
-      { name: 'addPlanTaskParameters', schema: addPlanTaskParameters },
-      { name: 'removePlanTaskParameters', schema: removePlanTaskParameters },
-      { name: 'generateTasksParameters', schema: generateTasksParameters },
       { name: 'getPlanParameters', schema: getPlanParameters },
       { name: 'updatePlanDetailsParameters', schema: updatePlanDetailsParameters },
-      { name: 'managePlanTaskParameters', schema: managePlanTaskParameters },
       { name: 'listReadyPlansParameters', schema: listReadyPlansParameters },
       { name: 'createPlanParameters', schema: createPlanParameters },
     ];

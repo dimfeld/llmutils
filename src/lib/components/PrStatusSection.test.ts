@@ -805,7 +805,7 @@ describe('PrStatusSection', () => {
     expect(body).toContain('href="https://github.com/owner/repo/pull/42#discussion_r7002"');
     expect(body).toContain('src/a.ts:3');
     expect(body).toContain('Copy');
-    expect(body).toContain('Convert to Task');
+    expect(body).toContain('Convert to Follow-up');
     expect(body).toContain('Fix Unresolved');
   });
 
@@ -830,7 +830,7 @@ describe('PrStatusSection', () => {
       prStatuses: [detail],
     });
 
-    expect(body).toContain('Convert to Task');
+    expect(body).toContain('Convert to Follow-up');
     expect(body).toContain('Fix Unresolved');
   });
 

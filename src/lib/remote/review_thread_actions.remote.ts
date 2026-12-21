@@ -150,7 +150,8 @@ export const convertThreadToTask = command(
           }
           assertThreadCanBeConvertedToTask(db, latestPlan, prStatusId, threadId);
         },
-        legacyErrorMessage: 'Cannot convert review thread to task with sync-routed writes',
+        legacyErrorMessage:
+          'Cannot convert review thread to follow-up item with sync-routed writes',
       }
     );
   }
@@ -194,14 +195,14 @@ function assertThreadCanBeConvertedToTask(
   }
 
   if (threadRow.is_resolved) {
-    error(400, 'Cannot convert a resolved thread to a task');
+    error(400, 'Cannot convert a resolved thread to a follow-up item');
   }
 
   const existingTask = db
     .prepare(`SELECT 1 FROM plan_task WHERE plan_uuid = ? AND description LIKE ?`)
     .get(plan.uuid, `%[source:review-thread:${threadId}]%`);
   if (existingTask) {
-    error(409, 'This thread has already been converted to a task');
+    error(409, 'This thread has already been converted to a follow-up item');
   }
 
   return threadRow;

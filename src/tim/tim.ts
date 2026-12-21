@@ -63,9 +63,7 @@ import { isDeferSignalExit, isShuttingDown, setShuttingDown } from './shutdown_s
 import {
   getPlanParameters,
   createPlanParameters,
-  generateTasksParameters,
   updatePlanDetailsParameters,
-  managePlanTaskParameters,
   listReadyPlansParameters,
 } from './tools/schemas.js';
 import { parseOptionalPlanIdFromCliArg, parsePlanIdFromCliArg } from './plans.js';
@@ -321,47 +319,6 @@ toolsCommand
   });
 
 toolsCommand
-  .command('update-plan-tasks [planId]')
-  .description('Update plan tasks and details (reads JSON from stdin unless --tasks is provided)')
-  .option('--json', 'Output as structured JSON')
-  .option('--print-schema', 'Print the input JSON schema and exit')
-  .option('--tasks <json>', 'JSON array of tasks (alternative to stdin)')
-  .addHelpText('after', formatSchemaHelp(generateTasksParameters))
-  .action(async (planIdArg, options, command) => {
-    const { handleToolCommand } = await import('./commands/tools.js');
-
-    const planId = parseOptionalPlanIdFromCliArg(planIdArg);
-
-    if (planId !== undefined && options.tasks) {
-      let tasksArray;
-      try {
-        tasksArray = JSON.parse(options.tasks);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`Error: Invalid JSON in --tasks option: ${message}`);
-        process.exit(1);
-      }
-
-      if (!Array.isArray(tasksArray)) {
-        console.error('Error: --tasks must be a JSON array');
-        process.exit(1);
-      }
-
-      options.inputData = {
-        plan: planId,
-        tasks: tasksArray,
-      };
-    } else if (options.tasks && planId === undefined) {
-      console.error('Error: --tasks requires a plan ID positional argument or stdin input');
-      process.exit(1);
-    } else if (planId !== undefined) {
-      options.planIdOverride = planId;
-    }
-
-    await handleToolCommand('update-plan-tasks', options, command).catch(handleCommandError);
-  });
-
-toolsCommand
   .command('update-plan-details')
   .description('Update plan details within generated section (reads JSON from stdin)')
   .option('--json', 'Output as structured JSON')
@@ -370,17 +327,6 @@ toolsCommand
   .action(async (options, command) => {
     const { handleToolCommand } = await import('./commands/tools.js');
     await handleToolCommand('update-plan-details', options, command).catch(handleCommandError);
-  });
-
-toolsCommand
-  .command('manage-plan-task')
-  .description('Add, update, or remove a plan task (reads JSON from stdin)')
-  .option('--json', 'Output as structured JSON')
-  .option('--print-schema', 'Print the input JSON schema and exit')
-  .addHelpText('after', formatSchemaHelp(managePlanTaskParameters))
-  .action(async (options, command) => {
-    const { handleToolCommand } = await import('./commands/tools.js');
-    await handleToolCommand('manage-plan-task', options, command).catch(handleCommandError);
   });
 
 toolsCommand

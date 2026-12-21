@@ -70,7 +70,7 @@ Use `--dry-run` to inspect the files before writing them.
 
 In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project.
 
-Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued non-epic plans that are runnable (planned or simple). Task done counts do not matter. Queuing refuses epics, plans in a work-complete status, and plans that are not planned or simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
+Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued non-epic plans that are runnable (planned or simple). Follow-up item done counts do not matter. Queuing refuses epics, plans in a work-complete status, and plans that are not planned or simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
 
 Set `generate.queueWhenDone: true` in the project config to queue generated plans by default. You can still use `--queue` to queue a plan when this setting is off.
 
@@ -695,11 +695,11 @@ The main workflow is:
 
 4. **Run the agent**
 
-   Click **Run Agent**. The agent executes tasks in a locked workspace, runs verification and review steps, marks completed tasks, and may add follow-up tasks if review finds issues. The live transcript appears in **Sessions**, and the plan pane updates as tasks change.
+   Click **Run Agent**. The agent implements the whole plan from its details in a locked workspace, runs verification and review steps, and may add follow-up items if review finds issues. It marks each follow-up item done when it addresses it, and runs `tim mark-complete` when the work is complete. The live transcript appears in **Sessions**. The plan pane shows the plan and its follow-up items, and plan and session rows show an "N open follow-ups" badge while items are open.
 
 5. **Review the result**
 
-   Completed implementation work usually lands in `needs_review`. Review the generated summary, review issues, linked PR status, and any unresolved PR review threads. Convert review issues or PR threads into plan tasks when more work is needed.
+   Completed implementation work usually lands in `needs_review`. Review the generated summary, review issues, linked PR status, and any unresolved PR review threads. Convert review issues or PR threads into follow-up items when more work is needed.
 
 6. **Finish**
 
@@ -717,7 +717,7 @@ Useful web actions:
 
 - Link or view PR status from a plan detail page.
 - Use **Full Refresh from GitHub API** when webhook data is missing or stale.
-- Expand unresolved PR review threads and reply, resolve, or convert them to plan tasks.
+- Expand unresolved PR review threads and reply, resolve, or convert them to follow-up items.
 - Use **Fix Unresolved** to spawn an unattended `tim pr fix` session for review thread cleanup. The session does not ask you questions. It leaves the threads that need your decision unresolved, and the **Decisions** section of the Shepherd page shows them.
 - Use **Address Requested Changes** to spawn an unattended `tim pr fix` session when a reviewer still requests changes on your own open PR but no review thread is unresolved. The session uses the resolved threads and the reviews to find what is left. The shepherd bot never starts this session by itself, because the PR can stay in this state until the reviewer reviews it again.
 - Use **Fix CI** to spawn `tim pr fix-ci` when the required checks of your own PR fail. The button is in the Check Runs section of the PR detail page and in the plan detail page's PR section; it is hidden for PRs you did not author and for PRs whose required checks pass.
@@ -874,7 +874,7 @@ The sessions that start from the web UI or from the shepherd bot are unattended:
 
 `tim chat` and `tim proof` give the agent a `ShowImage` tool, on both the Claude and the Codex executors. The agent calls it with the absolute path to an image file (PNG, JPEG, GIF, WebP, AVIF, BMP, or SVG, up to 25 MiB) and an optional caption, and the image shows in the session transcript in the web UI. Tim copies the image into `~/.cache/tim/session-images/` when the agent calls the tool, so the image stays visible after the agent changes or deletes the original file. Copies older than two days are deleted the next time an agent shows an image. On the Codex executor, the tool needs the app server's dynamic tools; when the Codex CLI does not support them, the session continues without the tool.
 
-`tim pr fix --pr <pr-url-or-number>` runs the same review-thread fixing flow **without a linked plan**, against any PR in the current repository. It builds a Pull Request Context prompt (no plan context) and instructs the agent not to touch plan files, tasks, status, or assignments. The numeric positional form (`tim pr fix 123`) still means plan ID 123 — PR numbers must be passed via `--pr` (URL-like positionals are also accepted). Unlike `tim review`, `pr fix` requires a PR because its source material is unresolved GitHub review threads, so `--current`/`--branch` are rejected with a pointer to `tim review`. No-plan PR fix always prepares a managed workspace on the PR head branch (it never switches your current checkout or runs detached) and fails clearly for fork PRs whose head branch is not present on `origin`. The PR detail page's **Fix Unresolved** action launches this no-plan flow for your own PRs with unresolved threads even when no plan is linked, and running sessions are labeled by PR identity.
+`tim pr fix --pr <pr-url-or-number>` runs the same review-thread fixing flow **without a linked plan**, against any PR in the current repository. It builds a Pull Request Context prompt (no plan context) and instructs the agent not to touch plan files, follow-up items, status, or assignments. The numeric positional form (`tim pr fix 123`) still means plan ID 123 — PR numbers must be passed via `--pr` (URL-like positionals are also accepted). Unlike `tim review`, `pr fix` requires a PR because its source material is unresolved GitHub review threads, so `--current`/`--branch` are rejected with a pointer to `tim review`. No-plan PR fix always prepares a managed workspace on the PR head branch (it never switches your current checkout or runs detached) and fails clearly for fork PRs whose head branch is not present on `origin`. The PR detail page's **Fix Unresolved** action launches this no-plan flow for your own PRs with unresolved threads even when no plan is linked, and running sessions are labeled by PR identity.
 
 ```yaml
 prFix:
@@ -1128,7 +1128,7 @@ tim sync                                 # Save edits of all materialized plan f
 
 `tim ready` shows all ready plans. It marks each plan that is active in a locked workspace. A plan is active in a workspace only while that workspace is locked for the plan; tim does not keep a plan assigned to a workspace after the lock ends. `tim ready --user <name>`, `tim list --user <name>`, and `tim list --mine` filter on the `assignedTo` field of the plan. See [Multi-Workspace Workflows](docs/multi-workspace-workflow.md).
 
-A plan is **planned** when it is ready to run without generation. Generation marks a plan planned, and you can mark it with `tim set <id> --planned` or `tim add "..." --planned`. A plan that has tasks always counts as planned. A plan that is not planned needs `tim generate` first, unless it is simple. `tim show` and `tim ready` show the planned state.
+A plan is **planned** when it is ready to run without generation. Generation marks a plan planned, and you can mark it with `tim set <id> --planned` or `tim add "..." --planned`. A legacy plan that has tasks (follow-up items) always counts as planned. A plan that is not planned needs `tim generate` first, unless it is simple. `tim show` and `tim ready` show the planned state.
 
 If the same text also changed in the database, for example in the web UI, `tim sync` and the commands that save the file first (such as `tim set`) stop with an error. The error names the field that conflicts. No edit is applied, and your file stays as it is. Put the original text back at that place and run the command again, or use `tim sync <planId> --force` to replace the plan in the database with your file.
 
@@ -1180,8 +1180,7 @@ Adding a follow-up item clears the plan's `structuralReviewAt` marker. This mark
 records that the standalone structural review pass already ran for the plan at its
 completed state. Pass `--review` to keep the marker when the new item is review
 cleanup and not new scope. tim also keeps the marker when the title starts with
-`Address Review Feedback:` or `Address review:`. The MCP add-task tool takes the
-same signal through its `reviewFollowUp` parameter.
+`Address Review Feedback:` or `Address review:`.
 
 The old commands `tim add-task`, `tim set-task-done`, and `tim remove-task` are
 hidden aliases of the `tim follow-up` commands. They stay available for older
@@ -1201,7 +1200,7 @@ To set a completed plan aside for later review, use **Defer review** on its deta
 This sets `review_deferred` and removes the plan from Active Work and the default CLI list.
 Find these plans with the **Review deferred** filter in the Plans tab. Select **Resume review**
 to return a plan to `needs_review`. The status is also available in the metadata edit form.
-Tasks, review findings, and PR links are preserved. Implementation remains complete for dependency
+Follow-up items, review findings, and PR links are preserved. Implementation remains complete for dependency
 checks, but review remains unfinished. PR status checks continue while review is deferred.
 
 ```bash
@@ -1410,7 +1409,7 @@ orchestratorInstructionMode: delegated
 
 - `detailed` (the default) assumes the orchestrator is the stronger model. It tells the orchestrator to name the
   files, required behavior, constraints, and verification steps for each subagent.
-- `delegated` assumes the subagents are capable. The orchestrator points them at the plan tasks and the expected
+- `delegated` assumes the subagents are capable. The orchestrator points them at the plan details and the expected
   outcome, passes along what they cannot discover themselves (decisions already made, constraints from earlier
   phases, accepted review findings), and leaves the files, approach, and verification to them.
 
@@ -1644,7 +1643,7 @@ When failures remain in `tim agent`, the plan gets the status `needs_review`, an
 
 When a proof fix session changed the code, the final review also runs for a plan that the agent completed in one iteration. `--no-final-review` turns it off.
 
-When final review saves open findings or proof failures remain, the plan stays in `needs_review`. The agent still creates a PR according to the project settings. When the final review adds tasks and you stop the agent, the plan has open tasks. Then the agent does not create a PR and does not request the draft preparation, also when proof failures remain. If the project normally sets completed plans to `done`, `prCreation.autoCreatePr: done` also applies to this run.
+When final review saves open findings or proof failures remain, the plan stays in `needs_review`. The agent still creates a PR according to the project settings. When the final review adds follow-up items and you stop the agent, the plan has open follow-up items. Then the agent does not create a PR and does not request the draft preparation, also when proof failures remain. If the project normally sets completed plans to `done`, `prCreation.autoCreatePr: done` also applies to this run.
 
 You can run proof again at any time. tim clears `.tim/proofs` before the run, and replaces the earlier proof artifacts (marked with a `tim-proof:` prefix) only after it saved the new result and attached the new files. If no check finished, the earlier artifacts stay. If the executor stops with an error, tim still saves the result and `tim proof` exits with an error. A **Failed** result is a completed run, so `tim proof` exits with 0. Files that are larger than the 100 MB artifact limit are skipped with a warning. `.tim/proofs` is in the tim-managed `.tim/.gitignore`.
 

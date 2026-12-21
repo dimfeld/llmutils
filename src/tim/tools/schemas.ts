@@ -1,94 +1,5 @@
 import * as z from 'zod/v4';
-import { parsePlanIdFromCliArg } from '../plans.js';
 import { prioritySchema } from '../planSchema.js';
-
-// Simplified task schema for tool parameters
-// Accepts either 'description', 'detail', or 'details' for task detail for compatibility
-const taskSchema = z
-  .object({
-    title: z.string().describe('Short title for the task'),
-    description: z.string().optional().describe('Detailed description of what needs to be done'),
-    // Coding agents often try to use detail/details instead of description. Eventually I might switch
-    // over but for now we just allow these aliases to pass here.
-    detail: z.string().optional().describe('Alias for description'),
-    details: z.string().optional().describe('Alias for description'),
-    done: z.boolean().optional().describe('Whether this task is completed (default: false)'),
-  })
-  .refine(
-    (task) =>
-      task.description !== undefined || task.detail !== undefined || task.details !== undefined,
-    {
-      message: 'Either description, detail, or details must be provided',
-    }
-  );
-
-const numericPlanIdSchema = z
-  .union([
-    z.number().int().positive(),
-    z.string().refine(
-      (value) => {
-        try {
-          parsePlanIdFromCliArg(value);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      {
-        message: 'Expected a positive numeric plan ID',
-      }
-    ),
-  ])
-  .transform((value) => (typeof value === 'number' ? value : parsePlanIdFromCliArg(value)))
-  .describe('Numeric plan ID');
-
-export const addPlanTaskParameters = z
-  .object({
-    plan: z.number().int().positive().describe('Numeric plan ID'),
-    title: z.string().min(1, 'Task title cannot be empty.').describe('Task title to add'),
-    description: z
-      .string()
-      .min(1, 'Task description cannot be empty.')
-      .describe('Detailed description for the new task'),
-    reviewFollowUp: z
-      .boolean()
-      .optional()
-      .describe('Preserve the structural-review marker because this task is review follow-up work'),
-  })
-  .describe('Add a task to a plan');
-
-export const removePlanTaskParameters = z
-  .object({
-    plan: z.number().int().positive().describe('Numeric plan ID'),
-    taskTitle: z
-      .string()
-      .optional()
-      .describe('Task title to search for (partial match, case-insensitive).'),
-    taskIndex: z.number().int().positive().optional().describe('Task index (1-based) to remove.'),
-  })
-  .superRefine((value, ctx) => {
-    if (value.taskTitle === undefined && value.taskIndex === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Provide either taskTitle or taskIndex to remove a task.',
-        path: ['taskTitle'],
-      });
-    }
-  })
-  .describe('Remove a task from a plan');
-
-export const generateTasksParameters = z
-  .object({
-    plan: numericPlanIdSchema,
-    title: z.string().optional().describe('Plan title'),
-    goal: z.string().optional().describe('High-level goal of the plan'),
-    details: z.string().optional().describe('Additional details about the plan in markdown format'),
-    priority: prioritySchema.optional().describe('Priority level for the plan'),
-    tasks: z.array(taskSchema).describe('List of tasks to be completed'),
-  })
-  .describe('Update a plan file with generated tasks and details');
-
-export type GenerateTasksArguments = z.infer<typeof generateTasksParameters>;
 
 export const getPlanParameters = z
   .object({
@@ -127,39 +38,6 @@ export const updatePlanDetailsParameters = z
   .describe('Update plan details within the delimiter-bounded generated section');
 
 export type UpdatePlanDetailsArguments = z.infer<typeof updatePlanDetailsParameters>;
-
-export const managePlanTaskParameters = z
-  .object({
-    plan: z.number().int().positive().describe('Numeric plan ID'),
-    action: z.enum(['add', 'update', 'remove']).describe('Action to perform on the task'),
-    // Task identification (for update and remove)
-    taskTitle: z
-      .string()
-      .optional()
-      .describe(
-        'Task title to search for (partial match, case-insensitive). Preferred over taskIndex.'
-      ),
-    taskIndex: z
-      .number()
-      .int()
-      .positive()
-      .optional()
-      .describe('Task index (1-based). Prefer using taskTitle'),
-    // Task creation/update fields
-    title: z.string().optional().describe('Task title (required for add, optional for update)'),
-    description: z
-      .string()
-      .optional()
-      .describe('Task description (required for add, optional for update)'),
-    reviewFollowUp: z
-      .boolean()
-      .optional()
-      .describe('For add: preserve the structural-review marker for review follow-up work'),
-    done: z.boolean().optional().describe('Mark task as done or not done (update only)'),
-  })
-  .describe('Manage tasks in a plan: add, update, or remove');
-
-export type ManagePlanTaskArguments = z.infer<typeof managePlanTaskParameters>;
 
 export const listReadyPlansParameters = z
   .object({
@@ -241,7 +119,3 @@ export const createPlanParameters = z
   .describe('Create a new plan file');
 
 export type CreatePlanArguments = z.infer<typeof createPlanParameters>;
-
-export type AddPlanTaskArguments = z.infer<typeof addPlanTaskParameters>;
-
-export type RemovePlanTaskArguments = z.infer<typeof removePlanTaskParameters>;

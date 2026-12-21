@@ -22,19 +22,8 @@ import { createPlanFromWeb, updatePlanMetadataFromWeb } from '../../lib/server/p
 import { getDefaultConfig } from '../configSchema.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import {
-  createPlanTool,
-  getPlanTool,
-  managePlanTaskTool,
-  updatePlanDetailsTool,
-} from '../tools/index.js';
-import {
-  addPlanTaskParameters,
-  mcpAddPlanTask,
-  mcpRemovePlanTask,
-  removePlanTaskParameters,
-  type GenerateModeRegistrationContext,
-} from '../mcp/generate_mode.js';
+import { createPlanTool, getPlanTool, updatePlanDetailsTool } from '../tools/index.js';
+import type { GenerateModeRegistrationContext } from '../mcp/generate_mode.js';
 import * as loggingModule from '../../logging.js';
 import * as configLoaderModule from '../configLoader.js';
 import * as gitModule from '../../common/git.js';
@@ -306,57 +295,6 @@ describe('task management integration workflows', () => {
     expect(row.status).toBe('needs_review');
   });
 
-  test('MCP add and remove tools update the plan end-to-end', async () => {
-    const plan: PlanSchema = {
-      id: 404,
-      title: 'MCP Plan',
-      goal: 'Exercise MCP tools',
-      status: 'pending',
-      tasks: [],
-    };
-    await writePlanFile(planFile, plan);
-
-    const logger = {
-      debug() {},
-      error() {},
-      info() {},
-      warn() {},
-    };
-
-    const addArgs = addPlanTaskParameters.parse({
-      plan: 404,
-      title: 'Investigate outage',
-      description: 'Collect logs and metrics from affected services.',
-      docs: ['docs/runbook.md'],
-    });
-    const addResult = await mcpAddPlanTask(addArgs, mcpContext, { log: logger });
-    expect(addResult).toContain('Added task "Investigate outage"');
-
-    const { plan: afterAdd } = await resolvePlan(404, { gitRoot: tempDir });
-    expect(afterAdd.tasks).toHaveLength(1);
-    const addedTask = afterAdd.tasks[0];
-    expect(addedTask?.title).toBe('Investigate outage');
-    expect(afterAdd.updatedAt).toBeTypeOf('string');
-
-    const addTimestamp = afterAdd.updatedAt;
-
-    const removeArgs = removePlanTaskParameters.parse({
-      plan: 404,
-      taskTitle: 'outage',
-    });
-    const removeResult = await mcpRemovePlanTask(removeArgs, mcpContext, { log: logger });
-    expect(removeResult).toContain('Removed task "Investigate outage"');
-
-    const { plan: afterRemove } = await resolvePlan(404, { gitRoot: tempDir });
-    expect(afterRemove.tasks).toHaveLength(0);
-    expect(afterRemove.updatedAt).toBeTypeOf('string');
-    if (addTimestamp) {
-      const addTime = Date.parse(addTimestamp);
-      const removeTime = Date.parse(afterRemove.updatedAt);
-      expect(removeTime).toBeGreaterThanOrEqual(addTime);
-    }
-  });
-
   test('changes from the CLI, the web interface, and the MCP tools show in all of them', async () => {
     const toolContext = { config: mcpContext.config, gitRoot: tempDir };
     const globalOpts = command.parent.opts();
@@ -453,10 +391,7 @@ describe('task management integration workflows', () => {
     await updatePlanDetailsTool({ plan: 2, details: 'MCP text', append: true }, toolContext);
     await expectPlan({ title: 'Web title', details: expect.stringContaining('MCP text') });
 
-    await managePlanTaskTool(
-      { plan: 2, action: 'update', taskTitle: 'Second', done: true },
-      toolContext
-    );
+    await handleFollowUpDoneCommand(2, { title: 'Second' }, command.parent.opts());
     await expectPlan({ done: [false, true] });
 
     await handleFollowUpDoneCommand(2, { title: 'First' }, command.parent.opts());
@@ -467,12 +402,12 @@ describe('task management integration workflows', () => {
   });
 
   test.each(['pending', 'review_deferred'] as const)(
-    'CLI add with MCP removal works from %s',
+    'CLI follow-up add and remove work from %s',
     async (status): Promise<void> => {
       const plan: PlanSchema = {
         id: 505,
         title: 'Mixed Interfaces Plan',
-        goal: 'Combine CLI and MCP operations',
+        goal: 'Add and remove a follow-up item',
         status,
         tasks: [],
       };
@@ -490,18 +425,7 @@ describe('task management integration workflows', () => {
       expect(afterAdd.status).toBe(status === 'review_deferred' ? 'in_progress' : status);
       expect(afterAdd.tasks).toHaveLength(1);
 
-      const removeArgs = removePlanTaskParameters.parse({
-        plan: 505,
-        taskTitle: 'Mixed Task',
-      });
-      const logger = {
-        debug() {},
-        error() {},
-        info() {},
-        warn() {},
-      };
-      const removeResult = await mcpRemovePlanTask(removeArgs, mcpContext, { log: logger });
-      expect(removeResult).toContain('Removed task "Mixed Task"');
+      await handleFollowUpRemoveCommand(505, { title: 'Mixed Task' }, command.parent.opts());
 
       const { plan: finalPlan } = await resolvePlan(505, { gitRoot: tempDir });
       expect(finalPlan.tasks).toHaveLength(0);
@@ -514,7 +438,6 @@ describe('structuralReviewAt reset on task add', () => {
   let tasksDir: string;
   let planFile: string;
   let command: any;
-  let mcpContext: GenerateModeRegistrationContext;
 
   const STRUCTURAL_REVIEW_AT = '2026-02-01T00:00:00.000Z';
 
@@ -544,14 +467,6 @@ describe('structuralReviewAt reset on task add', () => {
     vi.mocked(gitModule.getGitRoot).mockResolvedValue(tempDir);
 
     command = { parent: { opts: () => ({ config: path.join(tempDir, 'tim.yml') }) } };
-
-    const config = getDefaultConfig();
-    config.paths = { tasks: tasksDir };
-    mcpContext = {
-      config,
-      configPath: undefined,
-      gitRoot: tempDir,
-    };
   });
 
   afterEach(async () => {
@@ -672,72 +587,6 @@ describe('structuralReviewAt reset on task add', () => {
     const { plan: updated } = await resolvePlanByNumericId(605, tempDir);
     expect(updated.structuralReviewAt).toBeUndefined();
     expect(countStructuralReviewAtSetScalarOps(planUuid)).toBe(0);
-  });
-
-  test('MCP addPlanTaskTool with an ordinary title clears structuralReviewAt in the DB', async () => {
-    await seedPlanWithStructuralReviewAt(606);
-
-    const addArgs = addPlanTaskParameters.parse({
-      plan: 606,
-      title: 'Add new feature Y',
-      description: 'Substantive new work',
-    });
-    const logger = { debug() {}, error() {}, info() {}, warn() {} };
-    await mcpAddPlanTask(addArgs, mcpContext, { log: logger });
-
-    const { plan: updated } = await resolvePlanByNumericId(606, tempDir);
-    expect(updated.structuralReviewAt).toBeUndefined();
-  });
-
-  test('MCP addPlanTaskTool with reviewFollowUp: true preserves structuralReviewAt', async () => {
-    await seedPlanWithStructuralReviewAt(607);
-
-    const addArgs = addPlanTaskParameters.parse({
-      plan: 607,
-      title: 'Add new feature Y',
-      description: 'Substantive new work',
-      reviewFollowUp: true,
-    });
-    const logger = { debug() {}, error() {}, info() {}, warn() {} };
-    await mcpAddPlanTask(addArgs, mcpContext, { log: logger });
-
-    const { plan: updated } = await resolvePlanByNumericId(607, tempDir);
-    expect(updated.structuralReviewAt).toBe(STRUCTURAL_REVIEW_AT);
-  });
-
-  test('managePlanTaskTool({action: "add", reviewFollowUp: true}) forwards the flag and preserves structuralReviewAt', async () => {
-    await seedPlanWithStructuralReviewAt(608);
-
-    await managePlanTaskTool(
-      {
-        action: 'add',
-        plan: 608,
-        title: 'Add new feature Y',
-        description: 'Substantive new work',
-        reviewFollowUp: true,
-      },
-      mcpContext
-    );
-
-    const { plan: updated } = await resolvePlanByNumericId(608, tempDir);
-    expect(updated.structuralReviewAt).toBe(STRUCTURAL_REVIEW_AT);
-  });
-
-  test('managePlanTaskTool({action: "add"}) without reviewFollowUp clears structuralReviewAt for a substantive title', async () => {
-    await seedPlanWithStructuralReviewAt(609);
-
-    await managePlanTaskTool(
-      {
-        action: 'add',
-        plan: 609,
-        title: 'Add new feature Y',
-        description: 'Substantive new work',
-      },
-      mcpContext
-    );
-
-    const { plan: updated } = await resolvePlanByNumericId(609, tempDir);
-    expect(updated.structuralReviewAt).toBeUndefined();
   });
 
   test('an append disposition preserves structuralReviewAt for review follow-up tasks', async () => {

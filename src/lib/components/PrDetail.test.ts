@@ -477,7 +477,7 @@ describe('PrDetail', () => {
     expect(body).not.toContain('aria-label="Fix failing CI checks"');
   });
 
-  test('does not show Convert to Task in the review thread list when no plan is linked', async () => {
+  test('does not show Convert to Follow-up in the review thread list when no plan is linked', async () => {
     const pr = createPr();
     pr.linkedPlans = [];
     pr.reviewThreads = [createReviewThread()];
@@ -491,10 +491,10 @@ describe('PrDetail', () => {
     });
 
     expect(body).toContain('Fix Unresolved');
-    expect(body).not.toContain('Convert to Task');
+    expect(body).not.toContain('Convert to Follow-up');
   });
 
-  test('shows Convert to Task in review thread list when a plan is linked', async () => {
+  test('shows Convert to Follow-up in review thread list when a plan is linked', async () => {
     const pr = createPr();
     pr.linkedPlans = [{ planUuid: 'plan-42', planId: 42, title: 'Fix comments' }];
     pr.reviewThreads = [createReviewThread()];
@@ -508,7 +508,7 @@ describe('PrDetail', () => {
     });
 
     expect(body).toContain('Fix Unresolved');
-    expect(body).toContain('Convert to Task');
+    expect(body).toContain('Convert to Follow-up');
   });
 
   test('renders full diff stats when additions, deletions, and changed_files are available', async () => {

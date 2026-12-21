@@ -21,7 +21,7 @@ domain service, not on a Commander handler.
 ## Contracts
 
 - `SubagentPreparationRequest` — plan ID, role, optional executor, model, and difficulty (`low` or `high`, default `high`),
-  optional task indexes, config path, optional repository root, and an input
+  config path, optional repository root, optional prompt context, and an input
   policy.
 - `PreparedSubagentExecution` — everything needed to start exactly one provider
   run: resolved executor, model, plan and plan path, git root, `useJj`, final

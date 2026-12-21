@@ -575,6 +575,40 @@ describe('PlanDetail', () => {
     expect(body.match(/PR (draft|ready|merged)/g)).toHaveLength(3);
   });
 
+  test('shows a Follow-up items section with the open count when the plan has items', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          tasks: [
+            { id: 1, taskIndex: 0, title: 'Open follow-up', description: '', done: false },
+            { id: 2, taskIndex: 1, title: 'Done follow-up', description: '', done: true },
+          ],
+          taskCounts: { done: 1, total: 2 },
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(body).toMatch(/Follow-up items \(1 open\)/);
+    expect(body).toContain('aria-label="Toggle follow-up items"');
+    expect(body).toContain('Open follow-up');
+    expect(body).toContain('Done follow-up');
+    expect(body).not.toMatch(/>\s*Tasks\s*\(/);
+    expect(body).not.toContain('Toggle tasks');
+  });
+
+  test('shows no Follow-up items section when the plan has no items', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({ tasks: [], taskCounts: { done: 0, total: 0 } }),
+        projectId: '123',
+      },
+    });
+
+    expect(body).not.toContain('Follow-up items (');
+    expect(body).not.toContain('Toggle follow-up items');
+  });
+
   test('shows Finish for an epic with no follow-up items outside needs_review', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
@@ -1131,7 +1165,7 @@ describe('PlanDetail', () => {
     expect(body).not.toContain('PrStatusSection');
   });
 
-  test('shows bulk add tasks action when plan has saved review issues', () => {
+  test('shows bulk add follow-ups action when plan has saved review issues', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
         plan: makePlanDetail({
@@ -1148,7 +1182,12 @@ describe('PlanDetail', () => {
     });
 
     expect(body).toMatch(/Review Issues \(1 open, 0 non-blocking,\s+0 rejected\)/);
-    expect(body).toContain('Add all as tasks');
+    expect(body).toContain('Add all as follow-ups');
+    expect(body).toContain('aria-label="Add all review issues as follow-up items"');
+    expect(body).toContain('→ Follow-up');
+    expect(body).toContain('aria-label="Convert to follow-up item"');
+    expect(body).not.toContain('Add all as tasks');
+    expect(body).not.toContain('→ Task');
   });
 
   test('clearly marks rejected saved review issues with their reason', () => {

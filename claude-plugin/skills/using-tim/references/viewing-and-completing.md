@@ -1,13 +1,13 @@
-# Viewing Plans and Marking Tasks Done
+# Viewing Plans and Completing Work
 
-Commands for viewing plan status and marking tasks/plans as complete.
+Commands for viewing plan status, marking follow-up items done, and marking plans complete.
 
 ## Contents
 
 - [Viewing Plans](#viewing-plans)
 - [Editing Plan Files](#editing-plan-files)
-- [Marking Tasks Done](#marking-tasks-done)
-- [Marking Plans Done](#marking-plans-done)
+- [Marking Follow-up Items Done](#marking-follow-up-items-done)
+- [Marking Plans Complete](#marking-plans-complete)
 
 ## Viewing Plans
 

@@ -16,7 +16,7 @@ tim add "Plan title"
 
 After adding a plan, you may fill in the details of the plan in the Markdown section below the front matter.
 
-**Important: Do not populate the structured `tasks` array in the YAML frontmatter.** Plans do not use structured tasks for planned work. When you want to sketch out planned work items for a new plan, write them as a markdown list in the body section below the frontmatter (e.g., under a `## Planned Work` heading). This gives the generate process useful context about the intended scope.
+**Important: Do not populate the structured `tasks` array in the YAML frontmatter.** The `tasks` array holds only follow-up items from review or from a user. Plans do not use structured tasks for planned work. When you want to sketch out planned work items for a new plan, write them as a markdown list in the body section below the frontmatter (e.g., under a `## Planned Work` heading). This gives the generate process useful context about the intended scope.
 
 If you write a full plan by hand, with an `## Implementation Guide` (ordered steps and acceptance criteria) and an `## Acceptance Scenarios` section, mark it planned with `tim set <id> --planned`, or create it with `tim add "Plan title" --planned`. Then it can run without `tim generate`.
 
@@ -88,7 +88,7 @@ tim set 123 --status in_progress
 tim set 123 --priority high
 
 # Mark the plan planned (ready to run without generation), or clear the mark.
-# A plan with tasks always counts as planned.
+# A legacy plan with tasks (follow-up items) always counts as planned.
 tim set 123 --planned
 tim set 123 --no-planned
 

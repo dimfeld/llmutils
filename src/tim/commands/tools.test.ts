@@ -10,19 +10,8 @@ import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
 import { resolvePlanByNumericId, writePlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
-import {
-  getPlanTool,
-  listReadyPlansTool,
-  managePlanTaskTool,
-  generateTasksParameters,
-  updatePlanDetailsTool,
-  updatePlanTasksTool,
-} from '../tools/index.js';
-import {
-  mcpManagePlanTask,
-  mcpUpdatePlanDetails,
-  mcpUpdatePlanTasks,
-} from '../mcp/generate_mode.js';
+import { getPlanTool, listReadyPlansTool, updatePlanDetailsTool } from '../tools/index.js';
+import { mcpUpdatePlanDetails } from '../mcp/generate_mode.js';
 import { mcpListReadyPlans } from './ready.js';
 import { mcpGetPlan } from './show.js';
 
@@ -345,417 +334,50 @@ describe('tim tools CLI handlers', () => {
     expect(mcpOutput).toBe(toolOutput.text);
   });
 
-  test('update-plan-tasks CLI output matches shared tool output', async () => {
-    const { handleToolCommand } = await import('./tools.js');
+  test.each(['update-plan-tasks', 'manage-plan-task'])(
+    '%s is rejected as an unknown tool and does not change the plan',
+    async (toolName) => {
+      const { handleToolCommand } = await import('./tools.js');
 
-    const planFile = path.join(tasksDir, '11-tasks.plan.md');
-    const plan: PlanSchema = {
-      id: 11,
-      title: 'Tasks Plan',
-      goal: 'Update tasks',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
+      const planFile = path.join(tasksDir, '14-removed-tool.plan.md');
+      const plan: PlanSchema = {
+        id: 14,
+        title: 'Removed Tool Plan',
+        goal: 'Keep follow-up items unchanged',
+        details: 'Details',
+        status: 'pending',
+        tasks: [{ title: 'Open follow-up', description: 'Still open', done: false }],
+      };
+      await writeDbBackedPlan(planFile, plan);
 
-    const context = createToolContext();
-    const args = {
-      plan: 11,
-      tasks: [
-        {
-          title: 'Task 1',
-          description: 'Do the thing',
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-    const toolOutput = await updatePlanTasksTool(args, context);
+      restoreIsTTY = mockIsTTY(false);
+      restoreBunStdin = mockBunStdinText(
+        JSON.stringify({ plan: 14, tasks: [{ title: 'Replacement', description: 'New' }] })
+      );
 
-    await writeDbBackedPlan(planFile, plan);
+      const originalExit = process.exit;
+      process.exit = ((code?: number) => {
+        throw new Error(`process.exit(${code})`);
+      }) as typeof process.exit;
 
-    restoreIsTTY = mockIsTTY(false);
-    restoreBunStdin = mockBunStdinText(JSON.stringify(args));
+      try {
+        await expect(handleToolCommand(toolName, { json: true }, command)).rejects.toThrow(
+          'process.exit(1)'
+        );
+      } finally {
+        process.exit = originalExit;
+      }
 
-    await handleToolCommand('update-plan-tasks', {}, command);
+      const payload = JSON.parse(readStderr());
+      expect(payload.success).toBe(false);
+      expect(payload.error).toBe(`Unknown tool: ${toolName}`);
 
-    const expected = toolOutput.text.endsWith('\n') ? toolOutput.text : `${toolOutput.text}\n`;
-    expect(readStdout()).toBe(expected);
-
-    await writeDbBackedPlan(planFile, plan);
-
-    const mcpOutput = await mcpUpdatePlanTasks(args, context, { log: createNoopLogger() });
-    expect(mcpOutput).toBe(toolOutput.text);
-  });
-
-  test('update-plan-tasks accepts a numeric string plan ID', async () => {
-    const planFile = path.join(tasksDir, '17-string-plan-id.plan.md');
-    const plan: PlanSchema = {
-      id: 17,
-      title: 'String Plan ID',
-      goal: 'Update tasks with a string plan ID',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
-
-    await writeDbBackedPlan(planFile, plan);
-
-    const args = generateTasksParameters.parse({
-      plan: '17',
-      tasks: [
-        {
-          title: 'Task from string ID',
-          description: 'The schema should coerce the plan ID to a number.',
-        },
-      ],
-    });
-
-    expect(args.plan).toBe(17);
-
-    const result = await updatePlanTasksTool(args, createToolContext());
-    expect(result.text).toContain('Successfully updated plan');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(17, tempDir);
-    expect(storedPlan.tasks).toHaveLength(1);
-    expect(storedPlan.tasks[0]?.title).toBe('Task from string ID');
-  });
-
-  test('update-plan-tasks rejects non-clean string plan IDs', () => {
-    for (const plan of ['17-plan', '1.5', '-1', '0', '']) {
-      expect(() =>
-        generateTasksParameters.parse({
-          plan,
-          tasks: [{ title: 'Task', description: 'Description' }],
-        })
-      ).toThrow();
+      const { plan: storedPlan } = await resolvePlanByNumericId(14, tempDir);
+      expect(storedPlan.tasks.map((task) => ({ title: task.title, done: task.done }))).toEqual([
+        { title: 'Open follow-up', done: false },
+      ]);
     }
-  });
-
-  test('update-plan-tasks accepts detail as alias for description', async () => {
-    const planFile = path.join(tasksDir, '15-detail-alias.plan.md');
-    const plan: PlanSchema = {
-      id: 15,
-      title: 'Detail Alias Plan',
-      goal: 'Test detail alias',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
-
-    const context = createToolContext();
-    const args = {
-      plan: 15,
-      tasks: [
-        {
-          title: 'Task with detail',
-          detail: 'This uses detail instead of description',
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-    const toolOutput = await updatePlanTasksTool(
-      args as Parameters<typeof updatePlanTasksTool>[0],
-      context
-    );
-
-    expect(toolOutput.text).toContain('Successfully updated plan');
-    expect(toolOutput.text).toContain('1 task');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(15, tempDir);
-    expect(storedPlan.tasks).toHaveLength(1);
-    expect(storedPlan.tasks[0]?.title).toBe('Task with detail');
-    expect(storedPlan.tasks[0]?.description).toBe('This uses detail instead of description');
-  });
-
-  test('update-plan-tasks accepts details as alias for description', async () => {
-    const planFile = path.join(tasksDir, '16-details-alias.plan.md');
-    const plan: PlanSchema = {
-      id: 16,
-      title: 'Details Alias Plan',
-      goal: 'Test details alias',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
-
-    const context = createToolContext();
-    const args = {
-      plan: 16,
-      tasks: [
-        {
-          title: 'Task with details',
-          details: 'This uses details instead of description',
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-    const toolOutput = await updatePlanTasksTool(
-      args as Parameters<typeof updatePlanTasksTool>[0],
-      context
-    );
-
-    expect(toolOutput.text).toContain('Successfully updated plan');
-    expect(toolOutput.text).toContain('1 task');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(16, tempDir);
-    expect(storedPlan.tasks).toHaveLength(1);
-    expect(storedPlan.tasks[0]?.title).toBe('Task with details');
-    expect(storedPlan.tasks[0]?.description).toBe('This uses details instead of description');
-  });
-
-  test('update-plan-tasks with --tasks option bypasses stdin', async () => {
-    const { handleToolCommand } = await import('./tools.js');
-
-    const planFile = path.join(tasksDir, '14-tasks-option.plan.md');
-    const plan: PlanSchema = {
-      id: 14,
-      title: 'Tasks Option Plan',
-      goal: 'Update tasks via --tasks',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
-
-    await writeDbBackedPlan(planFile, plan);
-
-    const tasksJson = JSON.stringify([
-      {
-        title: 'Task from --tasks',
-        description: 'This task was passed via CLI option',
-      },
-    ]);
-
-    // Use inputData instead of stdin
-    const options = {
-      inputData: {
-        plan: 14,
-        tasks: JSON.parse(tasksJson),
-      },
-    };
-
-    await handleToolCommand('update-plan-tasks', options, command);
-
-    const output = readStdout();
-    expect(output).toContain('Successfully updated plan');
-    expect(output).toContain('1 task');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(14, tempDir);
-    expect(storedPlan.tasks).toHaveLength(1);
-    expect(storedPlan.tasks[0]?.title).toBe('Task from --tasks');
-    expect(storedPlan.tasks[0]?.description).toBe('This task was passed via CLI option');
-  });
-
-  test('manage-plan-task CLI output matches shared tool output and JSON preserves action data', async () => {
-    const { handleToolCommand } = await import('./tools.js');
-
-    const planFile = path.join(tasksDir, '12-manage.plan.md');
-    const plan: PlanSchema = {
-      id: 12,
-      title: 'Manage Plan',
-      goal: 'Manage tasks',
-      details: 'Initial details',
-      status: 'pending',
-      tasks: [],
-    };
-    await writeDbBackedPlan(planFile, plan);
-
-    const context = createToolContext();
-    const args = {
-      plan: 12,
-      action: 'add',
-      title: 'New Task',
-      description: 'Add a task',
-    } as const;
-    const toolOutput = await managePlanTaskTool(args, context);
-
-    await writeDbBackedPlan(planFile, plan);
-
-    const mcpOutput = await mcpManagePlanTask(args, context);
-    expect(mcpOutput).toBe(toolOutput.text);
-
-    await writeDbBackedPlan(planFile, plan);
-
-    restoreIsTTY = mockIsTTY(false);
-    restoreBunStdin = mockBunStdinText(JSON.stringify(args));
-
-    await handleToolCommand('manage-plan-task', { json: true }, command);
-
-    const payload = JSON.parse(readStdout());
-    expect(payload.success).toBe(true);
-    if (!toolOutput.data) {
-      throw new Error('Expected manage-plan-task tool to return JSON data.');
-    }
-    expect(payload.result).toEqual(toolOutput.data);
-  });
-
-  test('manage-plan-task moves a done plan back to in_progress when unfinished tasks remain', async () => {
-    const planFile = path.join(tasksDir, '15-reopen.plan.md');
-    const plan: PlanSchema = {
-      id: 15,
-      title: 'Reopen Plan',
-      goal: 'Move back to in progress when work remains',
-      details: 'Initial details',
-      status: 'done',
-      tasks: [
-        {
-          title: 'Completed task',
-          description: 'Already finished',
-          done: true,
-        },
-        {
-          title: 'Remaining task',
-          description: 'Still pending',
-          done: true,
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-
-    const context = createToolContext();
-    const result = await managePlanTaskTool(
-      {
-        plan: 15,
-        action: 'update',
-        taskIndex: 2,
-        done: false,
-      },
-      context
-    );
-
-    expect(result.text).toContain('plan status back to in_progress');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(15, tempDir);
-    expect(storedPlan.status).toBe('in_progress');
-    expect(storedPlan.tasks[1]?.done).toBe(false);
-  });
-
-  test('manage-plan-task moves a reviewed plan back to in_progress when a task becomes actionable', async () => {
-    const planFile = path.join(tasksDir, '17-reviewed-reopen.plan.md');
-    const plan: PlanSchema = {
-      id: 17,
-      title: 'Reviewed Reopen Plan',
-      goal: 'Move back to in progress when reviewed work reopens',
-      details: 'Initial details',
-      status: 'reviewed',
-      tasks: [
-        {
-          title: 'Completed task',
-          description: 'Already finished',
-          done: true,
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-
-    const context = createToolContext();
-    const result = await managePlanTaskTool(
-      {
-        plan: 17,
-        action: 'update',
-        taskIndex: 1,
-        done: false,
-      },
-      context
-    );
-
-    expect(result.text).toContain('plan status back to in_progress');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(17, tempDir);
-    expect(storedPlan.status).toBe('in_progress');
-    expect(storedPlan.tasks[0]?.done).toBe(false);
-  });
-
-  test('update-plan-tasks moves a done plan back to in_progress when unfinished tasks remain', async () => {
-    const planFile = path.join(tasksDir, '16-update-tasks-reopen.plan.md');
-    const plan: PlanSchema = {
-      id: 16,
-      title: 'Update Tasks Reopen Plan',
-      goal: 'Keep status aligned with remaining work',
-      details: 'Initial details',
-      status: 'done',
-      tasks: [
-        {
-          title: 'Completed task',
-          description: 'Already finished',
-          done: true,
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-
-    const context = createToolContext();
-    const result = await updatePlanTasksTool(
-      {
-        plan: 16,
-        tasks: [
-          {
-            title: 'Completed task',
-            description: 'Already finished',
-            done: true,
-          },
-          {
-            title: 'Remaining task',
-            description: 'Still pending',
-            done: false,
-          },
-        ],
-      },
-      context
-    );
-
-    expect(result.text).toContain('2 tasks');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(16, tempDir);
-    expect(storedPlan.status).toBe('in_progress');
-    expect(storedPlan.tasks).toHaveLength(2);
-    expect(storedPlan.tasks[1]?.done).toBe(false);
-  });
-
-  test('update-plan-tasks moves a reviewed plan back to in_progress when tasks become actionable', async () => {
-    const planFile = path.join(tasksDir, '18-reviewed-update-tasks-reopen.plan.md');
-    const plan: PlanSchema = {
-      id: 18,
-      title: 'Reviewed Update Tasks Reopen Plan',
-      goal: 'Keep reviewed status aligned with remaining work',
-      details: 'Initial details',
-      status: 'reviewed',
-      tasks: [
-        {
-          title: 'Completed task',
-          description: 'Already finished',
-          done: true,
-        },
-      ],
-    };
-    await writeDbBackedPlan(planFile, plan);
-
-    const context = createToolContext();
-    const result = await updatePlanTasksTool(
-      {
-        plan: 18,
-        tasks: [
-          {
-            title: 'Completed task',
-            description: 'Already finished',
-            done: true,
-          },
-          {
-            title: 'Remaining task',
-            description: 'Still pending',
-            done: false,
-          },
-        ],
-      },
-      context
-    );
-
-    expect(result.text).toContain('2 tasks');
-
-    const { plan: storedPlan } = await resolvePlanByNumericId(18, tempDir);
-    expect(storedPlan.status).toBe('in_progress');
-    expect(storedPlan.tasks).toHaveLength(2);
-    expect(storedPlan.tasks[1]?.done).toBe(false);
-  });
+  );
 
   test('list-ready-plans CLI output matches shared tool output', async () => {
     const { handleToolCommand } = await import('./tools.js');

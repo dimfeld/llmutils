@@ -1,6 +1,5 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { getPlanTaskCounts } from '$lib/remote/plan_task_counts.remote.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import type { RunningSession } from '$lib/utils/dashboard_attention.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
@@ -20,17 +19,6 @@
   } = $props();
 
   let elapsed = $derived(formatRelativeTime(session.connectedAt));
-
-  async function getCounts(uuid: string | null) {
-    if (uuid) {
-      return await getPlanTaskCounts({ planUuid: uuid });
-    }
-    return null;
-  }
-
-  // const planUuid = $derived(session.planUuid);
-  // Disabled for now since it's causing weird issues
-  // const taskCounts = $derived(await getCounts(planUuid));
 
   const commandStyles: Record<string, string> = {
     agent: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
@@ -92,13 +80,6 @@
     {#if projectName}
       <span class="truncate">{projectName}</span>
     {/if}
-    <!--
-    {#if taskCounts && taskCounts.total > 0}
-      <span class="shrink-0">
-        {taskCounts.done}/{taskCounts.total}
-      </span>
-    {/if}
--->
     <span class="shrink-0">started {elapsed}</span>
   </div>
 </button>

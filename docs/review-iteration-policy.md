@@ -226,8 +226,8 @@ pass and post-structural validation review, and the completion branch in
 `src/tim/commands/agent/batch_mode.ts` skips the simplify pass. The completion
 review still runs in either marker state; `blockingIssuesOnlyAppendTasks` in
 `src/tim/commands/review.ts` allows only `critical` and `major` findings to
-append tasks, while saving `minor` and `info` findings as review issues for
-human triage. That gate applies to the interactive "append as plan tasks"
+append follow-up items, while saving `minor` and `info` findings as review issues for
+human triage. That gate applies to the interactive "append as follow-up items"
 action only: the non-interactive path reaches no action branch, so it appends
 nothing and saves every finding through `--save-issues`, and the `autofix`,
 `cleanup`, and `exit` actions are unaffected. When the marker is unset, the
@@ -257,25 +257,24 @@ non-batch prompts qualified a pass that would never run.
   `--structural-only` review completes successfully, through a routed plan write
   so it syncs. A failed, aborted, or `--dry-run` structural review does not set
   it. The review command writes it; the orchestrator is not trusted to.
-- **Cleared** when a substantive task is added to the plan, through
+- **Cleared** when a substantive follow-up item is added to the plan, through
   `clearStructuralReviewMarkerForTaskAdd()`
-  (`src/tim/plans/review_follow_up_title.ts`). Both task-adding entry points call
-  it — `tim follow-up add` and its hidden alias `tim add-task`
-  (`src/tim/commands/follow_up.ts`) and the MCP add-task tool
-  (`src/tim/tools/manage_plan_task.ts`) — so the two cannot diverge. A plan whose
-  marker is already unset is left untouched, queueing no redundant write.
-- **Preserved** when the added task is review follow-up work rather than new
+  (`src/tim/plans/review_follow_up_title.ts`). The follow-up command module
+  (`src/tim/commands/follow_up.ts`) calls it for `tim follow-up add` and its
+  hidden alias `tim add-task`. A plan whose marker is already unset is left
+  untouched, queueing no redundant write.
+- **Preserved** when the added item is review follow-up work rather than new
   scope, on either of two signals: the explicit `--review` flag
-  (CLI; `--review-follow-up` on the `tim add-task` alias) / `reviewFollowUp` parameter (MCP tool), which is the primary signal; or
+  (`--review-follow-up` on the `tim add-task` alias), which is the primary signal; or
   a title starting with a known follow-up prefix, which is the fallback.
   `isReviewFollowUpTaskTitle()` owns the prefix list —
   `Address Review Feedback:` and `Address review:` — and lives next to the
   constants the title builders in `review.ts` use, so the prefixes cannot drift
   from the code that generates them.
 - The `append` disposition never clears the marker. Review-generated follow-up
-  tasks are cleanup, not new scope.
+  items are cleanup, not new scope.
 
-Both failure directions are cheap: a substantive task that happens to carry a
+Both failure directions are cheap: a substantive item that happens to carry a
 follow-up title keeps the marker and skips one final structural pass; a
 forgotten flag on real follow-up work clears the marker and merely re-runs one.
 

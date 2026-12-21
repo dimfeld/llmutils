@@ -46,7 +46,7 @@ describe('getDefaultAllowedTools', () => {
     expect(tools).toContain('Bash(tim set-task-done:*)');
     expect(tools).toContain('Bash(tim remove-task:*)');
     expect(tools).toContain('Bash(tim subagent:*)');
-    expect(tools).toContain('Bash(tim tools update-plan-tasks:*)');
+    expect(tools.some((tool) => tool.includes('tim tools update-plan-tasks'))).toBe(false);
   });
 
   test('includes JS task runner commands for all runners', () => {

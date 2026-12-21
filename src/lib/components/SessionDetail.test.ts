@@ -26,8 +26,8 @@ const { getPlanAttentionState } = vi.hoisted(() => ({
   getPlanAttentionState: vi.fn(),
 }));
 
-const { getPlanTaskCounts } = vi.hoisted(() => ({
-  getPlanTaskCounts: vi.fn(),
+const { getPlanOpenFollowUpCount } = vi.hoisted(() => ({
+  getPlanOpenFollowUpCount: vi.fn(),
 }));
 
 vi.mock('$app/navigation', () => ({
@@ -65,7 +65,7 @@ vi.mock('$lib/stores/session_windows.svelte.js', () => ({
 }));
 
 vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
-  getPlanTaskCounts: (...args: unknown[]) => getPlanTaskCounts(...args),
+  getPlanOpenFollowUpCount: (...args: unknown[]) => getPlanOpenFollowUpCount(...args),
 }));
 
 vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
@@ -111,8 +111,8 @@ describe('SessionDetail', () => {
     uiState.setSessionState.mockReset();
     getPlanAttentionState.mockReset();
     getPlanAttentionState.mockReturnValue({ current: null });
-    getPlanTaskCounts.mockReset();
-    getPlanTaskCounts.mockReturnValue({ current: null });
+    getPlanOpenFollowUpCount.mockReset();
+    getPlanOpenFollowUpCount.mockReturnValue({ current: null });
   });
 
   test('renders status dot with role="img" and aria-label for active session', async () => {
@@ -395,6 +395,31 @@ describe('SessionDetail', () => {
     expect(shown.body).toContain('Send agent message');
   });
 
+  test('shows the open follow-ups badge next to the plan link', async () => {
+    const session = createSession({
+      sessionInfo: { planId: 302, planUuid: 'plan-302', planTitle: 'Badge plan' },
+    });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 2 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('Badge plan');
+    expect(body).toContain('open follow-ups');
+    expect(body).not.toMatch(/\d+\/\d+<\/span>/);
+  });
+
+  test('shows no open follow-ups badge when no items are open', async () => {
+    const session = createSession({
+      sessionInfo: { planId: 302, planUuid: 'plan-302', planTitle: 'Badge plan' },
+    });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('Badge plan');
+    expect(body).not.toContain('open follow-up');
+  });
+
   test('renders a Run Agent button for offline ready plans with incomplete tasks', async () => {
     const session = createSession({
       status: 'offline',
@@ -414,7 +439,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 2 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -440,7 +465,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 2 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -463,7 +488,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 3, total: 3 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -486,7 +511,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -509,7 +534,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -532,7 +557,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -555,7 +580,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -738,7 +763,7 @@ describe('SessionDetail', () => {
         developmentWorkflow: 'pr-based',
       },
     });
-    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 2 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 

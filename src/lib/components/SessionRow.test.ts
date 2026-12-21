@@ -12,6 +12,14 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
+const { getPlanOpenFollowUpCount } = vi.hoisted(() => ({
+  getPlanOpenFollowUpCount: vi.fn(),
+}));
+
+vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+  getPlanOpenFollowUpCount: (...args: unknown[]) => getPlanOpenFollowUpCount(...args),
+}));
+
 import SessionRow from './SessionRow.svelte';
 
 function createSession(overrides: Partial<SessionData> = {}): SessionData {
@@ -44,6 +52,8 @@ describe('SessionRow', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-18T10:05:00.000Z'));
     sessionManager.dismissSession.mockReset();
+    getPlanOpenFollowUpCount.mockReset();
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
     sessionManager.hasSessionAttention.mockReset();
     sessionManager.hasSessionAttention.mockImplementation(
       (session: SessionData) =>
@@ -206,6 +216,78 @@ describe('SessionRow', () => {
     expect(body).toContain('#55');
     expect(body).toContain('Add feature');
     expect(body).not.toContain('PR #');
+  });
+
+  describe('open follow-ups badge', () => {
+    const planSessionInfo = {
+      command: 'agent',
+      planId: 55,
+      planUuid: 'plan-55',
+      planTitle: 'Add feature',
+      workspacePath: '/tmp/ws',
+    } as const;
+
+    test('counts open items from the live plan tasks', async () => {
+      getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 5 } });
+      const { body } = await render(SessionRow, {
+        props: {
+          session: createSession({
+            sessionInfo: planSessionInfo,
+            planTasks: [
+              { title: 'A', description: '', done: false },
+              { title: 'B', description: '', done: true },
+              { title: 'C', description: '', done: false },
+            ],
+          }),
+          href: '/projects/1/sessions/conn-1',
+        },
+      });
+
+      expect(body).toContain('2');
+      expect(body).toContain('open follow-ups');
+      expect(body).not.toContain('2/3');
+      expect(getPlanOpenFollowUpCount).not.toHaveBeenCalled();
+    });
+
+    test('shows no badge when every live item is done', async () => {
+      getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 1 } });
+      const { body } = await render(SessionRow, {
+        props: {
+          session: createSession({
+            sessionInfo: planSessionInfo,
+            planTasks: [{ title: 'A', description: '', done: true }],
+          }),
+          href: '/projects/1/sessions/conn-1',
+        },
+      });
+
+      expect(body).not.toContain('open follow-up');
+    });
+
+    test('uses the query result when the session has no live plan tasks', async () => {
+      getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 1 } });
+      const { body } = await render(SessionRow, {
+        props: {
+          session: createSession({ sessionInfo: planSessionInfo }),
+          href: '/projects/1/sessions/conn-1',
+        },
+      });
+
+      expect(body).toContain('open follow-up');
+      expect(body).not.toContain('open follow-ups');
+      expect(getPlanOpenFollowUpCount).toHaveBeenCalledWith({ planUuid: 'plan-55' });
+    });
+
+    test('shows no badge when the query reports no open items', async () => {
+      const { body } = await render(SessionRow, {
+        props: {
+          session: createSession({ sessionInfo: planSessionInfo }),
+          href: '/projects/1/sessions/conn-1',
+        },
+      });
+
+      expect(body).not.toContain('open follow-up');
+    });
   });
 
   test('shows PR identity for a no-plan PR fix session', async () => {

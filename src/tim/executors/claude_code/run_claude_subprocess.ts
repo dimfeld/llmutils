@@ -121,7 +121,6 @@ export function getDefaultAllowedTools(): string[] {
     'Bash(tim set-task-done:*)',
     'Bash(tim remove-task:*)',
     'Bash(tim subagent:*)',
-    'Bash(tim tools update-plan-tasks:*)',
   ];
 }
 

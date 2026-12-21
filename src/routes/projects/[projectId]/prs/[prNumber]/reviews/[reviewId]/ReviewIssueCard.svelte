@@ -301,7 +301,7 @@
                 class="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 @sm:text-xs dark:hover:bg-gray-800"
               >
                 <Plus class="size-3 @sm:size-3.5" />
-                Add to plan as a task
+                Add to plan as a follow-up item
               </button>
             {/if}
 

@@ -215,7 +215,7 @@ function renderPlan(
 }
 
 describe('PlanDetail action selection', () => {
-  test('adds all saved review issues as tasks', async () => {
+  test('adds all saved review issues as follow-up items', async () => {
     (convertAllReviewIssuesToTasks as Mock).mockResolvedValueOnce(undefined);
 
     renderPlan(
@@ -231,7 +231,7 @@ describe('PlanDetail action selection', () => {
       })
     );
 
-    await page.getByRole('button', { name: 'Add all review issues as tasks' }).click();
+    await page.getByRole('button', { name: 'Add all review issues as follow-up items' }).click();
 
     await vi.waitFor(() => {
       expect(convertAllReviewIssuesToTasks).toHaveBeenCalledWith({ planUuid: 'plan-1' });

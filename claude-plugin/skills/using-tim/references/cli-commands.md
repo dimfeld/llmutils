@@ -6,7 +6,7 @@ Complete reference for tim command-line interface.
 
 - [Plan Lifecycle Commands](#plan-lifecycle-commands)
 - [Viewing Commands](#viewing-commands)
-- [Task Management Commands](#task-management-commands)
+- [Plan Tool and Follow-up Item Commands](#plan-tool-and-follow-up-item-commands)
 - [Prompt Commands](#prompt-commands)
 - [Workspace Commands](#workspace-commands)
 - [PR Commands](#pr-commands)
@@ -173,7 +173,7 @@ tim ready --sort title
 tim ready --reverse
 ```
 
-## Task Management Commands
+## Plan Tool and Follow-up Item Commands
 
 ### tim tools
 
@@ -183,8 +183,6 @@ Use `tim tools <tool-name>` for programmatic plan management with JSON stdin/std
 echo '{"plan": 123}' | tim tools get-plan
 echo '{"title": "New plan"}' | tim tools create-plan --json
 echo '{"plan": 123, "details": "New details"}' | tim tools update-plan-details
-echo '{"plan": 123, "tasks": [{"title": "Task", "description": "Details"}]}' | tim tools update-plan-tasks --json
-echo '{"plan": 123, "action": "add", "title": "Task", "description": "Details"}' | tim tools manage-plan-task
 echo '{}' | tim tools list-ready-plans --json
 ```
 
@@ -379,7 +377,7 @@ tim pr fix 123 --all --no-terminal-input       # No terminal input
 tim pr fix --pr 456 --auto-workspace           # No linked plan: fix a PR by URL/number
 ```
 
-The numeric positional (`tim pr fix 123`) always means plan ID 123. Pass `--pr <pr-url-or-number>` to fix review threads on a PR that has no linked plan; the agent receives a Pull Request Context prompt (no plan context) and is told not to modify plan files, tasks, status, or assignments. No-plan PR fix always prepares a managed workspace on the PR head branch — it never switches your current checkout, never runs detached, and fails clearly for fork PRs whose head branch is not on `origin`. Because its source material is unresolved GitHub review threads, `pr fix` requires a PR target and rejects `--current`/`--branch` (those belong to `tim review`).
+The numeric positional (`tim pr fix 123`) always means plan ID 123. Pass `--pr <pr-url-or-number>` to fix review threads on a PR that has no linked plan; the agent receives a Pull Request Context prompt (no plan context) and is told not to modify plan files, follow-up items, status, or assignments. No-plan PR fix always prepares a managed workspace on the PR head branch — it never switches your current checkout, never runs detached, and fails clearly for fork PRs whose head branch is not on `origin`. Because its source material is unresolved GitHub review threads, `pr fix` requires a PR target and rejects `--current`/`--branch` (those belong to `tim review`).
 
 ### tim pr decide
 

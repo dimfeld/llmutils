@@ -219,7 +219,7 @@ describe('PrReviewThreadList', () => {
       },
     });
 
-    expect(body).toContain('Convert to Task');
+    expect(body).toContain('Convert to Follow-up');
     expect(body).toContain('>Resolve<');
     expect(body).toContain('>Reply<');
   });
@@ -236,7 +236,7 @@ describe('PrReviewThreadList', () => {
       },
     });
 
-    expect(body).not.toContain('Convert to Task');
+    expect(body).not.toContain('Convert to Follow-up');
     expect(body).not.toContain('>Resolve<');
     expect(body).not.toContain('>Reply<');
     expect(body).not.toContain('Reply to review thread');
@@ -422,7 +422,7 @@ describe('PrReviewThreadList', () => {
       },
     });
 
-    expect(body).not.toContain('Convert to Task');
+    expect(body).not.toContain('Convert to Follow-up');
     expect(body).not.toContain('>Resolve<');
     expect(body).not.toContain('>Reply<');
     expect(body).not.toContain('<details');

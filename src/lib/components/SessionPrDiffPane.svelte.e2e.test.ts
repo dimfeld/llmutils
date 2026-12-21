@@ -40,7 +40,9 @@ vi.mock('$lib/remote/session_actions.remote.js', () => ({
   endExecutor: vi.fn(),
   terminateExecutor: vi.fn(),
 }));
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({ getPlanTaskCounts: async () => null }));
+vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+  getPlanOpenFollowUpCount: async () => null,
+}));
 vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: async () => null,
 }));

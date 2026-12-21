@@ -298,7 +298,7 @@ describe('createAppServerFormatter', () => {
     );
 
     const mcp = formatter.handleNotification('item/started', {
-      item: { type: 'mcpToolCall', toolName: 'tim.manage-plan-task', status: 'completed' },
+      item: { type: 'mcpToolCall', toolName: 'tim.get-plan', status: 'completed' },
     });
     expect(mcp).toEqual({
       type: 'item/started',
@@ -307,7 +307,7 @@ describe('createAppServerFormatter', () => {
         timestamp: expect.any(String),
         source: 'codex',
         status: 'codex.mcp_tool.completed',
-        detail: 'tim.manage-plan-task',
+        detail: 'tim.get-plan',
       },
     });
 

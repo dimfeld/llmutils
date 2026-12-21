@@ -5,18 +5,20 @@
   let { content, tasks = [] }: { content: string | null; tasks?: SessionPlanTask[] } = $props();
 
   let renderedContent = $derived(content === null ? null : renderMarkdown(content));
-  let completedTaskCount = $derived(tasks.filter((task) => task.done).length);
+  let openFollowUpCount = $derived(tasks.filter((task) => !task.done).length);
 </script>
 
 <div
   class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-background p-4 text-sm text-foreground"
 >
   {#if tasks.length > 0}
-    <section class="plan-tasks" aria-label="Plan tasks">
+    <section class="plan-tasks" aria-label="Follow-up items">
       <div class="mb-2 flex items-center justify-between gap-3">
-        <h3 class="text-xs font-semibold tracking-normal text-foreground uppercase">Tasks</h3>
+        <h3 class="text-xs font-semibold tracking-normal text-foreground uppercase">
+          Follow-up items
+        </h3>
         <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {completedTaskCount}/{tasks.length}
+          {openFollowUpCount} open
         </span>
       </div>
       <ol class="space-y-2">

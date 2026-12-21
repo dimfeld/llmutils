@@ -1,6 +1,6 @@
 # Plan Operations Guide
 
-This guide tells how `tim` changes plans, tasks, project settings, projects, and artifacts in its database, and how to add or change such a write. These changes go through the operation engine. Do not add direct SQL for them in a command handler.
+This guide tells how `tim` changes plans, tasks (the follow-up items of a plan), project settings, projects, and artifacts in its database, and how to add or change such a write. These changes go through the operation engine. Do not add direct SQL for them in a command handler.
 
 The code is in `src/tim/sync/`, and many names contain `sync`. The names are older than the removal of the sync between machines. `tim sync` saves the edits of materialized plan files. It also uses this engine.
 

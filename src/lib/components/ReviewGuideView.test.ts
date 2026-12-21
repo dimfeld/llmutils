@@ -124,7 +124,7 @@ describe('ReviewGuideView', () => {
     expect(body).not.toContain('Linked plans:');
     expect(body).not.toContain('Submit Review');
     expect(body).not.toContain('Submitted in review');
-    expect(body).toContain('Add to plan as a task');
+    expect(body).toContain('Add to plan as a follow-up item');
     expect(body).toContain('Edit');
     expect(body).toContain('Mark resolved');
     expect(body).toContain('Delete issue');
@@ -176,7 +176,7 @@ describe('ReviewGuideView', () => {
     const tailAfterNote = body.slice(noteCardIdx);
     const nextLiBoundary = tailAfterNote.indexOf('</li>');
     const noteCard = tailAfterNote.slice(0, nextLiBoundary);
-    expect(noteCard).not.toContain('Add to plan as a task');
+    expect(noteCard).not.toContain('Add to plan as a follow-up item');
     expect(noteCard).not.toContain('Mark resolved');
     expect(noteCard).not.toContain('Mark unresolved');
     expect(noteCard).toContain('Delete issue');
@@ -211,7 +211,7 @@ describe('ReviewGuideView', () => {
     expect(body).toContain('View in Linear');
     expect(body).toContain('href="linear://review/example/repo/pull/1"');
     expect(body).toContain('Submitted in review #12345');
-    expect(body).toContain('Add to plan as a task');
+    expect(body).toContain('Add to plan as a follow-up item');
     expect(body).toContain('Mark resolved');
     expect(body).toContain('Edit');
     expect(body).toContain('Delete issue');

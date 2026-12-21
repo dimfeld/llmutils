@@ -4,6 +4,7 @@
   import { startAgent } from '$lib/remote/plan_actions.remote.js';
   import StatusBadge from './StatusBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
+  import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
 
   let {
     plan,
@@ -104,11 +105,7 @@
       <StatusBadge status={plan.status} />
     {/if}
     <PriorityBadge priority={plan.priority} />
-    {#if plan.taskCounts.done > 0}
-      <span class="text-xs text-muted-foreground">
-        {plan.taskCounts.done}/{plan.taskCounts.total}
-      </span>
-    {/if}
+    <OpenFollowUpsBadge count={plan.taskCounts.total - plan.taskCounts.done} />
     {#if plan.reviewIssueCount > 0}
       <span
         class="inline-flex items-center rounded-full bg-red-100 px-1.5 py-0.5 text-xs leading-none font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300"

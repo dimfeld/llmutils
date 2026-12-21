@@ -130,7 +130,7 @@
     }
 
     if (!planUuid) {
-      toast.error('Cannot convert thread to task without a plan context');
+      toast.error('Cannot convert thread to follow-up item without a plan context');
       return;
     }
 
@@ -142,9 +142,9 @@
         threadId: thread.thread.thread_id,
       });
       await invalidateAll();
-      toast.success('Thread converted to task');
+      toast.success('Thread converted to follow-up item');
     } catch (err) {
-      toast.error(`Failed to convert thread to task: ${(err as Error).message}`);
+      toast.error(`Failed to convert thread to follow-up item: ${(err as Error).message}`);
     } finally {
       threadActionSubmitting = null;
     }
@@ -316,7 +316,7 @@
       >
         {isSubmittingThread(thread.thread.thread_id, 'convert')
           ? 'Converting...'
-          : 'Convert to Task'}
+          : 'Convert to Follow-up'}
       </button>
     {/if}
     <button

@@ -10,6 +10,7 @@
   import { startAgentMulti } from '$lib/remote/plan_actions.remote.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import StatusBadge from './StatusBadge.svelte';
+  import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
   import {
     buildSelectionGraph,
     expandSelectionWithPredecessors,
@@ -180,9 +181,7 @@
           {child.title ?? 'Untitled'}
         </a>
         <StatusBadge status={child.displayStatus as PlanDisplayStatus} />
-        <span class="text-xs text-muted-foreground">
-          {child.doneTaskCount}/{child.taskCount} tasks done
-        </span>
+        <OpenFollowUpsBadge count={child.taskCount - child.doneTaskCount} />
       </li>
     {/each}
   </ul>

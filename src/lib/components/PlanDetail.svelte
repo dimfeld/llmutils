@@ -114,7 +114,8 @@
   // Follow-up items are stored as tasks. Done items, or no items, do not block completion.
   let hasOpenFollowUps = $derived(plan.taskCounts.done < plan.taskCounts.total);
   let isEpicWithoutOpenFollowUps = $derived(plan.epic && !hasOpenFollowUps);
-  let tasksOpen = $derived(plan.taskCounts.done < plan.taskCounts.total);
+  let openFollowUpCount = $derived(plan.taskCounts.total - plan.taskCounts.done);
+  let followUpsOpen = $derived(openFollowUpCount > 0);
   let isBlocked = $derived(plan.displayStatus === 'blocked');
   let isSimplePlan = $derived(plan.simple === true);
   let isPending = $derived(plan.displayStatus === 'pending');
@@ -604,7 +605,7 @@
       await convertReviewIssueToTask({ planUuid: plan.uuid, issueIndex: index });
       await invalidateAll();
     } catch (err) {
-      toast.error(`Failed to convert issue to task: ${(err as Error).message}`);
+      toast.error(`Failed to convert issue to follow-up item: ${(err as Error).message}`);
     } finally {
       reviewIssueSubmitting = null;
     }
@@ -617,7 +618,7 @@
       await convertAllReviewIssuesToTasks({ planUuid: plan.uuid });
       await invalidateAll();
     } catch (err) {
-      toast.error(`Failed to convert issues to tasks: ${(err as Error).message}`);
+      toast.error(`Failed to convert issues to follow-up items: ${(err as Error).message}`);
     } finally {
       reviewIssueSubmitting = null;
     }
@@ -1401,15 +1402,15 @@
       {/if}
     </div>
 
-    <!-- Tasks -->
+    <!-- Follow-up items -->
     {#if plan.tasks.length > 0}
-      <Collapsible.Root bind:open={tasksOpen}>
+      <Collapsible.Root bind:open={followUpsOpen}>
         <Collapsible.Trigger
           class="flex w-full cursor-pointer items-center justify-between rounded px-0 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
-          aria-label="Toggle tasks"
+          aria-label="Toggle follow-up items"
         >
           <h3 class="text-xs font-semibold tracking-wide uppercase">
-            Tasks ({plan.taskCounts.done}/{plan.taskCounts.total})
+            Follow-up items ({openFollowUpCount} open)
           </h3>
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -1421,7 +1422,7 @@
             stroke-width="2"
             stroke-linecap="round"
             stroke-linejoin="round"
-            class="transition-transform {tasksOpen ? 'rotate-180' : ''}"
+            class="transition-transform {followUpsOpen ? 'rotate-180' : ''}"
           >
             <path d="m6 9 6 6 6-6" />
           </svg>
@@ -1456,8 +1457,8 @@
                   idleClass="opacity-0 group-hover:opacity-100"
                   copiedClass="opacity-100"
                   iconClass="size-3"
-                  title="Copy task"
-                  ariaLabel="Copy task"
+                  title="Copy follow-up item"
+                  ariaLabel="Copy follow-up item"
                 />
               </li>
             {/each}
@@ -1865,11 +1866,11 @@
               size="xs"
               onclick={handleConvertAllToTasks}
               disabled={reviewIssueSubmitting !== null}
-              aria-label="Add all review issues as tasks"
-              title="Add all review issues as tasks"
+              aria-label="Add all review issues as follow-up items"
+              title="Add all review issues as follow-up items"
             >
               <Pencil class="size-3" />
-              {reviewIssueSubmitting === 'all' ? 'Adding...' : 'Add all as tasks'}
+              {reviewIssueSubmitting === 'all' ? 'Adding...' : 'Add all as follow-ups'}
             </Button>
             <button
               type="button"
@@ -1952,10 +1953,10 @@
                       onclick={() => handleConvertToTask(originalIndex)}
                       disabled={reviewIssueSubmitting !== null}
                       class="rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-blue-100 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-blue-950/50 dark:hover:text-blue-400"
-                      aria-label="Convert to task"
-                      title="Convert to task"
+                      aria-label="Convert to follow-up item"
+                      title="Convert to follow-up item"
                     >
-                      {reviewIssueSubmitting === originalIndex ? '...' : '→ Task'}
+                      {reviewIssueSubmitting === originalIndex ? '...' : '→ Follow-up'}
                     </button>
                     <CopyButton
                       text={issueCopyText}

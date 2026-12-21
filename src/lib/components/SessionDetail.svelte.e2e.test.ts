@@ -5,7 +5,7 @@ import '../../routes/layout.css';
 import type { DisplayMessage, SessionData } from '$lib/types/session.js';
 
 const mocks = vi.hoisted(() => ({
-  getPlanTaskCounts: vi.fn(),
+  getPlanOpenFollowUpCount: vi.fn(),
   getPlanAttentionState: vi.fn(),
 }));
 vi.mock('$app/state', () => ({ page: { params: { projectId: '1' }, data: {} } }));
@@ -25,7 +25,7 @@ vi.mock('$lib/remote/session_actions.remote.js', () => ({
   terminateExecutor: vi.fn(),
 }));
 vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
-  getPlanTaskCounts: mocks.getPlanTaskCounts,
+  getPlanOpenFollowUpCount: mocks.getPlanOpenFollowUpCount,
 }));
 vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: mocks.getPlanAttentionState,
@@ -78,7 +78,7 @@ function createSession(overrides: Partial<SessionData>): SessionData {
 describe('SessionDetail with a plan query that does not resolve', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getPlanTaskCounts.mockImplementation(() => stalledQuery({ done: 1, total: 3 }));
+    mocks.getPlanOpenFollowUpCount.mockImplementation(() => stalledQuery({ open: 2 }));
     mocks.getPlanAttentionState.mockImplementation(() => stalledQuery(null));
   });
 
@@ -96,15 +96,15 @@ describe('SessionDetail with a plan query that does not resolve', () => {
       });
       const view = render(TooltipProviderHarness, { props: getProps(1) as never });
       await expect.element(page.getByText('Message number 0')).toBeVisible();
-      await expect.element(page.getByText('1/3')).toBeVisible();
-      const initialCalls = mocks.getPlanTaskCounts.mock.calls.length;
+      await expect.element(page.getByText('2 open follow-ups')).toBeVisible();
+      const initialCalls = mocks.getPlanOpenFollowUpCount.mock.calls.length;
 
       for (let count = 2; count <= 5; count++) {
         // `rerender` takes a top-level `props` as its old call format, so wrap the harness props.
         await view.rerender({ props: getProps(count) } as never);
         await expect.element(page.getByText(`Message number ${count - 1}`)).toBeVisible();
       }
-      expect(mocks.getPlanTaskCounts.mock.calls.length).toBe(initialCalls);
+      expect(mocks.getPlanOpenFollowUpCount.mock.calls.length).toBe(initialCalls);
     }
   );
 });

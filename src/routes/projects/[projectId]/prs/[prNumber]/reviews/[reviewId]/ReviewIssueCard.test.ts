@@ -120,14 +120,14 @@ describe('ReviewIssueCard', () => {
     const issue = makeIssue({ resolved: 0 });
     const props = { ...defaultProps(issue), linkedPlanUuid: 'plan-uuid-123' };
     const { body } = render(ReviewIssueCard, { props });
-    expect(body).toContain('Add to plan as a task');
+    expect(body).toContain('Add to plan as a follow-up item');
   });
 
   test('does not show Add to plan button when linkedPlanUuid is null', () => {
     const issue = makeIssue({ resolved: 0 });
     const props = { ...defaultProps(issue), linkedPlanUuid: null };
     const { body } = render(ReviewIssueCard, { props });
-    expect(body).not.toContain('Add to plan as a task');
+    expect(body).not.toContain('Add to plan as a follow-up item');
   });
 
   test('shows suggestion when present', () => {

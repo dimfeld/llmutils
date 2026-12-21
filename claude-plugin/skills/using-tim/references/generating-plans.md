@@ -20,7 +20,7 @@ Generation writes these sections in the plan details:
 - An `## Implementation Guide` with an ordered list of steps and an acceptance criteria checklist. Each step says what to do, where, and why, and which tests to add or change.
 - An `## Acceptance Scenarios` section.
 
-Generation does not write structured tasks. Do not write a `tasks:` list and do not use `update-plan-tasks`. The last
+Generation does not write structured tasks. Do not write a `tasks:` list. The last
 step of generation is `tim set <id> --planned`, which marks the plan planned (ready to run). If the planner does not
 mark the plan, but the details now have an implementation guide or acceptance scenarios, `tim generate` marks the plan
 planned. Otherwise it shows a warning.
@@ -45,7 +45,7 @@ See `adding-plans.md` for full options.
 
 ## Followup Work Plans
 
-When generating a plan reveals that additional follow-on work is needed (e.g. a second phase, a cleanup task, or a related feature), create a separate plan that depends on the current one:
+When generating a plan reveals that additional follow-on work is needed (e.g. a second phase, a cleanup, or a related feature), create a separate plan that depends on the current one:
 
 ```bash
 echo '{"title": "Followup work title", "dependsOn": [<original-plan-id>]}' | tim tools create-plan
@@ -90,16 +90,6 @@ echo '{"title": "New plan", "priority": "high", "parent": 100}' | tim tools crea
 
 Parameters: `title` (if omitted, tim generates it from `goal` and `details`), `goal`, `details`, `priority`, `parent`, `dependsOn`, `discoveredFrom`, `tags`, `issue`, `docs`
 
-### update-plan-tasks
-
-Replace the structured tasks of a plan. Generation does not use this tool.
-
-```bash
-echo '{"plan": 123, "tasks": [{"title": "Task 1", "description": "Details"}]}' | tim tools update-plan-tasks
-```
-
-Parameters: `plan` (required), `tasks` (required), `title`, `goal`, `details`, `priority`
-
 ### update-plan-details
 
 Update the generated section content (between `<!-- tim-generated-start -->` and `<!-- tim-generated-end -->`).
@@ -110,23 +100,7 @@ echo '{"plan": 123, "details": "New implementation notes", "append": true}' | ti
 
 Parameters: `plan` (required), `details` (required), `append` (default: false)
 
-### manage-plan-task
-
-Add, update, or remove individual tasks. Generation does not use this tool. Tasks can be identified by `taskTitle` (partial match) or `taskIndex` (1-based).
-
-```bash
-# Add a task
-echo '{"plan": 123, "action": "add", "title": "New task", "description": "Details"}' | tim tools manage-plan-task
-
-# Mark task complete by title
-echo '{"plan": 123, "action": "update", "taskTitle": "New task", "done": true}' | tim tools manage-plan-task
-
-# Mark task complete by index (1-based)
-echo '{"plan": 123, "action": "update", "taskIndex": 2, "done": true}' | tim tools manage-plan-task
-
-# Remove a task
-echo '{"plan": 123, "action": "remove", "taskTitle": "New task"}' | tim tools manage-plan-task
-```
+To change the follow-up items of a plan, use the `tim follow-up add|done|remove` commands. See `viewing-and-completing.md`.
 
 ## File-Based Plan Editing
 

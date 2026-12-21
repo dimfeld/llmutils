@@ -1,6 +1,6 @@
 # Dependency-Based Execution with --next-ready
 
-The `--next-ready` feature in tim enables automated workflow management by allowing you to work with complex, multi-phase projects where tasks have interdependencies. Instead of manually tracking which plan is ready to work on next, tim can automatically find the next logical step in your dependency chain.
+The `--next-ready` feature in tim enables automated workflow management by allowing you to work with complex, multi-phase projects where plans depend on other plans. Instead of manually tracking which plan is ready to work on next, tim can automatically find the next logical step in your dependency chain.
 
 ## Problem It Solves
 
@@ -31,7 +31,7 @@ When you run a command with `--next-ready <parentPlanId>`, tim:
 3. **Filters candidates** to only include plans with actionable status (`pending` or `in_progress`)
 4. **Checks readiness criteria** for each candidate:
    - Plans with `maybe` priority are excluded (considered optional)
-   - For `tim agent --next-ready`, plans must be planned or simple (not stubs). A plan is planned when it has a planned mark (`planGeneratedAt`) or has tasks
+   - For `tim agent --next-ready`, plans must be planned or simple (not stubs). A plan is planned when it has a planned mark (`planGeneratedAt`), or (legacy) when it has tasks
    - For `pending` plans: all dependencies must have a work-complete status (`done`, `needs_review`, `reviewed`, or `cancelled`)
    - For `in_progress` plans: immediately actionable (someone is already working on it)
 5. **Sorts candidates** by priority: status (`in_progress` > `pending`), then priority level (`urgent` > `high` > `medium` > `low` > `maybe`), then by plan ID (ascending)
@@ -43,7 +43,7 @@ A plan is considered "ready" when:
 
 - **Status**: Must be `pending` (ready to start) or `in_progress` (actively being worked on)
 - **Priority**: Must not be `maybe` (which indicates optional/deferred work)
-- **Planned**: For the agent, the plan must be planned or simple, not a stub. A plan with tasks counts as planned
+- **Planned**: For the agent, the plan must be planned or simple, not a stub. A legacy plan with tasks counts as planned
 - **Dependencies**: All dependency plans must have a work-complete status (`done`, `needs_review`, `reviewed`, or `cancelled`)
 
 ### Error Handling and Feedback
@@ -52,7 +52,6 @@ The feature provides detailed feedback when no ready dependencies are found:
 
 - **No dependencies**: "No dependencies found for this plan"
 - **All complete**: "All dependencies are complete - ready to work on the parent plan"
-- **Missing tasks**: "N dependencies have no actionable tasks → Try: Run `tim prepare` to add detailed steps"
 - **Maybe priority**: "All pending dependencies have 'maybe' priority → Try: Review and update priorities"
 - **Blocked dependencies**: "N dependencies are blocked by incomplete prerequisites → Try: Work on blocking dependencies first"
 
@@ -212,10 +211,10 @@ priority: maybe
 Make sure that dependencies are planned or simple, not stubs. Generate them, or mark a plan that already has full details with `tim set <id> --planned`:
 
 ```bash
-# Prepare all dependencies with detailed steps
-tim prepare 101  # Database schema plan
-tim prepare 102  # API endpoints plan
-tim prepare 103  # Frontend plan
+# Plan all dependencies
+tim generate 101  # Database schema plan
+tim generate 102  # API endpoints plan
+tim set 103 --planned  # Frontend plan, already written with full details
 
 # Now --next-ready can find and execute them automatically
 tim agent --next-ready 100
@@ -273,7 +272,7 @@ fi
 # Team lead creates parent plan with dependencies
 tim add "Sprint 1 - User Profile Feature"
 
-# Developers can independently find their next tasks
+# Developers can independently find their next plans
 tim agent --next-ready sprint-1-plan --workspace $(whoami)
 
 # Progress automatically enables downstream dependencies

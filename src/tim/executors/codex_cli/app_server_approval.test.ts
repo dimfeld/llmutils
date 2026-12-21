@@ -112,40 +112,16 @@ describe('createApprovalHandler', () => {
     expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
   });
 
-  test('auto-approves piped update-plan-tasks commands by suffix', async () => {
+  test('prompts for commands that end with the removed update-plan-tasks tool', async () => {
+    selectResponses.push('decline');
     const handler = createApprovalHandler({ allowedTools: [] });
 
     const result = await handler('item/commandExecution/requestApproval', 1, {
       command: 'echo \'{"plan":"42","tasks":[]}\' | tim tools update-plan-tasks',
     });
 
-    expect(result).toEqual({ decision: 'accept' });
-    expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
-    expect(vi.mocked(promptPrefixSelect)).not.toHaveBeenCalled();
-  });
-
-  test('auto-approves direct update-plan-tasks commands by suffix', async () => {
-    const handler = createApprovalHandler({ allowedTools: [] });
-
-    const result = await handler('item/commandExecution/requestApproval', 1, {
-      command: 'tim tools update-plan-tasks',
-    });
-
-    expect(result).toEqual({ decision: 'accept' });
-    expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
-    expect(vi.mocked(promptPrefixSelect)).not.toHaveBeenCalled();
-  });
-
-  test('auto-approves update-plan-tasks commands with trailing whitespace', async () => {
-    const handler = createApprovalHandler({ allowedTools: [] });
-
-    const result = await handler('item/commandExecution/requestApproval', 1, {
-      command: 'tim tools update-plan-tasks   ',
-    });
-
-    expect(result).toEqual({ decision: 'accept' });
-    expect(vi.mocked(promptSelect)).not.toHaveBeenCalled();
-    expect(vi.mocked(promptPrefixSelect)).not.toHaveBeenCalled();
+    expect(result).toEqual({ decision: 'decline' });
+    expect(vi.mocked(promptSelect)).toHaveBeenCalledTimes(1);
   });
 
   test('still prompts for unrelated commands', async () => {

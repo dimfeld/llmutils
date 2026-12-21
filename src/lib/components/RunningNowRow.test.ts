@@ -11,10 +11,6 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
-  getPlanTaskCounts: vi.fn(async () => ({ done: 2, total: 5 })),
-}));
-
 import RunningNowRow from './RunningNowRow.svelte';
 
 function createSession(overrides: Partial<RunningSession> = {}): RunningSession {

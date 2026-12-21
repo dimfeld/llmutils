@@ -280,7 +280,7 @@ describe('convertThreadToTask', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('converts a review thread to a task and marks plan in_progress', async () => {
+  test('converts a review thread to a follow-up item and marks plan in_progress', async () => {
     const thread: StoredPrReviewThreadInput = {
       threadId: 'PRRT_thread1',
       path: 'src/auth.ts',
@@ -541,7 +541,7 @@ describe('convertThreadToTask', () => {
       })
     ).rejects.toMatchObject({
       status: 409,
-      body: { message: 'This thread has already been converted to a task' },
+      body: { message: 'This thread has already been converted to a follow-up item' },
     });
 
     const tasks = getPlanTasksByUuid(currentDb, '00000000-0000-4000-8000-000000000303');
@@ -589,7 +589,7 @@ describe('convertThreadToTask', () => {
     );
     expect(rejected?.reason).toMatchObject({
       status: 409,
-      body: { message: 'This thread has already been converted to a task' },
+      body: { message: 'This thread has already been converted to a follow-up item' },
     });
 
     const tasks = getPlanTasksByUuid(currentDb, '00000000-0000-4000-8000-000000000252');
@@ -663,7 +663,7 @@ describe('convertThreadToTask', () => {
       })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: 'Cannot convert a resolved thread to a task' },
+      body: { message: 'Cannot convert a resolved thread to a follow-up item' },
     });
   });
 
@@ -730,7 +730,7 @@ describe('convertThreadToTask', () => {
       })
     ).rejects.toMatchObject({
       status: 409,
-      body: { message: 'This thread has already been converted to a task' },
+      body: { message: 'This thread has already been converted to a follow-up item' },
     });
 
     await invokeCommand(convertThreadToTask, {

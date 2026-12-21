@@ -1368,7 +1368,7 @@ describe('Bash command cd-prefix stripping for auto-approval', () => {
 
   test('approves Bash command matching prefix directly', async () => {
     const result = await setupPermissionsMcp({
-      allowedTools: ['Bash(tim tools update-plan-tasks:*)'],
+      allowedTools: ['Bash(tim tools get-plan:*)'],
     });
     cleanups.push(result.cleanup);
 
@@ -1377,7 +1377,7 @@ describe('Bash command cd-prefix stripping for auto-approval', () => {
       type: 'permission_request',
       requestId: 'cd-test-1',
       tool_name: 'Bash',
-      input: { command: 'tim tools update-plan-tasks --plan 261' },
+      input: { command: 'tim tools get-plan --json' },
     });
 
     const response = await sendAndReceive(socketPath, [request + '\n']);
@@ -1390,7 +1390,7 @@ describe('Bash command cd-prefix stripping for auto-approval', () => {
 
   test('approves Bash command with cd prefix before allowed command', async () => {
     const result = await setupPermissionsMcp({
-      allowedTools: ['Bash(tim tools update-plan-tasks:*)'],
+      allowedTools: ['Bash(tim tools get-plan:*)'],
     });
     cleanups.push(result.cleanup);
 
@@ -1399,7 +1399,7 @@ describe('Bash command cd-prefix stripping for auto-approval', () => {
       type: 'permission_request',
       requestId: 'cd-test-2',
       tool_name: 'Bash',
-      input: { command: 'cd /some/workspace && tim tools update-plan-tasks --plan 261' },
+      input: { command: 'cd /some/workspace && tim tools get-plan --json' },
     });
 
     const response = await sendAndReceive(socketPath, [request + '\n']);
@@ -1872,7 +1872,9 @@ describe('permissions socket server allowlist persistence behavior', () => {
     expect(mockPromptSelect).toHaveBeenCalledTimes(1);
   });
 
-  test('auto-approves piped update-plan-tasks commands by suffix without prompting', async () => {
+  test('prompts for commands that end with the removed update-plan-tasks tool', async () => {
+    selectResponses.push('disallow');
+
     const result = await setupPermissionsMcp({
       allowedTools: [],
     });
@@ -1881,7 +1883,7 @@ describe('permissions socket server allowlist persistence behavior', () => {
 
     const response = await sendAndReceive(socketPath, {
       type: 'permission_request',
-      requestId: 'bash-suffix-piped',
+      requestId: 'bash-removed-suffix',
       tool_name: 'Bash',
       input: {
         command: 'echo \'{"plan":"42","tasks":[]}\' | tim tools update-plan-tasks',
@@ -1890,57 +1892,10 @@ describe('permissions socket server allowlist persistence behavior', () => {
 
     expect(response).toEqual({
       type: 'permission_response',
-      requestId: 'bash-suffix-piped',
-      approved: true,
+      requestId: 'bash-removed-suffix',
+      approved: false,
     });
-    expect(mockPromptSelect).not.toHaveBeenCalled();
-    expect(mockPromptPrefixSelect).not.toHaveBeenCalled();
-  });
-
-  test('auto-approves direct update-plan-tasks commands by suffix without prompting', async () => {
-    const result = await setupPermissionsMcp({
-      allowedTools: [],
-    });
-    cleanups.push(result.cleanup);
-    const socketPath = path.join(result.tempDir, 'permissions.sock');
-
-    const response = await sendAndReceive(socketPath, {
-      type: 'permission_request',
-      requestId: 'bash-suffix-direct',
-      tool_name: 'Bash',
-      input: { command: 'tim tools update-plan-tasks' },
-    });
-
-    expect(response).toEqual({
-      type: 'permission_response',
-      requestId: 'bash-suffix-direct',
-      approved: true,
-    });
-    expect(mockPromptSelect).not.toHaveBeenCalled();
-    expect(mockPromptPrefixSelect).not.toHaveBeenCalled();
-  });
-
-  test('auto-approves update-plan-tasks commands with trailing whitespace', async () => {
-    const result = await setupPermissionsMcp({
-      allowedTools: [],
-    });
-    cleanups.push(result.cleanup);
-    const socketPath = path.join(result.tempDir, 'permissions.sock');
-
-    const response = await sendAndReceive(socketPath, {
-      type: 'permission_request',
-      requestId: 'bash-suffix-whitespace',
-      tool_name: 'Bash',
-      input: { command: 'tim tools update-plan-tasks   ' },
-    });
-
-    expect(response).toEqual({
-      type: 'permission_response',
-      requestId: 'bash-suffix-whitespace',
-      approved: true,
-    });
-    expect(mockPromptSelect).not.toHaveBeenCalled();
-    expect(mockPromptPrefixSelect).not.toHaveBeenCalled();
+    expect(mockPromptSelect).toHaveBeenCalledTimes(1);
   });
 
   test('still prompts for unrelated Bash commands', async () => {

@@ -9,7 +9,7 @@ Issue import is also available from the **web interface** — see the "Web UI Im
 The import command bridges the gap between issue tracking and implementation planning by:
 
 - Converting issues from GitHub or Linear into structured plans
-- Providing a foundation for detailed task planning
+- Providing a foundation for detailed planning
 - Ensuring issue context is preserved for development work
 - Creating "stub" plans ready for further expansion with `tim generate`
 

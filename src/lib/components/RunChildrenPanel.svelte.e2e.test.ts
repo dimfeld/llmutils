@@ -172,8 +172,23 @@ describe('RunChildrenPanel', () => {
     await expect.element(page.getByRole('heading', { name: 'Run children' })).toBeInTheDocument();
     await expect.element(page.getByRole('link', { name: 'Build parser' })).toBeInTheDocument();
     await expect.element(page.getByText('#101')).toBeInTheDocument();
-    await expect.element(page.getByText('1/4 tasks done')).toBeInTheDocument();
+    await expect.element(page.getByText(/3\s+open follow-ups/)).toBeInTheDocument();
+    await expect.element(page.getByText('1/4 tasks done')).not.toBeInTheDocument();
     await expect.element(page.getByRole('checkbox', { name: 'Select plan #101' })).toBeEnabled();
+  });
+
+  test('shows no open follow-ups badge for a child whose items are all done', async () => {
+    renderPanel([
+      child('child-done-items', 118, {
+        title: 'Items all done',
+        status: 'in_progress',
+        taskCount: 2,
+        doneTaskCount: 2,
+      }),
+    ]);
+
+    await expect.element(page.getByRole('link', { name: 'Items all done' })).toBeInTheDocument();
+    await expect.element(page.getByText(/open follow-up/)).not.toBeInTheDocument();
   });
 
   test('renders the child display status badge', async () => {

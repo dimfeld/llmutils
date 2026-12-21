@@ -41,3 +41,40 @@ test('the deferred review filter opens the group and shows only deferred reviews
   await expect.element(page.getByRole('link', { name: /Review this later/ })).toBeVisible();
   await expect.element(page.getByRole('link', { name: /Review this now/ })).not.toBeInTheDocument();
 });
+
+test('plan rows show an open follow-ups badge only when items are open', async (): Promise<void> => {
+  const withOpen: PlanListItem = {
+    ...plan('now', 'in_progress'),
+    uuid: 'open-items',
+    planId: 3,
+    title: 'Plan with open items',
+    taskCounts: { done: 1, total: 3 },
+  };
+  const allDone: PlanListItem = {
+    ...plan('now', 'in_progress'),
+    uuid: 'all-done',
+    planId: 4,
+    title: 'Plan with done items',
+    taskCounts: { done: 2, total: 2 },
+  };
+  const noItems: PlanListItem = {
+    ...plan('now', 'in_progress'),
+    uuid: 'no-items',
+    planId: 5,
+    title: 'Plan without items',
+    taskCounts: { done: 0, total: 0 },
+  };
+  render(PlansList, { props: { plans: [withOpen, allDone, noItems] } });
+
+  await expect.element(page.getByRole('link', { name: /Plan with open items/ })).toBeVisible();
+  await expect
+    .element(page.getByRole('link', { name: /Plan with open items/ }))
+    .toHaveTextContent(/2\s+open follow-ups/);
+  await expect
+    .element(page.getByRole('link', { name: /Plan with done items/ }))
+    .not.toHaveTextContent(/open follow-up/);
+  await expect
+    .element(page.getByRole('link', { name: /Plan without items/ }))
+    .not.toHaveTextContent(/open follow-up/);
+  await expect.element(page.getByText('1/3')).not.toBeInTheDocument();
+});

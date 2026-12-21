@@ -9,10 +9,13 @@ const planUuidSchema = z.object({
   planUuid: z.string().min(1),
 });
 
-/** Batched so that a list of sessions loads all of its counts in one request. */
-export const getPlanTaskCounts = query.batch(planUuidSchema, async (inputs) => {
+/**
+ * Returns the number of open follow-up items (plan tasks that are not done).
+ * Batched so that a list of sessions loads all of its counts in one request.
+ */
+export const getPlanOpenFollowUpCount = query.batch(planUuidSchema, async (inputs) => {
   const { db } = await getServerContext();
-  const counts = new Map<string, { done: number; total: number } | null>();
+  const counts = new Map<string, { open: number } | null>();
   for (const { planUuid } of inputs) {
     if (counts.has(planUuid)) continue;
     const plan = getPlanByUuid(db, planUuid);
@@ -22,10 +25,7 @@ export const getPlanTaskCounts = query.batch(planUuidSchema, async (inputs) => {
     }
 
     const tasks = getPlanTasksByUuid(db, planUuid);
-    counts.set(planUuid, {
-      done: tasks.filter((t) => t.done === 1).length,
-      total: tasks.length,
-    });
+    counts.set(planUuid, { open: tasks.filter((t) => t.done !== 1).length });
   }
 
   return ({ planUuid }) => {

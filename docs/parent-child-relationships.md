@@ -61,7 +61,7 @@ In this example:
 - The parent plan is created in the DB and assigned a numeric ID
 - All child plans will automatically be added to the parent's dependencies array
 - Child plans can have their own dependencies (like `api-endpoints` depending on `db-schema`)
-- No tasks directory or output files are required — plans are stored in the SQLite database
+- No plan directory or output files are required — plans are stored in the SQLite database
 
 ### Using the Set Command
 
@@ -91,10 +91,9 @@ parent: 456 # References parent plan ID
 dependencies: [] # Child's own dependencies
 status: pending
 priority: high
-tasks:
-  - title: 'Create user tables'
-    # ... task details
 ```
+
+The markdown body below the frontmatter holds the plan details: research, the implementation guide, and the acceptance scenarios. Run `tim generate 123` to write them.
 
 ### Parent Plan
 
@@ -104,9 +103,7 @@ title: 'User Authentication System'
 dependencies: [123, 789] # Automatically maintained
 status: pending
 priority: high
-tasks:
-  - title: 'Coordinate authentication implementation'
-    # ... task details
+epic: true
 ```
 
 ## Working with Multi-Level Hierarchies
@@ -137,7 +134,7 @@ tim add "Foundation Phase" --parent auth-root
 tim add "Features Phase" --parent auth-root --depends-on phase-1
 tim add "Integration Phase" --parent auth-root --depends-on phase-2
 
-# Create sub-tasks for each phase
+# Create child plans for each phase
 tim add "Database Schema" --parent phase-1
 tim add "Core API" --parent phase-1 --depends-on db-schema
 
@@ -235,7 +232,7 @@ API Endpoints → Frontend → Testing
 **Use appropriate priority levels:**
 
 - `high`: Critical path items that block other work
-- `medium`: Standard implementation tasks
+- `medium`: Standard implementation work
 - `low`: Nice-to-have features
 - `maybe`: Optional items (excluded from `--next-ready` workflows)
 
@@ -252,9 +249,11 @@ tim add "Backend Services" --parent ecommerce-root
 tim add "Frontend Application" --parent ecommerce-root
 tim add "Integration & Testing" --parent ecommerce-root
 
-# 3. Add detailed tasks to each phase as needed
+# 3. Add child plans to each phase as needed, then generate each child plan
 tim add "Product Catalog API" --parent backend
 tim add "Shopping Cart Service" --parent backend --depends-on catalog-api
+tim generate <catalog-api-id>
+tim generate <cart-service-id>
 ```
 
 **Use the `--next-ready` workflow:**
@@ -263,7 +262,7 @@ tim add "Shopping Cart Service" --parent backend --depends-on catalog-api
 # Find and work on the next ready dependency
 tim show --next-ready ecommerce-root
 
-# Automatically execute the next ready task
+# Automatically execute the next ready plan
 tim agent --next-ready ecommerce-root
 
 # Continue until all dependencies are complete
@@ -306,11 +305,13 @@ tim validate --no-fix  # Fail if inconsistencies found
    tim add "Phase 3: Testing" --parent my-feature --depends-on phase-2
    ```
 
-3. **Add detailed tasks:**
+3. **Add child plans and generate each one:**
 
    ```bash
    tim add "Database Setup" --parent phase-1
    tim add "API Framework" --parent phase-1 --depends-on db-setup
+   tim generate <db-setup-id>
+   tim generate <api-framework-id>
    ```
 
 4. **Validate and execute:**

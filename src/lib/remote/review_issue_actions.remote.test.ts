@@ -708,7 +708,7 @@ describe('review issue remote actions', () => {
     );
     expect(rejected?.reason).toMatchObject({
       status: 409,
-      body: { message: 'This review issue has already been converted to a task' },
+      body: { message: 'This review issue has already been converted to a follow-up item' },
     });
 
     const tasks = getPlanTasksByUuid(currentDb, '00000000-0000-4000-8000-000000000155');

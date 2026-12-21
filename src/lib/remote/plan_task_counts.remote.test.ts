@@ -18,7 +18,7 @@ vi.mock('$lib/server/init.js', () => ({
   }),
 }));
 
-describe('plan_task_counts remote function', () => {
+describe('plan open follow-up count remote function', () => {
   let tempDir: string;
 
   beforeAll(async () => {
@@ -59,31 +59,27 @@ describe('plan_task_counts remote function', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('returns completed and total counts for a plan', async () => {
-    const { getPlanTaskCounts } = await import('./plan_task_counts.remote.js');
-
-    await expect(invokeQuery(getPlanTaskCounts, { planUuid: 'plan-with-tasks' })).resolves.toEqual({
-      done: 2,
-      total: 3,
-    });
-  });
-
-  test('returns zero counts for a plan without tasks', async () => {
-    const { getPlanTaskCounts } = await import('./plan_task_counts.remote.js');
+  test('returns the open follow-up count for a plan', async () => {
+    const { getPlanOpenFollowUpCount } = await import('./plan_task_counts.remote.js');
 
     await expect(
-      invokeQuery(getPlanTaskCounts, { planUuid: 'plan-without-tasks' })
-    ).resolves.toEqual({
-      done: 0,
-      total: 0,
-    });
+      invokeQuery(getPlanOpenFollowUpCount, { planUuid: 'plan-with-tasks' })
+    ).resolves.toEqual({ open: 1 });
+  });
+
+  test('returns zero for a plan without follow-up items', async () => {
+    const { getPlanOpenFollowUpCount } = await import('./plan_task_counts.remote.js');
+
+    await expect(
+      invokeQuery(getPlanOpenFollowUpCount, { planUuid: 'plan-without-tasks' })
+    ).resolves.toEqual({ open: 0 });
   });
 
   test('throws 404 for an unknown plan', async () => {
-    const { getPlanTaskCounts } = await import('./plan_task_counts.remote.js');
+    const { getPlanOpenFollowUpCount } = await import('./plan_task_counts.remote.js');
 
     await expect(
-      invokeQuery(getPlanTaskCounts, { planUuid: 'missing-plan' })
+      invokeQuery(getPlanOpenFollowUpCount, { planUuid: 'missing-plan' })
     ).rejects.toMatchObject({
       status: 404,
       body: { message: 'Plan not found' },
