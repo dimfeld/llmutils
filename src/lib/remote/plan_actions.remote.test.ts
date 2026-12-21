@@ -173,19 +173,35 @@ describe('plan remote actions', () => {
     });
   });
 
-  test('startGenerate rejects plans that already have tasks', async () => {
+  test('startGenerate starts generate for planned plans and plans with tasks (re-plan)', async () => {
     seedPlan({
       uuid: 'plan-with-tasks',
       planId: 189,
       tasks: [{ title: 'Existing task', description: 'Already generated' }],
     });
-
-    await expect(
-      invokeCommand(startGenerate, { planUuid: 'plan-with-tasks' })
-    ).rejects.toMatchObject({
-      status: 400,
-      body: { message: 'Plan is not eligible for generate' },
+    seedPlan({ uuid: 'plan-planned', planId: 1891, planGeneratedAt: '2026-01-01T00:00:00.000Z' });
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/primary-workspace',
+      workspaceType: 'primary',
     });
+    spawnGenerateProcessMock.mockImplementation(async (planId: number) => ({
+      success: true,
+      planId,
+    }));
+
+    await expect(invokeCommand(startGenerate, { planUuid: 'plan-with-tasks' })).resolves.toEqual({
+      status: 'started',
+      planId: 189,
+    });
+    await expect(invokeCommand(startGenerate, { planUuid: 'plan-planned' })).resolves.toEqual({
+      status: 'started',
+      planId: 1891,
+    });
+    expect(spawnGenerateProcessMock.mock.calls).toEqual([
+      [189, '/tmp/primary-workspace'],
+      [1891, '/tmp/primary-workspace'],
+    ]);
   });
 
   test('startGenerate rejects reviewed plans', async () => {

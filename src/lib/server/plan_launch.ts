@@ -21,7 +21,6 @@ export type LaunchResult =
 function isPlanEligibleForGenerate(plan: PlanDetail): plan is PlanDetailResult {
   return (
     plan != null &&
-    plan.tasks.length === 0 &&
     plan.status !== 'done' &&
     plan.status !== 'needs_review' &&
     plan.status !== 'review_deferred' &&

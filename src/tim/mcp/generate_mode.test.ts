@@ -199,7 +199,7 @@ describe('tim MCP generate mode helpers', () => {
     expect(message?.text).toContain('Test Plan');
     expect(message?.text).toContain('Analyze the project description and the codebase');
     expect(message?.text).toContain(
-      'Before you create the structured tasks for this plan, evaluate whether the work should be split'
+      'Before you finalize this plan, evaluate whether the work should be split'
     );
     expect(message?.text).toContain('## Acceptance Scenarios');
   });
@@ -214,7 +214,7 @@ describe('tim MCP generate mode helpers', () => {
       'Questions',
       'Implementation Summary Approval',
       'Plan Split',
-      'Add Tasks',
+      'Finalize the Plan',
       'Consistency Check',
     ];
     let previousIndex = messageText.indexOf('# Workflow');
@@ -260,20 +260,21 @@ describe('tim MCP generate mode helpers', () => {
     const messageText = prompt.messages[0]?.content?.text ?? '';
 
     expect(messageText).not.toContain('Plan Split');
-    expect(messageText).toContain('## Step 5: Add Tasks');
+    expect(messageText).toContain('## Step 5: Finalize the Plan');
     expect(messageText).toContain('## Step 6: Consistency Check');
   });
 
-  test('loadResearchPrompt puts task rules in the Add Tasks step', async () => {
+  test('loadResearchPrompt puts implementation step rules in the Finalize the Plan step', async () => {
     const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
     const messageText = prompt.messages[0]?.content?.text ?? '';
 
-    const addTasksIndex = messageText.indexOf('## Step 6: Add Tasks');
+    const finalizeIndex = messageText.indexOf('## Step 6: Finalize the Plan');
     const manualVerificationIndex = messageText.indexOf(
-      'Do not create tasks for manual verification.'
+      'Do not include steps for manual verification.'
     );
-    expect(manualVerificationIndex).toBeGreaterThan(addTasksIndex);
-    expect(messageText.lastIndexOf('Do not create tasks for manual verification.')).toBe(
+    expect(finalizeIndex).toBeGreaterThan(-1);
+    expect(manualVerificationIndex).toBeGreaterThan(finalizeIndex);
+    expect(messageText.lastIndexOf('Do not include steps for manual verification.')).toBe(
       manualVerificationIndex
     );
     expect(messageText.indexOf('own "## Acceptance Scenarios" section')).toBeGreaterThan(
@@ -282,15 +283,135 @@ describe('tim MCP generate mode helpers', () => {
     expect(messageText).toContain('with its own scenario IDs that start at AS-1');
   });
 
-  test('loadResearchPrompt keeps child plan creation with main agent and details/tasks with subagents', async () => {
+  test('loadResearchPrompt keeps child plan creation with main agent and details with subagents', async () => {
     const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
     const messageText = prompt.messages[0]?.content?.text ?? '';
 
     expect(messageText).toContain("the main agent should create each child plan using 'tim add'");
     expect(messageText).toContain('For child plans intended to ship as **stacked PRs**');
     expect(messageText).toContain('Each subagent must edit its assigned child plan file');
-    expect(messageText).toContain('then call `tim tools update-plan-tasks` for that child plan');
-    expect(messageText).toContain('it should not merely return plan details or task content');
+    expect(messageText).toContain('then run `tim set <child-id> --planned` for that child plan');
+    expect(messageText).toContain('The subagent must not add structured tasks to the child plan.');
+    expect(messageText).not.toContain('then call `tim tools update-plan-tasks`');
+    expect(messageText).toContain('it should not merely return plan content');
+  });
+
+  describe.each([
+    { name: 'loadResearchPrompt', load: loadResearchPrompt },
+    { name: 'loadGeneratePrompt', load: loadGeneratePrompt },
+  ])('$name — Finalize the Plan step', ({ load }) => {
+    test('marks the plan planned with the real plan ID and does not ask for tasks', async () => {
+      const prompt = await load({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      const step = messageText
+        .split('## Step ')
+        .find((section) => /^\d+: Finalize the Plan\n/.test(section));
+      expect(step).toBeDefined();
+      expect(step).toContain(`tim set ${basePlan.id} --planned`);
+      expect(step).toContain('ordered list of steps');
+      expect(step).toContain('acceptance criteria checklist');
+      expect(step).toContain('Do not add structured tasks to the plan');
+      expect(step).toContain('the child plan subagents already marked each child plan planned');
+
+      expect(messageText).not.toContain('Add Tasks');
+      expect(messageText).not.toContain("Use 'tim tools update-plan-tasks'");
+      expect(messageText).not.toContain('then call `tim tools update-plan-tasks`');
+      expect(messageText).not.toContain('After adding the structured tasks');
+      expect(messageText).not.toContain('before you finalize tasks');
+    });
+
+    test('omits the split note when multiple plans are disabled', async () => {
+      const prompt = await load({ plan: basePlan.id, allowMultiplePlans: false }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      expect(messageText).toContain(`tim set ${basePlan.id} --planned`);
+      expect(messageText).not.toContain('child plan subagents already marked');
+    });
+  });
+
+  describe('re-planning section', () => {
+    test.each([
+      { name: 'loadResearchPrompt', load: loadResearchPrompt },
+      { name: 'loadGeneratePrompt', load: loadGeneratePrompt },
+    ])('$name includes the planned time for a planned plan', async ({ load }) => {
+      await writePlanFile(planPath, {
+        ...basePlan,
+        status: 'pending',
+        planGeneratedAt: '2026-01-02T03:04:05.000Z',
+      });
+
+      const prompt = await load({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      expect(messageText.split('# Re-planning\n')).toHaveLength(2);
+      expect(messageText).toContain(
+        'Initial planning for this plan was already done at 2026-01-02T03:04:05.000Z.'
+      );
+      expect(messageText).toContain('## Changes Made During Implementation');
+      expect(messageText).toContain('Do not change the structured `tasks` list');
+      expect(messageText.indexOf('# Re-planning')).toBeGreaterThan(
+        messageText.indexOf('# Project Description')
+      );
+      expect(messageText.indexOf('# Re-planning')).toBeLessThan(messageText.indexOf('# Workflow'));
+    });
+
+    test('loadResearchPrompt puts the section before the plan file section', async () => {
+      await writePlanFile(planPath, {
+        ...basePlan,
+        planGeneratedAt: '2026-01-02T03:04:05.000Z',
+      });
+
+      const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      expect(messageText.indexOf('# Re-planning')).toBeLessThan(messageText.indexOf('# Plan File'));
+    });
+
+    test.each([
+      { name: 'loadResearchPrompt', load: loadResearchPrompt },
+      { name: 'loadGeneratePrompt', load: loadGeneratePrompt },
+    ])('$name says "earlier" for a legacy plan with tasks', async ({ load }) => {
+      await writePlanFile(planPath, {
+        ...basePlan,
+        tasks: [{ title: 'Legacy task', description: 'Old work', done: false }],
+      });
+
+      const prompt = await load({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      expect(messageText).toContain('# Re-planning');
+      expect(messageText).toContain('Initial planning for this plan was already done earlier.');
+    });
+
+    test.each([
+      { name: 'loadResearchPrompt', load: loadResearchPrompt },
+      { name: 'loadGeneratePrompt', load: loadGeneratePrompt },
+    ])('$name omits the section for a stub plan', async ({ load }) => {
+      const prompt = await load({ plan: basePlan.id }, context);
+      expect(prompt.messages[0]?.content?.text).not.toContain('# Re-planning');
+    });
+
+    test('a simple stub plan gets no section', async () => {
+      await writePlanFile(planPath, { ...basePlan, simple: true });
+
+      const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
+      expect(prompt.messages[0]?.content?.text).not.toContain('# Re-planning');
+    });
+
+    test('a simple planned plan gets the section exactly once through the research loader', async () => {
+      await writePlanFile(planPath, {
+        ...basePlan,
+        simple: true,
+        planGeneratedAt: '2026-01-02T03:04:05.000Z',
+      });
+
+      const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
+      const messageText = prompt.messages[0]?.content?.text ?? '';
+
+      expect(messageText).toContain('## Step 1: Analyze the Codebase');
+      expect(messageText.split('# Re-planning\n')).toHaveLength(2);
+    });
   });
 
   test('loadResearchPrompt includes planning instructions from config', async () => {
@@ -367,7 +488,7 @@ describe('tim MCP generate mode helpers', () => {
     const message = prompt.messages[0]?.content;
     expect(message?.text).toContain('Test Plan');
     expect(message?.text).toContain('generate a detailed implementation plan');
-    expect(message?.text).toContain("'tim tools update-plan-tasks' CLI command");
+    expect(message?.text).toContain('- [ ] Step 4: Finalize the Plan - ');
     expect(message?.text).toContain(
       'Plan files are temporary materialized files under .tim/plans and are not tracked by version control.'
     );
@@ -375,7 +496,7 @@ describe('tim MCP generate mode helpers', () => {
       'Do not create a VCS commit for plan-only work because there is nothing to commit.'
     );
     expect(message?.text).toContain(
-      'Before you create the structured tasks for this plan, evaluate whether the work should be split'
+      'Before you finalize this plan, evaluate whether the work should be split'
     );
     expect(message?.text).toContain('Break the project into phases');
     expect(message?.text).not.toContain('### Linear milestones');
@@ -391,7 +512,7 @@ describe('tim MCP generate mode helpers', () => {
       'Analyze the Codebase',
       'Plan Details',
       'Plan Split',
-      'Add Tasks',
+      'Finalize the Plan',
       'Consistency Check',
     ];
     let previousIndex = messageText.indexOf('# Workflow');
@@ -486,6 +607,9 @@ describe('tim MCP generate mode helpers', () => {
       expect(step).toContain('linear issue comment add DF-3445 ');
       expect(step).toContain('board thread reply BF-7 ');
       expect(step).toContain('- https://tracker.example.com/tickets/5: ');
+      expect(step).toContain('the ordered implementation steps');
+      expect(step).toContain('marked planned');
+      expect(step).not.toContain('list of tasks');
     });
 
     test('is omitted when the plan has no linked issue', async () => {

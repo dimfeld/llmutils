@@ -112,6 +112,7 @@ export function getDefaultAllowedTools(): string[] {
     'Bash(cargo build)',
     'Bash(cargo test:*)',
     'Bash(tim add:*)',
+    'Bash(tim set:*)',
     'Bash(tim review:*)',
     'Bash(tim set-task-done:*)',
     'Bash(tim subagent:*)',

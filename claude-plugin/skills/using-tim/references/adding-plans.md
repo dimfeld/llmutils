@@ -1,6 +1,6 @@
 # Adding New Plans
 
-Use `tim add` to create a new plan stub for later task generation.
+Use `tim add` to create a new plan stub. Later, `tim generate` writes the full plan.
 
 ## Contents
 
@@ -16,7 +16,9 @@ tim add "Plan title"
 
 After adding a plan, you may fill in the details of the plan in the Markdown section below the front matter.
 
-**Important: Do not populate the structured `tasks` array in the YAML frontmatter.** The structured tasks should be left to the `generate` process, which will do more research and produce the expected format. Instead, when you want to sketch out planned work items for a new plan, write them as a markdown list in the body section below the frontmatter (e.g., under a `## Planned Work` heading). This gives the generate process useful context about the intended scope while letting it produce properly structured tasks. If the user explicitly asks you to create structured tasks, then use the `tim tools update-plan-tasks` command or make sure each entry in the `tasks` array has a title and description field, and nothing else.
+**Important: Do not populate the structured `tasks` array in the YAML frontmatter.** Plans do not use structured tasks for planned work. When you want to sketch out planned work items for a new plan, write them as a markdown list in the body section below the frontmatter (e.g., under a `## Planned Work` heading). This gives the generate process useful context about the intended scope.
+
+If you write a full plan by hand, with an `## Implementation Guide` (ordered steps and acceptance criteria) and an `## Acceptance Scenarios` section, mark it planned with `tim set <id> --planned`, or create it with `tim add "Plan title" --planned`. Then it can run without `tim generate`.
 
 ## Common Options
 

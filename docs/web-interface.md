@@ -1138,6 +1138,7 @@ Components use ARIA attributes to support screen readers and assistive technolog
 The plan detail view supports triggering CLI commands directly from the web UI. These actions are available:
 
 - **Generate**: For plans that are not planned yet — spawns `tim generate` to flesh out the plan. It is the primary action for these plans
+- **Re-plan**: For planned plans — an item in the Actions menu that spawns `tim generate` again. The generate prompt then tells the planner to check the plan against the current code and update it
 - **Run Agent**: For runnable plans (planned or simple) with unfinished work — spawns `tim agent` to execute the plan
 - **Chat**: For any plan regardless of status — spawns `tim chat` with an executor selection dialog
 - **Rebase**: For plans with a branch — spawns `tim rebase` to update the branch onto the latest trunk
@@ -1145,7 +1146,8 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 
 ### Eligibility
 
-- **Generate** (`isPlanEligibleForGenerate`): Plan has no tasks and `displayStatus` is not `done`, `needs_review`, `reviewed`, `cancelled`, or `recently_done`.
+- **Generate** (`isPlanEligibleForGenerate`): The status is not `done`, `needs_review`, `review_deferred`, `reviewed`, `cancelled`, or `deferred`. A plan with tasks or a planned plan is eligible (re-planning).
+- **Re-plan** (`PlanDetail.svelte`): The plan is planned, the status is eligible for Generate, and the Finish action is not shown.
 - **Agent** (`isPlanEligibleForAgent`): Plan is runnable (`EnrichedPlan.runnable`: planned or simple) and is not `done`, `needs_review`, `reviewed`, or `cancelled`. If the plan has tasks, at least one must be incomplete (not all done).
 - **Action buttons** (`PlanDetail.svelte`): A planned plan shows Run Agent and no Generate. A plan that is not planned and not simple shows only Generate. A simple plan that is not planned shows Generate and Run Agent. A plan is planned when `planGeneratedAt` is set or it has tasks (`isPlanPlanned` in `src/tim/plans/plan_state_utils.ts`). Components get `planned` and `runnable` from the server and do not import the helpers.
 - **Chat** (`isPlanEligibleForChat`): Any existing plan is eligible, including plans in terminal statuses (done, cancelled, deferred).
@@ -1173,7 +1175,7 @@ The dialog closes immediately when the user selects a choice. The page shows the
 
 - **Not planned, not simple (stub plan, non-terminal)**: Generate is the only launch button. Run Agent is not offered.
 - **Not planned, simple (non-terminal)**: Generate and Run Agent are both shown. The plan can run now, or you can plan it first.
-- **Planned, with unfinished work or no tasks (non-terminal)**: Run Agent is shown and Generate is not.
+- **Planned, with unfinished work or no tasks (non-terminal)**: Run Agent is shown and Generate is not. The Actions menu has **Re-plan**.
 - **All tasks complete OR terminal status**: Standalone "Chat" button (violet themed)
 
 **Duplicate prevention**: Both actions share command-agnostic duplicate detection — only one plan-scoped session (generate, agent, chat, review, or any other command publishing a `planUuid` in session info) can be active per plan at a time. All identity checks use the plan UUID (not numeric planId) for cross-project safety. Three layers of protection:

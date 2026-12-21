@@ -681,7 +681,7 @@ The main workflow is:
 
 2. **Select issue content**
 
-   The import wizard fetches the issue and lets you choose the issue body, comments, and, for Linear, subissues. Import creates a stub plan with the issue context but no detailed implementation tasks yet.
+   The import wizard fetches the issue and lets you choose the issue body, comments, and, for Linear, subissues. Import creates a stub plan with the issue context but no implementation guide yet.
 
 3. **Generate the plan**
 
@@ -691,7 +691,7 @@ The main workflow is:
 
    When the plan is linked to an issue (GitHub, Linear, or Boardflow), the agent posts the final implementation plan as a comment on that issue as its last step. If the plan was split, the comment describes all child plans.
 
-   Click **End Session** when the plan has the right structure and tasks.
+   Click **End Session** when the plan has the right structure. The agent marks the plan planned at the end. To check a planned plan against the current code later, select **Re-plan** in the Actions menu.
 
 4. **Run the agent**
 
@@ -1110,6 +1110,8 @@ tim agent --next
 tim agent --next-ready 120 --auto-workspace
 ```
 
+Generation writes research, an implementation guide with ordered steps and an acceptance criteria checklist, and acceptance scenarios. It does not write structured tasks. At the end, the planner marks the plan planned with `tim set <id> --planned`. If the planner does not do this but the plan now has an implementation guide or acceptance scenarios, `tim generate` marks it planned. Otherwise it shows a warning. Run `tim generate` on a plan that is already planned to re-plan it: the planner compares the plan with the current code and updates it. See [Planning](docs/planning.md#generation-output).
+
 A generated plan contains a `## Acceptance Scenarios` section. Each scenario has an ID and says what must be true when the work is complete: the starting state, the action, the expected result, and the external services that it needs. Review these scenarios before you run the plan, because they are the requirements for the work. The implementing agents must not change them to match the code. Older plans can have `Manual Testing Runbooks` instead. See [Planning](docs/planning.md#acceptance-scenarios).
 
 Inspect and edit:
@@ -1237,7 +1239,7 @@ When `tim generate` runs against a plan, its reference artifacts are materialize
 - **Skips:** soft-deleted artifacts and artifacts whose file is missing are skipped with a warning rather than failing the run.
 - **ZIP archives:** a reference artifact whose filename ends in `.zip` is not written as a file; it is extracted into a subdirectory named after the archive (`<planId>/<archiveName>/…`), and that directory is what appears in the `## Reference Artifacts` listing. Entries that would escape the extraction directory (zip-slip) are skipped with a warning.
 
-Unlike the transient Linear issue-docs cache, reference artifacts are **persistent context**: the `tim generate` prompt includes a `## Reference Artifacts` section listing the materialized paths and telling the planning agent that these files will be present at the same paths during execution, so the generated plan and task descriptions may reference the paths directly instead of inlining their content.
+Unlike the transient Linear issue-docs cache, reference artifacts are **persistent context**: the `tim generate` prompt includes a `## Reference Artifacts` section listing the materialized paths and telling the planning agent that these files will be present at the same paths during execution, so the generated plan may reference the paths directly instead of inlining their content.
 
 #### Materialization during execution and chat
 

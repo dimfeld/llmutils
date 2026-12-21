@@ -1,95 +1,3 @@
-import path from 'path';
-
-export const planExampleFormatGeneric = `title: [single-line string - a concise title for the plan]
-goal: [single-line string]
-details: [single-line or multi-line string]
-priority: [low|medium|high|urgent - based on importance and time sensitivity]
-tasks:
-  - title: [single-line string]
-    description: [single-line or multi-line string]
-    files:
-      - [list of relevant file paths]
-    steps:
-      - prompt: [multi-line string using the | character]`;
-
-export const phaseExampleFormatGeneric = `title: [single-line string - a concise title for the project]
-goal: [single-line string]
-details: [single-line or multi-line string]
-priority: [low|medium|high|urgent - based on importance and time sensitivity]
-phases:
-  - title: [phase title - a concise single-sentence title]
-    goal: [phase goal]
-    details: [phase details, a multi-line string including constraints on the implementation and acceptance criteria]
-    priority: [low|medium|high|urgent - based on importance and time sensitivity]
-    dependencies: [list of phase IDs this phase depends on, or empty list]
-    tasks:
-      - title: [task title]
-        description: [task description]
-    status: pending`;
-
-// Define the phase-based Markdown structure for the plan
-export const phaseBasedMarkdownExampleFormat = `
-# Title
-[A concise single-sentence title for the overall project]
-
-## Goal
-[Overall project goal]
-
-## Priority
-[low|medium|high|urgent]
-
-## Details
-[Overall project details and analysis, including constraints on the implementation and acceptance criteria for the project]
-
-## Phase 1: [Phase Title]
-
-### Goal
-[Phase-specific goal]
-
-### Priority
-[low|medium|high|urgent]
-
-### Dependencies
-[None or comma-separated list, e.g., Phase 2, Phase 3]
-
-### Details
-[Phase description including what will be accomplished, constraints on the implementation, and acceptance criteria for this phase]
-
-### Tasks
-
-#### Task 1: [Task 1 Title]
-
-[Task 1 description]
-
-#### Task 2: [Task 2 Title]
-
-[Task 2 description]
-
-## Phase 2: [Phase Title]
-
-### Goal
-[Phase-specific goal]
-
-### Priority
-[low|medium|high|urgent]
-
-### Dependencies
-[None or comma-separated list, e.g., Phase 1]
-
-### Details
-[Phase description including what will be accomplished and acceptance criteria for this phase]
-
-### Tasks
-
-#### Task 1: [Task 1 Title]
-
-[Task 1 description]
-
-#### Task 2: [Task 2 Title]
-
-[Task 2 description]
-`;
-
 type BlockingSubissueInstructionOptions = {
   withBlockingSubissues?: boolean;
   parentPlanId?: number;
@@ -115,7 +23,7 @@ Before producing the main implementation plan, determine whether any prerequisit
    ## Blocking Subissue: [Title]
    - Priority: [high|medium|low|urgent]
    - Reason: [Why this must be done first]
-   - Tasks: [High-level task list]
+   - Steps: [High-level list of steps]
 
 Only create blocking plans for work that must land before the main implementation can begin.
 `;
@@ -178,11 +86,6 @@ Implementation Notes
 - **Conflicting, Unclear, or Impossible Requirements, if any** -- you can omit this section if there are none
 `;
 
-/** Rules for structured tasks, shared by every phase that creates tasks. */
-export const taskCreationRules = `Do not create tasks for manual verification. This plan will be executed by an AI coding agent and verified separately after implementation. Focus on automated testing and implementation tasks only.
-
-Integrate testing into the implementation tasks: each task that introduces new functionality includes writing the tests for it, and its description states those testing requirements. Do not create standalone "Write tests" or "Add test coverage" tasks.`;
-
 /** Instructions for the research phase of the generate workflow. */
 export function generateResearchPhaseInstructions(
   options: {
@@ -204,7 +107,7 @@ export function generateResearchPhaseInstructions(
 
 1. Use your tools to explore the relevant parts of the codebase and understand the existing code structure, patterns, and conventions
 2. Identify which files and components would need to be created or modified to implement this feature
-3. Think about how to break the work down into logical steps and tasks
+3. Think about how to break the work down into logical, ordered steps
 4. Consider dependencies between different parts of the implementation
 5. Identify any potential challenges or considerations
 
@@ -300,26 +203,14 @@ File paths must be relative to the root of the repository, not absolute.`;
 /** Instructions for writing plan details in the simple generate workflow. */
 export function generatePlanDetailsInstructions(
   options: {
-    includeMarkdownFormat?: boolean;
     withBlockingSubissues?: boolean;
   } = {}
 ): string {
-  const { includeMarkdownFormat = true, withBlockingSubissues = false } = options;
+  const { withBlockingSubissues = false } = options;
 
-  let formatInstructions: string;
-  if (includeMarkdownFormat) {
-    formatInstructions = `
-Please output the plan in the exact Markdown format specified below:
-
-${phaseBasedMarkdownExampleFormat}
-
+  const formatInstructions = `
 Include all of the sections below in the plan details, along with any other details an engineer needs to implement the plan:
 ${commonGenerateDetails}`;
-  } else {
-    formatInstructions = `
-Include all of the sections below in the plan details, along with any other details an engineer needs to implement the plan:
-${commonGenerateDetails}`;
-  }
 
   const blockingReminder = withBlockingSubissues
     ? `
@@ -327,7 +218,7 @@ In the plan's Details section, summarize any blocking plans you created under a 
 ## Blocking Subissue: [Title]
 - Priority: [high|medium|low|urgent]
 - Reason: [Why this must be done first]
-- Tasks: [High-level task list]
+- Steps: [High-level list of steps]
 `
     : '';
 
@@ -335,48 +226,11 @@ In the plan's Details section, summarize any blocking plans you created under a 
 
 The plan should be formatted as follows:
 - Break the project into phases (or a single phase for smaller features)
-- Each phase should have a clear goal, details, and tasks
+- Each phase should have a clear goal, details, and an ordered list of steps
 - Focus on logical progression and incremental functionality
 - Include acceptance criteria for each phase
 ${formatInstructions}
 
 ${acceptanceScenarioShortInstructions}
 ${blockingReminder}`;
-}
-
-/**
- * Generates a follow-up prompt to ask the agent to create tasks if they weren't created
- * in the initial run. This is used for the single resume attempt.
- */
-export function generateTaskCreationFollowUpPrompt(
-  planPath: string,
-  planId: number | string | undefined
-): string {
-  const planIdStr = planId !== undefined ? String(planId) : path.basename(planPath);
-
-  return `You explored the codebase and wrote research/implementation guide, but did not create tasks for the plan.
-
-Please review the implementation guide you wrote in the plan file at \`${planPath}\` and add tasks using the CLI command:
-
-\`\`\`bash
-echo '${JSON.stringify({
-    plan: planIdStr,
-    tasks: [
-      { title: 'Task 1 Title', description: 'Task 1 description...' },
-      { title: 'Task 2 Title', description: 'Task 2 description...' },
-    ],
-  })}' | tim tools update-plan-tasks
-\`\`\`
-
-Each task should have:
-- **title**: A concise task title (one sentence)
-- **description**: Detailed task description explaining what needs to be done
-
-The list of tasks should correspond to the steps in your implementation guide.
-
-IMPORTANT:
-- Do NOT create tasks for manual verification. This plan will be executed by an AI coding agent.
-- Testing should be INTEGRATED into implementation tasks, not separate tasks.
-
-Please add the tasks now.`;
 }

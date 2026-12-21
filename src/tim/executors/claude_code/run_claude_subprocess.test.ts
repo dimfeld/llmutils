@@ -38,6 +38,7 @@ describe('getDefaultAllowedTools', () => {
   test('includes tim commands', () => {
     const tools = getDefaultAllowedTools();
     expect(tools).toContain('Bash(tim add:*)');
+    expect(tools).toContain('Bash(tim set:*)');
     expect(tools).toContain('Bash(tim review:*)');
     expect(tools).toContain('Bash(tim set-task-done:*)');
     expect(tools).toContain('Bash(tim subagent:*)');

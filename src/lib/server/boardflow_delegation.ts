@@ -52,7 +52,6 @@ export type BoardflowDelegationActionResult =
   | 'agent_started'
   | 'generate_started'
   | 'already_running'
-  | 'plan_has_tasks'
   | 'plan_not_actionable'
   | `error: ${string}`;
 
@@ -221,20 +220,16 @@ export async function runBoardflowDelegationAction(
       return { result: 'plan_not_actionable', planUuid };
     }
 
-    const taskCount = getPlanTasksByUuid(db, planUuid).length;
-    const hasTasks = taskCount > 0;
     let step: BoardflowDelegationStep;
     if (action === 'run') {
       // The import does not change the simple flag of a plan that already links to the issue.
+      const taskCount = getPlanTasksByUuid(db, planUuid).length;
       if (!isPlanRowRunnable(plan, taskCount)) {
         await deps.setPlanSimple(db, projectId, planUuid);
       }
       step = 'agent';
     } else {
-      // Do not replace the tasks of a plan that was already generated.
-      if (hasTasks) {
-        return { result: 'plan_has_tasks', planUuid };
-      }
+      // Generate also re-plans a plan that is already planned.
       step = 'generate';
     }
 

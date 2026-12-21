@@ -39,7 +39,7 @@ tim add "Plan title" --edit    # Open in editor after creation
 
 ### tim generate
 
-Generate detailed tasks for a plan interactively using Claude Code.
+Generate the plan details (implementation guide and acceptance scenarios) interactively using Claude Code. On a planned plan, this re-plans it. See `generating-plans.md`.
 
 ```bash
 # From existing stub plan

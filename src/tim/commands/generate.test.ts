@@ -36,6 +36,15 @@ vi.mock('../plan_materialize.js', async (importOriginal) => {
     withPlanAutoSync: vi.fn(async (_planId: number, _cwd: string, callback: () => Promise<void>) =>
       callback()
     ),
+    resolveProjectContext: vi.fn(actual.resolveProjectContext),
+  };
+});
+
+vi.mock('../plans_db.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../plans_db.js')>();
+  return {
+    ...actual,
+    loadPlansFromDb: vi.fn(actual.loadPlansFromDb),
   };
 });
 
@@ -94,7 +103,9 @@ vi.mock('./plan_discovery.js', () => ({
   findLatestPlanFromDb: vi.fn(async () => null),
 }));
 
-import { handleGenerateCommand } from './generate.js';
+import { detailsGainedPlanSections, handleGenerateCommand } from './generate.js';
+import { resolveProjectContext } from '../plan_materialize.js';
+import { loadPlansFromDb } from '../plans_db.js';
 import { generateResearchPhaseInstructions } from '../prompt.js';
 import { readPlanFile, setPlanStatusById, writePlanFile, writePlanToDb } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
@@ -128,6 +139,8 @@ const runWithHeadlessAdapterIfEnabledSpy = vi.mocked(runWithHeadlessAdapterIfEna
 const writePlanToDbSpy = vi.mocked(writePlanToDb);
 const setPlanStatusByIdSpy = vi.mocked(setPlanStatusById);
 const watchPlanFileSpy = vi.mocked(watchPlanFile);
+const resolveProjectContextSpy = vi.mocked(resolveProjectContext);
+const loadPlansFromDbSpy = vi.mocked(loadPlansFromDb);
 
 describe('handleGenerateCommand', () => {
   let tempDir: string;
@@ -161,6 +174,11 @@ describe('handleGenerateCommand', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    const actualMaterialize =
+      await vi.importActual<typeof import('../plan_materialize.js')>('../plan_materialize.js');
+    const actualPlansDb = await vi.importActual<typeof import('../plans_db.js')>('../plans_db.js');
+    resolveProjectContextSpy.mockImplementation(actualMaterialize.resolveProjectContext);
+    loadPlansFromDbSpy.mockImplementation(actualPlansDb.loadPlansFromDb);
     mockExecutorExecute.mockImplementation(async () => {});
     buildExecutorAndLogSpy.mockImplementation(() => mockExecutor as any);
     defaultModelForExecutorSpy.mockReturnValue('default-generation-model');
@@ -311,18 +329,37 @@ describe('handleGenerateCommand', () => {
     expect(buildPromptTextSpy.mock.calls[0][0]).toBe('generate-plan-simple');
   });
 
-  test('returns early when plan already contains tasks', async () => {
+  test('generates a plan that already has tasks (re-plan)', async () => {
     const planPath = await createStubPlan(104, {
       tasks: [{ title: 'Existing Task', description: 'Already there', done: false }],
     });
 
     await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
 
-    // Should not call executor
-    expect(mockExecutorExecute).not.toHaveBeenCalled();
-    // Should log warning about existing tasks
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+    expect(mockExecutorExecute.mock.calls[0][0]).toBe('Generated prompt text');
     const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
-    expect(logMessages.some((msg) => msg.includes('already contains tasks'))).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('Re-planning'))).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('already contains tasks'))).toBe(false);
+    expect(warnSpy).not.toHaveBeenCalled();
+    // The existing tasks are not changed.
+    expect(writePlanToDbSpy.mock.calls[0][0].tasks).toEqual([
+      expect.objectContaining({ title: 'Existing Task', done: false }),
+    ]);
+  });
+
+  test('re-plans a plan that is already planned and keeps the planned time', async () => {
+    const plannedAt = '2026-01-02T03:04:05.000Z';
+    const planPath = await createStubPlan(115, { planGeneratedAt: plannedAt });
+
+    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
+
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+    const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
+    expect(logMessages.some((msg) => msg.includes('Re-planning'))).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('Plan 115 is planned'))).toBe(true);
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBe(plannedAt);
   });
 
   test('warns about done plan status', async () => {
@@ -340,8 +377,66 @@ describe('handleGenerateCommand', () => {
     expect(warnMessages.some((msg) => msg.includes('already marked as "done"'))).toBe(true);
   });
 
-  test('warns when no tasks are created and plan is not epic', async () => {
+  test('reports success without a warning when the planner marks the plan planned', async () => {
     const planPath = await createStubPlan(106);
+    const plannedAt = '2026-03-04T05:06:07.000Z';
+
+    mockExecutorExecute.mockImplementationOnce(async () => {
+      const plan = await readPlanFile(planPath);
+      plan.details = 'Test details\n\n## Implementation Guide\n\n1. Do it.';
+      plan.planGeneratedAt = plannedAt;
+      await writePlanFile(planPath, plan);
+    });
+
+    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
+
+    const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
+    expect(logMessages.some((msg) => msg.includes('Generating plan details for:'))).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('Plan 106 is planned'))).toBe(true);
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
+    const writtenPlan = writePlanToDbSpy.mock.calls[0][0];
+    expect(writtenPlan.planGeneratedAt).toBe(plannedAt);
+    expect(writtenPlan.tasks).toEqual([]);
+  });
+
+  test('marks the plan planned when the details gained an implementation guide', async () => {
+    const planPath = await createStubPlan(116);
+
+    mockExecutorExecute.mockImplementationOnce(async () => {
+      const plan = await readPlanFile(planPath);
+      plan.details =
+        'Test details\n\n## Implementation Guide\n\n1. Do it.\n\n## Acceptance Scenarios\n';
+      await writePlanFile(planPath, plan);
+    });
+
+    const before = Date.now();
+    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
+    expect(logMessages.some((msg) => msg.includes('tim marked it planned'))).toBe(true);
+    expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
+    const writtenPlan = writePlanToDbSpy.mock.calls[0][0];
+    expect(writtenPlan.planGeneratedAt).toBeDefined();
+    expect(Date.parse(writtenPlan.planGeneratedAt!)).toBeGreaterThanOrEqual(before - 1000);
+    expect(writtenPlan.planGeneratedAt).toBe(new Date(writtenPlan.planGeneratedAt!).toISOString());
+  });
+
+  test('does not mark the plan planned when the guide heading was already there', async () => {
+    const planPath = await createStubPlan(117, {
+      details: 'Test details\n\n## Implementation Guide\n\nOld guide',
+    });
+
+    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
+
+    const warnMessages = warnSpy.mock.calls.map((args) => String(args[0]));
+    expect(warnMessages.some((msg) => msg.includes('was not marked planned'))).toBe(true);
+    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBeUndefined();
+  });
+
+  test('warns when the plan is not planned after generation', async () => {
+    const planPath = await createStubPlan(118);
 
     mockExecutorExecute.mockImplementationOnce(async () => {});
 
@@ -349,10 +444,16 @@ describe('handleGenerateCommand', () => {
 
     expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
     const warnMessages = warnSpy.mock.calls.map((args) => String(args[0]));
-    expect(warnMessages.some((msg) => msg.includes('No tasks were created'))).toBe(true);
+    expect(
+      warnMessages.some(
+        (msg) => msg.includes('was not marked planned') && msg.includes('tim set 118 --planned')
+      )
+    ).toBe(true);
+    expect(warnMessages.some((msg) => msg.includes('update-plan-tasks'))).toBe(false);
+    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBeUndefined();
   });
 
-  test('logs epic creation when no tasks are created but plan is epic', async () => {
+  test('logs epic creation when the plan became an epic without the planned flag', async () => {
     const planPath = await createStubPlan(107);
 
     mockExecutorExecute.mockImplementationOnce(async () => {
@@ -485,11 +586,11 @@ describe('handleGenerateCommand', () => {
     expect(commitAllSpy.mock.calls[0][0]).toContain('Commit Test Plan');
   });
 
-  test('queues a plan only after generation creates unfinished tasks', async () => {
+  test('queues a taskless plan after the planner marks it planned', async () => {
     const planPath = await createStubPlan(111, { title: 'Queued Plan' });
     mockExecutorExecute.mockImplementationOnce(async () => {
       const plan = await readPlanFile(planPath);
-      plan.tasks = [{ title: 'Task 1', description: 'Description', done: false }];
+      plan.planGeneratedAt = new Date().toISOString();
       await writePlanFile(planPath, plan);
     });
 
@@ -499,12 +600,60 @@ describe('handleGenerateCommand', () => {
     expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('does not queue a plan without unfinished tasks', async () => {
+  test('queues a simple plan that is not planned', async () => {
+    const planPath = await createStubPlan(119, { title: 'Simple Plan', simple: true });
+
+    await handleGenerateCommand(undefined, { plan: planPath, queue: true }, buildCommand());
+
+    expect(setPlanStatusByIdSpy).toHaveBeenCalledWith(119, 'queued', tempDir);
+  });
+
+  test('does not queue a plan that is not planned', async () => {
     const planPath = await createStubPlan(112, { title: 'Empty Plan' });
 
     await expect(
       handleGenerateCommand(undefined, { plan: planPath, queue: true }, buildCommand())
-    ).rejects.toThrow('unfinished tasks');
+    ).rejects.toThrow('Only a generated plan that is planned can enter the automatic queue.');
+    expect(setPlanStatusByIdSpy).not.toHaveBeenCalled();
+  });
+
+  test('queues only planned pending or in-progress children of a generated epic', async () => {
+    const plannedAt = new Date().toISOString();
+    const epicPath = await createStubPlan(120, { title: 'Epic', epic: true });
+    const children: PlanSchema[] = [];
+    const addChild = async (id: number, overrides: Partial<PlanSchema>): Promise<void> => {
+      const childPath = await createStubPlan(id, { parent: 120, ...overrides });
+      children.push(await readPlanFile(childPath));
+    };
+    await addChild(121, { planGeneratedAt: plannedAt });
+    await addChild(122, { planGeneratedAt: plannedAt, status: 'in_progress' });
+    await addChild(123, {});
+    await addChild(124, { planGeneratedAt: plannedAt, status: 'done' });
+    await addChild(125, { planGeneratedAt: plannedAt, epic: true });
+    resolveProjectContextSpy.mockResolvedValue({
+      repository: { repositoryId: 'repo-1' },
+    } as any);
+    loadPlansFromDbSpy.mockReturnValue({
+      plans: new Map(children.map((plan) => [plan.id!, plan])),
+    } as any);
+
+    await handleGenerateCommand(undefined, { plan: epicPath, queue: true }, buildCommand());
+
+    expect(setPlanStatusByIdSpy.mock.calls.map((call) => call[0])).toEqual([121, 122]);
+  });
+
+  test('refuses to queue a generated epic without planned children', async () => {
+    const epicPath = await createStubPlan(126, { title: 'Epic', epic: true });
+    const childPath = await createStubPlan(127, { parent: 126 });
+    const child = await readPlanFile(childPath);
+    resolveProjectContextSpy.mockResolvedValue({
+      repository: { repositoryId: 'repo-1' },
+    } as any);
+    loadPlansFromDbSpy.mockReturnValue({ plans: new Map([[127, child]]) } as any);
+
+    await expect(
+      handleGenerateCommand(undefined, { plan: epicPath, queue: true }, buildCommand())
+    ).rejects.toThrow('The generated epic has no planned child plans to queue.');
     expect(setPlanStatusByIdSpy).not.toHaveBeenCalled();
   });
 
@@ -928,14 +1077,6 @@ describe('handleGenerateCommand with --next-ready flag', () => {
       plan: null as any,
       message: 'No ready dependencies found',
     });
-    resolvePlanByNumericIdSpy.mockResolvedValue({
-      plan: {
-        id: 123,
-        title: 'Mock Plan',
-        tasks: [{ title: 'Task', description: 'Desc', done: false }],
-      } as any,
-      planPath: '/mock/plan/path.plan.md',
-    });
     vi.mocked(buildExecutorAndLog).mockReturnValue({
       execute: vi.fn(async () => {}),
       filePathPrefix: '',
@@ -969,6 +1110,16 @@ describe('handleGenerateCommand with --next-ready flag', () => {
       generate: { model: { codex: 'test-model' } },
     } as any);
     vi.mocked(getGitRoot).mockResolvedValue(tempDir);
+
+    const mockPlanPath = path.join(tasksDir, '123-mock-plan.plan.md');
+    const mockPlan: PlanSchema = {
+      id: 123,
+      title: 'Mock Plan',
+      status: 'pending',
+      tasks: [{ title: 'Task', description: 'Desc', done: false }],
+    };
+    await writePlanFile(mockPlanPath, mockPlan);
+    resolvePlanByNumericIdSpy.mockResolvedValue({ plan: mockPlan, planPath: mockPlanPath });
   });
 
   afterEach(async () => {
@@ -1113,9 +1264,33 @@ describe('blocking subissue prompts', () => {
     expect(prompt).toContain('### Blocking Subissues');
     expect(prompt).toContain('tim add "Blocking Title" --parent 42 --discovered-from 42');
     expect(prompt).toContain('## Blocking Subissue: [Title]');
-    expect(prompt).toContain('- Tasks: [High-level task list]');
+    expect(prompt).toContain('- Steps: [High-level list of steps]');
     expect(prompt).toContain('### Discovered Issues');
     expect(prompt).toContain('tim add "Discovered Issue Title" --discovered-from 42');
     expect(prompt).toContain('## Discovered Issue: [Title]');
+  });
+});
+
+describe('detailsGainedPlanSections', () => {
+  test('returns true when an implementation guide heading is new', () => {
+    expect(detailsGainedPlanSections('Intro', 'Intro\n\n## Implementation Guide\n\nSteps')).toBe(
+      true
+    );
+  });
+
+  test('returns true when an acceptance scenarios heading is new', () => {
+    expect(detailsGainedPlanSections(undefined, '## Acceptance Scenarios\n\n### AS-1')).toBe(true);
+  });
+
+  test('returns false when the heading was already present', () => {
+    const details = '## Implementation Guide\n\nOld';
+    expect(detailsGainedPlanSections(details, `${details}\n\nMore`)).toBe(false);
+  });
+
+  test('returns false for missing details or headings that are not line-anchored or match case', () => {
+    expect(detailsGainedPlanSections('x', undefined)).toBe(false);
+    expect(detailsGainedPlanSections('', 'See the ## Implementation Guide below')).toBe(false);
+    expect(detailsGainedPlanSections('', '## implementation guide')).toBe(false);
+    expect(detailsGainedPlanSections('', '### Implementation Guide')).toBe(false);
   });
 });

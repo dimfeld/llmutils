@@ -371,6 +371,26 @@ describe('PlanDetail action selection', () => {
       .not.toBeInTheDocument();
   });
 
+  test('Re-plan in the actions menu starts generate for a planned plan', async () => {
+    (startGenerate as Mock).mockResolvedValueOnce({ status: 'started', planId: 1 });
+    renderPlan(
+      makePlanDetail({
+        uuid: 'plan-replan',
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+        tasks: [],
+        taskCounts: { done: 0, total: 0 },
+        prStatuses: [],
+      })
+    );
+
+    await page.getByRole('button', { name: 'Actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Re-plan', exact: true }).click();
+
+    await vi.waitFor(() => {
+      expect(startGenerate).toHaveBeenCalledWith({ planUuid: 'plan-replan' });
+    });
+  });
+
   test('shows only Generate for a taskless stub plan', async () => {
     renderPlan(
       makePlanDetail({

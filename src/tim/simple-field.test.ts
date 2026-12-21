@@ -223,7 +223,9 @@ describe('simple field logic in commands', () => {
       // The simple prompt has the generation instructions, not research instructions
       const promptText =
         result.messages[0].content.type === 'text' ? result.messages[0].content.text : '';
-      expect(promptText).toContain('tim tools update-plan-tasks');
+      expect(promptText).toContain('## Step 1: Analyze the Codebase');
+      expect(promptText).toContain('tim set 1 --planned');
+      expect(promptText).not.toContain('Analyze the project description and the codebase');
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }

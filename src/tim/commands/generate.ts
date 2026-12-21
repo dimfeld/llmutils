@@ -53,6 +53,7 @@ import { resolveProjectContext, withPlanAutoSync } from '../plan_materialize.js'
 import { collectIssueDocuments, hasLinearIssueReferences } from './generate_issue_docs.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../reference_artifacts.js';
+import { isPlanPlanned, isPlanRunnable } from '../plans/plan_state_utils.js';
 
 interface GenerateCommandOptions {
   plan?: number;
@@ -174,16 +175,6 @@ export async function handleGenerateCommand(
   const initialPlanFile = resolvedPlan.planPath;
   const parsedPlan: PlanSchema = resolvedPlan.plan;
 
-  const isStubPlan = !parsedPlan.tasks || parsedPlan.tasks.length === 0;
-  if (!isStubPlan) {
-    log(
-      chalk.yellow(
-        'Plan already contains tasks. To regenerate, remove the tasks array from the YAML file.'
-      )
-    );
-    return;
-  }
-
   if (parsedPlan.status === 'done' || parsedPlan.status === 'needs_review') {
     warn(
       chalk.yellow(
@@ -201,7 +192,12 @@ export async function handleGenerateCommand(
     options.simple = true;
   }
 
-  log(chalk.blue('🔄 Generating detailed tasks for:'), initialPlanFile ?? `plan ${parsedPlan.id}`);
+  const planLabel = initialPlanFile ?? `plan ${parsedPlan.id}`;
+  if (isPlanPlanned(parsedPlan)) {
+    log(chalk.blue('🔄 Re-planning (plan is already planned):'), planLabel);
+  } else {
+    log(chalk.blue('🔄 Generating plan details for:'), planLabel);
+  }
 
   // Workspace setup
   let currentBaseDir = gitRoot;
@@ -381,12 +377,16 @@ export async function handleGenerateCommand(
         }
         const updatedPlan = await readPlanFile(currentPlanFile);
 
-        const hasTasks = updatedPlan.tasks && updatedPlan.tasks.length > 0;
-
-        if (hasTasks) {
+        const updatedPlanId = updatedPlan.id ?? currentPlanId;
+        if (isPlanPlanned(updatedPlan)) {
+          log(chalk.green(`✓ Plan ${updatedPlanId} is planned`));
+        } else if (detailsGainedPlanSections(parsedPlan.details, updatedPlan.details)) {
+          // The planner wrote the plan but did not mark it planned. Set the flag on the
+          // plan object so that writePlanToDb below stores it.
+          updatedPlan.planGeneratedAt = new Date().toISOString();
           log(
             chalk.green(
-              `✓ Plan ${updatedPlan.id ?? String(currentPlanId ?? 'generate')} generated with ${updatedPlan.tasks.length} tasks`
+              `✓ Plan ${updatedPlanId} has new plan details; tim marked it planned because the planner did not`
             )
           );
         } else if (updatedPlan.epic) {
@@ -394,7 +394,7 @@ export async function handleGenerateCommand(
         } else {
           warn(
             chalk.yellow(
-              '⚠️  No tasks were created. Please add tasks manually using `tim tools update-plan-tasks` as described in the using-tim skill'
+              `⚠️  Plan ${updatedPlanId} was not marked planned. Check the plan, and when it is complete, run \`tim set ${updatedPlanId} --planned\`.`
             )
           );
         }
@@ -462,13 +462,18 @@ export async function handleGenerateCommand(
         projectContext.repository.repositoryId
       ).plans;
       plansToQueue = getChildPlans(currentPlanId, allPlans)
-        .filter((plan) => !plan.epic && plan.tasks?.some((task) => !task.done))
+        .filter(
+          (plan) =>
+            !plan.epic &&
+            isPlanRunnable(plan) &&
+            (plan.status === 'pending' || plan.status === 'in_progress')
+        )
         .toSorted((a, b) => (a.id ?? 0) - (b.id ?? 0));
       if (plansToQueue.length === 0) {
-        throw new Error('The generated epic has no child plans with unfinished tasks to queue.');
+        throw new Error('The generated epic has no planned child plans to queue.');
       }
-    } else if (!generatedPlan.plan.tasks?.some((task) => !task.done)) {
-      throw new Error('Only a generated plan with unfinished tasks can enter the automatic queue.');
+    } else if (!isPlanRunnable(generatedPlan.plan)) {
+      throw new Error('Only a generated plan that is planned can enter the automatic queue.');
     }
     const queuedPlanIds: number[] = [];
     for (const plan of plansToQueue) {
@@ -510,4 +515,22 @@ export async function handleGenerateCommand(
       )
     );
   }
+}
+
+const PLAN_SECTION_HEADING_PATTERNS: RegExp[] = [
+  /^## Implementation Guide\s*$/m,
+  /^## Acceptance Scenarios\s*$/m,
+];
+
+/**
+ * Returns true when `after` contains an `## Implementation Guide` or
+ * `## Acceptance Scenarios` heading that `before` did not contain.
+ */
+export function detailsGainedPlanSections(before?: string, after?: string): boolean {
+  if (!after) {
+    return false;
+  }
+  return PLAN_SECTION_HEADING_PATTERNS.some(
+    (pattern) => pattern.test(after) && !pattern.test(before ?? '')
+  );
 }

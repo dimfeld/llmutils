@@ -130,7 +130,7 @@ export function buildReferenceArtifactsSection(
   const phase = options.phase ?? 'execution';
   const explanation =
     phase === 'planning'
-      ? `These files are persistent reference artifacts in a git-excluded cache under .tim/reference-artifacts. They will be present at the same paths during execution, so the generated plan and task descriptions may reference these paths directly when the implementing agent should inspect or use the files.`
+      ? `These files are persistent reference artifacts in a git-excluded cache under .tim/reference-artifacts. They will be present at the same paths during execution, so the generated plan may reference these paths directly when the implementing agent should inspect or use the files.`
       : `These files are persistent reference artifacts in a git-excluded cache under .tim/reference-artifacts. They are present at these exact paths, so reference these paths directly when you need to inspect or use the files.`;
 
   let section = `## Reference Artifacts\n\n`;

@@ -6,7 +6,7 @@ import { generatePlanDetailsInstructions, generateResearchOutputInstructions } f
 describe('acceptance scenario instructions', () => {
   test.each([
     ['research workflow', generateResearchOutputInstructions()],
-    ['simple workflow', generatePlanDetailsInstructions({ includeMarkdownFormat: false })],
+    ['simple workflow', generatePlanDetailsInstructions()],
   ])('the %s gives an example that the parser accepts', (_name, prompt) => {
     const example = /```markdown\n([\s\S]*?)\n```/.exec(prompt)?.[1] ?? '';
 

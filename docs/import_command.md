@@ -80,7 +80,7 @@ Each imported issue creates a "stub" plan in the database containing:
 - **Goal**: Summary of what the issue aims to accomplish
 - **Details**: Selected content from the issue body and comments
 - **Issue link**: Direct reference to the original GitHub issue
-- **Empty task list**: Ready for population with `tim generate`
+- **Not planned**: Run `tim generate` to write the implementation guide and acceptance scenarios
 
 ## Usage Examples
 
@@ -136,4 +136,4 @@ details: |
 tasks: []
 ```
 
-The empty `tasks` array can then be populated using `tim generate` to create a fully executable implementation plan.
+Then run `tim generate` to write the implementation guide and acceptance scenarios and to mark the plan planned. Generation does not add tasks.

@@ -1,14 +1,37 @@
 # Generating Plan Details
 
-After creating a plan stub, generate detailed tasks and implementation guidance. The tools here can be used to manage
-the structured task data in the plan as well as .
+After creating a plan stub, run `tim generate <id>` to write the plan details. The tools here can be used to read and
+change plans.
 
 ## Contents
 
+- [What Generation Writes](#what-generation-writes)
+- [Re-planning](#re-planning)
 - [Creating a Plan Stub](#creating-a-plan-stub)
 - [Tool Schema Discovery](#tool-schema-discovery)
 - [Plan Management Tools](#plan-management-tools)
 - [File-Based Plan Editing](#file-based-plan-editing)
+
+## What Generation Writes
+
+Generation writes these sections in the plan details:
+
+- Research about the code that the work touches.
+- An `## Implementation Guide` with an ordered list of steps and an acceptance criteria checklist. Each step says what to do, where, and why, and which tests to add or change.
+- An `## Acceptance Scenarios` section.
+
+Generation does not write structured tasks. Do not write a `tasks:` list and do not use `update-plan-tasks`. The last
+step of generation is `tim set <id> --planned`, which marks the plan planned (ready to run). If the planner does not
+mark the plan, but the details now have an implementation guide or acceptance scenarios, `tim generate` marks the plan
+planned. Otherwise it shows a warning.
+
+## Re-planning
+
+Run `tim generate <id>` on a plan that is already planned to check the plan against the current code. The prompt says
+when the plan was planned and tells the planner to find planned work that is done, obsolete, or in conflict with the
+code, and to update the plan. Keep the parts that are still correct. Record intentional requirement changes in
+`## Changes Made During Implementation`. Do not change the `tasks` list of the plan. At the end, run
+`tim set <id> --planned` again.
 
 ## Creating a Plan Stub
 
@@ -69,7 +92,7 @@ Parameters: `title` (if omitted, tim generates it from `goal` and `details`), `g
 
 ### update-plan-tasks
 
-Update plan with generated tasks.
+Replace the structured tasks of a plan. Generation does not use this tool.
 
 ```bash
 echo '{"plan": 123, "tasks": [{"title": "Task 1", "description": "Details"}]}' | tim tools update-plan-tasks
@@ -89,7 +112,7 @@ Parameters: `plan` (required), `details` (required), `append` (default: false)
 
 ### manage-plan-task
 
-Add, update, or remove individual tasks. Tasks can be identified by `taskTitle` (partial match) or `taskIndex` (1-based).
+Add, update, or remove individual tasks. Generation does not use this tool. Tasks can be identified by `taskTitle` (partial match) or `taskIndex` (1-based).
 
 ```bash
 # Add a task

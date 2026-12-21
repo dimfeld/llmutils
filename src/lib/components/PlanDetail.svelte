@@ -194,6 +194,13 @@
         'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600',
       starting: startingGenerate,
     };
+    const replanItem: ActionItem = {
+      label: 'Re-plan',
+      startingLabel: 'Starting…',
+      onclick: handleGenerate,
+      colorClass: '',
+      starting: startingGenerate,
+    };
     const finishItem: ActionItem = {
       label: 'Finish',
       startingLabel: 'Starting…',
@@ -336,6 +343,12 @@
       }
       if (isEligibleForProof) menuItems.push(proofItem);
       if (isEligibleForUploadArtifacts) menuItems.push(uploadArtifactsItem);
+    }
+
+    // Planned plans can be generated again to check the plan against the current code.
+    // Unplanned plans already show Generate as a visible action.
+    if (plan.planned && !isIneligible && !showFinish) {
+      menuItems.push(replanItem);
     }
 
     if (plan.status === 'needs_review' || plan.status === 'review_deferred') {

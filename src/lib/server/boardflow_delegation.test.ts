@@ -225,15 +225,15 @@ describe('Boardflow delegation actions', () => {
     expect(spawned.map((entry) => entry.step)).toEqual(['agent']);
   });
 
-  test('plan does not generate again for a plan with tasks', async () => {
+  test('plan starts generate for a plan with tasks (re-plan)', async () => {
     existingPlan = { tasks: 2, simple: false };
     const [processed] = await processBoardflowAgentEvents(
       db,
       [delegatedEvent({ value: 'plan', label: 'Plan' })],
       deps()
     );
-    expect(processed.actionResult).toBe('plan_has_tasks');
-    expect(spawned).toEqual([]);
+    expect(processed.actionResult).toBe('generate_started');
+    expect(spawned.map((entry) => entry.step)).toEqual(['generate']);
   });
 
   test('does not start work on a finished plan or a plan that is running', async () => {

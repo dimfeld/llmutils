@@ -7,7 +7,6 @@ import {
   generatePlanDetailsInstructions,
   generateResearchOutputInstructions,
   generateResearchPhaseInstructions,
-  taskCreationRules,
 } from '../prompt.js';
 import type { TimConfig } from '../configSchema.js';
 import { parseBoardflowUrl } from '../../common/boardflow/identifiers.js';
@@ -49,7 +48,7 @@ import type {
   UpdatePlanDetailsArguments,
   ToolResult,
 } from '../tools/index.js';
-import { normalizeContainerToEpic } from '../planSchema.js';
+import { normalizeContainerToEpic, type PlanSchema } from '../planSchema.js';
 import { isPlanPlanned } from '../plans/plan_state_utils.js';
 
 export {
@@ -85,7 +84,7 @@ export interface GenerateModeRegistrationContext {
 }
 
 // Much of this interview guidance is adapted from Matt Pocock's grill-me and grill-with-docs skills.
-const questionText = `Ask concise, high-impact questions that will help you improve the plan's tasks and execution details. When several questions are useful and can be answered independently, ask a batch of about four or five questions at a time and number each question clearly. Use one continuous, monotonically increasing sequence for the entire interview: for example, number the first batch 1–5 and the next batch 6–10, never restarting at 1. Interview your human partner directly and conversationally, waiting for their reply after each batch, until you reach a shared understanding of every important aspect of the plan. Do not use AskUserQuestion, approval-question flows, or similar questionnaire-style tools for this phase; ask the user in natural language and wait for their reply. As you figure things out, update the details in the plan file if necessary. Ask as many questions as you need to figure things out, since it improves the implementation quality.
+const questionText = `Ask concise, high-impact questions that will help you improve the plan's implementation details. When several questions are useful and can be answered independently, ask a batch of about four or five questions at a time and number each question clearly. Use one continuous, monotonically increasing sequence for the entire interview: for example, number the first batch 1–5 and the next batch 6–10, never restarting at 1. Interview your human partner directly and conversationally, waiting for their reply after each batch, until you reach a shared understanding of every important aspect of the plan. Do not use AskUserQuestion, approval-question flows, or similar questionnaire-style tools for this phase; ask the user in natural language and wait for their reply. As you figure things out, update the details in the plan file if necessary. Ask as many questions as you need to figure things out, since it improves the implementation quality.
 
 - **Challenge against the glossary.** When the user uses a term that conflicts with the existing language in CONTEXT.md or elsewhere, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y — which is it?"
 - **Sharpen fuzzy language.** When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account' — do you mean the Customer or the User? Those are different things."
@@ -93,7 +92,7 @@ const questionText = `Ask concise, high-impact questions that will help you impr
 - **Cross-reference with code.** When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible — which is right?"
 - **Update the plan inline.** When a term is resolved, update the plan right there and any corresponding documentation, if applicable. Don't batch these up — capture them as they happen.
 
-Walk each branch of the design tree and resolve decision dependencies one-by-one before you finalize tasks. Every time you think you are done asking questions, review the plan file again to see if there are any more questions you might need to ask. If anything is underspecified, make sure you ask about it instead of assuming the answer.`;
+Walk each branch of the design tree and resolve decision dependencies one-by-one before you finalize the plan. Every time you think you are done asking questions, review the plan file again to see if there are any more questions you might need to ask. If anything is underspecified, make sure you ask about it instead of assuming the answer.`;
 
 function parseBooleanOption(value: unknown, defaultValue = false): boolean {
   if (typeof value === 'boolean') {
@@ -254,7 +253,7 @@ function appendLinkedIssueDocumentsContext(
 Documentation references:
 ${issueDocPaths.join('\n')}
 
-These document files are temporary and live in a git-excluded cache under .tim/issue-docs. They will be deleted before this plan is implemented by tim agent. Read each document now and copy any information needed for implementation into the plan details and the generated task descriptions so the plan is self-contained. Do not rely on these files being available later.`;
+These document files are temporary and live in a git-excluded cache under .tim/issue-docs. They will be deleted before this plan is implemented by tim agent. Read each document now and copy any information needed for implementation into the plan details so the plan is self-contained. Do not rely on these files being available later.`;
 
   return `${contextBlock}\n\n${linkedIssueDocumentsContext}`;
 }
@@ -335,8 +334,8 @@ function buildPlanSplitStep(
   return {
     title: 'Plan Split',
     summary:
-      'propose a decomposition into sibling child plans and confirm it with the user before creating tasks',
-    body: `Before you create the structured tasks for this plan, evaluate whether the work should be split into multiple sibling child plans and check in with your human partner. Propose a concrete split (proposed plan titles, the scope each child owns, and the order they should ship in, using \`--base-plan\` to stack them as PRs where appropriate) and ask the user whether to apply that split or keep everything in a single plan.
+      'propose a decomposition into sibling child plans and confirm it with the user before you finalize the plan',
+    body: `Before you finalize this plan, evaluate whether the work should be split into multiple sibling child plans and check in with your human partner. Propose a concrete split (proposed plan titles, the scope each child owns, and the order they should ship in, using \`--base-plan\` to stack them as PRs where appropriate) and ask the user whether to apply that split or keep everything in a single plan.
 
 Skip this step only for exceptionally small, self-contained changes (e.g. a one-file tweak, a localized bug fix, or a tiny refactor where splitting would clearly add overhead without improving clarity). For anything else, present the split proposal even if your recommendation is to keep it as a single plan, so the user can make the call.
 
@@ -365,33 +364,42 @@ If the user approves the split, the main agent should create each child plan usi
 - Use \`--depends-on\` to enforce ordering when one plan must be done before another
 - A child plan may depend on at most one other child plan. Never give a child plan two or more sibling dependencies: if a later plan would otherwise need both of two independent siblings, chain those siblings into a single linear sequence instead (e.g. make the second depend on the first, and the later plan depend only on the second) so every plan has exactly one predecessor branch to base on that already contains everything it needs.
 - For child plans intended to ship as **stacked PRs** on top of an earlier sibling, also pass \`--base-plan <previous-sibling-plan-id>\` so the new plan's branch is based on its predecessor's branch instead of trunk. The first plan in the stack does not need \`--base-plan\` (it branches from trunk). \`--base-plan\` and \`--depends-on\` are independent: the former stacks the branch, the latter orders the work; for stacked PRs you typically want both pointing at the same predecessor.
-- After creating the child plans and wiring relationships, invoke a subagent for each child plan. Each subagent must edit its assigned child plan file to insert the relevant details and implementation guidance from plan ${parentPlanLabel}, then call \`tim tools update-plan-tasks\` for that child plan. The subagent should make those changes directly; it should not merely return plan details or task content for the main agent to apply. Give each subagent the task rules from the Add Tasks step.
+- After creating the child plans and wiring relationships, invoke a subagent for each child plan. Each subagent must edit its assigned child plan file to insert the relevant details, research, implementation guide (with ordered steps and acceptance criteria), and acceptance scenarios from plan ${parentPlanLabel}, then run \`tim set <child-id> --planned\` for that child plan. The subagent must not add structured tasks to the child plan. The subagent should make those changes directly; it should not merely return plan content for the main agent to apply. Give each subagent the implementation guide rules from the Finalize the Plan step.
 - Each child plan must have its own "## Acceptance Scenarios" section in its details that covers only the changes delivered by that child plan, with its own scenario IDs that start at AS-1. Give each subagent the acceptance scenario rules and the format example from the earlier step.
 - Document the stacking/dependency relationship in each child plan's details section
 - Each child plan should be independently implementable and testable, and should deliver real, demonstrable functionality that works end-to-end${linearGuidance?.childIssues ?? ''}`,
   };
 }
 
-function buildAddTasksStep(allowMultiplePlans: boolean): WorkflowStep {
+/** Rules for the ordered steps in the implementation guide. */
+const implementationStepRules = `Do not include steps for manual verification. This plan will be executed by an AI coding agent and verified separately after implementation. Focus on implementation and automated testing.
+
+Integrate testing into the implementation steps: each step that introduces new functionality includes writing the tests for it, and states those testing requirements. Do not write standalone "Write tests" or "Add test coverage" steps.`;
+
+function buildFinalizePlanStep(planLabel: string, allowMultiplePlans: boolean): WorkflowStep {
   const splitNote = allowMultiplePlans
     ? `
 
-If you split the plan in the Plan Split step, the child plan subagents add the tasks to each child plan instead.`
+If you split the plan in the Plan Split step, the child plan subagents already marked each child plan planned. Still mark this plan planned after the split is applied.`
     : '';
 
   return {
-    title: 'Add Tasks',
-    summary: "use the 'tim tools update-plan-tasks' CLI command to add the structured tasks",
-    body: `Use 'tim tools update-plan-tasks' on the CLI (as described in the using-tim skill) to add the structured tasks to the plan. The list of tasks should correspond to the steps in your implementation guide.${splitNote}
+    title: 'Finalize the Plan',
+    summary: 'check the implementation guide and mark the plan planned',
+    body: `Make sure the "## Implementation Guide" section of the plan has a clear, ordered list of steps. Each step says what to do, where, and why, and which tests to add or change. The guide must also have an acceptance criteria checklist.
 
-${taskCreationRules}`,
+${implementationStepRules}
+
+Do not add structured tasks to the plan: do not run 'tim tools update-plan-tasks' and do not write a \`tasks:\` list. The implementation guide and the acceptance scenarios are the plan.
+
+Then mark the plan planned with \`tim set ${planLabel} --planned\`.${splitNote}`,
   };
 }
 
 const consistencyCheckStep: WorkflowStep = {
   title: 'Consistency Check',
   summary: 're-read the plan and reconcile conflicting requirements',
-  body: `After adding the structured tasks, re-read the entire plan file and look for any conflicting requirements between different sections. Earlier steps may have updated some parts of the document but not others, which can lead to inconsistencies between the goal, details, implementation guide, and tasks. If you find any conflicts, either reconcile them by updating the relevant sections to ensure consistency, or ask the user for clarification if the conflict represents a fundamental ambiguity in the requirements.`,
+  body: `Re-read the entire plan file and look for any conflicting requirements between different sections. Earlier steps may have updated some parts of the document but not others, which can lead to inconsistencies between the goal, details, implementation guide, acceptance criteria, and acceptance scenarios. If you find any conflicts, either reconcile them by updating the relevant sections to ensure consistency, or ask the user for clarification if the conflict represents a fundamental ambiguity in the requirements.`,
 };
 
 /** How the agent posts a comment, from a Markdown file, on one linked issue. */
@@ -429,15 +437,41 @@ If you split the plan, post one comment for the whole split on the issues listed
     {
       title: 'Post Plan to Issue',
       summary: 'post the finalized implementation plan as a comment on each linked issue',
-      body: `Once the plan is final, with its tasks added and no open questions, post the implementation plan as a comment on each linked issue:
+      body: `Once the plan is final and marked planned, with no open questions, post the implementation plan as a comment on each linked issue:
 
 ${issueUrls.map((url) => `- ${url}: ${buildIssueCommentInstruction(url)}`).join('\n')}
 
-Re-read the plan file and write the comment from its final content, as Markdown in a temporary file outside the repository. The readers are people who follow the issue and cannot see the plan file, so the comment must make sense on its own. Include the goal and expected behavior, the implementation approach with its important decisions and scope boundaries, and the list of tasks. Leave out the raw research notes, local file system paths outside the repository, and any secrets.${splitNote}
+Re-read the plan file and write the comment from its final content, as Markdown in a temporary file outside the repository. The readers are people who follow the issue and cannot see the plan file, so the comment must make sense on its own. Include the goal and expected behavior, the implementation approach with its important decisions and scope boundaries, and the ordered implementation steps. Leave out the raw research notes, local file system paths outside the repository, and any secrets.${splitNote}
 
 This step is part of the workflow, so you do not need to ask for separate approval to post. Post one comment per issue, and do not change the issue's description, status, or other fields. If a comment fails to post, tell the user which issue failed and why; the plan itself is still complete.`,
     },
   ];
+}
+
+/**
+ * Builds the "# Re-planning" prompt section for a plan that is already planned.
+ * Returns an empty string for a plan that still needs its initial planning.
+ */
+export function buildReplanningSection(
+  plan: Pick<PlanSchema, 'id' | 'planGeneratedAt' | 'tasks'>
+): string {
+  if (!isPlanPlanned(plan)) {
+    return '';
+  }
+
+  const plannedAt = plan.planGeneratedAt ? `at ${plan.planGeneratedAt}` : 'earlier';
+  const planLabel = plan.id !== undefined ? String(plan.id) : 'the current plan ID';
+
+  return `# Re-planning
+
+Initial planning for this plan was already done ${plannedAt}. The code base may have changed since then. Use the existing plan as your starting point; do not rewrite it from nothing.
+
+- Compare the existing plan (details, research, implementation guide, acceptance criteria, and acceptance scenarios) with the current code. Find planned work that is already done, that is obsolete, or that conflicts with the current code.
+- Update the details, research, implementation guide, and acceptance scenarios to match the current code. Keep the parts that are still correct.
+- When a requirement changes on purpose, record the decision in a "## Changes Made During Implementation" section of the plan details. Do not silently edit acceptance scenarios to match the code.
+- Do not change the structured \`tasks\` list of the plan. If it has undone tasks that are now obsolete, tell the user about them in your summary.
+- At the end, mark the plan planned again with \`tim set ${planLabel} --planned\`.
+`;
 }
 
 const planOnlyRule =
@@ -468,6 +502,8 @@ export async function loadResearchPrompt(
     context.config.generate?.linearChildIssueLabel
   );
   const planningInstructions = await loadPlanningInstructions(context);
+  const replanningSection = buildReplanningSection(plan);
+  const replanningBlock = replanningSection ? `${replanningSection}\n` : '';
 
   const steps: WorkflowStep[] = [
     {
@@ -498,7 +534,7 @@ export async function loadResearchPrompt(
 If the user requests changes, ask more clarifying questions if the requested changes are unclear or raise new decisions. Then update the plan file so that its details, research, implementation guide, and acceptance scenarios all agree with the revised understanding, write a revised summary, and ask for approval again. Continue this cycle until the user approves. Do not continue to the next step until the user explicitly approves the summary.`,
     },
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
-    buildAddTasksStep(allowMultiplePlans),
+    buildFinalizePlanStep(parentPlanLabel, allowMultiplePlans),
     consistencyCheckStep,
     ...buildPostPlanSteps(plan, allowMultiplePlans),
   ];
@@ -509,7 +545,7 @@ If the user requests changes, ask more clarifying questions if the requested cha
 
 ${contextBlock}
 ${planningInstructions}
-# Plan File
+${replanningBlock}# Plan File
 
 The plan file is at ${writablePlanPath}. Edit this file directly to add plan content; don't use the tim MCP tools for adding this content. ${planOnlyRule}
 
@@ -660,21 +696,22 @@ export async function loadGeneratePrompt(
       title: 'Plan Details',
       summary: 'write the implementation plan details to the plan file',
       body: generatePlanDetailsInstructions({
-        includeMarkdownFormat: false,
         withBlockingSubissues: false,
       }),
     },
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
-    buildAddTasksStep(allowMultiplePlans),
+    buildFinalizePlanStep(parentPlanLabel, allowMultiplePlans),
     consistencyCheckStep,
     ...buildPostPlanSteps(currentPlan, allowMultiplePlans),
   ];
 
   const projectDescription = contextBlock ? `# Project Description\n\n${contextBlock}\n` : '';
+  const replanningSection = currentPlan ? buildReplanningSection(currentPlan) : '';
+  const replanningBlock = replanningSection ? `\n${replanningSection}` : '';
 
   const text = `You are generating a tim implementation plan. tim is a tool for managing step-by-step project plans.
 
-${projectDescription}${planningInstructions}
+${projectDescription}${planningInstructions}${replanningBlock}
 # Version Control
 
 Plan files are temporary materialized files under .tim/plans and are not tracked by version control. Your plan updates sync to the tim database. Do not create a VCS commit for plan-only work because there is nothing to commit. ${planOnlyRule}
@@ -825,7 +862,7 @@ export function registerGenerateMode(
     server.addPrompt({
       name: 'generate-plan',
       description:
-        'Generate a detailed tim implementation plan with research. Performs research, collects findings, and generates tasks after collaborating with the user.',
+        'Generate a detailed tim implementation plan with research. Performs research, collects findings, and writes the implementation guide and acceptance scenarios after collaborating with the user.',
       arguments: [
         {
           name: 'plan',

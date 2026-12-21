@@ -733,6 +733,59 @@ describe('PlanDetail', () => {
     expect(getButtonLabels(body)).not.toContain('Generate');
   });
 
+  test('shows Re-plan in the action menu for a planned pending plan', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'pending',
+          displayStatus: 'ready',
+          planGeneratedAt: '2026-12-21T10:00:00.000Z',
+          tasks: [],
+          taskCounts: { done: 0, total: 0 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    // Menu items render without the data-fixed-action attribute.
+    expect(body).toContain('<button>Re-plan</button>');
+    expect(getButtonLabels(body)).toContain('Run Agent');
+  });
+
+  test('does not show Re-plan for a stub plan or a done plan', () => {
+    const renderPlan = (overrides: Partial<PlanDetail>): string =>
+      render(PlanDetailComponent, {
+        props: {
+          plan: makePlanDetail({
+            tasks: [],
+            taskCounts: { done: 0, total: 0 },
+            prStatuses: [],
+            ...overrides,
+          }),
+          projectId: '123',
+        },
+      }).body;
+
+    const stubBody = renderPlan({
+      status: 'pending',
+      displayStatus: 'pending',
+      planned: false,
+      runnable: false,
+      simple: false,
+    });
+    expect(getButtonLabels(stubBody)).not.toContain('Re-plan');
+    expect(getButtonLabels(stubBody)).toContain('Generate');
+
+    const doneBody = renderPlan({
+      status: 'done',
+      displayStatus: 'done',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    expect(getButtonLabels(doneBody)).not.toContain('Re-plan');
+    expect(getButtonLabels(doneBody)).not.toContain('Generate');
+  });
+
   test('shows only Generate for a taskless stub plan', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
