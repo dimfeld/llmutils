@@ -17,8 +17,6 @@ export interface PrFixModeSections {
   workflow: string[];
   /** The numbered steps of the responsibilities section, from step 3. */
   responsibilities: string[];
-  /** Extra steps for the GraphQL review, after the reply step. */
-  newThreadSteps: string[];
   resolving: string[];
 }
 
@@ -237,11 +235,8 @@ function buildRecordSection(when: string[], targets: readonly PrFixRecordTarget[
 // ---------------------------------------------------------------------------
 // Replies
 
-/**
- * How to publish replies on review threads, and how to resolve the threads. `newThreadSteps` are
- * extra steps that come after the reply step.
- */
-export function buildReviewReplyInstructions(newThreadSteps: readonly string[] = []): string[] {
+/** How to publish replies on review threads, and how to resolve the threads. */
+export function buildReviewReplyInstructions(): string[] {
   return [
     'Every comment posted to the PR, including review-thread replies and standalone PR comments, must start with `AI Response: ` so it is clear the message came from the bot and not the actual user.',
     '',
@@ -256,7 +251,6 @@ export function buildReviewReplyInstructions(newThreadSteps: readonly string[] =
     '   `mutation($pr:ID!){addPullRequestReview(input:{pullRequestId:$pr}){pullRequestReview{id}}}`',
     '4. Add each thread reply to that pending review with the provided PRRT thread ID:',
     '   `mutation($review:ID!,$thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,pullRequestReviewThreadId:$thread,body:$body}){comment{id url}}}`',
-    ...newThreadSteps,
     '5. Submit the pending review so the replies are published:',
     '   `mutation($review:ID!){submitPullRequestReview(input:{pullRequestReviewId:$review,event:COMMENT}){pullRequestReview{id url state}}}`',
     '',
@@ -361,7 +355,6 @@ function buildInteractiveSections(options: PrFixModeSectionOptions): PrFixModeSe
       '11. After the replies are published, resolve each review thread that you replied to, but only when every issue in that thread was actually fixed or was intentionally not fixed (with the reason given in your reply). Do not resolve a thread when any of its issues is still open, for example because you are waiting for the user to decide, or because a fix failed or was not pushed. See "Resolving Review Threads" below.',
       '12. Before finishing, make sure you have reviewed all provided AI comments, that each actionable issue has a reply that says it was fixed or why it was not fixed, and that each fully handled review thread is resolved. Do this check for the automatic items and for the items that the user decided. A thread that has a reply but is not resolved is not finished.',
     ],
-    newThreadSteps: [],
     resolving: [
       'Resolve a thread only after its reply was published successfully. Do not resolve threads that you did not reply to. Do not stop after the reply: each fully handled thread that you replied to must also be resolved, including threads for items that the user decided. PR-level review summaries and conversation comments are not review threads and cannot be resolved.',
     ],
@@ -422,10 +415,10 @@ function buildUnattendedSections(options: PrFixModeSectionOptions): PrFixModeSec
       '',
       'Do not change code for an item that needs a decision. Research it well, because the user decides later and must not need more research. Find the options and make a recommendation. Then do this, according to the source of the item:',
       '',
-      '- **Review thread from a bot**: reply on the thread with the options and your recommendation. Leave the thread unresolved. Record the item.',
-      '- **Review thread from a person**: do not reply about this item. Leave the thread unresolved. Record the item.',
-      '- **Item from a bot without a thread**, for example an issue in a review summary: make a new review thread that has the original text, the options, and your recommendation (see "GraphQL Review Reply Workflow" below). Use a file-level thread when the line is not in the diff of the PR. Record the item with the key of the new thread and the original author. Also record the item with its original source key, with the outcome `duplicate` of the new item. If the item names no file, or its file is not in the diff of the PR, do not make a thread, and record the item only with its original source key.',
-      '- **Item from a person without a thread**: do not reply, and do not make a thread. Record the item only in tim.',
+      '- **Item in a review thread**: do not reply about this item. Leave the thread unresolved. Record the item.',
+      '- **Item without a review thread**, for example an issue in a review summary: do not reply, and do not make a thread. Record the item only in tim, with its original source key.',
+      '',
+      'Do not post the options or your recommendation on GitHub. The user finds the open decisions in tim.',
       '',
       'A thread with several items stays unresolved while one of its items needs a decision. Do the clear items of that thread, and record each item with its own outcome. In the reply on a thread from a person, write only about the items that you fixed.',
       '',
@@ -458,17 +451,12 @@ function buildUnattendedSections(options: PrFixModeSectionOptions): PrFixModeSec
       '3. Put each item into a tier, as described in "Triage" above.',
       ...APPLY_CHANGES_STEPS,
       '7. Push the branch/bookmark changes to the PR before replying to review comments. At the same time, push any stacked branches that you rebased or changed (see "Stacked Branches" above).',
-      '8. Reply to each review thread with a fixed item with a concise explanation of what changed. Also reply to the threads from a bot that have a declined item or an item that needs a decision. Use one pending GraphQL review per PR, add the new threads to the same review, then submit that pending review with event `COMMENT`.',
+      '8. Reply to each review thread with a fixed item with a concise explanation of what changed. Also reply to the threads from a bot that have a declined item. Use one pending GraphQL review per PR, then submit that pending review with event `COMMENT`.',
       '9. For fixed feedback that was not a review-thread comment, leave an appropriate PR comment describing the change using:',
       '   `tim pr comment <PR URL or owner/repo#number> "explanation of fix"`',
       '10. For each actionable issue from a bot that you decline, also leave a reply that gives the reason. Use the same pending GraphQL review for review threads, and `tim pr comment` for other feedback. Give the specific reason, for example: the suggestion is incorrect, the behavior is intentional, or the issue is out of scope for this PR. When one comment lists several issues, a single reply can cover all of them. You do not need to reply about issues that later comments show were already handled, or about purely informational items.',
       '11. After the replies are published, resolve each review thread in which every issue was fixed or declined. Do not resolve a thread when one of its issues needs a decision, or when a fix failed or was not pushed. See "Resolving Review Threads" below.',
       '12. Before finishing, make sure that you reviewed all provided feedback, that each fully handled review thread has a reply and is resolved, that each thread with an open decision is unresolved, and that every item is recorded.',
-    ],
-    newThreadSteps: [
-      '   Also use this pending review to make a new review thread for each item from a bot that needs a decision and has no thread. Do this before you submit the review, and save the returned `thread.id` for the record file. Start the body with `AI Response: `, and name the original author.',
-      '   - On a line that is in the diff: `mutation($review:ID!,$path:String!,$line:Int!,$body:String!){addPullRequestReviewThread(input:{pullRequestReviewId:$review,path:$path,line:$line,side:RIGHT,subjectType:LINE,body:$body}){thread{id}}}`',
-      '   - On the file, when the line is not in the diff: `mutation($review:ID!,$path:String!,$body:String!){addPullRequestReviewThread(input:{pullRequestReviewId:$review,path:$path,subjectType:FILE,body:$body}){thread{id}}}`',
     ],
     resolving: [
       'Resolve a thread only after its reply was published successfully. Do not resolve threads that you did not reply to, and do not resolve a thread that has an item that needs a decision. Do not stop after the reply: each fully handled thread that you replied to must also be resolved. PR-level review summaries and conversation comments are not review threads and cannot be resolved.',

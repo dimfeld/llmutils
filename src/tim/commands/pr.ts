@@ -1432,7 +1432,7 @@ export function buildReviewThreadFixInstructions(
     '   When a comment lists one or more issues, scan all later comments on the same thread and PR to determine whether each issue was already addressed (for example, acknowledged as fixed, resolved, or withdrawn in a subsequent comment). Skip issues that later comments indicate were already handled, and address the remaining issues that no later comment resolves.',
     ...sections.responsibilities,
     '',
-    ...buildReviewReplyInstructions(sections.newThreadSteps),
+    ...buildReviewReplyInstructions(),
     ...sections.resolving,
     '',
     'Do not update the status of the issue or PR.',

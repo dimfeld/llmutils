@@ -123,14 +123,13 @@ describe('tim pr fix prompt modes', () => {
   test('the unattended prompt has the rules for each source of an open decision', () => {
     const prompt = buildPrompt('unattended');
     const rules = section(prompt, '## Items That Need a Decision');
-    expect(rules).toMatch(/Review thread from a bot\*\*: reply .* Leave the thread unresolved/);
-    expect(rules).toMatch(/Review thread from a person\*\*: do not reply/);
-    expect(rules).toMatch(/Item from a bot without a thread.*make a new review thread/);
-    expect(rules).toMatch(/Item from a person without a thread\*\*: do not reply/);
+    expect(rules).toMatch(
+      /Item in a review thread\*\*: do not reply .* Leave the thread unresolved/
+    );
+    expect(rules).toMatch(/Item without a review thread.*do not make a thread/);
     expect(rules).toContain('stays unresolved while one of its items needs a decision');
     expect(prompt).toContain('Never decline an item from a person.');
-    expect(prompt).toContain('addPullRequestReviewThread(');
-    expect(prompt).toContain('subjectType:FILE');
+    expect(prompt).not.toContain('addPullRequestReviewThread(');
   });
 
   test('the interactive prompt keeps the decision of the user in the session', () => {
