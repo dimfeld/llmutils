@@ -6,14 +6,19 @@ import * as path from 'node:path';
 
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getOrCreateProject, listProjects } from '../db/project.js';
-import { getPrimaryWorkspacePath, listAllWorkspaces } from '../db/workspace.js';
+import { upsertPlanInTransaction } from '../db/plan.js';
+import { getOrCreateProject, getProjectById, listProjects, type Project } from '../db/project.js';
+import { getPrimaryWorkspacePath, listAllWorkspaces, recordWorkspace } from '../db/workspace.js';
 import { promptConfirm } from '../../common/input.js';
 import { log } from '../../logging.js';
 import {
+  handleProjectAdoptCommand,
+  handleProjectArchiveCommand,
   handleProjectCreateCommand,
   handleProjectDeleteCommand,
+  handleProjectEditCommand,
   handleProjectListCommand,
+  handleProjectShowCommand,
 } from './project.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
@@ -196,6 +201,258 @@ describe('tim project commands in a directory with no project', () => {
       );
       expect(loggedText()).toContain('not inside a Git or jj repository');
       expect(listProjects(getDatabase())).toEqual([]);
+    });
+  });
+
+  describe('management commands', () => {
+    let notes: Project;
+    let work: Project;
+
+    beforeEach(() => {
+      const db = getDatabase();
+      notes = getOrCreateProject(db, 'example.com__owner__notes', {
+        origin: 'created',
+        name: 'Notes',
+      });
+      work = getOrCreateProject(db, 'example.com__owner__work', {
+        origin: 'created',
+        name: 'Work',
+      });
+      upsertPlanInTransaction(db, work.id, {
+        uuid: crypto.randomUUID(),
+        planId: 1,
+        title: 'A plan',
+      });
+    });
+
+    function projectRows(): unknown[] {
+      return getDatabase().prepare('SELECT * FROM project ORDER BY id').all();
+    }
+
+    function listedJson(): Array<Record<string, unknown>> {
+      const calls = vi.mocked(log).mock.calls;
+      return JSON.parse(String(calls.at(-1)?.[0]));
+    }
+
+    test('show prints the details by name in another letter case, also as JSON', async () => {
+      await handleProjectShowCommand('WORK');
+      const text = loggedText();
+      expect(text).toContain('Work');
+      expect(text).toContain('repository');
+      expect(text).toContain('example.com__owner__work');
+
+      vi.mocked(log).mockClear();
+      await handleProjectShowCommand(String(work.id), { format: 'json' });
+      expect(listedJson()).toMatchObject({
+        id: work.id,
+        name: 'Work',
+        kind: 'repository',
+        origin: 'created',
+        archivedAt: null,
+        uuid: work.uuid,
+        planCount: 1,
+      });
+    });
+
+    test('an unknown reference fails and writes nothing', async () => {
+      const before = projectRows();
+      await expect(handleProjectShowCommand('missing')).rejects.toThrow(
+        'Project not found: missing'
+      );
+      await expect(handleProjectEditCommand('missing', { name: 'X' }, command)).rejects.toThrow(
+        'Project not found: missing'
+      );
+      await expect(handleProjectArchiveCommand('missing', true, command)).rejects.toThrow(
+        'Project not found'
+      );
+      await expect(handleProjectAdoptCommand('missing', {}, command)).rejects.toThrow(
+        'Project not found'
+      );
+      await expect(handleProjectDeleteCommand('missing', { yes: true }, command)).rejects.toThrow(
+        'Project not found'
+      );
+      expect(projectRows()).toEqual(before);
+    });
+
+    test('edit renames and describes a project, and the new name works as a reference', async () => {
+      await handleProjectEditCommand(
+        'work',
+        { name: 'Day Job', description: 'Work things' },
+        command
+      );
+      expect(getProjectById(getDatabase(), work.id)).toMatchObject({
+        name: 'Day Job',
+        description: 'Work things',
+        repository_id: 'example.com__owner__work',
+        uuid: work.uuid,
+      });
+
+      await handleProjectEditCommand('day job', { description: '' }, command);
+      expect(getProjectById(getDatabase(), work.id)?.description).toBeNull();
+
+      vi.mocked(log).mockClear();
+      await handleProjectListCommand({ format: 'json' });
+      expect(listedJson().map((row) => row.displayName)).toEqual(['Day Job', 'Notes']);
+    });
+
+    test('edit refuses a name in use and changes nothing, also with --path', async () => {
+      const newDir = path.join(tempRoot, 'moved');
+      await fs.mkdir(newDir);
+      const before = projectRows();
+      const workspacesBefore = listAllWorkspaces(getDatabase());
+
+      await expect(handleProjectEditCommand('Work', { name: 'notes' }, command)).rejects.toThrow(
+        'already in use'
+      );
+      await expect(
+        handleProjectEditCommand('Work', { name: 'notes', path: newDir }, command)
+      ).rejects.toThrow('already in use');
+      expect(projectRows()).toEqual(before);
+      expect(listAllWorkspaces(getDatabase())).toEqual(workspacesBefore);
+    });
+
+    test('edit needs at least one option', async () => {
+      await expect(handleProjectEditCommand('Work', {}, command)).rejects.toThrow(
+        'At least one of --name, --description, or --path is required.'
+      );
+    });
+
+    test('edit --path moves a directory project', async () => {
+      const db = getDatabase();
+      const oldDir = path.join(tempRoot, 'old-notes');
+      const newDir = path.join(tempRoot, 'new-notes');
+      await fs.mkdir(newDir);
+      const dirProject = getOrCreateProject(db, `local__${crypto.randomUUID()}`, {
+        origin: 'created',
+        kind: 'directory',
+        name: 'Journal',
+      });
+      recordWorkspace(db, {
+        projectId: dirProject.id,
+        workspacePath: oldDir,
+        workspaceType: 'primary',
+      });
+
+      await handleProjectEditCommand('journal', { path: newDir }, command);
+
+      expect(getPrimaryWorkspacePath(db, dirProject.id)).toBe(newDir);
+      expect(getProjectById(db, dirProject.id)?.repository_id).toBe(dirProject.repository_id);
+    });
+
+    test('archive hides a project from the default list and unarchive shows it again', async () => {
+      await handleProjectArchiveCommand('Work', true, command);
+      const archivedAt = getProjectById(getDatabase(), work.id)?.archived_at;
+      expect(archivedAt).toEqual(expect.any(String));
+
+      vi.mocked(log).mockClear();
+      await handleProjectListCommand({ format: 'json' });
+      expect(listedJson().map((row) => row.name)).toEqual(['Notes']);
+
+      vi.mocked(log).mockClear();
+      await handleProjectListCommand({ format: 'json', all: true });
+      expect(listedJson()).toEqual([
+        expect.objectContaining({ name: 'Notes', archivedAt: null }),
+        expect.objectContaining({ name: 'Work', archivedAt }),
+      ]);
+
+      await handleProjectArchiveCommand('Work', false, command);
+      expect(getProjectById(getDatabase(), work.id)?.archived_at).toBeNull();
+      vi.mocked(log).mockClear();
+      await handleProjectListCommand({ format: 'json' });
+      expect(listedJson().map((row) => row.name)).toEqual(['Notes', 'Work']);
+    });
+
+    test('list hides discovered projects unless --all, and the table shows the new columns', async () => {
+      const discovered = getOrCreateProject(getDatabase(), 'example.com__owner__downloads', {
+        origin: 'discovered',
+      });
+
+      await handleProjectListCommand({ format: 'tsv' });
+      const lines = loggedText().split('\n');
+      expect(lines[0]).toBe('ID\tName\tKind\tOrigin\tArchived\tRepository\tPath\tMax Plan');
+      expect(lines.slice(1).map((line) => line.split('\t')[1])).toEqual(['Notes', 'Work']);
+
+      vi.mocked(log).mockClear();
+      await handleProjectListCommand({ format: 'tsv', all: true, header: false });
+      const rows = loggedText()
+        .split('\n')
+        .map((line) => line.split('\t'));
+      expect(rows.map((row) => row[1])).toEqual(['Notes', 'owner/downloads', 'Work']);
+      expect(rows[1]).toEqual([
+        String(discovered.id),
+        'owner/downloads',
+        'repository',
+        'discovered',
+        '',
+        'example.com__owner__downloads',
+        '',
+        '0',
+      ]);
+    });
+
+    test('adopt makes a discovered project user-created, and refuses a used name', async () => {
+      const discovered = getOrCreateProject(getDatabase(), 'example.com__owner__downloads', {
+        origin: 'discovered',
+      });
+
+      await expect(
+        handleProjectAdoptCommand(String(discovered.id), { name: 'NOTES' }, command)
+      ).rejects.toThrow('already in use');
+      expect(getProjectById(getDatabase(), discovered.id)?.origin).toBe('discovered');
+
+      await handleProjectAdoptCommand('example.com__owner__downloads', {}, command);
+      expect(getProjectById(getDatabase(), discovered.id)).toMatchObject({
+        origin: 'created',
+        name: 'owner/downloads',
+      });
+
+      vi.mocked(log).mockClear();
+      await handleProjectAdoptCommand('Work', {}, command);
+      expect(loggedText()).toContain('already a user-created project');
+    });
+
+    test('delete prints the summary, keeps files, and a cancel changes nothing', async () => {
+      const projectDir = path.join(tempRoot, 'work-checkout');
+      await fs.mkdir(projectDir);
+      const keptFile = path.join(projectDir, 'README.md');
+      await fs.writeFile(keptFile, 'keep me\n');
+      recordWorkspace(getDatabase(), {
+        projectId: work.id,
+        workspacePath: projectDir,
+        workspaceType: 'primary',
+      });
+      const before = projectRows();
+
+      vi.mocked(promptConfirm).mockResolvedValue(false);
+      await handleProjectDeleteCommand('WORK', {}, command);
+      expect(promptConfirm).toHaveBeenCalledTimes(1);
+      expect(projectRows()).toEqual(before);
+      const text = loggedText();
+      expect(text).toContain(`Project ${work.id}: Work (example.com__owner__work)`);
+      expect(text).toContain('Plans: 1');
+      expect(text).toContain('Workspace records: 1');
+      expect(text).toContain('are not removed');
+      expect(text).toContain('Cancelled.');
+
+      await handleProjectDeleteCommand('work', { yes: true }, command);
+      expect(getProjectById(getDatabase(), work.id)).toBeNull();
+      expect(await fs.readFile(keptFile, 'utf8')).toBe('keep me\n');
+    });
+
+    test('the commands add no project for the cwd', async () => {
+      const discovered = getOrCreateProject(getDatabase(), 'example.com__owner__downloads', {
+        origin: 'discovered',
+      });
+      await handleProjectShowCommand('Work');
+      await handleProjectEditCommand('Work', { description: 'x' }, command);
+      await handleProjectArchiveCommand('Work', true, command);
+      await handleProjectAdoptCommand(String(discovered.id), {}, command);
+      await handleProjectDeleteCommand('Notes', { yes: true }, command);
+
+      expect(listProjects(getDatabase()).map((project) => project.repository_id)).toEqual([
+        'example.com__owner__downloads',
+        'example.com__owner__work',
+      ]);
     });
   });
 });

@@ -1375,9 +1375,10 @@ const projectCommand = program.command('project').description('Manage known proj
 
 projectCommand
   .command('list')
-  .description('List all known projects')
+  .description('List projects (discovered and archived projects only with --all)')
   .option('--format <format>', 'Output format: table (default), tsv, json', 'table')
   .option('--no-header', 'Omit header row (for tsv/table formats)')
+  .option('--all', 'Also list discovered and archived projects')
   .action(async (options) => {
     const { handleProjectListCommand } = await import('./commands/project.js');
     await handleProjectListCommand(options).catch(handleCommandError);
@@ -1400,9 +1401,54 @@ projectCommand
   });
 
 projectCommand
+  .command('show <project>')
+  .description('Show the details of a project (by ID, UUID, repository ID, or name)')
+  .option('--format <format>', 'Output format: table (default), json', 'table')
+  .action(async (projectRef, options) => {
+    const { handleProjectShowCommand } = await import('./commands/project.js');
+    await handleProjectShowCommand(projectRef, options).catch(handleCommandError);
+  });
+
+projectCommand
+  .command('edit <project>')
+  .description('Change the name, description, or directory of a project')
+  .option('--name <name>', 'The new project name')
+  .option('--description <text>', 'The new description (an empty value clears it)')
+  .option('--path <path>', 'The new directory of the project (see `tim project relocate`)')
+  .action(async (projectRef, options, command) => {
+    const { handleProjectEditCommand } = await import('./commands/project.js');
+    await handleProjectEditCommand(projectRef, options, command).catch(handleCommandError);
+  });
+
+projectCommand
+  .command('archive <project>')
+  .description('Archive a project: hide it in lists and launch choices. Commands still work')
+  .action(async (projectRef, _options, command) => {
+    const { handleProjectArchiveCommand } = await import('./commands/project.js');
+    await handleProjectArchiveCommand(projectRef, true, command).catch(handleCommandError);
+  });
+
+projectCommand
+  .command('unarchive <project>')
+  .description('Unarchive a project')
+  .action(async (projectRef, _options, command) => {
+    const { handleProjectArchiveCommand } = await import('./commands/project.js');
+    await handleProjectArchiveCommand(projectRef, false, command).catch(handleCommandError);
+  });
+
+projectCommand
+  .command('adopt <project>')
+  .description('Make a discovered project a user-created project')
+  .option('--name <name>', 'The project name (default: a name derived from the project)')
+  .action(async (projectRef, options, command) => {
+    const { handleProjectAdoptCommand } = await import('./commands/project.js');
+    await handleProjectAdoptCommand(projectRef, options, command).catch(handleCommandError);
+  });
+
+projectCommand
   .command('delete <project>')
   .alias('rm')
-  .description('Delete a project and all related data')
+  .description('Delete a project and all of its database records. Files on disk are not removed')
   .option('--yes', 'Skip the confirmation prompt')
   .action(async (projectRef, options, command) => {
     const { handleProjectDeleteCommand } = await import('./commands/project.js');

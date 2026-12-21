@@ -316,6 +316,31 @@ tim project relocate my-notes --path /new/location
 
 `tim project relocate` replaces the project's primary workspace path. It refuses a path that does not exist, a path that another project uses, a repository with a different remote for a project with a remote, and a Git repository for a directory project. It never creates a project. If a project without a remote moves to a repository that now has an origin remote, relocate also converts the project to the remote-based ID, as `tim project create` does. If a project with that ID exists too, relocate refuses and names both projects.
 
+### Manage Projects
+
+Commands that take a project accept its numeric ID, UUID, repository ID, or name. A name matches without regard to letter case.
+
+```bash
+tim project list                       # user-created projects that are not archived
+tim project list --all                 # also discovered and archived projects
+tim project show notes                 # details: name, kind, origin, archive time, IDs, location, plan count
+tim project show notes --format json
+tim project edit notes --name "Notes" --description "Meeting notes"
+tim project edit notes --description ""     # clear the description
+tim project edit notes --path ~/new/notes   # the same as `tim project relocate notes --path ...`
+tim project archive notes              # hide the project in lists and launch choices
+tim project unarchive notes
+tim project adopt 42 --name "Scratch"  # make a discovered project user-created
+tim project delete notes               # shows what it removes, then asks
+```
+
+- `tim project list` shows the ID, name, kind, origin, archive time, repository ID, path, and highest plan ID, sorted by name. `--format tsv|json` and `--no-header` also work.
+- Project names are unique (case-insensitive). `edit` and `adopt` refuse a name that another project uses, and change nothing.
+- An archived project still works in all commands. Archive only hides it.
+- A discovered project is a project that tim made as a side effect of a command. `adopt` makes it user-created. When you give no `--name` and the project has no name, tim gives it a name that no other project uses.
+- `tim project delete` lists the database records that it removes (plans, tasks, workspace records, permissions, reviews, PR statuses, settings, scheduled tasks, jobs, inbox items, and other per-project records). It removes only database records. Files on disk (checkouts, plan files, and project directories) are not removed. Use `--yes` to skip the question.
+- These commands do not add a project for the current directory.
+
 Common project settings:
 
 ```yaml

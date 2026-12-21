@@ -6,14 +6,7 @@ import { promptConfirm, promptSelect } from '../../common/input.js';
 import { log } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import {
-  getProject,
-  getProjectById,
-  getProjectByName,
-  getProjectByUuid,
-  listProjects,
-  type Project,
-} from '../db/project.js';
+import { getProject, getProjectById, listProjects, type Project } from '../db/project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getProjectDisplayName } from '../../common/project_display.js';
 import {
@@ -27,12 +20,22 @@ import {
   type ProjectSourceInput,
   validateProjectName,
 } from '../projects/create_project.js';
-import { getProjectDeleteSummary } from '../sync/project_delete.js';
-import { writeProjectDelete } from '../sync/write_router.js';
+import {
+  adoptProject,
+  deleteProject,
+  resolveProjectReference,
+  setProjectArchived,
+  updateProjectMetadata,
+  validateNewProjectName,
+} from '../projects/project_management.js';
+import { formatProjectDeleteSummary, getProjectDeleteSummary } from '../sync/project_delete.js';
+import type { TimConfig } from '../configSchema.js';
+import { getPrimaryWorkspacePath } from '../db/workspace.js';
 
 interface ProjectListOptions {
   format?: 'table' | 'tsv' | 'json';
   header?: boolean;
+  all?: boolean;
 }
 
 interface ProjectDeleteOptions {
@@ -47,40 +50,63 @@ function getRootCommand(command: any): any {
   return cursor;
 }
 
-function resolveProject(projectRef: string): Project | null {
-  const db = getDatabase();
-  const numericId = Number(projectRef);
-  if (Number.isInteger(numericId) && String(numericId) === projectRef) {
-    return getProjectById(db, numericId);
-  }
+/** Loads the config only to pass it to the write router. This does not create a project. */
+async function loadConfigForCommand(command: any): Promise<TimConfig> {
+  const rootCommand = getRootCommand(command);
+  const globalOpts = typeof rootCommand?.opts === 'function' ? rootCommand.opts() : {};
+  return loadEffectiveConfig(globalOpts.config);
+}
 
-  return (
-    getProjectByUuid(db, projectRef) ??
-    getProject(db, projectRef) ??
-    getProjectByName(db, projectRef)
-  );
+function requireProject(projectRef: string): Project {
+  const project = resolveProjectReference(getDatabase(), projectRef);
+  if (!project) {
+    throw new Error(`Project not found: ${projectRef}`);
+  }
+  return project;
 }
 
 export async function handleProjectListCommand(options: ProjectListOptions = {}): Promise<void> {
-  const projects = listProjects(getDatabase());
+  const db = getDatabase();
+  const projects = listProjects(db)
+    .filter(
+      (project) => options.all === true || (project.origin !== 'discovered' && !project.archived_at)
+    )
+    .map((project) => ({ project, displayName: getProjectDisplayName(project) }))
+    .sort(
+      (a, b) =>
+        a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }) ||
+        a.project.id - b.project.id
+    );
   const format = options.format ?? 'table';
   if (format === 'json') {
-    log(JSON.stringify(projects, null, 2));
+    log(
+      JSON.stringify(
+        projects.map(({ project, displayName }) => ({
+          ...project,
+          displayName,
+          archivedAt: project.archived_at,
+        })),
+        null,
+        2
+      )
+    );
     return;
   }
 
-  const rows = projects.map((project) => [
+  const rows = projects.map(({ project, displayName }) => [
     String(project.id),
+    displayName,
+    project.kind ?? '',
+    project.origin ?? '',
+    project.archived_at ?? '',
     project.repository_id,
-    project.remote_label ?? '',
-    project.last_git_root ?? '',
+    getPrimaryWorkspacePath(db, project.id) ?? project.last_git_root ?? '',
     String(project.highest_plan_id),
-    project.updated_at,
   ]);
   const data =
     options.header === false
       ? rows
-      : [['ID', 'Repository', 'Remote', 'Path', 'Max Plan', 'Updated'], ...rows];
+      : [['ID', 'Name', 'Kind', 'Origin', 'Archived', 'Repository', 'Path', 'Max Plan'], ...rows];
 
   if (format === 'tsv') {
     log(data.map((row) => row.join('\t')).join('\n'));
@@ -90,7 +116,7 @@ export async function handleProjectListCommand(options: ProjectListOptions = {})
   const config: TableUserConfig = {
     columns: {
       0: { alignment: 'right' },
-      4: { alignment: 'right' },
+      7: { alignment: 'right' },
     },
   };
   log(table(data, config).trimEnd());
@@ -101,23 +127,20 @@ export async function handleProjectDeleteCommand(
   options: ProjectDeleteOptions = {},
   command: any
 ): Promise<void> {
-  const project = resolveProject(projectRef);
-  if (!project) {
-    throw new Error(`Project not found: ${projectRef}`);
+  const project = requireProject(projectRef);
+  const db = getDatabase();
+  const [heading, ...lines] = formatProjectDeleteSummary(getProjectDeleteSummary(db, project));
+  log(chalk.yellow(heading));
+  for (const line of lines) {
+    log(line);
   }
 
-  const db = getDatabase();
-  const summary = getProjectDeleteSummary(db, project);
-  log(chalk.yellow(`Project ${project.id}: ${project.repository_id}`));
-  log(
-    `This will delete ${summary.plans} plans, ${summary.tasks} tasks, ${summary.workspaces} workspaces, ${summary.permissions} permissions, and ${summary.reviews} reviews.`
-  );
-
+  const label = describeProject(project);
   const confirmed =
     options.yes === true
       ? true
       : await promptConfirm({
-          message: `Delete project ${project.id} (${project.repository_id}) and all related data?`,
+          message: `Delete project ${label} and all of its database records?`,
           default: false,
         });
   if (!confirmed) {
@@ -125,11 +148,135 @@ export async function handleProjectDeleteCommand(
     return;
   }
 
-  const rootCommand = getRootCommand(command);
-  const globalOpts = typeof rootCommand?.opts === 'function' ? rootCommand.opts() : {};
-  const config = await loadEffectiveConfig(globalOpts.config);
-  await writeProjectDelete(db, config, { projectUuid: project.uuid });
-  log(chalk.green(`Deleted project ${project.id} (${project.repository_id})`));
+  const config = await loadConfigForCommand(command);
+  await deleteProject(db, config, project);
+  log(chalk.green(`Deleted project ${label}. Files on disk were kept.`));
+}
+
+interface ProjectShowOptions {
+  format?: 'table' | 'json';
+}
+
+/** Prints the details of one project. */
+export async function handleProjectShowCommand(
+  projectRef: string,
+  options: ProjectShowOptions = {}
+): Promise<void> {
+  const project = requireProject(projectRef);
+  const db = getDatabase();
+  const details = {
+    id: project.id,
+    name: getProjectDisplayName(project),
+    description: project.description,
+    kind: project.kind,
+    origin: project.origin,
+    archivedAt: project.archived_at,
+    repositoryId: project.repository_id,
+    uuid: project.uuid,
+    remoteUrl: project.remote_url,
+    primaryWorkspacePath: getPrimaryWorkspacePath(db, project.id),
+    planCount: (
+      db.prepare('SELECT COUNT(*) AS count FROM plan WHERE project_id = ?').get(project.id) as {
+        count: number;
+      }
+    ).count,
+  };
+
+  if (options.format === 'json') {
+    log(JSON.stringify(details, null, 2));
+    return;
+  }
+
+  const rows: Array<[string, string]> = [
+    ['ID', String(details.id)],
+    ['Name', details.name],
+    ['Description', details.description ?? '(none)'],
+    ['Kind', details.kind ?? '(unknown)'],
+    ['Origin', details.origin ?? '(unknown)'],
+    ['Archived', details.archivedAt ?? 'no'],
+    ['Repository ID', details.repositoryId],
+    ['UUID', details.uuid],
+    ['Remote URL', details.remoteUrl ?? '(none)'],
+    ['Primary workspace', details.primaryWorkspacePath ?? '(none)'],
+    ['Plans', String(details.planCount)],
+  ];
+  const width = Math.max(...rows.map(([label]) => label.length));
+  for (const [label, value] of rows) {
+    log(`${chalk.bold(`${label}:`.padEnd(width + 1))} ${value}`);
+  }
+}
+
+export interface ProjectEditOptions {
+  name?: string;
+  description?: string;
+  path?: string;
+}
+
+/** Changes the name, description, or location of a project. */
+export async function handleProjectEditCommand(
+  projectRef: string,
+  options: ProjectEditOptions,
+  command: any
+): Promise<void> {
+  if (options.name === undefined && options.description === undefined && !options.path) {
+    throw new Error('At least one of --name, --description, or --path is required.');
+  }
+  const db = getDatabase();
+  let project = requireProject(projectRef);
+  // Check the name before the relocate, so that a name in use changes nothing.
+  if (options.name !== undefined) {
+    validateNewProjectName(db, project, options.name);
+  }
+
+  const config = await loadConfigForCommand(command);
+  if (options.path) {
+    const result = await relocateProject(db, config, project, path.resolve(options.path));
+    project = result.project;
+    log(
+      chalk.green(
+        `Moved project ${describeProject(project)} from ${result.oldPath ?? '(no location)'} to ${result.newPath}`
+      )
+    );
+  }
+  if (options.name !== undefined || options.description !== undefined) {
+    project = await updateProjectMetadata(db, config, project, {
+      name: options.name,
+      description: options.description,
+    });
+  }
+  log(chalk.green(`Updated project ${describeProject(project)}`));
+}
+
+/** Archives or unarchives a project. */
+export async function handleProjectArchiveCommand(
+  projectRef: string,
+  archived: boolean,
+  command: any
+): Promise<void> {
+  const project = requireProject(projectRef);
+  const config = await loadConfigForCommand(command);
+  const updated = await setProjectArchived(getDatabase(), config, project, archived);
+  log(chalk.green(`${archived ? 'Archived' : 'Unarchived'} project ${describeProject(updated)}`));
+}
+
+export interface ProjectAdoptOptions {
+  name?: string;
+}
+
+/** Makes a discovered project user-created. */
+export async function handleProjectAdoptCommand(
+  projectRef: string,
+  options: ProjectAdoptOptions,
+  command: any
+): Promise<void> {
+  const project = requireProject(projectRef);
+  if (project.origin === 'created') {
+    log(`Project ${describeProject(project)} is already a user-created project.`);
+    return;
+  }
+  const config = await loadConfigForCommand(command);
+  const adopted = await adoptProject(getDatabase(), config, project, { name: options.name });
+  log(chalk.green(`Adopted project ${describeProject(adopted)}`));
 }
 
 interface ProjectRelocateOptions {
@@ -154,10 +301,7 @@ export async function handleProjectRelocateCommand(
 
   let project: Project | null;
   if (projectRef) {
-    project = resolveProject(projectRef);
-    if (!project) {
-      throw new Error(`Project not found: ${projectRef}`);
-    }
+    project = requireProject(projectRef);
   } else {
     if (!fs.existsSync(targetPath)) {
       throw new Error(`Directory does not exist: ${targetPath}`);
@@ -313,9 +457,7 @@ export async function handleProjectCreateCommand(
     return;
   }
 
-  const rootCommand = getRootCommand(command);
-  const globalOpts = typeof rootCommand?.opts === 'function' ? rootCommand.opts() : {};
-  const config = await loadEffectiveConfig(globalOpts.config);
+  const config = await loadConfigForCommand(command);
   const result = await createProject(db, config, {
     ...source,
     name: options.name,
