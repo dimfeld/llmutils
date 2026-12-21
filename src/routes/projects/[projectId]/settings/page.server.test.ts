@@ -5,6 +5,8 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { createRunnerHost, ensureServerHost, revokeHost } from '$tim/db/host.js';
+import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
@@ -82,7 +84,41 @@ describe('projects/[projectId]/settings/+page.server', () => {
         },
       },
       primaryWorkspacePath: null,
+      hostPolicy: { mode: 'any' },
+      hosts: [],
+      hostLocations: [],
     });
+  });
+
+  test('loads the host policy, the hosts without tokens, and the runner locations', async () => {
+    ensureServerHost(currentDb, {
+      hostId: 'server-node',
+      name: 'main',
+      platform: 'linux',
+      version: 'test',
+    });
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'My laptop' });
+    createRunnerHost(currentDb, { hostId: 'old', name: 'Old desktop' });
+    revokeHost(currentDb, 'old');
+    setProjectHostLocation(currentDb, {
+      projectId,
+      hostId: 'laptop',
+      path: '/Users/me/app',
+      state: 'failed',
+      error: 'Clone failed',
+    });
+    setProjectSetting(currentDb, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+
+    const result = await load({ params: { projectId: String(projectId) } } as never);
+    expect(result).toMatchObject({ hostPolicy: { mode: 'required', hostId: 'laptop' } });
+    expect((result as { hosts: unknown }).hosts).toEqual([
+      { hostId: 'server-node', name: 'main', kind: 'server', revoked: false },
+      { hostId: 'laptop', name: 'My laptop', kind: 'runner', revoked: false },
+      { hostId: 'old', name: 'Old desktop', kind: 'runner', revoked: true },
+    ]);
+    expect((result as { hostLocations: unknown }).hostLocations).toEqual([
+      { hostId: 'laptop', path: '/Users/me/app', state: 'failed', error: 'Clone failed' },
+    ]);
   });
 
   test('loads the primary workspace path', async () => {

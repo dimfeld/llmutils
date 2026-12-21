@@ -7,7 +7,7 @@
   import { Input } from '$lib/components/ui/input/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
-  import type { ChatLaunchHost } from '$lib/types/chat_launch.js';
+  import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
   import DirectoryInput from './DirectoryInput.svelte';
   import OptionRowButton from './OptionRowButton.svelte';
 
@@ -18,8 +18,7 @@
     directory?: string;
   }
 
-  export interface ChatLaunchChoices {
-    hosts: ChatLaunchHost[];
+  export interface ChatLaunchChoices extends ChatLaunchHostOptions {
     /** True when a project chat is possible: the dialog was opened in a project. */
     hasProject: boolean;
   }
@@ -67,7 +66,13 @@
   let mode = $derived<'project' | 'directory'>(hasProject ? 'project' : 'directory');
   let directory = $state('');
   let launchError = $state<string | null>(null);
-  let chosenHostId = $state<string | null | undefined>(readLastHost());
+
+  // Writable: the user chooses a different host. The separate derived value makes sure that new
+  // launch data with the same preselected host does not reset the choice.
+  let preselectedHostId = $derived(launch?.preselectedHostId ?? null);
+  let projectHostId = $derived(preselectedHostId);
+  // Directory chats do not follow the project policy. They use the last host chosen for them.
+  let directoryHostId = $state<string | null | undefined>(readLastHost());
 
   function readLastHost(): string | null | undefined {
     if (typeof localStorage === 'undefined') return undefined;
@@ -89,31 +94,57 @@
     return hostId ?? '';
   }
 
-  // The chosen host, or the first usable host (the server) when it cannot be used in this mode.
-  let selectedHost = $derived.by((): ChatLaunchHost | null => {
+  // The host policy applies only to project chats.
+  let policy = $derived(mode === 'project' ? launch?.policy : null);
+
+  let selectedHostId = $derived.by((): string | null => {
+    if (policy?.mode === 'required') return policy.hostId;
+    if (mode === 'project') return projectHostId;
+    // A remembered host that is not registered any more means the server.
+    const hosts = launch?.hosts ?? [];
+    const remembered = hosts.find((host) => host.hostId === directoryHostId);
+    return (remembered ?? hosts.find((host) => host.kind === 'server'))?.hostId ?? null;
+  });
+
+  let selectedHost = $derived(launch?.hosts.find((host) => host.hostId === selectedHostId) ?? null);
+
+  // Why no chat can start on the selected host. The dialog never changes to a different host.
+  let selectedHostProblem = $derived.by((): string | null => {
     if (!launch) return null;
-    const chosen = launch.hosts.find((host) => host.hostId === chosenHostId);
-    if (chosen && hostUsable(chosen)) return chosen;
-    return launch.hosts.find(hostUsable) ?? null;
+    if (!selectedHost) {
+      return selectedHostId ? `Host ${selectedHostId} does not exist.` : 'No host is available.';
+    }
+    if (hostUsable(selectedHost)) return null;
+    const reason = hostReason(selectedHost) ?? 'Not available';
+    return `Host ${selectedHost.name} cannot be used: ${reason}`;
   });
 
   function chooseHost(value: string): void {
-    chosenHostId = value === '' ? null : value;
+    const hostId = value === '' ? null : value;
     launchError = null;
-    localStorage.setItem(LAST_HOST_STORAGE_KEY, value);
+    if (mode === 'project') {
+      projectHostId = hostId;
+    } else {
+      directoryHostId = hostId;
+      localStorage.setItem(LAST_HOST_STORAGE_KEY, value);
+    }
   }
 
   let initialPrompt = $state('');
   let sessionTitle = $state('');
   let promptRef = $state<HTMLTextAreaElement | null>(null);
 
-  // Start each opening of the dialog with an empty prompt and title.
+  // Derived, so that an update of other props while the dialog is open does not run the effect.
+  let isOpen = $derived(open);
+
+  // Start each opening of the dialog with an empty prompt and title, and the preselected host.
   $effect(() => {
-    if (open) {
+    if (isOpen) {
       untrack(() => {
         initialPrompt = '';
         sessionTitle = '';
         launchError = null;
+        projectHostId = preselectedHostId;
       });
     }
   });
@@ -127,10 +158,8 @@
     if (!open) return;
     let placement: ChatPlacement | undefined;
     if (launch) {
-      if (!selectedHost) {
-        launchError = mode === 'project' ? 'No host has this project.' : 'No host is available.';
-        return;
-      }
+      // The dialog shows the problem already.
+      if (!selectedHost || selectedHostProblem) return;
       const dir = directory.trim();
       if (mode === 'directory' && !dir) {
         launchError = 'Enter a directory.';
@@ -211,15 +240,22 @@
         {/each}
       </div>
     {/if}
-    {#if choices.hosts.length > 1}
+    {#if choices.hosts.length > 1 || (policy && policy.mode !== 'any')}
       <label class="flex items-center gap-2 text-sm text-muted-foreground">
         Host
         <select
           aria-label="Host"
-          class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-          value={hostValue(selectedHost?.hostId ?? null)}
+          class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-70"
+          disabled={policy?.mode === 'required'}
+          value={hostValue(selectedHostId)}
           onchange={(event) => chooseHost(event.currentTarget.value)}
         >
+          {#if !selectedHost}
+            <!-- Without this option, the select shows a host that is not selected. -->
+            <option value={hostValue(selectedHostId)} disabled>
+              {selectedHostId ? `${selectedHostId} — Does not exist` : 'Choose a host'}
+            </option>
+          {/if}
           {#each choices.hosts as host (host.hostId)}
             {@const reason = hostUsable(host) ? undefined : hostReason(host)}
             <option value={hostValue(host.hostId)} disabled={!hostUsable(host)}>
@@ -229,11 +265,19 @@
         </select>
       </label>
     {/if}
-    {#if mode === 'directory'}
-      <DirectoryInput hostId={selectedHost?.hostId ?? null} bind:value={directory} />
+    {#if policy?.mode === 'required'}
+      <p class="text-sm text-muted-foreground">
+        This project requires host {selectedHost?.name ?? policy.hostId}.
+      </p>
     {/if}
-    {#if launchError}
-      <p role="alert" class="text-sm text-red-600 dark:text-red-400">{launchError}</p>
+    {#if mode === 'directory'}
+      <DirectoryInput hostId={selectedHostId} bind:value={directory} />
+    {/if}
+    {#if selectedHostProblem ?? launchError}
+      <p role="alert" class="text-sm text-red-600 dark:text-red-400">
+        {selectedHostProblem ?? launchError}
+      </p>
+      <!-- Plan 478 adds "Set up on this host" here, for `selectedHost.setupAvailable`. -->
     {/if}
   </div>
 {/snippet}
@@ -323,6 +367,7 @@
                 {#each group.entries as { option, shortcut } (chatOptionKey(option))}
                   <OptionRowButton
                     {shortcut}
+                    disabled={selectedHostProblem !== null}
                     ariaLabel={`${option.model ?? 'Default model'}, ${chatExecutorLabel(option.executor)}`}
                     onclick={() => select(option)}
                   >

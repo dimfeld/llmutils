@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import chalk from 'chalk';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -6,6 +7,11 @@ import { promptConfirm, promptSelect } from '../../common/input.js';
 import { log } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
+import { getHost, listHosts } from '../db/host.js';
+import {
+  listProjectHostLocations,
+  type ProjectHostLocationState,
+} from '../db/project_host_location.js';
 import { getProject, getProjectById, listProjects, type Project } from '../db/project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getProjectDisplayName } from '../../common/project_display.js';
@@ -20,6 +26,13 @@ import {
   type ProjectSourceInput,
   validateProjectName,
 } from '../projects/create_project.js';
+import {
+  formatHostPolicy,
+  getProjectHostPolicy,
+  resolveHostPolicyInput,
+  setProjectHostPolicy,
+  type HostPolicy,
+} from '../projects/host_policy.js';
 import {
   adoptProject,
   deleteProject,
@@ -157,6 +170,53 @@ interface ProjectShowOptions {
   format?: 'table' | 'json';
 }
 
+interface ProjectLocation {
+  /** Null only for a server that is not in the host table yet. */
+  hostId: string | null;
+  hostName: string;
+  kind: 'server' | 'runner';
+  path: string;
+  state: ProjectHostLocationState;
+  error: string | null;
+}
+
+/** The server location (the primary workspace), then the runner locations. */
+function getProjectLocations(db: Database, projectId: number): ProjectLocation[] {
+  const locations: ProjectLocation[] = [];
+  const primaryWorkspacePath = getPrimaryWorkspacePath(db, projectId);
+  if (primaryWorkspacePath) {
+    const serverHost = listHosts(db).find((host) => host.kind === 'server');
+    locations.push({
+      hostId: serverHost?.host_id ?? null,
+      hostName: serverHost?.name ?? 'Server',
+      kind: 'server',
+      path: primaryWorkspacePath,
+      state: 'ready',
+      error: null,
+    });
+  }
+  for (const row of listProjectHostLocations(db, projectId)) {
+    locations.push({
+      hostId: row.host_id,
+      hostName: getHost(db, row.host_id)?.name ?? row.host_id,
+      kind: 'runner',
+      path: row.path,
+      state: row.state,
+      error: row.error,
+    });
+  }
+  return locations;
+}
+
+function formatProjectLocation(location: ProjectLocation): string {
+  const host =
+    location.kind === 'server'
+      ? `${location.hostName} (server)`
+      : `${location.hostName} (${location.hostId})`;
+  const error = location.error ? `: ${location.error}` : '';
+  return `${host}: ${location.path} [${location.state}${error}]`;
+}
+
 /** Prints the details of one project. */
 export async function handleProjectShowCommand(
   projectRef: string,
@@ -164,6 +224,7 @@ export async function handleProjectShowCommand(
 ): Promise<void> {
   const project = requireProject(projectRef);
   const db = getDatabase();
+  const hostPolicy = getProjectHostPolicy(db, project.id);
   const details = {
     id: project.id,
     name: getProjectDisplayName(project),
@@ -175,6 +236,11 @@ export async function handleProjectShowCommand(
     uuid: project.uuid,
     remoteUrl: project.remote_url,
     primaryWorkspacePath: getPrimaryWorkspacePath(db, project.id),
+    hostPolicy:
+      hostPolicy.mode === 'any'
+        ? hostPolicy
+        : { ...hostPolicy, hostName: getHost(db, hostPolicy.hostId)?.name ?? null },
+    locations: getProjectLocations(db, project.id),
     planCount: (
       db.prepare('SELECT COUNT(*) AS count FROM plan WHERE project_id = ?').get(project.id) as {
         count: number;
@@ -198,12 +264,43 @@ export async function handleProjectShowCommand(
     ['UUID', details.uuid],
     ['Remote URL', details.remoteUrl ?? '(none)'],
     ['Primary workspace', details.primaryWorkspacePath ?? '(none)'],
+    ['Host policy', formatHostPolicy(db, hostPolicy)],
     ['Plans', String(details.planCount)],
   ];
   const width = Math.max(...rows.map(([label]) => label.length));
   for (const [label, value] of rows) {
     log(`${chalk.bold(`${label}:`.padEnd(width + 1))} ${value}`);
   }
+  log(chalk.bold('Locations:'));
+  for (const location of details.locations) {
+    log(`  ${formatProjectLocation(location)}`);
+  }
+  if (details.locations.length === 0) {
+    log('  (none)');
+  }
+}
+
+/** Prints the host policy of a project, or sets it when a mode is given. */
+export async function handleProjectHostPolicyCommand(
+  projectRef: string,
+  mode: string | undefined,
+  hostRef: string | undefined,
+  command: any
+): Promise<void> {
+  const project = requireProject(projectRef);
+  const db = getDatabase();
+  if (mode === undefined) {
+    log(formatHostPolicy(db, getProjectHostPolicy(db, project.id)));
+    return;
+  }
+  const policy = resolveHostPolicyInput(db, mode, hostRef);
+  const config = await loadConfigForCommand(command);
+  await setProjectHostPolicy(db, config, project.id, policy);
+  log(
+    chalk.green(
+      `Set the host policy of project ${describeProject(project)} to ${formatHostPolicy(db, policy)}`
+    )
+  );
 }
 
 export interface ProjectEditOptions {
@@ -356,7 +453,20 @@ export interface ProjectCreateOptions {
   createDir?: boolean;
   name?: string;
   description?: string;
+  hostPolicy?: string;
+  host?: string;
   yes?: boolean;
+}
+
+/** The policy of `--host-policy` and `--host`, or null when neither is given. */
+function hostPolicyFromOptions(db: Database, options: ProjectCreateOptions): HostPolicy | null {
+  if (options.hostPolicy === undefined) {
+    if (options.host !== undefined) {
+      throw new Error('--host needs --host-policy.');
+    }
+    return null;
+  }
+  return resolveHostPolicyInput(db, options.hostPolicy, options.host);
 }
 
 function projectSourceFromOptions(
@@ -386,7 +496,7 @@ const ACTION_DESCRIPTIONS: Record<ProjectDetection['action'], string> = {
   refuse: 'refuse',
 };
 
-function logDetection(detection: ProjectDetection): void {
+function logDetection(detection: ProjectDetection, hostPolicy: string | null): void {
   const rows: Array<[string, string]> = [
     ['Kind', detection.kind],
     ['Repository ID', detection.repositoryId ?? 'assigned at create'],
@@ -415,6 +525,9 @@ function logDetection(detection: ProjectDetection): void {
       `${conflict.name ?? conflict.repositoryId} (ID ${conflict.id}, ${conflict.repositoryId})`,
     ]);
   }
+  if (hostPolicy) {
+    rows.push(['Host policy', hostPolicy]);
+  }
   rows.push(['Action', ACTION_DESCRIPTIONS[detection.action]]);
 
   const width = Math.max(...rows.map(([label]) => label.length));
@@ -434,9 +547,12 @@ export async function handleProjectCreateCommand(
 ): Promise<void> {
   const source = projectSourceFromOptions(pathArg, options);
   const db = getDatabase();
+  // Check the policy before the detection and the clone, so that a bad host creates nothing.
+  const hostPolicy = hostPolicyFromOptions(db, options);
+  const hostPolicyText = hostPolicy ? formatHostPolicy(db, hostPolicy) : null;
 
   const detection = await detectProjectSource(db, source);
-  logDetection(detection);
+  logDetection(detection, hostPolicyText);
   if (detection.action === 'refuse') {
     for (const problem of detection.problems) {
       log(chalk.red(`- ${problem}`));
@@ -463,6 +579,9 @@ export async function handleProjectCreateCommand(
     name: options.name,
     description: options.description,
   });
+  if (hostPolicy) {
+    await setProjectHostPolicy(db, config, result.project.id, hostPolicy);
+  }
 
   const verb = { create: 'Created', adopt: 'Adopted', convert: 'Converted' }[result.action];
   log(
@@ -471,4 +590,7 @@ export async function handleProjectCreateCommand(
   log(`  Repository ID:     ${result.project.repository_id}`);
   log(`  Kind:              ${result.project.kind}`);
   log(`  Primary workspace: ${result.primaryWorkspacePath}`);
+  if (hostPolicyText) {
+    log(`  Host policy:       ${hostPolicyText}`);
+  }
 }

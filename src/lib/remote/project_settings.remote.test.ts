@@ -114,6 +114,22 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
   });
 
+  test('a settings batch saves a host policy, and an empty string clears it', async () => {
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'Laptop' });
+    const save = (value: unknown, baseRevision: number): Promise<unknown> =>
+      invokeCommand(updateProjectSettings, {
+        projectId,
+        settings: [{ setting: 'hostPolicy', value, baseRevision }],
+      });
+    await save({ mode: 'required', hostId: 'laptop' }, 0);
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toEqual({
+      mode: 'required',
+      hostId: 'laptop',
+    });
+    await save('', 1);
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
+  });
+
   test('validates every host policy before writing a settings batch', async () => {
     await expect(
       invokeCommand(updateProjectSettings, {

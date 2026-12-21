@@ -6,8 +6,10 @@
   let { projectId }: { projectId: string } = $props();
 
   let numericProjectId = $derived(/^\d+$/.test(projectId) ? Number(projectId) : undefined);
+  // The dialog blocks a start on an offline host, so each opening reads the host states again.
   // Use .current (skip await) so that a failed query does not remove the whole header.
-  let options = $derived(getChatLaunchOptions({ projectId: numericProjectId }).current);
+  let optionsQuery = $derived(getChatLaunchOptions({ projectId: numericProjectId }));
+  let options = $derived(optionsQuery.current);
   let chatButton = $state<SessionChatButton>();
 
   function handleWindowKeydown(event: KeyboardEvent): void {
@@ -28,7 +30,13 @@
     <SessionChatButton
       bind:this={chatButton}
       target={{ projectId, newChat: true }}
-      launch={{ hosts: options.hosts, hasProject: numericProjectId !== undefined }}
+      launch={{
+        hosts: options.hosts,
+        policy: options.policy,
+        preselectedHostId: options.preselectedHostId,
+        hasProject: numericProjectId !== undefined,
+      }}
+      onopen={() => void optionsQuery.refresh()}
       chatExecutorOptions={options.chatExecutorOptions}
       chatPrompts={options.chatPrompts}
       label="New Chat"

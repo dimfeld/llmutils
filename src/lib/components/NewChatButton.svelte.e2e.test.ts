@@ -5,7 +5,7 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import { goto } from '$app/navigation';
 import { getChatLaunchOptions, startChatOnHost } from '$lib/remote/chat_launch.remote.js';
-import type { ChatLaunchHost } from '$lib/types/chat_launch.js';
+import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
 import type { SessionData } from '$lib/types/session.js';
 import NewChatButton from './NewChatButton.svelte';
 
@@ -44,12 +44,15 @@ function host(overrides: Partial<ChatLaunchHost> & { hostId: string }): ChatLaun
 }
 
 let hosts: ChatLaunchHost[];
+let policy: ChatLaunchHostOptions['policy'];
+const refresh = vi.fn(async () => {});
 
 beforeEach(() => {
   vi.clearAllMocks();
   sessions.sessions.clear();
   localStorage.clear();
   hosts = [host({ hostId: 'server-node', name: 'server', kind: 'server' })];
+  policy = { mode: 'any' };
   vi.mocked(startChatOnHost).mockResolvedValue({
     status: 'started',
     chatId: 'chat-1',
@@ -58,8 +61,16 @@ beforeEach(() => {
   vi.mocked(getChatLaunchOptions).mockImplementation(
     ({ projectId }) =>
       ({
+        refresh,
         current: {
           hosts,
+          policy: projectId === undefined ? null : policy,
+          preselectedHostId:
+            projectId === undefined
+              ? null
+              : policy && policy.mode !== 'any'
+                ? policy.hostId
+                : 'server-node',
           chatExecutorOptions: [{ executor: 'claude-code', model: `model-${projectId ?? 'all'}` }],
           chatPrompts: [],
         },
@@ -99,6 +110,21 @@ describe('NewChatButton', () => {
     await expect.element(page.getByRole('status')).toBeVisible();
     addSession();
     await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/projects/7/sessions/conn-1'));
+  });
+
+  test('preselects the policy host, and loads the hosts again when the dialog opens', async () => {
+    hosts.push(host({ hostId: 'laptop' }));
+    policy = { mode: 'default', hostId: 'laptop' };
+    render(NewChatButton, { props: { projectId: '7' } });
+    await expect.element(button).toBeVisible();
+    expect(refresh).not.toHaveBeenCalled();
+    await button.click();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByRole('combobox', { name: 'Host' })).toHaveValue('laptop');
+    await page.getByRole('button', { name: /^model-7/ }).click();
+    expect(startChatOnHost).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: 'laptop', projectId: 7 })
+    );
   });
 
   test('shows the error from the host when the start fails', async () => {

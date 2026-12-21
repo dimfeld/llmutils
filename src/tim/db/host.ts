@@ -105,6 +105,24 @@ export function listHosts(db: Database): HostRow[] {
     .map(toHostRow);
 }
 
+/** Finds a host by its exact host ID, then by its name. Throws when there is not exactly one. */
+export function resolveHostReference(db: Database, ref: string): HostRow {
+  const trimmed = ref.trim();
+  const byId = getHost(db, trimmed);
+  if (byId) {
+    return byId;
+  }
+  const byName = listHosts(db).filter((host) => host.name === trimmed);
+  if (byName.length === 0) {
+    throw new Error(`Host not found: ${ref}`);
+  }
+  if (byName.length > 1) {
+    const ids = byName.map((host) => host.host_id).join(', ');
+    throw new Error(`More than one host has the name "${trimmed}". Use a host ID: ${ids}`);
+  }
+  return byName[0];
+}
+
 /** Finds a host by the hash of its token. A revoked host is also returned. */
 export function findHostByTokenHash(db: Database, tokenHash: string): HostRow | null {
   const raw = db

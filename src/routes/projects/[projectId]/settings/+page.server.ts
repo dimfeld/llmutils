@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import { getServerContext } from '$lib/server/init.js';
+import { listHosts } from '$tim/db/host.js';
+import { listProjectHostLocations } from '$tim/db/project_host_location.js';
 import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -29,5 +32,19 @@ export const load: PageServerLoad = async ({ params }) => {
 
   const primaryWorkspacePath = getPrimaryWorkspacePath(db, numericProjectId);
 
-  return { settings, settingMetadata, primaryWorkspacePath };
+  const hostPolicy = getProjectHostPolicy(db, numericProjectId);
+  const hosts = listHosts(db).map((host) => ({
+    hostId: host.host_id,
+    name: host.name,
+    kind: host.kind,
+    revoked: host.revoked_at !== null,
+  }));
+  const hostLocations = listProjectHostLocations(db, numericProjectId).map((location) => ({
+    hostId: location.host_id,
+    path: location.path,
+    state: location.state,
+    error: location.error,
+  }));
+
+  return { settings, settingMetadata, primaryWorkspacePath, hostPolicy, hosts, hostLocations };
 };

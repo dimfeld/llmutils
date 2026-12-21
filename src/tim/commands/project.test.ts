@@ -6,6 +6,9 @@ import * as path from 'node:path';
 
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { createRunnerHost, deleteHost, ensureServerHost } from '../db/host.js';
+import { setProjectHostLocation } from '../db/project_host_location.js';
+import { getProjectSetting } from '../db/project_settings.js';
 import { upsertPlanInTransaction } from '../db/plan.js';
 import { getOrCreateProject, getProjectById, listProjects, type Project } from '../db/project.js';
 import { getPrimaryWorkspacePath, listAllWorkspaces, recordWorkspace } from '../db/workspace.js';
@@ -17,6 +20,7 @@ import {
   handleProjectCreateCommand,
   handleProjectDeleteCommand,
   handleProjectEditCommand,
+  handleProjectHostPolicyCommand,
   handleProjectListCommand,
   handleProjectShowCommand,
 } from './project.js';
@@ -186,6 +190,52 @@ describe('tim project commands in a directory with no project', () => {
       expect(listAllWorkspaces(getDatabase())).toEqual([]);
     });
 
+    test('--host-policy stores the policy and shows it in the summary', async () => {
+      createRunnerHost(getDatabase(), { hostId: 'laptop-1', name: 'laptop' });
+      const repo = await makeRepo('app');
+
+      await handleProjectCreateCommand(
+        repo,
+        { yes: true, hostPolicy: 'required', host: 'laptop' },
+        command
+      );
+
+      const [project] = listProjects(getDatabase());
+      expect(getProjectSetting(getDatabase(), project.id, 'hostPolicy')).toEqual({
+        mode: 'required',
+        hostId: 'laptop-1',
+      });
+      expect(getPrimaryWorkspacePath(getDatabase(), project.id)).toBe(repo);
+      const text = loggedText();
+      expect(text).toMatch(/Host policy: +required: laptop \(laptop-1\)[\s\S]*Created project/);
+    });
+
+    test('refuses bad host policy options before it creates anything', async () => {
+      createRunnerHost(getDatabase(), { hostId: 'laptop-1', name: 'laptop' });
+      const target = path.join(tempRoot, 'new-dir');
+      const cases: Array<[{ hostPolicy?: string; host?: string }, string]> = [
+        [{ hostPolicy: 'default', host: 'missing' }, 'Host not found: missing'],
+        [{ hostPolicy: 'default' }, 'needs a host'],
+        [{ hostPolicy: 'any', host: 'laptop' }, 'does not take a host'],
+        [{ hostPolicy: 'sometimes', host: 'laptop' }, 'Unknown host policy "sometimes"'],
+        [{ host: 'laptop' }, '--host needs --host-policy.'],
+      ];
+      for (const [options, message] of cases) {
+        await expect(
+          handleProjectCreateCommand(
+            target,
+            { directory: true, createDir: true, yes: true, ...options },
+            command
+          )
+        ).rejects.toThrow(message);
+      }
+      // No detection ran, so nothing was printed, and no directory or row was made.
+      expect(log).not.toHaveBeenCalled();
+      await expect(fs.stat(target)).rejects.toThrow('ENOENT');
+      expect(listProjects(getDatabase())).toEqual([]);
+      expect(listAllWorkspaces(getDatabase())).toEqual([]);
+    });
+
     test('refuses --url together with --directory, and a non-repository local path', async () => {
       await expect(
         handleProjectCreateCommand(
@@ -251,6 +301,119 @@ describe('tim project commands in a directory with no project', () => {
         archivedAt: null,
         uuid: work.uuid,
         planCount: 1,
+      });
+    });
+
+    describe('host policy', () => {
+      beforeEach(() => {
+        ensureServerHost(getDatabase(), {
+          hostId: 'server-node',
+          name: 'main',
+          platform: 'linux',
+          version: 'test',
+        });
+        createRunnerHost(getDatabase(), { hostId: 'laptop-1', name: 'laptop' });
+      });
+
+      const storedPolicy = (): unknown => getProjectSetting(getDatabase(), work.id, 'hostPolicy');
+
+      async function printedPolicy(): Promise<string> {
+        vi.mocked(log).mockClear();
+        await handleProjectHostPolicyCommand('Work', undefined, undefined, command);
+        return loggedText();
+      }
+
+      test('sets each mode by host name and host ID, prints it, and any clears it', async () => {
+        expect(await printedPolicy()).toBe('any');
+        // Any with no stored setting is not an error.
+        await handleProjectHostPolicyCommand('Work', 'any', undefined, command);
+        expect(storedPolicy()).toBeNull();
+
+        await handleProjectHostPolicyCommand('Work', 'required', 'laptop', command);
+        expect(storedPolicy()).toEqual({ mode: 'required', hostId: 'laptop-1' });
+        expect(await printedPolicy()).toBe('required: laptop (laptop-1)');
+
+        await handleProjectHostPolicyCommand('Work', 'default', 'server-node', command);
+        expect(storedPolicy()).toEqual({ mode: 'default', hostId: 'server-node' });
+        expect(await printedPolicy()).toBe('default: main (server-node)');
+
+        await handleProjectHostPolicyCommand('Work', 'any', undefined, command);
+        expect(storedPolicy()).toBeNull();
+        expect(await printedPolicy()).toBe('any');
+      });
+
+      test('refuses bad input and keeps the stored policy', async () => {
+        createRunnerHost(getDatabase(), { hostId: 'twin-1', name: 'twin' });
+        createRunnerHost(getDatabase(), { hostId: 'twin-2', name: 'twin' });
+        await handleProjectHostPolicyCommand('Work', 'default', 'laptop', command);
+        const cases: Array<[string, string | undefined, string]> = [
+          ['required', 'missing', 'Host not found: missing'],
+          ['required', 'twin', 'Use a host ID: twin-1, twin-2'],
+          ['required', undefined, 'needs a host'],
+          ['any', 'laptop', 'does not take a host'],
+          ['sometimes', 'laptop', 'Unknown host policy "sometimes"'],
+        ];
+        for (const [mode, host, message] of cases) {
+          await expect(handleProjectHostPolicyCommand('Work', mode, host, command)).rejects.toThrow(
+            message
+          );
+        }
+        expect(storedPolicy()).toEqual({ mode: 'default', hostId: 'laptop-1' });
+      });
+
+      test('show prints the policy and the locations, also as JSON', async () => {
+        const db = getDatabase();
+        await handleProjectHostPolicyCommand('Work', 'required', 'laptop', command);
+        recordWorkspace(db, {
+          projectId: work.id,
+          workspacePath: '/srv/work',
+          workspaceType: 'primary',
+        });
+        setProjectHostLocation(db, {
+          projectId: work.id,
+          hostId: 'laptop-1',
+          path: '/Users/me/work',
+          state: 'failed',
+          error: 'Clone failed',
+        });
+
+        vi.mocked(log).mockClear();
+        await handleProjectShowCommand('Work');
+        const text = loggedText();
+        expect(text).toContain('required: laptop (laptop-1)');
+        expect(text).toContain('main (server): /srv/work [ready]');
+        expect(text).toContain('laptop (laptop-1): /Users/me/work [failed: Clone failed]');
+
+        await handleProjectShowCommand('Work', { format: 'json' });
+        expect(listedJson()).toMatchObject({
+          hostPolicy: { mode: 'required', hostId: 'laptop-1', hostName: 'laptop' },
+          locations: [
+            {
+              hostId: 'server-node',
+              hostName: 'main',
+              kind: 'server',
+              path: '/srv/work',
+              state: 'ready',
+              error: null,
+            },
+            {
+              hostId: 'laptop-1',
+              hostName: 'laptop',
+              kind: 'runner',
+              path: '/Users/me/work',
+              state: 'failed',
+              error: 'Clone failed',
+            },
+          ],
+        });
+      });
+
+      test('prints a warning when the policy host was removed', async () => {
+        await handleProjectHostPolicyCommand('Work', 'required', 'laptop', command);
+        deleteHost(getDatabase(), 'laptop-1');
+        expect(await printedPolicy()).toBe(
+          'required: laptop-1 (warning: this host does not exist)'
+        );
       });
     });
 

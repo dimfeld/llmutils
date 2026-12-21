@@ -268,7 +268,9 @@ The `hostPolicy` project setting controls where the chats of a project run (see 
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
 - `required`: launches always use the policy host. The server refuses a request for another host.
 
-There is no settings page or CLI command for the policy yet. The New Chat dialog also does not preselect the policy host. It always sends the host that it shows, so for a `default` policy it can start the chat on a different host.
+Set the policy in the **Hosts** section of the project settings page, or with `tim project host-policy` on the server machine. The New Chat dialog preselects the policy host (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Both the settings page and `tim project show` list the locations. They cannot change them.
+
+A write of the policy checks only that the host is registered. It accepts a host that is offline, revoked, or without a location. The launch then fails until you correct the problem. The CLI finds a host by its ID first, then by its exact name. When two hosts have the same name, use the host ID.
 
 The server uses `selectLaunchHost()` (`src/lib/server/launch_host.ts`) to apply this policy. It checks a required-host mismatch, then server-only restrictions, then host registration, token state, online state, and the project location. A runner location must be `ready`; a server location is the primary workspace. The server never changes to another host. For example, when the policy host is offline or was removed, the launch fails, also when the server has the project. Each refusal is a `LaunchHostError` with a code and a user-facing message.
 

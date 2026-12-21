@@ -17,6 +17,7 @@
   import { isDraftPreparationEnabled } from '$tim/draft_preparation/settings.js';
   import SidebarVisibilityControl from '$lib/components/SidebarVisibilityControl.svelte';
   import { settingsTabUrl } from '$lib/utils/settings_tabs.js';
+  import ProjectHostSettings from '$lib/components/ProjectHostSettings.svelte';
   import ProjectIdentitySettings from '$lib/components/ProjectIdentitySettings.svelte';
 
   let { data }: { data: PageData } = $props();
@@ -43,6 +44,10 @@
     }
   );
   let serverDraftPreparation = $derived(isDraftPreparationEnabled(data.settings.draftPreparation));
+  let serverHostPolicyMode = $derived(data.hostPolicy.mode);
+  let serverHostPolicyHostId = $derived(
+    data.hostPolicy.mode === 'any' ? '' : data.hostPolicy.hostId
+  );
   let baseRevisions = $derived({
     featured: data.settingMetadata.featured?.revision ?? 0,
     sidebarVisibility: data.settingMetadata.sidebarVisibility?.revision ?? 0,
@@ -51,6 +56,7 @@
     branchPrefix: data.settingMetadata.branchPrefix?.revision ?? 0,
     autoRun: data.settingMetadata.autoRun?.revision ?? 0,
     draftPreparation: data.settingMetadata.draftPreparation?.revision ?? 0,
+    hostPolicy: data.settingMetadata.hostPolicy?.revision ?? 0,
   });
 
   let featured = $derived(serverFeatured);
@@ -63,6 +69,12 @@
   let autoRunMaxConcurrent = $derived(
     serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent)
   );
+  let hostPolicyMode = $derived(serverHostPolicyMode);
+  let hostPolicyHostId = $derived(serverHostPolicyHostId);
+  let hostPolicyChanged = $derived(
+    hostPolicyMode !== serverHostPolicyMode ||
+      (hostPolicyMode !== 'any' && hostPolicyHostId !== serverHostPolicyHostId)
+  );
   let hasChanges = $derived(
     featured !== serverFeatured ||
       sidebarVisibility !== serverSidebarVisibility ||
@@ -70,6 +82,7 @@
       color !== serverColor ||
       branchPrefix !== serverBranchPrefix ||
       draftPreparation !== serverDraftPreparation ||
+      hostPolicyChanged ||
       autoRunEnabled !== serverAutoRun.enabled ||
       autoRunMaxConcurrent !==
         (serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent))
@@ -155,6 +168,20 @@
         });
       }
 
+      // Send the policy only when it changed: the server refuses a policy for a removed host, and
+      // that must not block the other settings.
+      if (hostPolicyChanged) {
+        if (hostPolicyMode !== 'any' && !hostPolicyHostId) {
+          throw new Error('Choose a host for the host policy.');
+        }
+        updates.push({
+          setting: 'hostPolicy',
+          // An empty string clears the setting, which means any host.
+          value: hostPolicyMode === 'any' ? '' : { mode: hostPolicyMode, hostId: hostPolicyHostId },
+          baseRevision: baseRevisions.hostPolicy,
+        });
+      }
+
       if (updates.length === 0) return;
 
       await updateProjectSettings({ projectId: numericProjectId, settings: updates });
@@ -187,6 +214,14 @@
         primaryWorkspacePath={data.primaryWorkspacePath}
       />
     {/if}
+
+    <ProjectHostSettings
+      bind:mode={hostPolicyMode}
+      bind:hostId={hostPolicyHostId}
+      hosts={data.hosts}
+      locations={data.hostLocations}
+      primaryWorkspacePath={data.primaryWorkspacePath}
+    />
 
     <div class="rounded-lg border border-border p-4">
       <div class="flex items-center justify-between">

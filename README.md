@@ -223,7 +223,7 @@ Select **New Chat** in the top bar of any project page, or press **Alt+T** (**Op
 
 #### Chats on a host and in a directory
 
-The **New Chat** dialog can start a chat on a different host: the server, or a machine that runs `tim runner` (see [docs/runner.md](docs/runner.md)). Choose the host in the **Host** field. Hosts that are offline are disabled, and the dialog shows why. A project chat on a host runs in the primary workspace of the same project (the same repository) on that host. Choose **A directory** to start a chat without a project, in a directory on the host. The directory field suggests the subdirectories of that host as you type, and shows the recent directories of the host when it is empty. On the "all projects" view, only directory chats are available. The session of a remote chat shows in the web interface with the host name.
+The **New Chat** dialog can start a chat on a different host: the server, or a machine that runs `tim runner` (see [docs/runner.md](docs/runner.md)). Choose the host in the **Host** field. Hosts that are offline are disabled, and the dialog shows why. For a project chat, the dialog selects the host from the host policy of the project (see [Manage Projects](#manage-projects)). For a directory chat, it selects the last host that you chose for a directory. A project chat on a host runs in the primary workspace of the same project (the same repository) on that host. Choose **A directory** to start a chat without a project, in a directory on the host. The directory field suggests the subdirectories of that host as you type, and shows the recent directories of the host when it is empty. On the "all projects" view, only directory chats are available. The session of a remote chat shows in the web interface with the host name.
 
 A plan chat (`tim chat --plan <id>`) checks out the plan's branch in an auto workspace. Tim finds the branch and its base in the same way as `tim agent`. A PR chat from the web interface checks out the head branch of the PR. From the command line, use `tim chat --branch <name>` to check out an existing branch in an auto workspace. You cannot use `--branch` with `--plan` or `--trunk`. Add `--pr-number <n>` to support fork PRs: if the branch is not on `origin`, tim checks out `refs/pull/<n>/head` as a detached HEAD, and it does not commit or push at the end of the chat. The web PR chat passes both options.
 
@@ -265,6 +265,7 @@ tim project create ~/src/app --name "App"   # a local Git or jj checkout
 tim project create --url git@github.com:acme/app.git              # clone a Git URL
 tim project create ~/src/app --url git@github.com:acme/app.git    # clone into this directory
 tim project create ~/notes --directory --create-dir --description "Meeting notes"
+tim project create ~/src/app --host-policy default --host laptop  # set the host policy (see Manage Projects)
 ```
 
 There are three sources:
@@ -335,11 +336,14 @@ Commands that take a project accept its numeric ID, UUID, repository ID, or name
 ```bash
 tim project list                       # user-created projects that are not archived
 tim project list --all                 # also discovered and archived projects
-tim project show notes                 # details: name, kind, origin, archive time, IDs, location, plan count
+tim project show notes                 # details: name, kind, origin, archive time, IDs, host policy, locations, plan count
 tim project show notes --format json
 tim project edit notes --name "Notes" --description "Meeting notes"
 tim project edit notes --description ""     # clear the description
 tim project edit notes --path ~/new/notes   # the same as `tim project relocate notes --path ...`
+tim project host-policy notes                   # print the host policy
+tim project host-policy notes default laptop    # set it, with a host ID or a host name
+tim project host-policy notes any               # clear it
 tim project archive notes              # hide the project in lists and launch choices
 tim project unarchive notes
 tim project adopt 42 --name "Scratch"  # make a discovered project user-created
@@ -348,6 +352,13 @@ tim project delete notes               # shows what it removes, then asks
 
 - `tim project list` shows the ID, name, kind, origin, archive time, repository ID, path, and highest plan ID, sorted by name. `--format tsv|json` and `--no-header` also work.
 - Project names are unique (case-insensitive). `edit` and `adopt` refuse a name that another project uses, and change nothing.
+- The host policy controls which host runs the project chats that you start from **New Chat** or the Triage tab. Other chats (for example, plan and PR chats) always start on the server (see [docs/runner.md](docs/runner.md#project-locations-and-host-policy)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. There are three modes:
+  - `any` (the default): you choose the host. The server is preselected.
+  - `default <host>`: this host is preselected. You can choose a different host.
+  - `required <host>`: these chats always use this host. The server refuses other hosts.
+- `tim project create --host-policy <mode> --host <host>` sets the policy of the new project. tim checks the host before it creates or clones anything.
+- When the policy host is offline, was removed, or does not have the project, the chat does not start. tim never uses a different host.
+- `tim project show` lists the server location (the primary workspace) and each runner location with its path, state, and error. The CLI on the server cannot change runner locations.
 - An archived project still works in all commands. Archive only hides it.
 - A discovered project is a project that tim made as a side effect of a command. `adopt` makes it user-created. When you give no `--name` and the project has no name, tim gives it a name that no other project uses.
 - `tim project delete` lists the database records that it removes (plans, tasks, workspace records, permissions, reviews, PR statuses, settings, scheduled tasks, jobs, inbox items, and other per-project records). It removes only database records. Files on disk (checkouts, plan files, and project directories) are not removed. Use `--yes` to skip the question.

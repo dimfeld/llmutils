@@ -1300,6 +1300,8 @@ projectCommand
   .option('--create-dir', 'With --directory: create the directory when it does not exist')
   .option('--name <name>', 'The project name (default: the suggested name)')
   .option('--description <text>', 'A description of the project')
+  .option('--host-policy <mode>', 'Where chats run: any, default, or required')
+  .option('--host <host>', 'The host ID or name for the default or required policy')
   .option('--yes', 'Skip the confirmation prompt')
   .action(async (pathArg, options, command) => {
     const { handleProjectCreateCommand } = await import('./commands/project.js');
@@ -1313,6 +1315,18 @@ projectCommand
   .action(async (projectRef, options) => {
     const { handleProjectShowCommand } = await import('./commands/project.js');
     await handleProjectShowCommand(projectRef, options).catch(handleCommandError);
+  });
+
+projectCommand
+  .command('host-policy <project> [mode] [host]')
+  .description(
+    'Show or set the host policy of a project: any, default <host>, or required <host> (host ID or name)'
+  )
+  .action(async (projectRef, mode, hostRef, _options, command) => {
+    const { handleProjectHostPolicyCommand } = await import('./commands/project.js');
+    await handleProjectHostPolicyCommand(projectRef, mode, hostRef, command).catch(
+      handleCommandError
+    );
   });
 
 projectCommand

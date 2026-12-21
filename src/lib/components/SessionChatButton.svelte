@@ -44,6 +44,7 @@
     dialogTitle = undefined,
     buildInitialPrompt = undefined,
     launch = undefined,
+    onopen = undefined,
   }: {
     target: ChatTarget;
     returnTo?: string;
@@ -65,6 +66,8 @@
     buildInitialPrompt?: (request: string | undefined) => string;
     /** The hosts for a `newChat` target. */
     launch?: ChatLaunchChoices;
+    /** Called when the dialog opens, for example to load the hosts again. */
+    onopen?: () => void;
   } = $props();
 
   let subject = $derived(
@@ -122,6 +125,7 @@
     if (startingChat) return;
     error = null;
     chatDialogOpen = true;
+    onopen?.();
   }
 
   // Plan and PR chats open in a floating window. The other chats open as a full session page.
