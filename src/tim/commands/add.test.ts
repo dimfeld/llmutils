@@ -9,7 +9,7 @@ import { clearAllTimCaches, stringifyPlanWithFrontmatter } from '../../testing.j
 import { getDefaultConfig } from '../configSchema.js';
 import { handleAddCommand } from './add.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getPlanByPlanId } from '../db/plan.js';
+import { getPlanByPlanId, getPlanByUuid } from '../db/plan.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { failOperationAtIndex } from '../sync/failing_write.test-helpers.js';
 
@@ -150,6 +150,42 @@ describe('tim add command', () => {
     expect(plan.details).toBe('');
     expect(plan.status).toBe('pending');
     expect(plan.tasks).toEqual([]);
+  });
+
+  test('creates a planned plan and allows it to start queued', async () => {
+    const command = {
+      parent: {
+        opts: () => ({ config: path.join(tempDir, '.rmfilter', 'tim.yml') }),
+      },
+    };
+
+    await handleAddCommand(['Planned Plan'], { planned: true, status: 'queued' }, command);
+
+    const { plan } = await resolvePlanByNumericId(1, tempDir);
+    expect(plan.status).toBe('queued');
+    expect(plan.planGeneratedAt).toBeDefined();
+    expect(getPlanByUuid(getDatabase(), plan.uuid!)?.plan_generated_at).toBe(plan.planGeneratedAt);
+  });
+
+  test('allows a simple plan to start queued and refuses an unplanned stub before writing', async () => {
+    const command = {
+      parent: {
+        opts: () => ({ config: path.join(tempDir, '.rmfilter', 'tim.yml') }),
+      },
+    };
+
+    await handleAddCommand(['Simple Plan'], { simple: true, status: 'queued' }, command);
+    expect((await resolvePlanByNumericId(1, tempDir)).plan.status).toBe('queued');
+    const countBeforeRefusal = (
+      getDatabase().prepare('SELECT COUNT(*) AS count FROM plan').get() as { count: number }
+    ).count;
+
+    await expect(handleAddCommand(['Stub Plan'], { status: 'queued' }, command)).rejects.toThrow(
+      '--planned or --simple'
+    );
+    expect(
+      (getDatabase().prepare('SELECT COUNT(*) AS count FROM plan').get() as { count: number }).count
+    ).toBe(countBeforeRefusal);
   });
 
   test('creates plan with next numeric ID when plans exist', async () => {

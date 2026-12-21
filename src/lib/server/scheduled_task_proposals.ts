@@ -174,7 +174,7 @@ const PROPOSAL_ACTIONS: { [T in ProposalType]: ProposalAction<T, any> } = {
           goal: payload.goal,
           details: payload.details,
           priority: payload.priority,
-          // The plan has no tasks, and `agent` needs tasks or a simple plan.
+          // The new plan is not planned, and `agent` needs a runnable plan (planned or simple).
           simple: start === 'agent',
         });
       } catch (err) {

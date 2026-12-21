@@ -179,6 +179,7 @@ describe('handleReadyCommand', () => {
       priority: plan.priority ?? null,
       branch: plan.branch ?? null,
       simple: typeof plan.simple === 'boolean' ? plan.simple : null,
+      planGeneratedAt: plan.planGeneratedAt,
       tdd: typeof plan.tdd === 'boolean' ? plan.tdd : null,
       discoveredFrom: plan.discoveredFrom ?? null,
       issue: plan.issue ?? null,
@@ -272,6 +273,58 @@ describe('handleReadyCommand', () => {
     expect(logOutput).toContain('First pending plan');
     expect(logOutput).toContain('[2]');
     expect(logOutput).toContain('Second pending plan');
+  });
+
+  test('planned filter includes timestamped taskless plans and legacy plans with tasks', async () => {
+    await createPlan({
+      id: 10,
+      title: 'Planned without tasks',
+      status: 'pending',
+      tasks: [],
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await createPlan({
+      id: 11,
+      title: 'Legacy planned plan',
+      status: 'pending',
+      tasks: [{ title: 'Legacy task', description: '', done: false }],
+    });
+    await createPlan({ id: 12, title: 'Stub', status: 'pending', tasks: [] });
+
+    await runReady({ planned: true }, createCommand());
+    const plannedOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
+    expect(plannedOutput).toContain('Planned without tasks');
+    expect(plannedOutput).toContain('Planned: yes');
+    expect(plannedOutput).toContain('Legacy planned plan');
+    expect(plannedOutput).not.toContain('Stub');
+
+    vi.clearAllMocks();
+    await runReady({ hasTasks: true }, createCommand());
+    const aliasOutput = mockLog.mock.calls.map((call) => call[0]).join('\n');
+    expect(aliasOutput).toContain('Planned without tasks');
+    expect(aliasOutput).toContain('Legacy planned plan');
+    expect(aliasOutput).not.toContain('Stub');
+  });
+
+  test('ready JSON reports planned and needsGenerate from the planned state', async () => {
+    await createPlan({
+      id: 13,
+      title: 'Planned without tasks',
+      status: 'pending',
+      tasks: [],
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await createPlan({ id: 14, title: 'Stub', status: 'pending', tasks: [] });
+
+    await runReady({ format: 'json' }, createCommand());
+
+    const result = JSON.parse(String(mockLog.mock.calls[0]?.[0]));
+    expect(result.plans).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 13, planned: true, needsGenerate: false }),
+        expect.objectContaining({ id: 14, planned: false, needsGenerate: true }),
+      ])
+    );
   });
 
   // Test 2: Shows all ready in_progress plans

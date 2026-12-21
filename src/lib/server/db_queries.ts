@@ -10,7 +10,12 @@ import {
   type PlanArtifactWithFileState,
 } from '$tim/artifacts/service.js';
 import { getPrStatusByUrls, getPrStatusForPlan } from '$tim/db/pr_status.js';
-import { isWorkCompleteStatus, normalizePlanStatus } from '$tim/plans/plan_state_utils.js';
+import {
+  isPlanRowPlanned,
+  isPlanRowRunnable,
+  isWorkCompleteStatus,
+  normalizePlanStatus,
+} from '$tim/plans/plan_state_utils.js';
 import {
   withRequiredCheckRollupStates,
   type PrStatusDetailWithRequiredChecks,
@@ -141,6 +146,9 @@ export interface EnrichedPlan {
   parentUuid: string | null;
   epic: boolean;
   simple: boolean;
+  planGeneratedAt: string | null;
+  planned: boolean;
+  runnable: boolean;
   createdAt: string;
   updatedAt: string;
   pullRequests: string[];
@@ -676,8 +684,10 @@ function enrichPlansWithContext(
     const planFinishConfig =
       finishConfig instanceof Map ? (finishConfig.get(plan.project_id) ?? {}) : finishConfig;
 
+    const planned = isPlanRowPlanned(plan, tasks.length);
+    const runnable = isPlanRowRunnable(plan, tasks.length);
     let displayStatus = computeDisplayStatus(plan, dependencyRows, planByUuid, now);
-    if (displayStatus === 'pending' && (tasks.length > 0 || simple)) {
+    if (displayStatus === 'pending' && runnable) {
       displayStatus = 'ready';
     }
 
@@ -716,6 +726,9 @@ function enrichPlansWithContext(
       parentUuid: plan.parent_uuid,
       epic: plan.epic === 1,
       simple,
+      planGeneratedAt: plan.plan_generated_at,
+      planned,
+      runnable,
       createdAt: plan.created_at,
       updatedAt: plan.updated_at,
       pullRequests: prUrlsByPlanUuid.get(plan.uuid) ?? [],
@@ -1013,6 +1026,7 @@ type PlanListRow = Pick<
   | 'status'
   | 'priority'
   | 'simple'
+  | 'plan_generated_at'
   | 'pull_request'
   | 'review_issues'
   | 'base_plan_uuid'
@@ -1028,7 +1042,7 @@ interface PlanTaskCountRow {
 
 function getPlanListRows(db: Database, projectId?: number): PlanListRow[] {
   const columns = `
-    uuid, project_id, plan_id, title, goal, status, priority, simple,
+    uuid, project_id, plan_id, title, goal, status, priority, simple, plan_generated_at,
     pull_request, review_issues, base_plan_uuid, epic, updated_at
   `;
 
@@ -1154,7 +1168,7 @@ export function getPlanListItemsForProject(db: Database, projectId?: number): Pl
       total: 0,
     };
     let displayStatus = computeDisplayStatus(plan, dependencyRows, planStatusByUuid);
-    if (displayStatus === 'pending' && (taskCounts.total > 0 || plan.simple === 1)) {
+    if (displayStatus === 'pending' && isPlanRowRunnable(plan, taskCounts.total)) {
       displayStatus = 'ready';
     }
 

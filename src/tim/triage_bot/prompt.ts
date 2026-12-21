@@ -212,7 +212,7 @@ You do not have to keep the same order. Items from that list that are not in the
 
 ## Open items
 
-Each item has an \`id\`. Use these IDs exactly in your output. For tim plans, \`hasTasks: false\` means the plan has no tasks yet and needs a planning step first; that is normal.
+Each item has an \`id\`. Use these IDs exactly in your output. For tim plans, \`planned: false\` means the plan is not planned yet and needs a planning step first; that is normal. A plan with \`simple: true\` can start the agent without planning.
 
 ${sections.join('\n\n') || 'No sources are enabled.'}
 

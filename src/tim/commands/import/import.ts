@@ -895,7 +895,7 @@ export async function handleImportCommand(
   // Validate status if provided
   if (options.status) {
     if (options.status === 'queued') {
-      throw new Error('Generate tasks before setting an imported plan to queued.');
+      throw new Error('Generate the plan before setting an imported plan to queued.');
     }
     const validStatuses = statusSchema.options;
     if (!validStatuses.includes(options.status)) {

@@ -85,6 +85,11 @@ tim set 123 --no-base-plan             # Clear the stacking pointer
 tim set 123 --status in_progress
 tim set 123 --priority high
 
+# Mark the plan planned (ready to run without generation), or clear the mark.
+# A plan with tasks always counts as planned.
+tim set 123 --planned
+tim set 123 --no-planned
+
 # Add/remove tags
 tim set 123 --tag frontend
 tim set 123 --no-tag backend

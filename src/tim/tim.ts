@@ -487,6 +487,7 @@ program
   .option('--cleanup <planId>', 'Create a cleanup plan for the specified plan ID')
   .option('--temp', 'Mark this plan as temporary (can be deleted with cleanup-temp command)')
   .option('--simple', 'Mark this plan as simple (skips research phase in generation)')
+  .option('--planned', 'Mark the new plan as planned, for plans created with full details')
   .option('--epic', 'Mark this plan as an epic')
   .action(async (title, options, command) => {
     const { handleAddCommand } = await import('./commands/add.js');
@@ -1231,7 +1232,8 @@ program
   .option('--pending-only', 'Show pending and queued plans (exclude in_progress)')
   .option('--priority <priority>', 'Filter by priority: low, medium, high, urgent, maybe')
   .option('--user <username>', 'Show ready plans assigned to the specified user')
-  .option('--has-tasks', 'Show only ready plans that have tasks defined')
+  .option('--planned', 'Show only ready plans that are planned')
+  .option('--has-tasks', 'Alias of --planned')
   .option('--tag <tags...>', 'Filter ready plans by tag (repeatable)')
   .option(
     '--epic <id>',
@@ -1751,6 +1753,8 @@ program
   .option('--no-epic', 'Mark the plan as not an epic')
   .option('--simple', 'Mark the plan as simple')
   .option('--no-simple', 'Mark the plan as not simple')
+  .option('--planned', 'Mark the plan as planned (ready to run without generation)')
+  .option('--no-planned', 'Clear the planned mark of the plan')
   .option('--note <text>', 'Replace the note field with the given text')
   .option('--base-branch <branch>', 'Set the base branch for stacked PRs')
   .option('--no-base-branch', 'Remove the base branch and all base tracking fields')

@@ -15,6 +15,7 @@ import {
 } from '$tim/db/boardflow_delegation.js';
 import { requestBoardflowKbRun } from '$tim/db/boardflow_kb_run.js';
 import { getPlanByUuid, getPlanTasksByUuid } from '$tim/db/plan.js';
+import { isPlanRowRunnable } from '$tim/plans/plan_state_utils.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
 import { getPrimaryWorkspacePath } from './db_queries.js';
@@ -220,11 +221,12 @@ export async function runBoardflowDelegationAction(
       return { result: 'plan_not_actionable', planUuid };
     }
 
-    const hasTasks = getPlanTasksByUuid(db, planUuid).length > 0;
+    const taskCount = getPlanTasksByUuid(db, planUuid).length;
+    const hasTasks = taskCount > 0;
     let step: BoardflowDelegationStep;
     if (action === 'run') {
       // The import does not change the simple flag of a plan that already links to the issue.
-      if (!hasTasks && plan.simple !== 1) {
+      if (!isPlanRowRunnable(plan, taskCount)) {
         await deps.setPlanSimple(db, projectId, planUuid);
       }
       step = 'agent';

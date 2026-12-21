@@ -406,6 +406,7 @@ describe('SessionDetail', () => {
     getPlanAttentionState.mockReturnValue({
       current: {
         displayStatus: 'ready',
+        runnable: true,
         reviewIssueCount: 0,
         canUpdateDocs: false,
         hasPr: false,
@@ -431,6 +432,7 @@ describe('SessionDetail', () => {
     getPlanAttentionState.mockReturnValue({
       current: {
         displayStatus: 'in_progress',
+        runnable: true,
         reviewIssueCount: 0,
         canUpdateDocs: false,
         hasPr: false,
@@ -456,6 +458,7 @@ describe('SessionDetail', () => {
     getPlanAttentionState.mockReturnValue({
       current: {
         displayStatus: 'ready',
+        runnable: true,
         reviewIssueCount: 0,
         canUpdateDocs: false,
         hasPr: false,
@@ -464,6 +467,52 @@ describe('SessionDetail', () => {
       },
     });
     getPlanTaskCounts.mockReturnValue({ current: { done: 3, total: 3 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).not.toContain('Run Agent');
+  });
+
+  test('renders Run Agent for an offline planned taskless plan', async () => {
+    const session = createSession({
+      status: 'offline',
+      sessionInfo: { planId: 303, planUuid: 'plan-303' },
+    });
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'ready',
+        runnable: true,
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
+    });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('Run Agent');
+  });
+
+  test('does not render Run Agent for an offline taskless stub', async () => {
+    const session = createSession({
+      status: 'offline',
+      sessionInfo: { planId: 304, planUuid: 'plan-304' },
+    });
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'pending',
+        runnable: false,
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
+    });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 
@@ -638,6 +687,7 @@ describe('SessionDetail', () => {
     getPlanAttentionState.mockReturnValue({
       current: {
         displayStatus: 'ready',
+        runnable: true,
         reviewIssueCount: 0,
         canUpdateDocs: false,
         hasPr: false,

@@ -206,6 +206,8 @@ describe('tim db/plan', () => {
         displayStatus: 'ready',
         taskCount: 2,
         doneTaskCount: 1,
+        planned: true,
+        simple: false,
         dependencies: [],
         basePlanUuid: undefined,
         parentUuid: 'epic-1',
@@ -218,10 +220,47 @@ describe('tim db/plan', () => {
         displayStatus: 'blocked',
         taskCount: 1,
         doneTaskCount: 0,
+        planned: true,
+        simple: false,
         dependencies: ['child-1'],
         basePlanUuid: 'child-1',
         parentUuid: 'epic-1',
       },
+    ]);
+  });
+
+  test('getChildPlansForEpic uses planned and simple state for taskless readiness', () => {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'epic-readiness',
+      planId: 200,
+      epic: true,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'planned-child',
+      planId: 201,
+      parentUuid: 'epic-readiness',
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'simple-child',
+      planId: 202,
+      parentUuid: 'epic-readiness',
+      simple: true,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'stub-child',
+      planId: 203,
+      parentUuid: 'epic-readiness',
+    });
+
+    const children = getChildPlansForEpic(db, 'epic-readiness');
+
+    expect(
+      children.map((child) => [child.planId, child.displayStatus, child.planned, child.simple])
+    ).toEqual([
+      [201, 'ready', true, false],
+      [202, 'ready', false, true],
+      [203, 'pending', false, false],
     ]);
   });
 
@@ -259,6 +298,8 @@ describe('tim db/plan', () => {
         displayStatus: 'blocked',
         taskCount: 1,
         doneTaskCount: 0,
+        planned: true,
+        simple: false,
         dependencies: [],
         basePlanUuid: 'external-base-plan',
         parentUuid: 'epic-with-stacked-child',

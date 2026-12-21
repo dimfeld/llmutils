@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import type { IssueWithComments } from '$common/issue_tracker/types.js';
 import { getPlanByUuid, getPlanTasksByUuid } from '$tim/db/plan.js';
+import { isPlanRowPlanned } from '$tim/plans/plan_state_utils.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import {
   finishTriageBotRun,
@@ -170,8 +171,8 @@ export interface TriageItemDetail {
   content: string;
   /** Tim plans only. */
   planId: number | null;
-  /** True when the item is a tim plan that already has tasks. */
-  hasTasks: boolean;
+  /** True when a tim plan is planned, including the legacy fallback for existing tasks. */
+  planned: boolean;
   /** True when the item is a tim plan that is already marked as simple. */
   simple: boolean;
   comments: Array<{ author: string | null; createdAt: string; body: string }>;
@@ -253,7 +254,7 @@ export async function getTriageItemDetail(
       url: null,
       content: plan.details ?? '',
       planId: plan.plan_id,
-      hasTasks: getPlanTasksByUuid(db, plan.uuid).length > 0,
+      planned: isPlanRowPlanned(plan, getPlanTasksByUuid(db, plan.uuid).length),
       simple: plan.simple === 1,
       comments: [],
     };
@@ -267,7 +268,7 @@ export async function getTriageItemDetail(
     url: issueData.issue.htmlUrl,
     content: buildIssueDraftContent(issueData),
     planId: null,
-    hasTasks: false,
+    planned: false,
     simple: false,
     comments: issueData.comments.map((comment) => ({
       author: comment.user?.login ?? comment.user?.name ?? null,
@@ -371,6 +372,7 @@ export async function prepareTriageWork(
   removeTriageCandidate(db, input.projectId, input.source, input.itemKey);
   undeferTriageItem(db, input.projectId, input.source, input.itemKey);
 
-  const hasTasks = getPlanTasksByUuid(db, planUuid).length > 0;
-  return { planUuid, nextStep: input.simple || hasTasks ? 'agent' : 'generate' };
+  const plan = getPlanByUuid(db, planUuid);
+  const planned = plan ? isPlanRowPlanned(plan, getPlanTasksByUuid(db, planUuid).length) : false;
+  return { planUuid, nextStep: input.simple || planned ? 'agent' : 'generate' };
 }

@@ -8,6 +8,7 @@ export type AgentMultiPlan = {
   title: string | null;
   epic?: boolean;
   simple?: boolean;
+  planned: boolean;
   status: PlanStatus;
   taskCount: number;
   doneTaskCount: number;
@@ -22,6 +23,11 @@ export type SelectionValidationIssue =
       planUuid: string;
       planId: number;
       status: PlanStatus;
+    }
+  | {
+      type: 'not_runnable';
+      planUuid: string;
+      planId: number;
     }
   | {
       type: 'no_remaining_tasks';
@@ -204,7 +210,10 @@ export function validateSelection(
         status: plan.status,
       });
     }
-    if (!hasIneligibleStatus && plan.taskCount <= plan.doneTaskCount) {
+    if (!plan.planned && plan.simple !== true) {
+      issues.push({ type: 'not_runnable', planUuid: plan.uuid, planId: plan.planId });
+    }
+    if (!hasIneligibleStatus && plan.taskCount > 0 && plan.taskCount <= plan.doneTaskCount) {
       issues.push({ type: 'no_remaining_tasks', planUuid: plan.uuid, planId: plan.planId });
     }
     if (options.epicUuid && !planBelongsToEpic(plan, options.epicUuid)) {
@@ -677,6 +686,8 @@ function formatValidationIssue(issue: SelectionValidationIssue): string {
   switch (issue.type) {
     case 'ineligible_status':
       return `Plan ${issue.planId} is not eligible for agent-multi because status is ${issue.status}`;
+    case 'not_runnable':
+      return `Plan ${issue.planId} is not eligible for agent-multi because it is not planned and not simple`;
     case 'no_remaining_tasks':
       return `Plan ${issue.planId} is not eligible for agent-multi because it has no remaining tasks`;
     case 'unfinished_external_dependency':

@@ -3,7 +3,7 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getLegacyAwareSearchDir } from '../path_resolver.js';
 import { findMostRecentlyUpdatedPlan } from './prompts.js';
 import { loadPlansFromDb } from '../plans_db.js';
-import { isWorkComplete } from '../plans/plan_state_utils.js';
+import { isPlanRunnable, isWorkComplete } from '../plans/plan_state_utils.js';
 import { isReadyPlan } from '../ready_plans.js';
 import type { PlanSchema } from '../planSchema.js';
 
@@ -182,7 +182,7 @@ export function findNextReadyDependencyFromCollection(
       if (status === 'in_progress') {
         return true;
       }
-      if (!includeEmptyPlans && (!plan.tasks || plan.tasks.length === 0)) {
+      if (!includeEmptyPlans && !isPlanRunnable(plan)) {
         return false;
       }
 

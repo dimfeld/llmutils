@@ -31,7 +31,8 @@ export function selectQueuedPlans(
       if (
         plan.status !== 'queued' ||
         plan.epic === true ||
-        (plan.taskCount <= plan.doneTaskCount && !(plan.taskCount === 0 && plan.simple === true)) ||
+        (!plan.planned && plan.simple !== true) ||
+        (plan.taskCount > 0 && plan.taskCount <= plan.doneTaskCount) ||
         active.has(plan.uuid)
       ) {
         return false;

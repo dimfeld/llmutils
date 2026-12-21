@@ -1,11 +1,72 @@
 import { statusSchema } from '../planSchema.js';
 import type { PlanSchema } from '../planSchema.js';
+import type { PlanRow } from '../db/plan.js';
 import * as z from 'zod/v4';
 
 /**
  * Type for plan status values
  */
 export type PlanStatus = z.infer<typeof statusSchema>;
+
+/**
+ * Returns whether a plan is planned. A timestamp is the explicit marker, while
+ * existing plans with tasks stay planned as a legacy fallback.
+ */
+export function isPlanPlanned(plan: Pick<PlanSchema, 'planGeneratedAt' | 'tasks'>): boolean {
+  return isPlannedFromParts(plan.planGeneratedAt, plan.tasks?.length ?? 0);
+}
+
+/**
+ * Returns whether a plan can run. A simple plan is runnable without being
+ * planned; task presence remains the legacy fallback for planned state.
+ */
+export function isPlanRunnable(
+  plan: Pick<PlanSchema, 'planGeneratedAt' | 'tasks' | 'simple'>
+): boolean {
+  return isPlanPlanned(plan) || plan.simple === true;
+}
+
+/**
+ * Parts-based variant of isPlanPlanned for database rows and summaries. A
+ * non-empty timestamp is the explicit marker; tasks are the legacy fallback.
+ */
+export function isPlannedFromParts(
+  planGeneratedAt: string | null | undefined,
+  taskCount: number
+): boolean {
+  return (planGeneratedAt?.length ?? 0) > 0 || taskCount > 0;
+}
+
+/**
+ * Parts-based variant of isPlanRunnable. A simple plan is runnable, but it is
+ * not planned unless it has a timestamp or tasks from the legacy fallback.
+ */
+export function isRunnableFromParts(
+  planGeneratedAt: string | null | undefined,
+  taskCount: number,
+  simple: boolean
+): boolean {
+  return isPlannedFromParts(planGeneratedAt, taskCount) || simple;
+}
+
+/** Checks whether a database plan row is planned, including the legacy task fallback. */
+export function isPlanRowPlanned(
+  row: Pick<PlanRow, 'plan_generated_at'>,
+  taskCount: number
+): boolean {
+  return isPlannedFromParts(row.plan_generated_at, taskCount);
+}
+
+/**
+ * Checks whether a database plan row can run. Simple makes it runnable but not
+ * planned; tasks remain the legacy fallback for planned state.
+ */
+export function isPlanRowRunnable(
+  row: Pick<PlanRow, 'plan_generated_at' | 'simple'>,
+  taskCount: number
+): boolean {
+  return isRunnableFromParts(row.plan_generated_at, taskCount, row.simple === 1);
+}
 
 /**
  * Checks if a plan is in 'pending' status.

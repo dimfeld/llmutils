@@ -131,8 +131,8 @@ export const startAgentMulti = command(
       if (!child) {
         error(400, `Child plan ${childUuid} does not belong to epic ${epic.planId}`);
       }
-      if (child.taskCount === 0) {
-        error(400, `Child plan ${child.planId} has no tasks`);
+      if (!child.planned && !child.simple) {
+        error(400, `Child plan ${child.planId} is not planned`);
       }
       if (isWorkComplete(child) || child.status === 'deferred') {
         error(400, `Child plan ${child.planId} is not eligible for agent-multi`);

@@ -9,6 +9,7 @@ import {
   type PlanTaskRow,
 } from '../../db/plan.js';
 import type { AgentMultiPlan } from './orchestrator.js';
+import { isPlanRowPlanned } from '../../plans/plan_state_utils.js';
 
 type TaskCounts = {
   taskCount: number;
@@ -50,6 +51,7 @@ function toAgentMultiPlan(
     title: row.title,
     epic: row.epic === 1,
     simple: row.simple === 1,
+    planned: isPlanRowPlanned(row, counts.taskCount),
     status: row.status,
     taskCount: counts.taskCount,
     doneTaskCount: counts.doneTaskCount,

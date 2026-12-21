@@ -211,7 +211,7 @@ Delegation actions:
 | `import` | Imports the issue and its comments as a plan. It does not start anything.                                 |
 
 - The import uses the same code as the web **Import Issue** page. When a plan already links to the issue, tim adds the new comments to that plan and does not make a new plan.
-- `run` sets an existing plan without tasks to simple. A plan with tasks keeps its tasks, and the agent runs them.
+- `run` sets an existing plan to simple only when the plan is not runnable (not planned and not simple). A planned plan keeps `simple` off, and a plan with tasks keeps its tasks.
 - `plan` does not start `tim generate` for a plan that already has tasks (result `plan_has_tasks`).
 - tim does not start work on a plan that is not `pending`, `queued`, or `in_progress`, or that already has a running session.
 - A delegation without an action, or with a value that tim does not know, only records the delegation. An unknown value shows a warning in the log.

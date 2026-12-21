@@ -32,6 +32,8 @@ tim add "Plan title" --base-plan 122             # Stack branch on plan 122's br
 tim add "Plan title" --discovered-from 99
 tim add "Plan title" --tag frontend --tag urgent
 tim add "Plan title" --simple  # Skip research phase
+tim add "Plan title" --details "..." --planned  # Mark planned: ready to run without generation
+tim add "Plan title" --details "..." --planned --status queued  # Queue at once (needs --planned or --simple)
 tim add "Plan title" --edit    # Open in editor after creation
 ```
 
@@ -158,6 +160,7 @@ tim ready --pending-only               # Exclude in_progress
 tim ready --priority high
 tim ready --priority urgent
 tim ready --tag backend
+tim ready --planned                    # Only planned plans (--has-tasks is an alias)
 
 # Output formats
 tim ready --format list                # Default

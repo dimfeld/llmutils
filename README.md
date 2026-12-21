@@ -70,7 +70,7 @@ Use `--dry-run` to inspect the files before writing them.
 
 In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project.
 
-Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued plans with unfinished tasks, plus taskless plans marked simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
+Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued plans that are planned or simple and have unfinished work. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
 
 Set `generate.queueWhenDone: true` in the project config to queue generated plans by default. You can still use `--queue` to queue a plan when this setting is off.
 
@@ -132,7 +132,7 @@ The triage bot helps you find the next piece of work. Open the **Triage** tab of
 - **Ranking.** By default the bot prefers the newest items that are assigned to you, and items that are clear enough to start. Write project-specific guidance in the settings, such as "prefer bugs in the API" or "ignore the docs label". Your guidance has precedence over the default rules.
 - **Ignore.** Select **Ignore** to hide an item from the bot. This does not change the issue or plan. You can add a note about why, and the bot uses the notes to learn what you do not want. The ignored items are listed at the bottom of the page, where you can select **Unignore**.
 - **Defer.** Select **Defer** to keep an item for later. The bot does not recommend it again, but the item stays in the **Deferred** section at the bottom of the page across bot runs. There you can start it, ask the agent about it, open it, ignore it, or select **Undefer** to give it back to the bot. A deferred item goes away only when you start work on it, ignore it, or undefer it. Bot runs do not remove deferred items.
-- **Starting work.** Select **Start...** on an item. The dialog shows the title and the content that becomes the plan details. You can change both, and add more context. Then choose **Regular** (run `generate` first) or **Simple** (start the agent directly). tim imports the issue as a plan (a tim plan is used as it is), applies your changes, and starts `generate` or `agent`. A plan that already has tasks always starts the agent.
+- **Starting work.** Select **Start...** on an item. The dialog shows the title and the content that becomes the plan details. You can change both, and add more context. Then choose **Regular** (run `generate` first) or **Simple** (start the agent directly). tim imports the issue as a plan (a tim plan is used as it is), applies your changes, and starts `generate` or `agent`. A plan that is already planned always starts the agent.
 - **Ask agent.** Select **Ask agent...** on an item and type what you want changed, such as "close this as a duplicate of #9" or "set the priority to low". This starts a trunk chat session. Its first message tells the agent which plan or issue the request is about and which tools change it (`tim set` for plans, `gh issue` for GitHub, the Linear tools or API for Linear, the `board` CLI for Boardflow). The session page opens, so you can see what the agent does, approve its commands, and reply. The item stays in the list until the next bot run.
 - **Refresh interval.** The bot runs only when you select **Find Work**, unless you set a refresh interval in hours in the settings.
 - **Executor.** The bot uses Claude Code with `sonnet` by default. Change this in the config:
@@ -1117,6 +1117,7 @@ Inspect and edit:
 ```bash
 tim list
 tim ready
+tim ready --planned                       # Only plans that are planned (--has-tasks is an alias)
 tim show 123
 tim plan show 123                         # Alias for tim show 123
 tim edit 123
@@ -1126,6 +1127,8 @@ tim sync                                 # Save edits of all materialized plan f
 ```
 
 `tim ready` shows all ready plans. It marks each plan that is active in a locked workspace. A plan is active in a workspace only while that workspace is locked for the plan; tim does not keep a plan assigned to a workspace after the lock ends. `tim ready --user <name>`, `tim list --user <name>`, and `tim list --mine` filter on the `assignedTo` field of the plan. See [Multi-Workspace Workflows](docs/multi-workspace-workflow.md).
+
+A plan is **planned** when it is ready to run without generation. Generation marks a plan planned, and you can mark it with `tim set <id> --planned` or `tim add "..." --planned`. A plan that has tasks always counts as planned. A plan that is not planned needs `tim generate` first, unless it is simple. `tim show` and `tim ready` show the planned state.
 
 If the same text also changed in the database, for example in the web UI, `tim sync` and the commands that save the file first (such as `tim set`) stop with an error. The error names the field that conflicts. No edit is applied, and your file stays as it is. Put the original text back at that place and run the command again, or use `tim sync <planId> --force` to replace the plan in the database with your file.
 
@@ -1150,6 +1153,9 @@ tim set 123 --parent 120
 tim set 123 --depends-on 119 121
 tim set 123 --base-plan 122                          # Stack this plan's branch on plan 122's branch
 tim set 123 --no-base-plan                           # Clear stacking pointer
+tim set 123 --planned                                # Mark the plan planned (no generation necessary)
+tim set 123 --no-planned                             # Clear the planned mark
+tim add "Title" --details "..." --planned --status queued  # Create a planned plan and queue it
 tim add-task 123 --title "Add tests" --description "Cover the new validation path"
 tim add-task 123 --review-follow-up --title "Address Review Feedback: null check"  # Keeps structuralReviewAt
 tim set-task-done 123 --title "Add tests"

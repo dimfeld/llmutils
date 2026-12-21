@@ -32,6 +32,7 @@ function createPlan(planId: number, overrides: Partial<AgentMultiPlan> = {}): Ag
     status: 'pending',
     taskCount: 1,
     doneTaskCount: 0,
+    planned: true,
     dependencies: [],
     ...overrides,
   };
@@ -510,6 +511,30 @@ describe('agent-multi orchestrator', () => {
     if (!result.ok) {
       expect(result.issues).toContainEqual({
         type: 'no_remaining_tasks',
+        planUuid: 'plan-1',
+        planId: 1,
+      });
+    }
+  });
+
+  test('allows a taskless planned plan', () => {
+    const result = validateSelection([
+      createPlan(1, { taskCount: 0, planned: true }),
+      createPlan(2, { taskCount: 0, planned: false, simple: true }),
+    ]);
+
+    expect(result.ok).toBe(true);
+  });
+
+  test('rejects a taskless stub plan as not runnable', () => {
+    const result = validateSelection([
+      createPlan(1, { taskCount: 0, planned: false, simple: false }),
+    ]);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues).toContainEqual({
+        type: 'not_runnable',
         planUuid: 'plan-1',
         planId: 1,
       });

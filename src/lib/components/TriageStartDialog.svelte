@@ -68,7 +68,7 @@
     }
   }
 
-  let regularSkipsGenerate = $derived(detail?.hasTasks === true);
+  let regularSkipsGenerate = $derived(detail?.planned === true);
 
   async function handleStart(): Promise<void> {
     if (!item || !detail || starting) return;
@@ -168,8 +168,8 @@
             <span class="font-medium">Regular</span>
             <span class="block text-xs text-muted-foreground">
               {regularSkipsGenerate
-                ? 'The plan already has tasks, so the agent starts directly.'
-                : 'Run generate first to make a plan with tasks.'}
+                ? 'The plan is already planned, so the agent starts directly.'
+                : 'Run generate first to plan the work.'}
             </span>
           </span>
         </label>

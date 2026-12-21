@@ -31,9 +31,10 @@ function isPlanEligibleForGenerate(plan: PlanDetail): plan is PlanDetailResult {
   );
 }
 
-function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResult {
+export function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResult {
   if (
     plan == null ||
+    !plan.runnable ||
     plan.status === 'done' ||
     plan.status === 'needs_review' ||
     plan.status === 'review_deferred' ||

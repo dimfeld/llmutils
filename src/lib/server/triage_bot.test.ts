@@ -20,6 +20,7 @@ import type { TriageItem } from '$tim/triage_bot/sources.js';
 import {
   buildIssueDraftContent,
   composeTriageDetails,
+  getTriageItemDetail,
   prepareTriageWork,
   startTriageBotRunForProject,
   TriageBotRunner,
@@ -197,6 +198,48 @@ describe('triage bot server', () => {
     });
     expect(result).toEqual({ planUuid: uuid, nextStep: 'generate' });
     expect(getTriageDeferredKeys(db, projectId).size).toBe(0);
+  });
+
+  test('starts the agent for a planned taskless plan in regular mode', async () => {
+    const uuid = '00000000-0000-4000-8000-000000000002';
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid,
+      planId: 2,
+      title: 'Planned plan',
+      details: 'Body',
+      status: 'pending',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+
+    const result = await prepareTriageWork(db, {
+      projectId,
+      source: 'tim',
+      itemKey: uuid,
+      title: 'Planned plan',
+      content: 'Body',
+      simple: false,
+    });
+
+    expect(result).toEqual({ planUuid: uuid, nextStep: 'agent' });
+    await expect(getTriageItemDetail(db, projectId, 'tim', uuid)).resolves.toMatchObject({
+      planned: true,
+      simple: false,
+    });
+  });
+
+  test('reports a stub plan as not planned', async () => {
+    const uuid = '00000000-0000-4000-8000-000000000003';
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid,
+      planId: 3,
+      title: 'Stub plan',
+      status: 'pending',
+    });
+
+    await expect(getTriageItemDetail(db, projectId, 'tim', uuid)).resolves.toMatchObject({
+      planned: false,
+      simple: false,
+    });
   });
 });
 

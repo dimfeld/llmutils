@@ -15,6 +15,8 @@ function child(uuid: string, overrides: Partial<RunChildrenPlanChild> = {}): Run
     status: 'pending',
     taskCount: 2,
     doneTaskCount: 0,
+    planned: true,
+    simple: false,
     dependencies: [],
     ...overrides,
   };
@@ -48,6 +50,19 @@ describe('run children eligibility helpers', () => {
 
   test('isAgentEligibleChild rejects children with no incomplete tasks', () => {
     expect(isAgentEligibleChild(child('complete', { taskCount: 2, doneTaskCount: 2 }))).toBe(false);
+  });
+
+  test('isAgentEligibleChild accepts runnable taskless children', () => {
+    expect(isAgentEligibleChild(child('planned', { taskCount: 0, planned: true }))).toBe(true);
+    expect(
+      isAgentEligibleChild(child('simple', { taskCount: 0, planned: false, simple: true }))
+    ).toBe(true);
+  });
+
+  test('isAgentEligibleChild rejects an unplanned non-simple taskless child', () => {
+    expect(
+      isAgentEligibleChild(child('stub', { taskCount: 0, planned: false, simple: false }))
+    ).toBe(false);
   });
 });
 

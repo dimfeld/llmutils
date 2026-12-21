@@ -2,7 +2,7 @@ import * as path from 'path';
 
 import type { PlanSchema } from './planSchema.js';
 import { findPlanFileOnDisk } from './plans/find_plan_file.js';
-import { isWorkComplete } from './plans/plan_state_utils.js';
+import { isPlanPlanned, isWorkComplete } from './plans/plan_state_utils.js';
 import { isUnderEpic } from './utils/hierarchy.js';
 import { normalizeTags } from './utils/tags.js';
 
@@ -214,7 +214,8 @@ export function formatReadyPlansAsJson<T extends PlanSchema>(
         status: plan.status,
         taskCount: plan.tasks?.length ?? 0,
         completedTasks: plan.tasks?.filter((task) => task.done).length ?? 0,
-        needsGenerate: (plan.tasks?.length ?? 0) === 0,
+        planned: isPlanPlanned(plan),
+        needsGenerate: !isPlanPlanned(plan),
         dependencies: plan.dependencies ?? [],
         assignedTo: plan.assignedTo,
         filename: resolvedPath ? path.relative(gitRoot!, resolvedPath) : '',

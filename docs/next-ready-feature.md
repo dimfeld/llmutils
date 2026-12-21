@@ -31,7 +31,7 @@ When you run a command with `--next-ready <parentPlanId>`, tim:
 3. **Filters candidates** to only include plans with actionable status (`pending` or `in_progress`)
 4. **Checks readiness criteria** for each candidate:
    - Plans with `maybe` priority are excluded (considered optional)
-   - Plans must have defined tasks (not just stubs)
+   - For `tim agent --next-ready`, plans must be planned or simple (not stubs). A plan is planned when it has a planned mark (`planGeneratedAt`) or has tasks
    - For `pending` plans: all dependencies must have a work-complete status (`done`, `needs_review`, `reviewed`, or `cancelled`)
    - For `in_progress` plans: immediately actionable (someone is already working on it)
 5. **Sorts candidates** by priority: status (`in_progress` > `pending`), then priority level (`urgent` > `high` > `medium` > `low` > `maybe`), then by plan ID (ascending)
@@ -43,7 +43,7 @@ A plan is considered "ready" when:
 
 - **Status**: Must be `pending` (ready to start) or `in_progress` (actively being worked on)
 - **Priority**: Must not be `maybe` (which indicates optional/deferred work)
-- **Tasks**: Must have actual implementation tasks defined (not just a stub plan)
+- **Planned**: For the agent, the plan must be planned or simple, not a stub. A plan with tasks counts as planned
 - **Dependencies**: All dependency plans must have a work-complete status (`done`, `needs_review`, `reviewed`, or `cancelled`)
 
 ### Error Handling and Feedback
@@ -207,9 +207,9 @@ priority: low
 priority: maybe
 ```
 
-### 3. Prepare Tasks in Advance
+### 3. Plan Dependencies in Advance
 
-Ensure dependencies have actionable tasks, not just stubs:
+Make sure that dependencies are planned or simple, not stubs. Generate them, or mark a plan that already has full details with `tim set <id> --planned`:
 
 ```bash
 # Prepare all dependencies with detailed steps

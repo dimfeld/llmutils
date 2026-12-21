@@ -14,6 +14,8 @@ import {
   nonSyncedUpsertPlan,
 } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
+import { AUTO_RUN_SETTING_KEY } from '$tim/auto_run/settings.js';
 import { materializePlan, resolveOrCreateProjectContext } from '$tim/plan_materialize.js';
 import { readPlanFile, writePlanFile } from '$tim/plans.js';
 import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '$tim/test_title_server.js';
@@ -24,6 +26,7 @@ import {
   normalizePlanPriority,
   normalizePlanStatus,
   normalizeWebPlanMetadataInput,
+  queuePlanForAutoRun,
   resolvePlanMetadataReferences,
   updatePlanMetadataFromWeb,
 } from './plan_metadata.js';
@@ -668,6 +671,49 @@ describe('updatePlanMetadataFromWeb', () => {
     ).rejects.toMatchObject({ field: 'status' });
   });
 
+  test('allows a planned taskless plan to be queued without making it simple', async () => {
+    const plannedUuid = '00000000-0000-4000-8000-000000000020';
+    seedPlan({
+      uuid: plannedUuid,
+      planId: 20,
+      title: 'Planned taskless plan',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+
+    await updatePlanMetadataFromWeb(db, {
+      projectId,
+      planUuid: plannedUuid,
+      status: 'queued',
+    });
+
+    expect(getPlanByUuid(db, plannedUuid)).toMatchObject({
+      status: 'queued',
+      simple: null,
+    });
+  });
+
+  test('queuePlanForAutoRun marks a stub simple but leaves a planned plan unchanged', async () => {
+    const plannedUuid = '00000000-0000-4000-8000-000000000021';
+    const stubUuid = '00000000-0000-4000-8000-000000000022';
+    setProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY, { enabled: true, maxConcurrent: 1 });
+    seedPlan({
+      uuid: plannedUuid,
+      planId: 21,
+      title: 'Planned taskless plan',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    seedPlan({ uuid: stubUuid, planId: 22, title: 'Stub plan' });
+
+    await queuePlanForAutoRun(db, { projectId, planUuid: plannedUuid });
+    await queuePlanForAutoRun(db, { projectId, planUuid: stubUuid });
+
+    expect(getPlanByUuid(db, plannedUuid)).toMatchObject({
+      status: 'queued',
+      simple: null,
+    });
+    expect(getPlanByUuid(db, stubUuid)).toMatchObject({ status: 'queued', simple: 1 });
+  });
+
   test('allows all-project route updates but rejects mismatched concrete route projects', async () => {
     await expect(
       updatePlanMetadataFromWeb(db, {
@@ -817,6 +863,7 @@ describe('updatePlanMetadataFromWeb', () => {
       | 'cancelled'
       | 'deferred';
     simple?: boolean;
+    planGeneratedAt?: string;
     parentUuid?: string | null;
     basePlanUuid?: string | null;
     epic?: boolean;
@@ -832,6 +879,7 @@ describe('updatePlanMetadataFromWeb', () => {
       status: options.status ?? 'pending',
       priority: options.priority ?? 'medium',
       simple: options.simple,
+      planGeneratedAt: options.planGeneratedAt,
       parentUuid: options.parentUuid,
       basePlanUuid: options.basePlanUuid,
       epic: options.epic,

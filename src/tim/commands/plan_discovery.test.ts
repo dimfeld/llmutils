@@ -189,6 +189,25 @@ describe('plan_discovery collection helpers', () => {
     expect(included.plan?.id).toBe(1);
   });
 
+  test('agent next-ready accepts planned and simple taskless dependencies but skips a stub', () => {
+    for (const candidate of [
+      makePlan(1, { tasks: [], planGeneratedAt: '2026-01-01T00:00:00.000Z' }),
+      makePlan(2, { tasks: [], simple: true }),
+    ]) {
+      const plans = new Map<number, PlanWithFilename>([
+        [10, makePlan(10, { dependencies: [candidate.id] })],
+        [candidate.id, candidate],
+      ]);
+      expect(findNextReadyDependencyFromCollection(10, plans, false).plan?.id).toBe(candidate.id);
+    }
+
+    const plans = new Map<number, PlanWithFilename>([
+      [10, makePlan(10, { dependencies: [3] })],
+      [3, makePlan(3, { tasks: [] })],
+    ]);
+    expect(findNextReadyDependencyFromCollection(10, plans, false).plan).toBeNull();
+  });
+
   test('findNextReadyDependencyFromCollection excludes maybe priority candidates', () => {
     const plans = new Map<number, PlanWithFilename>([
       [10, makePlan(10, { dependencies: [1, 2] })],

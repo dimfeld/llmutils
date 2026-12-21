@@ -197,6 +197,21 @@ describe('filterAndSortReadyPlans', () => {
 });
 
 describe('formatReadyPlansAsJson', () => {
+  it('reports planned state for timestamped, legacy, and stub plans', () => {
+    const json = formatReadyPlansAsJson([
+      createPlan({ id: 1, tasks: [], planGeneratedAt: '2026-01-01T00:00:00.000Z' }),
+      createPlan({ id: 2, tasks: [{ title: 'Legacy', description: '', done: false }] }),
+      createPlan({ id: 3, tasks: [] }),
+    ]);
+    const parsed = JSON.parse(json);
+
+    expect(parsed.plans).toEqual([
+      expect.objectContaining({ id: 1, planned: true, needsGenerate: false }),
+      expect.objectContaining({ id: 2, planned: true, needsGenerate: false }),
+      expect.objectContaining({ id: 3, planned: false, needsGenerate: true }),
+    ]);
+  });
+
   it('formats plans with relative filenames', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ready-plans-test-'));
     const plansDir = path.join(tempDir, '.tim', 'plans');

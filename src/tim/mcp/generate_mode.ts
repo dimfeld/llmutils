@@ -50,6 +50,7 @@ import type {
   ToolResult,
 } from '../tools/index.js';
 import { normalizeContainerToEpic } from '../planSchema.js';
+import { isPlanPlanned } from '../plans/plan_state_utils.js';
 
 export {
   addPlanTaskParameters,
@@ -587,18 +588,23 @@ export async function loadImplementPrompt(
   const { plan, planPath } = await resolvePlan(args.plan, context);
   const contextBlock = buildPlanContext(plan, planPath, context);
   const hasTasks = Array.isArray(plan.tasks) && plan.tasks.length > 0;
+  const plannedWithoutTasks = !hasTasks && isPlanPlanned(plan);
   const hasDetails = typeof plan.details === 'string' && plan.details.trim().length > 0;
 
   const executionInstructions = hasTasks
     ? "Follow the plan's tasks and details, but reconcile any conflicts you find in the plan before making code changes."
-    : hasDetails
-      ? 'This plan does not have structured tasks. Use the markdown details in the plan file as the source of truth for the implementation, and reconcile any conflicts you find before making code changes.'
-      : 'This plan does not have structured tasks or details. Use the plan title as the primary direction for what to implement, inspect the surrounding codebase to infer the smallest reasonable change that satisfies that title, and reconcile any conflicting signals you find before making code changes.';
+    : plannedWithoutTasks
+      ? 'This plan was planned without structured tasks. Use the implementation guide, acceptance criteria, and acceptance scenarios in the plan details as the source of truth for the implementation, and reconcile any conflicts you find before making code changes.'
+      : hasDetails
+        ? 'This plan does not have structured tasks. Use the markdown details in the plan file as the source of truth for the implementation, and reconcile any conflicts you find before making code changes.'
+        : 'This plan does not have structured tasks or details. Use the plan title as the primary direction for what to implement, inspect the surrounding codebase to infer the smallest reasonable change that satisfies that title, and reconcile any conflicting signals you find before making code changes.';
   const completionInstructions = hasTasks
     ? 'When implementation is complete, summarize what you changed, what you tested, and which plan tasks you completed.'
-    : hasDetails
-      ? 'When implementation is complete, summarize what you changed, what you tested, and how the completed work maps back to the plan markdown.'
-      : 'When implementation is complete, summarize what you changed, what you tested, and how the completed work satisfies the plan title.';
+    : plannedWithoutTasks
+      ? 'When implementation is complete, summarize what you changed, what you tested, and how the completed work maps back to the implementation guide, acceptance criteria, and acceptance scenarios.'
+      : hasDetails
+        ? 'When implementation is complete, summarize what you changed, what you tested, and how the completed work maps back to the plan markdown.'
+        : 'When implementation is complete, summarize what you changed, what you tested, and how the completed work satisfies the plan title.';
 
   const text = `You are implementing a tim plan. tim is a tool for managing step-by-step project plans.
 
@@ -954,7 +960,7 @@ export function registerGenerateMode(
       description:
         'List all plans that are ready to be worked on. A plan is ready when it has status ' +
         '"pending" or "in_progress" and all its dependencies are marked as "done". ' +
-        'This includes stub plans without tasks (awaiting task generation) and ' +
+        'This includes stub plans that are not planned yet (awaiting generation) and ' +
         'plans with existing tasks ready for implementation. ' +
         'Returns JSON with plan details including ID, title, priority, task counts, and dependencies.',
       parameters: listReadyPlansParameters,

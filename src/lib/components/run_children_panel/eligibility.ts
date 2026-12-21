@@ -3,6 +3,8 @@ export interface RunChildrenPlanChild {
   status: string;
   taskCount: number;
   doneTaskCount: number;
+  planned: boolean;
+  simple: boolean;
   dependencies: string[];
   basePlanUuid?: string;
 }
@@ -55,7 +57,11 @@ export function isFinishedStatus(status: string): boolean {
 }
 
 export function isAgentEligibleChild(child: RunChildrenPlanChild): boolean {
-  return !INELIGIBLE_STATUSES.has(child.status) && child.doneTaskCount < child.taskCount;
+  return (
+    !INELIGIBLE_STATUSES.has(child.status) &&
+    (child.planned || child.simple) &&
+    (child.taskCount === 0 || child.doneTaskCount < child.taskCount)
+  );
 }
 
 export function buildSelectionGraph<T extends RunChildrenPlanChild>(

@@ -315,8 +315,8 @@
     if (session.hostId != null) return false;
     if (!planAttentionState || !taskCounts) return false;
     return (
-      taskCounts.total > 0 &&
-      taskCounts.done < taskCounts.total &&
+      planAttentionState.runnable &&
+      (taskCounts.total === 0 || taskCounts.done < taskCounts.total) &&
       planAttentionState.displayStatus !== 'needs_review' &&
       planAttentionState.displayStatus !== 'review_deferred' &&
       planAttentionState.displayStatus !== 'done' &&

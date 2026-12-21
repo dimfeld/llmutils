@@ -54,7 +54,12 @@ describe('Boardflow delegation actions', () => {
   let imports: Array<{ identifier: string; simple: boolean }>;
   let simpleSet: string[];
   let activePlans: Set<string>;
-  let existingPlan: { tasks: number; simple: boolean; status?: 'pending' | 'done' } | null;
+  let existingPlan: {
+    tasks: number;
+    simple: boolean;
+    status?: 'pending' | 'done';
+    planGeneratedAt?: string;
+  } | null;
   let issueLabels: string[];
   let labelRequests: Array<{ threadId: string; credentialsProjectId: number | null }>;
   let importProjectIds: number[];
@@ -76,6 +81,7 @@ describe('Boardflow delegation actions', () => {
           title: 'Fix the login page',
           status: existingPlan?.status ?? 'pending',
           simple: existingPlan ? existingPlan.simple : simple,
+          planGeneratedAt: existingPlan?.planGeneratedAt,
           issue: ['https://board.example.com/issues/BF-12'],
           tasks: Array.from({ length: existingPlan?.tasks ?? 0 }, (_, index) => ({
             title: `Task ${index + 1}`,
@@ -198,6 +204,17 @@ describe('Boardflow delegation actions', () => {
     existingPlan = { tasks: 0, simple: false };
     await processBoardflowAgentEvents(db, [delegatedEvent({ value: 'run', label: 'Run' })], deps());
     expect(simpleSet).toEqual(['plan-bf-12']);
+    expect(spawned.map((entry) => entry.step)).toEqual(['agent']);
+  });
+
+  test('run does not set an existing planned taskless plan to simple', async () => {
+    existingPlan = {
+      tasks: 0,
+      simple: false,
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    };
+    await processBoardflowAgentEvents(db, [delegatedEvent({ value: 'run', label: 'Run' })], deps());
+    expect(simpleSet).toEqual([]);
     expect(spawned.map((entry) => entry.step)).toEqual(['agent']);
   });
 

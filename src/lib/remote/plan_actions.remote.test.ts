@@ -493,7 +493,11 @@ describe('plan remote actions', () => {
     });
 
     test('allows plans without tasks', async () => {
-      seedPlan({ uuid: 'agent-plan-no-tasks', planId: 2005 });
+      seedPlan({
+        uuid: 'agent-plan-no-tasks',
+        planId: 2005,
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
       recordWorkspace(currentDb, {
         projectId,
         workspacePath: '/tmp/primary-workspace',
@@ -537,7 +541,11 @@ describe('plan remote actions', () => {
     });
 
     test('returns already_running when a generate session exists on the same plan', async () => {
-      seedPlan({ uuid: 'agent-plan-generate-running', planId: 2007 });
+      seedPlan({
+        uuid: 'agent-plan-generate-running',
+        planId: 2007,
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
       currentManager.handleWebSocketConnect('conn-generate-running', () => {});
       currentManager.handleWebSocketMessage('conn-generate-running', {
         type: 'session_info',
@@ -558,7 +566,11 @@ describe('plan remote actions', () => {
     });
 
     test('returns already_running when a chat session exists on the same plan', async () => {
-      seedPlan({ uuid: 'agent-plan-chat-running', planId: 2012 });
+      seedPlan({
+        uuid: 'agent-plan-chat-running',
+        planId: 2012,
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
       currentManager.handleWebSocketConnect('conn-chat-running', () => {});
       currentManager.handleWebSocketMessage('conn-chat-running', {
         type: 'session_info',
@@ -579,7 +591,11 @@ describe('plan remote actions', () => {
     });
 
     test('returns already_running when a review session exists on the same plan', async () => {
-      seedPlan({ uuid: 'agent-plan-review-running', planId: 2013 });
+      seedPlan({
+        uuid: 'agent-plan-review-running',
+        planId: 2013,
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
       currentManager.handleWebSocketConnect('conn-review-running', () => {});
       currentManager.handleWebSocketMessage('conn-review-running', {
         type: 'session_info',
@@ -950,7 +966,7 @@ describe('plan remote actions', () => {
       expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
     });
 
-    test('rejects child plans with no tasks', async () => {
+    test('rejects taskless child plans that are not planned or simple', async () => {
       seedPlan({ uuid: 'multi-epic-no-tasks', planId: 2203, epic: true });
       seedPlan({
         uuid: 'multi-child-no-tasks',
@@ -965,9 +981,32 @@ describe('plan remote actions', () => {
         })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Child plan 2204 has no tasks' },
+        body: { message: 'Child plan 2204 is not planned' },
       });
       expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
+    });
+
+    test('accepts a planned taskless child plan', async () => {
+      seedPlan({ uuid: 'multi-epic-planned-child', planId: 2207, epic: true });
+      seedPlan({
+        uuid: 'multi-child-planned',
+        planId: 2208,
+        parentUuid: 'multi-epic-planned-child',
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      spawnAgentMultiProcessMock.mockResolvedValue({ success: true, planId: 2207 });
+
+      await invokeCommand(startAgentMulti, {
+        epicPlanUuid: 'multi-epic-planned-child',
+        childUuids: ['multi-child-planned'],
+      });
+
+      expect(spawnAgentMultiProcessMock).toHaveBeenCalled();
     });
 
     test('rejects child plans that are already finished or deferred', async () => {
@@ -2917,6 +2956,7 @@ describe('plan remote actions', () => {
     docsUpdatedAt?: string | null;
     lessonsAppliedAt?: string | null;
     pullRequest?: string[] | null;
+    planGeneratedAt?: string;
   }): void {
     nonSyncedUpsertPlan(currentDb, options.projectId ?? projectId, {
       uuid: options.uuid,
@@ -2930,6 +2970,7 @@ describe('plan remote actions', () => {
       basePlanUuid: options.basePlanUuid,
       filename: `${options.planId}.plan.md`,
       tasks: options.tasks,
+      planGeneratedAt: options.planGeneratedAt,
       dependencyUuids: options.dependencyUuids,
       sourceDocsUpdatedAt: options.docsUpdatedAt,
       sourceLessonsAppliedAt: options.lessonsAppliedAt,

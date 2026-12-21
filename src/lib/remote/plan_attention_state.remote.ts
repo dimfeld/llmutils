@@ -13,6 +13,7 @@ const planUuidSchema = z.object({ planUuid: z.string().min(1) });
 
 export interface PlanAttentionState {
   displayStatus: string;
+  runnable: boolean;
   reviewIssueCount: number;
   canUpdateDocs: boolean;
   hasPr: boolean;
@@ -43,6 +44,7 @@ export const getPlanAttentionState = query(planUuidSchema, async ({ planUuid }) 
 
   const result: PlanAttentionState = {
     displayStatus: plan.displayStatus,
+    runnable: plan.runnable,
     reviewIssueCount: plan.reviewIssueCount,
     canUpdateDocs: plan.canUpdateDocs,
     hasPr: hasPlanPrData(plan),

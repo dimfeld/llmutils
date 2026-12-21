@@ -19,6 +19,7 @@ function createPlan(planId: number, overrides: Partial<AgentMultiPlan> = {}): Ag
     status: 'pending',
     taskCount: 1,
     doneTaskCount: 0,
+    planned: true,
     dependencies: [],
     ...overrides,
   };

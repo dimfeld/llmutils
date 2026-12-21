@@ -45,6 +45,7 @@ type AddCommandOptions = {
   status?: PlanSchema['status'];
   temp?: boolean;
   simple?: boolean;
+  planned?: boolean;
   epic?: boolean;
   dependsOn?: number[];
   parent?: number;
@@ -127,7 +128,11 @@ export async function handleAddCommand(
 
   if (options.status) {
     if (options.status === 'queued') {
-      throw new Error('Create the plan and add tasks before setting its status to queued.');
+      if (options.epic || !(options.planned || options.simple)) {
+        throw new Error(
+          'Generate the plan or use --planned or --simple before setting a new plan to queued.'
+        );
+      }
     }
     const validStatuses = statusSchema.options;
     if (!validStatuses.includes(options.status)) {
@@ -143,6 +148,7 @@ export async function handleAddCommand(
     priority: (options.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium',
     temp: options.temp || false,
     simple: options.simple || false,
+    planGeneratedAt: options.planned ? new Date().toISOString() : undefined,
     epic: options.epic || false,
     dependencies: needArrayOrUndefined(options.dependsOn),
     parent: referencedPlan ? referencedPlan.id : options.parent,

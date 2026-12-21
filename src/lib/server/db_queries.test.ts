@@ -19,6 +19,7 @@ import {
   computeCanUpdateDocs,
   getChildPlansForEpic,
   getPlanDetail,
+  getPlanListItemsForProject,
   getPlansForProject,
   getPrimaryWorkspacePath,
   getProjectsWithMetadata,
@@ -102,6 +103,47 @@ describe('lib/server/db_queries', () => {
     });
   });
 
+  test('planned taskless plans are ready in detail and list queries', async () => {
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'planned-taskless-web',
+      planId: 9501,
+      title: 'Planned taskless plan',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'unplanned-taskless-web',
+      planId: 9502,
+      title: 'Stub plan',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'legacy-tasked-web',
+      planId: 9503,
+      title: 'Legacy plan',
+      tasks: [{ title: 'Existing task', description: 'Keep legacy readiness' }],
+    });
+
+    const enriched = getPlansForProject(db, projectId);
+    const list = getPlanListItemsForProject(db, projectId);
+    const planned = enriched.find((plan) => plan.uuid === 'planned-taskless-web');
+    const stub = enriched.find((plan) => plan.uuid === 'unplanned-taskless-web');
+    const legacy = enriched.find((plan) => plan.uuid === 'legacy-tasked-web');
+
+    expect(planned).toMatchObject({
+      displayStatus: 'ready',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      planned: true,
+      runnable: true,
+    });
+    expect(stub).toMatchObject({ displayStatus: 'pending', planned: false, runnable: false });
+    expect(legacy).toMatchObject({ displayStatus: 'ready', planned: true, runnable: true });
+    expect(list.find((plan) => plan.uuid === 'planned-taskless-web')?.displayStatus).toBe('ready');
+    expect(list.find((plan) => plan.uuid === 'unplanned-taskless-web')?.displayStatus).toBe(
+      'pending'
+    );
+    expect(list.find((plan) => plan.uuid === 'legacy-tasked-web')?.displayStatus).toBe('ready');
+    expect((await getPlanDetail(db, 'planned-taskless-web'))?.runnable).toBe(true);
+  });
+
   test('getProjectsWithMetadata returns correct plan counts by raw status', () => {
     const projects = getProjectsWithMetadata(db);
     const primaryProject = projects.find((project) => project.id === projectId);
@@ -173,6 +215,8 @@ describe('lib/server/db_queries', () => {
         displayStatus: 'ready',
         taskCount: 2,
         doneTaskCount: 1,
+        planned: true,
+        simple: false,
         dependencies: [],
         basePlanUuid: undefined,
         parentUuid: 'web-epic',
@@ -185,6 +229,8 @@ describe('lib/server/db_queries', () => {
         displayStatus: 'blocked',
         taskCount: 1,
         doneTaskCount: 0,
+        planned: true,
+        simple: false,
         dependencies: ['web-child-a'],
         basePlanUuid: 'web-child-a',
         parentUuid: 'web-epic',
@@ -257,6 +303,8 @@ describe('lib/server/db_queries', () => {
         displayStatus: 'ready',
         taskCount: 1,
         doneTaskCount: 0,
+        planned: true,
+        simple: false,
         dependencies: [],
         basePlanUuid: undefined,
         parentUuid: 'detail-epic',

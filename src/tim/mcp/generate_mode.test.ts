@@ -790,6 +790,27 @@ describe('tim MCP generate mode helpers', () => {
     expect(messageText).not.toContain('does not have structured tasks');
   });
 
+  test('loadImplementPrompt uses plan details for a planned plan without tasks', async () => {
+    await writePlanFile(planPath, {
+      ...basePlan,
+      details:
+        '## Implementation Guide\n- Step one\n\n### Acceptance Criteria\n- Works\n\n## Acceptance Scenarios\n- User can use it',
+      tasks: [],
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const prompt = await loadImplementPrompt({ plan: basePlan.id }, context);
+    const messageText = prompt.messages[0]?.content?.text ?? '';
+
+    expect(messageText).toContain('planned without structured tasks');
+    expect(messageText).toContain(
+      'implementation guide, acceptance criteria, and acceptance scenarios'
+    );
+    expect(messageText).toContain(
+      'maps back to the implementation guide, acceptance criteria, and acceptance scenarios'
+    );
+  });
+
   test('loadImplementPrompt falls back to the title when plan has no tasks or details', async () => {
     await writePlanFile(planPath, {
       ...basePlan,

@@ -26,7 +26,7 @@ import {
   triageItemId,
   type TriageItemSource,
 } from '../db/triage_bot.js';
-import { isWorkCompleteStatus } from '../plans/plan_state_utils.js';
+import { isPlanRowPlanned, isWorkCompleteStatus } from '../plans/plan_state_utils.js';
 import type { TriageBotSetting } from './settings.js';
 
 /** At most this many items of each source go to the bot. */
@@ -154,7 +154,7 @@ export function collectTimPlanItems(db: Database, projectId: number): TriageItem
         priority: plan.priority,
         extra: {
           planId: plan.plan_id,
-          hasTasks: (taskCounts.get(plan.uuid) ?? 0) > 0,
+          planned: isPlanRowPlanned(plan, taskCounts.get(plan.uuid) ?? 0),
           simple: plan.simple === 1,
           linkedIssue: issueUrls[0] ?? null,
         },

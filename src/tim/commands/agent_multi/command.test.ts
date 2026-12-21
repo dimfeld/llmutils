@@ -90,6 +90,7 @@ function makeAgentPlan(overrides: Partial<AgentMultiPlan> = {}): AgentMultiPlan 
     status: 'pending',
     taskCount: 1,
     doneTaskCount: 0,
+    planned: true,
     dependencies: [],
     parentUuid: 'epic-1',
     ...overrides,

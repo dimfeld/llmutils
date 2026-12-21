@@ -336,6 +336,33 @@ describe('handleShowCommand', () => {
     expect(output).toContain('Tags: none');
   });
 
+  test('shows planned timestamp and legacy task fallback', async () => {
+    addDbPlan({
+      id: 52,
+      title: 'Timestamped plan',
+      goal: 'Planned without tasks',
+      status: 'pending',
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+      tasks: [],
+    });
+    addDbPlan({
+      id: 53,
+      title: 'Legacy plan',
+      goal: 'Planned by task fallback',
+      status: 'pending',
+      tasks: [{ title: 'Legacy task', description: '', done: false }],
+    });
+
+    await handleShowCommand(52, {}, { parent: { opts: () => ({}) } });
+    const timestampOutput = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(timestampOutput).toContain('Planned: yes (');
+
+    logSpy.mockClear();
+    await handleShowCommand(53, {}, { parent: { opts: () => ({}) } });
+    const legacyOutput = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(legacyOutput).toContain('Planned: yes (has tasks)');
+  });
+
   test('shows epic chain when epic is an indirect parent', async () => {
     const epic = {
       id: 1,

@@ -153,9 +153,12 @@
       plan.displayStatus === 'needs_review' && plan.canUpdateDocs && !isTasklessEpic;
 
     // Plans with incomplete tasks: show single "Run Agent" button
-    let showAgentOnly = hasTasks && hasIncompleteTasks && !isIneligible && !showFinish;
-    // Plans without tasks: show "Run Agent" as primary + "Generate" as a separate action button
-    let showGenerateWithAgent = !hasTasks && !isIneligible && !showFinish;
+    let showAgentOnly =
+      plan.planned &&
+      (plan.taskCounts.total === 0 || hasIncompleteTasks) &&
+      !isIneligible &&
+      !showFinish;
+    let showGenerate = !plan.planned && !isIneligible && !showFinish;
 
     // done plans with pending doc updates: show "Update Docs" in dropdown
     // Use raw status (not displayStatus) since recently-done plans render as 'recently_done'
@@ -303,18 +306,17 @@
       if (isEligibleForPrStack) menuItems.push(prStackItem);
       if (isEligibleForProof) menuItems.push(proofItem);
       if (isEligibleForUploadArtifacts) menuItems.push(uploadArtifactsItem);
-    } else if (showGenerateWithAgent) {
+    } else if (showGenerate) {
       if (isSimplePlan) {
-        // Surface "Run Agent" as its own standalone button (not buried in the dropdown).
-        fixedActions = [agentItem, autoreviewItem, shellItem];
+        // A simple plan can run now and can still be planned with Generate.
+        fixedActions = [generateItem, agentItem, autoreviewItem, shellItem];
         if (isEligibleForRebase) menuItems.push(rebaseItem);
         if (isEligibleForCreatePr) menuItems.push(createPrItem);
         if (isEligibleForPrStack) menuItems.push(prStackItem);
         if (isEligibleForProof) menuItems.push(proofItem);
         if (isEligibleForUploadArtifacts) menuItems.push(uploadArtifactsItem);
       } else {
-        // Taskless, non-simple plans should be generated before running an agent, so surface
-        // only "Generate" as a standalone button and omit "Run Agent" entirely.
+        // Unplanned, non-simple plans need Generate before an agent can run.
         fixedActions = [generateItem, autoreviewItem, shellItem];
         if (isEligibleForRebase) menuItems.push(rebaseItem);
         if (isEligibleForCreatePr) menuItems.push(createPrItem);
@@ -792,10 +794,9 @@
   }
 
   async function handleQueuePlan(): Promise<void> {
-    const hasNoTasks = plan.taskCounts.total === 0;
     if (
-      hasNoTasks &&
-      !confirm('This plan has no tasks. Queue it for automatic execution as a simple plan?')
+      !plan.runnable &&
+      !confirm('This plan is not planned yet. Queue it for automatic execution as a simple plan?')
     ) {
       return;
     }

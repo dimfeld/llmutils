@@ -111,8 +111,8 @@ describe('collectTimPlanItems', () => {
     expect(items.map((item) => item.title).sort()).toEqual(['Ready', 'Unblocked']);
     const unblocked = items.find((item) => item.key === UUID(7));
     expect(unblocked).toMatchObject({ source: 'tim', label: 'plan 7' });
-    expect(unblocked?.extra).toMatchObject({ planId: 7, hasTasks: true });
-    expect(items.find((item) => item.key === UUID(1))?.extra.hasTasks).toBe(false);
+    expect(unblocked?.extra).toMatchObject({ planId: 7, planned: true });
+    expect(items.find((item) => item.key === UUID(1))?.extra.planned).toBe(false);
   });
 });
 

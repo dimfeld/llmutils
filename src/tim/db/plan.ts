@@ -3,7 +3,11 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import type { TimConfig } from '../configSchema.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getProjectById } from './project.js';
-import { isWorkCompleteStatus } from '../plans/plan_state_utils.js';
+import {
+  isPlannedFromParts,
+  isRunnableFromParts,
+  isWorkCompleteStatus,
+} from '../plans/plan_state_utils.js';
 
 // Code that changes plan state must route writes through sync/write_router.ts. The engine uses
 // writePlanStateInTransaction(), which writes the revisions that it gets. The upsert helpers below
@@ -69,6 +73,8 @@ export interface ChildPlanSummaryRow {
   displayStatus: PlanSchema['status'] | 'ready' | 'blocked' | 'recently_done';
   taskCount: number;
   doneTaskCount: number;
+  planned: boolean;
+  simple: boolean;
   dependencies: string[];
   basePlanUuid?: string;
   parentUuid?: string;
@@ -86,13 +92,12 @@ function isRecentlyDone(updatedAt: string, now = Date.now()): boolean {
 }
 
 function computeChildDisplayStatus(
-  child: Pick<PlanRow, 'epic' | 'status' | 'updated_at'> & { taskCount: number },
+  child: Pick<PlanRow, 'epic' | 'status' | 'updated_at' | 'simple' | 'plan_generated_at'> & {
+    taskCount: number;
+  },
   dependencyUuids: string[],
   planByUuid: ReadonlyMap<string, Pick<PlanRow, 'status'>>
 ): ChildPlanSummaryRow['displayStatus'] {
-  // This intentionally mirrors the dependency-aware branch of the web
-  // computeDisplayStatus helper. The simple-plan branch is omitted because
-  // the Run Children consumer filters by task count before rendering.
   if (
     !child.epic &&
     (child.status === 'pending' || child.status === 'queued' || child.status === 'in_progress')
@@ -111,7 +116,10 @@ function computeChildDisplayStatus(
     return 'recently_done';
   }
 
-  if (child.status === 'pending' && child.taskCount > 0) {
+  if (
+    child.status === 'pending' &&
+    isRunnableFromParts(child.plan_generated_at, child.taskCount, child.simple === 1)
+  ) {
     return 'ready';
   }
 
@@ -854,6 +862,8 @@ export function getChildPlansForEpic(db: Database, epicUuid: string): ChildPlanS
         p.title,
         p.status,
         p.epic,
+        p.simple,
+        p.plan_generated_at,
         p.updated_at,
         p.base_plan_uuid AS basePlanUuid,
         p.parent_uuid AS parentUuid,
@@ -867,8 +877,13 @@ export function getChildPlansForEpic(db: Database, epicUuid: string): ChildPlanS
     `
     )
     .all(epicUuid) as Array<
-    Omit<ChildPlanSummaryRow, 'dependencies' | 'basePlanUuid' | 'displayStatus'> & {
+    Omit<
+      ChildPlanSummaryRow,
+      'dependencies' | 'basePlanUuid' | 'displayStatus' | 'simple' | 'planned'
+    > & {
       epic: number;
+      simple: number | null;
+      plan_generated_at: string | null;
       updated_at: string;
       basePlanUuid: string | null;
       parentUuid: string | null;
@@ -936,6 +951,8 @@ export function getChildPlansForEpic(db: Database, epicUuid: string): ChildPlanS
       displayStatus: computeChildDisplayStatus(row, displayStatusDependencyUuids, planByUuid),
       taskCount: row.taskCount,
       doneTaskCount: row.doneTaskCount,
+      planned: isPlannedFromParts(row.plan_generated_at, row.taskCount),
+      simple: row.simple === 1,
       dependencies,
       basePlanUuid: row.basePlanUuid ?? undefined,
       parentUuid: row.parentUuid ?? undefined,

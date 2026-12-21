@@ -142,6 +142,10 @@ function makePrStatusDetail(
 }
 
 function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
+  const tasks = overrides.tasks ?? [];
+  const simple = overrides.simple ?? false;
+  const planGeneratedAt = overrides.planGeneratedAt ?? null;
+  const planned = overrides.planned ?? Boolean(planGeneratedAt || tasks.length > 0);
   return {
     uuid: 'plan-1',
     projectId: 123,
@@ -155,7 +159,10 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     branch: 'feature/link-pr',
     parentUuid: null,
     epic: false,
-    simple: false,
+    simple,
+    planGeneratedAt,
+    planned,
+    runnable: overrides.runnable ?? (planned || simple),
     createdAt: '2026-03-18T10:00:00.000Z',
     updatedAt: '2026-03-18T10:00:00.000Z',
     pullRequests: [],
@@ -169,7 +176,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     tags: [],
     dependencyUuids: [],
     depsFullyResolved: true,
-    tasks: [],
+    tasks,
     taskCounts: { done: 0, total: 0 },
     reviewIssueCount: 0,
     note: null,
@@ -212,6 +219,16 @@ function makeReview(overrides: Partial<ReviewWithIssueCounts> = {}): ReviewWithI
     unresolved_count: 1,
     ...overrides,
   };
+}
+
+function getButtonLabels(body: string): string[] {
+  return [...body.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(([, content]) =>
+    (content ?? '')
+      .replace(/<!--.*?-->/gs, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
 describe('PlanDetail', () => {
@@ -678,7 +695,7 @@ describe('PlanDetail', () => {
     expect(body).toContain('Split PR');
   });
 
-  test('shows Run Agent without Generate for a taskless simple plan', () => {
+  test('shows Run Agent and Generate for a taskless simple plan that is not planned', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
         plan: makePlanDetail({
@@ -693,8 +710,48 @@ describe('PlanDetail', () => {
       },
     });
 
-    expect(body).toContain('Run Agent');
-    expect(body).not.toContain('<div data-testid="action-config"><button>Generate</button>');
+    expect(getButtonLabels(body)).toContain('Run Agent');
+    expect(getButtonLabels(body)).toContain('Generate');
+  });
+
+  test('shows Run Agent without Generate for a planned taskless plan', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'pending',
+          displayStatus: 'ready',
+          planGeneratedAt: '2026-12-21T10:00:00.000Z',
+          tasks: [],
+          taskCounts: { done: 0, total: 0 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Run Agent');
+    expect(getButtonLabels(body)).not.toContain('Generate');
+  });
+
+  test('shows only Generate for a taskless stub plan', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'pending',
+          displayStatus: 'pending',
+          planned: false,
+          runnable: false,
+          simple: false,
+          tasks: [],
+          taskCounts: { done: 0, total: 0 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Generate');
+    expect(getButtonLabels(body)).not.toContain('Run Agent');
   });
 
   test('shows Run Agent as its own button for a simple plan with incomplete tasks', () => {
@@ -1022,6 +1079,8 @@ describe('PlanDetail', () => {
               displayStatus: 'blocked',
               taskCount: 2,
               doneTaskCount: 0,
+              planned: true,
+              simple: false,
               dependencies: ['external-1'],
               parentUuid: 'plan-1',
             },

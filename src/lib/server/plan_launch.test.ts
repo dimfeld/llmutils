@@ -1,0 +1,52 @@
+import type { Database } from 'bun:sqlite';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import { openDatabase } from '$tim/db/database.js';
+import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
+import { getOrCreateProject } from '$tim/db/project.js';
+import { getPlanDetail } from './db_queries.js';
+import { isPlanEligibleForAgent } from './plan_launch.js';
+
+let db: Database;
+
+beforeEach(() => {
+  db = openDatabase(':memory:');
+});
+
+afterEach(() => {
+  db.close(false);
+});
+
+describe('agent plan eligibility', () => {
+  test('requires a runnable plan while allowing planned and simple taskless plans', async () => {
+    const projectId = getOrCreateProject(db, 'plan-launch-eligibility').id;
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'launch-stub',
+      planId: 1,
+      title: 'Stub',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'launch-planned',
+      planId: 2,
+      title: 'Planned',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'launch-simple',
+      planId: 3,
+      title: 'Simple',
+      simple: true,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'launch-complete',
+      planId: 4,
+      title: 'All tasks done',
+      tasks: [{ title: 'Complete', description: 'Already done', done: true }],
+    });
+
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-stub'))).toBe(false);
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-planned'))).toBe(true);
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-simple'))).toBe(true);
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-complete'))).toBe(false);
+  });
+});

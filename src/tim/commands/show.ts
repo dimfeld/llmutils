@@ -35,6 +35,7 @@ import type { GenerateModeRegistrationContext, GetPlanArguments } from '../mcp/g
 import { getLegacyAwareSearchDir, resolvePlanPathContext } from '../path_resolver.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { findPlanFileOnDisk } from '../plans/find_plan_file.js';
+import { isPlanPlanned } from '../plans/plan_state_utils.js';
 import { getParentChain } from '../utils/hierarchy.js';
 import { getPlanTool } from '../tools/index.js';
 
@@ -237,6 +238,12 @@ async function displayPlanInfo(
     const tagsSummary = formatTagsSummary(plan.tags, { emptyValue: 'none' });
     const tagsDisplay = plan.tags && plan.tags.length > 0 ? tagsSummary : chalk.gray(tagsSummary);
     log(`${chalk.cyan('Tags:')} ${tagsDisplay}`);
+    const plannedDisplay = plan.planGeneratedAt
+      ? `yes (${new Date(plan.planGeneratedAt).toLocaleString()})`
+      : isPlanPlanned(plan)
+        ? 'yes (has tasks)'
+        : 'no';
+    log(`${chalk.cyan('Planned:')} ${plannedDisplay}`);
     if (activeWorkspaceInfo.formattedWorkspaces.length > 0) {
       log(`${chalk.cyan('Active In:')} ${activeWorkspaceInfo.formattedWorkspaces.join(', ')}`);
     }

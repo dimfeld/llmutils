@@ -11,6 +11,7 @@ import {
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { getProjectById, reserveNextPlanIdForProject, type Project } from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
+import { isPlanRowRunnable, isRunnableFromParts } from '$tim/plans/plan_state_utils.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import {
   getMaterializedPlanPath,
@@ -542,12 +543,16 @@ export async function updatePlanMetadataFromWeb(
       .get(syncedPlan.uuid) as { total: number; unfinished: number | null };
     if (
       syncedPlan.epic ||
-      ((taskCounts.unfinished ?? 0) === 0 &&
-        !(taskCounts.total === 0 && normalized.simple === true))
+      !isRunnableFromParts(
+        syncedPlan.plan_generated_at,
+        taskCounts.total,
+        normalized.simple ?? syncedPlan.simple === 1
+      ) ||
+      (taskCounts.total > 0 && (taskCounts.unfinished ?? 0) === 0)
     ) {
       fail(
         'validation_failed',
-        'Only a plan with unfinished tasks or a taskless simple plan can be queued',
+        'Only a plan that is planned or simple and has unfinished work can be queued',
         'status'
       );
     }
@@ -769,12 +774,13 @@ export async function queuePlanForAutoRun(
   if (taskCounts.total > 0 && !hasUnfinishedTasks) {
     fail('validation_failed', 'This plan has no unfinished tasks', 'status');
   }
+  const runnable = isPlanRowRunnable(plan, taskCounts.total);
 
   return updatePlanMetadataFromWeb(db, {
     projectId: input.projectId,
     planUuid: input.planUuid,
     status: 'queued',
-    ...(taskCounts.total === 0 ? { simple: true } : {}),
+    ...(!runnable ? { simple: true } : {}),
   });
 }
 
@@ -791,7 +797,7 @@ export async function createPlanFromWeb(
     { effectiveConfig: config, projectAlreadyValidated: true }
   );
   if (normalized.status === 'queued') {
-    fail('validation_failed', 'Add tasks before setting a new plan to queued', 'status');
+    fail('validation_failed', 'Generate the plan before setting a new plan to queued', 'status');
   }
   const title = normalized.title ?? (await generatePlanTitle(normalized, config));
   if (!title) {

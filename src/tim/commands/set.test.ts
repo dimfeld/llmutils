@@ -122,7 +122,7 @@ describe('tim set command', () => {
   test('queues only plans with unfinished tasks', async () => {
     await createTestPlan(11);
     await expect(handleSetCommand(11, { status: 'queued' }, globalOpts)).rejects.toThrow(
-      'unfinished tasks'
+      'planned or simple'
     );
 
     await createTestPlan(12, {
@@ -130,6 +130,67 @@ describe('tim set command', () => {
     });
     await handleSetCommand(12, { status: 'queued' }, globalOpts);
     expect((await resolvePlanByNumericId(12, tempDir)).plan.status).toBe('queued');
+  });
+
+  test('planned taskless and simple taskless plans can be queued', async () => {
+    await createTestPlan(13);
+    await handleSetCommand(13, { planned: true, status: 'queued' }, globalOpts);
+    const planned = (await resolvePlanByNumericId(13, tempDir)).plan;
+    expect(planned.status).toBe('queued');
+    expect(planned.planGeneratedAt).toBeDefined();
+
+    await createTestPlan(14);
+    await handleSetCommand(14, { simple: true, status: 'queued' }, globalOpts);
+    expect((await resolvePlanByNumericId(14, tempDir)).plan.status).toBe('queued');
+  });
+
+  test('refuses to queue an unplanned stub or a plan with all tasks done', async () => {
+    await createTestPlan(15);
+    await expect(handleSetCommand(15, { status: 'queued' }, globalOpts)).rejects.toThrow(
+      'planned or simple'
+    );
+
+    await createTestPlan(16, {
+      tasks: [{ title: 'Done', description: '', done: true }],
+    });
+    await expect(handleSetCommand(16, { status: 'queued' }, globalOpts)).rejects.toThrow(
+      'planned or simple'
+    );
+  });
+
+  test('planned flags are written through the plan write path and can be cleared', async () => {
+    await createTestPlan(17);
+
+    await handleSetCommand(17, { planned: true }, globalOpts);
+
+    const markedPlan = (await resolvePlanByNumericId(17, tempDir)).plan;
+    expect(markedPlan.planGeneratedAt).toBeDefined();
+    expect(getPlanByUuid(getDatabase(), markedPlan.uuid!)?.plan_generated_at).toBe(
+      markedPlan.planGeneratedAt
+    );
+    const materializedPath = await materializePlan(17, tempDir);
+    expect((await readPlanFile(materializedPath)).planGeneratedAt).toBe(markedPlan.planGeneratedAt);
+
+    await handleSetCommand(17, { planned: false }, globalOpts);
+
+    const clearedPlan = (await resolvePlanByNumericId(17, tempDir)).plan;
+    expect(clearedPlan.planGeneratedAt).toBeUndefined();
+    expect(getPlanByUuid(getDatabase(), markedPlan.uuid!)?.plan_generated_at).toBeNull();
+    expect((await readPlanFile(materializedPath)).planGeneratedAt).toBeUndefined();
+  });
+
+  test('clearing planned state keeps a plan with tasks planned', async () => {
+    await createTestPlan(18, {
+      planGeneratedAt: '2026-01-01T00:00:00.000Z',
+      tasks: [{ title: 'Follow up', description: '', done: false }],
+    });
+
+    await handleSetCommand(18, { planned: false }, globalOpts);
+
+    const plan = (await resolvePlanByNumericId(18, tempDir)).plan;
+    expect(plan.planGeneratedAt).toBeUndefined();
+    expect(plan.tasks).toHaveLength(1);
+    expect(logSpy).toHaveBeenCalledWith('This plan still counts as planned because it has tasks.');
   });
 
   test('should update note', async () => {

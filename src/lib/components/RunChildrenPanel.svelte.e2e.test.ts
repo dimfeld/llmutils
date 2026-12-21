@@ -78,6 +78,8 @@ function child(uuid: string, planId: number, overrides: Partial<ChildPlanSummary
     displayStatus: overrides.displayStatus ?? overrides.status ?? 'ready',
     taskCount: 4,
     doneTaskCount: 1,
+    planned: true,
+    simple: false,
     dependencies: [],
     ...overrides,
   } satisfies ChildPlanSummary;
@@ -112,6 +114,9 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     parentUuid: null,
     epic: true,
     simple: false,
+    planGeneratedAt: null,
+    planned: false,
+    runnable: false,
     createdAt: '2026-03-18T10:00:00.000Z',
     updatedAt: '2026-03-18T10:00:00.000Z',
     pullRequests: [],
@@ -198,6 +203,8 @@ describe('RunChildrenPanel', () => {
         title: 'No-task child',
         taskCount: 0,
         doneTaskCount: 0,
+        planned: false,
+        simple: false,
       }),
     ]);
 

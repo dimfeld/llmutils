@@ -25,6 +25,7 @@ import {
 } from '../plans.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
 import { checkAndMarkParentDone } from '../plans/parent_cascade.js';
+import { isPlanRunnable } from '../plans/plan_state_utils.js';
 import { resolveWritablePath } from '../plans/resolve_writable_path.js';
 import { ensureReferences } from '../utils/references.js';
 import { findPlanFileOnDiskAsync } from '../plans/find_plan_file.js';
@@ -54,6 +55,7 @@ export interface SetOptions {
   epic?: boolean;
   noEpic?: boolean;
   simple?: boolean;
+  planned?: boolean;
   details?: string;
   baseBranch?: string;
   noBaseBranch?: boolean;
@@ -82,9 +84,6 @@ export async function handleSetCommand(
     const outputPath = await resolveWritablePath(planRow, repoRoot);
 
     const plan = target.plan;
-    if (options.status === 'queued' && (plan.epic || !plan.tasks?.some((task) => !task.done))) {
-      throw new Error('Only a plan with unfinished tasks can be queued.');
-    }
     let modified = false;
     let oldParentIdToUpdate: number | undefined;
     let newParentIdToUpdate: number | undefined;
@@ -93,12 +92,6 @@ export async function handleSetCommand(
       plan.priority = options.priority;
       modified = true;
       log(`Updated priority to ${options.priority}`);
-    }
-
-    if (options.status) {
-      plan.status = options.status;
-      modified = true;
-      log(`Updated status to ${options.status}`);
     }
 
     if (options.dependsOn?.length) {
@@ -280,6 +273,39 @@ export async function handleSetCommand(
       plan.simple = options.simple;
       modified = true;
       log(`Set simple to ${options.simple}`);
+    }
+
+    if (options.planned !== undefined) {
+      if (options.planned) {
+        plan.planGeneratedAt = new Date().toISOString();
+        modified = true;
+        log('Marked plan as planned');
+      } else {
+        if (plan.planGeneratedAt !== undefined) {
+          delete plan.planGeneratedAt;
+          modified = true;
+        }
+        log('Cleared the planned mark');
+        if (plan.tasks?.length) {
+          log('This plan still counts as planned because it has tasks.');
+        }
+      }
+    }
+
+    if (options.status === 'queued') {
+      const hasTasks = (plan.tasks?.length ?? 0) > 0;
+      const hasUnfinishedTasks = plan.tasks?.some((task) => !task.done) ?? false;
+      if (plan.epic || !isPlanRunnable(plan) || (hasTasks && !hasUnfinishedTasks)) {
+        throw new Error(
+          'Only a non-epic plan that is planned or simple can be queued, and any tasks must have unfinished work.'
+        );
+      }
+    }
+
+    if (options.status) {
+      plan.status = options.status;
+      modified = true;
+      log(`Updated status to ${options.status}`);
     }
 
     if (options.details !== undefined) {

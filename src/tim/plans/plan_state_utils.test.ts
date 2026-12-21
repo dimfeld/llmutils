@@ -14,10 +14,64 @@ import {
   isReopenableCompletedStatus,
   isValidPlanStatus,
   normalizePlanStatus,
+  isPlanPlanned,
+  isPlanRunnable,
+  isPlannedFromParts,
+  isRunnableFromParts,
+  isPlanRowPlanned,
+  isPlanRowRunnable,
 } from './plan_state_utils.js';
 import type { PlanSchema } from '../planSchema.js';
 
 describe('plan state utilities', () => {
+  describe('planned and runnable state', () => {
+    test('plan helpers use the timestamp and legacy task fallback', () => {
+      expect(isPlanPlanned({ planGeneratedAt: '2026-01-01T00:00:00.000Z', tasks: [] })).toBe(true);
+      expect(isPlanPlanned({ tasks: [{ title: 'Legacy task', done: false }] })).toBe(true);
+      expect(isPlanPlanned({ tasks: [] })).toBe(false);
+      expect(isPlanPlanned({ planGeneratedAt: '', tasks: [] })).toBe(false);
+    });
+
+    test('simple plans are runnable without being planned', () => {
+      expect(isPlanRunnable({ tasks: [], simple: true })).toBe(true);
+      expect(isPlanPlanned({ tasks: [], simple: true })).toBe(false);
+      expect(
+        isPlanRunnable({
+          planGeneratedAt: '2026-01-01T00:00:00.000Z',
+          tasks: [],
+          simple: false,
+        })
+      ).toBe(true);
+      expect(
+        isPlanRunnable({ tasks: [{ title: 'Legacy task', done: false }], simple: false })
+      ).toBe(true);
+      expect(isPlanRunnable({ tasks: [], simple: false })).toBe(false);
+    });
+
+    test('parts helpers use the timestamp and legacy task fallback', () => {
+      expect(isPlannedFromParts('2026-01-01T00:00:00.000Z', 0)).toBe(true);
+      expect(isPlannedFromParts(null, 1)).toBe(true);
+      expect(isPlannedFromParts(undefined, 0)).toBe(false);
+      expect(isPlannedFromParts('', 0)).toBe(false);
+      expect(isRunnableFromParts('2026-01-01T00:00:00.000Z', 0, false)).toBe(true);
+      expect(isRunnableFromParts(null, 1, false)).toBe(true);
+      expect(isRunnableFromParts(undefined, 0, true)).toBe(true);
+      expect(isRunnableFromParts(undefined, 0, false)).toBe(false);
+    });
+
+    test('row helpers use the timestamp and legacy task fallback', () => {
+      expect(isPlanRowPlanned({ plan_generated_at: '2026-01-01T00:00:00.000Z' }, 0)).toBe(true);
+      expect(isPlanRowPlanned({ plan_generated_at: null }, 1)).toBe(true);
+      expect(isPlanRowPlanned({ plan_generated_at: null }, 0)).toBe(false);
+      expect(
+        isPlanRowRunnable({ plan_generated_at: '2026-01-01T00:00:00.000Z', simple: 0 }, 0)
+      ).toBe(true);
+      expect(isPlanRowRunnable({ plan_generated_at: null, simple: 0 }, 1)).toBe(true);
+      expect(isPlanRowRunnable({ plan_generated_at: null, simple: 1 }, 0)).toBe(true);
+      expect(isPlanRowRunnable({ plan_generated_at: null, simple: 0 }, 0)).toBe(false);
+    });
+  });
+
   describe('isPlanPending', () => {
     test('returns true for pending status', () => {
       const plan: PlanSchema = {

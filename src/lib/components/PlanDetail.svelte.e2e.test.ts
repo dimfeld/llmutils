@@ -125,6 +125,10 @@ function makePrStatusDetail(
 }
 
 function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
+  const tasks = overrides.tasks ?? [];
+  const simple = overrides.simple ?? false;
+  const planGeneratedAt = overrides.planGeneratedAt ?? null;
+  const planned = overrides.planned ?? Boolean(planGeneratedAt || tasks.length > 0);
   return {
     uuid: 'plan-1',
     projectId: 123,
@@ -138,7 +142,10 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     branch: 'feature/simple-plan',
     parentUuid: null,
     epic: false,
-    simple: false,
+    simple,
+    planGeneratedAt,
+    planned,
+    runnable: overrides.runnable ?? (planned || simple),
     createdAt: '2026-03-18T10:00:00.000Z',
     updatedAt: '2026-03-18T10:00:00.000Z',
     pullRequests: [],
@@ -153,7 +160,7 @@ function makePlanDetail(overrides: Partial<PlanDetail> = {}): PlanDetail {
     tags: [],
     dependencyUuids: [],
     note: null,
-    tasks: [],
+    tasks,
     taskCounts: { done: 0, total: 0 },
     reviewIssueCount: 0,
     dependencies: [],
@@ -332,7 +339,7 @@ describe('PlanDetail action selection', () => {
       .not.toBeInTheDocument();
   });
 
-  test('shows Run Agent without Generate for a taskless simple plan', async () => {
+  test('shows Run Agent and Generate for a taskless simple plan that is not planned', async () => {
     renderPlan(
       makePlanDetail({
         simple: true,
@@ -345,7 +352,41 @@ describe('PlanDetail action selection', () => {
     await expect.element(page.getByRole('button', { name: 'Run Agent' })).toBeInTheDocument();
     await expect
       .element(page.getByRole('button', { name: 'Generate', exact: true }))
+      .toBeInTheDocument();
+  });
+
+  test('shows Run Agent without Generate for a planned taskless plan', async () => {
+    renderPlan(
+      makePlanDetail({
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+        tasks: [],
+        taskCounts: { done: 0, total: 0 },
+        prStatuses: [],
+      })
+    );
+
+    await expect.element(page.getByRole('button', { name: 'Run Agent' })).toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', { name: 'Generate', exact: true }))
       .not.toBeInTheDocument();
+  });
+
+  test('shows only Generate for a taskless stub plan', async () => {
+    renderPlan(
+      makePlanDetail({
+        planned: false,
+        runnable: false,
+        simple: false,
+        tasks: [],
+        taskCounts: { done: 0, total: 0 },
+        prStatuses: [],
+      })
+    );
+
+    await expect
+      .element(page.getByRole('button', { name: 'Generate', exact: true }))
+      .toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Run Agent' })).not.toBeInTheDocument();
   });
 
   test('shows Run Agent as its own button for a simple plan with incomplete tasks', async () => {

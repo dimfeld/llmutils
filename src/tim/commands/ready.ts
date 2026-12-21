@@ -32,6 +32,7 @@ import type {
 import { isUnderEpic } from '../utils/hierarchy.js';
 import { normalizeTags } from '../utils/tags.js';
 import { listReadyPlansTool } from '../tools/index.js';
+import { isPlanPlanned } from '../plans/plan_state_utils.js';
 
 type ReadyPlan = PlanSchema & {
   /** Workspaces where the plan is active: locked, with `plan_id` naming the plan. */
@@ -51,6 +52,7 @@ interface ReadyCommandOptions {
   priority?: string;
   verbose?: boolean;
   user?: string;
+  planned?: boolean;
   hasTasks?: boolean;
   tag?: string[];
   epic?: number;
@@ -169,7 +171,9 @@ function displayListFormat(
     const taskCount = plan.tasks?.length || 0;
     const doneTasks = plan.tasks?.filter((t) => t.done).length || 0;
     const taskDisplay = doneTasks > 0 ? `${taskCount} (${doneTasks} done)` : `${taskCount}`;
-    const taskColor = taskCount === 0 ? chalk.red : chalk.green;
+    const planned = isPlanPlanned(plan);
+    log(`  Planned: ${planned ? chalk.green('yes') : chalk.red('no (needs generate)')}`);
+    const taskColor = taskCount === 0 && !planned ? chalk.red : chalk.green;
     log(taskColor(`  Tasks: ${taskDisplay}`));
 
     // Active workspace
@@ -320,7 +324,8 @@ async function displayJsonFormat(plans: ReadyPlan[], context: ReadyDisplayContex
       status: plan.status,
       taskCount: plan.tasks?.length || 0,
       completedTasks: plan.tasks?.filter((t) => t.done).length || 0,
-      needsGenerate: (plan.tasks?.length || 0) === 0,
+      planned: isPlanPlanned(plan),
+      needsGenerate: !isPlanPlanned(plan),
       dependencies: plan.dependencies || [],
       assignedTo: plan.assignedTo,
       filename:
@@ -405,8 +410,9 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
     );
   }
 
-  if (options.hasTasks) {
-    readyPlans = readyPlans.filter((plan) => (plan.tasks?.length ?? 0) > 0);
+  const plannedOnly = options.planned || options.hasTasks;
+  if (plannedOnly) {
+    readyPlans = readyPlans.filter(isPlanPlanned);
   }
 
   const desiredTags = normalizeTags(options.tag);
@@ -444,8 +450,8 @@ export async function handleReadyCommand(options: ReadyCommandOptions, command: 
       log(`No ready plans are assigned to user "${userFilter}".`);
     }
 
-    if (options.hasTasks) {
-      log('Try without --has-tasks to include plans without tasks defined.');
+    if (plannedOnly) {
+      log('Try without --planned to include plans that are not planned yet.');
     }
     return;
   }

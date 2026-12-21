@@ -14,13 +14,15 @@ import { AutoRunScheduler, selectPlansForAvailableSlots, selectQueuedPlans } fro
 import { SessionManager } from './session_manager.js';
 
 function plan(planId: number, overrides: Partial<AgentMultiPlan> = {}): AgentMultiPlan {
+  const taskCount = overrides.taskCount ?? 1;
   return {
     uuid: String(planId),
     planId,
     title: null,
     status: 'queued',
-    taskCount: 1,
+    taskCount,
     doneTaskCount: 0,
+    planned: taskCount > 0,
     dependencies: [],
     ...overrides,
   };
@@ -58,6 +60,19 @@ describe('automatic plan selection', () => {
     expect(
       selectQueuedPlans(plans, new Set(), new Set()).map((candidate) => candidate.planId)
     ).toEqual([3, 4]);
+  });
+
+  test('selects planned taskless plans and excludes taskless stubs and completed tasks', () => {
+    const plans = [
+      plan(1, { taskCount: 0, planned: true }),
+      plan(2, { taskCount: 0, planned: false }),
+      plan(3, { taskCount: 0, planned: false, simple: true }),
+      plan(4, { taskCount: 2, doneTaskCount: 2, planned: true }),
+    ];
+
+    expect(selectQueuedPlans(plans, new Set(), new Set()).map(({ planId }) => planId)).toEqual([
+      1, 3,
+    ]);
   });
 
   test('requires an explicit positive limit when enabled', () => {

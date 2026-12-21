@@ -109,5 +109,7 @@ describe('buildTriageBotPrompt', () => {
     expect(prompt).toContain('Prefer performance work.');
     expect(prompt).toContain('not mine');
     expect(prompt).toContain('bad key');
+    expect(prompt).toContain('`planned: false` means the plan is not planned yet');
+    expect(prompt).toContain('A plan with `simple: true` can start the agent without planning.');
   });
 });
