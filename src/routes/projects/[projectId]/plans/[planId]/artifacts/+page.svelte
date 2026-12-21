@@ -20,7 +20,7 @@
   } from '$lib/remote/proof_manual_checks.remote.js';
   import { canFixProofFailures } from '$lib/utils/proof_eligibility.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { invalidateAll } from '$app/navigation';
+  import { afterNavigate, invalidateAll } from '$app/navigation';
   import {
     createArtifactImageUrlResolver,
     createArtifactUrlResolver,
@@ -29,6 +29,15 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
+
+  let pageScroller: HTMLElement | undefined;
+
+  // The document body does not scroll. Focus the page scroller so that Home, End, Page Up, and
+  // Page Down work without a click first.
+  afterNavigate(({ from, to }) => {
+    if (from && from.url.pathname === to?.url.pathname) return;
+    pageScroller?.focus({ preventScroll: true });
+  });
 
   type ArtifactViewFile = PageData['artifacts'][number];
 
@@ -157,7 +166,13 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="flex h-full min-h-0 flex-col overflow-y-auto">
+<!-- Each scroll pane can get focus, so that a click in a pane sends the scroll keys to that pane. -->
+<div
+  bind:this={pageScroller}
+  tabindex="-1"
+  class="flex h-full min-h-0 flex-col overflow-y-auto focus:outline-none"
+  data-testid="proof-page-scroller"
+>
   <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
     <div class="min-w-0">
       <div class="mb-1 flex items-center gap-2">
@@ -240,7 +255,10 @@
     </div>
   {:else}
     <div class="grid h-[85vh] min-h-0 shrink-0 grid-cols-[18rem_minmax(0,1fr)]">
-      <aside class="min-h-0 overflow-y-auto border-r border-border bg-muted/20">
+      <aside
+        tabindex="-1"
+        class="min-h-0 overflow-y-auto border-r border-border bg-muted/20 focus:outline-none"
+      >
         <div
           class="border-b border-border px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
         >
@@ -281,7 +299,7 @@
             reportCollapsed ? 'grid-cols-1' : 'grid-cols-2',
           ]}
         >
-          <main class="min-h-0 overflow-y-auto bg-background">
+          <main tabindex="-1" class="min-h-0 overflow-y-auto bg-background focus:outline-none">
             {#if selectedArtifact}
               {@render artifactPane(
                 selectedArtifact,
@@ -294,7 +312,11 @@
           </main>
 
           {#if !reportCollapsed}
-            <section class="min-h-0 overflow-y-auto bg-muted/10">
+            <section
+              tabindex="-1"
+              aria-label="Report"
+              class="min-h-0 overflow-y-auto bg-muted/10 focus:outline-none"
+            >
               {#if reportArtifact}
                 {@render artifactPane(
                   reportArtifact,
@@ -307,7 +329,7 @@
           {/if}
         </div>
       {:else}
-        <main class="min-h-0 overflow-y-auto bg-background">
+        <main tabindex="-1" class="min-h-0 overflow-y-auto bg-background focus:outline-none">
           {#if selectedArtifact}
             {@render artifactPane(selectedArtifact, renderedMarkdown)}
           {/if}
