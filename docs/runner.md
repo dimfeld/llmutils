@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). Session launch on a remote host is separate work.
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)).
 
 ## Overview
 
@@ -193,17 +193,21 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 ### Protocol messages
 
-The relay adds these messages. The protocol version stays 1.
+The relay and the launch operation add these messages. The protocol version stays 1.
 
-| Message           | Direction        | Content                                                                                                                                          |
-| ----------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `session_open`    | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
-| `session_frame`   | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
-| `session_closed`  | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
-| `session_sync`    | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
-| `image_response`  | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
-| `session_command` | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
-| `image_request`   | server to runner | `requestId`, `imageId`.                                                                                                                          |
+| Message            | Direction        | Content                                                                                                                                          |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_open`     | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
+| `session_frame`    | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
+| `session_closed`   | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
+| `session_sync`     | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
+| `image_response`   | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
+| `launch_result`    | runner to server | `requestId`, `ok`, `earlyExit`, `cwd` (the resolved directory that the host used), or `error`.                                                   |
+| `directory_list`   | runner to server | `requestId`, `ok`, and `path` (the resolved parent directory) and `entries`, or `error`.                                                         |
+| `session_command`  | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
+| `image_request`    | server to runner | `requestId`, `imageId`.                                                                                                                          |
+| `launch_request`   | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
+| `list_directories` | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
 
 The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, and `notification_subscribers_changed`. The runner ignores other commands and logs a warning.
 
@@ -246,6 +250,49 @@ An image that a remote session shows is in the image cache of the remote machine
 - The **Run Agent** button is hidden for remote sessions. It would start the plan on the server machine.
 - The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again on the server while it runs on another host.
 - The session list and the session detail show a host badge for remote sessions only.
+
+## Launch
+
+The server can start a chat on a connected runner host. The web interface uses this for the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
+
+- A **project chat** (trunk chat) in the primary workspace of a project. The server sends the repository ID of the project, because a server project ID has no meaning on the host. The runner finds the project in its local DB and uses its primary workspace.
+- A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
+
+Plan chats, PR chats, and plan commands always start on the server.
+
+### Allowed commands only
+
+The `launch` field of `launch_request` is a launch spec (`chatLaunchSpecSchema` in `src/tim/launch/launch_request.ts`). It is a discriminated union on `kind`. The only kind now is `chat`, with `target`, `chatId`, `prompt`, `executor`, `model`, and `title`.
+
+- The spec has no argv, no shell text, and no environment values. The runner builds the `tim chat` argv from the fields (`buildChatLaunchArgs()`) and builds the environment itself.
+- The runner validates the spec. An unknown `kind`, an unknown executor, or a field that is not valid gives `launch_result` with `ok: false` and a clear error. No process starts. Extra fields have no effect.
+- The runner uses its own `tim` executable and its own config.
+
+### Request ID and retries
+
+The request ID of a launch is the chat ID. The runner keeps the request IDs of the last 10 minutes (`RunnerLaunchHandler`, `src/tim/runner/launch_handler.ts`). A request ID that is in progress or finished does not start a second process. The runner sends the same result again.
+
+The server keeps each launch pending (`RemoteLaunchClient`, `src/lib/server/remote_launch.ts`):
+
+- When the host connection drops, the launch stays pending. When the runner connects again, the server sends the same `launch_request` again. The dedup on the runner makes sure that only one chat starts.
+- The server waits up to 60 seconds in total. Then the launch fails with "The host did not answer the launch request. The chat may have started on the host."
+- When the host is removed or revoked, the launch fails at once.
+- The server refuses a launch on a host that is offline, revoked, or not registered, before it sends anything.
+
+### Errors
+
+When the start fails on the host (project not on the host, directory missing, or `tim chat` exits early), `launch_result` has `ok: false` and the error. For an early exit, the error contains the startup log. The web interface shows the error as `Host <name>: <error>`.
+
+### Directory listing
+
+The directory field of the New Chat dialog has autocomplete. For a runner host, the server sends `list_directories` with the text in the field, and the runner answers with `directory_list`. The server and the runner use the same function (`listDirectories()` in `src/tim/launch/list_directories.ts`):
+
+- The runner expands a leading `~`. The text up to and including the last `/` is the parent directory, and the rest is the start of the name. The parent must be an absolute path.
+- The answer has only subdirectories of the parent (symlinks to directories are included) whose names start with the partial name. Dot-directories show only when the partial name starts with `.`. The entries are sorted by name. The maximum is 200 entries.
+- A missing or unreadable parent gives `ok: false` with the error.
+- There is no root limit. Only the authenticated server can send the request.
+
+The server waits up to 5 seconds and does not send the request again after a reconnect. On a timeout or an offline host, the web interface shows no suggestions.
 
 ## Fatal errors
 
@@ -371,3 +418,7 @@ sudo loginctl enable-linger "$USER"
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
+- Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
+- Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
+- Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
+- New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

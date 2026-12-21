@@ -19,8 +19,10 @@ import {
   parseRunnerToServerMessage,
   RUNNER_CLOSE_CODES,
   RUNNER_PROTOCOL_VERSION,
+  type DirectoryListMessage,
   type HelloMessage,
   type ImageResponseMessage,
+  type LaunchResultMessage,
   type RunnerErrorCode,
   type ServerToRunnerMessage,
   type SessionClosedMessage,
@@ -55,6 +57,21 @@ export type RunnerSessionMessage =
 export interface RunnerSessionHandler {
   /** A session message from the current, ready connection of a host. */
   handleSessionMessage(hostId: string, message: RunnerSessionMessage): void;
+  /** The current connection of a host closed. Not called for a connection that was replaced. */
+  handleHostDisconnected(hostId: string): void;
+  /** The host was revoked or removed. */
+  handleHostRemoved(hostId: string): void;
+}
+
+/** Runner answers to launch and directory listing requests. */
+export type RunnerLaunchMessage = LaunchResultMessage | DirectoryListMessage;
+
+/** Receives the answers to launch requests, and the host events that pending requests need. */
+export interface RunnerLaunchResponseHandler {
+  /** An answer from the current, ready connection of a host. */
+  handleLaunchMessage(hostId: string, message: RunnerLaunchMessage): void;
+  /** A connection of the host became ready (after `hello` and `welcome`). */
+  handleHostReady(hostId: string): void;
   /** The current connection of a host closed. Not called for a connection that was replaced. */
   handleHostDisconnected(hostId: string): void;
   /** The host was revoked or removed. */
@@ -118,6 +135,7 @@ export class RunnerHub {
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private serverHostId: string | null = null;
   private sessionHandler: RunnerSessionHandler | null = null;
+  private launchHandler: RunnerLaunchResponseHandler | null = null;
 
   constructor(
     private readonly db: Database,
@@ -165,6 +183,10 @@ export class RunnerHub {
 
   setSessionHandler(handler: RunnerSessionHandler | null): void {
     this.sessionHandler = handler;
+  }
+
+  setLaunchHandler(handler: RunnerLaunchResponseHandler | null): void {
+    this.launchHandler = handler;
   }
 
   /**
@@ -311,6 +333,13 @@ export class RunnerHub {
         }
         this.sessionHandler?.handleSessionMessage(connection.hostId, message);
         return;
+      case 'launch_result':
+      case 'directory_list':
+        if (this.connections.get(connection.hostId) !== connection) {
+          return;
+        }
+        this.launchHandler?.handleLaunchMessage(connection.hostId, message);
+        return;
     }
   }
 
@@ -325,6 +354,11 @@ export class RunnerHub {
         this.sessionHandler?.handleHostDisconnected(connection.hostId);
       } catch (err) {
         console.warn('[runner_hub] Session handler failed for a host disconnect', err);
+      }
+      try {
+        this.launchHandler?.handleHostDisconnected(connection.hostId);
+      } catch (err) {
+        console.warn('[runner_hub] Launch handler failed for a host disconnect', err);
       }
     }
   }
@@ -469,6 +503,11 @@ export class RunnerHub {
     });
     console.log(`[runner_hub] Host ${connection.hostId} connected`);
     this.notify(connection.hostId);
+    try {
+      this.launchHandler?.handleHostReady(connection.hostId);
+    } catch (err) {
+      console.warn('[runner_hub] Launch handler failed for a ready host', err);
+    }
   }
 
   private refuseRevoked(socket: RunnerSocket, hostId: string): void {
@@ -525,6 +564,11 @@ export class RunnerHub {
       this.sessionHandler?.handleHostRemoved(hostId);
     } catch (err) {
       console.warn('[runner_hub] Session handler failed for a removed host', err);
+    }
+    try {
+      this.launchHandler?.handleHostRemoved(hostId);
+    } catch (err) {
+      console.warn('[runner_hub] Launch handler failed for a removed host', err);
     }
   }
 

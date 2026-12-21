@@ -7,7 +7,24 @@
   import { Input } from '$lib/components/ui/input/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
+  import type { ChatLaunchHost } from '$lib/types/chat_launch.js';
+  import DirectoryInput from './DirectoryInput.svelte';
   import OptionRowButton from './OptionRowButton.svelte';
+
+  /** Where a new chat runs. Only the new-chat dialog (with `launch`) gives a placement. */
+  export interface ChatPlacement {
+    hostId: string | null;
+    /** Set in directory mode: a chat without a project in this directory. */
+    directory?: string;
+  }
+
+  export interface ChatLaunchChoices {
+    hosts: ChatLaunchHost[];
+    /** True when a project chat is possible: the dialog was opened in a project. */
+    hasProject: boolean;
+  }
+
+  const LAST_HOST_STORAGE_KEY = 'tim:chat-launch-host';
 
   let {
     open,
@@ -17,6 +34,7 @@
     onselect,
     title = 'Start Chat Session',
     modelOnly = false,
+    launch = undefined,
   }: {
     open: boolean;
     options: ChatExecutorOption[];
@@ -31,12 +49,59 @@
     onselect: (
       option: ChatExecutorOption,
       initialPrompt: string | undefined,
-      sessionTitle: string | undefined
+      sessionTitle: string | undefined,
+      placement?: ChatPlacement
     ) => void;
     title?: string;
     /** Hide the text fields, for a chat whose first message and title are fixed. */
     modelOnly?: boolean;
+    /**
+     * Show the host selector and the project/directory mode, for a new chat. Other chats (plan,
+     * PR, inbox, correct) do not set this and always start on the server.
+     */
+    launch?: ChatLaunchChoices;
   } = $props();
+
+  let hasProject = $derived(launch?.hasProject ?? false);
+  // Writable: the user switches the mode. It resets when the dialog moves to or from a project.
+  let mode = $derived<'project' | 'directory'>(hasProject ? 'project' : 'directory');
+  let directory = $state('');
+  let launchError = $state<string | null>(null);
+  let chosenHostId = $state<string | null | undefined>(readLastHost());
+
+  function readLastHost(): string | null | undefined {
+    if (typeof localStorage === 'undefined') return undefined;
+    const stored = localStorage.getItem(LAST_HOST_STORAGE_KEY);
+    return stored === null ? undefined : stored === '' ? null : stored;
+  }
+
+  function hostUsable(host: ChatLaunchHost): boolean {
+    return mode === 'project' ? host.projectAvailable : host.available;
+  }
+
+  function hostReason(host: ChatLaunchHost): string | undefined {
+    return mode === 'project'
+      ? (host.unavailableReason ?? host.projectUnavailableReason)
+      : host.unavailableReason;
+  }
+
+  function hostValue(hostId: string | null): string {
+    return hostId ?? '';
+  }
+
+  // The chosen host, or the first usable host (the server) when it cannot be used in this mode.
+  let selectedHost = $derived.by((): ChatLaunchHost | null => {
+    if (!launch) return null;
+    const chosen = launch.hosts.find((host) => host.hostId === chosenHostId);
+    if (chosen && hostUsable(chosen)) return chosen;
+    return launch.hosts.find(hostUsable) ?? null;
+  });
+
+  function chooseHost(value: string): void {
+    chosenHostId = value === '' ? null : value;
+    launchError = null;
+    localStorage.setItem(LAST_HOST_STORAGE_KEY, value);
+  }
 
   let initialPrompt = $state('');
   let sessionTitle = $state('');
@@ -48,6 +113,7 @@
       untrack(() => {
         initialPrompt = '';
         sessionTitle = '';
+        launchError = null;
       });
     }
   });
@@ -59,7 +125,28 @@
   function select(option: ChatExecutorOption): void {
     // The content stays mounted during the close animation. Do not start a second chat from it.
     if (!open) return;
-    onselect(option, initialPrompt.trim() || undefined, sessionTitle.trim() || undefined);
+    let placement: ChatPlacement | undefined;
+    if (launch) {
+      if (!selectedHost) {
+        launchError = mode === 'project' ? 'No host has this project.' : 'No host is available.';
+        return;
+      }
+      const dir = directory.trim();
+      if (mode === 'directory' && !dir) {
+        launchError = 'Enter a directory.';
+        return;
+      }
+      placement = {
+        hostId: selectedHost.hostId,
+        ...(mode === 'directory' ? { directory: dir } : {}),
+      };
+    }
+    onselect(
+      option,
+      initialPrompt.trim() || undefined,
+      sessionTitle.trim() || undefined,
+      placement
+    );
   }
 
   interface OptionGroup {
@@ -99,6 +186,57 @@
     return executor === ClaudeCodeExecutorName ? 'bg-orange-500' : 'bg-sky-500';
   }
 </script>
+
+{#snippet launchControls(choices: ChatLaunchChoices)}
+  <div class="flex flex-col gap-2">
+    {#if choices.hasProject}
+      <div role="group" aria-label="Chat location" class="flex gap-1">
+        {#each [{ value: 'project', label: 'This project' }, { value: 'directory', label: 'A directory' }] as const as item (item.value)}
+          <button
+            type="button"
+            aria-pressed={mode === item.value}
+            onclick={() => {
+              mode = item.value;
+              launchError = null;
+            }}
+            class={[
+              'rounded-md border px-2 py-1 text-sm transition-colors',
+              mode === item.value
+                ? 'border-primary bg-accent font-medium text-foreground'
+                : 'border-border text-muted-foreground hover:bg-accent',
+            ]}
+          >
+            {item.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if choices.hosts.length > 1}
+      <label class="flex items-center gap-2 text-sm text-muted-foreground">
+        Host
+        <select
+          aria-label="Host"
+          class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+          value={hostValue(selectedHost?.hostId ?? null)}
+          onchange={(event) => chooseHost(event.currentTarget.value)}
+        >
+          {#each choices.hosts as host (host.hostId)}
+            {@const reason = hostUsable(host) ? undefined : hostReason(host)}
+            <option value={hostValue(host.hostId)} disabled={!hostUsable(host)}>
+              {host.name}{host.kind === 'server' ? ' (server)' : ''}{reason ? ` — ${reason}` : ''}
+            </option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    {#if mode === 'directory'}
+      <DirectoryInput hostId={selectedHost?.hostId ?? null} bind:value={directory} />
+    {/if}
+    {#if launchError}
+      <p role="alert" class="text-sm text-red-600 dark:text-red-400">{launchError}</p>
+    {/if}
+  </div>
+{/snippet}
 
 <Dialog.Root {open} {onOpenChange}>
   <Dialog.Content
@@ -153,6 +291,9 @@
         </nav>
       {/if}
       <div class="flex min-w-0 flex-1 flex-col gap-3">
+        {#if launch}
+          {@render launchControls(launch)}
+        {/if}
         {#if !modelOnly}
           <Input
             bind:value={sessionTitle}

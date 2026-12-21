@@ -4,9 +4,10 @@ import { render } from 'vitest-browser-svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { goto } from '$app/navigation';
-import { getTrunkChatOptions, startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
+import { getChatLaunchOptions, startChatOnHost } from '$lib/remote/chat_launch.remote.js';
+import type { ChatLaunchHost } from '$lib/types/chat_launch.js';
 import type { SessionData } from '$lib/types/session.js';
-import TrunkChatButton from './TrunkChatButton.svelte';
+import NewChatButton from './NewChatButton.svelte';
 
 const sessions = {
   sessions: new SvelteMap<string, Partial<SessionData>>(),
@@ -17,30 +18,51 @@ const sessions = {
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
-  getTrunkChatOptions: vi.fn(),
-  startTrunkChat: vi.fn(),
+vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+  getChatLaunchOptions: vi.fn(),
+  startChatOnHost: vi.fn(),
+  listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
+  getRecentDirectories: vi.fn(async () => []),
 }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
 vi.mock('$lib/stores/session_state.svelte.js', () => ({ useSessionManager: () => sessions }));
 
-const button = page.getByRole('button', { name: 'Trunk Chat' });
+const button = page.getByRole('button', { name: 'New Chat' });
+
+function host(overrides: Partial<ChatLaunchHost> & { hostId: string }): ChatLaunchHost {
+  return {
+    name: overrides.hostId,
+    kind: 'runner',
+    available: true,
+    projectAvailable: true,
+    ...overrides,
+  };
+}
+
+let hosts: ChatLaunchHost[];
 
 beforeEach(() => {
   vi.clearAllMocks();
   sessions.sessions.clear();
-  vi.mocked(startTrunkChat).mockResolvedValue({ status: 'started', chatId: 'chat-1' });
-  vi.mocked(getTrunkChatOptions).mockImplementation(
+  localStorage.clear();
+  hosts = [host({ hostId: 'server-node', name: 'server', kind: 'server' })];
+  vi.mocked(startChatOnHost).mockResolvedValue({
+    status: 'started',
+    chatId: 'chat-1',
+    hostId: 'server-node',
+  });
+  vi.mocked(getChatLaunchOptions).mockImplementation(
     ({ projectId }) =>
       ({
         current: {
-          available: projectId !== 9,
-          chatExecutorOptions: [{ executor: 'claude-code', model: `model-${projectId}` }],
+          hosts,
+          chatExecutorOptions: [{ executor: 'claude-code', model: `model-${projectId ?? 'all'}` }],
           chatPrompts: [],
         },
-      }) as unknown as ReturnType<typeof getTrunkChatOptions>
+      }) as unknown as ReturnType<typeof getChatLaunchOptions>
   );
 });
 
@@ -64,21 +86,34 @@ function addSession(): void {
   } as unknown as Partial<SessionData>);
 }
 
-describe('TrunkChatButton', () => {
+describe('NewChatButton', () => {
   test('starts a chat in the project and opens its session', async () => {
-    render(TrunkChatButton, { props: { projectId: '7' } });
+    render(NewChatButton, { props: { projectId: '7' } });
     await button.click();
     await page.getByRole('button', { name: /^model-7/ }).click();
-    expect(startTrunkChat).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7, model: 'model-7' })
+    expect(startChatOnHost).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: 'server-node', projectId: 7, model: 'model-7' })
     );
+    expect(vi.mocked(startChatOnHost).mock.calls[0][0]).not.toHaveProperty('directory');
     await expect.element(page.getByRole('status')).toBeVisible();
     addSession();
     await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/projects/7/sessions/conn-1'));
   });
 
+  test('shows the error from the host when the start fails', async () => {
+    vi.mocked(startChatOnHost).mockRejectedValue(
+      new Error('Host laptop: Directory /nope does not exist.')
+    );
+    render(NewChatButton, { props: { projectId: '7' } });
+    await button.click();
+    await page.getByRole('button', { name: /^model-7/ }).click();
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('Host laptop: Directory /nope does not exist.');
+  });
+
   test('opens the dialog with Alt+T, also from a text field', async () => {
-    render(TrunkChatButton, { props: { projectId: '7' } });
+    render(NewChatButton, { props: { projectId: '7' } });
     await expect.element(button).toBeVisible();
     const input = document.body.appendChild(document.createElement('input'));
     try {
@@ -92,7 +127,7 @@ describe('TrunkChatButton', () => {
   });
 
   test('ignores Alt+T in a terminal, behind a modal, and with other modifiers', async () => {
-    render(TrunkChatButton, { props: { projectId: '7' } });
+    render(NewChatButton, { props: { projectId: '7' } });
     await expect.element(button).toBeVisible();
     const element = document.body.appendChild(document.createElement('div'));
     try {
@@ -117,26 +152,35 @@ describe('TrunkChatButton', () => {
     expect(page.getByRole('dialog').elements()).toHaveLength(0);
   });
 
-  test('ignores Alt+T when the project has no trunk chat', async () => {
-    const { rerender } = render(TrunkChatButton, { props: { projectId: '7' } });
-    await expect.element(button).toBeVisible();
-    await rerender({ projectId: 'all' });
-    expect(pressAltT()).toBe(false);
-    expect(page.getByRole('dialog').elements()).toHaveLength(0);
-  });
-
-  test('shows no button for all projects or without a primary workspace', async () => {
-    const { rerender } = render(TrunkChatButton, { props: { projectId: 'all' } });
-    expect(button.elements()).toHaveLength(0);
-    expect(getTrunkChatOptions).not.toHaveBeenCalled();
-    await rerender({ projectId: '9' });
-    expect(button.elements()).toHaveLength(0);
-    await rerender({ projectId: '7' });
-    await expect.element(button).toBeVisible();
+  test('on all projects, starts a directory chat and opens it without a project', async () => {
+    hosts = [
+      host({ hostId: 'server-node', name: 'server', kind: 'server', projectAvailable: false }),
+      host({ hostId: 'laptop', projectAvailable: false }),
+    ];
+    vi.mocked(startChatOnHost).mockResolvedValue({
+      status: 'started',
+      chatId: 'chat-1',
+      hostId: 'laptop',
+    });
+    render(NewChatButton, { props: { projectId: 'all' } });
+    await button.click();
+    expect(getChatLaunchOptions).toHaveBeenCalledWith({ projectId: undefined });
+    // There is no project, so there is no mode choice.
+    expect(page.getByRole('button', { name: 'This project' }).elements()).toHaveLength(0);
+    await page.getByRole('combobox', { name: 'Host' }).selectOptions('laptop');
+    await page.getByRole('combobox', { name: 'Directory' }).fill('/Users/me/notes');
+    await page.getByRole('button', { name: /^model-all/ }).click();
+    expect(startChatOnHost).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: 'laptop', directory: '/Users/me/notes' })
+    );
+    expect(vi.mocked(startChatOnHost).mock.calls[0][0]).not.toHaveProperty('projectId');
+    expect(localStorage.getItem('tim:chat-launch-host')).toBe('laptop');
+    addSession();
+    await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/projects/all/sessions/conn-1'));
   });
 
   test('does not open a starting chat after the user goes to a different project', async () => {
-    const { rerender } = render(TrunkChatButton, { props: { projectId: '7' } });
+    const { rerender } = render(NewChatButton, { props: { projectId: '7' } });
     await button.click();
     await page.getByRole('button', { name: /^model-7/ }).click();
     await expect.element(page.getByRole('status')).toBeVisible();

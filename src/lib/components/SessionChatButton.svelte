@@ -5,18 +5,28 @@
   import { startCorrectReview } from '$lib/remote/correct.remote.js';
   import { startChat } from '$lib/remote/plan_actions.remote.js';
   import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
+  import { startChatOnHost } from '$lib/remote/chat_launch.remote.js';
   import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
   import { Button, type ButtonVariant } from '$lib/components/ui/button/index.js';
-  import ChatOptionsDialog from './ChatOptionsDialog.svelte';
+  import ChatOptionsDialog, {
+    type ChatLaunchChoices,
+    type ChatPlacement,
+  } from './ChatOptionsDialog.svelte';
 
   export type ChatTarget =
     | { planUuid: string }
     | { projectId: string; prNumber: number }
+    /** A trunk chat of the project on the server. */
     | { projectId: string; trunkChat: true }
+    /**
+     * A new chat from the app bar: a trunk chat of the project, or a chat without a project in a
+     * directory, on the server or on a runner host. `projectId` is `all` outside a project.
+     */
+    | { projectId: string; newChat: true }
     /** A Boardflow inbox thread. The server adds its context and chooses the branch. */
     | { projectId: string; inboxThreadId: number; draftReply?: string }
     /** A review of the latest `tim correct` report. The server builds the first message. */
@@ -33,6 +43,7 @@
     label = undefined,
     dialogTitle = undefined,
     buildInitialPrompt = undefined,
+    launch = undefined,
   }: {
     target: ChatTarget;
     returnTo?: string;
@@ -52,27 +63,37 @@
      * the item that the chat is about.
      */
     buildInitialPrompt?: (request: string | undefined) => string;
+    /** The hosts for a `newChat` target. */
+    launch?: ChatLaunchChoices;
   } = $props();
 
   let subject = $derived(
     'planUuid' in target
       ? 'plan'
-      : 'trunkChat' in target
-        ? 'trunk'
-        : 'inboxThreadId' in target
-          ? 'thread'
-          : 'correctReview' in target
-            ? 'report'
-            : 'PR'
+      : 'newChat' in target
+        ? 'new'
+        : 'trunkChat' in target
+          ? 'trunk'
+          : 'inboxThreadId' in target
+            ? 'thread'
+            : 'correctReview' in target
+              ? 'report'
+              : 'PR'
   );
-  let buttonLabel = $derived(label ?? (subject === 'trunk' ? 'Trunk chat' : 'Chat'));
+  let buttonLabel = $derived(
+    label ?? (subject === 'new' ? 'New chat' : subject === 'trunk' ? 'Trunk chat' : 'Chat')
+  );
   const sessions = useSessionManager();
   const windows = useSessionWindows();
   let chatDialogOpen = $state(false);
   let startingChat = $state(false);
-  let pending = $state<{ planUuid: string } | { prUrl: string } | { projectChatId: string } | null>(
-    null
-  );
+  let pending = $state<
+    | { planUuid: string }
+    | { prUrl: string }
+    /** `projectRoute` is the project of the session page, when it differs from the target. */
+    | { projectChatId: string; projectRoute?: string }
+    | null
+  >(null);
   let error = $state<string | null>(null);
 
   $effect(() => {
@@ -88,7 +109,10 @@
             : sessions.sessionsByPrUrl.get(pendingTarget.prUrl)
           )?.find((candidate) => candidate.status === 'active');
     if (session) {
-      showSession(session.connectionId);
+      showSession(
+        session.connectionId,
+        'projectRoute' in pendingTarget ? pendingTarget.projectRoute : undefined
+      );
       pending = null;
     }
   });
@@ -101,18 +125,20 @@
   }
 
   // Plan and PR chats open in a floating window. The other chats open as a full session page.
-  function showSession(connectionId: string): void {
+  function showSession(connectionId: string, projectRoute?: string): void {
     if ('planUuid' in target || 'prNumber' in target) {
       windows?.open(connectionId);
     } else {
-      void goto(`/projects/${target.projectId}/sessions/${encodeURIComponent(connectionId)}`);
+      const project = projectRoute ?? target.projectId;
+      void goto(`/projects/${project}/sessions/${encodeURIComponent(connectionId)}`);
     }
   }
 
   async function start(
     option: ChatExecutorOption,
     initialPrompt: string | undefined,
-    title: string | undefined
+    title: string | undefined,
+    placement?: ChatPlacement
   ): Promise<void> {
     chatDialogOpen = false;
     startingChat = true;
@@ -122,48 +148,58 @@
     }
     try {
       const launchTarget = target;
+      const directory = placement?.directory;
       const result =
-        'trunkChat' in launchTarget
-          ? await startTrunkChat({
-              projectId: Number(launchTarget.projectId),
+        'newChat' in launchTarget
+          ? await startChatOnHost({
+              hostId: placement?.hostId ?? null,
+              ...(directory ? { directory } : { projectId: Number(launchTarget.projectId) }),
               executor: option.executor,
               model: option.model,
               initialPrompt,
               title,
             })
-          : 'inboxThreadId' in launchTarget
-            ? await startBoardflowInboxChat({
-                threadId: launchTarget.inboxThreadId,
+          : 'trunkChat' in launchTarget
+            ? await startTrunkChat({
+                projectId: Number(launchTarget.projectId),
                 executor: option.executor,
                 model: option.model,
                 initialPrompt,
                 title,
-                draftReply: launchTarget.draftReply,
               })
-            : 'correctReview' in launchTarget
-              ? await startCorrectReview({
-                  projectId: Number(launchTarget.projectId),
+            : 'inboxThreadId' in launchTarget
+              ? await startBoardflowInboxChat({
+                  threadId: launchTarget.inboxThreadId,
                   executor: option.executor,
                   model: option.model,
+                  initialPrompt,
+                  title,
+                  draftReply: launchTarget.draftReply,
                 })
-              : 'planUuid' in launchTarget
-                ? await startChat({
-                    planUuid: launchTarget.planUuid,
-                    executor: option.executor,
-                    model: option.model,
-                    initialPrompt,
-                    returnTo,
-                    title,
-                  })
-                : await startPrChat({
+              : 'correctReview' in launchTarget
+                ? await startCorrectReview({
                     projectId: Number(launchTarget.projectId),
-                    prNumber: launchTarget.prNumber,
                     executor: option.executor,
                     model: option.model,
-                    initialPrompt,
-                    returnTo,
-                    title,
-                  });
+                  })
+                : 'planUuid' in launchTarget
+                  ? await startChat({
+                      planUuid: launchTarget.planUuid,
+                      executor: option.executor,
+                      model: option.model,
+                      initialPrompt,
+                      returnTo,
+                      title,
+                    })
+                  : await startPrChat({
+                      projectId: Number(launchTarget.projectId),
+                      prNumber: launchTarget.prNumber,
+                      executor: option.executor,
+                      model: option.model,
+                      initialPrompt,
+                      returnTo,
+                      title,
+                    });
       if (result.status === 'nothing_to_review') {
         error = result.message;
       } else if (result.status === 'already_running') {
@@ -172,7 +208,8 @@
       } else {
         pending =
           'chatId' in result
-            ? { projectChatId: result.chatId }
+            ? // A chat without a project has no project page.
+              { projectChatId: result.chatId, ...(directory ? { projectRoute: 'all' } : {}) }
             : 'planUuid' in launchTarget
               ? { planUuid: launchTarget.planUuid }
               : 'prUrl' in result
@@ -196,8 +233,12 @@
       title={buttonTitle}
       onclick={openDialog}
       disabled={startingChat}
-      aria-label={label ?? (subject === 'trunk' ? 'Start trunk chat' : `Chat with ${subject}`)}
-      >{buttonLabel}</Button
+      aria-label={label ??
+        (subject === 'new'
+          ? 'Start a new chat'
+          : subject === 'trunk'
+            ? 'Start trunk chat'
+            : `Chat with ${subject}`)}>{buttonLabel}</Button
     >
     {#if startingChat}
       <span role="status" class="text-sm text-muted-foreground">Starting chat…</span>
@@ -212,7 +253,9 @@
     options={chatExecutorOptions}
     prompts={chatPrompts}
     modelOnly={subject === 'report'}
-    title={dialogTitle ?? (subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
+    title={dialogTitle ??
+      (subject === 'new' ? 'Start Chat' : subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
+    {launch}
     onOpenChange={(open) => (chatDialogOpen = open)}
     onselect={start}
   />

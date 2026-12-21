@@ -1070,7 +1070,7 @@ program
   )
   .option(
     '--project-chat-id <id>',
-    'Session ID for a --trunk or --branch chat that the web interface starts'
+    'Session ID for a chat that the web interface starts. Without --trunk or --branch, the chat runs in the current directory'
   )
   .option('--title <title>', 'Custom title for the chat session in the web interface')
   .option('--trunk', 'Run the chat in an auto-selected workspace on the trunk branch')

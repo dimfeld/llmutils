@@ -174,6 +174,32 @@ export const imageResponseMessageSchema = z.object({
   error: z.string().optional(),
 });
 
+/** The answer to a `launch_request`. The envelope `requestId` is required here. */
+export const launchResultMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('launch_result'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  /** True when the process exited with code 0 during the startup window. */
+  earlyExit: z.boolean().optional(),
+  /** The resolved directory that the host used for the launch. */
+  cwd: z.string().optional(),
+  error: z.string().optional(),
+});
+
+/** The answer to a `list_directories` request. The envelope `requestId` is required here. */
+export const directoryListMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('directory_list'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  /** The resolved parent directory of the entries. */
+  path: z.string().optional(),
+  /** Names of the matching subdirectories. */
+  entries: z.array(z.string()).optional(),
+  error: z.string().optional(),
+});
+
 // Server → runner
 
 export const welcomeMessageSchema = z.object({
@@ -218,6 +244,27 @@ export const imageRequestMessageSchema = z.object({
   imageId: z.string().min(1),
 });
 
+/**
+ * Asks the runner to start a session. The `launch` spec is not validated here: the runner
+ * validates it with `executeLaunch()` and answers an invalid spec with `ok: false` and a clear
+ * error, instead of dropping the whole message. The envelope `requestId` is required here; a
+ * request ID that the runner saw recently does not start a second process.
+ */
+export const launchRequestMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('launch_request'),
+  requestId: z.string().min(1),
+  launch: z.unknown(),
+});
+
+/** Asks the runner for the subdirectories that match a partial path. */
+export const listDirectoriesMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('list_directories'),
+  requestId: z.string().min(1),
+  path: z.string(),
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -227,6 +274,8 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   sessionClosedMessageSchema,
   sessionSyncMessageSchema,
   imageResponseMessageSchema,
+  launchResultMessageSchema,
+  directoryListMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -236,6 +285,8 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   requestReportMessageSchema,
   sessionCommandMessageSchema,
   imageRequestMessageSchema,
+  launchRequestMessageSchema,
+  listDirectoriesMessageSchema,
 ]);
 
 /**
@@ -270,6 +321,10 @@ export type SessionSyncMessage = z.infer<typeof sessionSyncMessageSchema>;
 export type ImageResponseMessage = z.infer<typeof imageResponseMessageSchema>;
 export type SessionCommandMessage = z.infer<typeof sessionCommandMessageSchema>;
 export type ImageRequestMessage = z.infer<typeof imageRequestMessageSchema>;
+export type LaunchResultMessage = z.infer<typeof launchResultMessageSchema>;
+export type DirectoryListMessage = z.infer<typeof directoryListMessageSchema>;
+export type LaunchRequestMessage = z.infer<typeof launchRequestMessageSchema>;
+export type ListDirectoriesMessage = z.infer<typeof listDirectoriesMessageSchema>;
 
 export type RunnerToServerMessage = z.infer<typeof runnerToServerMessageSchema>;
 export type ServerToRunnerMessage = z.infer<typeof serverToRunnerMessageSchema>;

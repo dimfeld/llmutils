@@ -13,6 +13,7 @@ import type { ScheduledTaskRunner } from './scheduled_tasks.js';
 import type { OperationLogPruner } from '$tim/sync/retention.js';
 import type { RunnerHub } from './runner_hub.js';
 import type { RemoteSessionRelay } from './remote_sessions.js';
+import type { RemoteLaunchClient } from './remote_launch.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -47,6 +48,7 @@ interface SessionContextState {
   operationLogPruner: OperationLogPruner | null;
   runnerHub: RunnerHub | null;
   remoteSessionRelay: RemoteSessionRelay | null;
+  remoteLaunchClient: RemoteLaunchClient | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -76,6 +78,7 @@ function getState(): SessionContextState {
     operationLogPruner: null,
     runnerHub: null,
     remoteSessionRelay: null,
+    remoteLaunchClient: null,
     initPromise: null,
   };
 
@@ -232,6 +235,15 @@ export function getRemoteSessionRelay(): RemoteSessionRelay | null {
 
 export function setRemoteSessionRelay(relay: RemoteSessionRelay | null): void {
   getState().remoteSessionRelay = relay;
+}
+
+/** Sends launch and directory listing requests to runner hosts. Set together with the hub. */
+export function getRemoteLaunchClient(): RemoteLaunchClient | null {
+  return getState().remoteLaunchClient ?? null;
+}
+
+export function setRemoteLaunchClient(client: RemoteLaunchClient | null): void {
+  getState().remoteLaunchClient = client;
 }
 
 export function getSessionInitPromise(): Promise<SessionManager> | null {

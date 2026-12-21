@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 import { hashToken } from '../../common/token_hash.js';
 import { HOST_ID_PATTERN, runnerReportSchema, type RunnerReport } from '../runner/protocol.js';
+import { deleteRecentDirectoriesForHost } from './recent_directory.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -191,6 +192,7 @@ export function deleteHost(db: Database, hostId: string): boolean {
         throw new Error('The server host cannot be removed');
       }
       db.prepare('DELETE FROM host WHERE host_id = ?').run(hostId);
+      deleteRecentDirectoriesForHost(db, hostId);
       return true;
     })
     .immediate();

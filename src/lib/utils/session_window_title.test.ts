@@ -11,6 +11,22 @@ describe('projectChatLabel', () => {
     expect(formatSessionWindowTitle({ command: 'chat', projectChatId: 'abc' })).toBe('Trunk Chat');
   });
 
+  test('labels trunk chats and directory chats by their kind', () => {
+    expect(projectChatLabel({ projectChatId: 'abc', chatKind: 'trunk' })).toBe('Trunk Chat');
+    expect(projectChatLabel({ projectChatId: 'abc', chatKind: 'directory' })).toBe('Chat');
+    expect(
+      formatSessionWindowTitle({ command: 'chat', projectChatId: 'abc', chatKind: 'directory' })
+    ).toBe('Chat');
+    expect(
+      sessionDisplayName({
+        command: 'chat',
+        projectChatId: 'abc',
+        chatKind: 'directory',
+        customTitle: 'Notes',
+      })
+    ).toBe('Notes');
+  });
+
   test('returns null for other sessions', () => {
     expect(projectChatLabel({})).toBeNull();
   });

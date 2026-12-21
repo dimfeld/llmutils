@@ -45,6 +45,7 @@ import {
   getWebhookPoller,
   setSessionDiscoveryClient,
   setRemoteSessionRelay,
+  setRemoteLaunchClient,
   setDailyDigestScheduler,
   setAutoRunScheduler,
   setPrShepherdMonitor,
@@ -67,6 +68,7 @@ import { shouldStartSlackNotifier, startSlackNotifier } from '$lib/server/slack_
 import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
+import { RemoteLaunchClient } from '$lib/server/remote_launch.js';
 import { isWebhookPollingEnabled, startWebhookPoller } from '$lib/server/webhook_poller.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
 import { startOperationLogPruner } from '$tim/sync/retention.js';
@@ -296,9 +298,12 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
     }
   });
   hub.setSessionHandler(relay);
+  const launchClient = new RemoteLaunchClient(hub);
+  hub.setLaunchHandler(launchClient);
   hub.start();
   setRunnerHub(hub);
   setRemoteSessionRelay(relay);
+  setRemoteLaunchClient(launchClient);
   return true;
 }
 
@@ -537,6 +542,7 @@ export const init: ServerInit = async () => {
       getRunnerHub()?.stop();
       setRunnerHub(null);
       setRemoteSessionRelay(null);
+      setRemoteLaunchClient(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

@@ -176,6 +176,77 @@ describe('runner protocol', () => {
     }
   });
 
+  test('parses launch and directory listing messages', () => {
+    const runnerMessages: RunnerToServerMessage[] = [
+      {
+        type: 'launch_result',
+        requestId: 'chat-1',
+        ok: true,
+        earlyExit: false,
+        cwd: '/home/me/notes',
+      },
+      { type: 'launch_result', requestId: 'chat-2', ok: false, error: 'No such directory' },
+      {
+        type: 'directory_list',
+        requestId: 'dir-1',
+        ok: true,
+        path: '/home/me/',
+        entries: ['photos', 'projects'],
+      },
+      { type: 'directory_list', requestId: 'dir-2', ok: false, error: 'Not found' },
+    ];
+    for (const message of runnerMessages) {
+      expect(parseRunnerToServerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+
+    const serverMessages: ServerToRunnerMessage[] = [
+      {
+        type: 'launch_request',
+        requestId: 'chat-1',
+        launch: { kind: 'chat', target: { type: 'directory', path: '/tmp' } },
+      },
+      { type: 'list_directories', requestId: 'dir-1', path: '~/p' },
+    ];
+    for (const message of serverMessages) {
+      expect(parseServerToRunnerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+  });
+
+  test('an invalid launch spec still parses, so the runner can refuse it', () => {
+    const parsed = parseServerToRunnerMessage(
+      JSON.stringify({ type: 'launch_request', requestId: 'r1', launch: { kind: 'shell' } })
+    );
+    expect(parsed).toEqual({
+      kind: 'message',
+      message: { type: 'launch_request', requestId: 'r1', launch: { kind: 'shell' } },
+    });
+  });
+
+  test('rejects launch and directory listing messages without a request ID', () => {
+    for (const message of [
+      { type: 'launch_result', ok: true },
+      { type: 'launch_result', requestId: 'r1' },
+      { type: 'directory_list', ok: true },
+      { type: 'directory_list', requestId: 'r1', ok: true, entries: 'a' },
+    ]) {
+      expect(parseRunnerToServerMessage(JSON.stringify(message)).kind).toBe('invalid');
+    }
+    for (const message of [
+      { type: 'launch_request', launch: {} },
+      { type: 'launch_request', requestId: '', launch: {} },
+      { type: 'list_directories', path: '/' },
+      { type: 'list_directories', requestId: 'r1' },
+    ]) {
+      expect(parseServerToRunnerMessage(JSON.stringify(message)).kind).toBe('invalid');
+    }
+  });
+
   test('relay messages are unknown in the wrong direction', () => {
     expect(parseServerToRunnerMessage('{"type":"session_frame"}')).toEqual({
       kind: 'unknown',

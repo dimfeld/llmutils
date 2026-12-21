@@ -65,7 +65,10 @@ export interface ChatCommandOptions {
   branch?: string;
   /** PR number for --branch. When the branch is not on origin (a fork PR), check out the PR ref. */
   prNumber?: number;
-  /** ID of a --trunk or --branch chat that the web interface starts, so that it can find the session. */
+  /**
+   * ID of a chat that the web interface starts, so that it can find the session. Without --trunk
+   * or --branch, the chat runs in the current directory with no workspace setup.
+   */
   projectChatId?: string;
   /** Custom session title that the web interface shows instead of the default. */
   title?: string;
@@ -219,8 +222,14 @@ export async function handleChatCommand(
   const projectChatId = options.projectChatId
     ? z.string().uuid().parse(options.projectChatId)
     : undefined;
-  if (projectChatId && !options.trunk && options.branch === undefined) {
-    throw new Error('--project-chat-id requires --trunk or --branch');
+  // Without --trunk or --branch, a chat that the web interface starts runs in the current
+  // directory, with no workspace setup.
+  const directoryChat =
+    projectChatId !== undefined && !options.trunk && options.branch === undefined;
+  if (directoryChat && workspaceMode) {
+    throw new Error(
+      '--project-chat-id without --trunk or --branch cannot be combined with --plan or workspace options'
+    );
   }
 
   // Validate that workspace-modifier flags require workspace mode
@@ -294,7 +303,14 @@ export async function handleChatCommand(
     sessionInfo:
       projectChatId || customTitle
         ? {
-            ...(projectChatId ? { projectChatId } : {}),
+            ...(projectChatId
+              ? {
+                  projectChatId,
+                  chatKind: directoryChat ? ('directory' as const) : ('trunk' as const),
+                }
+              : {}),
+            // A directory chat shows its directory, also when it is inside a repository.
+            ...(directoryChat ? { workspacePath: process.cwd() } : {}),
             ...(customTitle ? { customTitle } : {}),
           }
         : undefined,

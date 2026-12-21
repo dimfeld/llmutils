@@ -28,7 +28,7 @@
   import InboxIndicator from '$lib/components/InboxIndicator.svelte';
   import { getBoardflowInboxDot } from '$lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '$lib/components/RateLimitIndicator.svelte';
-  import TrunkChatButton from '$lib/components/TrunkChatButton.svelte';
+  import NewChatButton from '$lib/components/NewChatButton.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Search from '@lucide/svelte/icons/search';
@@ -257,7 +257,7 @@
         <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-1">
-        <TrunkChatButton {projectId} />
+        <NewChatButton {projectId} />
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props })}

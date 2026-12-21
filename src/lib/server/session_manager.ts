@@ -678,6 +678,7 @@ export class SessionManager {
           linkedPrNumber: message.linkedPrNumber,
           linkedPrTitle: message.linkedPrTitle,
           projectChatId: message.projectChatId,
+          chatKind: message.chatKind,
           returnTo: message.returnTo,
           workspacePath: message.workspacePath,
           gitRemote: message.gitRemote,

@@ -143,6 +143,20 @@ describe('session_server/runtime_dir', () => {
     expect(listSessionInfoFiles()).toEqual([info]);
   });
 
+  test('reads the chat kind of a chat that the web interface started', () => {
+    const info = createInfo({
+      pid: 41036,
+      command: 'chat',
+      projectChatId: '11111111-1111-4111-8111-111111111111',
+      chatKind: 'directory',
+    });
+    const filePath = writeSessionInfoFile(info);
+    expect(readSessionInfoFile(filePath)).toEqual(info);
+
+    fs.writeFileSync(filePath, JSON.stringify({ ...info, chatKind: 'other' }), 'utf8');
+    expect(() => readSessionInfoFile(filePath)).toThrow('invalid chatKind');
+  });
+
   test('readSessionInfoFile rejects invalid hostname values and listSessionInfoFiles ignores them', () => {
     const info = createInfo({ pid: 41034, sessionId: 'valid-hostname' });
     writeSessionInfoFile(info);

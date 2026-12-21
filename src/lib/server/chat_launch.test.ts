@@ -1,0 +1,530 @@
+import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { openDatabase } from '$tim/db/database.js';
+import { createRunnerHost, deleteHost, revokeHost } from '$tim/db/host.js';
+import { getOrCreateProject } from '$tim/db/project.js';
+import { listRecentDirectories } from '$tim/db/recent_directory.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
+import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
+import { RunnerLaunchHandler } from '$tim/runner/launch_handler.js';
+import {
+  RUNNER_PATH,
+  RUNNER_PROTOCOL_VERSION,
+  type LaunchRequestMessage,
+  type ServerToRunnerMessage,
+} from '$tim/runner/protocol.js';
+import {
+  ChatLaunchError,
+  launchChat,
+  listHostDirectories,
+  type ChatLaunchDeps,
+} from './chat_launch.js';
+import { CHAT_WAIT_INSTRUCTION } from './plan_actions.js';
+import { LAUNCH_TIMEOUT_ERROR, RemoteLaunchClient } from './remote_launch.js';
+import { RunnerHub } from './runner_hub.js';
+import { SessionManager } from './session_manager.js';
+import { startWebSocketServer, type WebSocketServerHandle } from './ws_server.js';
+
+const WebSocketWithHeaders = WebSocket as unknown as new (
+  url: string,
+  init: { headers: Record<string, string> }
+) => WebSocket;
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error('timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+interface TestRunner {
+  ws: WebSocket;
+  messages: ServerToRunnerMessage[];
+  send: (message: Record<string, unknown>) => void;
+  closed: Promise<void>;
+}
+
+describe('chat launch service', () => {
+  let tempDir: string;
+  let db: Database;
+  let runnerDb: Database;
+  let manager: SessionManager;
+  let hub: RunnerHub;
+  let client: RemoteLaunchClient;
+  let server: WebSocketServerHandle;
+  let serverSpawn: ReturnType<typeof vi.fn<SpawnDetachedTimProcess>>;
+  const sockets: WebSocket[] = [];
+  const tokens = new Map<string, { token: string; name: string }>();
+
+  function startServer(
+    options: { launchTimeoutMs?: number; directoryListTimeoutMs?: number } = {}
+  ): void {
+    process.env.TIM_WS_PORT = '0';
+    hub = new RunnerHub(db, {
+      serverHost: { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' },
+    });
+    client = new RemoteLaunchClient(hub, options);
+    hub.setLaunchHandler(client);
+    hub.start();
+    server = startWebSocketServer(manager, { headless: {} }, { getRunnerHub: () => hub });
+  }
+
+  function deps(): ChatLaunchDeps {
+    return { db, hub, remoteLaunchClient: client, spawn: serverSpawn };
+  }
+
+  function addHost(hostId: string, name = hostId): void {
+    tokens.set(hostId, { token: createRunnerHost(db, { name, hostId }).token, name });
+  }
+
+  /**
+   * Connects a runner. Each server message goes to `onMessage`; by default, a real
+   * `RunnerLaunchHandler` answers launch and directory listing requests.
+   */
+  async function connectRunner(
+    hostId: string,
+    onMessage?: (message: ServerToRunnerMessage, runner: TestRunner) => void
+  ): Promise<TestRunner> {
+    const ws = new WebSocketWithHeaders(`ws://127.0.0.1:${server.port}${RUNNER_PATH}`, {
+      headers: { Authorization: `Bearer ${tokens.get(hostId)?.token}` },
+    });
+    sockets.push(ws);
+    const messages: ServerToRunnerMessage[] = [];
+    const closed = new Promise<void>((resolve) => {
+      ws.addEventListener('close', () => resolve());
+    });
+    const runner: TestRunner = {
+      ws,
+      messages,
+      closed,
+      send: (message) => ws.send(JSON.stringify(message)),
+    };
+    ws.addEventListener('message', (event: MessageEvent) => {
+      const message = JSON.parse(String(event.data)) as ServerToRunnerMessage;
+      messages.push(message);
+      onMessage?.(message, runner);
+    });
+    await new Promise<void>((resolve) => ws.addEventListener('open', () => resolve()));
+    runner.send({
+      type: 'hello',
+      protocolVersion: RUNNER_PROTOCOL_VERSION,
+      hostId,
+      name: tokens.get(hostId)?.name,
+      platform: 'darwin',
+      version: 'v1',
+    });
+    await waitUntil(() => messages.some((message) => message.type === 'welcome'));
+    return runner;
+  }
+
+  /** A runner-side launch handler. `current` is the socket that its answers go to. */
+  function createRunnerHandler(spawn: SpawnDetachedTimProcess): {
+    handler: RunnerLaunchHandler;
+    current: { ws: WebSocket | null };
+    route: (message: ServerToRunnerMessage) => void;
+  } {
+    const current: { ws: WebSocket | null } = { ws: null };
+    const handler = new RunnerLaunchHandler({
+      db: runnerDb,
+      spawn,
+      send: (message) => {
+        if (current.ws?.readyState !== WebSocket.OPEN) return false;
+        current.ws.send(JSON.stringify(message));
+        return true;
+      },
+    });
+    const route = (message: ServerToRunnerMessage): void => {
+      if (message.type === 'launch_request') void handler.handleLaunchRequest(message);
+      if (message.type === 'list_directories') void handler.handleListDirectories(message);
+    };
+    return { handler, current, route };
+  }
+
+  async function connectWithHandler(
+    hostId: string,
+    runnerHandler: ReturnType<typeof createRunnerHandler>
+  ): Promise<TestRunner> {
+    const runner = await connectRunner(hostId, (message, r) => {
+      runnerHandler.current.ws = r.ws;
+      runnerHandler.route(message);
+    });
+    runnerHandler.current.ws = runner.ws;
+    return runner;
+  }
+
+  function addRunnerProject(repositoryId: string, workspacePath: string): void {
+    const project = getOrCreateProject(runnerDb, repositoryId);
+    recordWorkspace(runnerDb, {
+      projectId: project.id,
+      taskId: 'primary',
+      workspacePath,
+      workspaceType: 'primary',
+    });
+  }
+
+  beforeEach(async () => {
+    tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-chat-launch-')));
+    db = openDatabase(':memory:');
+    runnerDb = openDatabase(':memory:');
+    manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    serverSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+    tokens.clear();
+  });
+
+  afterEach(async () => {
+    for (const ws of sockets.splice(0)) {
+      ws.close();
+    }
+    hub?.stop();
+    server?.stop();
+    manager.stop();
+    db.close(false);
+    runnerDb.close(false);
+    delete process.env.TIM_WS_PORT;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  describe('validation', () => {
+    beforeEach(() => startServer());
+
+    test('requires exactly one of project and directory', async () => {
+      await expect(launchChat({ executor: 'claude' }, deps())).rejects.toThrow(
+        'Choose either a project or a directory'
+      );
+      await expect(
+        launchChat({ executor: 'claude', projectId: 1, directory: tempDir }, deps())
+      ).rejects.toThrow('Choose either a project or a directory');
+      expect(serverSpawn).not.toHaveBeenCalled();
+    });
+
+    test('refuses an unknown, revoked, or offline host before any send', async () => {
+      addHost('laptop');
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'nope', directory: tempDir }, deps())
+      ).rejects.toThrow('Host nope does not exist.');
+
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', directory: tempDir }, deps())
+      ).rejects.toThrow('Host laptop is offline.');
+
+      addHost('old');
+      revokeHost(db, 'old');
+      const error = await launchChat(
+        { executor: 'claude', hostId: 'old', directory: tempDir },
+        deps()
+      ).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(ChatLaunchError);
+      expect((error as ChatLaunchError).status).toBe(400);
+      expect((error as Error).message).toContain('revoked');
+      expect(serverSpawn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('server host', () => {
+    beforeEach(() => startServer());
+
+    test('a project chat runs in the primary workspace with the trunk chat argv', async () => {
+      const project = getOrCreateProject(db, 'github.com/acme/app');
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+
+      const result = await launchChat(
+        { executor: 'codex', projectId: project.id, title: 'Notes' },
+        deps()
+      );
+      expect(result).toEqual({ status: 'started', chatId: result.chatId, hostId: 'server-node' });
+      expect(serverSpawn).toHaveBeenCalledTimes(1);
+      const call = serverSpawn.mock.calls[0][0];
+      expect(call.cwd).toBe(tempDir);
+      expect(call.logPrefix).toBe('[web-ui]');
+      expect(call.args).toEqual([
+        'chat',
+        expect.stringContaining('trunk branch'),
+        '--executor',
+        'codex',
+        '--trunk',
+        '--project-chat-id',
+        result.chatId,
+        '--title',
+        'Notes',
+        '--no-terminal-input',
+      ]);
+      // A project chat does not record a recent directory.
+      expect(listRecentDirectories(db, 'server-node')).toEqual([]);
+    });
+
+    test('a project without a primary workspace is refused', async () => {
+      const project = getOrCreateProject(db, 'github.com/acme/app');
+      await expect(
+        launchChat({ executor: 'claude', projectId: project.id }, deps())
+      ).rejects.toThrow('Project has no primary workspace');
+      expect(serverSpawn).not.toHaveBeenCalled();
+    });
+
+    test('a directory chat runs in the directory and records it as recent', async () => {
+      const result = await launchChat(
+        { executor: 'claude', hostId: 'server-node', directory: tempDir },
+        deps()
+      );
+      expect(result.hostId).toBe('server-node');
+      const call = serverSpawn.mock.calls[0][0];
+      expect(call.cwd).toBe(tempDir);
+      expect(call.args).not.toContain('--trunk');
+      expect(call.args[1]).toContain(`This chat runs in directory ${tempDir} on host server.`);
+      expect(call.args[1]).toContain(CHAT_WAIT_INSTRUCTION);
+      expect(listRecentDirectories(db, 'server-node').map((row) => row.path)).toEqual([tempDir]);
+    });
+
+    test('a failed directory chat shows the error and records nothing', async () => {
+      await expect(
+        launchChat({ executor: 'claude', directory: path.join(tempDir, 'missing') }, deps())
+      ).rejects.toThrow('The directory does not exist');
+
+      serverSpawn.mockResolvedValueOnce({ success: false, error: 'startup log: boom' });
+      await expect(launchChat({ executor: 'claude', directory: tempDir }, deps())).rejects.toThrow(
+        'startup log: boom'
+      );
+      expect(listRecentDirectories(db, 'server-node')).toEqual([]);
+    });
+
+    test('lists directories of the server itself', async () => {
+      await fs.mkdir(path.join(tempDir, 'projects'));
+      await fs.mkdir(path.join(tempDir, 'photos'));
+      await fs.mkdir(path.join(tempDir, 'other'));
+      const result = await listHostDirectories(null, `${tempDir}/p`, deps());
+      expect(result).toEqual({ parent: `${tempDir}/`, entries: ['photos', 'projects'] });
+    });
+  });
+
+  describe('runner host', () => {
+    test('a project chat starts on the host in its primary workspace', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const serverProject = getOrCreateProject(db, 'github.com/acme/app');
+      addRunnerProject('github.com/acme/app', tempDir);
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+
+      const result = await launchChat(
+        { executor: 'claude', hostId: 'laptop', projectId: serverProject.id, initialPrompt: 'Hi' },
+        deps()
+      );
+      expect(result).toEqual({ status: 'started', chatId: result.chatId, hostId: 'laptop' });
+      expect(serverSpawn).not.toHaveBeenCalled();
+      expect(runnerSpawn).toHaveBeenCalledTimes(1);
+      const call = runnerSpawn.mock.calls[0][0];
+      expect(call.cwd).toBe(tempDir);
+      expect(call.logPrefix).toBe('[runner]');
+      expect(call.args).toContain('--trunk');
+      expect(call.args[1]).toContain("The user's first request:\n\nHi");
+    });
+
+    test('a directory chat records the resolved directory of the host', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+
+      const originalHome = process.env.HOME;
+      process.env.HOME = tempDir;
+      try {
+        await launchChat({ executor: 'claude', hostId: 'laptop', directory: '~' }, deps());
+      } finally {
+        process.env.HOME = originalHome;
+      }
+      expect(runnerSpawn.mock.calls[0][0].cwd).toBe(tempDir);
+      expect(runnerSpawn.mock.calls[0][0].args[1]).toContain('directory ~ on host Laptop.');
+      expect(listRecentDirectories(db, 'laptop').map((row) => row.path)).toEqual([tempDir]);
+      expect(listRecentDirectories(db, 'server-node')).toEqual([]);
+    });
+
+    test('a startup failure on the host shows the host error and records nothing', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({
+        success: false,
+        error: 'tim chat exited: executor not installed',
+      }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', directory: tempDir }, deps())
+      ).rejects.toThrow('Host Laptop: tim chat exited: executor not installed');
+      await expect(
+        launchChat(
+          { executor: 'claude', hostId: 'laptop', directory: path.join(tempDir, 'missing') },
+          deps()
+        )
+      ).rejects.toThrow('The directory does not exist');
+      expect(listRecentDirectories(db, 'laptop')).toEqual([]);
+    });
+
+    test('a project that is not on the host fails with the host error', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const serverProject = getOrCreateProject(db, 'github.com/acme/app');
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', projectId: serverProject.id }, deps())
+      ).rejects.toThrow('Project github.com/acme/app is not on this host.');
+      expect(runnerSpawn).not.toHaveBeenCalled();
+    });
+
+    test('a launch is sent again after a reconnect and starts one process (AS-9 case A)', async () => {
+      startServer();
+      addHost('laptop');
+      let releaseSpawn!: () => void;
+      const spawnGate = new Promise<void>((resolve) => {
+        releaseSpawn = resolve;
+      });
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => {
+        await spawnGate;
+        return { success: true };
+      });
+      const runnerHandler = createRunnerHandler(runnerSpawn);
+      const first = await connectWithHandler('laptop', runnerHandler);
+
+      const launch = launchChat(
+        { executor: 'claude', hostId: 'laptop', directory: tempDir },
+        deps()
+      );
+      await waitUntil(() => runnerSpawn.mock.calls.length === 1);
+
+      // The connection drops while the host is still starting the process.
+      first.ws.close();
+      await first.closed;
+      await waitUntil(() => !hub.isOnline('laptop'));
+      runnerHandler.current.ws = null;
+
+      const second = await connectWithHandler('laptop', runnerHandler);
+      await waitUntil(() => second.messages.some((message) => message.type === 'launch_request'));
+      const resent = second.messages.find(
+        (message): message is LaunchRequestMessage => message.type === 'launch_request'
+      )!;
+      const original = first.messages.find(
+        (message): message is LaunchRequestMessage => message.type === 'launch_request'
+      )!;
+      expect(resent.requestId).toBe(original.requestId);
+      expect(resent.launch).toEqual(original.launch);
+
+      releaseSpawn();
+      const result = await launch;
+      expect(result.hostId).toBe('laptop');
+      expect(runnerSpawn).toHaveBeenCalledTimes(1);
+      expect(listRecentDirectories(db, 'laptop').map((row) => row.path)).toEqual([tempDir]);
+    });
+
+    test('a host that does not answer gives the timeout error (AS-9 case B)', async () => {
+      startServer({ launchTimeoutMs: 100 });
+      addHost('laptop');
+      const runner = await connectRunner('laptop');
+
+      const launch = launchChat(
+        { executor: 'claude', hostId: 'laptop', directory: tempDir },
+        deps()
+      );
+      await waitUntil(() => runner.messages.some((message) => message.type === 'launch_request'));
+      runner.ws.close();
+      await expect(launch).rejects.toThrow(LAUNCH_TIMEOUT_ERROR);
+      expect(listRecentDirectories(db, 'laptop')).toEqual([]);
+    });
+
+    test('removing or revoking the host fails a pending launch at once', async () => {
+      startServer();
+      addHost('laptop');
+      addHost('desk');
+      const laptop = await connectRunner('laptop');
+      const desk = await connectRunner('desk');
+
+      const removed = launchChat(
+        { executor: 'claude', hostId: 'laptop', directory: tempDir },
+        deps()
+      );
+      const revoked = launchChat(
+        { executor: 'claude', hostId: 'desk', directory: tempDir },
+        deps()
+      );
+      await waitUntil(() => laptop.messages.some((message) => message.type === 'launch_request'));
+      await waitUntil(() => desk.messages.some((message) => message.type === 'launch_request'));
+
+      deleteHost(db, 'laptop');
+      hub.disconnectHost('laptop', 'removed');
+      revokeHost(db, 'desk');
+      hub.disconnectHost('desk', 'revoked');
+      await expect(removed).rejects.toThrow('removed or its token was revoked');
+      await expect(revoked).rejects.toThrow('removed or its token was revoked');
+    });
+  });
+
+  describe('directory listing on a runner host', () => {
+    test('lists the directories of the host', async () => {
+      startServer();
+      addHost('laptop');
+      await fs.mkdir(path.join(tempDir, 'projects'));
+      await fs.mkdir(path.join(tempDir, 'photos'));
+      await fs.mkdir(path.join(tempDir, '.config'));
+      await fs.writeFile(path.join(tempDir, 'profile.txt'), '');
+      await connectWithHandler('laptop', createRunnerHandler(vi.fn()));
+
+      expect(await listHostDirectories('laptop', `${tempDir}/p`, deps())).toEqual({
+        parent: `${tempDir}/`,
+        entries: ['photos', 'projects'],
+      });
+      expect(await listHostDirectories('laptop', `${tempDir}/.`, deps())).toEqual({
+        parent: `${tempDir}/`,
+        entries: ['.config'],
+      });
+      const missing = await listHostDirectories('laptop', `${tempDir}/missing/`, deps());
+      expect(missing.parent).toBeNull();
+      expect(missing.error).toBeTruthy();
+    });
+
+    test('an offline host gives no entries and an error', async () => {
+      startServer();
+      addHost('laptop');
+      expect(await listHostDirectories('laptop', '/', deps())).toEqual({
+        parent: null,
+        entries: [],
+        error: 'Host laptop is offline.',
+      });
+    });
+
+    test('a host that does not answer times out', async () => {
+      startServer({ directoryListTimeoutMs: 50 });
+      addHost('laptop');
+      await connectRunner('laptop');
+      expect(await listHostDirectories('laptop', '/', deps())).toEqual({
+        parent: null,
+        entries: [],
+        error: 'The host did not answer the directory listing request.',
+      });
+    });
+
+    test('a disconnect fails a pending listing at once', async () => {
+      startServer();
+      addHost('laptop');
+      const runner = await connectRunner('laptop');
+      const listing = listHostDirectories('laptop', '/', deps());
+      await waitUntil(() => runner.messages.some((message) => message.type === 'list_directories'));
+      runner.ws.close();
+      expect(await listing).toEqual({
+        parent: null,
+        entries: [],
+        error: 'The host disconnected.',
+      });
+    });
+  });
+});

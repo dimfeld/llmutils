@@ -12,6 +12,7 @@ import {
   type RunnerClientResult,
   type RunnerClientState,
 } from '../runner/client.js';
+import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
 import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
@@ -82,6 +83,8 @@ export interface RunnerCommandOptions {
   onClient?: (client: RunnerClient) => void;
   /** Only for tests: more session relay options. */
   relayOptions?: Partial<Omit<SessionRelayOptions, 'send'>>;
+  /** Only for tests: more launch handler options, for example a fake spawn. */
+  launchOptions?: Partial<Omit<RunnerLaunchHandlerOptions, 'send' | 'db'>>;
 }
 
 /**
@@ -102,6 +105,11 @@ export async function handleRunnerCommand(
     send: (message) => client?.sendRelayMessage(message) ?? false,
     ...commandOptions.relayOptions,
   });
+  const launchHandler = new RunnerLaunchHandler({
+    db,
+    send: (message) => client?.sendRelayMessage(message) ?? false,
+    ...commandOptions.launchOptions,
+  });
 
   client = new RunnerClient({
     serverUrl: runner.serverUrl,
@@ -119,6 +127,16 @@ export async function handleRunnerCommand(
     onImageRequest: (message) => {
       relay.handleImageRequest(message).catch((err: unknown) => {
         writeStderr(`[runner] Failed to answer an image request: ${String(err)}\n`);
+      });
+    },
+    onLaunchRequest: (message) => {
+      launchHandler.handleLaunchRequest(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a launch request: ${String(err)}\n`);
+      });
+    },
+    onListDirectories: (message) => {
+      launchHandler.handleListDirectories(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a directory listing request: ${String(err)}\n`);
       });
     },
     ...commandOptions.clientOptions,

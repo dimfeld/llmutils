@@ -495,7 +495,7 @@ describe('handleChatCommand', () => {
       baseDir: '/repo-root/workspaces/trunk',
     });
     expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
-      sessionInfo: { projectChatId: chatId },
+      sessionInfo: { projectChatId: chatId, chatKind: 'trunk' },
     });
   });
 
@@ -542,15 +542,33 @@ describe('handleChatCommand', () => {
     expect(setupWorkspace).not.toHaveBeenCalled();
   });
 
-  test('rejects --project-chat-id without --trunk or --branch', async () => {
-    await expect(
-      handleChatCommand(
-        'hello',
-        { autoWorkspace: true, projectChatId: '11111111-1111-4111-8111-111111111111' },
-        {}
-      )
-    ).rejects.toThrow('--project-chat-id requires --trunk or --branch');
+  test('rejects --project-chat-id with workspace options but without --trunk or --branch', async () => {
+    for (const options of [{ autoWorkspace: true }, { plan: 12 }, { workspace: 'ws-1' }]) {
+      await expect(
+        handleChatCommand(
+          'hello',
+          { ...options, projectChatId: '11111111-1111-4111-8111-111111111111' },
+          {}
+        )
+      ).rejects.toThrow('--project-chat-id without --trunk or --branch cannot be combined');
+    }
     expect(setupWorkspace).not.toHaveBeenCalled();
+  });
+
+  test('--project-chat-id alone starts a directory chat in the current directory', async () => {
+    const chatId = '11111111-1111-4111-8111-111111111111';
+    await handleChatCommand('hello', { projectChatId: chatId }, {});
+
+    expect(setupWorkspace).not.toHaveBeenCalled();
+    expect(setupTrunkWorkspace).not.toHaveBeenCalled();
+    expect(vi.mocked(buildExecutorAndLog).mock.calls[0][1]).toMatchObject({
+      baseDir: process.cwd(),
+    });
+    expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0].sessionInfo).toEqual({
+      projectChatId: chatId,
+      chatKind: 'directory',
+      workspacePath: process.cwd(),
+    });
   });
 
   test('resolves --plan and uses plan data for workspace setup and headless metadata', async () => {
@@ -624,7 +642,7 @@ describe('handleChatCommand', () => {
     });
     expect(setupTrunkWorkspace).not.toHaveBeenCalled();
     expect(vi.mocked(runWithHeadlessAdapterIfEnabled).mock.calls[0]?.[0]).toMatchObject({
-      sessionInfo: { projectChatId: chatId },
+      sessionInfo: { projectChatId: chatId, chatKind: 'trunk' },
     });
   });
 

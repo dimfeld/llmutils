@@ -1,69 +1,28 @@
-import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
-
-import { resolveConfiguredTimExecutable } from '../../common/tim_executable.js';
-import {
-  readDaemonProcessStatus,
-  TIM_DAEMON_PAYLOAD_ENV,
-  type DaemonProcessPayload,
-} from '../../common/daemon_process.js';
-import { buildWorkspaceCommandEnv } from '$common/env.js';
 import { TIM_LINKED_PR_URL_ENV } from '$tim/headless.js';
-import { loadEffectiveConfig } from '$tim/configLoader.js';
 import type { ReviewParts } from '$tim/db/pr_review_guide_run.js';
 import type { ReviewCommandTrigger } from '$common/github/review_command.js';
 import {
   createLogFile as createLogFileImpl,
   formatLogFileName as formatLogFileNameImpl,
-  type LogFileInfo,
 } from '../../common/log_files.js';
+import {
+  spawnDetachedTimProcess,
+  type SpawnDetachedTimProcess,
+  type SpawnProcessResult,
+  type SpawnTargetProcessResult,
+} from '$tim/launch/spawn_process.js';
+import { buildProjectChatArgs } from '$tim/launch/launch_request.js';
+
+export type {
+  SpawnProcessFailure,
+  SpawnProcessResult,
+  SpawnProcessSuccess,
+  SpawnTargetProcessResult,
+  SpawnTargetProcessSuccess,
+} from '$tim/launch/spawn_process.js';
 
 export const createLogFile = createLogFileImpl;
 export const formatLogFileName = formatLogFileNameImpl;
-
-const EARLY_EXIT_CHECK_DELAY_MS = 2000;
-
-export interface SpawnProcessSuccess {
-  success: true;
-  planId: number;
-  /** True when the process exited with code 0 within the early-exit check window. */
-  earlyExit?: boolean;
-}
-
-export interface SpawnTargetProcessSuccess {
-  success: true;
-  planId?: number;
-  /** True when the process exited with code 0 within the early-exit check window. */
-  earlyExit?: boolean;
-}
-
-export interface SpawnProcessFailure {
-  success: false;
-  error: string;
-}
-
-export type SpawnProcessResult = SpawnProcessSuccess | SpawnProcessFailure;
-export type SpawnTargetProcessResult = SpawnTargetProcessSuccess | SpawnProcessFailure;
-
-function waitForSpawnWindow(delayMs = EARLY_EXIT_CHECK_DELAY_MS): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, delayMs);
-  });
-}
-
-function removeStatusFile(statusPath: string): void {
-  try {
-    fs.unlinkSync(statusPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[web-ui] Failed to remove daemon status file ${statusPath}`, error);
-    }
-  }
-}
-
-function describeCommand(args: string[]): string {
-  return ['tim', ...args].join(' ');
-}
 
 function describeTarget(kind: 'plan' | 'pr', id: number | string): string {
   return `${kind} ${id}`;
@@ -116,112 +75,33 @@ export function buildTrunkChatPrompt(initialPrompt?: string): string {
   );
 }
 
-async function spawnTimProcess(
+/** The first message of a chat in a directory. It makes no repository assumptions. */
+export function buildDirectoryChatPrompt(
+  directory: string,
+  hostName: string,
+  initialPrompt?: string
+): string {
+  return buildChatPrompt(
+    `This chat runs in directory ${directory} on host ${hostName}. It is not linked to a project. Use the files in this directory as needed for the user’s request.`,
+    initialPrompt
+  );
+}
+
+function spawnTimProcess(
   targetLabel: string,
   planId: number | null,
   args: string[],
   cwd: string,
   envOverrides?: Record<string, string>
 ): Promise<SpawnTargetProcessResult> {
-  let proc: ReturnType<typeof Bun.spawn>;
-  let logFile: LogFileInfo | undefined;
-  let logFileIsOpen = false;
-  let statusPath: string | undefined;
-
-  const closeLogFile = (): void => {
-    if (logFile && logFileIsOpen) {
-      fs.closeSync(logFile.fd);
-      logFileIsOpen = false;
-    }
-  };
-
-  try {
-    const command = args[0];
-    const projectConfig = await loadEffectiveConfig(undefined, { cwd, quiet: true });
-    const configuredTimPath = projectConfig.timPath?.trim();
-    const executable = resolveConfiguredTimExecutable(configuredTimPath);
-    console.info(`[web-ui] Starting ${describeCommand(args)} for ${targetLabel} in ${cwd}`);
-    logFile = createLogFile(command, planId ?? 0);
-    logFileIsOpen = true;
-    const env: Record<string, string> = {
-      ...(await buildWorkspaceCommandEnv(
-        cwd,
-        configuredTimPath ? { ...envOverrides, TIM_PATH: executable } : envOverrides
-      )),
-      ...(configuredTimPath ? { TIM_PATH: executable } : {}),
-    };
-
-    statusPath = `${logFile.path}.${randomUUID()}.daemon-status`;
-    const payload: DaemonProcessPayload = {
-      launcherCommand: [executable],
-      workerCommand: [executable, ...args],
-      statusPath,
-      startupCheckDelayMs: EARLY_EXIT_CHECK_DELAY_MS,
-    };
-    env[TIM_DAEMON_PAYLOAD_ENV] = JSON.stringify(payload);
-
-    proc = Bun.spawn([executable, '__daemon-launch'], {
-      cwd,
-      env,
-      stdin: 'ignore',
-      stdout: logFile.fd,
-      stderr: logFile.fd,
-      detached: true,
-    });
-
-    // The launcher exits only after the monitor has spawned the real command.
-    // At that point the monitor/worker subtree has been reparented away from us.
-    const launcherExitCode = await proc.exited;
-    if (launcherExitCode !== 0) {
-      const logContents = fs.readFileSync(logFile.path, 'utf-8').trim();
-      removeStatusFile(statusPath);
-      closeLogFile();
-      return {
-        success: false,
-        error: logContents || `Failed to daemonize tim ${args[0]} (exit code ${launcherExitCode})`,
-      };
-    }
-
-    closeLogFile();
-    await waitForSpawnWindow();
-    const status = readDaemonProcessStatus(statusPath);
-    removeStatusFile(statusPath);
-
-    if (status?.state === 'failed') {
-      const logContents = fs.readFileSync(logFile.path, 'utf-8').trim();
-      return { success: false, error: logContents || status.error };
-    }
-    if (status?.state === 'exited') {
-      if (status.exitCode === 0) {
-        console.info(
-          `[web-ui] ${describeCommand(args)} for ${targetLabel} exited successfully during startup`
-        );
-        return { success: true, ...(planId == null ? {} : { planId }), earlyExit: true };
-      }
-      const logContents = fs.readFileSync(logFile.path, 'utf-8').trim();
-      return {
-        success: false,
-        error:
-          logContents ||
-          (status.exitCode === null
-            ? `tim ${args[0]} exited early from signal ${status.signalCode ?? 'unknown'}`
-            : `tim ${args[0]} exited early with code ${status.exitCode}`),
-      };
-    }
-  } catch (err) {
-    closeLogFile();
-    if (statusPath) {
-      removeStatusFile(statusPath);
-    }
-    console.error(`[web-ui] Failed to start ${describeCommand(args)} for ${targetLabel}`, err);
-    return {
-      success: false,
-      error: `Failed to start tim ${args[0]}: ${err as Error}`,
-    };
-  }
-
-  console.info(`[web-ui] ${describeCommand(args)} for ${targetLabel} is running detached`);
-  return { success: true, ...(planId == null ? {} : { planId }) };
+  return spawnDetachedTimProcess({
+    targetLabel,
+    planId,
+    args,
+    cwd,
+    envOverrides,
+    logPrefix: '[web-ui]',
+  });
 }
 
 async function spawnPlanTimProcess(
@@ -378,26 +258,17 @@ export interface ProjectChatLaunch {
  * it runs on the branch of one, because "Chat with PR" opens the chat that is linked to the PR.
  */
 export async function spawnProjectChatProcess(
-  launch: ProjectChatLaunch
+  launch: ProjectChatLaunch,
+  spawn: SpawnDetachedTimProcess = spawnDetachedTimProcess
 ): Promise<SpawnTargetProcessResult> {
-  const { chatId, cwd, executor, model, prompt, title, pullRequest } = launch;
-  const args = ['chat', prompt, '--executor', executor];
-  if (pullRequest) {
-    args.push(
-      '--auto-workspace',
-      '--branch',
-      pullRequest.headBranch,
-      '--pr-number',
-      String(pullRequest.number)
-    );
-  } else {
-    args.push('--trunk');
-  }
-  args.push('--project-chat-id', chatId);
-  if (model !== undefined) args.push('--model', model);
-  if (title) args.push('--title', title);
-  args.push('--no-terminal-input');
-  return spawnTimProcess(`project chat ${chatId}`, null, args, cwd);
+  const { chatId, cwd } = launch;
+  return spawn({
+    targetLabel: `project chat ${chatId}`,
+    planId: null,
+    args: buildProjectChatArgs(launch),
+    cwd,
+    logPrefix: '[web-ui]',
+  });
 }
 
 export async function spawnRebaseProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {

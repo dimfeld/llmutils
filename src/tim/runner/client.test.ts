@@ -162,6 +162,25 @@ describe('RunnerClient against a real server', () => {
     expect(getHost(db, 'laptop')?.last_error).toContain('Incompatible protocol version');
   });
 
+  test('passes launch and directory listing requests to their callbacks', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const received: string[] = [];
+    startClient(token, {
+      onLaunchRequest: (message) => received.push(`launch:${message.requestId}`),
+      onListDirectories: (message) => received.push(`list:${message.requestId}:${message.path}`),
+    });
+    await waitUntil(() => hub.isOnline('laptop'));
+
+    hub.sendToHost('laptop', {
+      type: 'launch_request',
+      requestId: 'chat-1',
+      launch: { kind: 'chat' },
+    });
+    hub.sendToHost('laptop', { type: 'list_directories', requestId: 'dir-1', path: '~/' });
+    await waitUntil(() => received.length === 2);
+    expect(received).toEqual(['launch:chat-1', 'list:dir-1:~/']);
+  });
+
   test('a missing pong makes the client reconnect', async () => {
     const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
     // A clock that jumps forward, as after a laptop sleep.

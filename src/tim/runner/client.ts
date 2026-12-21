@@ -8,6 +8,8 @@ import {
   RUNNER_PATH,
   RUNNER_PROTOCOL_VERSION,
   type ImageRequestMessage,
+  type LaunchRequestMessage,
+  type ListDirectoriesMessage,
   type RunnerErrorCode,
   type RunnerReport,
   type RunnerToServerMessage,
@@ -61,6 +63,8 @@ export interface RunnerClientOptions {
   onWelcome?: () => void;
   onSessionCommand?: (message: SessionCommandMessage) => void;
   onImageRequest?: (message: ImageRequestMessage) => void;
+  onLaunchRequest?: (message: LaunchRequestMessage) => void;
+  onListDirectories?: (message: ListDirectoriesMessage) => void;
   /**
    * When the socket has more than this many bytes queued, `sendRelayMessage()` closes the
    * connection (close code `backpressure`) and the normal reconnect runs. Default 8 MB.
@@ -295,6 +299,12 @@ export class RunnerClient {
         return;
       case 'image_request':
         this.callListener(() => this.options.onImageRequest?.(message));
+        return;
+      case 'launch_request':
+        this.callListener(() => this.options.onLaunchRequest?.(message));
+        return;
+      case 'list_directories':
+        this.callListener(() => this.options.onListDirectories?.(message));
         return;
       case 'pong':
         this.lastPongAt = this.now();

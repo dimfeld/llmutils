@@ -713,6 +713,15 @@ Migration v95 added the `host` table for `tim runner` (see plan 446). `src/tim/d
 - Online state is not stored. The runner hub keeps it in memory, so a host is not online after a server restart. `last_seen_at` is the last contact.
 - `ephemeral` hosts are removed automatically after 24 hours without contact. `listEphemeralHostsToRemove(db, cutoffIso)` compares `COALESCE(last_seen_at, created_at)` with the cutoff. The caller must skip hosts that are online now.
 
+### Recent Directories
+
+Migration v96 added the `recent_directory` table (`host_id`, `path`, `last_used_at`; primary key `(host_id, path)`). It holds the directories of the last directory chats that the web interface started on each host. The New Chat dialog shows them when the directory field is empty. `src/tim/db/recent_directory.ts` is the only module that writes to it.
+
+- `launchChat()` (`src/lib/server/chat_launch.ts`) calls `recordRecentDirectory(db, hostId, path)` only after a successful start. The path is the resolved directory that the host used (`~` is expanded), not the text that the user typed. A failed launch adds no row. Directory chats that a user starts in a terminal are not recorded.
+- Recording a known path again moves it to the top: the function deletes the row and inserts it again with a new `last_used_at`. Each host keeps at most 20 rows (`MAX_RECENT_DIRECTORIES_PER_HOST`); the oldest rows are deleted on insert.
+- `listRecentDirectories(db, hostId, limit = 10)` returns the newest first.
+- `deleteHost()` also deletes the rows of the host (`deleteRecentDirectoriesForHost()`).
+
 ### Testing
 
 - Use `openDatabase(':memory:')` for isolated test databases

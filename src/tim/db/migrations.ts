@@ -2539,6 +2539,18 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 96,
+    // The directories of the last directory chats that the web interface started on each host.
+    up: `
+      CREATE TABLE IF NOT EXISTS recent_directory (
+        host_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        last_used_at TEXT NOT NULL,
+        PRIMARY KEY (host_id, path)
+      );
+    `,
+  },
 ];
 
 /** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */

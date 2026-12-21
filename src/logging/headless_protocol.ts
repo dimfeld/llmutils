@@ -6,6 +6,8 @@ import type {
   SessionProcessTerminationResultEvent,
 } from '../common/session_process.js';
 
+export type ProjectChatKind = 'trunk' | 'directory';
+
 export interface HeadlessSessionInfo {
   sessionId?: string;
   command: string;
@@ -24,6 +26,8 @@ export interface HeadlessSessionInfo {
   linkedPrNumber?: number;
   linkedPrTitle?: string;
   projectChatId?: string;
+  /** Set with `projectChatId`: a trunk (or PR branch) chat, or a chat in a plain directory. */
+  chatKind?: ProjectChatKind;
   returnTo?: string;
   workspacePath?: string;
   gitRemote?: string;
