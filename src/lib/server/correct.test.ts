@@ -23,6 +23,11 @@ import {
   startCorrectRunForProject,
   type CorrectRunnerOptions,
 } from './correct.js';
+import {
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import type { ProjectChatLaunch } from './plan_actions.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -74,12 +79,21 @@ describe('correct server', () => {
       expect(spawned).toHaveLength(1);
     });
 
-    test('fails without a primary workspace, and creates no run', async () => {
+    test('refuses a project that is not on the server, and creates no run', async () => {
       const other = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
       await expect(startCorrectRunForProject(db, other, manual, spawn)).rejects.toThrow(
-        'primary workspace'
+        'Project owner/other is not on the server.'
       );
       expect(getCorrectRun(db, 1)).toBeNull();
+    });
+
+    test('refuses a project whose policy names a runner host, and creates no run', async () => {
+      setRunnerHostPolicy(db, projectId);
+      await expect(startCorrectRunForProject(db, projectId, manual, spawn)).rejects.toThrow(
+        SERVER_ONLY_MESSAGE
+      );
+      expect(getCorrectRun(db, 1)).toBeNull();
+      expect(spawned).toEqual([]);
     });
 
     test('refuses a directory project, and creates no run', async () => {
@@ -159,6 +173,15 @@ describe('correct server', () => {
           error: 'no tim binary',
         }))
       ).rejects.toThrow('no tim binary');
+    });
+
+    test('refuses a project whose policy names a runner host', async () => {
+      setRunnerHostPolicy(db, projectId);
+      const startChat = vi.fn();
+      await expect(startCorrectReviewChat(db, projectId, selection, startChat)).rejects.toThrow(
+        SERVER_ONLY_MESSAGE
+      );
+      expect(startChat).not.toHaveBeenCalled();
     });
 
     test('starts no chat without a report', async () => {
@@ -244,6 +267,24 @@ describe('correct server', () => {
       setProjectSetting(db, other, 'correct', { refreshIntervalDays: 7 });
       await runner.tick();
       expect(spawned).toEqual([]);
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    test('skips a project whose policy names a runner host, and logs it once', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      setRunnerHostPolicy(db, projectId, 'default');
+      const runner = createRunner();
+      // Without an interval, there is nothing to skip.
+      setInterval(null);
+      await runner.tick();
+      expect(getSkipMessages(info)).toEqual([]);
+
+      setInterval(7);
+      await runner.tick();
+      await runner.tick();
+      expect(spawned).toEqual([]);
+      expect(getCorrectRun(db, 1)).toBeNull();
+      expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
       expect(console.warn).not.toHaveBeenCalled();
     });
 

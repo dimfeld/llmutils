@@ -7,10 +7,17 @@ import type { AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import { clearConfigCache, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import { openDatabase } from '$tim/db/database.js';
+import { deleteHost } from '$tim/db/host.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 import { writePlanCreate, writeProjectSettingSet } from '$tim/sync/write_router.js';
 import { AutoRunScheduler, selectPlansForAvailableSlots, selectQueuedPlans } from './auto_run.js';
+import {
+  getSkipMessages,
+  setRunnerHostPolicy,
+  TEST_RUNNER_HOST_ID,
+} from './host_policy.test-helpers.js';
 import { SessionManager } from './session_manager.js';
 
 function plan(planId: number, overrides: Partial<AgentMultiPlan> = {}): AgentMultiPlan {
@@ -112,7 +119,7 @@ describe('automatic plan selection', () => {
   });
 });
 
-describe('AutoRunScheduler with the node ID of an old sync section', () => {
+describe('AutoRunScheduler', () => {
   let tempDir: string;
 
   beforeEach(async () => {
@@ -126,25 +133,28 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
     await fs.writeFile(timPath, `#!/bin/sh\necho "$@" > "${tempDir}/launched"\n`, { mode: 0o755 });
     vi.stubEnv('TIM_PATH', timPath);
     await fs.mkdir(path.join(tempDir, 'config', 'tim'), { recursive: true });
-    await fs.writeFile(
-      path.join(tempDir, 'config', 'tim', 'config.yml'),
-      'sync:\n  role: main\n  nodeId: didev\n  allowedNodes: []\n'
-    );
+    await fs.writeFile(path.join(tempDir, 'config', 'tim', 'config.yml'), 'nodeId: didev\n');
     clearConfigCache();
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     clearConfigCache();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
   test.each([
-    ['runs a queued plan of this node', 'didev', true, null],
-    ['does not run a queued plan of another node', 'other-node', false, null],
-    ['does not run a plan that runs on a remote host', 'didev', false, 'active'],
-    ['does not run a plan whose remote host is offline', 'didev', false, 'host_offline'],
-  ] as const)('%s', async (_name, runnerNodeId, runs, remoteSessionState) => {
+    ['runs a queued plan without a policy', 'any', true, null],
+    ['ignores the stored node ID of another machine', 'old-node-id', true, null],
+    ['does not run a plan of a project with a default runner host', 'default', false, null],
+    ['does not run a plan of a project with a required runner host', 'required', false, null],
+    ['does not run a plan when the policy host was removed', 'removed', false, null],
+    ['does not run a plan of a project that is not on the server', 'no-workspace', false, null],
+    ['does not run a plan that runs on a remote host', 'any', false, 'active'],
+    ['does not run a plan whose remote host is offline', 'any', false, 'host_offline'],
+  ] as const)('%s', async (_name, setup, runs, remoteSessionState) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const db = openDatabase(path.join(tempDir, 'tim.db'));
     const config = await loadGlobalConfigForNotifications();
     const repoDir = path.join(tempDir, 'repo');
@@ -167,9 +177,24 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
       config,
       project.id,
       AUTO_RUN_SETTING_KEY,
-      { enabled: true, maxConcurrent: 1, runnerNodeId },
+      {
+        enabled: true,
+        maxConcurrent: 1,
+        ...(setup === 'old-node-id' ? { runnerNodeId: 'other-node' } : {}),
+      },
       'latest'
     );
+    if (setup !== 'no-workspace') {
+      recordWorkspace(db, {
+        projectId: project.id,
+        workspacePath: repoDir,
+        workspaceType: 'primary',
+      });
+    }
+    if (setup === 'default' || setup === 'required' || setup === 'removed') {
+      setRunnerHostPolicy(db, project.id, setup === 'default' ? 'default' : 'required');
+      if (setup === 'removed') deleteHost(db, TEST_RUNNER_HOST_ID);
+    }
 
     const manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
     if (remoteSessionState) {
@@ -189,7 +214,7 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
       }
     }
 
-    const scheduler = new AutoRunScheduler(db, config, () => manager);
+    const scheduler = new AutoRunScheduler(db, () => manager);
     await scheduler.runOnce();
 
     if (runs) {
@@ -199,9 +224,12 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
       });
       expect(await fs.readFile(path.join(tempDir, 'launched'), 'utf8')).toContain('agent 1');
     } else {
+      await scheduler.runOnce();
       expect(getPlanByUuid(db, planUuid)?.status).toBe('queued');
       await expect(fs.access(path.join(tempDir, 'launched'))).rejects.toThrow();
     }
+    // A skipped project is logged once, not on each run.
+    expect(getSkipMessages(info)).toHaveLength(runs || remoteSessionState ? 0 : 1);
     scheduler.stop();
     manager.stop();
     db.close(false);

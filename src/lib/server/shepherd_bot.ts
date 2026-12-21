@@ -53,7 +53,12 @@ import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
 
 import { isCiFixEligibleForUsername } from './ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from './ci_ignored_checks.js';
-import { getPrimaryWorkspacePath } from './db_queries.js';
+import {
+  createServerLaunchSkipLogger,
+  resolveServerLaunchCwd,
+  type ServerLaunchCwdResult,
+  type ServerLaunchSkipLogger,
+} from './launch_host.js';
 import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
 import {
   spawnCiFixForPrProcess,
@@ -188,11 +193,14 @@ export class ShepherdBotRunner {
   private stopped = false;
   private unsubscribeDisconnect: (() => void) | null = null;
   private subscribedManager: ShepherdBotSessionManager | null = null;
+  private readonly serverLaunch: ServerLaunchSkipLogger;
 
   constructor(
     private readonly db: Database,
     private readonly options: ShepherdBotRunnerOptions
-  ) {}
+  ) {
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[shepherd_bot]');
+  }
 
   start(): void {
     this.stopped = false;
@@ -498,11 +506,10 @@ export class ShepherdBotRunner {
       return;
     }
 
-    const cwd = (this.options.getWorkspacePath ?? ((id) => getPrimaryWorkspacePath(this.db, id)))(
-      projectId
-    );
+    const cwd = this.options.getWorkspacePath
+      ? this.options.getWorkspacePath(projectId)
+      : this.serverLaunch.check(projectId);
     if (!cwd) {
-      console.warn(`[shepherd_bot] Project ${projectId} has no primary workspace`);
       return;
     }
 
@@ -530,6 +537,14 @@ export class ShepherdBotRunner {
         now: this.now(),
       });
     }
+  }
+
+  private resolveWorkspace(projectId: number): ServerLaunchCwdResult {
+    if (!this.options.getWorkspacePath) {
+      return resolveServerLaunchCwd(this.db, projectId);
+    }
+    const cwd = this.options.getWorkspacePath(projectId);
+    return cwd ? { ok: true, cwd } : { ok: false, reason: 'The project has no primary workspace' };
   }
 
   private async executeRequestedActions(
@@ -606,6 +621,12 @@ export class ShepherdBotRunner {
       return reject(
         `This fix was already started ${MAX_FIX_ATTEMPTS_PER_SHA} times for the current head SHA`
       );
+    }
+
+    // Before the checks of the fix kinds, because a rebase check can queue a trigger.
+    const workspace = this.resolveWorkspace(action.project_id);
+    if (!workspace.ok) {
+      return reject(workspace.reason);
     }
 
     let dedupeKey: string | null = null;
@@ -685,18 +706,15 @@ export class ShepherdBotRunner {
         break;
     }
 
-    const cwd = (this.options.getWorkspacePath ?? ((id) => getPrimaryWorkspacePath(this.db, id)))(
-      action.project_id
-    );
-    if (!cwd) {
-      return reject('The project has no primary workspace');
-    }
-
     const prUrl = detail.status.pr_url;
     setPrLaunchLock(prUrl);
     let result: SpawnTargetProcessResult;
     try {
-      result = await (this.options.launchFix ?? defaultLaunchFix)(action.kind, prUrl, cwd);
+      result = await (this.options.launchFix ?? defaultLaunchFix)(
+        action.kind,
+        prUrl,
+        workspace.cwd
+      );
     } catch (err) {
       clearPrLaunchLock(prUrl);
       throw err;

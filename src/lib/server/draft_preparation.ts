@@ -43,6 +43,7 @@ import { isProcessAlive as defaultIsProcessAlive } from '$tim/db/workspace_lock.
 import { findOpenStackForPr, getStackPathToPr } from '$tim/shepherd_bot/stack.js';
 
 import { getPrimaryWorkspacePath } from './db_queries.js';
+import { createServerLaunchSkipLogger, type ServerLaunchSkipLogger } from './launch_host.js';
 import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
 import {
   spawnDraftPreparationProofProcess,
@@ -65,8 +66,6 @@ const INITIAL_DELAY_MS = 10_000;
 const MAX_REVIEW_ATTEMPTS = 2;
 /** A started fix session or proof run must record its job within this time. */
 const FIX_JOB_TIMEOUT_MS = 5 * 60 * 1000;
-
-const NO_WORKSPACE_ERROR = 'The project has no primary workspace';
 
 export type DraftPreparationSessionManager = Pick<
   SessionManager,
@@ -225,11 +224,14 @@ export class DraftPreparationRunner {
   private running = false;
   private stopped = false;
   private kicked = false;
+  private readonly serverLaunch: ServerLaunchSkipLogger;
 
   constructor(
     private readonly db: Database,
     private readonly options: DraftPreparationRunnerOptions = {}
-  ) {}
+  ) {
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[draft_preparation]');
+  }
 
   start(): void {
     this.stopped = false;
@@ -283,7 +285,7 @@ export class DraftPreparationRunner {
   private getWorkspacePath(projectId: number): string | null {
     return this.options.getWorkspacePath
       ? this.options.getWorkspacePath(projectId)
-      : getPrimaryWorkspacePath(this.db, projectId);
+      : this.serverLaunch.check(projectId);
   }
 
   private async loadConfig(
@@ -404,24 +406,29 @@ export class DraftPreparationRunner {
     if (!preparation || this.endWhenDone(preparation)) {
       return;
     }
+    // A skipped project keeps its preparation without a change, so that it can go on later.
+    const cwd = this.getWorkspacePath(preparation.project_id);
+    if (!cwd) {
+      return;
+    }
     switch (preparation.state) {
       case 'requested':
         enrollPrShepherd(this.db, prStatusId, 'auto');
-        await this.startReview(preparation);
+        await this.startReview(preparation, cwd);
         return;
       case 'reviewing':
-        await this.followReview(preparation);
+        await this.followReview(preparation, cwd);
         return;
       case 'fixing':
         if (preparation.fix_started_at === null) {
-          await this.startFixWhenPossible(preparation);
+          await this.startFixWhenPossible(preparation, cwd);
         } else {
-          await this.followFix(preparation, preparation.fix_started_at);
+          await this.followFix(preparation, preparation.fix_started_at, cwd);
         }
         return;
       case 'proving':
         if (preparation.proof_started_at === null) {
-          await this.startProofWhenPossible(preparation);
+          await this.startProofWhenPossible(preparation, cwd);
         } else {
           await this.followProof(preparation, preparation.proof_started_at);
         }
@@ -438,12 +445,7 @@ export class DraftPreparationRunner {
   }
 
   /** Start the parts that do not exist. A review that another process runs is no attempt. */
-  private async startReview(preparation: PrDraftPreparationRow): Promise<void> {
-    const cwd = this.getWorkspacePath(preparation.project_id);
-    if (!cwd) {
-      this.fail(preparation, NO_WORKSPACE_ERROR);
-      return;
-    }
+  private async startReview(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
     const config = await this.loadConfig(cwd);
     const { guide } = getAutomaticReviewParts(this.db, preparation.project_id, config);
     const reviewExists = getExistingReviewParts(
@@ -467,7 +469,7 @@ export class DraftPreparationRunner {
     );
   }
 
-  private async followReview(preparation: PrDraftPreparationRow): Promise<void> {
+  private async followReview(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
     const prUrl = preparation.pr_url;
     const active = getActiveReviewParts(this.db, prUrl, this.reviewQueryOptions());
     if (active.guide || active.review) {
@@ -476,7 +478,7 @@ export class DraftPreparationRunner {
 
     if (!getExistingReviewParts(this.db, prUrl, this.reviewQueryOptions()).review) {
       if (preparation.review_attempts < MAX_REVIEW_ATTEMPTS) {
-        await this.startReview(preparation);
+        await this.startReview(preparation, cwd);
       } else {
         this.fail(
           preparation,
@@ -495,17 +497,15 @@ export class DraftPreparationRunner {
     if (hasReviewFeedback(this.db, detail)) {
       this.update(preparation, { state: 'fixing' });
     } else {
-      await this.markFixDone(preparation);
+      await this.markFixDone(preparation, cwd);
     }
   }
 
-  private async startFixWhenPossible(preparation: PrDraftPreparationRow): Promise<void> {
+  private async startFixWhenPossible(
+    preparation: PrDraftPreparationRow,
+    cwd: string
+  ): Promise<void> {
     const prUrl = preparation.pr_url;
-    const cwd = this.getWorkspacePath(preparation.project_id);
-    if (!cwd) {
-      this.fail(preparation, NO_WORKSPACE_ERROR);
-      return;
-    }
 
     // The base branches can change, so calculate the order again for each start.
     const { status } = getPrStatusByUrl(this.db, prUrl)!;
@@ -541,7 +541,11 @@ export class DraftPreparationRunner {
     }
   }
 
-  private async followFix(preparation: PrDraftPreparationRow, startedAt: string): Promise<void> {
+  private async followFix(
+    preparation: PrDraftPreparationRow,
+    startedAt: string,
+    cwd: string
+  ): Promise<void> {
     const job = this.findFixJob(preparation.pr_url, startedAt);
     if (!job) {
       if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
@@ -562,7 +566,7 @@ export class DraftPreparationRunner {
       return;
     }
     if (job.status === 'completed') {
-      await this.markFixDone(preparation);
+      await this.markFixDone(preparation, cwd);
     } else {
       this.fail(preparation, 'The fix session failed or stopped before it finished');
     }
@@ -572,15 +576,15 @@ export class DraftPreparationRunner {
    * The review and the fix session of the PR are done. The tip PR of the batch then goes to the
    * proof step when the plan has a proof result and the project has proof configured.
    */
-  private async markFixDone(preparation: PrDraftPreparationRow): Promise<void> {
-    if (await this.needsProofStep(preparation)) {
+  private async markFixDone(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
+    if (await this.needsProofStep(preparation, cwd)) {
       this.update(preparation, { state: 'proving', proof_started_at: null });
     } else {
       this.markPrepared(preparation);
     }
   }
 
-  private async needsProofStep(preparation: PrDraftPreparationRow): Promise<boolean> {
+  private async needsProofStep(preparation: PrDraftPreparationRow, cwd: string): Promise<boolean> {
     if (!preparation.plan_uuid) {
       return false;
     }
@@ -594,15 +598,17 @@ export class DraftPreparationRunner {
     if (stack?.tip.id !== preparation.pr_status_id) {
       return false;
     }
-    const cwd = this.getWorkspacePath(preparation.project_id);
-    return cwd !== null && isProofConfigured(await this.loadConfig(cwd));
+    return isProofConfigured(await this.loadConfig(cwd));
   }
 
   /**
    * Wait for the other PRs of the batch. Then the PR is prepared when the result is current for
    * the PR head, and otherwise proof runs again with at most one fix session.
    */
-  private async startProofWhenPossible(preparation: PrDraftPreparationRow): Promise<void> {
+  private async startProofWhenPossible(
+    preparation: PrDraftPreparationRow,
+    cwd: string
+  ): Promise<void> {
     const prUrl = preparation.pr_url;
     const batch = listPrDraftPreparationsByBatch(this.db, preparation.batch_id);
     const othersDone = batch
@@ -614,9 +620,8 @@ export class DraftPreparationRunner {
       return;
     }
     const plan = preparation.plan_uuid ? getPlanByUuid(this.db, preparation.plan_uuid) : null;
-    const cwd = this.getWorkspacePath(preparation.project_id);
-    if (!plan || !cwd) {
-      this.fail(preparation, plan ? NO_WORKSPACE_ERROR : 'The plan does not exist', {
+    if (!plan) {
+      this.fail(preparation, 'The plan does not exist', {
         proof_started_at: this.now().toISOString(),
       });
       return;

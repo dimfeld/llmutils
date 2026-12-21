@@ -29,6 +29,7 @@ import {
   type ProposalType,
 } from '$tim/scheduled_tasks/proposals.js';
 
+import { serverLaunchCwdOrThrow } from './launch_host.js';
 import { spawnTrunkChatProcess } from './plan_actions.js';
 import { launchAgent, launchGenerate } from './plan_launch.js';
 import { createPlanFromWeb } from './plan_metadata.js';
@@ -164,6 +165,8 @@ const PROPOSAL_ACTIONS: { [T in ProposalType]: ProposalAction<T, any> } = {
   plan: defineAction('plan', {
     optionsSchema: z.object({ start: z.enum(['none', 'generate', 'agent']) }),
     apply: async ({ db, projectId, payload, options: { start } }) => {
+      // Refuse before the plan is created. The proposal is then pending again.
+      serverLaunchCwdOrThrow(db, projectId);
       const planUuid = randomUUID();
       const errors: string[] = [];
       try {

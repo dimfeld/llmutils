@@ -11,6 +11,7 @@ import {
 import { makeInboxItem } from '$tim/db/boardflow_inbox_test_fixtures.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
 import { spawnProjectChatProcess } from '$lib/server/plan_actions.js';
 
 let currentDb: Database;
@@ -84,7 +85,28 @@ describe('startBoardflowInboxChat', () => {
     const threadId = addThread(projectId);
     await expect(
       invokeCommand(startBoardflowInboxChat, { threadId, executor: 'claude-code' })
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: 'Project owner/repo is not on the server.' },
+    });
     expect(spawnProjectChatProcess).not.toHaveBeenCalled();
+  });
+
+  test('rejects a project whose policy names a runner host', async () => {
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/work/repo',
+      workspaceType: 'primary',
+    });
+    setRunnerHostPolicy(currentDb, projectId);
+    const threadId = addThread(projectId);
+    await expect(
+      invokeCommand(startBoardflowInboxChat, { threadId, executor: 'claude-code' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+    });
+    expect(spawnProjectChatProcess).not.toHaveBeenCalled();
+    expect(getBoardflowInboxThread(currentDb, threadId)?.chat_id).toBeNull();
   });
 });

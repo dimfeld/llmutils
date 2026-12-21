@@ -2,7 +2,8 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
 import { getServerContext } from './init.js';
-import { getPlanDetail, getPrimaryWorkspacePath, type FinishConfig } from './db_queries.js';
+import { getPlanDetail, type FinishConfig } from './db_queries.js';
+import { requireServerLaunchCwd } from './launch_host.js';
 import { clearLaunchLock, isPlanLaunching, setLaunchLock } from './launch_lock.js';
 import {
   spawnAgentProcess,
@@ -91,10 +92,7 @@ export async function launchTimCommand(
     };
   }
 
-  const primaryWorkspacePath = getPrimaryWorkspacePath(db, plan.projectId);
-  if (!primaryWorkspacePath) {
-    error(400, 'Project does not have a primary workspace');
-  }
+  const primaryWorkspacePath = requireServerLaunchCwd(db, plan.projectId);
 
   console.info(
     `[web-ui] Starting tim ${commandName} for plan ${plan.planId} in ${primaryWorkspacePath}`

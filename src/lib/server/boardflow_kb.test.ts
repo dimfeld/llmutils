@@ -15,6 +15,12 @@ import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 
+import {
+  clearHostPolicy,
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import { BoardflowKbRunner, type BoardflowKbRunnerOptions } from './boardflow_kb.js';
 
 describe('BoardflowKbRunner', () => {
@@ -76,6 +82,28 @@ describe('BoardflowKbRunner', () => {
     expect(spawned).toEqual([{ runId: run.id, cwd: '/work/repo' }]);
     expect(run).toMatchObject({ prompt: 'Newest prompt', item_ids: '["kbi_1","kbi_2"]' });
     expect(getActiveBoardflowKbRun(db, 'pending')).toBeNull();
+  });
+
+  test('keeps the pending run unchanged while the policy names a runner host', async () => {
+    request('ev_1');
+    const pending = getActiveBoardflowKbRun(db, 'pending')!;
+    setRunnerHostPolicy(db, projectId, 'default');
+    const runner = makeRunner();
+    await runner.tick();
+    // An empty queue does not mark the run as skipped.
+    queue = [];
+    await runner.tick();
+    expect(queueReads).toBe(0);
+    expect(spawned).toEqual([]);
+    expect(getBoardflowKbRun(db, pending.id)).toEqual(pending);
+    expect(getSkipMessages(vi.mocked(console.info))).toEqual([
+      expect.stringContaining(SERVER_ONLY_MESSAGE),
+    ]);
+
+    queue = ['kbi_1'];
+    clearHostPolicy(db, projectId);
+    await runner.tick();
+    expect(spawned).toEqual([{ runId: pending.id, cwd: '/work/repo' }]);
   });
 
   test('a manual run starts without a webhook and prevents concurrent runs', async () => {

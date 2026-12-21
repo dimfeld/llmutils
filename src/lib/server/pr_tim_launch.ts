@@ -1,8 +1,8 @@
 import { error } from '@sveltejs/kit';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
-import { getPrimaryWorkspacePath } from '$lib/server/db_queries.js';
 import { getServerContext } from '$lib/server/init.js';
+import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
 import { clearPrLaunchLock, isPrLaunching, setPrLaunchLock } from '$lib/server/launch_lock.js';
 import type { SpawnTargetProcessResult } from '$lib/server/plan_actions.js';
 import { getSessionManager } from '$lib/server/session_context.js';
@@ -53,10 +53,7 @@ export async function launchPrTimCommand(
     return { status: 'already_running' };
   }
 
-  const primaryWorkspacePath = getPrimaryWorkspacePath(db, projectId);
-  if (!primaryWorkspacePath) {
-    error(400, 'Project does not have a primary workspace');
-  }
+  const primaryWorkspacePath = requireServerLaunchCwd(db, projectId);
 
   setPrLaunchLock(canonicalPrUrl);
 

@@ -134,9 +134,9 @@ function registerCurrentShutdownHandlers(): void {
   });
 }
 
-function ensureAutoRunScheduler(db: Database, config: TimConfig): boolean {
+function ensureAutoRunScheduler(db: Database): boolean {
   if (getAutoRunScheduler()) return false;
-  const scheduler = new AutoRunScheduler(db, config, () => {
+  const scheduler = new AutoRunScheduler(db, () => {
     try {
       return getSessionManager();
     } catch {
@@ -318,7 +318,7 @@ export const init: ServerInit = async () => {
   if (existingPromise) {
     await existingPromise;
     const { config, db } = await getServerContext();
-    ensureAutoRunScheduler(db, config);
+    ensureAutoRunScheduler(db);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
     ensureDraftPreparationRunner(db);
@@ -372,7 +372,7 @@ export const init: ServerInit = async () => {
   const existingDailyDigestScheduler = getDailyDigestScheduler();
   if (existingServer && existingDiscoveryClient) {
     const { config, db } = await getServerContext();
-    ensureAutoRunScheduler(db, config);
+    ensureAutoRunScheduler(db);
     ensurePrShepherdMonitor(db);
     ensureShepherdBotRunner(db, config);
     ensureDraftPreparationRunner(db);
@@ -421,7 +421,7 @@ export const init: ServerInit = async () => {
 
   const initPromise = (async () => {
     const { config, db } = await getServerContext();
-    createdResources.autoRunScheduler = ensureAutoRunScheduler(db, config);
+    createdResources.autoRunScheduler = ensureAutoRunScheduler(db);
     createdResources.prShepherdMonitor = ensurePrShepherdMonitor(db);
     createdResources.shepherdBotRunner = ensureShepherdBotRunner(db, config);
     createdResources.draftPreparationRunner = ensureDraftPreparationRunner(db);

@@ -18,9 +18,9 @@ import { getPlanByUuid, getPlanTasksByUuid } from '$tim/db/plan.js';
 import { isPlanRowRunnable } from '$tim/plans/plan_state_utils.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
-import { getPrimaryWorkspacePath } from './db_queries.js';
 import { getServerContext } from './init.js';
 import { createPlansFromIssue, fetchIssueForImport } from './issue_import.js';
+import { serverLaunchCwdOrThrow } from './launch_host.js';
 import { clearLaunchLock, isPlanLaunching, setLaunchLock } from './launch_lock.js';
 import {
   spawnAgentProcess,
@@ -240,10 +240,7 @@ export async function runBoardflowDelegationAction(
       return { result: 'already_running', planUuid };
     }
 
-    const cwd = getPrimaryWorkspacePath(db, projectId);
-    if (!cwd) {
-      throw new Error('the project does not have a primary workspace');
-    }
+    const cwd = serverLaunchCwdOrThrow(db, projectId);
 
     setLaunchLock(planUuid);
     let spawned: SpawnProcessResult;

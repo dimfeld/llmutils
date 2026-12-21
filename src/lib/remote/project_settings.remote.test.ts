@@ -9,7 +9,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { createRunnerHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import { getProjectSetting } from '$tim/db/project_settings.js';
+import { getProjectSetting, setProjectSetting } from '$tim/db/project_settings.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
@@ -194,19 +194,23 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'draftPreparation')).toEqual({ enabled: true });
   });
 
-  test('stores the local runner node with an enabled automatic queue', async () => {
+  test('stores automatic execution without a node ID, and removes an old one', async () => {
     currentConfig = { nodeId: 'node-a' } as TimConfig;
+    setProjectSetting(currentDb, projectId, 'autoRun', {
+      enabled: true,
+      maxConcurrent: 1,
+      runnerNodeId: 'other-node',
+    });
     await invokeCommand(updateProjectSetting, {
       projectId,
       setting: 'autoRun',
-      value: { enabled: true, maxConcurrent: 2 },
-      baseRevision: 0,
+      value: { enabled: true, maxConcurrent: 2, runnerNodeId: 'other-node' },
+      baseRevision: 1,
     });
 
     expect(getProjectSetting(currentDb, projectId, 'autoRun')).toEqual({
       enabled: true,
       maxConcurrent: 2,
-      runnerNodeId: 'node-a',
     });
   });
 
@@ -667,7 +671,6 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'autoRun')).toEqual({
       enabled: true,
       maxConcurrent: 3,
-      runnerNodeId: 'node-b',
     });
   });
 

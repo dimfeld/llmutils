@@ -786,6 +786,8 @@ Migration v99 added `project_host_location`. It stores project paths on runner h
 
 The `hostPolicy` project setting is JSON `{ mode: 'any' }`, `{ mode: 'default', hostId }`, or `{ mode: 'required', hostId }`. A missing or invalid setting means `any`. Saving `any` deletes the setting. Writes reject a `default` or `required` policy when its host ID is not registered. The setting is written through the sync operation engine; it is not part of `project_host_location`.
 
+The host policy is the only source for the host of automatic plan execution. The `autoRun` project setting is `{ enabled, maxConcurrent }` and has no `runnerNodeId`. tim ignores a `runnerNodeId` in an old stored value, and removes it at the next save of the setting.
+
 ### Testing
 
 - Use `openDatabase(':memory:')` for isolated test databases

@@ -5,15 +5,12 @@ import * as z from 'zod';
 
 import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
 import { getServerContext } from '$lib/server/init.js';
-import {
-  categorizePrUrls,
-  getPrimaryWorkspacePath,
-  parseJsonStringArray,
-} from '$lib/server/db_queries.js';
+import { categorizePrUrls, parseJsonStringArray } from '$lib/server/db_queries.js';
 import {
   loadPlanSchemaFromRow,
   writeSinglePlanMutationViaBatch,
 } from '$lib/server/plan_batch_write.js';
+import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
 import {
   clearLaunchLock,
   clearPrLaunchLock,
@@ -390,10 +387,7 @@ export const startFixThreads = command(
       return { status: 'already_running' as const };
     }
 
-    const primaryWorkspacePath = getPrimaryWorkspacePath(db, plan.project_id);
-    if (!primaryWorkspacePath) {
-      error(400, 'Project does not have a primary workspace');
-    }
+    const primaryWorkspacePath = requireServerLaunchCwd(db, plan.project_id);
 
     setLaunchLock(planUuid);
 
@@ -461,10 +455,7 @@ export const startCiFix = command(startCiFixSchema, async ({ planUuid }) => {
     return { status: 'already_running' as const };
   }
 
-  const primaryWorkspacePath = getPrimaryWorkspacePath(db, plan.project_id);
-  if (!primaryWorkspacePath) {
-    error(400, 'Project does not have a primary workspace');
-  }
+  const primaryWorkspacePath = requireServerLaunchCwd(db, plan.project_id);
 
   setLaunchLock(planUuid);
 
@@ -526,10 +517,7 @@ export const startFixPrThreads = command(
       return { status: 'already_running' as const };
     }
 
-    const primaryWorkspacePath = getPrimaryWorkspacePath(db, projectId);
-    if (!primaryWorkspacePath) {
-      error(400, 'Project does not have a primary workspace');
-    }
+    const primaryWorkspacePath = requireServerLaunchCwd(db, projectId);
 
     setPrLaunchLock(canonicalPrUrl);
 

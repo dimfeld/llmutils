@@ -68,9 +68,9 @@ Use `--dry-run` to inspect the files before writing them.
 
 ### Automatic plan execution
 
-In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project.
+In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project. Automatic execution runs only on the server. When the host policy of the project names a runner host, no queued plans start (see [Manage Projects](#manage-projects)).
 
-Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued non-epic plans that are runnable (planned or simple). Follow-up item done counts do not matter. Queuing refuses epics, plans in a work-complete status, and plans that are not planned or simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
+Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued non-epic plans that are runnable (planned or simple). Follow-up item done counts do not matter. Queuing refuses epics, plans in a work-complete status, and plans that are not planned or simple. It uses separate workspaces and counts live agent sessions against the project limit. A run that exits without completing its plan moves the plan to `needs_attention`.
 
 Set `generate.queueWhenDone: true` in the project config to queue generated plans by default. You can still use `--queue` to queue a plan when this setting is off.
 
@@ -352,7 +352,7 @@ tim project delete notes               # shows what it removes, then asks
 
 - `tim project list` shows the ID, name, kind, origin, archive time, repository ID, path, and highest plan ID, sorted by name. `--format tsv|json` and `--no-header` also work.
 - Project names are unique (case-insensitive). `edit` and `adopt` refuse a name that another project uses, and change nothing.
-- The host policy controls which host runs the project chats that you start from **New Chat** or the Triage tab. Other chats (for example, plan and PR chats) always start on the server (see [docs/runner.md](docs/runner.md#project-locations-and-host-policy)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. There are three modes:
+- The host policy controls which host runs the project chats that you start from **New Chat** or the Triage tab. Other launches (for example, plan and PR actions, bots, and automatic plan execution) can run only on the server. tim refuses or skips them when the policy names a runner host (see [docs/runner.md](docs/runner.md#server-only-launches)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. There are three modes:
   - `any` (the default): you choose the host. The server is preselected.
   - `default <host>`: this host is preselected. You can choose a different host.
   - `required <host>`: these chats always use this host. The server refuses other hosts.

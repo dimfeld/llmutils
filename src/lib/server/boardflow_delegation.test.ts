@@ -15,7 +15,8 @@ import {
   type BoardflowDelegationDeps,
   type BoardflowDelegationStep,
 } from './boardflow_delegation.js';
-import { resetLaunchLockState } from './launch_lock.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from './host_policy.test-helpers.js';
+import { isPlanLaunching, resetLaunchLockState } from './launch_lock.js';
 
 function delegatedEvent(
   action: { value: string; label: string } | null,
@@ -169,6 +170,19 @@ describe('Boardflow delegation actions', () => {
     expect(imports).toEqual([{ identifier: 'BF-12', simple: false }]);
     expect(spawned).toEqual([]);
     expect(getBoardflowDelegation(db, 't_abc')?.plan_uuid).toBe('plan-bf-12');
+  });
+
+  test('with a runner host policy, only the import works', async () => {
+    setRunnerHostPolicy(db, projectId);
+    const events = ['run', 'plan', 'import'].map((value, index) =>
+      delegatedEvent({ value, label: value }, { id: `ev_${index}`, seq: 10 + index })
+    );
+    const processed = await processBoardflowAgentEvents(db, events, deps());
+
+    const refused = `error: Project owner/repo ${SERVER_ONLY_MESSAGE}`;
+    expect(processed.map((entry) => entry.actionResult)).toEqual([refused, refused, 'imported']);
+    expect(spawned).toEqual([]);
+    expect(isPlanLaunching('plan-bf-12')).toBe(false);
   });
 
   test('no action, an unknown action, and a repeated event do nothing', async () => {

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { FakeBoardflow } from '$common/boardflow/test_helpers.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
 import { resetLaunchLockState } from '$lib/server/launch_lock.js';
 import { setSessionManager } from '$lib/server/session_context.js';
 import { SessionManager } from '$lib/server/session_manager.js';
@@ -240,6 +241,28 @@ describe('scheduled task proposal remote functions', () => {
     expect(countUnreadInboxItems(currentDb, { projectId })).toBe(0);
     expect(inboxUpdates).toEqual([[projectId]]);
   });
+
+  test.each(['none', 'generate', 'agent'])(
+    'a plan proposal with start %s is refused when the policy names a runner host',
+    async (start) => {
+      setRunnerHostPolicy(currentDb, projectId);
+      const [proposal] = addProposals([PLAN]);
+      await expect(
+        invokeCommand(applyScheduledTaskProposal, {
+          projectId,
+          proposalId: proposal.id,
+          payload: PLAN.payload,
+          options: { start },
+        })
+      ).rejects.toMatchObject({
+        body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+      });
+      expect(getPlansByProject(currentDb, projectId)).toEqual([]);
+      expect(load(proposal)).toMatchObject({ state: 'pending', result: null });
+      expect(spawnGenerateProcess).not.toHaveBeenCalled();
+      expect(spawnAgentProcess).not.toHaveBeenCalled();
+    }
+  );
 
   test('two attempts at the same time start one chat', async () => {
     const [proposal] = addProposals([CHAT]);

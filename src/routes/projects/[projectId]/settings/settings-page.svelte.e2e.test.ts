@@ -25,7 +25,10 @@ vi.mock('$lib/remote/projects.remote.js', () => ({
 
 type HostPolicyData = { mode: 'any' } | { mode: 'default' | 'required'; hostId: string };
 
-function renderPage(hostPolicy: HostPolicyData): void {
+function renderPage(
+  hostPolicy: HostPolicyData,
+  autoRunServerOnlyHostName: string | null = null
+): void {
   render(SettingsPage, {
     props: {
       data: {
@@ -39,6 +42,7 @@ function renderPage(hostPolicy: HostPolicyData): void {
           { hostId: 'laptop', name: 'laptop', kind: 'runner', revoked: false },
         ],
         hostLocations: [],
+        autoRunServerOnlyHostName,
       } as never,
     } as never,
   });
@@ -91,5 +95,22 @@ describe('project settings page host policy', () => {
       projectId: 7,
       settings: [{ setting: 'branchPrefix', value: 'di/', baseRevision: 0 }],
     });
+  });
+});
+
+describe('project settings page automatic execution', () => {
+  const note = page.getByText('Automatic execution runs only on the server for now');
+  const autoRunSwitch = page.getByRole('switch', { name: 'Automatic Plan Execution' });
+
+  test('shows the server-only note for a runner host, and keeps the switch enabled', async () => {
+    renderPage({ mode: 'required', hostId: 'laptop' }, 'laptop');
+    await expect.element(note).toBeVisible();
+    await expect.element(autoRunSwitch).toBeEnabled();
+  });
+
+  test('shows no note without a runner host', async () => {
+    renderPage({ mode: 'any' });
+    await expect.element(autoRunSwitch).toBeVisible();
+    await expect.element(note).not.toBeInTheDocument();
   });
 });

@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import { createLogFile } from '$common/log_files.js';
 import { resolveTimExecutable } from '$common/tim_executable.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
-import type { TimConfig } from '$tim/configSchema.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
@@ -12,10 +11,9 @@ import { isWorkCompleteStatus } from '$tim/plans/plan_state_utils.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
 import type { AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
 import { writePlanSetStatus } from '$tim/sync/write_router.js';
-import { getLocalNodeId } from '$tim/sync/config.js';
-import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 
+import { createServerLaunchSkipLogger, type ServerLaunchSkipLogger } from './launch_host.js';
 import type { SessionManager } from './session_manager.js';
 
 const RECONCILE_INTERVAL_MS = 30_000;
@@ -70,6 +68,7 @@ export class AutoRunScheduler {
   private running = false;
   private stopped = false;
   private readonly launching = new Set<string>();
+  private readonly serverLaunch: ServerLaunchSkipLogger;
 
   /**
    * @param getSessionManager Gives the session manager, or null before it exists. Running plans
@@ -78,9 +77,10 @@ export class AutoRunScheduler {
    */
   constructor(
     private readonly db: Database,
-    private readonly config: TimConfig,
     private readonly getSessionManager: () => SessionManager | null
-  ) {}
+  ) {
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[auto-run]');
+  }
 
   start(): void {
     if (this.timer) return;
@@ -115,9 +115,8 @@ export class AutoRunScheduler {
           getProjectSetting(this.db, projectId, AUTO_RUN_SETTING_KEY)
         );
         if (!setting?.enabled || !setting.maxConcurrent) continue;
-        if (setting.runnerNodeId !== (await getLocalNodeId(this.config))) continue;
         const project = getProjectById(this.db, projectId);
-        const cwd = getPreferredProjectGitRoot(this.db, projectId);
+        const cwd = this.serverLaunch.check(projectId);
         if (!project || !cwd) continue;
 
         const plans = getAgentMultiPlansForProject(this.db, projectId);

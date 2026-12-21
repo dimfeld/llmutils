@@ -8,6 +8,7 @@ import {
   completeBoardflowInboxPreparation,
   getBoardflowInboxThread,
   heartbeatBoardflowInboxPreparation,
+  listBoardflowInboxThreadsNeedingChat,
   listOpenBoardflowInboxThreads,
   queueBoardflowInboxPreparations,
   syncBoardflowInboxItems,
@@ -30,6 +31,12 @@ import {
   sendBoardflowInboxReply,
   startBoardflowInboxChat,
 } from './boardflow_inbox.js';
+import {
+  clearHostPolicy,
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import type { ProjectChatLaunch } from './plan_actions.js';
 
 interface RecordedRequest {
@@ -228,6 +235,47 @@ describe('Boardflow inbox server', () => {
     await runner.tick();
     expect(requests).toEqual([]);
     expect(spawned).toHaveLength(1);
+  });
+
+  test('starts nothing and claims nothing while the policy names a runner host', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      inbox = [makeInboxItem('in_1', { reason: 'mention' })];
+      setRunnerHostPolicy(db, projectId, 'default');
+      const { runner, spawned, chats } = makeRunner({
+        config: {
+          boardflowInbox: { project: projectId, prepare: true, autoStartChatForMentions: true },
+        },
+      });
+      await runner.tick();
+      await runner.tick();
+      const { thread } = listOpenBoardflowInboxThreads(db, projectId)[0];
+      expect(thread).toMatchObject({ prep_status: 'pending', prep_error: null, chat_id: null });
+      expect(spawned).toEqual([]);
+      expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
+
+      clearHostPolicy(db, projectId);
+      await runner.tick();
+      expect(spawned).toEqual([{ threadRowId: thread.id, cwd: '/work/repo' }]);
+
+      // The chat for the prepared mention also waits.
+      completeBoardflowInboxPreparation(db, thread.id, {
+        summary: 'Summary',
+        question: 'Why?',
+        draftReply: 'Because.',
+        contextNotes: null,
+        needsReply: true,
+      });
+      setRunnerHostPolicy(db, projectId);
+      await runner.tick();
+      expect(chats).toEqual([]);
+      expect(listBoardflowInboxThreadsNeedingChat(db, projectId)).toHaveLength(1);
+      clearHostPolicy(db, projectId);
+      await runner.tick();
+      expect(chats).toHaveLength(1);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   test('stores the full text of the messages of new items', async () => {

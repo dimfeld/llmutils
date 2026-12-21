@@ -22,6 +22,7 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
 } from '$lib/server/plans_browser.js';
+import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
 import { getBoardflowInboxRunner, getSessionManager } from '$lib/server/session_context.js';
 import {
   countOpenBoardflowInboxMessageItems,
@@ -39,7 +40,6 @@ import {
   type BoardflowInboxThreadWithItems,
 } from '$tim/db/boardflow_inbox.js';
 import { getPlansByProject } from '$tim/db/plan.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
 
 export interface BoardflowInboxItemView {
@@ -424,10 +424,7 @@ export const startBoardflowInboxChat = command(
     if (thread?.project_id !== projectId) {
       error(404, 'Boardflow inbox thread not found');
     }
-    const cwd = getPrimaryWorkspacePath(db, projectId);
-    if (!cwd) {
-      error(400, 'The project that handles the Boardflow inbox has no primary workspace');
-    }
+    const cwd = requireServerLaunchCwd(db, projectId);
     let chatId: string;
     try {
       chatId = await startChat(db, thread, {

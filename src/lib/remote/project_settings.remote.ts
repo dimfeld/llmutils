@@ -9,7 +9,6 @@ import { autoRunSettingSchema } from '$tim/auto_run/settings.js';
 import { draftPreparationSettingSchema } from '$tim/draft_preparation/settings.js';
 import { correctSettingSchema } from '$tim/correct/settings.js';
 import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
-import { getLocalNodeId } from '$tim/sync/config.js';
 import { getProjectById } from '$tim/db/project.js';
 import {
   HOST_POLICY_SETTING_KEY,
@@ -135,12 +134,6 @@ export const updateProjectSetting = command(
         validatedUpdate.clear = true;
       }
     }
-    if (setting === 'autoRun' && !validatedUpdate.clear) {
-      validatedUpdate.value = {
-        ...(validatedUpdate.value as z.infer<typeof autoRunSettingSchema>),
-        runnerNodeId: await getLocalNodeId(config),
-      };
-    }
 
     try {
       if (validatedUpdate.clear) {
@@ -187,14 +180,6 @@ export const updateProjectSettings = command(
         error(400, (caughtError as Error).message);
       }
       if ((update.value as z.infer<typeof hostPolicySchema>).mode === 'any') update.clear = true;
-    }
-    for (const update of validatedUpdates) {
-      if (update.setting === 'autoRun' && !update.clear) {
-        update.value = {
-          ...(update.value as z.infer<typeof autoRunSettingSchema>),
-          runnerNodeId: await getLocalNodeId(config),
-        };
-      }
     }
 
     const projectUuid = getProjectUuidForId(db, projectId);

@@ -19,8 +19,12 @@ import {
   type CorrectRunRow,
 } from '$tim/db/correct.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 
+import {
+  createServerLaunchSkipLogger,
+  serverLaunchCwdOrThrow,
+  type ServerLaunchSkipLogger,
+} from './launch_host.js';
 import {
   interruptDeadRuns,
   PeriodicRunner,
@@ -72,10 +76,7 @@ export async function startCorrectRunForProject(
   if (getActiveCorrectRun(db, projectId)) {
     return { status: 'already_running' };
   }
-  const cwd = getPrimaryWorkspacePath(db, projectId);
-  if (!cwd) {
-    throw new Error('The project does not have a primary workspace');
-  }
+  const cwd = serverLaunchCwdOrThrow(db, projectId);
   const runId = startCorrectRun(db, { projectId, reason, since });
   if (runId === null) {
     return { status: 'already_running' };
@@ -107,10 +108,7 @@ export async function startCorrectReviewChat(
   startChat: typeof spawnProjectChatProcess = spawnProjectChatProcess
 ): Promise<StartCorrectReviewResult> {
   assertProjectHasGitRepository(db, projectId, 'a corrections review chat');
-  const cwd = getPrimaryWorkspacePath(db, projectId);
-  if (!cwd) {
-    throw new Error('The project does not have a primary workspace');
-  }
+  const cwd = serverLaunchCwdOrThrow(db, projectId);
   const review = await prepareCorrectReview(db, projectId);
   if ('problem' in review) {
     return { status: 'nothing_to_review', message: review.problem };
@@ -143,12 +141,14 @@ export interface CorrectRunnerOptions extends PeriodicRunnerOptions {
  */
 export class CorrectRunner extends PeriodicRunner {
   private readonly watchedRunIds = new Set<number>();
+  private readonly serverLaunch: ServerLaunchSkipLogger;
 
   constructor(
     private readonly db: Database,
     private readonly options: CorrectRunnerOptions = {}
   ) {
     super('correct', options);
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[correct]');
   }
 
   protected async runTick(): Promise<void> {
@@ -218,8 +218,7 @@ export class CorrectRunner extends PeriodicRunner {
 
   private isRunDue(projectId: number): boolean {
     const { refreshIntervalDays } = getCorrectSetting(this.db, projectId);
-    // The setting syncs to all nodes. A node without a checkout of the project does not run it.
-    if (!refreshIntervalDays || !getPrimaryWorkspacePath(this.db, projectId)) {
+    if (!refreshIntervalDays || !this.serverLaunch.check(projectId)) {
       return false;
     }
     const latest = getLatestCorrectRun(this.db, projectId);

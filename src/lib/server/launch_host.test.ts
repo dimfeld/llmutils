@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost, deleteHost, ensureServerHost, revokeHost } from '$tim/db/host.js';
@@ -14,11 +14,20 @@ import {
 } from '$tim/runner/protocol.js';
 
 import {
+  createServerLaunchSkipLogger,
   LaunchHostError,
+  requireServerLaunchCwd,
   resolveLaunchHostRow,
   resolveServerLaunchCwd,
   selectLaunchHost,
+  serverLaunchCwdOrThrow,
 } from './launch_host.js';
+import {
+  clearHostPolicy,
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import { RunnerHub } from './runner_hub.js';
 import { SessionManager } from './session_manager.js';
 import { startWebSocketServer, type WebSocketServerHandle } from './ws_server.js';
@@ -266,6 +275,83 @@ describe('selectLaunchHost', () => {
     expect(resolveServerLaunchCwd(db, projectId)).toMatchObject({
       ok: false,
       reason: expect.stringContaining('not on the server'),
+    });
+  });
+
+  describe('server-only wrappers', () => {
+    function expectRefusal(projectId: number, message: string): void {
+      expect(() => serverLaunchCwdOrThrow(db, projectId)).toThrow(message);
+      expect(() => requireServerLaunchCwd(db, projectId)).toThrow(
+        expect.objectContaining({
+          status: 400,
+          body: expect.objectContaining({ message: expect.stringContaining(message) }),
+        })
+      );
+    }
+
+    test('give the primary workspace without a policy and for a policy of the server host', () => {
+      const projectId = addProject();
+      const expectServer = (): void => {
+        expect(serverLaunchCwdOrThrow(db, projectId)).toBe('/srv/repo');
+        expect(requireServerLaunchCwd(db, projectId)).toBe('/srv/repo');
+      };
+      expectServer();
+      for (const mode of ['default', 'required']) {
+        setProjectSetting(db, projectId, 'hostPolicy', { mode, hostId: 'server-node' });
+        expectServer();
+      }
+    });
+
+    test('refuse runner hosts, removed hosts, and projects that are not on the server', () => {
+      const projectId = addProject();
+      for (const mode of ['default', 'required'] as const) {
+        setRunnerHostPolicy(db, projectId, mode);
+        expectRefusal(projectId, SERVER_ONLY_MESSAGE);
+      }
+      deleteHost(db, 'laptop');
+      expectRefusal(projectId, 'Required host laptop does not exist.');
+      setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'laptop' });
+      expectRefusal(projectId, 'Host laptop does not exist.');
+
+      const empty = getOrCreateProject(db, 'github.com__owner__empty', { origin: 'created' }).id;
+      expectRefusal(empty, 'Project owner/empty is not on the server.');
+    });
+
+    test('the skip logger logs once for each project and reason', () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      try {
+        const projectId = addProject();
+        const otherId = addProject('github.com__owner__other', '/srv/other');
+        const logger = createServerLaunchSkipLogger(db, '[test]');
+        expect(logger.check(projectId)).toBe('/srv/repo');
+        expect(getSkipMessages(info)).toEqual([]);
+
+        setRunnerHostPolicy(db, projectId);
+        expect(logger.check(projectId)).toBeNull();
+        expect(logger.check(projectId)).toBeNull();
+        expect(getSkipMessages(info)).toEqual([
+          `[test] Skipping project ${projectId}: Project owner/repo ${SERVER_ONLY_MESSAGE}`,
+        ]);
+
+        setRunnerHostPolicy(db, otherId);
+        expect(logger.check(otherId)).toBeNull();
+        expect(getSkipMessages(info)).toHaveLength(2);
+
+        // A different reason is logged again.
+        deleteHost(db, 'laptop');
+        expect(logger.check(projectId)).toBeNull();
+        expect(logger.check(projectId)).toBeNull();
+        expect(getSkipMessages(info)).toHaveLength(3);
+
+        // The same reason is logged again after the project was on the server.
+        clearHostPolicy(db, projectId);
+        expect(logger.check(projectId)).toBe('/srv/repo');
+        setProjectSetting(db, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+        expect(logger.check(projectId)).toBeNull();
+        expect(getSkipMessages(info)).toHaveLength(4);
+      } finally {
+        info.mockRestore();
+      }
     });
   });
 

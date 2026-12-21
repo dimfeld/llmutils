@@ -19,6 +19,7 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import { withRequiredCheckRollupState } from '$lib/server/required_check_rollup.js';
@@ -1495,6 +1496,37 @@ describe('startFixThreads', () => {
     });
     expect(isPlanLaunching('plan-start-fix')).toBe(true);
   });
+
+  test('rejects a project whose policy names a runner host', async () => {
+    seedPlanWithThread({
+      projectId,
+      planUuid: 'plan-runner-fix',
+      planId: 404,
+      thread: {
+        threadId: 'PRRT_runner',
+        path: 'src/fix.ts',
+        line: 19,
+        isResolved: false,
+        isOutdated: false,
+        comments: [{ commentId: 'IC_runner', body: 'Needs fixing.', state: 'SUBMITTED' }],
+      },
+    });
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/primary-workspace',
+      workspaceType: 'primary',
+    });
+    setRunnerHostPolicy(currentDb, projectId);
+
+    await expect(
+      invokeCommand(startFixThreads, { planUuid: 'plan-runner-fix' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+    });
+    expect(spawnPrFixProcessMock).not.toHaveBeenCalled();
+    expect(isPlanLaunching('plan-runner-fix')).toBe(false);
+  });
 });
 
 describe('startFixPrThreads', () => {
@@ -2173,9 +2205,31 @@ describe('startFixPrThreads', () => {
       invokeCommand(startFixPrThreads, { projectId, prNumber: 42 })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: 'Project does not have a primary workspace' },
+      body: { message: expect.stringContaining('is not on the server.') },
     });
     expect(spawnPrFixForPrProcessMock).not.toHaveBeenCalled();
+  });
+
+  test('PR actions reject a project whose policy names a runner host', async () => {
+    const projectId = getProjectId();
+    seedPrStatusWithUnresolvedThread(currentDb, 42);
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/pr-primary-workspace',
+      workspaceType: 'primary',
+    });
+    setRunnerHostPolicy(currentDb, projectId);
+
+    // `startPrAutoreview` uses the shared launch function for PR commands.
+    for (const start of [startFixPrThreads, startPrAutoreview]) {
+      await expect(invokeCommand(start, { projectId, prNumber: 42 })).rejects.toMatchObject({
+        status: 400,
+        body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+      });
+    }
+    expect(spawnPrFixForPrProcessMock).not.toHaveBeenCalled();
+    expect(spawnAutoreviewForPrProcessMock).not.toHaveBeenCalled();
+    expect(isPrLaunching(PR_URL)).toBe(false);
   });
 
   test('plan-backed startFixThreads still works correctly alongside PR-target launch', async () => {
@@ -2499,6 +2553,25 @@ describe('ci-fix launch commands', () => {
     expect(result).toEqual({ status: 'started', planId: 403 });
     expect(spawnCiFixProcessMock).toHaveBeenCalledWith(403, '/tmp/ci-fix-plan-workspace');
     expect(isPlanLaunching('ci-fix-plan-start')).toBe(true);
+  });
+
+  test('startCiFix rejects a project whose policy names a runner host', async () => {
+    seedCiPlan({ planUuid: 'ci-fix-plan-runner', planId: 405 });
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/ci-fix-plan-workspace',
+      workspaceType: 'primary',
+    });
+    setRunnerHostPolicy(currentDb, projectId);
+
+    await expect(
+      invokeCommand(startCiFix, { planUuid: 'ci-fix-plan-runner' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+    });
+    expect(spawnCiFixProcessMock).not.toHaveBeenCalled();
+    expect(isPlanLaunching('ci-fix-plan-runner')).toBe(false);
   });
 
   test('startCiFix uses the required-check effective rollup', async () => {

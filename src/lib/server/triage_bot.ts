@@ -23,8 +23,12 @@ import {
 } from '$tim/triage_bot/settings.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
-import { getPrimaryWorkspacePath } from './db_queries.js';
 import { createPlansFromIssue, fetchIssueForImport } from './issue_import.js';
+import {
+  createServerLaunchSkipLogger,
+  serverLaunchCwdOrThrow,
+  type ServerLaunchSkipLogger,
+} from './launch_host.js';
 import {
   interruptDeadRuns,
   PeriodicRunner,
@@ -62,10 +66,7 @@ export async function startTriageBotRunForProject(
   if (active) {
     return { status: 'already_running', runId: active.id };
   }
-  const cwd = getPrimaryWorkspacePath(db, projectId);
-  if (!cwd) {
-    throw new Error('The project does not have a primary workspace');
-  }
+  const cwd = serverLaunchCwdOrThrow(db, projectId);
   const runId = startTriageBotRun(db, projectId, reason);
   if (runId === null) {
     const current = getActiveTriageBotRun(db, projectId);
@@ -99,11 +100,14 @@ export interface TriageBotRunnerOptions extends PeriodicRunnerOptions {
  * refresh interval. All of its state is in the DB.
  */
 export class TriageBotRunner extends PeriodicRunner {
+  private readonly serverLaunch: ServerLaunchSkipLogger;
+
   constructor(
     private readonly db: Database,
     private readonly options: TriageBotRunnerOptions = {}
   ) {
     super('triage_bot', options);
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[triage_bot]');
   }
 
   protected async runTick(): Promise<void> {
@@ -147,7 +151,7 @@ export class TriageBotRunner extends PeriodicRunner {
       const dueAt = lastStartedAt
         ? Date.parse(lastStartedAt) + setting.refreshIntervalHours * 60 * 60 * 1000
         : 0;
-      if (dueAt > now.getTime()) {
+      if (dueAt > now.getTime() || !this.serverLaunch.check(projectId)) {
         continue;
       }
       try {

@@ -16,6 +16,7 @@ import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { openDatabase } from '../../tim/db/database.js';
 import {
   createPrReviewGuideRun,
+  getExistingReviewParts,
   getPrReviewGuideRun,
   type PrReviewGuideRunRow,
 } from '../../tim/db/pr_review_guide_run.js';
@@ -23,6 +24,11 @@ import { upsertPrStatus } from '../../tim/db/pr_status.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import { setProjectSetting } from '../../tim/db/project_settings.js';
 import { recordWorkspace } from '../../tim/db/workspace.js';
+import {
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import { spawnPrReviewGuideCommentProcess } from './plan_actions.js';
 import {
   startMissingReviewParts,
@@ -170,6 +176,21 @@ describe('review_guide_comment_trigger', () => {
       await triggerReviewGuideComments(db, [READY_PR]);
 
       expect(mockSpawn).not.toHaveBeenCalled();
+    });
+
+    test('skips a project whose policy names a runner host, with one message', async () => {
+      setRunnerHostPolicy(db, projectId);
+
+      await triggerReviewGuideComments(db, [
+        READY_PR,
+        { ...READY_PR, prNumber: 8, prUrl: 'https://github.com/example/repo/pull/8' },
+      ]);
+
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(getExistingReviewParts(db, READY_PR.prUrl)).toEqual({ guide: false, review: false });
+      expect(getSkipMessages(vi.mocked(console.info))).toEqual([
+        expect.stringContaining(SERVER_ONLY_MESSAGE),
+      ]);
     });
 
     test('does not spawn when the project setting is disabled', async () => {

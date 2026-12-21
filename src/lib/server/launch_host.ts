@@ -1,3 +1,4 @@
+import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
 import { getHost, listHosts, type HostRow } from '$tim/db/host.js';
@@ -169,4 +170,45 @@ export function resolveServerLaunchCwd(db: Database, projectId: number): ServerL
   } catch (err) {
     return { ok: false, reason: (err as Error).message };
   }
+}
+
+/** Like {@link resolveServerLaunchCwd}, for services that report an `Error` to their caller. */
+export function serverLaunchCwdOrThrow(db: Database, projectId: number): string {
+  const result = resolveServerLaunchCwd(db, projectId);
+  if (!result.ok) throw new Error(result.reason);
+  return result.cwd;
+}
+
+/** Like {@link resolveServerLaunchCwd}, for remote functions. The UI shows the reason. */
+export function requireServerLaunchCwd(db: Database, projectId: number): string {
+  const result = resolveServerLaunchCwd(db, projectId);
+  if (!result.ok) error(400, result.reason);
+  return result.cwd;
+}
+
+export interface ServerLaunchSkipLogger {
+  /** Return the server workspace path, or null when the project must be skipped. */
+  check(projectId: number): string | null;
+}
+
+/**
+ * For background runners, which check the same projects on each tick: log a skipped project only
+ * once for each reason. When the project can launch again, a later skip is logged again.
+ */
+export function createServerLaunchSkipLogger(db: Database, prefix: string): ServerLaunchSkipLogger {
+  const loggedReasons = new Map<number, string>();
+  return {
+    check(projectId: number): string | null {
+      const result = resolveServerLaunchCwd(db, projectId);
+      if (result.ok) {
+        loggedReasons.delete(projectId);
+        return result.cwd;
+      }
+      if (loggedReasons.get(projectId) !== result.reason) {
+        loggedReasons.set(projectId, result.reason);
+        console.info(`${prefix} Skipping project ${projectId}: ${result.reason}`);
+      }
+      return null;
+    },
+  };
 }

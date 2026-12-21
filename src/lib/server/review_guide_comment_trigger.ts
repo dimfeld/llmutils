@@ -19,7 +19,7 @@ import {
 } from '../../tim/db/pr_review_guide_run.js';
 import { getProject } from '../../tim/db/project.js';
 import { getProjectSetting } from '../../tim/db/project_settings.js';
-import { getPrimaryWorkspacePath } from './db_queries.js';
+import { createServerLaunchSkipLogger } from './launch_host.js';
 import { spawnPrReviewGuideCommentProcess } from './plan_actions.js';
 
 export type StartReviewPartsResult =
@@ -100,6 +100,7 @@ export async function triggerReviewGuideComments(
   db: Database,
   readyPrs: ReadyForReviewPr[]
 ): Promise<void> {
+  const serverLaunch = createServerLaunchSkipLogger(db, '[review-guide-comment]');
   for (const pr of readyPrs) {
     try {
       const project = getProject(db, constructGitHubRepositoryId(pr.owner, pr.repo));
@@ -107,11 +108,8 @@ export async function triggerReviewGuideComments(
         continue;
       }
 
-      const primaryWorkspacePath = getPrimaryWorkspacePath(db, project.id);
+      const primaryWorkspacePath = serverLaunch.check(project.id);
       if (!primaryWorkspacePath) {
-        console.warn(
-          `[review-guide-comment] No primary workspace for ${pr.owner}/${pr.repo}; skipping PR #${pr.prNumber}`
-        );
         continue;
       }
 

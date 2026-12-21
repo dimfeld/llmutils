@@ -47,7 +47,14 @@ import {
   updatePrMergeableAndReviewDecision,
 } from '$tim/db/pr_status.js';
 import type { RerunChecksResult } from '$common/github/rerun_checks.js';
-import { clearPrLaunchLock } from './launch_lock.js';
+import {
+  clearHostPolicy,
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
+import { clearPrLaunchLock, isPrLaunching } from './launch_lock.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 
 describe('lib/server/shepherd_bot', () => {
   let db: Database;
@@ -260,6 +267,69 @@ describe('lib/server/shepherd_bot', () => {
       expect(run.status).toBe('failed');
       expect(run.error).toBe('no tim');
       expect(listPendingShepherdBotTriggers(db, projectId)).toHaveLength(1);
+    });
+  });
+
+  describe('host policy', () => {
+    /** The runner with the default workspace lookup, which applies the host policy. */
+    const createPolicyRunner = (): ShepherdBotRunner =>
+      new ShepherdBotRunner(db, {
+        loadIgnoredCheckPatterns: async () => [],
+        config: {},
+        getSessionManager: () => sessionManager,
+        spawnRun,
+        launchFix,
+        resolveUsername: async () => 'me',
+        refreshMergeable,
+        isProcessAlive: () => true,
+        now: () => now,
+      });
+
+    beforeEach(() => {
+      recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
+      setRunnerHostPolicy(db, projectId, 'default');
+    });
+
+    test('a run does not start, its triggers stay pending, and the skip is logged once', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        setShepherdBotRunningForProject(db, projectId, true, now);
+        const pending = listPendingShepherdBotTriggers(db, projectId);
+        const runner = createPolicyRunner();
+        await runner.tick();
+        await runner.tick();
+        expect(spawnRun).not.toHaveBeenCalled();
+        expect(listRecentShepherdBotRuns(db, projectId, 1)).toEqual([]);
+        expect(pending).toHaveLength(1);
+        expect(listPendingShepherdBotTriggers(db, projectId)).toEqual(pending);
+        expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
+        expect(warn).not.toHaveBeenCalled();
+
+        clearHostPolicy(db, projectId);
+        await runner.tick();
+        expect(spawnRun).toHaveBeenCalledExactlyOnceWith(expect.any(Number), '/work/repo');
+      } finally {
+        info.mockRestore();
+        warn.mockRestore();
+      }
+    });
+
+    test('a requested fix is rejected with the reason, without a new trigger', async () => {
+      setShepherdBotRunning(db, projectId, true);
+      const id = addFixturePr(db, 1, { mergeable: 'CONFLICTING' });
+      setPrShepherdBotEnabled(db, id, true, null);
+      // GitHub still computes the state. That queues a recheck when the project can launch.
+      githubMergeable.set(1, 'UNKNOWN');
+      const action = requestAction('pr_rebase', 1);
+      await createPolicyRunner().tick();
+      expect(actionStatus(action)).toEqual([
+        'rejected',
+        expect.stringContaining(SERVER_ONLY_MESSAGE),
+      ]);
+      expect(launchFix).not.toHaveBeenCalled();
+      expect(isPrLaunching(fixturePrUrl(1))).toBe(false);
+      expect(listPendingShepherdBotTriggers(db, projectId)).toEqual([]);
     });
   });
 

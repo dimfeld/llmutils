@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Database } from 'bun:sqlite';
 
 import { applyTriageBotOutput } from '$tim/commands/triage_bot.js';
@@ -17,6 +17,11 @@ import {
 import { recordWorkspace } from '$tim/db/workspace.js';
 import type { TriageItem } from '$tim/triage_bot/sources.js';
 
+import {
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import {
   buildIssueDraftContent,
   composeTriageDetails,
@@ -43,6 +48,10 @@ describe('triage bot server', () => {
     spawned = [];
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   test('starts a run in the primary workspace and does not start a second one', async () => {
     const first = await startTriageBotRunForProject(db, projectId, 'manual', spawn);
     expect(first.status).toBe('started');
@@ -64,11 +73,37 @@ describe('triage bot server', () => {
     expect(runs).toEqual([{ status: 'failed', error: 'no tim binary' }]);
   });
 
-  test('fails without a primary workspace', async () => {
+  test('refuses a project that is not on the server', async () => {
     const other = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
     await expect(startTriageBotRunForProject(db, other, 'manual', spawn)).rejects.toThrow(
-      /primary workspace/
+      'Project owner/other is not on the server.'
     );
+  });
+
+  test('refuses a project whose policy names a runner host, and creates no run', async () => {
+    setRunnerHostPolicy(db, projectId);
+    await expect(startTriageBotRunForProject(db, projectId, 'manual', spawn)).rejects.toThrow(
+      SERVER_ONLY_MESSAGE
+    );
+    expect(spawned).toEqual([]);
+    expect(db.prepare('SELECT * FROM triage_bot_run').all()).toEqual([]);
+  });
+
+  test('runner skips a project whose policy names a runner host, and logs it once', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRunnerHostPolicy(db, projectId, 'default');
+    setProjectSetting(db, projectId, 'triageBot', {
+      sources: { tim: true, github: false, linear: false },
+      refreshIntervalHours: 2,
+    });
+    const runner = new TriageBotRunner(db, { spawn });
+    await runner.startDueRuns();
+    await runner.startDueRuns();
+    expect(spawned).toEqual([]);
+    expect(db.prepare('SELECT * FROM triage_bot_run').all()).toEqual([]);
+    expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test('runner starts interval runs only when they are due', async () => {

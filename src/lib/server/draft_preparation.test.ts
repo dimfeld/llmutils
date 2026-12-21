@@ -30,6 +30,7 @@ import { getProofOverallResult } from '$tim/proof/outcome.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
 import { summarizeProofRun, type ProofResultSummary } from '$tim/proof/summary.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 import {
   addFixturePr,
   FAILING_CHECKS,
@@ -44,8 +45,15 @@ import {
   DraftPreparationRunner,
   isFixTurn,
   retryDraftPreparation,
+  type DraftPreparationRunnerOptions,
   type DraftPreparationSessionManager,
 } from './draft_preparation.js';
+import {
+  clearHostPolicy,
+  getSkipMessages,
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+} from './host_policy.test-helpers.js';
 import { isPrLaunching, resetLaunchLockState, setPrLaunchLock } from './launch_lock.js';
 import type { SpawnTargetProcessResult } from './plan_actions.js';
 import type { startMissingReviewParts } from './review_guide_comment_trigger.js';
@@ -156,7 +164,9 @@ describe('lib/server/draft_preparation', () => {
     db.close(false);
   });
 
-  function createRunner(): DraftPreparationRunner {
+  function createRunner(
+    overrides: Partial<DraftPreparationRunnerOptions> = {}
+  ): DraftPreparationRunner {
     return new DraftPreparationRunner(db, {
       getSessionManager: () => sessionManager,
       startReviewParts,
@@ -172,7 +182,14 @@ describe('lib/server/draft_preparation', () => {
       getWorkspacePath: () => workspacePath,
       isProcessAlive,
       now: () => now,
+      ...overrides,
     });
+  }
+
+  /** A runner with the default workspace lookup, which applies the host policy. */
+  function createPolicyRunner(): DraftPreparationRunner {
+    recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
+    return createRunner({ getWorkspacePath: undefined });
   }
 
   function changePr(prNumber: number, changes: FixtureOptions): number {
@@ -426,14 +443,46 @@ describe('lib/server/draft_preparation', () => {
       });
     });
 
-    test('fails without a primary workspace', async () => {
+    test('stays pending without a workspace on the server', async () => {
       workspacePath = null;
       request([1]);
+      const requested = get(1);
       await runner.tick();
-      expect(get(1)).toMatchObject({
-        state: 'failed',
-        error: 'The project has no primary workspace',
-      });
+      expect(get(1)).toEqual(requested);
+      expect(getPrShepherd(db, requested.pr_status_id)).toBeNull();
+      expect(startReviewParts).not.toHaveBeenCalled();
+
+      workspacePath = '/workspaces/primary';
+      await runner.tick();
+      expect(get(1).state).toBe('reviewing');
+    });
+
+    test('waits in each step while the policy names a runner host, and logs it once', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      runner = createPolicyRunner();
+      setRunnerHostPolicy(db, projectId, 'default');
+      request([1]);
+      const requested = get(1);
+      await runner.tick();
+      await runner.tick();
+      expect(get(1)).toEqual(requested);
+      expect(startReviewParts).not.toHaveBeenCalled();
+      expect(listRecentInboxItems(db, { projectId })).toEqual([]);
+      expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
+
+      clearHostPolicy(db, projectId);
+      await runner.tick();
+      expect(startReviewParts.mock.calls[0][2]).toBe('/work/repo');
+      endReview(1, { threads: ['t1'] });
+      await runner.tick();
+      expect(get(1)).toMatchObject({ state: 'fixing', fix_started_at: null });
+
+      setRunnerHostPolicy(db, projectId);
+      const fixing = get(1);
+      await runner.tick();
+      expect(get(1)).toEqual(fixing);
+      expect(startFix).not.toHaveBeenCalled();
+      expect(isPrLaunching(fixturePrUrl(1))).toBe(false);
     });
 
     test('tries a failed refresh again, after the review and after the fix', async () => {
@@ -658,6 +707,28 @@ describe('lib/server/draft_preparation', () => {
       expect(inboxSummaries()).toEqual([
         'Proof failed: 1 failure remains. Prepared: 0 need your decision, 0 fixed, 0 declined.',
       ]);
+    });
+
+    test('a runner host policy does not finish the PR without its proof step', async () => {
+      runner = createPolicyRunner();
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'stale';
+      request([1]);
+      await runner.tick();
+      endReview(1);
+
+      setRunnerHostPolicy(db, projectId);
+      await runner.tick();
+      expect(get(1).state).toBe('reviewing');
+
+      clearHostPolicy(db, projectId);
+      await runner.tick();
+      expect(get(1)).toMatchObject({ state: 'proving', proof_started_at: null });
+
+      setRunnerHostPolicy(db, projectId);
+      await runner.tick();
+      expect(get(1)).toMatchObject({ state: 'proving', proof_started_at: null });
+      expect(startProof).not.toHaveBeenCalled();
     });
 
     test('a stale result runs proof again, and a passing run makes the PR prepared', async () => {

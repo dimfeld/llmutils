@@ -11,7 +11,7 @@ import {
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { getProject } from '../../tim/db/project.js';
 import { getProjectSetting } from '../../tim/db/project_settings.js';
-import { getPrimaryWorkspacePath } from './db_queries.js';
+import { createServerLaunchSkipLogger } from './launch_host.js';
 import { spawnPrReviewCommandProcess } from './plan_actions.js';
 
 /**
@@ -25,6 +25,7 @@ export async function triggerReviewCommands(
   db: Database,
   requests: ReviewCommandRequest[]
 ): Promise<void> {
+  const serverLaunch = createServerLaunchSkipLogger(db, '[review-command]');
   for (const request of requests) {
     const source = describeReviewCommandTrigger(request.trigger);
     try {
@@ -36,11 +37,8 @@ export async function triggerReviewCommands(
         continue;
       }
 
-      const primaryWorkspacePath = getPrimaryWorkspacePath(db, project.id);
+      const primaryWorkspacePath = serverLaunch.check(project.id);
       if (!primaryWorkspacePath) {
-        console.warn(
-          `[review-command] No primary workspace for ${request.owner}/${request.repo}; skipping PR #${request.prNumber}`
-        );
         continue;
       }
 

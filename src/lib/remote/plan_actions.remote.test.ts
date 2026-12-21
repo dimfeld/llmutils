@@ -5,12 +5,18 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { deleteHost } from '$tim/db/host.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import type { ProofEpicScope } from '$tim/proof/results_schema.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
+import {
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+  TEST_RUNNER_HOST_ID,
+} from '$lib/server/host_policy.test-helpers.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 
@@ -365,8 +371,50 @@ describe('plan remote actions', () => {
       invokeCommand(startGenerate, { planUuid: 'plan-no-workspace' })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: 'Project does not have a primary workspace' },
+      body: { message: 'Project repo-plan-actions is not on the server.' },
     });
+  });
+
+  test.each(['default', 'required'] as const)(
+    'startGenerate rejects a project with a %s runner host',
+    async (mode) => {
+      seedPlan({ uuid: 'plan-runner-host', planId: 1910 });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      setRunnerHostPolicy(currentDb, projectId, mode);
+
+      await expect(
+        invokeCommand(startGenerate, { planUuid: 'plan-runner-host' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: `Project repo-plan-actions ${SERVER_ONLY_MESSAGE}` },
+      });
+      expect(spawnGenerateProcessMock).not.toHaveBeenCalled();
+      expect(isPlanLaunching('plan-runner-host')).toBe(false);
+    }
+  );
+
+  test('startGenerate does not use the server when the policy host was removed', async () => {
+    seedPlan({ uuid: 'plan-removed-host', planId: 1911 });
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/primary-workspace',
+      workspaceType: 'primary',
+    });
+    setRunnerHostPolicy(currentDb, projectId);
+    deleteHost(currentDb, TEST_RUNNER_HOST_ID);
+
+    await expect(
+      invokeCommand(startGenerate, { planUuid: 'plan-removed-host' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: 'Required host laptop does not exist.' },
+    });
+    expect(spawnGenerateProcessMock).not.toHaveBeenCalled();
+    expect(isPlanLaunching('plan-removed-host')).toBe(false);
   });
 
   test('startGenerate spawns tim generate from the primary workspace', async () => {
@@ -697,7 +745,7 @@ describe('plan remote actions', () => {
         invokeCommand(startAgent, { planUuid: 'agent-plan-no-workspace' })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnAgentProcessMock).not.toHaveBeenCalled();
     });
@@ -1255,10 +1303,42 @@ describe('plan remote actions', () => {
         })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
     });
+
+    test.each(['default', 'required'] as const)(
+      'rejects an epic of a project with a %s runner host',
+      async (mode) => {
+        seedPlan({ uuid: 'multi-epic-runner', planId: 2230, epic: true });
+        seedPlan({
+          uuid: 'multi-child-runner',
+          planId: 2231,
+          parentUuid: 'multi-epic-runner',
+          tasks: [{ title: 'Task', description: 'Pending', done: false }],
+        });
+        recordWorkspace(currentDb, {
+          projectId,
+          workspacePath: '/tmp/primary-workspace',
+          workspaceType: 'primary',
+        });
+        setRunnerHostPolicy(currentDb, projectId, mode);
+
+        await expect(
+          invokeCommand(startAgentMulti, {
+            epicPlanUuid: 'multi-epic-runner',
+            childUuids: ['multi-child-runner'],
+          })
+        ).rejects.toMatchObject({
+          status: 400,
+          body: { message: `Project repo-plan-actions ${SERVER_ONLY_MESSAGE}` },
+        });
+        expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
+        expect(isPlanLaunching('multi-epic-runner')).toBe(false);
+        expect(isPlanLaunching('multi-child-runner')).toBe(false);
+      }
+    );
 
     test('surfaces spawn failure for startAgentMulti', async () => {
       seedPlan({ uuid: 'multi-epic-fail', planId: 2220, epic: true });
@@ -1574,7 +1654,7 @@ describe('plan remote actions', () => {
         invokeCommand(startChat, { planUuid: 'chat-plan-no-workspace', executor: 'claude' })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnChatProcessMock).not.toHaveBeenCalled();
     });
@@ -1996,7 +2076,7 @@ describe('plan remote actions', () => {
         invokeCommand(startRebase, { planUuid: 'rebase-plan-no-workspace' })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnRebaseProcessMock).not.toHaveBeenCalled();
     });
@@ -2286,7 +2366,7 @@ describe('plan remote actions', () => {
         invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-no-workspace' })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnUpdateDocsProcessMock).not.toHaveBeenCalled();
     });
@@ -2715,7 +2795,7 @@ describe('plan remote actions', () => {
         invokeCommand(startPlanReviewGuide, { projectId, planId: 5001 })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Project does not have a primary workspace' },
+        body: { message: 'Project repo-plan-actions is not on the server.' },
       });
       expect(spawnPlanReviewGuideProcessMock).not.toHaveBeenCalled();
     });

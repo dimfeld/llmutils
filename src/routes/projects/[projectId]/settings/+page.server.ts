@@ -46,5 +46,19 @@ export const load: PageServerLoad = async ({ params }) => {
     error: location.error,
   }));
 
-  return { settings, settingMetadata, primaryWorkspacePath, hostPolicy, hosts, hostLocations };
+  // Automatic execution does not run when the policy names a runner host or a removed host.
+  const policyHostId = hostPolicy.mode === 'any' ? null : hostPolicy.hostId;
+  const policyHost = hosts.find((host) => host.hostId === policyHostId);
+  const autoRunServerOnlyHostName =
+    policyHost?.kind === 'server' ? null : (policyHost?.name ?? policyHostId);
+
+  return {
+    settings,
+    settingMetadata,
+    primaryWorkspacePath,
+    hostPolicy,
+    hosts,
+    hostLocations,
+    autoRunServerOnlyHostName,
+  };
 };

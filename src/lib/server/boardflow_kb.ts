@@ -9,8 +9,8 @@ import {
   skipBoardflowKbRun,
   type BoardflowKbRunRow,
 } from '$tim/db/boardflow_kb_run.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 
+import { createServerLaunchSkipLogger, type ServerLaunchSkipLogger } from './launch_host.js';
 import { spawnBoardflowKbRunProcess, type SpawnTargetProcessResult } from './plan_actions.js';
 
 const TICK_INTERVAL_MS = 15_000;
@@ -69,12 +69,15 @@ export class BoardflowKbRunner {
   private ticking = false;
   private stopped = false;
   private retryQueueAt = 0;
+  private readonly serverLaunch: ServerLaunchSkipLogger;
   private lastHeartbeat: { runId: number; heartbeatAt: string | null; ticks: number } | null = null;
 
   constructor(
     private readonly db: Database,
     private readonly options: BoardflowKbRunnerOptions = {}
-  ) {}
+  ) {
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[boardflow_kb]');
+  }
 
   start(): void {
     this.stopped = false;
@@ -157,6 +160,12 @@ export class BoardflowKbRunner {
   }
 
   private async startRun(pending: BoardflowKbRunRow): Promise<void> {
+    // A skipped project keeps its pending run without a change.
+    const cwd = this.serverLaunch.check(pending.project_id);
+    if (!cwd) {
+      return;
+    }
+
     let itemIds: string[];
     try {
       itemIds = await (this.options.listPendingItemIds ?? defaultListPendingItemIds)(
@@ -182,11 +191,6 @@ export class BoardflowKbRunner {
 
     const run = claimBoardflowKbRun(this.db, pending.id, itemIds);
     if (!run) {
-      return;
-    }
-    const cwd = getPrimaryWorkspacePath(this.db, run.project_id);
-    if (!cwd) {
-      this.fail(run.id, 'The project that handles the KB queue has no primary workspace');
       return;
     }
     console.info(`[boardflow_kb] Starting run ${run.id} for ${itemIds.length} pending items`);

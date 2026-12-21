@@ -87,6 +87,7 @@ describe('projects/[projectId]/settings/+page.server', () => {
       hostPolicy: { mode: 'any' },
       hosts: [],
       hostLocations: [],
+      autoRunServerOnlyHostName: null,
     });
   });
 
@@ -119,6 +120,27 @@ describe('projects/[projectId]/settings/+page.server', () => {
     expect((result as { hostLocations: unknown }).hostLocations).toEqual([
       { hostId: 'laptop', path: '/Users/me/app', state: 'failed', error: 'Clone failed' },
     ]);
+  });
+
+  test('gives the policy host that stops automatic execution on the server', async () => {
+    ensureServerHost(currentDb, {
+      hostId: 'server-node',
+      name: 'main',
+      platform: 'linux',
+      version: 'test',
+    });
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'My laptop' });
+    for (const [policy, name] of [
+      [{ mode: 'any' }, null],
+      [{ mode: 'required', hostId: 'server-node' }, null],
+      [{ mode: 'default', hostId: 'laptop' }, 'My laptop'],
+      [{ mode: 'required', hostId: 'laptop' }, 'My laptop'],
+      [{ mode: 'required', hostId: 'removed-host' }, 'removed-host'],
+    ] as const) {
+      setProjectSetting(currentDb, projectId, 'hostPolicy', policy);
+      const result = await load({ params: { projectId: String(projectId) } } as never);
+      expect(result).toMatchObject({ autoRunServerOnlyHostName: name });
+    }
   });
 
   test('loads the primary workspace path', async () => {

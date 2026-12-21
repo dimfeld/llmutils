@@ -248,7 +248,7 @@ An image that a remote session shows is in the image cache of the remote machine
 ### Server features for remote sessions
 
 - The **Run Agent** button is hidden for remote sessions. It would start the plan on the server machine.
-- The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again on the server while it runs on another host.
+- The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again on the server while it runs on another host. The scheduler itself starts plans only on the server, and it follows the host policy (see [Server-only launches](#server-only-launches)).
 - The session list and the session detail show a host badge for remote sessions only.
 
 ## Launch
@@ -258,7 +258,7 @@ The server can start a chat on a connected runner host. The web interface uses t
 - A **project chat** in the primary workspace of a project. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
-Only project chats from the **New Chat** dialog and from the Triage tab follow the host policy (see below). These launches always start on the server and do not check the policy: plan chats, PR chats, plan commands, inbox chats, correction reviews, and the chats of scheduled task proposals.
+Only project chats from the **New Chat** dialog and from the Triage tab can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). All other launches start only on the server. Most of them refuse or skip a project whose policy names a different host (see [Server-only launches](#server-only-launches)).
 
 ### Project locations and host policy
 
@@ -272,11 +272,37 @@ Set the policy in the **Hosts** section of the project settings page, or with `t
 
 A write of the policy checks only that the host is registered. It accepts a host that is offline, revoked, or without a location. The launch then fails until you correct the problem. The CLI finds a host by its ID first, then by its exact name. When two hosts have the same name, use the host ID.
 
-The server uses `selectLaunchHost()` (`src/lib/server/launch_host.ts`) to apply this policy. It checks a required-host mismatch, then server-only restrictions, then host registration, token state, online state, and the project location. A runner location must be `ready`; a server location is the primary workspace. The server never changes to another host. For example, when the policy host is offline or was removed, the launch fails, also when the server has the project. Each refusal is a `LaunchHostError` with a code and a user-facing message.
+The server uses `selectLaunchHost()` (`src/lib/server/launch_host.ts`) to apply this policy. It checks a required-host mismatch, then host registration, then server-only restrictions, then token state, online state, and the project location. A runner location must be `ready`; a server location is the primary workspace. The server never changes to another host. For example, when the policy host is offline or was removed, the launch fails, also when the server has the project. Each refusal is a `LaunchHostError` with a code and a user-facing message.
 
 When a runner reports a primary workspace for a remote-based repository ID that matches a server project, the server adds a `ready` location only if no location exists for that host. It ignores `local__` IDs and never changes an existing location.
 
 A runner can start a project that its local database does not know, because the launch contains the path and the project kind. The runner passes the repository ID of the server project to the chat process in `TIM_PROJECT_REPOSITORY_ID`. This links the session to the server project, also for a `local__` project. The chat also registers its trunk workspace under this ID, so the runner's database can get a project row with the `local__` ID of the server. The chat removes the variable from its environment at startup, so that child `tim` processes do not inherit it.
+
+### Server-only launches
+
+All launches except the project chats and directory chats above can run only on the server:
+
+- **User actions:** plan commands and plan chats, PR commands and PR chats, Boardflow inbox chats, corrections runs and reviews, triage runs, and the `plan` proposal of a scheduled task.
+- **Background runners:** automatic plan execution, the shepherd bot, draft preparation, scheduled triage and corrections runs, Boardflow inbox preparation and mention chats, and the Boardflow KB queue.
+- **Webhook triggers:** Boardflow delegation, review guide comments, and review commands.
+
+These launches use the primary workspace on the server. They do not start in these conditions, for a `default` policy and for a `required` policy:
+
+| Condition                                           | Message                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------- |
+| The policy names a runner host.                     | "Project X runs on host Y. This action can only run on the server." |
+| The policy names a host that was removed.           | "Required host Y does not exist." or "Host Y does not exist."       |
+| The project has no primary workspace on the server. | "Project X is not on the server."                                   |
+
+A `default` runner host also stops these launches, because the content or the applications of such a project are frequently only on that host. A policy that names the server host has the same effect as `any`.
+
+- A user action shows the message. It writes nothing and starts nothing.
+- A background runner skips the project. Queued items stay pending and do not fail, so they continue when the project can launch on the server again. The runner logs a skip one time for each project and reason, not on each tick. Exception: a fix that a shepherd bot run already requested is rejected with the message.
+- Review guide comments and review commands are skipped with a log message. A Boardflow delegation imports the issue and then records the message as its error. The `import` action works for each project.
+
+Two launches do not check the policy: scheduled task runs, and the `chat` proposal of a scheduled task. They start in the primary workspace on the server.
+
+The helpers are in `src/lib/server/launch_host.ts`. All of them use `resolveServerLaunchCwd()`: `requireServerLaunchCwd()` for remote functions, `serverLaunchCwdOrThrow()` for server services, and `createServerLaunchSkipLogger()` for background runners. Do the check before you take a lock, claim an item, or write a row.
 
 ### Allowed commands only
 

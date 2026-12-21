@@ -3,14 +3,10 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import {
-  getChildPlansForEpic,
-  getPrimaryWorkspacePath,
-  getPlanDetail,
-  type FinishConfig,
-} from '$lib/server/db_queries.js';
+import { getChildPlansForEpic, getPlanDetail, type FinishConfig } from '$lib/server/db_queries.js';
 import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
 import { getServerContext } from '$lib/server/init.js';
+import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
 import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '$lib/server/launch_lock.js';
 import {
   launchAgent,
@@ -195,10 +191,7 @@ export const startAgentMulti = command(
       }
     }
 
-    const primaryWorkspacePath = getPrimaryWorkspacePath(db, epic.projectId);
-    if (!primaryWorkspacePath) {
-      error(400, 'Project does not have a primary workspace');
-    }
+    const primaryWorkspacePath = requireServerLaunchCwd(db, epic.projectId);
 
     const planIds = selectedPlans.map((plan) => plan.planId);
     console.info(

@@ -36,7 +36,6 @@ import {
 } from '$tim/db/boardflow_inbox.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { getProjectByRepositoryIdIgnoreCase } from '$tim/db/project.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { PlanRow } from '$tim/db/plan.js';
 import { parseIssueUrls } from '$tim/triage_bot/sources.js';
 import { parseBoardflowUrl } from '$common/boardflow/identifiers.js';
@@ -48,6 +47,7 @@ import {
 
 import { findInboxChatPullRequest } from './boardflow_inbox_chat_branch.js';
 import { buildBoardflowInboxChatPrompt } from './boardflow_inbox_chat_prompt.js';
+import { createServerLaunchSkipLogger, type ServerLaunchSkipLogger } from './launch_host.js';
 import { withRequiredCheckRollupStates } from './required_check_rollup.js';
 import {
   spawnBoardflowInboxPrepareProcess,
@@ -219,12 +219,15 @@ export class BoardflowInboxRunner {
   private lastPollAt: Date | null = null;
   private lastError: string | null = null;
   private pollRequested = true;
+  private readonly serverLaunch: ServerLaunchSkipLogger;
   private selfPersonId: { baseUrl: string; id: string | null } | null = null;
 
   constructor(
     private readonly db: Database,
     private readonly options: BoardflowInboxRunnerOptions
-  ) {}
+  ) {
+    this.serverLaunch = createServerLaunchSkipLogger(db, '[boardflow_inbox]');
+  }
 
   start(): void {
     this.started = true;
@@ -443,18 +446,14 @@ export class BoardflowInboxRunner {
 
   /** Start the next pending preparation. One runs at a time. Returns true when one started. */
   async startNextPreparation(projectId: number): Promise<boolean> {
+    // Check before the claim, so that the threads of a skipped project stay pending.
+    const cwd = this.serverLaunch.check(projectId);
+    if (!cwd) {
+      return false;
+    }
     const thread = claimNextBoardflowInboxPreparation(this.db, projectId);
     if (!thread) {
       return false;
-    }
-    const cwd = getPrimaryWorkspacePath(this.db, projectId);
-    if (!cwd) {
-      failBoardflowInboxPreparation(
-        this.db,
-        thread.id,
-        'The project that handles the Boardflow inbox has no primary workspace'
-      );
-      return true;
     }
     const spawn = this.options.spawnPrepare ?? spawnBoardflowInboxPrepareProcess;
     try {
@@ -480,7 +479,7 @@ export class BoardflowInboxRunner {
     if (threads.length === 0) {
       return false;
     }
-    const cwd = getPrimaryWorkspacePath(this.db, projectId);
+    const cwd = this.serverLaunch.check(projectId);
     if (!cwd) {
       return false;
     }

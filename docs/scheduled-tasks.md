@@ -68,6 +68,7 @@ The schedule is a cron expression with 5 fields (minute, hour, day, month, weekd
 - Each project has at most one active run. Other scheduled tasks stay due, and start after it ends.
 - When times were missed, there is one late run, not one for each missed time. The next time is then calculated from now.
 - A project without a primary workspace starts no runs. Its scheduled tasks stay due.
+- Runs do not check the [host policy](runner.md#server-only-launches) of the project. They always start on the server. The `plan` proposal does check it: when the policy names a runner host, tim refuses to apply the proposal and creates no plan, also with no start selected. The proposal stays pending.
 - When tim cannot calculate the next time (for example, the time zone does not exist any more), it stores one failed run and makes an inbox item. The scheduled task then has no next time until you correct its schedule or its time zone.
 - **Run now** and `tim scheduled-task run` also work for a scheduled task that is off. They do not change the next time.
 - A failed run does not start again by itself. The next run is at the next time of the schedule.
