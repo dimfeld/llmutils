@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { SessionData } from '$lib/types/session.js';
 import {
+  deriveActiveEpics,
   deriveAttentionItems,
   deriveRunningNowSessions,
   deriveReadyToStartPlans,
@@ -719,5 +720,66 @@ describe('deriveReadyToStartPlans', () => {
 
     const result = deriveReadyToStartPlans(plans, []);
     expect(result.map((p) => p.uuid)).toEqual(['low', 'none']);
+  });
+});
+
+describe('deriveActiveEpics', () => {
+  test('returns epics in active work states', () => {
+    const plans = [
+      makePlan({ uuid: 'epic-progress', planId: 1, epic: true, displayStatus: 'in_progress' }),
+      makePlan({ uuid: 'epic-review', planId: 2, epic: true, displayStatus: 'needs_review' }),
+      makePlan({ uuid: 'epic-reviewed', planId: 3, epic: true, displayStatus: 'reviewed' }),
+      makePlan({ uuid: 'epic-ready', planId: 4, epic: true, displayStatus: 'ready' }),
+      makePlan({ uuid: 'plan-progress', planId: 5, displayStatus: 'in_progress' }),
+    ];
+
+    expect(deriveActiveEpics(plans, []).map((plan) => plan.uuid)).toEqual([
+      'epic-progress',
+      'epic-review',
+      'epic-reviewed',
+    ]);
+  });
+
+  test('excludes epics that are in the Needs Attention section', () => {
+    const plans = [
+      makePlan({ uuid: 'epic-1', planId: 1, epic: true, displayStatus: 'needs_review' }),
+      makePlan({ uuid: 'epic-2', planId: 2, epic: true, displayStatus: 'in_progress' }),
+    ];
+    const attention = deriveAttentionItems(plans, new Map(), []);
+    expect(attention.planItems.map((item) => item.planUuid)).toEqual(['epic-1']);
+
+    expect(deriveActiveEpics(plans, attention.planItems).map((plan) => plan.uuid)).toEqual([
+      'epic-2',
+    ]);
+  });
+
+  test('includes epics that have a running session', () => {
+    const plans = [makePlan({ uuid: 'epic-1', epic: true, displayStatus: 'needs_attention' })];
+    const sessions = [
+      makeSession({
+        connectionId: 'sess-1',
+        sessionInfo: { command: 'agent', planUuid: 'epic-1' },
+      }),
+    ];
+    const attention = deriveAttentionItems(plans, planIndex(sessions), []);
+    expect(attention.planItems).toEqual([]);
+
+    expect(deriveActiveEpics(plans, attention.planItems).map((plan) => plan.uuid)).toEqual([
+      'epic-1',
+    ]);
+  });
+
+  test('sorts by priority, then plan ID', () => {
+    const plans = [
+      makePlan({ uuid: 'low', planId: 1, epic: true, priority: 'low' }),
+      makePlan({ uuid: 'high-b', planId: 3, epic: true, priority: 'high' }),
+      makePlan({ uuid: 'high-a', planId: 2, epic: true, priority: 'high' }),
+    ];
+
+    expect(deriveActiveEpics(plans, []).map((plan) => plan.uuid)).toEqual([
+      'high-a',
+      'high-b',
+      'low',
+    ]);
   });
 });

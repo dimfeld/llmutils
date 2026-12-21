@@ -369,3 +369,34 @@ export function deriveReadyToStartPlans(
       return bPriority - aPriority;
     });
 }
+
+const ACTIVE_EPIC_DISPLAY_STATUSES = new Set<DashboardPlan['displayStatus']>([
+  'in_progress',
+  'needs_attention',
+  'needs_review',
+  'reviewed',
+]);
+
+/**
+ * Epics that the user is actively working on. Epics that already show in the
+ * "Needs Attention" section are left out.
+ */
+export function deriveActiveEpics(
+  plans: DashboardPlan[],
+  attentionPlanItems: PlanAttentionItem[]
+): DashboardPlan[] {
+  const attentionPlanUuids = new Set(attentionPlanItems.map((item) => item.planUuid));
+
+  return plans
+    .filter(
+      (plan) =>
+        plan.epic &&
+        ACTIVE_EPIC_DISPLAY_STATUSES.has(plan.displayStatus) &&
+        !attentionPlanUuids.has(plan.uuid)
+    )
+    .toSorted((a, b) => {
+      const aPriority = a.priority ? (PRIORITY_ORDER[a.priority] ?? 0) : 0;
+      const bPriority = b.priority ? (PRIORITY_ORDER[b.priority] ?? 0) : 0;
+      return bPriority - aPriority || a.planId - b.planId;
+    });
+}

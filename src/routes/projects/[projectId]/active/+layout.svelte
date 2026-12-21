@@ -6,10 +6,12 @@
   import type { SessionDisconnectEvent } from '$lib/types/session.js';
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
   import {
+    deriveActiveEpics,
     deriveAttentionItems,
     deriveRunningNowSessions,
     deriveReadyToStartPlans,
   } from '$lib/utils/dashboard_attention.js';
+  import ActiveEpicRow from '$lib/components/ActiveEpicRow.svelte';
   import EpicProofRow from '$lib/components/EpicProofRow.svelte';
   import DashboardSection from '$lib/components/DashboardSection.svelte';
   import NeedsAttentionCard from '$lib/components/NeedsAttentionCard.svelte';
@@ -94,6 +96,8 @@
   let stackedCount = $derived(attentionItems.stackedPlanItems.length);
   let reviewedCount = $derived(attentionItems.reviewedPlanItems.length);
 
+  let activeEpics = $derived(deriveActiveEpics(data.plans, attentionItems.planItems));
+
   let runningSessions = $derived(
     deriveRunningNowSessions(sessionManager.sessions.values(), projectId)
   );
@@ -102,6 +106,7 @@
 
   let allEmpty = $derived(
     attentionCount === 0 &&
+      activeEpics.length === 0 &&
       prReviewCount === 0 &&
       ownedPrCount === 0 &&
       stackedCount === 0 &&
@@ -168,6 +173,19 @@
               />
             {/each}
           {/if}
+        </DashboardSection>
+      {/if}
+
+      {#if activeEpics.length > 0}
+        <DashboardSection title="Active Epics" count={activeEpics.length}>
+          {#each activeEpics as plan (plan.uuid)}
+            <ActiveEpicRow
+              {plan}
+              {projectId}
+              projectName={showProject ? projectNamesById[plan.projectId] : undefined}
+              selected={selectedPlanUuid === plan.uuid}
+            />
+          {/each}
         </DashboardSection>
       {/if}
 
