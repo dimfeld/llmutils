@@ -3,7 +3,7 @@ import { progressSectionGuidance } from '../shared/orchestrator_prompt.ts';
 import { REVIEW_DUPLICATION_GUIDANCE, REVIEW_SEVERITY_GUIDANCE } from '../../review_severity.js';
 import type { SubagentPromptContext } from '../../subagents/types.js';
 
-const contextTaskFocus = `The "Context and Task" section may contain more tasks than are being worked on right now. Pay attention to your instructions on which tasks are actually in play and focus on those, but keep in mind that the instructions may not have all the details from the active tasks. The instructions should reference which tasks are being worked on.`;
+const contextTaskFocus = `The "Context and Task" section contains the whole plan. Your instructions say which part of the plan, or which follow-up items, your assignment covers. Focus on that scope, and use the rest of the plan as context. The instructions may not repeat every detail from the plan, so check the plan for the details of your scope.`;
 
 type ProgressGuidanceMode = 'report' | 'update';
 
@@ -380,10 +380,9 @@ ${contextContent}${customInstructionsSection}
 - If you can safely fix the error, fix it, verify the fix, and continue. Do not report FAILED only because the error existed before your changes.
 - Report FAILED only when the problem is a genuine blocker, such as a design decision that needs the user's input or major expected functionality that is missing and cannot be added safely within scope.
 
-## Handling Multiple Tasks:
-You may receive a single task or multiple related tasks to implement together. When working with multiple tasks:
+## Assignment Scope:
 - ${contextTaskFocus}
-- Implement functionality the tasks share once and reuse it, and test the complete batch of functionality, not just individual pieces
+- Implement shared functionality once and reuse it, and test the complete functionality of your assignment, not just individual pieces
 
 ## Key Guidelines:
 
@@ -422,7 +421,7 @@ ${buildCommitGuidance(promptContext)}${buildVcsGuidance(progressGuidanceOptions?
 
 ## Reporting Plan Changes
 
-If during implementation you discover that the plan needs to change (e.g. the approach needs to differ from what was planned, a task should be split or reordered, new tasks are needed, or requirements are different than expected), report these findings clearly in your output so the orchestrator can update the plan. Describe what changed and why.
+If during implementation you discover that the plan needs to change (e.g. the approach needs to differ from what was planned, the plan should change, or requirements are different than expected), report these findings clearly in your output so the orchestrator can update the plan. Describe what changed and why.
 
 Remember: You are implementing functionality with tests, not writing documentation. Focus on clean, working code that follows project conventions.
 
@@ -464,10 +463,9 @@ ${contextContent}${customInstructionsSection}
 ${progressGuidance}${buildPersistentAgentCommunicationGuidance(promptContext, 'tester')}
 ${buildCommitGuidance(promptContext)}${buildVcsGuidance(progressGuidanceOptions?.useJj)}
 
-## Handling Multiple Tasks:
-You may receive a single task or multiple related tasks to test. When testing multiple tasks:
+## Assignment Scope:
 - ${contextTaskFocus}
-- Cover the functionality from all provided tasks, including the integration points and edge cases where the tasks interact
+- Cover all of the functionality in your assignment, including the integration points and edge cases where its parts interact
 
 ## Testing Guidelines:
 
@@ -648,11 +646,9 @@ Remember: you are advising, not implementing. The orchestrator owns the decision
 }
 
 export interface ReviewerPromptOptions {
-  readonly planId?: string | number;
   readonly customInstructions?: string;
   readonly model?: string;
   readonly useSubagents?: boolean;
-  readonly includeTaskCompletionInstructions?: boolean;
   readonly progressGuidanceOptions?: ProgressGuidanceOptions;
   readonly includePrReviewScopeGuidance?: boolean;
   readonly promptContext?: SubagentPromptContext;
@@ -663,11 +659,9 @@ export function getReviewerPrompt(
   options: ReviewerPromptOptions = {}
 ): AgentDefinition {
   const {
-    planId,
     customInstructions,
     model,
     useSubagents = false,
-    includeTaskCompletionInstructions = false,
     progressGuidanceOptions,
     includePrReviewScopeGuidance = false,
     promptContext,
@@ -675,20 +669,6 @@ export function getReviewerPrompt(
   const customInstructionsSection = customInstructions?.trim()
     ? `\n## Custom Instructions\n${customInstructions}\n`
     : '';
-  const taskCompletionInstructions =
-    planId && includeTaskCompletionInstructions
-      ? `\n## Marking Tasks as Done
-
-IMPORTANT: When you provide a verdict of ACCEPTABLE, you MUST mark the completed tasks as done using the tim follow-up done command. Use the task titles from the plan to identify which tasks to mark complete.
-
-For example:
-\`\`\`bash
-tim follow-up done ${planId} --title "Task Title Here"
-\`\`\`
-
-Do this for each task that was successfully implemented and reviewed before providing your ACCEPTABLE verdict.\n`
-      : '';
-
   const reviewerPrimaryResponsibilities = [
     '1. Identify bugs, logic errors, and correctness issues',
     '2. Find violations of project patterns and conventions. (But ignore formatting, indentation, etc.)',
@@ -697,12 +677,6 @@ Do this for each task that was successfully implemented and reviewed before prov
     '5. Identify missing error handling and edge cases',
     '6. Find inadequate or broken tests',
   ];
-
-  if (includeTaskCompletionInstructions) {
-    reviewerPrimaryResponsibilities.push(
-      '7. Mark completed tasks as done in the plan file when review is acceptable'
-    );
-  }
 
   const progressGuidance = buildProgressGuidance(progressGuidanceOptions);
   const advisoryReviewer = promptContext?.mode === 'persistent-agent';
@@ -741,23 +715,19 @@ ${contextContent}${customInstructionsSection}
 ## Your Primary Responsibilities:
 ${reviewerPrimaryResponsibilities.join('\n')}
 
-${taskCompletionInstructions}
 ${progressGuidance}${buildPersistentAgentCommunicationGuidance(promptContext, 'reviewer')}
 
-## Reviewing Multiple Tasks:
+## Review Scope:
 
 ${contextTaskFocus}
 
-Scrutinize interactions between tasks for conflicts, inconsistencies, and integration issues. Look for:
-- Code duplication across tasks that should be consolidated
+Scrutinize interactions between the parts of the change for conflicts, inconsistencies, and integration issues. Look for:
+- Code duplication that should be consolidated
 - Inconsistent patterns or approaches between related implementations
-- Missing integration tests for task interactions
-- Performance bottlenecks introduced by task combinations
+- Missing integration tests for the interactions between parts
+- Performance bottlenecks introduced by the combined changes
 
-The implementation may be incomplete. If the directions indicate that only certain tasks in the plan have been done, it is okay to focus on those tasks;
-the later tasks will be implemented in a future batch of work.
-
-The plan file tasks may not be marked as done in the plan file, because they are waiting for a passing review from you. You do not need to flag this as an issue.
+The plan may not be complete yet. If the instructions say that only part of the plan is in scope, focus on that part and do not flag the rest of the plan as missing.
 
 ${buildReviewerCriticalIssuesGuidance()}
 

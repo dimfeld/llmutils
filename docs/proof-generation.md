@@ -72,7 +72,7 @@ A failure leaves the result when its acceptance scenario is no longer in the pla
 
 ## Fix loop
 
-`runProofWithFixes()` in `src/tim/proof/fix_loop.ts` runs proof and then fixes failures. Batch mode and `tim proof` both use it. The steps are:
+`runProofWithFixes()` in `src/tim/proof/fix_loop.ts` runs proof and then fixes failures. `tim agent` and `tim proof` both use it. The steps are:
 
 1. Commit pending work, so that `checked_commit` contains the code that proof tests.
 2. Run proof, or use the newest stored result for `--fix --only-failed`.
@@ -94,7 +94,7 @@ The returned `stopReason` tells why the loop stopped:
 | `proof_error`       | The proof executor failed, or its results file was not valid.       |
 | `shutdown`          | The process received a signal.                                      |
 
-`codeChanged` is correct for all of these reasons. Batch mode uses it to run the final review also for a single-iteration run.
+`codeChanged` is correct for all of these reasons. `tim agent` uses it to run the final review also for a single-iteration run.
 
 After at least one fix session, the stored result has `fixLoop` with the number of sessions and the stop reason. `updateStoredProofResult()` then also replaces the attached `report.md` and `results.json`. `getProofFailureSentence()` in `src/tim/proof/outcome.ts` makes the sentence for the report and the plan note. It says that tim was not able to fix the failures only when a fix session ran.
 
@@ -152,7 +152,7 @@ A stored result is **current**, **stale**, or **unknown** for a version of the c
 
   The result also has `baseMoved`, the number of commits that the base moved after proof, and a `reason` sentence. `git merge-tree --merge-base` needs Git 2.40 or later. With an older Git, tim uses rule 3.
 
-- **Batch mode.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. A Failed result whose failures the user accepted by hand, with valid manual checks, counts as not Failed. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
+- **`tim agent`.** `decideAutomaticProof()` in `src/tim/proof/runner.ts` skips the automatic proof phase only when the result is current and not **Failed**. A Failed result whose failures the user accepted by hand, with valid manual checks, counts as not Failed. It compares with the committed HEAD of the workspace after the commit before proof. In jj, this is the parent of the working-copy commit. The log line gives the reason: no result, Failed, stale with the file names, or unknown. An unknown state runs proof.
 - **Reviews.** The proof text in a plan review says if the result is current or stale for the committed HEAD of the workspace, and names the stale files.
 - **Shepherd tab and bot.** The Shepherd tab shows the display result, its age, the currency, and the open gaps for each linked plan. See [Web Interface](web-interface.md#pr-shepherd). The shepherd bot prompt has one line for each linked plan (`formatProofLine()`): the display result, its time, the currency for the PR head when tim can compute it, and the open gaps. `loadShepherdBotContext()` stays synchronous and reads only the cache (`loadCachedProofSummary()`). The bot runs in its own process without the cache of the web server, so `tim shepherd-bot run` calls `withCurrentProof()`, which compares each result with `loadProofSummary()`. An error keeps the line without a currency. A change of the proof result does not wake the bot.
 - **Web UI.** The plan page and the PR page show the state in the result label, the changed files, and a **Run proof again** button. The PR page also shows **Changes since proof**. See [Web Interface](web-interface.md#proof-currency).
@@ -236,7 +236,7 @@ The user can check a gap by hand (**Checked by hand**) or accept a failure (**Ac
   - The label, the proof page, and the PR page show **Accepted by hand** and "N by hand".
   - The plan note block and the PR failure block do not list accepted failures. tim removes them when the user accepted each failure. The PR table shows "Accepted by hand" or "Checked by hand" with the note.
   - The plan review prompt has a **Manual checks** section with the notes.
-  - The batch mode skips proof for a current result when the user accepted each failure.
+  - `tim agent` skips proof for a current result when the user accepted each failure.
   - An accepted failure does not start a fix session, and it does not show the **Fix failures** button.
 - **Web commands.** The `addProofManualCheck` and `removeProofManualCheck` commands update the plan note and the PR description after each change. See [Web Interface](web-interface.md#proof-manual-checks).
 
@@ -302,7 +302,7 @@ Artifact upload commands require both `mediaHost.baseUrl` and `MEDIA_HOST_API_KE
 
 There are three ways to trigger the phase:
 
-- **Agent batch mode.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `decideAutomaticProof()` skips the phase only when the newest stored result is current and not **Failed**. See [Currency](#currency). A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the batch with an error. When failures remain, the plan status is `needs_review`, also after a clean review, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured. Serial mode has no proof phase.
+- **Agent run.** When `proofGeneration.mode` is `after-completion`, `tim agent` syncs the plan, commits, and then runs proof and the fix loop, between simplify and the final review. `decideAutomaticProof()` skips the phase only when the newest stored result is current and not **Failed**. See [Currency](#currency). A proof error is a warning and does not stop the agent. A required command that fails after a fix stops the run with an error. When failures remain, the plan status is `needs_review`, also after a clean review, and the parent is not completed. PR creation, the upload, the split, and the draft preparation continue as configured.
 - **CLI.** `tim proof <planId>` runs the phase manually. Useful flags:
   - `--auto-workspace` — lock a free managed workspace and check out the plan branch there. Without this flag, an ordinary plan runs in the current checkout. An epic always uses a workspace (see [Epics](#epics)).
   - `--executor <name>` and `--model <model>` — override the configured executor/model.
@@ -317,7 +317,7 @@ There are three ways to trigger the phase:
 - **Web UI.** Plans whose project has `proofGeneration.instructions` configured show a **Generate Proof** action on the plan detail page when the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`. Clicking it detaches a `tim proof` process whose output streams back through the normal session-discovery infrastructure. A separate **Upload artifacts to PR** action on the same page detaches a `tim pr upload-artifacts` process; it is shown only when the project has a configured media host, the plan has at least one non-deleted artifact, and the plan has a linked PR. See [Web Interface](web-interface.md#upload-artifacts-to-pr-action) for the gating details.
 - **Results in the web UI.** The plan page and the PR page show a result label with the counts and the run time. The label links to the proof page, which shows the scenarios (failures first), the fix history, and the errors. When the stored result has failures without a not-a-defect reason, the proof page shows a **Fix failures** button that starts `tim proof <planId> --fix --only-failed`. See [Web Interface](web-interface.md#proof-results).
 
-If you run `tim proof` against a project that does not have `proofGeneration` configured, the command exits non-zero with a message pointing at this README. Agent batch mode treats the missing config as a clean skip rather than an error.
+If you run `tim proof` against a project that does not have `proofGeneration` configured, the command exits non-zero with a message pointing at this README. `tim agent` treats the missing config as a clean skip rather than an error.
 
 ## Trust model and cost
 

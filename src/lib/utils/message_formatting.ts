@@ -446,7 +446,7 @@ export function formatStructuredMessage(
         entries: keyValueEntries([
           ['Plan ID', message.summary.planId],
           ['Plan Title', message.summary.planTitle],
-          ['Mode', message.summary.mode],
+          ['Iterations', message.summary.metadata.batchIterations],
           ['Duration', message.summary.durationMs],
           ['Changed Files', message.summary.changedFiles.join('\n')],
           ['Errors', message.summary.errors.join('\n')],

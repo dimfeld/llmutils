@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import yaml from 'yaml';
 
-// This test specifically verifies that timAgent writes a summary file in batch mode
+// This test specifically verifies that timAgent writes a summary file
 // using the real summary display module (no mock), ensuring on-disk content is formatted.
 
 let tempDir = '';
@@ -160,7 +160,33 @@ vi.mock('../../workspace/workspace_roundtrip.js', () => ({
   materializePlansForExecution: vi.fn(async () => undefined),
 }));
 
-describe('timAgent - summary file write (batch mode)', () => {
+describe('timAgent - summary file write', () => {
+  function planAfterIteration(status: string) {
+    return {
+      id: 551,
+      title: 'Batch Plan',
+      goal: 'Run the plan',
+      details: 'Summary file test',
+      status,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tasks: [],
+    };
+  }
+
+  // The executor completes the plan in its second iteration.
+  function completeInSecondIteration(): void {
+    let call = 0;
+    executorExecuteSpy.mockImplementation(async () => {
+      call++;
+      await createPlanFile(
+        planFile,
+        planAfterIteration(call === 1 ? 'in_progress' : 'needs_review')
+      );
+      return `iteration ${call} complete`;
+    });
+  }
+
   beforeEach(async () => {
     // Temp dir + plan
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-summary-file-int-'));
@@ -170,20 +196,7 @@ describe('timAgent - summary file write (batch mode)', () => {
     executorExecuteSpy.mockClear();
     workingCopyCallCount = 0;
 
-    // Prepare initial plan with two incomplete tasks to force batch iterations
-    await createPlanFile(planFile, {
-      id: 551,
-      title: 'Batch Plan',
-      goal: 'Run multiple tasks',
-      details: 'Batch summary file test',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      tasks: [
-        { title: 'Task A', description: 'A', steps: [{ prompt: 'Do A', done: false }] },
-        { title: 'Task B', description: 'B', steps: [{ prompt: 'Do B', done: false }] },
-      ],
-    });
+    await createPlanFile(planFile, planAfterIteration('pending'));
   });
 
   afterEach(async () => {
@@ -191,60 +204,8 @@ describe('timAgent - summary file write (batch mode)', () => {
     if (tempDir) await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('writes a formatted summary file including mode and step counts', async () => {
-    // Executor that marks tasks done across two iterations
-    let call = 0;
-    executorExecuteSpy.mockImplementation(async () => {
-      call++;
-      if (call === 1) {
-        // After first batch run, mark Task A done
-        await createPlanFile(planFile, {
-          id: 551,
-          title: 'Batch Plan',
-          goal: 'Run multiple tasks',
-          details: 'Batch summary file test',
-          status: 'in_progress',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          tasks: [
-            {
-              title: 'Task A',
-              description: 'A',
-              steps: [{ prompt: 'Do A', done: true }],
-              done: true,
-            },
-            { title: 'Task B', description: 'B', steps: [{ prompt: 'Do B', done: false }] },
-          ],
-        });
-        return 'Batch iteration 1 complete';
-      } else {
-        // After second run, all tasks done
-        await createPlanFile(planFile, {
-          id: 551,
-          title: 'Batch Plan',
-          goal: 'Run multiple tasks',
-          details: 'Batch summary file test',
-          status: 'in_progress',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          tasks: [
-            {
-              title: 'Task A',
-              description: 'A',
-              steps: [{ prompt: 'Do A', done: true }],
-              done: true,
-            },
-            {
-              title: 'Task B',
-              description: 'B',
-              steps: [{ prompt: 'Do B', done: true }],
-              done: true,
-            },
-          ],
-        });
-        return 'Batch iteration 2 complete';
-      }
-    });
+  test('writes a formatted summary file including iterations and step counts', async () => {
+    completeInSecondIteration();
 
     const { timAgent } = await import('./agent.js');
     const options: any = { log: false, orchestrator: 'codex-cli', summaryFile: summaryOut };
@@ -253,69 +214,16 @@ describe('timAgent - summary file write (batch mode)', () => {
     // Verify file written and contains key elements
     const content = await fs.readFile(summaryOut, 'utf8');
     expect(content).toContain('Execution Summary: Batch Plan');
-    // Table section should include Mode and batch
-    expect(content).toContain('Mode');
-    expect(content).toContain('batch');
+    expect(content).toMatch(/Iterations[\s\S]*2/);
     // Should reflect two steps executed (two iterations)
     expect(content).toMatch(/Steps Executed[\s\S]*2/);
-    // Batch iteration titles appear in Step Results
-    expect(content).toContain('Batch Iteration 1');
-    expect(content).toContain('Batch Iteration 2');
+    // Iteration titles appear in Step Results
+    expect(content).toContain('Iteration 1');
+    expect(content).toContain('Iteration 2');
   });
 
   test('creates parent directories for --summary-file when missing', async () => {
-    // Executor that progresses the plan to completion across two iterations
-    let call = 0;
-    executorExecuteSpy.mockImplementation(async () => {
-      call++;
-      if (call === 1) {
-        // Mark first task done
-        await createPlanFile(planFile, {
-          id: 551,
-          title: 'Batch Plan',
-          goal: 'Run multiple tasks',
-          details: 'Batch summary file test',
-          status: 'in_progress',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          tasks: [
-            {
-              title: 'Task A',
-              description: 'A',
-              steps: [{ prompt: 'Do A', done: true }],
-              done: true,
-            },
-            { title: 'Task B', description: 'B', steps: [{ prompt: 'Do B', done: false }] },
-          ],
-        });
-        return 'iteration 1';
-      }
-      // Mark all done
-      await createPlanFile(planFile, {
-        id: 551,
-        title: 'Batch Plan',
-        goal: 'Run multiple tasks',
-        details: 'Batch summary file test',
-        status: 'in_progress',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        tasks: [
-          {
-            title: 'Task A',
-            description: 'A',
-            steps: [{ prompt: 'Do A', done: true }],
-            done: true,
-          },
-          {
-            title: 'Task B',
-            description: 'B',
-            steps: [{ prompt: 'Do B', done: true }],
-            done: true,
-          },
-        ],
-      });
-      return 'iteration 2';
-    });
+    completeInSecondIteration();
 
     const { timAgent } = await import('./agent.js');
 

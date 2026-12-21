@@ -252,7 +252,6 @@ describe('SessionMessage', () => {
             planId: '253',
             planTitle: 'Structured messages',
             planFilePath: 'tasks/253.plan.md',
-            mode: 'serial',
             startedAt: '2026-03-17T10:00:00.000Z',
             endedAt: '2026-03-17T10:01:00.000Z',
             durationMs: 60_000,

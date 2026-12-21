@@ -40,18 +40,6 @@ const buildExecutorAndLogSpy = vi.fn(() => ({
 }));
 const executorExecuteSpy = vi.fn(async () => {});
 
-// For serial mode in simple mode tests
-let serialFindNextActionableItemImpl: () => any = () => null;
-let serialPrepareNextStepImpl: () => Promise<any> = async () => null;
-let serialMarkStepDoneImpl: () => Promise<any> = async () => ({
-  message: 'Marked',
-  planComplete: false,
-});
-let serialMarkTaskDoneImpl: () => Promise<any> = async () => ({
-  message: 'Task updated',
-  planComplete: false,
-});
-
 // For batch mode tests - TestBatchExecutor instance
 let testBatchExecutor: TestBatchExecutor | null = null;
 
@@ -182,22 +170,11 @@ vi.mock('../../plans/find_next.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../plans/find_next.js')>();
   return {
     ...actual,
-    findNextActionableItem: vi.fn(() => serialFindNextActionableItemImpl()),
     getAllIncompleteTasks: vi.fn((...args: any[]) =>
       useRealFindNext ? actual.getAllIncompleteTasks(...(args as [any])) : []
     ),
-    findPendingTask: vi.fn(() => null),
   };
 });
-
-vi.mock('../../plans/prepare_step.js', () => ({
-  prepareNextStep: vi.fn(async (...args: any[]) => serialPrepareNextStepImpl()),
-}));
-
-vi.mock('../../plans/mark_done.js', () => ({
-  markStepDone: vi.fn(async (...args: any[]) => serialMarkStepDoneImpl()),
-  markTaskDone: vi.fn(async (...args: any[]) => serialMarkTaskDoneImpl()),
-}));
 
 vi.mock('../../workspace/workspace_setup.js', () => ({
   setupWorkspace: vi.fn(async () => ({
@@ -346,48 +323,31 @@ vi.mock('../../shutdown_state.js', () => ({
 }));
 
 // Test executor that actually modifies plan files for testing batch execution
+/**
+ * Simulates the orchestrator. It completes the plan by setting the completion status, as
+ * `tim mark-complete` does, on the call given by `completeOnCall`.
+ */
 class TestBatchExecutor {
   public executeCalls: number = 0;
-  private taskCompletionStrategy: 'all-at-once' | 'incremental' | 'none' | 'error' = 'all-at-once';
-  private tasksPerIteration: number = 2;
 
   constructor(
-    strategy: 'all-at-once' | 'incremental' | 'none' | 'error' = 'all-at-once',
-    tasksPerIteration: number = 2
-  ) {
-    this.taskCompletionStrategy = strategy;
-    this.tasksPerIteration = tasksPerIteration;
-  }
+    private strategy: 'complete' | 'none' | 'error' = 'complete',
+    private completeOnCall: number = 1
+  ) {}
 
   async execute(prompt: string, options: any) {
     this.executeCalls++;
 
-    if (this.taskCompletionStrategy === 'error') {
+    if (this.strategy === 'error') {
       throw new Error('Test executor failure');
     }
 
-    if (this.taskCompletionStrategy === 'none') {
+    if (this.strategy === 'none' || this.executeCalls < this.completeOnCall) {
       return;
     }
 
     const plan = await readPlanFile(options.planFilePath);
-
-    if (this.taskCompletionStrategy === 'all-at-once') {
-      plan.tasks.forEach((task) => {
-        if (!task.done) {
-          task.done = true;
-        }
-      });
-    } else if (this.taskCompletionStrategy === 'incremental') {
-      let tasksMarked = 0;
-      for (const task of plan.tasks) {
-        if (!task.done && tasksMarked < this.tasksPerIteration) {
-          task.done = true;
-          tasksMarked++;
-        }
-      }
-    }
-
+    plan.status = 'needs_review';
     await writePlanFile(options.planFilePath, plan);
   }
 }
@@ -608,12 +568,7 @@ describe('timAgent - simple mode flag plumbing', () => {
     watchPlanFileSpy.mockReturnValue({ close: vi.fn(), closeAndFlush: vi.fn() });
     buildExecutorAndLogSpy.mockReturnValue(testExecutor);
 
-    // Reset serial impls to defaults
     defaultConfig.defaultOrchestrator = 'test-executor';
-    serialFindNextActionableItemImpl = () => null;
-    serialPrepareNextStepImpl = async () => null;
-    serialMarkStepDoneImpl = async () => ({ message: 'Marked', planComplete: false });
-    serialMarkTaskDoneImpl = async () => ({ message: 'Task updated', planComplete: false });
 
     loadEffectiveConfigImpl = async () => defaultConfig;
     defaultConfigValue = defaultConfig;
@@ -824,7 +779,7 @@ describe('timAgent - simple mode flag plumbing', () => {
     expect(batchOptions).toMatchObject({ executor: testExecutor, executionMode: 'simple' });
   });
 
-  test('creates a derived task for taskless plans before running batch mode', async () => {
+  test('runs a taskless plan without writing any task to the plan', async () => {
     await writePlanFile(
       simplePlanFile,
       {
@@ -838,15 +793,18 @@ describe('timAgent - simple mode flag plumbing', () => {
       { cwdForIdentity: tempDir }
     );
 
+    let tasksSeenByWorkspaceSetup: unknown[] | undefined;
+    vi.mocked(setupWorkspace).mockImplementationOnce(async () => {
+      tasksSeenByWorkspaceSetup = (await readPlanFile(simplePlanFile)).tasks;
+      return { baseDir: tempDir, planFile: simplePlanFile };
+    });
+
     const { timAgent } = await import('./agent.js');
     await timAgent(123, { log: false } as any, {});
 
+    expect(tasksSeenByWorkspaceSetup).toEqual([]);
     const updatedPlan = await readPlanFile(simplePlanFile);
-    expect(updatedPlan.tasks).toHaveLength(1);
-    expect(updatedPlan.tasks[0]).toMatchObject({
-      title: 'Taskless Plan',
-      description: 'Implement the work described in the plan text.',
-    });
+    expect(updatedPlan.tasks).toEqual([]);
     expect(executeBatchModeSpy).toHaveBeenCalledTimes(1);
     const [batchOptions] = executeBatchModeSpy.mock.calls[0];
     expect(batchOptions).toMatchObject({
@@ -855,46 +813,7 @@ describe('timAgent - simple mode flag plumbing', () => {
     });
   });
 
-  test('creates the derived task before workspace setup materializes the plan', async () => {
-    await writePlanFile(
-      simplePlanFile,
-      {
-        id: 123,
-        title: 'Taskless Workspace Plan',
-        goal: 'Prepare before materialization',
-        details: 'The workspace should see a taskful DB plan.',
-        status: 'pending',
-        tasks: [],
-      },
-      { cwdForIdentity: tempDir }
-    );
-
-    const materializedPlanFile = path.join(tempDir, '.tim', 'plans', '123.plan.md');
-    vi.mocked(setupWorkspace).mockImplementationOnce(async () => {
-      const preparedPlan = await readPlanFile(simplePlanFile);
-      expect(preparedPlan.tasks).toHaveLength(1);
-      await fs.mkdir(path.dirname(materializedPlanFile), { recursive: true });
-      await writePlanFile(materializedPlanFile, preparedPlan, {
-        cwdForIdentity: tempDir,
-        skipDb: true,
-      });
-      return {
-        baseDir: tempDir,
-        planFile: materializedPlanFile,
-      };
-    });
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(123, { log: false } as any, {});
-
-    expect(setupWorkspace).toHaveBeenCalledTimes(1);
-    expect(executeBatchModeSpy).toHaveBeenCalledTimes(1);
-    const [batchOptions] = executeBatchModeSpy.mock.calls[0];
-    expect(batchOptions.currentPlanFile).toBe(materializedPlanFile);
-    expect((await readPlanFile(materializedPlanFile)).tasks).toHaveLength(1);
-  });
-
-  test('runs taskless simple plans through simple batch execution after creating a task', async () => {
+  test('runs taskless simple plans through simple execution without writing a task', async () => {
     const plan = await readPlanFile(simplePlanFile);
     plan.simple = true;
     plan.tasks = [];
@@ -904,11 +823,7 @@ describe('timAgent - simple mode flag plumbing', () => {
     await timAgent(123, { log: false } as any, {});
 
     const updatedPlan = await readPlanFile(simplePlanFile);
-    expect(updatedPlan.tasks).toHaveLength(1);
-    expect(updatedPlan.tasks[0]).toMatchObject({
-      title: 'Simple Flag Plan',
-      description: 'Implement the work described in the plan text.',
-    });
+    expect(updatedPlan.tasks).toEqual([]);
     expect(executeBatchModeSpy).toHaveBeenCalledTimes(1);
     const [batchOptions] = executeBatchModeSpy.mock.calls[0];
     expect(batchOptions).toMatchObject({ executor: testExecutor, executionMode: 'simple' });
@@ -1023,239 +938,6 @@ describe('timAgent - simple mode flag plumbing', () => {
     expect(executeBatchModeSpy).toHaveBeenCalledTimes(1);
     const [batchOptions] = executeBatchModeSpy.mock.calls[0];
     expect(batchOptions).toMatchObject({ executionMode: 'normal' });
-  });
-
-  test('serial task execution forwards simple mode to executor calls', async () => {
-    serialFindNextActionableItemImpl = vi
-      .fn()
-      .mockReturnValueOnce({
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: {
-          title: 'Task 1',
-          description: 'Has explicit steps so preparation is skipped',
-          steps: [{ prompt: 'Do the work', done: false }],
-        },
-      })
-      .mockReturnValueOnce(null);
-    serialPrepareNextStepImpl = vi.fn().mockResolvedValueOnce({
-      prompt: 'Prepared step context',
-      promptFilePath: undefined,
-      taskIndex: 0,
-      stepIndex: 0,
-      numStepsSelected: 1,
-      rmfilterArgs: undefined,
-    });
-    serialMarkStepDoneImpl = vi
-      .fn()
-      .mockResolvedValueOnce({ message: 'marked', planComplete: false });
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(
-      123,
-      { log: false, serialTasks: true, simple: true, nonInteractive: true } as any,
-      {}
-    );
-
-    expect(executeBatchModeSpy).not.toHaveBeenCalled();
-    expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
-    const [, execOptions] = executorExecuteSpy.mock.calls[0];
-    expect(execOptions).toMatchObject({ executionMode: 'simple' });
-  });
-
-  test('serial task execution emits matching step start and end structured messages', async () => {
-    serialFindNextActionableItemImpl = vi
-      .fn()
-      .mockReturnValueOnce({
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: {
-          title: 'Task 1',
-          description: 'Has explicit steps so preparation is skipped',
-          steps: [{ prompt: 'Do the work', done: false }],
-        },
-      })
-      .mockReturnValueOnce(null);
-    serialPrepareNextStepImpl = vi.fn().mockResolvedValueOnce({
-      prompt: 'Prepared step context',
-      promptFilePath: undefined,
-      taskIndex: 0,
-      stepIndex: 0,
-      numStepsSelected: 1,
-      rmfilterArgs: undefined,
-    });
-    serialMarkStepDoneImpl = vi
-      .fn()
-      .mockResolvedValueOnce({ message: 'marked', planComplete: false });
-
-    const loggingMod = await import('../../../logging.js');
-    vi.mocked(loggingMod.sendStructured).mockClear();
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(123, { log: false, serialTasks: true, nonInteractive: true } as any, {});
-
-    const structuredMessages = vi.mocked(loggingMod.sendStructured).mock.calls.map((c) => c[0]);
-    expect(
-      structuredMessages.filter(
-        (message) => message.type === 'agent_step_start' && message.phase === 'execution'
-      )
-    ).toHaveLength(1);
-    expect(
-      structuredMessages.filter(
-        (message) =>
-          message.type === 'agent_step_end' && message.phase === 'execution' && message.success
-      )
-    ).toHaveLength(1);
-  });
-
-  test('serial mode emits structured plan completion when no actionable item remains', async () => {
-    const loggingMod = await import('../../../logging.js');
-    vi.mocked(loggingMod.sendStructured).mockClear();
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(123, { log: false, serialTasks: true, nonInteractive: true } as any, {});
-
-    const structuredMessages = vi.mocked(loggingMod.sendStructured).mock.calls.map((c) => c[0]);
-    expect(structuredMessages).toContainEqual(
-      expect.objectContaining({
-        type: 'task_completion',
-        planComplete: true,
-      })
-    );
-  });
-
-  test('serial final review saves issues and marks plan needs_review when terminal input is disabled', async () => {
-    await writePlanFile(
-      simplePlanFile,
-      {
-        id: 123,
-        title: 'Simple Flag Plan',
-        goal: 'Exercise executor plumbing',
-        details: 'Ensure simple flag flows through to executor builder',
-        status: 'in_progress',
-        tasks: [
-          {
-            title: 'Completed Task',
-            description: 'Already finished before the final pass',
-            done: true,
-            steps: [{ prompt: 'Done already', done: true }],
-          },
-          {
-            title: 'Task 2',
-            description: 'The last remaining task',
-            done: false,
-            steps: [],
-          },
-        ],
-      },
-      { cwdForIdentity: tempDir }
-    );
-
-    serialFindNextActionableItemImpl = vi
-      .fn()
-      .mockReturnValueOnce({
-        type: 'task',
-        taskIndex: 1,
-        task: {
-          title: 'Task 2',
-          description: 'The last remaining task',
-          steps: [],
-        },
-      })
-      .mockReturnValueOnce(null);
-    serialMarkTaskDoneImpl = vi.fn(async () => {
-      const plan = await readPlanFile(simplePlanFile);
-      plan.tasks[1].done = true;
-      plan.status = 'done';
-      await writePlanFile(simplePlanFile, plan, { cwdForIdentity: tempDir });
-      return { message: 'Task updated', planComplete: true };
-    });
-
-    const reviewModule = await import('../review.js');
-    vi.mocked(reviewModule.handleReviewCommand).mockResolvedValueOnce({
-      tasksAppended: 0,
-      issuesSaved: 2,
-    });
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(123, { log: false, serialTasks: true, terminalInput: false } as any, {});
-
-    const updatedPlan = await readPlanFile(simplePlanFile);
-
-    expect(reviewModule.handleReviewCommand).toHaveBeenCalledWith(
-      123,
-      { cwd: tempDir, saveIssues: true, noAutofix: true },
-      expect.any(Object)
-    );
-    expect(updatedPlan.status).toBe('needs_review');
-  });
-
-  test('serial final review preserves completion when no issues are saved in terminal-input-disabled mode', async () => {
-    await writePlanFile(
-      simplePlanFile,
-      {
-        id: 123,
-        title: 'Simple Flag Plan',
-        goal: 'Exercise executor plumbing',
-        details: 'Ensure simple flag flows through to executor builder',
-        status: 'in_progress',
-        tasks: [
-          {
-            title: 'Completed Task',
-            description: 'Already finished before the final pass',
-            done: true,
-            steps: [{ prompt: 'Done already', done: true }],
-          },
-          {
-            title: 'Task 2',
-            description: 'The last remaining task',
-            done: false,
-            steps: [],
-          },
-        ],
-      },
-      { cwdForIdentity: tempDir }
-    );
-
-    serialFindNextActionableItemImpl = vi
-      .fn()
-      .mockReturnValueOnce({
-        type: 'task',
-        taskIndex: 1,
-        task: {
-          title: 'Task 2',
-          description: 'The last remaining task',
-          steps: [],
-        },
-      })
-      .mockReturnValueOnce(null);
-    serialMarkTaskDoneImpl = vi.fn(async () => {
-      const plan = await readPlanFile(simplePlanFile);
-      plan.tasks[1].done = true;
-      plan.status = 'done';
-      await writePlanFile(simplePlanFile, plan, { cwdForIdentity: tempDir });
-      return { message: 'Task updated', planComplete: true };
-    });
-
-    const reviewModule = await import('../review.js');
-    vi.mocked(reviewModule.handleReviewCommand).mockResolvedValueOnce({
-      tasksAppended: 0,
-      issuesSaved: 0,
-    });
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(123, { log: false, serialTasks: true, terminalInput: false } as any, {});
-
-    const updatedPlan = await readPlanFile(simplePlanFile);
-
-    expect(reviewModule.handleReviewCommand).toHaveBeenCalledWith(
-      123,
-      { cwd: tempDir, saveIssues: true, noAutofix: true },
-      expect.any(Object)
-    );
-    expect(updatedPlan.status).toBe('done');
   });
 
   test('passes subagentExecutor and dynamicSubagentInstructions to executor builder from CLI options', async () => {
@@ -2016,7 +1698,7 @@ describe('handleAgentCommand - headless metadata for direct plan argument', () =
   });
 });
 
-describe('timAgent - Batch Tasks Mode', () => {
+describe('timAgent - whole-plan execution', () => {
   let batchPlanFile: string;
   let originalEnv: Partial<Record<string, string>>;
 
@@ -2042,45 +1724,11 @@ describe('timAgent - Batch Tasks Mode', () => {
 
     const batchPlan: PlanSchema & { filename: string } = {
       id: 200,
-      title: 'Batch Test Plan',
-      goal: 'Test batch execution mode',
-      details: 'Plan with multiple tasks to be processed in batches',
+      title: 'Whole Plan Test',
+      goal: 'Test whole-plan execution',
+      details: '## Implementation Guide\n\n1. Set up the database.\n2. Add the API routes.',
       status: 'pending',
-      tasks: [
-        {
-          title: 'Task 1: Setup Database',
-          description: 'Create database schema and connection',
-          done: false,
-          steps: [
-            { done: false, prompt: 'Create the database schema' },
-            { done: false, prompt: 'Configure database connection' },
-          ],
-        },
-        {
-          title: 'Task 2: Create API Routes',
-          description: 'Implement REST endpoints for CRUD operations',
-          done: false,
-          steps: [
-            { done: false, prompt: 'Set up REST API routes' },
-            { done: false, prompt: 'Add validation middleware' },
-          ],
-        },
-        {
-          title: 'Task 3: Add Authentication',
-          description: 'Implement user authentication and authorization',
-          done: false,
-          steps: [{ done: false, prompt: 'Implement authentication system' }],
-        },
-        {
-          title: 'Task 4: Write Tests',
-          description: 'Add comprehensive test coverage',
-          done: false,
-          steps: [
-            { prompt: 'Write unit tests', done: false },
-            { prompt: 'Write integration tests', done: false },
-          ],
-        },
-      ],
+      tasks: [],
       filename: batchPlanFile,
     };
 
@@ -2099,8 +1747,8 @@ describe('timAgent - Batch Tasks Mode', () => {
       postApplyCommands: [],
     });
     defaultConfigValue = { models: {}, postApplyCommands: [] };
-    useBatchModeSpy = false; // Use real executeBatchMode for batch mode tests
-    useRealFindNext = true; // Use real getAllIncompleteTasks for batch mode tests
+    useBatchModeSpy = false; // Use real executeBatchMode
+    useRealFindNext = true; // Use real getAllIncompleteTasks
     runWithHeadlessAdapterIfEnabledImpl = async (opts: any) => opts.callback();
     // Reset to default - uses planFileMap which is populated above
     resolvePlanFromDbImpl = async (planId: number) => {
@@ -2127,126 +1775,133 @@ describe('timAgent - Batch Tasks Mode', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('batch mode executes and actually modifies plan file to mark tasks done', async () => {
-    const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-    const globalCliOptions = { config: {} };
+  const runOptions = { log: false, nonInteractive: true } as any;
 
+  test('a taskless plan completes when the orchestrator marks it complete', async () => {
     const { timAgent } = await import('./agent.js');
-    await timAgent(200, options, globalCliOptions);
+    await timAgent(200, runOptions, { config: {} });
 
     expect(testBatchExecutor!.executeCalls).toBe(1);
 
     const updatedPlan = await readPlanFile(batchPlanFile);
-
-    expect(updatedPlan.tasks).toHaveLength(4);
-    expect(updatedPlan.tasks.every((task) => task.done)).toBe(true);
-
+    expect(updatedPlan.tasks).toEqual([]);
     expect(updatedPlan.status).toBe('needs_review');
   });
 
-  test('squash-rebase development mode runs after a completed batch', async () => {
-    loadEffectiveConfigImpl = async () => ({
-      models: {},
-      postApplyCommands: [],
-      developmentWorkflow: 'squash-rebase',
-    });
-    const plan = await readPlanFile(batchPlanFile);
-    plan.branch = 'feature/batch-test';
-    await writePlanFile(batchPlanFile, plan);
-    vi.spyOn(testBatchExecutor!, 'execute').mockImplementation(async (_prompt, planInfo) => {
-      if (planInfo.executionMode === 'bare') {
-        return { success: true, content: 'Branch pushed' };
-      }
-      const current = await readPlanFile(planInfo.planFilePath);
-      current.tasks.forEach((task) => {
-        task.done = true;
+  describe('squash-rebase development mode', () => {
+    beforeEach(async () => {
+      loadEffectiveConfigImpl = async () => ({
+        models: {},
+        postApplyCommands: [],
+        developmentWorkflow: 'squash-rebase',
       });
-      await writePlanFile(planInfo.planFilePath, current);
-      return { success: true, content: 'Tasks complete' };
-    });
-    const execute = vi.spyOn(testBatchExecutor!, 'execute');
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(200, { batchTasks: true, log: false, nonInteractive: true } as any, {
-      config: {},
+      const plan = await readPlanFile(batchPlanFile);
+      plan.branch = 'feature/batch-test';
+      await writePlanFile(batchPlanFile, plan);
     });
 
-    expect(execute).toHaveBeenCalledTimes(2);
-    expect(execute.mock.calls[1]?.[1]).toEqual(
-      expect.objectContaining({ executionMode: 'bare', planId: '200' })
-    );
-    expect(execute.mock.calls[1]?.[0]).toContain(
-      'Fetch the latest `main` state from `origin` before rewriting'
-    );
+    test('runs after a completed taskless plan', async () => {
+      const execute = vi
+        .spyOn(testBatchExecutor!, 'execute')
+        .mockImplementation(async (_prompt, planInfo) => {
+          if (planInfo.executionMode === 'bare') {
+            return { success: true, content: 'Branch pushed' };
+          }
+          const current = await readPlanFile(planInfo.planFilePath);
+          current.status = 'needs_review';
+          await writePlanFile(planInfo.planFilePath, current);
+          return { success: true, content: 'Plan complete' };
+        });
+
+      const { timAgent } = await import('./agent.js');
+      await timAgent(200, runOptions, { config: {} });
+
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(execute.mock.calls[1]?.[1]).toEqual(
+        expect.objectContaining({ executionMode: 'bare', planId: '200' })
+      );
+      expect(execute.mock.calls[1]?.[0]).toContain(
+        'Fetch the latest `main` state from `origin` before rewriting'
+      );
+    });
+
+    test('does not run when the plan ends in needs_review with an open follow-up item', async () => {
+      const plan = await readPlanFile(batchPlanFile);
+      plan.tasks = [
+        { title: 'Address review: fix the bug', description: 'Open item', done: false },
+      ];
+      await writePlanFile(batchPlanFile, plan);
+
+      const execute = vi
+        .spyOn(testBatchExecutor!, 'execute')
+        .mockImplementation(async (_prompt, planInfo) => {
+          const current = await readPlanFile(planInfo.planFilePath);
+          current.status = 'needs_review';
+          await writePlanFile(planInfo.planFilePath, current);
+          return { success: true, content: 'Plan status set' };
+        });
+
+      const { timAgent } = await import('./agent.js');
+      await timAgent(200, runOptions, { config: {} });
+
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute.mock.calls.some((call) => call[1]?.executionMode === 'bare')).toBe(false);
+      const finalPlan = await readPlanFile(batchPlanFile);
+      expect(finalPlan.status).toBe('needs_review');
+      expect(finalPlan.tasks[0].done).toBe(false);
+    });
   });
 
-  test('batch mode completes in multiple iterations with incremental task completion', async () => {
-    testBatchExecutor = new TestBatchExecutor('incremental', 2);
+  test('runs another iteration when an iteration does not complete the plan', async () => {
+    testBatchExecutor = new TestBatchExecutor('complete', 2);
     buildExecutorAndLogSpy.mockReturnValue(testBatchExecutor as any);
 
-    const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-    const globalCliOptions = { config: {} };
-
     const { timAgent } = await import('./agent.js');
-    await timAgent(200, options, globalCliOptions);
+    await timAgent(200, runOptions, { config: {} });
 
-    expect(testBatchExecutor.executeCalls).toBeGreaterThanOrEqual(2);
-
+    expect(testBatchExecutor.executeCalls).toBe(2);
     const finalPlan = await readPlanFile(batchPlanFile);
-    expect(finalPlan.tasks.every((task) => task.done)).toBe(true);
+    expect(finalPlan.tasks).toEqual([]);
     expect(finalPlan.status).toBe('needs_review');
   });
 
-  test('batch mode with all tasks already complete exits immediately', async () => {
+  test('a plan that is already complete with no open follow-up items exits immediately', async () => {
     const plan = await readPlanFile(batchPlanFile);
-    plan.tasks.forEach((task) => {
-      task.done = true;
-    });
+    plan.status = 'needs_review';
     await writePlanFile(batchPlanFile, plan);
 
-    const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-    const globalCliOptions = { config: {} };
-
     const { timAgent } = await import('./agent.js');
-    await timAgent(200, options, globalCliOptions);
+    await timAgent(200, runOptions, { config: {} });
 
     expect(testBatchExecutor!.executeCalls).toBe(0);
-
-    const unchangedPlan = await readPlanFile(batchPlanFile);
-    expect(unchangedPlan.tasks.every((task) => task.done)).toBe(true);
+    expect((await readPlanFile(batchPlanFile)).status).toBe('needs_review');
   });
 
-  test('batch mode handles executor failure and maintains plan file integrity', async () => {
+  test('executor failure marks the plan needs_attention', async () => {
     testBatchExecutor = new TestBatchExecutor('error');
     buildExecutorAndLogSpy.mockReturnValue(testBatchExecutor as any);
 
-    const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-    const globalCliOptions = { config: {} };
-
     const { timAgent } = await import('./agent.js');
-    await expect(timAgent(200, options, globalCliOptions)).rejects.toThrow(
-      'Batch mode stopped due to error'
+    await expect(timAgent(200, runOptions, { config: {} })).rejects.toThrow(
+      'Agent stopped due to error'
     );
 
     expect(testBatchExecutor.executeCalls).toBe(1);
 
     const plan = await readPlanFile(batchPlanFile);
-    expect(plan.tasks.every((task) => !task.done)).toBe(true);
+    expect(plan.tasks).toEqual([]);
     expect(plan.status).toBe('needs_attention');
   });
 
   test.each(['pending', 'needs_attention'] as const)(
-    'batch mode resumes %s plans and completes them',
+    'resumes %s plans and completes them',
     async (initialStatus) => {
-      const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-      const globalCliOptions = { config: {} };
-
       let plan = await readPlanFile(batchPlanFile);
       plan.status = initialStatus;
       await writePlanFile(batchPlanFile, plan);
 
       const { timAgent } = await import('./agent.js');
-      await timAgent(200, options, globalCliOptions);
+      await timAgent(200, runOptions, { config: {} });
 
       plan = await readPlanFile(batchPlanFile);
       expect(plan.status).toBe('needs_review');
@@ -2254,12 +1909,9 @@ describe('timAgent - Batch Tasks Mode', () => {
     }
   );
 
-  test('batch mode does not update plan branch metadata when running on non-trunk branch', async () => {
-    const options = { batchTasks: true, log: false, nonInteractive: true } as any;
-    const globalCliOptions = { config: {} };
-
+  test('does not update plan branch metadata when running on non-trunk branch', async () => {
     const { timAgent } = await import('./agent.js');
-    await timAgent(200, options, globalCliOptions);
+    await timAgent(200, runOptions, { config: {} });
 
     const updatedPlan = await readPlanFile(batchPlanFile);
     expect(updatedPlan.branch).toBeUndefined();

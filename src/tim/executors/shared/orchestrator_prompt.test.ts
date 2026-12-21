@@ -120,12 +120,13 @@ describe('orchestrator_prompt failure protocol', () => {
     }
   });
 
-  it('requires a full-plan bookend review when a batch completes all remaining tasks', () => {
+  it('requires a full-plan bookend review after the implementation pass', () => {
     const out = wrapWithOrchestration('Context', '123', {
       batchMode: true,
       reviewExecutor: 'codex-cli',
     });
-    expect(out).toContain('without any `--task-index` or `--since` arguments');
+    expect(out).toContain('without `--since` so the entire completed plan state is reviewed');
+    expect(out).not.toContain('--task-index');
     expect(out).toContain(
       'without any `--executor` option so the review runs with all configured agents for full coverage'
     );
@@ -161,14 +162,15 @@ describe('orchestrator_prompt failure protocol', () => {
     expect(out).toContain('consolidating responsibility');
   });
 
-  it('bounds ordinary reviews and hands remaining feedback to follow-up tasks', () => {
+  it('bounds ordinary reviews and hands remaining feedback to follow-up items', () => {
     const out = wrapWithOrchestration('Context', '123', { batchMode: true });
-    expect(out).toContain('Allow at most 4 ordinary review runs per task batch');
+    expect(out).toContain('Allow at most 4 ordinary review runs per review loop');
     expect(out).toContain('the fourth ordinary review has completed');
     expect(out).toContain('do not run another ordinary review as part of this iteration loop');
     expect(out).toContain('allowed in addition to this limit');
-    expect(out).toContain('A finding captured in a follow-up task is handled');
-    expect(out).toContain('mark the original in-scope tasks done');
+    expect(out).toContain('A finding captured in a follow-up item is handled');
+    expect(out).toContain('the review loop is complete');
+    expect(out).not.toContain('mark the original in-scope tasks done');
     expect(out).not.toContain('at most 3 or 4 review runs');
   });
 
@@ -287,12 +289,13 @@ describe('orchestrator_prompt failure protocol', () => {
       batchMode: true,
       planFilePath: '/plans/test.plan.md',
     });
-    expect(out).toContain('# Batch Task Processing Mode');
-    expect(out).toContain('Review the selected task batch yourself');
+    expect(out).toContain('# Whole-Plan Execution');
+    expect(out).not.toContain('# Batch Task Processing Mode');
+    expect(out).toContain('Review each chunk of work yourself');
     expect(out).toContain('start your own native subagent');
-    expect(out).toContain('Do not run `tim subagent reviewer` for this selected-task batch review');
+    expect(out).toContain('Do not run `tim subagent reviewer` for a chunk review');
     expect(out).toContain('tim subagent reviewer abc --print');
-    expect(out).not.toContain('--task-index 1');
+    expect(out).not.toContain('--task-index');
     expect(out).toContain('final-plan review sequence');
     expect(out).toContain('@/plans/test.plan.md');
     expect(out).toContain('Review Iteration Policy');
@@ -302,29 +305,29 @@ describe('orchestrator_prompt failure protocol', () => {
     {
       name: 'wrapWithOrchestration',
       planId: '123',
-      phaseNumber: '4',
+      phaseNumber: '3',
       output: wrapWithOrchestration('Context', '123', { batchMode: true }),
     },
     {
       name: 'wrapWithOrchestrationSimple',
       planId: '456',
-      phaseNumber: '3',
+      phaseNumber: '2',
       output: wrapWithOrchestrationSimple('Context', '456', { batchMode: true }),
     },
     {
       name: 'wrapWithOrchestrationTdd',
       planId: '789',
-      phaseNumber: '5',
+      phaseNumber: '4',
       output: wrapWithOrchestrationTdd('Context', '789', { batchMode: true, simpleMode: false }),
     },
     {
       name: 'wrapWithOrchestrationTdd (simple)',
       planId: '1011',
-      phaseNumber: '4',
+      phaseNumber: '3',
       output: wrapWithOrchestrationTdd('Context', '1011', { batchMode: true, simpleMode: true }),
     },
   ])(
-    'renders the same complete batch-review guidance in $name',
+    'renders the same complete chunk-review guidance in $name',
     ({
       output,
       planId,
@@ -336,12 +339,12 @@ describe('orchestrator_prompt failure protocol', () => {
     }): void => {
       const expectedLines: string[] = [
         `${phaseNumber}. **Review Phase**`,
-        'Review the selected task batch yourself. Inspect the implementation, diff, tests, and relevant plan requirements for correctness, regressions, missing coverage, and maintainability.',
-        'start your own native subagent to review all or part of the selected task batch if that would help',
-        'Do not run `tim subagent reviewer` for this selected-task batch review. That command is reserved for the final full-plan review after every task is complete.',
+        'Review each chunk of work yourself. Inspect the implementation, diff, tests, and relevant plan requirements for correctness, regressions, missing coverage, and maintainability.',
+        'start your own native subagent to review all or part of a chunk if that would help',
+        'Do not run `tim subagent reviewer` for a chunk review. That command is reserved for the final full-plan review after the implementation pass for the whole plan is complete.',
         `tim review-issues reject ${planId} --content "<the finding>" --file <path> --line <line> --reason "..."`,
         `tim review-issues reject ${planId} --from-review <output.json> --issue <n> --reason "..."`,
-        'Your review should focus on problems; lack of findings means the batch review passed.',
+        'Your review should focus on problems; lack of findings means the chunk review passed.',
       ];
 
       for (const line of expectedLines) {
@@ -366,7 +369,7 @@ describe('orchestrator_prompt failure protocol', () => {
       expect(out).toContain(
         'read and follow the reviewer subagent instructions at `instructions/reviewer.md`'
       );
-      expect(out).toContain('Apply this review-specific guidance to your per-batch review');
+      expect(out).toContain('Apply this review-specific guidance to your chunk reviews');
       expect(out).not.toContain('`@instructions/reviewer.md`');
     }
   });
@@ -798,7 +801,7 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
       const out = call(false);
       expect(out).toContain('Apply this budgeted three-tier scope rule to ordinary reviews.');
       expect(out).toContain(
-        '(1) The first ordinary review of a task batch covers the full declared scope'
+        '(1) The first ordinary review covers the full plan scope: run `tim subagent reviewer 123 --print --output-file <output_path>` with no `--since`.'
       );
       expect(out).toContain('(2) Intermediate fix-verification reviews are diff-scoped');
       expect(out).toContain(
@@ -819,61 +822,24 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
       expect(out).toContain(
         'run `tim subagent reviewer 123 --print --output-file <output_path>` with `--since <that commit>`'
       );
-      expect(out).toContain('plus the same `--task-index` scope');
+      expect(out).toContain('and the same full-plan scope');
+      expect(out).not.toContain('--task-index');
       expect(out).toContain(
         'enumerate in `--input` (or provide through `--input-file <paths...>`) the specific findings being re-checked'
       );
     });
 
-    it('scopes subagent review fixes without changing initial implementation runs', () => {
-      const out = call(false);
-      expect(out).toContain(
-        'Scope every review-fix subagent run. When you dispatch a subagent to fix review findings, pass repeatable or comma-separated `--task-index` values for exactly the task(s) that own the findings.'
-      );
-      expect(out).toContain(
-        "The indexes are plan-absolute and 1-based, numbered over every plan task including completed ones, the same numbering the reviewer's `--task-index` uses."
-      );
-      expect(out).toContain('Include the findings being fixed in `--input` or `--input-file`');
-      expect(out).toContain('not to touch code outside those findings');
-      expect(out).toContain(
-        'Scope only fix rounds. The first implementation, TDD-test, and testing run of a batch covers the tasks you selected and passes no `--task-index`; only a run that fixes review findings is scoped.'
-      );
-      expect(out).toContain('an index naming a completed task fails the command');
-      expect(out).toContain(
-        'omit `--task-index` entirely and state the scope of the fix in `--input` instead'
-      );
-      expect(out).toContain('Never mark a task incomplete to work around this');
-    });
-
-    it('states the review-fix task-index rule in batch mode too', () => {
-      const out = call(true);
-      expect(out).toContain(
-        'Scope every review-fix subagent run. When you dispatch a subagent to fix review findings, pass repeatable or comma-separated `--task-index` values for exactly the task(s) that own the findings.'
-      );
-      expect(out).toContain(
-        "The indexes are plan-absolute and 1-based, numbered over every plan task including completed ones, the same numbering the reviewer's `--task-index` uses."
-      );
-      expect(out).toContain('Include the findings being fixed in `--input` or `--input-file`');
-      expect(out).toContain('not to touch code outside those findings');
-      expect(out).toContain(
-        'Scope only fix rounds. The first implementation, TDD-test, and testing run of a batch covers the tasks you selected and passes no `--task-index`; only a run that fixes review findings is scoped.'
-      );
-    });
-
-    it('states the completed-task exception: omit --task-index and describe scope in --input instead', () => {
+    it('scopes subagent review fixes to the findings without task indexes, in both modes', () => {
       for (const batchMode of [false, true]) {
         const out = call(batchMode);
         expect(out).toContain(
-          'Unlike the reviewer, a subagent `--task-index` accepts only tasks that are still incomplete; an index naming a completed task fails the command.'
-        );
-        expect(out).toContain('If the task that owns a finding is already marked done');
-        expect(out).toContain(
-          'common in the final full-plan sequence, where earlier iterations have already completed their tasks'
+          'Scope every review-fix subagent run. When you dispatch a subagent to fix review findings, pass the findings being fixed and their file scope in `--input` or `--input-file`, and instruct the subagent not to touch code outside those findings.'
         );
         expect(out).toContain(
-          'omit `--task-index` entirely and state the scope of the fix in `--input` instead'
+          'Scope only fix rounds. The first implementation, TDD-test, and testing runs cover the part of the plan you assigned; only a run that fixes review findings is scoped to findings.'
         );
-        expect(out).toContain('Never mark a task incomplete to work around this.');
+        expect(out).not.toContain('--task-index');
+        expect(out).not.toContain('Never mark a task incomplete');
       }
     });
 
@@ -951,14 +917,14 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
       // The batch branch renders the shared fix-verification helper; assert its full
       // contribution so the helper cannot regress silently on this path.
       expect(out).toContain(
-        'record the current commit hash with `git rev-parse HEAD` (or `jj log --no-graph -r @- -T commit_id` in a Jujutsu workspace) and then run `tim subagent reviewer 123 --print --output-file <output_path>` with `--since <that commit>` and the same full-plan scope (no `--task-index`), and enumerate in `--input` (or provide through `--input-file <paths...>`) the specific findings being re-checked.'
+        'record the current commit hash with `git rev-parse HEAD` (or `jj log --no-graph -r @- -T commit_id` in a Jujutsu workspace) and then run `tim subagent reviewer 123 --print --output-file <output_path>` with `--since <that commit>` and the same full-plan scope, and enumerate in `--input` (or provide through `--input-file <paths...>`) the specific findings being re-checked.'
       );
     });
 
     it('gives the final full-plan sequence its own review budget', () => {
       const out = call(true);
       expect(out).toContain(
-        'under its own separate four-review budget, counted independently of the orchestrator-owned per-batch reviews above'
+        'under its own separate four-review budget, counted independently of the orchestrator-owned chunk reviews above'
       );
       expect(out).not.toContain('the same three tiers and four-review budget');
     });
@@ -997,20 +963,21 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
 
     it('retains the 4-review bound and bounded-handoff wording', () => {
       const out = call(false);
-      expect(out).toContain('Allow at most 4 ordinary review runs per task batch');
+      expect(out).toContain('Allow at most 4 ordinary review runs per review loop');
       expect(out).toContain(
         'the fourth ordinary review has completed and the bounded handoff procedure below has been completed'
       );
       expect(out).toContain(
         'After the fourth ordinary review, do not run another ordinary review as part of this iteration loop'
       );
-      expect(out).toContain('create a specific follow-up task if it is worth fixing');
+      expect(out).toContain('create a specific follow-up item if it is worth fixing');
     });
 
     it('batch mode: keeps the final sequence full-plan / --since / full-plan tiers and disambiguates the structural pass', () => {
       const out = call(true);
       expect(out).toContain('Review #1 is the full-plan bookend');
-      expect(out).toContain('without any `--task-index` or `--since` arguments');
+      expect(out).toContain('without `--since` so the entire completed plan state is reviewed');
+      expect(out).not.toContain('--task-index');
       expect(out).toContain('intermediate fix-verification reruns 2..n');
       expect(out).toContain(
         'run `tim subagent reviewer 123 --print --output-file <output_path>` with `--since <that commit>` and the same full-plan scope'
@@ -1034,7 +1001,7 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
     it('batch mode: the shared review-iteration section also states the batch three-tier rule and severity gate', () => {
       const out = call(true);
       expect(out).toContain(
-        'the separate final full-plan sequence follows the same three tiers under its own separate four-review budget, counted independently of the orchestrator-owned per-batch reviews above: review #1 is full-plan'
+        'the separate final full-plan sequence follows the same three tiers under its own separate four-review budget, counted independently of the orchestrator-owned chunk reviews above: review #1 is full-plan'
       );
       expect(out).toContain('intermediate reruns 2..n are fix-verification reviews');
       expect(out).toContain(
@@ -1126,7 +1093,8 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
       // The ordinary final-plan review loop text is unaffected by the flag.
       expect(out).toContain('final-plan review sequence');
       expect(out).toContain('Review #1 is the full-plan bookend');
-      expect(out).toContain('without any `--task-index` or `--since` arguments');
+      expect(out).toContain('without `--since` so the entire completed plan state is reviewed');
+      expect(out).not.toContain('--task-index');
       expect(out).toContain('intermediate fix-verification reruns 2..n');
       expect(out).toContain(
         `run \`tim subagent reviewer ${planId} --print --output-file <output_path>\` with \`--since <that commit>\``
@@ -1142,7 +1110,7 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
         'This applies to every ordinary review in this final-plan sequence, including the post-structural validation review.'
       );
       expect(out).toContain(
-        'Any review findings related to previous tasks in this plan should still be considered'
+        'The final review covers the whole plan, including work from earlier iterations.'
       );
 
       // The shared Review Iteration Policy must not authorize structural-pass work
@@ -1163,7 +1131,7 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
         'every finding from the fourth review and any post-structural validation review has been rejected'
       );
       expect(out).toContain(
-        'every finding from the fourth review has been rejected or captured in a follow-up task'
+        'every finding from the fourth review has been rejected or captured in a follow-up item'
       );
     });
 
@@ -1318,10 +1286,15 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
       expect(out).toContain(
         'always pass `--review` so the item is marked as review cleanup and the completed-structural-review marker is not cleared'
       );
-      expect(out).toContain('tim follow-up add <planId> "<title>" --description "..." --review');
+      expect(out).toContain('tim follow-up add 123 "<title>" --description "..." --review');
       expect(out).not.toContain('add-task');
       expect(out).not.toContain('set-task-done');
       expect(out).not.toContain('--review-follow-up');
+    }
+
+    expect(outputs[1]).toContain('`tim mark-complete` refuses while it is open');
+    for (const out of [outputs[0], outputs[2], outputs[3]]) {
+      expect(out).not.toContain('tim mark-complete');
     }
   });
 });
@@ -1417,7 +1390,7 @@ describe('orchestrator_prompt subagent commands', () => {
     });
   });
 
-  it('advertises task-index support for review-fix subagents in every wrapper', () => {
+  it('does not advertise task-index support for review-fix subagents in any wrapper', () => {
     const outputs = [
       wrapWithOrchestration('Context', '42', { batchMode: false }),
       wrapWithOrchestrationSimple('Context', '55', { batchMode: false }),
@@ -1426,17 +1399,8 @@ describe('orchestrator_prompt subagent commands', () => {
     ];
 
     for (const out of outputs) {
-      expect(out).toContain(
-        'The implementation subagents above also accept a `--task-index <indexes...>` option.'
-      );
-      // The advertisement line points at the policy instead of restating the
-      // flag's semantics, so it cannot go stale against the reviewer option or
-      // against a wrapper's agent list.
-      expect(out).toContain(
-        'See the Review Iteration Policy below for when to use it and what the indexes mean'
-      );
-      expect(out).toContain('do not infer its behavior from the reviewer option of the same name');
-      expect(out).not.toContain('Every subagent command listed above');
+      expect(out).not.toContain('--task-index');
+      expect(out).not.toContain('also accept a');
     }
   });
 
@@ -1444,9 +1408,7 @@ describe('orchestrator_prompt subagent commands', () => {
     const out = wrapWithOrchestrationSimple('Context', '55', { batchMode: false });
     expect(out).not.toContain('tim subagent tester');
     expect(out).not.toMatch(/\*\*Tester\*\*/);
-    // The shared task-index guidance points at the Review Iteration Policy rather
-    // than enumerating command names, so it cannot claim this wrapper offers a
-    // tester. Guard against a future edit reintroducing an enumeration there.
+    // Guard against a future edit that enumerates a tester command for this wrapper.
     expect(out).not.toMatch(/tester,? (and|or) tdd-tests command/);
   });
 
@@ -1467,7 +1429,7 @@ describe('orchestrator_prompt subagent commands', () => {
         'If you are fixing review findings, scope the subagent command as the Review Iteration Policy directs'
       );
       // A test-only fix round is not a review-fix round, so this line must not
-      // order --task-index unconditionally: the trigger above it also fires on
+      // order review-fix scoping unconditionally: the trigger above it also fires on
       // plain test failures.
       expect(out).toContain('a run that only fixes failing tests is not a review-fix round');
       expect(out).not.toContain('a fix round is scoped, unlike the initial run');
@@ -1505,8 +1467,7 @@ describe('orchestrator_prompt subagent commands', () => {
 
     for (const { out, planId } of outputs) {
       expect(out).toContain(`tim subagent implementer ${planId} --input "<instructions>"`);
-      // The initial implementer/tester/tdd-tests invocation lines never carry
-      // --task-index: only fix-round commands the orchestrator writes itself do.
+      // The initial implementer/tester/tdd-tests invocation lines never carry --task-index.
       expect(out).not.toMatch(/tim subagent (implementer|tester|tdd-tests) \S+[^\n]*--task-index/);
     }
   });
@@ -1618,12 +1579,13 @@ describe('orchestrator_prompt subagent commands', () => {
       );
     });
 
-    it('requires a final full-plan review in batch TDD mode when all tasks are finished', () => {
+    it('requires a final full-plan review in batch TDD mode after the implementation pass', () => {
       const out = wrapWithOrchestrationTdd('Context', '71', {
         batchMode: true,
         simpleMode: false,
       });
-      expect(out).toContain('without any `--task-index` or `--since` arguments');
+      expect(out).toContain('without `--since` so the entire completed plan state is reviewed');
+      expect(out).not.toContain('--task-index');
       expect(out).toContain(
         'final full-plan review loop and the standalone `--structural-only` structural pass before stopping'
       );
@@ -1648,8 +1610,9 @@ describe('orchestrator_prompt subagent commands', () => {
       });
       expect(out).toContain('Subagent Executor Selection');
       expect(out).toContain('Use codex-cli for tests.');
-      expect(out).toContain('1. **Task Selection Phase**');
-      expect(out).toContain('2. **TDD Test Phase**');
+      expect(out).toContain('1. **TDD Test Phase**');
+      expect(out).toContain('2. **Implementation Phase**');
+      expect(out).not.toContain('Task Selection Phase');
     });
 
     it('includes fixed -x flag in TDD mode when subagent executor is fixed', () => {
@@ -1711,7 +1674,7 @@ describe('orchestrator_prompt subagent commands', () => {
         planFilePath: '/path/to/plan.md',
         subagentExecutor: 'codex-cli',
       });
-      expect(out).toContain('# Batch Task Processing Mode');
+      expect(out).toContain('# Whole-Plan Execution');
       expect(out).toContain('tim subagent implementer 42 -x codex-cli');
       expect(out).toContain('tim subagent tester 42 -x codex-cli');
       expect(out).not.toContain('Subagent Executor Selection');
@@ -1724,11 +1687,12 @@ describe('orchestrator_prompt subagent commands', () => {
         subagentExecutor: 'dynamic',
         dynamicSubagentInstructions: 'Custom batch instructions.',
       });
-      expect(out).toContain('# Batch Task Processing Mode');
+      expect(out).toContain('# Whole-Plan Execution');
       expect(out).toContain('Subagent Executor Selection');
       expect(out).toContain('Custom batch instructions.');
-      // Task selection phase should be first in batch mode
-      expect(out).toContain('1. **Task Selection Phase**');
+      // Implementation is the first phase; there is no task selection phase.
+      expect(out).toContain('1. **Implementation Phase**');
+      expect(out).not.toContain('Task Selection');
     });
 
     it('includes both batch instructions and dynamic guidance in simple mode', () => {
@@ -1737,7 +1701,7 @@ describe('orchestrator_prompt subagent commands', () => {
         planFilePath: '/path/to/plan.md',
         subagentExecutor: 'dynamic',
       });
-      expect(out).toContain('# Batch Task Processing Mode');
+      expect(out).toContain('# Whole-Plan Execution');
       expect(out).toContain('Subagent Executor Selection');
       expect(out).toContain('tim subagent implementer 55');
       expect(out).toContain('tim subagent reviewer 55 --print');
@@ -1748,11 +1712,13 @@ describe('orchestrator_prompt subagent commands', () => {
         batchMode: true,
         planFilePath: '/plan.md',
       });
-      // In batch mode, task selection is step 1, implementation is step 2
-      expect(out).toContain('1. **Task Selection Phase**');
-      expect(out).toContain('2. **Implementation Phase**');
-      expect(out).toContain('3. **Testing Phase**');
-      expect(out).toContain('4. **Review Phase**');
+      // Batch mode uses the same phase numbers as non-batch mode.
+      expect(out).toContain('1. **Implementation Phase**');
+      expect(out).toContain('2. **Testing Phase**');
+      expect(out).toContain('3. **Review Phase**');
+      expect(out).toContain('4. **Notes Phase**');
+      expect(out).toContain('5. **Iteration**');
+      expect(out).not.toContain('Task Selection Phase');
     });
 
     it('numbers workflow phases correctly in non-batch mode with normal orchestration', () => {
@@ -1876,5 +1842,110 @@ describe('optional advisor subagent', () => {
         expect(out).toContain(buildAdvisorRemediationGuidance('55', { advisor }).trim());
       }
     }
+  });
+});
+
+describe('whole-plan completion guidance', () => {
+  const planId = '421';
+  const batchPrompts: Array<{ name: string; output: string }> = [
+    {
+      name: 'normal',
+      output: wrapWithOrchestration('Context', planId, { batchMode: true, planFilePath: '/p.md' }),
+    },
+    {
+      name: 'simple',
+      output: wrapWithOrchestrationSimple('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+      }),
+    },
+    {
+      name: 'TDD',
+      output: wrapWithOrchestrationTdd('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+      }),
+    },
+    {
+      name: 'hobby',
+      output: wrapWithHobbyOrchestration('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+      }),
+    },
+    {
+      name: 'collaborative normal',
+      output: wrapWithOrchestration('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+        agentMessagingEnabled: true,
+      }),
+    },
+    {
+      name: 'collaborative simple',
+      output: wrapWithOrchestrationSimple('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+        agentMessagingEnabled: true,
+      }),
+    },
+    {
+      name: 'collaborative TDD',
+      output: wrapWithOrchestrationTdd('Context', planId, {
+        batchMode: true,
+        planFilePath: '/p.md',
+        agentMessagingEnabled: true,
+      }),
+    },
+  ];
+
+  it.each(batchPrompts)(
+    'the $name whole-plan prompt completes the plan with tim mark-complete',
+    ({ output }) => {
+      expect(output).toContain(`tim mark-complete ${planId}`);
+      expect(output).toContain('tim follow-up done');
+      for (const forbidden of [
+        'Task Selection',
+        '2-5',
+        '--task-index',
+        'set-task-done',
+        'every plan task is complete',
+        'select a logical subset',
+      ]) {
+        expect(output).not.toContain(forbidden);
+      }
+    }
+  );
+
+  it('the formal whole-plan prompts run mark-complete only after the final review loop', () => {
+    const out = wrapWithOrchestration('Context', planId, {
+      batchMode: true,
+      planFilePath: '/p.md',
+    });
+    expect(out).toContain('## Completing the Plan');
+    expect(out).toContain(
+      `Run \`tim mark-complete ${planId}\` only after the final full-plan review loop has reached a Review Iteration Policy stopping condition and no open follow-up items remain.`
+    );
+    expect(out).toContain('If `tim mark-complete` refuses because open follow-up items remain');
+    expect(out).toContain(
+      'Do not mark follow-up items done or run `tim mark-complete` while a genuine failure remains unresolved.'
+    );
+  });
+
+  it('the non-batch prompt (review autofix) does not complete the plan', () => {
+    for (const out of [
+      wrapWithOrchestration('Context', planId, { batchMode: false }),
+      wrapWithOrchestrationSimple('Context', planId, { batchMode: false }),
+      wrapWithOrchestrationTdd('Context', planId, { batchMode: false }),
+      wrapWithHobbyOrchestration('Context', planId, { batchMode: false }),
+    ]) {
+      expect(out).not.toContain(`tim mark-complete ${planId}`);
+      expect(out).not.toContain('## Completing the Plan');
+      expect(out).not.toContain('--task-index');
+      expect(out).not.toContain('Task Selection');
+    }
+    expect(wrapWithOrchestration('Context', planId, { batchMode: false })).toContain(
+      '## Committing Your Work'
+    );
   });
 });

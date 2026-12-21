@@ -175,7 +175,7 @@ provider-output inactivity deadline to force stalled shutdowns.
 All agents share one working directory and see each other's changes immediately.
 The orchestrator must assign disjoint file scopes or coordinate ownership before
 concurrent mutating work. Read-only review and non-mutating inspection may
-overlap freely. The orchestrator owns task selection, final integration, plan
+overlap freely. The orchestrator owns how the work is split, final integration, plan
 updates, and the completion decision.
 
 ### Persistent assignments across phases
@@ -223,12 +223,12 @@ remains available for external compatibility.
 Activation changes the command spelling and the delegation mechanism, not who
 owns a review:
 
-| Phase                      | Enabled behavior                                                                                                 |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Non-batch formal review    | One-shot `tim review <planId> --print --output-file <path>` with `--task-index` scope and `--input(-file)` notes |
-| Selected-task batch review | Performed by the orchestrator; an advisory `StartTimAgent` reviewer may add read-only findings only              |
-| Final full-plan sequence   | `tim review` after the batch completes every remaining task                                                      |
-| Standalone structural pass | `tim review ... --structural-only`, still gated by the `structuralReviewAt` marker                               |
+| Phase                         | Enabled behavior                                                                                    |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| Non-batch formal review       | One-shot `tim review <planId> --print --output-file <path>` with `--input(-file)` notes             |
+| Chunk review (whole-plan run) | Performed by the orchestrator; an advisory `StartTimAgent` reviewer may add read-only findings only |
+| Final full-plan sequence      | `tim review` after the implementation pass for the whole plan is complete                           |
+| Standalone structural pass    | `tim review ... --structural-only`, still gated by the `structuralReviewAt` marker                  |
 
 A StartTimAgent reviewer never replaces the formal gate, never becomes the
 orchestrator-owned batch review, and never substitutes for a structural or

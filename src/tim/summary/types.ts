@@ -1,11 +1,6 @@
 import type { ExecutePlanInfo } from '../executors/types.js';
 
 /**
- * Execution mode for the agent run from the perspective of summary reporting
- */
-export type SummaryExecutionMode = 'serial' | 'batch';
-
-/**
  * Minimal normalized structure for executor output kept in summaries.
  * Output is truncated for memory safety.
  */
@@ -29,7 +24,7 @@ export interface NormalizedExecutorOutput {
  * Result of a single executed step/iteration.
  */
 export interface StepResult {
-  /** Short human-friendly label, e.g. "Task 1" or "Step 2" or "Batch Iteration 1" */
+  /** Short human-friendly label, e.g. "Iteration 1" */
   title: string;
   /** Name of the executor that ran this step */
   executor: string;
@@ -61,7 +56,7 @@ export interface ExecutionMetadata {
   totalSteps: number;
   /** Number of failed steps */
   failedSteps: number;
-  /** Number of batch iterations (for batch mode) */
+  /** Number of agent iterations that ran */
   batchIterations?: number;
 }
 
@@ -73,9 +68,6 @@ export interface ExecutionSummary {
   planId: string;
   planTitle: string;
   planFilePath: string;
-
-  /** Mode of execution from summary perspective */
-  mode: SummaryExecutionMode;
 
   /** Overall timing */
   startedAt: string;

@@ -70,6 +70,6 @@ export function buildCollaborativeAvailableAgents(
 
 ${lines.join('\n')}
 
-Start only the roles needed for clear, separable work. Keep task selection, plan updates, and the final integrated result with the orchestrator. Send follow-up context with SendTimAgentMessage instead of restarting a persistent agent.
+Start only the roles needed for clear, separable work. Keep the split of the work, plan updates, and the final integrated result with the orchestrator. Send follow-up context with SendTimAgentMessage instead of restarting a persistent agent.
 `;
 }

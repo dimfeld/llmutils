@@ -108,7 +108,6 @@ describe('lib/server/session_manager', () => {
           planId: '229',
           planTitle: 'Sessions view',
           planFilePath: 'tasks/229.plan.md',
-          mode: 'serial',
           startedAt: timestamp,
           durationMs: 123,
           steps: [],

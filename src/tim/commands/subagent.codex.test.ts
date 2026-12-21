@@ -469,7 +469,7 @@ describe('subagent command - prompt construction and executor delegation', () =>
     expect(capturedCodexPrompt!).not.toContain('Deploy the widget');
   });
 
-  test('without --task-index, output is unchanged: "Available tasks:" intro and all incomplete tasks', async () => {
+  test('without --task-index, all open follow-up items are listed', async () => {
     await handleSubagentCommand('implementer', 42, { executor: 'codex-cli' }, {});
 
     expect(capturedCodexPrompt).toBeDefined();
@@ -530,11 +530,10 @@ describe('subagent command - prompt construction and executor delegation', () =>
 
     expect(capturedCodexPrompt).toBeDefined();
     expect(capturedCodexPrompt!).toContain('implementer agent');
-    expect(capturedCodexPrompt!).toContain('All plan tasks are complete.');
     expect(capturedCodexPrompt!).toContain(
-      'Work only on the findings supplied in the instructions below.'
+      'No open follow-up items. Work on the plan as described above and on the instructions below.'
     );
-    expect(capturedCodexPrompt!).not.toContain('Available tasks:');
+    expect(capturedCodexPrompt!).not.toContain('Done task');
   });
 
   test('delegates to codex when executor is codex-cli', async () => {

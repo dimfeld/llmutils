@@ -186,10 +186,9 @@ describe('subagent task-context prompt shape', () => {
       planFilePath,
       baseDir: tempDir,
       config,
-      task: { title: 'Remaining Tasks', description: taskContext, files: [] },
+      task: { title: 'Open Follow-up Items', description: taskContext, files: [] },
       filePathPrefix: '@',
       includeCurrentPlanContext: true,
-      batchMode: true,
     });
   }
 
@@ -203,13 +202,15 @@ describe('subagent task-context prompt shape', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('without --task-index, all incomplete tasks appear under the unscoped intro', async () => {
+  test('without --task-index, open follow-up items are listed by title', async () => {
     const result = await buildContext(makePlan());
 
-    expect(result).toContain('## Remaining Tasks');
-    expect(result).toContain('Available tasks:');
-    expect(result).toContain('Task 1: Implement the widget');
-    expect(result).toContain('Task 3: Test the widget');
+    expect(result).toContain('## Open Follow-up Items');
+    expect(result).toContain('Open follow-up items in this plan:');
+    expect(result).toContain('- Implement the widget\n  Write the widget code');
+    expect(result).toContain('- Test the widget');
+    expect(result).not.toContain('Remaining Tasks');
+    expect(result).not.toMatch(/Task \d+:/);
     expect(result).not.toContain('Deploy the widget');
     expect(result).not.toContain('scoped to exactly these plan tasks');
   });
@@ -217,16 +218,15 @@ describe('subagent task-context prompt shape', () => {
   test('with --task-index, only the scoped task appears with the scoped intro', async () => {
     const result = await buildContext(makePlan(), '3');
 
-    expect(result).toContain('## Remaining Tasks');
     expect(result).toContain('scoped to exactly these plan tasks: 3');
     expect(result).toContain('Other plan work is out of scope');
     expect(result).toContain('Task 3: Test the widget');
-    expect(result).not.toContain('Available tasks:');
+    expect(result).not.toContain('Open follow-up items in this plan:');
     expect(result).not.toContain('Implement the widget');
     expect(result).not.toContain('Deploy the widget');
   });
 
-  test('with no incomplete tasks and no --task-index, states the plan is complete instead of a bare header', async () => {
+  test('with no open follow-up items and no --task-index, tells the subagent to work on the plan', async () => {
     const plan: PlanSchema = {
       id: 42,
       title: 'Scope test plan',
@@ -239,10 +239,10 @@ describe('subagent task-context prompt shape', () => {
 
     const result = await buildContext(plan);
 
-    expect(result).toContain('## Remaining Tasks');
-    expect(result).toContain('All plan tasks are complete.');
-    expect(result).toContain('Work only on the findings supplied in the instructions below.');
-    expect(result).not.toContain('Available tasks:');
+    expect(result).toContain(
+      'No open follow-up items. Work on the plan as described above and on the instructions below.'
+    );
+    expect(result).not.toContain('Remaining Tasks');
     expect(result).not.toContain('Implement the widget');
   });
 });

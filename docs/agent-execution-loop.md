@@ -1,0 +1,56 @@
+# Agent Execution Loop
+
+`tim agent <planId>` runs an orchestrator on the whole plan. There is no task selection: the orchestrator gets the full plan and decides how to split the work among its subagents. The loop lives in `executeBatchMode()` in `src/tim/commands/agent/batch_mode.ts`. The executor flag `batchMode: true` means "whole-plan orchestrator run".
+
+## Iterations
+
+Each iteration is one orchestrator run. At the start of an iteration, the loop syncs and re-reads the plan, and then:
+
+- A `cancelled` or `deferred` plan stops the run with a log message.
+- A work-complete plan (`needs_review`, `review_deferred`, `reviewed`, `done`) with no open follow-up items stops the run. Nothing runs and the status does not change.
+- A work-complete plan with open follow-up items is set to `in_progress` before the iteration. The same happens for `pending`, `queued`, and `needs_attention`. This way, the status after the iteration shows whether the orchestrator completed the plan again.
+
+The prompt (`buildPlanIterationInstructions()`) contains:
+
+- The plan file and its details. The Claude executor also puts `@<planFile>` at the start of the prompt.
+- On the first iteration, an instruction to implement the whole plan. On later iterations, an instruction to read `## Current Progress` and continue the remaining work.
+- The open follow-up items, by title and description, with the instruction to mark each one done with `tim follow-up done <planId> --title "<title>"`. Done items are not listed.
+- The instruction to keep `## Current Progress` up to date, and to run `tim mark-complete <planId>` only when all work is done, verified, and reviewed and no open follow-up items remain.
+
+The orchestrator prompt text (normal, simple, TDD, hobby, and collaborative wrappers) is in `src/tim/executors/shared/orchestrator_prompt.ts`. See [Review Iteration Policy](review-iteration-policy.md) for the review sequence inside a run.
+
+## Completion
+
+The harness never sets the completion status itself. The plan is complete when the orchestrator runs `tim mark-complete <planId>`, or marks the last open follow-up item done. Both set the configured completion status (`needs_review` by default) and run the parent cascade. `tim mark-complete` refuses while open follow-up items exist.
+
+After each iteration, the loop reads the plan status:
+
+- A work-complete status ends the loop and runs the post-completion steps.
+- Any other status starts another iteration, up to `--steps`. When the step limit ends the loop, tim logs that the plan is not complete, and no post-completion steps run.
+
+## Fast no-op retry
+
+If an iteration finishes in less than five minutes and the working copy did not change, the loop retries at once. After three such iterations in a row, the run stops with an error. An iteration that completed the plan is never treated as a no-op, also when the working copy did not change.
+
+## Post-completion steps
+
+In order:
+
+1. Documentation update, when `updateDocs.mode` is `after-completion`. With `after-iteration`, the documentation update runs after every iteration instead, before the iteration commit, and looks at the uncommitted changes of that iteration.
+2. Simplify pass.
+3. Proof, when `proofGeneration.mode` is `after-completion`.
+4. Final review.
+5. Documentation update, when `updateDocs.mode` is `after-review`.
+6. Parent cascade check and the final commit.
+
+Simplify and the final review are skipped when the run started with no done follow-up items and the plan was completed in the first iteration. In that case the orchestrator already ran the full-plan review sequence. The final review still runs when a proof fix session changed the code.
+
+## Final review follow-up items
+
+The final review appends only blocking findings to the plan as follow-up items. In an interactive run, tim asks whether to continue. When the user continues, the loop runs another iteration whose prompt lists the new items. When the user stops, the plan is set to `in_progress`, and no pull request is created automatically. A non-interactive run saves the findings as review issues and sets `needs_review` instead.
+
+`tim mark-complete` runs the parent cascade before the final review. If the final review then adds follow-up items, the parent can already be marked complete.
+
+## Squash-rebase
+
+With `developmentWorkflow: squash-rebase`, the branch is squashed and rebased only when the plan ends in `done` or `needs_review` and has no open follow-up items.

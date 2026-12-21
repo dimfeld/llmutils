@@ -65,11 +65,11 @@ describe('delegated instruction mode', () => {
     for (const [name, out] of buildAll({ orchestratorInstructionMode: 'delegated' })) {
       expect(out, name).toContain('## Subagent Instruction Style');
       expect(out, name).toContain(
-        'Name the plan tasks in scope and the outcome you expect, then let the subagent decide which files to change'
+        'Name the part of the plan or the follow-up items in scope and the outcome you expect, then let the subagent decide which files to change'
       );
       expect(out, name).toContain('Do not write a file-by-file implementation plan');
       expect(out, name).toContain(
-        'You still own task selection, sequencing, every review gate, plan updates, and the integrated result.'
+        'You still own how the work is split, sequencing, every review gate, plan updates, and the integrated result.'
       );
     }
   });
@@ -97,7 +97,9 @@ describe('delegated instruction mode', () => {
     const out = wrapWithOrchestration('Context', '123', {
       orchestratorInstructionMode: 'delegated',
     });
-    expect(out).toContain('name the task titles in scope and the outcome you expect');
+    expect(out).toContain(
+      'name the part of the plan or the follow-up items in scope and the outcome you expect'
+    );
     expect(out).toContain('Leave the implementation specifics to them.');
   });
 
@@ -105,7 +107,9 @@ describe('delegated instruction mode', () => {
     const out = wrapWithOrchestrationSimple('Context', '123', {
       orchestratorInstructionMode: 'delegated',
     });
-    expect(out).toContain('reference the specific task titles in scope and the outcome you expect');
+    expect(out).toContain(
+      'name the part of the plan or the follow-up items in scope and the outcome you expect in `--input`'
+    );
   });
 
   it('applies to the collaborative agent-messaging prompts', () => {
@@ -122,7 +126,9 @@ describe('delegated instruction mode', () => {
       expect(out, name).toContain(
         'Give each subagent a clear outcome and the expected handoff, plus any constraint it cannot discover on its own.'
       );
-      expect(out, name).toContain('the task titles in scope, and the expected handoff');
+      expect(out, name).toContain(
+        'the part of the plan or the follow-up items in scope, and the expected handoff'
+      );
       expect(out, name).not.toContain(
         'an initial message containing plan `123`, the exact task and file scope, constraints, and expected handoff'
       );

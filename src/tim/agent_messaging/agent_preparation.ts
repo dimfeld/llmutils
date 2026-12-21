@@ -11,7 +11,6 @@ export interface AgentPreparationOptions {
   readonly configPath?: string;
   /** Explicit subagent model override for callers that intentionally provide one. */
   readonly model?: string;
-  readonly taskIndex?: string | string[];
   readonly repositoryRoot?: string;
 }
 
@@ -30,7 +29,6 @@ export function createAgentPreparation(options: AgentPreparationOptions): AgentP
         planId: options.planId,
         executor: request.identity.executor,
         model: options.model,
-        taskIndex: options.taskIndex,
         configPath: options.configPath,
         repositoryRoot: options.repositoryRoot,
         inputPolicy: {

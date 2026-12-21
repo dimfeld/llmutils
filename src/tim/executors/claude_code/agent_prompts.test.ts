@@ -18,6 +18,22 @@ function countOccurrences(haystack: string, needle: string): number {
 describe('agent_prompts failure protocol integration', () => {
   const context = 'Context and Task...';
 
+  it('describes a whole-plan assignment scope instead of multiple tasks', () => {
+    const prompts = [
+      getImplementerPrompt(context).prompt,
+      getTesterPrompt(context).prompt,
+      getReviewerPrompt(context).prompt,
+    ];
+    for (const prompt of prompts) {
+      expect(prompt).toContain('section contains the whole plan');
+      expect(prompt).not.toContain('Handling Multiple Tasks');
+      expect(prompt).not.toContain('Reviewing Multiple Tasks');
+      expect(prompt).not.toContain('future batch');
+      expect(prompt).not.toContain('Marking Tasks as Done');
+      expect(prompt).not.toContain('may not be marked as done');
+    }
+  });
+
   it('includes FAILED protocol in implementer prompt', () => {
     const def = getImplementerPrompt(context);
     expect(def.prompt).toContain('FAILED:');

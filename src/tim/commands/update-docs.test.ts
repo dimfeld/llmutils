@@ -260,4 +260,56 @@ describe('update-docs command', () => {
       path.join(tempDir, '.tim', 'plans', '17.plan.md')
     );
   });
+
+  describe('prompt content', () => {
+    const plan: PlanSchema = {
+      id: 9,
+      title: 'Prompt plan',
+      goal: 'Document the change',
+      details: 'Plan details text',
+      tasks: [
+        { title: 'Done follow-up item', description: 'Finished', done: true },
+        { title: 'Open follow-up item', description: 'Not finished', done: false },
+      ],
+    };
+
+    async function capturePrompt(iterationChanges?: boolean): Promise<string> {
+      const executeSpy = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+      const executorsModule = await import('../executors/index.js');
+      vi.mocked(executorsModule.buildExecutorAndLog).mockReturnValue({
+        execute: executeSpy,
+      } as any);
+
+      await runUpdateDocs(plan, planFile, { updateDocs: {} } as any, {
+        baseDir: tempDir,
+        iterationChanges,
+      });
+
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      return executeSpy.mock.calls[0]![0];
+    }
+
+    test('after an iteration, the prompt points at the uncommitted iteration changes', async () => {
+      const prompt = await capturePrompt(true);
+
+      expect(prompt).toContain(
+        'You have just finished an iteration of work on the following plan.'
+      );
+      expect(prompt).toContain('The uncommitted changes in');
+      expect(prompt).toContain('`jj diff`');
+      expect(prompt).not.toContain('You have completed work on the following plan.');
+      expect(prompt).toContain('Plan details text');
+      expect(prompt).not.toContain('Completed Tasks');
+      expect(prompt).not.toContain('follow-up item');
+    });
+
+    test('without iterationChanges, the prompt describes completed plan work', async () => {
+      const prompt = await capturePrompt();
+
+      expect(prompt).toContain('You have completed work on the following plan.');
+      expect(prompt).not.toContain('finished an iteration');
+      expect(prompt).toContain('Plan details text');
+      expect(prompt).not.toContain('Completed Tasks');
+    });
+  });
 });

@@ -59,7 +59,6 @@ const reviewCategories = new Set([
   'other',
 ]);
 const reviewVerdicts = new Set(['ACCEPTABLE', 'NEEDS_FIXES', 'UNKNOWN']);
-const executionSummaryModes = new Set(['serial', 'batch']);
 const todoStatuses = new Set(['pending', 'in_progress', 'completed', 'blocked', 'unknown']);
 const promptTypes = new Set(['input', 'confirm', 'select', 'checkbox', 'prefix_select']);
 
@@ -161,8 +160,6 @@ function isValidExecutionSummary(summary: unknown): boolean {
     typeof summary.planId !== 'string' ||
     typeof summary.planTitle !== 'string' ||
     typeof summary.planFilePath !== 'string' ||
-    typeof summary.mode !== 'string' ||
-    !executionSummaryModes.has(summary.mode) ||
     typeof summary.startedAt !== 'string' ||
     !Array.isArray(summary.steps) ||
     !isStringArray(summary.changedFiles) ||

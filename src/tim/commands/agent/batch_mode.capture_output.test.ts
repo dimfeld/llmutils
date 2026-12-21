@@ -1,7 +1,8 @@
 import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 
-let incompleteCalls = 0;
+let planStatus = 'pending';
+let executeCalls = 0;
 
 vi.mock('../../plans.js', () => {
   class PlanNotFoundError extends Error {
@@ -19,7 +20,7 @@ vi.mock('../../plans.js', () => {
   return {
     PlanNotFoundError,
     NoFrontmatterError,
-    readPlanFile: vi.fn(async () => ({ id: 1, title: 'P', status: 'pending', tasks: [] })),
+    readPlanFile: vi.fn(async () => ({ id: 1, title: 'P', status: planStatus, tasks: [] })),
     writePlanFile: vi.fn(async (_p: string, _data: any) => {}),
     setPlanStatusById: vi.fn(async () => {}),
     generatePlanFileContent: vi.fn(() => ''),
@@ -42,18 +43,7 @@ vi.mock('../../plans.js', () => {
 });
 
 vi.mock('../../plans/find_next.js', () => ({
-  getAllIncompleteTasks: vi.fn(() => {
-    incompleteCalls += 1;
-    return incompleteCalls === 1
-      ? [
-          {
-            taskIndex: 0,
-            task: { title: 'T1', description: 'D1', steps: [{ prompt: 'p', done: false }] },
-          },
-        ]
-      : [];
-  }),
-  findPendingTask: vi.fn(() => null),
+  getAllIncompleteTasks: vi.fn(() => []),
   findNextActionableItem: vi.fn(() => null),
 }));
 
@@ -76,7 +66,7 @@ vi.mock('../../../common/git.js', async (importOriginal) => ({
   getWorkingCopyStatus: vi.fn(async () => ({
     hasChanges: true,
     checkFailed: false,
-    diffHash: String(incompleteCalls),
+    diffHash: String(executeCalls),
   })),
 }));
 
@@ -98,7 +88,12 @@ vi.mock('../../plan_materialize.js', async (importOriginal) => ({
 }));
 
 describe('executeBatchMode captureOutput integration', () => {
-  const executorExecuteSpy = vi.fn(async () => 'FINAL OUTPUT');
+  // The executor simulates the orchestrator running `tim mark-complete`.
+  const executorExecuteSpy = vi.fn(async (_prompt: string, _planInfo: any) => {
+    executeCalls += 1;
+    planStatus = 'needs_review';
+    return 'FINAL OUTPUT';
+  });
 
   // Simple stub SummaryCollector that captures calls without importing real code
   const summaryCollector = {
@@ -109,7 +104,8 @@ describe('executeBatchMode captureOutput integration', () => {
   } as any;
 
   beforeEach(() => {
-    incompleteCalls = 0;
+    planStatus = 'pending';
+    executeCalls = 0;
     executorExecuteSpy.mockClear();
     summaryCollector.addStepResult.mockClear();
     summaryCollector.setBatchIterations.mockClear();

@@ -264,12 +264,11 @@ tasks:
       task: batchTask,
       filePathPrefix: '@/',
       includeCurrentPlanContext: false,
-      batchMode: true,
     });
 
     expect(prompt).toContain('## Plan File');
     expect(prompt).toContain('tasks/batch-test-plan.yml: This is the plan file ');
-    expect(prompt).toContain('## Remaining Tasks');
+    expect(prompt).toContain('## Batch Processing Implementation');
     expect(prompt).toContain('Execute multiple tasks in batch mode');
 
     const batchPlanInfo: ExecutePlanInfo = {
@@ -298,7 +297,7 @@ tasks:
       new RegExp(`^@${planFilePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\\n`)
     );
     expect(orchestratedContent).toContain('## Plan File');
-    expect(orchestratedContent).toContain('## Remaining Tasks');
+    expect(orchestratedContent).toContain('## Batch Processing Implementation');
   });
 
   test('simple mode: structuralReviewCompleted reaches wrapWithOrchestrationSimple', async () => {
@@ -509,7 +508,6 @@ tasks:
       task: batchTask,
       filePathPrefix: '@/',
       includeCurrentPlanContext: false,
-      batchMode: true,
     });
 
     expect(absoluteResult).toContain('nested/deep/plan.yml: This is the plan file ');
@@ -525,7 +523,6 @@ tasks:
       task: batchTask,
       filePathPrefix: '@/',
       includeCurrentPlanContext: false,
-      batchMode: true,
     });
 
     expect(relativeResult).toContain('tasks/relative-plan.yml: This is the plan file ');
@@ -539,7 +536,6 @@ tasks:
       task: batchTask,
       filePathPrefix: '$WORKSPACE/',
       includeCurrentPlanContext: false,
-      batchMode: true,
     });
 
     expect(customPrefixResult).toContain('custom-plan.yml: This is the plan file ');
@@ -552,7 +548,6 @@ tasks:
       config: mockConfig,
       task: batchTask,
       includeCurrentPlanContext: false,
-      batchMode: true,
     });
 
     expect(noPrefixResult).toContain('no-prefix-plan.yml: This is the plan file ');
@@ -650,7 +645,6 @@ tasks:
         task: batchTask,
         filePathPrefix: '@/',
         includeCurrentPlanContext: false,
-        batchMode: true,
       })
     ).rejects.toThrow('Git repository not found');
   });
@@ -690,12 +684,11 @@ tasks:
       task: complexBatchTask,
       filePathPrefix: '@/',
       includeCurrentPlanContext: true,
-      batchMode: true,
     });
 
     expect(result).toContain('# Project Goal: Overall Project Goal');
     expect(result).toContain('# Current Phase Goal: Phase Goal');
-    expect(result).toContain('## Remaining Tasks');
+    expect(result).toContain('## Complex Batch Processing');
     expect(result).toContain('Execute complex batch mode operations');
     expect(result).toContain('## Plan File');
     expect(result).toContain('complex-plan.yml: This is the plan file ');

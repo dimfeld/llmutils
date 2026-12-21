@@ -8,6 +8,7 @@ import { addArtifactByPlanUuid } from '../../artifacts/service.js';
 import { buildReferenceArtifactMessage } from '../../artifacts/reference.js';
 import { REFERENCE_ARTIFACTS_DIR } from '../../reference_artifacts.js';
 
+let workingCopyStatusCalls = 0;
 let tempDir = '';
 let tasksDir = '';
 let configPath = '';
@@ -38,10 +39,11 @@ vi.mock('../../../common/git.js', async (importOriginal) => ({
   getCurrentCommitHash: vi.fn(async () => 'baseline-commit'),
   getChangedFilesBetween: vi.fn(async () => ['tasks/123-test-plan.yml', 'src/example.ts']),
   getChangedFilesOnBranch: vi.fn(async () => ['tasks/123-test-plan.yml']),
+  // Each call reports a different diff, so an iteration never looks like a fast no-op.
   getWorkingCopyStatus: vi.fn(async () => ({
     hasChanges: true,
     checkFailed: false,
-    diffHash: 'hash-unique',
+    diffHash: `hash-${++workingCopyStatusCalls}`,
   })),
 }));
 
@@ -77,22 +79,6 @@ vi.mock('../../workspace/workspace_lock.js', () => {
     },
   };
 });
-
-vi.mock('../../plans/prepare_step.js', () => ({
-  prepareNextStep: vi.fn(async (_config: any, _planFile: string, _opts: any) => ({
-    prompt: 'Prepared prompt content',
-    promptFilePath: null,
-    taskIndex: 0,
-    stepIndex: 0,
-    numStepsSelected: 1,
-    rmfilterArgs: undefined,
-  })),
-}));
-
-vi.mock('../../plans/mark_done.js', () => ({
-  markStepDone: vi.fn(async () => ({ message: 'Step marked', planComplete: false })),
-  markTaskDone: vi.fn(async () => ({ message: 'Task marked', planComplete: false })),
-}));
 
 vi.mock('../../executors/index.js', () => ({
   buildExecutorAndLog: vi.fn((_name: string, _opts: any, _config: any) => ({
@@ -174,148 +160,18 @@ describe('tim agent integration (execution summaries)', () => {
     return fp;
   }
 
-  test.skipIf(!process.env.SLOW_TESTS)(
-    'serial mode: captures final message from Claude executor and writes summary file',
-    async () => {
-      const plan = {
-        id: 123,
-        title: 'Test Plan (Serial Claude)',
-        goal: 'Verify serial execution summary',
-        details: 'Ensure collector records step + output',
-        status: 'pending',
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'Basic task description',
-            done: false,
-            steps: [{ prompt: 'Do a thing', done: false }],
-          },
-        ],
-      };
-      const planPath = await writePlan('123-test-plan.yml', plan);
-
-      executorExecuteImpl = async () => ({ content: 'This is the final orchestrator message.' });
-
-      const { timAgent } = await import('./agent.js');
-
-      const summaryFile = path.join(tempDir, 'out', 'summary.txt');
-
-      await timAgent(
-        123,
-        {
-          serialTasks: true,
-          nonInteractive: true,
-          log: false,
-          orchestrator: 'claude_code',
-          summaryFile,
-          steps: '1',
-        },
-        { config: configPath }
-      );
-
-      const content = await fs.readFile(summaryFile, 'utf8');
-      expect(content).toContain('Execution Summary: Test Plan (Serial Claude)');
-      expect(content).toContain('Steps Executed');
-      expect(content).toContain('Step Results');
-      expect(content).toContain('This is the final orchestrator message.');
-      expect(content).toContain('File Changes');
-      expect(content).toContain('tasks/123-test-plan.yml');
-      expect(content).toContain('✓ Completed plan 123');
-    }
-  );
-
-  test.skipIf(!process.env.SLOW_TESTS)(
-    'serial mode: captures Codex orchestrator output and records failure on error',
-    async () => {
-      const plan = {
-        id: 321,
-        title: 'Test Plan (Serial Codex)',
-        goal: 'Verify codex orchestrator output + failure',
-        details: 'Ensure the single top-level orchestrator result is captured',
-        status: 'pending',
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'Implement and test task',
-            done: false,
-            steps: [{ prompt: 'Implement and test', done: false }],
-          },
-        ],
-      };
-      const planPath = await writePlan('321-test-plan.yml', plan);
-
-      // First, have executor throw to simulate failure and ensure summary records it
-      executorExecuteImpl = async () => {
-        throw new Error('executor boom');
-      };
-
-      const { timAgent } = await import('./agent.js');
-      const summaryFile = path.join(tempDir, 'out', 'summary2.txt');
-
-      await expect(
-        timAgent(
-          321,
-          {
-            serialTasks: true,
-            nonInteractive: true,
-            log: false,
-            orchestrator: 'codex_cli',
-            summaryFile,
-            steps: '1',
-          },
-          { config: configPath }
-        )
-      ).rejects.toThrow('Agent stopped due to error.');
-
-      const content = await fs.readFile(summaryFile, 'utf8');
-      expect(content).toContain('Execution Summary: Test Plan (Serial Codex)');
-      expect(content).toContain('Failed Steps');
-      // Error line appears under Step Results; overall Errors section may be empty
-      expect(content).toContain('Error: executor boom');
-      expect(content).toContain('executor boom');
-
-      // Now, run again with a single orchestrator result (new contract: one top-level result, not labeled phases)
-      executorExecuteImpl = async () => ({
-        content: 'Orchestrator completed successfully. All tasks done.',
-        metadata: { phase: 'orchestrator' },
-      });
-
-      const summaryFile2 = path.join(tempDir, 'out', 'summary3.txt');
-
-      await timAgent(
-        321,
-        {
-          serialTasks: true,
-          nonInteractive: true,
-          log: false,
-          orchestrator: 'codex_cli',
-          summaryFile: summaryFile2,
-          steps: '1',
-        },
-        { config: configPath }
-      );
-
-      const content2 = await fs.readFile(summaryFile2, 'utf8');
-      expect(content2).toContain('Execution Summary: Test Plan (Serial Codex)');
-      expect(content2).toContain('Orchestrator completed successfully. All tasks done.');
-    }
-  );
-
-  test('batch mode: aggregates iterations and writes a summary', async () => {
+  test('aggregates iterations and writes a summary', async () => {
     const plan = {
       id: 999,
       title: 'Batch Mode Plan',
       goal: 'Batch mode summary',
       details: 'Capture batch iterations',
       status: 'pending',
-      tasks: [
-        { title: 'Simple Task A', description: 'A', done: false },
-        { title: 'Simple Task B', description: 'B', done: false },
-      ],
+      tasks: [],
     };
     const planPath = await writePlan('999-batch-plan.yml', plan);
 
-    // Executor marks all tasks done after first call so batch loop terminates.
+    // Executor completes the plan after the first call so the iteration loop terminates.
     // Must write to the materialized plan path since batch_mode reads from there.
     executorExecuteImpl = async () => {
       const { writePlanFile } = await import('../../plans.js');
@@ -325,11 +181,8 @@ describe('tim agent integration (execution summaries)', () => {
         title: 'Batch Mode Plan',
         goal: 'Batch mode summary',
         details: 'Capture batch iterations',
-        status: 'in_progress',
-        tasks: [
-          { title: 'Simple Task A', description: 'A', done: true, steps: [] },
-          { title: 'Simple Task B', description: 'B', done: true, steps: [] },
-        ],
+        status: 'needs_review',
+        tasks: [],
         updatedAt: new Date().toISOString(),
       });
       return { content: 'Batch output here' };
@@ -341,7 +194,6 @@ describe('tim agent integration (execution summaries)', () => {
     await timAgent(
       999,
       {
-        serialTasks: false,
         nonInteractive: true,
         log: false,
         orchestrator: 'claude_code',
@@ -352,10 +204,10 @@ describe('tim agent integration (execution summaries)', () => {
 
     const content = await fs.readFile(summaryFile, 'utf8');
     expect(content).toContain('Execution Summary: Batch Mode Plan');
-    expect(content).toContain('Mode');
-    expect(content).toContain('batch');
+    expect(content).toContain('Iterations');
+    expect(content).not.toMatch(/│ Mode /);
     expect(content).toContain('Step Results');
-    expect(content).toContain('Batch Iteration 1');
+    expect(content).toContain('Iteration 1');
   });
 
   test('reviewThreadContext is prepended to the executor prompt', async () => {
@@ -365,14 +217,7 @@ describe('tim agent integration (execution summaries)', () => {
       goal: 'Verify review thread context injection',
       details: 'Context should be prepended',
       status: 'pending',
-      tasks: [
-        {
-          title: 'Task 1',
-          description: 'Fix review feedback',
-          done: false,
-          steps: [{ prompt: 'Fix the code', done: false }],
-        },
-      ],
+      tasks: [],
     };
     const planPath = await writePlan('789-test-plan.yml', plan);
 
@@ -388,7 +233,6 @@ describe('tim agent integration (execution summaries)', () => {
     await timAgent(
       789,
       {
-        serialTasks: true,
         nonInteractive: true,
         log: false,
         orchestrator: 'claude_code',
@@ -414,20 +258,14 @@ describe('tim agent integration (execution summaries)', () => {
     );
   });
 
-  test('materializes reference artifacts and includes them in the execution prompt for a simple task', async () => {
+  test('materializes reference artifacts and includes them in the execution prompt', async () => {
     const plan = {
       id: 555,
       title: 'Test Plan (Reference Artifacts)',
       goal: 'Verify reference artifacts are materialized and referenced in the prompt',
       details: 'Execution should reuse the same materializer used at generate time',
       status: 'pending',
-      tasks: [
-        {
-          title: 'Task 1',
-          description: 'A task with no steps, so agent.ts materializes before executing it',
-          done: false,
-        },
-      ],
+      tasks: [],
     };
     const planPath = await writePlan('555-test-plan.yml', plan);
     const writtenPlan = await readPlanFile(planPath);
@@ -454,7 +292,6 @@ describe('tim agent integration (execution summaries)', () => {
     await timAgent(
       555,
       {
-        serialTasks: true,
         nonInteractive: true,
         log: false,
         orchestrator: 'claude_code',

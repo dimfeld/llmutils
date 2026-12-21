@@ -1304,7 +1304,6 @@ export function buildPlanlessReviewPrompt(
   ].join('\n');
 
   const reviewerPromptWithContext = getReviewerPrompt(contextContent, {
-    planId: getPlanlessTargetId(target),
     customInstructions,
     useSubagents,
   });
@@ -4190,7 +4189,6 @@ export function buildReviewPrompt(
 
   // Use the reviewer agent template with our context and custom instructions
   const reviewerPromptWithContext = getReviewerPrompt(contextContent, {
-    planId: planData.id,
     customInstructions,
     useSubagents,
   });

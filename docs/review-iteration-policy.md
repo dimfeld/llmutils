@@ -6,13 +6,14 @@ generated prompt text, not in runtime code.
 
 This policy applies to production quality. With `quality: hobby`, the implementer
 writes code and tests. The orchestrator reads the diff and relevant surrounding
-code to check correctness for the assigned tasks. It sends concrete defects to
+code to check correctness for the assigned work. It sends concrete defects to
 the implementer, then checks those fixes with code inspection and the implementer's
 reported check results. If the implementer reports that it ran tests and type
 checking, the orchestrator assumes they passed unless a failure is reported. This
 also applies after fixes; the orchestrator does not repeat those checks.
 It does not start another general review, the formal review command, or a
-structural pass. Unresolved defects keep the affected tasks incomplete. Hobby
+structural pass. While defects remain unresolved, the orchestrator does not run
+`tim mark-complete`. Hobby
 review preserves required behavior and existing protections without requiring
 speculative production hardening.
 
@@ -59,19 +60,19 @@ For findings from ordinary reviews inside the iteration loop, severity is a defa
 - Record a valid **non-blocking** finding with the `non-blocking` state and a
   concrete reason only if you decide to leave it unaddressed. Skip this record
   if you plan to fix or otherwise address the finding, including through a
-  follow-up task in the bounded handoff.
+  follow-up item in the bounded handoff.
   They never by themselves trigger an implementer round or a review rerun. A
   rejection is recorded on the plan — see the rejected-findings ledger below.
 - Legacy free-text reviewer output uses `CRITICAL`/`MAJOR` as a default blocking
   signal and `MINOR` as a default non-blocking signal.
-- When the orchestrator reviews a batch itself instead of running the reviewer
+- When the orchestrator reviews a chunk of work itself instead of running the reviewer
   command, it assigns its own findings one of the same four severities first.
 
 The gate covers ordinary reviews only. When `structuralReviewAt` is unset,
 findings from the standalone `--structural-only` pass follow that pass's own
 instructions, and findings from the single post-structural validation review go
 through the bounded handoff rather than reopening the loop. When the marker is
-set, the batch prompt omits both of those stages; the ordinary review loop stays
+set, the whole-plan prompt omits both of those stages; the ordinary review loop stays
 bounded by the no-new-blocking-findings rule.
 
 ## Rejected-findings ledger
@@ -152,7 +153,7 @@ is omitted when no dispositioned entries exist.
 The orchestrator prompt therefore no longer tells the orchestrator to re-type
 dispositioned findings into `--input-file`. Every review phase instructs it to run
 `tim review-issues reject ... --from-review <output.json> --issue <n>` right
-after each rejection. The orchestrator-owned batch review produces no reviewer
+after each rejection. The orchestrator-owned chunk review produces no reviewer
 output file, so that phase points at the explicit `--content/--file/--line`
 form instead. If multiple findings in the same review describe the same
 underlying issue, the orchestrator records only one disposition and does not
@@ -215,7 +216,7 @@ ran for this plan at its completed state.
 It is a plan scalar (`structural_review_at` on `plan`, migration v50), not a workspace-local file, because plans are
 often rerun in a different workspace and a local marker would be lost.
 
-The marker is consumed at the start of each fresh batch iteration.
+The marker is consumed at the start of each fresh plan iteration.
 `src/tim/commands/agent/batch_mode.ts` passes
 `planData.structuralReviewAt != null` through `ExecutePlanInfo` to both
 executors, which expose it as `OrchestrationOptions.structuralReviewCompleted`.
@@ -283,15 +284,14 @@ forgotten flag on real follow-up work clears the marker and merely re-runs one.
 Ordinary reviews follow a three-tier scope rule instead of always re-reviewing
 the full declared scope:
 
-1. **First review of a task batch** — full declared scope: the same
-   `--task-index` scope that was worked on, no `--since`.
+1. **First review** — full plan scope, no `--since`.
 2. **Intermediate fix-verification reviews** — diff-scoped. Immediately _before_
    applying fixes, the orchestrator records the current commit
    (`git rev-parse HEAD`, or `jj log --no-graph -r @- -T commit_id` in a
    Jujutsu workspace). After the fixes it reruns the review with
-   `--since <that commit>` plus the same `--task-index` scope, and enumerates the
+   `--since <that commit>` and the same full-plan scope, and enumerates the
    findings being re-checked in `--input` or `--input-file`.
-3. **Closing review** — full declared scope again, no `--since`, whenever the
+3. **Closing review** — full plan scope again, no `--since`, whenever the
    loop is about to stop (no new blocking findings, or the four-review bound).
 
 The closing full-scope review is the last review inside the four-review budget,
@@ -299,9 +299,11 @@ not an extra one. If a review that turns out to be terminal was already full
 scope, it _is_ the closing review. The effect is full-scope fresh eyes at both
 bookends of the loop, with the cheaper diff-scoped reviews in between.
 
-The final full-plan sequence in batch mode uses the same three tiers under its
-own four-review budget, counted independently of the orchestrator-owned
-per-batch reviews. Review #1 is full-plan, reruns 2..n are diff-scoped
+In a whole-plan `tim agent` run, the orchestrator reviews each chunk of work
+itself while it implements the plan. After the implementation pass for the whole
+plan is complete (all planned work and open follow-up items are done), the final
+full-plan sequence uses the same three tiers under its own four-review budget,
+counted independently of the orchestrator-owned chunk reviews. Review #1 is full-plan, reruns 2..n are diff-scoped
 fix-verification reviews, and the last review before stopping is full-plan
 again.
 
@@ -311,34 +313,24 @@ always runs at full scope.
 ## Review-fix delegation scope
 
 Formal review invocation context and fix-agent delegation scope are separate
-responsibilities. The one-shot formal reviewer keeps its supported
-`--task-index`, `--since`, `--input`, `--input-file`, and `--structural-only`
-options in both orchestration modes. The mode changes how an accepted finding
-is assigned to an implementer, tester, or `tdd-tests` agent.
+responsibilities. The orchestrator prompts run the one-shot formal reviewer with
+the full plan scope and the `--since`, `--input`, `--input-file`, and
+`--structural-only` options. The mode changes how an accepted finding is assigned
+to an implementer, tester, or `tdd-tests` agent.
 
 When `experimental.agentMessaging` is absent or `false`, the orchestrator uses
-the legacy subagent path. It passes repeatable or comma-separated
-`--task-index` values to the fix subagent for exactly the tasks that own the
-findings. The indexes are plan-absolute and 1-based, numbered over every plan
-task including completed ones — the same numbering the reviewer's
-`--task-index` uses. The findings being fixed are passed through `--input` or
-`--input-file`, and the subagent must not touch code outside those findings.
-
-The subagent flag differs from the reviewer's in one way: it accepts only tasks
-that are still incomplete, and fails on an index that names a completed task.
-That check catches an orchestrator pointing a fix round at settled work. When a
-finding genuinely belongs to a task that is already done — which happens in the
-final full-plan sequence, after earlier iterations have completed their tasks —
-the orchestrator omits `--task-index` and states the scope of the fix in
-`--input` instead. Only fix rounds are scoped. The first implementation,
-TDD-test, and testing run of a batch passes no `--task-index`.
+the `tim subagent` path. It passes the findings being fixed and their file scope
+through `--input` or `--input-file`, and the subagent must not touch code outside
+those findings. Only fix rounds are scoped to findings. The first
+implementation, TDD-test, and testing runs cover the part of the plan that the
+orchestrator assigned.
 
 When `experimental.agentMessaging` is `true`, the orchestrator assigns the fix
 through `StartTimAgent` or `SendTimAgentMessage`, not through subagent CLI flags. Each
 assignment must include all of the following in its initial or follow-up
 message:
 
-- the owning task;
+- the owning part of the plan;
 - the exact files in scope;
 - the accepted findings being fixed;
 - constraints and non-goals; and
@@ -346,12 +338,11 @@ message:
 
 After `StartTimAgent` returns, use its canonical name for later messages. If the
 agent was already started, obtain the canonical name from `ListTimAgents`. Keep
-the fix within the stated scope and do not put `--task-index`, `--input`, or
-`--input-file` in the agent-delegation message as a substitute for this
-assignment context. If the owning task is already complete, describe the
-completed-task finding and its exact file scope in the message; do not change
-task state just to assign the fix. The first implementation, TDD-test, and
-testing assignments use their normal task and file scope and are not review-fix
+the fix within the stated scope and do not put `--input` or `--input-file` in
+the agent-delegation message as a substitute for this assignment context. If the
+owning work was finished in an earlier iteration, describe the finding and its
+exact file scope in the message. The first implementation, TDD-test, and
+testing assignments use their normal plan and file scope and are not review-fix
 assignments.
 
 ### Where the index resolution lives
@@ -455,10 +446,9 @@ Review-phase ownership is identical in both modes:
 
 - The non-batch formal review phase runs the review command once as a separate
   one-shot gate, passes implementation and test notes with `--input` or
-  `--input-file`, scopes the review with 1-based `--task-index` values for the
-  tasks it worked on, and records each rejection with
+  `--input-file`, and records each rejection with
   `tim review-issues reject ... --from-review`.
-- The selected-task batch review stays with the orchestrator. In an enabled
+- The chunk review in a whole-plan run stays with the orchestrator. In an enabled
   session an advisory `StartTimAgent` reviewer may supply read-only findings, but
   the orchestrator performs the review, owns its result, and must not run the
   one-shot formal review command for it. Its own rejections use the explicit
@@ -481,6 +471,6 @@ unchanged regardless of the flag value.
 ## Related
 
 - `docs/codex-cli-integration.md` — the shared orchestration prompt and its modes.
-- `docs/batch-tasks-feature.md` — batch execution and the final full-plan sequence.
+- `docs/agent-execution-loop.md` — whole-plan iterations, completion, and the post-completion steps.
 - `docs/reviewer-instructions.md` — repository-specific review pointers.
 - `docs/agent-messaging.md` — the collaborative orchestration feature and advisory-reviewer versus formal-review distinction.

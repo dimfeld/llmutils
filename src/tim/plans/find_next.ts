@@ -1,12 +1,6 @@
 import type { PlanSchema } from '../planSchema.js';
 import { isTaskDone } from '../plans.js';
 
-// Interface for the result of finding a pending task
-export interface PendingTaskResult {
-  taskIndex: number;
-  task: PlanSchema['tasks'][number];
-}
-
 // Interface for incomplete task result
 export interface IncompleteTaskResult {
   taskIndex: number;
@@ -19,16 +13,6 @@ export type ActionableItem = {
   taskIndex: number;
   task: PlanSchema['tasks'][number];
 };
-
-/**
- * Finds the next pending (not completed) task in a plan.
- *
- * @param plan - The plan schema to search through
- * @returns PendingTaskResult with task index and object, or null if all tasks are done
- */
-export function findPendingTask(plan: PlanSchema): PendingTaskResult | null {
-  return findNextActionableItem(plan);
-}
 
 /**
  * Finds the next actionable item in a plan (an incomplete task).

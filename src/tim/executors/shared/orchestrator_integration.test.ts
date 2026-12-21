@@ -6,7 +6,7 @@ import {
 } from './orchestrator_prompt.ts';
 import { wrapForExecutionMode } from './orchestration_wrapper.ts';
 
-test('wrapWithOrchestration integrates batch mode properly', () => {
+test('wrapWithOrchestration integrates whole-plan mode properly', () => {
   const contextContent = 'Test context content for implementation';
   const planId = 'test-plan-123';
   const planFilePath = '/path/to/test/plan.yml';
@@ -15,7 +15,9 @@ test('wrapWithOrchestration integrates batch mode properly', () => {
   const nonBatchResult = wrapWithOrchestration(contextContent, planId);
   expect(nonBatchResult).toContain('multi-agent development workflow');
   expect(nonBatchResult).toContain(`tim subagent implementer`);
-  expect(nonBatchResult).not.toContain('BATCH TASK PROCESSING MODE');
+  expect(nonBatchResult).not.toContain('# Whole-Plan Execution');
+  expect(nonBatchResult).not.toContain('tim mark-complete test-plan-123');
+  expect(nonBatchResult).not.toContain('--task-index');
   expect(nonBatchResult).not.toContain('@/path/to/test/plan.yml');
 
   // Test batch mode enabled
@@ -24,15 +26,16 @@ test('wrapWithOrchestration integrates batch mode properly', () => {
     planFilePath,
   });
 
-  expect(batchResult).toContain('# Batch Task Processing Mode');
-  expect(batchResult).toContain('Analyze all provided tasks');
-  expect(batchResult).toContain('Select a logical subset');
-  expect(batchResult).toContain('Update the plan file');
+  expect(batchResult).toContain('# Whole-Plan Execution');
+  expect(batchResult).toContain('**Implement all of the plan**');
+  expect(batchResult).toContain('There is no limit on the size of a chunk');
+  expect(batchResult).toContain('**Address every open follow-up item**');
   expect(batchResult).toContain('@/path/to/test/plan.yml');
-  expect(batchResult).toContain('Task Selection Guidelines');
-  expect(batchResult).toContain('Related functionality');
-  expect(batchResult).toContain('Shared files');
+  expect(batchResult).not.toContain('Task Selection');
+  expect(batchResult).not.toContain('logical subset');
+  expect(batchResult).not.toContain('2-5');
   expect(batchResult).toContain('tim follow-up done');
+  expect(batchResult).toContain('tim mark-complete test-plan-123');
   expect(batchResult).not.toContain('set-task-done');
   expect(batchResult).not.toContain('done: true');
   expect(batchResult).toContain(`tim subagent implementer`);
@@ -44,7 +47,7 @@ test('wrapWithOrchestration integrates batch mode properly', () => {
     planFilePath,
   });
 
-  expect(explicitNonBatchResult).not.toContain('# Batch Task Processing Mode');
+  expect(explicitNonBatchResult).not.toContain('# Whole-Plan Execution');
   expect(explicitNonBatchResult).toContain('@/path/to/test/plan.yml');
   expect(explicitNonBatchResult).toContain(`tim subagent implementer`);
 });
@@ -59,11 +62,11 @@ test('wrapWithOrchestration handles missing planFilePath gracefully', () => {
     // planFilePath is undefined
   });
 
-  expect(result).toContain('# Batch Task Processing Mode');
+  expect(result).toContain('# Whole-Plan Execution');
   expect(result).toContain('PLAN_FILE_PATH_NOT_PROVIDED');
 });
 
-test('wrapWithOrchestration includes batch mode workflow instructions', () => {
+test('wrapWithOrchestration includes whole-plan workflow instructions', () => {
   const contextContent = 'Test implementation task';
   const planId = 'workflow-test';
   const planFilePath = '/test/workflow.plan.yml';
@@ -73,24 +76,20 @@ test('wrapWithOrchestration includes batch mode workflow instructions', () => {
     planFilePath,
   });
 
-  // Check for batch-specific workflow phases
-  expect(result).toContain('1. **Task Selection Phase**');
-  expect(result).toContain('analyze all provided tasks and select a logical subset to work on');
-  expect(result).toContain('Document your selection and reasoning');
-  expect(result).toContain('Focus on a single task or 2-5 related tasks');
+  // Phases start with implementation; there is no task selection phase.
+  expect(result).toContain('1. **Implementation Phase**');
+  expect(result).toContain('3. **Review Phase**');
+  expect(result).not.toContain('Task Selection Phase');
 
-  // Check for plan update instructions
-  expect(result).toContain('4. **Update the plan file**');
-  expect(result).toContain('5. Mark the tasks done.');
-  expect(result).toContain('## Plan File Updates');
-  expect(result).toContain('tim follow-up done 165 --title "do it"');
+  // Completion instructions
+  expect(result).toContain('## Completing the Plan');
+  expect(result).toContain('tim follow-up done workflow-test --title "<title>"');
+  expect(result).toContain(
+    'Run `tim mark-complete workflow-test` only after the final full-plan review loop has reached a Review Iteration Policy stopping condition'
+  );
   expect(result).not.toContain('set-task-done');
-  expect(result).toContain('Only mark tasks done after they have been successfully implemented');
-
-  // Check for batch mode guidelines
-  expect(result).toContain('**Be selective**');
-  expect(result).toContain("Don't attempt all tasks at once");
-  expect(result).toContain('choose a reasonable subset that works well together');
+  expect(result).not.toContain('Be selective');
+  expect(result).not.toContain('We will handle that for you');
 });
 
 test.each([

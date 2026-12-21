@@ -61,7 +61,6 @@ describe('displayExecutionSummary', () => {
       planId: '42',
       planTitle: 'My Plan',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date(Date.now() + 1200).toISOString(),
       durationMs: 1200,
@@ -117,7 +116,6 @@ describe('displayExecutionSummary', () => {
       planId: '7',
       planTitle: 'Err Plan',
       planFilePath: 'tasks/p.yml',
-      mode: 'batch',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 0,
@@ -131,8 +129,7 @@ describe('displayExecutionSummary', () => {
     const out = formatExecutionSummaryToLines(summary).join('\n');
 
     expect(out).toContain('Execution Summary: Err Plan');
-    expect(out).toContain('Mode');
-    expect(out).toContain('batch');
+    expect(out).toContain('Iterations');
     expect(out).toContain('File Changes');
     expect(out).toContain('No changed files detected.');
     expect(out).toContain('✖ Execution finished for plan 7');
@@ -147,7 +144,6 @@ describe('displayExecutionSummary', () => {
       planId: '1',
       planTitle: 'Big Output',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date(Date.now() - 10_000).toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 10_000,
@@ -189,7 +185,6 @@ describe('displayExecutionSummary', () => {
       planId: 'e1',
       planTitle: 'Errors Without Failed Steps',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 100,
@@ -208,7 +203,6 @@ describe('displayExecutionSummary', () => {
       planId: 'f1',
       planTitle: 'Failure Plan',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 100,
@@ -255,7 +249,6 @@ describe('displayExecutionSummary', () => {
       planId: 'w1',
       planTitle: 'Write Plan',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 50,
@@ -284,7 +277,6 @@ describe('displayExecutionSummary', () => {
       planId: 'w2',
       planTitle: 'Write Fallback Plan',
       planFilePath: 'tasks/plan.yml',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 50,
@@ -313,7 +305,6 @@ describe('displayExecutionSummary', () => {
       planId: '201',
       planTitle: 'Structured Summary',
       planFilePath: 'tasks/201.plan.md',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 50,
@@ -340,7 +331,6 @@ describe('displayExecutionSummary', () => {
       planId: '202',
       planTitle: 'Fallback Summary',
       planFilePath: 'tasks/202.plan.md',
-      mode: 'serial',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 50,

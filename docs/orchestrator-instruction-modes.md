@@ -17,14 +17,14 @@ required behavior, constraints, and verification steps in every assignment. This
 prompt wording; leaving the setting unset produces byte-identical prompts.
 
 `delegated` assumes capable subagents. The orchestrator is told that subagents can read the plan,
-the task details, and the codebase themselves, so it should name the tasks in scope and the outcome
-it expects, then let each subagent decide which files to change, how to implement the change, and
+and the codebase themselves, so it should name the part of the plan or the follow-up items in scope
+and the outcome it expects, then let each subagent decide which files to change, how to implement the change, and
 how to verify it. It still passes along what a subagent cannot discover on its own: decisions already
 made, constraints from earlier phases, and accepted review findings.
 
-Neither mode moves responsibility off the orchestrator. Task selection, sequencing, the review gates,
-the Review Iteration Policy, plan updates, marking tasks done, and the integrated result stay with the
-orchestrator in both modes.
+Neither mode moves responsibility off the orchestrator. How the work is split, sequencing, the
+review gates, the Review Iteration Policy, plan updates, marking follow-up items done, completing the
+plan with `tim mark-complete`, and the integrated result stay with the orchestrator in both modes.
 
 ## What changes in the prompt
 

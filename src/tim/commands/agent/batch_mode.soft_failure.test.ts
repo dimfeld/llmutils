@@ -56,7 +56,6 @@ vi.mock('../../plans/find_next.js', () => ({
       },
     ];
   }),
-  findPendingTask: vi.fn(() => null),
   findNextActionableItem: vi.fn(() => null),
 }));
 
@@ -167,7 +166,6 @@ describe('executeBatchMode stops on structured executor failure', () => {
       planId: '1',
       planTitle: 'P',
       planFilePath: '/tmp/plan.yml',
-      mode: 'batch',
     });
     const structuredMessages: StructuredMessage[] = [];
 
@@ -185,7 +183,7 @@ describe('executeBatchMode stops on structured executor failure', () => {
           },
           collector as any
         )
-      ).rejects.toThrow('Batch mode stopped due to error.');
+      ).rejects.toThrow('Agent stopped due to error.');
     });
 
     // Ensure post-apply commands were NOT executed
@@ -243,7 +241,6 @@ describe('executeBatchMode stops on structured executor failure', () => {
       planId: '1',
       planTitle: 'P',
       planFilePath: '/tmp/plan.yml',
-      mode: 'batch',
     });
 
     const { runUpdateDocs } = await import('../update-docs.js');

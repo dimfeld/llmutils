@@ -37,7 +37,7 @@ export function buildSubagentCapabilityGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'Subagents are as capable as you are and can read the plan, the task details, and the codebase themselves. Point them at the tasks and the outcome you want, then trust them to work out which files to touch, how to implement the change, and how to verify it. Do not hand them a file-by-file recipe or re-derive their implementation for them.';
+    return 'Subagents are as capable as you are and can read the plan and the codebase themselves. Point them at the part of the plan or the follow-up items in scope and the outcome you want, then trust them to work out which files to touch, how to implement the change, and how to verify it. Do not hand them a file-by-file recipe or re-derive their implementation for them.';
   }
 
   return 'Subagents may use a less capable model than you. Be specific when asking them to make changes: name the files, required behavior, constraints, and verification steps.';
@@ -48,10 +48,10 @@ export function buildSubagentInvocationGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'When invoking subagents, name the task titles in scope and the outcome you expect, plus anything they cannot discover on their own: decisions already made, context from earlier phases, and accepted review findings. Leave the implementation specifics to them.';
+    return 'When invoking subagents, name the part of the plan or the follow-up items in scope and the outcome you expect, plus anything they cannot discover on their own: decisions already made, context from earlier phases, and accepted review findings. Leave the implementation specifics to them.';
   }
 
-  return 'When invoking subagents, provide clear, specific instructions in `--input` (or `--input-file`) about what needs to be done in addition to referencing the task titles.';
+  return 'When invoking subagents, provide clear, specific instructions in `--input` (or `--input-file`) about what needs to be done, including which part of the plan or which follow-up items the assignment covers.';
 }
 
 /** Shorter variant used by the simple wrapper. */
@@ -59,10 +59,10 @@ export function buildSimpleSubagentInvocationGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'When invoking subagents, reference the specific task titles in scope and the outcome you expect in `--input` (or `--input-file`), and leave the implementation specifics to them.';
+    return 'When invoking subagents, name the part of the plan or the follow-up items in scope and the outcome you expect in `--input` (or `--input-file`), and leave the implementation specifics to them.';
   }
 
-  return 'When invoking subagents, give clear instructions in `--input` (or `--input-file`) referencing the specific task titles.';
+  return 'When invoking subagents, give clear instructions in `--input` (or `--input-file`) that name the part of the plan or the follow-up items in scope.';
 }
 
 /** Guidance for the initial assignment sent to a collaborative (messaging) agent. */
@@ -82,7 +82,7 @@ export function buildStartAgentMessageContents(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return `an initial message containing plan \`${planId}\`, the task titles in scope, and the expected handoff. Let the agent determine the files, approach, and verification.`;
+    return `an initial message containing plan \`${planId}\`, the part of the plan or the follow-up items in scope, and the expected handoff. Let the agent determine the files, approach, and verification.`;
   }
 
   return `an initial message containing plan \`${planId}\`, the exact task and file scope, constraints, and expected handoff.`;
@@ -121,13 +121,13 @@ export function buildSubagentInstructionStyleSection(
 
   return `## Subagent Instruction Style
 
-Your subagents are capable and can read the plan file, the task details, and the codebase for themselves. Instruct them by pointing at the work, not by specifying it:
+Your subagents are capable and can read the plan file and the codebase for themselves. Instruct them by pointing at the work, not by specifying it:
 
-- Name the plan tasks in scope and the outcome you expect, then let the subagent decide which files to change, how to implement the change, and how to verify it.
+- Name the part of the plan or the follow-up items in scope and the outcome you expect, then let the subagent decide which files to change, how to implement the change, and how to verify it.
 - Do not write a file-by-file implementation plan, a step-by-step recipe, or a diff sketch for them, and do not work out the solution yourself before delegating.
 - Do pass along what they cannot discover on their own: decisions you already made, constraints from earlier phases, accepted review findings, and the handoff you expect back.
 - When a result misses the mark, restate the outcome and what was wrong with the result rather than dictating the implementation.
-- You still own task selection, sequencing, every review gate, plan updates, and the integrated result.
+- You still own how the work is split, sequencing, every review gate, plan updates, and the integrated result.
 
 `;
 }

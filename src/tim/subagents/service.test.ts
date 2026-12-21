@@ -165,7 +165,9 @@ describe('reusable subagent service', () => {
       expect(prepared.executor).toBe('codex-cli');
       expect(prepared.gitRoot).toBe(repositoryRoot);
       expect(prepared.useJj).toBe(false);
-      expect(prepared.prompt).toContain('Task 1: Implement the widget');
+      expect(prepared.prompt).toContain('- Implement the widget');
+      expect(prepared.prompt).not.toContain('Remaining Tasks');
+      expect(prepared.prompt).not.toContain('Task 1:');
       expect(prepared.prompt).toContain('Use the initial message.');
       expect(prepared.prompt).toContain(
         'Report progress, decisions, and blockers to the orchestrator'

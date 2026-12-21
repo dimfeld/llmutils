@@ -907,7 +907,7 @@ function createAgentCommand(command: Command, description: string) {
       'after',
       `Available orchestrators: ${executorNames}\nSubagent executors: codex-cli, claude-code, dynamic`
     )
-    .option('--steps <steps>', 'Number of steps to execute')
+    .option('--steps <steps>', 'Maximum number of agent iterations to run')
     .option('--no-log', 'Do not log to file')
     .option('--no-summary', 'Disable execution summary display at the end')
     .option('--no-final-review', 'Disable automatic final review after plan completion')
@@ -951,14 +951,6 @@ function createAgentCommand(command: Command, description: string) {
       'Call LLM directly instead of copying prompt to clipboard during preparation'
     )
     .option('--dry-run', 'Print the generated prompt but do not execute it')
-    .option(
-      '--serial-tasks',
-      'Disable batch task execution mode and process tasks one at a time (default is batch mode)'
-    )
-    .option(
-      '--no-continuous-batches',
-      'Do not tell the orchestrator to keep selecting batches within a single batch-mode run'
-    )
     .option('--simple', 'Use streamlined two-phase execution mode (implement then verify)')
     .option('--tdd', 'Use TDD mode: write tests first, then implement to make them pass')
     .option(

@@ -7,7 +7,7 @@ import { readPlanFile, resolvePlanByNumericId, writePlanFile } from './plans.js'
 import type { PlanSchema } from './planSchema.js';
 import { handleAddCommand } from './commands/add.js';
 import { handleFollowUpAddCommand, handleFollowUpRemoveCommand } from './commands/follow_up.js';
-import { markStepDone } from './plans/mark_done.js';
+import { setTaskDone } from './plans/mark_done.js';
 
 // Handlers that rely on mocked modules are imported dynamically in beforeEach
 let handleListCommand: any;
@@ -173,7 +173,7 @@ describe('tim CLI integration tests (internal handlers)', () => {
     };
     await writePlanFile(path.join(tasksDir, '1.yml'), plan);
 
-    await markStepDone(1, {}, undefined, tempDir, undefined, configPath);
+    await setTaskDone(1, { title: 'Task 1' }, tempDir, undefined, configPath);
 
     // Verify the task was marked as done
     const updatedPlan = (await resolvePlanByNumericId(1, tempDir)).plan;

@@ -123,13 +123,11 @@ describe('executeBatchMode final review workspace', () => {
           title: 'Already Complete',
           description: 'Keeps final review enabled',
           done: true,
-          steps: [{ prompt: 'done', done: true }],
         },
         {
           title: 'Task To Finish',
           description: 'Done during batch execution',
           done: false,
-          steps: [{ prompt: 'finish it', done: false }],
         },
       ],
       updatedAt: new Date().toISOString(),
@@ -143,11 +141,13 @@ describe('executeBatchMode final review workspace', () => {
   });
 
   test('passes baseDir as cwd when running final review', async () => {
+    // The executor simulates the orchestrator finishing the last follow-up item and running
+    // `tim mark-complete`.
     executorExecuteSpy.mockImplementationOnce(async () => {
       const content = await fs.readFile(planFile, 'utf-8');
       const data = yaml.parse(content);
       data.tasks[1].done = true;
-      data.tasks[1].steps[0].done = true;
+      data.status = 'needs_review';
       data.updatedAt = new Date().toISOString();
       await fs.writeFile(planFile, yaml.stringify(data));
     });
@@ -178,7 +178,7 @@ describe('executeBatchMode final review workspace', () => {
       const content = await fs.readFile(planFile, 'utf-8');
       const data = yaml.parse(content);
       data.tasks[1].done = true;
-      data.tasks[1].steps[0].done = true;
+      data.status = 'done';
       data.updatedAt = new Date().toISOString();
       await fs.writeFile(planFile, yaml.stringify(data));
     });

@@ -5,12 +5,7 @@ import {
   getChangedFilesBetween,
 } from '../../common/git.js';
 import { debugLog } from '../../logging.js';
-import type {
-  ExecutionSummary,
-  StepResult,
-  SummaryExecutionMode,
-  NormalizedExecutorOutput,
-} from './types.js';
+import type { ExecutionSummary, StepResult, NormalizedExecutorOutput } from './types.js';
 
 const MAX_OUTPUT_LENGTH = 10_000_000; // 10MB like review formatter
 const DEFAULT_TRUNCATE_LENGTH = 100_000; // Keep memory reasonable per step for terminal view
@@ -30,7 +25,6 @@ export interface SummaryCollectorInit {
   planId: string;
   planTitle: string;
   planFilePath: string;
-  mode: SummaryExecutionMode;
 }
 
 export class SummaryCollector {
@@ -163,7 +157,6 @@ export class SummaryCollector {
       planId: this.init.planId,
       planTitle: this.init.planTitle,
       planFilePath: this.init.planFilePath,
-      mode: this.init.mode,
       startedAt: this.startedAt,
       endedAt,
       durationMs,

@@ -30,8 +30,22 @@ describe('wrapForExecutionMode', () => {
             agentMessagingEnabled,
           });
           expect(output).toContain('implementer');
-          expect(output).toContain('tim follow-up done plan-1');
+          if (batchMode) {
+            expect(output).toContain(
+              'Implement the whole plan and address any open follow-up items'
+            );
+            expect(output).toContain('tim follow-up done plan-1');
+            expect(output).toContain('tim mark-complete plan-1');
+            expect(output).toContain(
+              'Report any unresolved defects and do not run `tim mark-complete`'
+            );
+          } else {
+            expect(output).not.toContain('tim mark-complete');
+            expect(output).toContain('Report any unresolved defects.');
+          }
           expect(output).not.toContain('set-task-done');
+          expect(output).not.toContain('--task-index');
+          expect(output).not.toContain('task titles');
           expect(output).not.toContain('add-task');
           expect(output).toContain('review the changed code yourself');
           expect(output).toContain('logic errors, regressions, missing required behavior');
@@ -40,9 +54,6 @@ describe('wrapForExecutionMode', () => {
           expect(output).toContain('Do not rerun those checks yourself');
           expect(output).toContain('This also applies to checks reported after review fixes');
           expect(output).toContain('without starting another general review');
-          expect(output).toContain(
-            'Report any unresolved defects and leave the affected tasks incomplete'
-          );
           expect(output).toContain('Do not request speculative production hardening');
           expect(output).toContain('Do not run the formal review command, a structural review');
           expect(output).not.toContain('Do not run a separate review phase');

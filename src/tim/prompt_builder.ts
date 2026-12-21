@@ -22,7 +22,6 @@ export interface ExecutionPromptOptions {
   };
   filePathPrefix?: string;
   includeCurrentPlanContext?: boolean;
-  batchMode?: boolean;
   referenceArtifactPaths?: string[];
 }
 
@@ -61,20 +60,6 @@ export function buildProjectContextSection(planData: PlanSchema): string {
       parts.push(`## Project Details:\n\n${planData.details}\n`);
     }
   }
-
-  return parts.join('\n');
-}
-
-/**
- * Build a task section for the prompt
- */
-export function buildTaskSection(task: { title: string; description?: string }): string {
-  const parts: string[] = [];
-
-  parts.push(
-    `## Task: ${task.title}\n`,
-    `Description: ${task.description || 'No description provided'}`
-  );
 
   return parts.join('\n');
 }
@@ -165,7 +150,7 @@ export function buildLinkedIssuesSection(issueUrls: readonly string[] | undefine
 }
 
 /**
- * Build a file list section (for rmfilter paths or task files)
+ * Build a file list section (for rmfilter paths or work files)
  */
 export async function buildFileListSection(
   files: string[] | undefined,
@@ -218,7 +203,6 @@ export async function buildExecutionPromptWithoutSteps(
     task,
     filePathPrefix,
     includeCurrentPlanContext = true,
-    batchMode = false,
     referenceArtifactPaths,
   } = options;
 
@@ -242,19 +226,11 @@ export async function buildExecutionPromptWithoutSteps(
     promptParts.push(planContext);
   }
 
-  // Add task details if provided
+  // Add the work description if provided
   if (task) {
-    if (batchMode) {
-      promptParts.push('## Remaining Tasks\n\n');
-      promptParts.push(
-        task.description ||
-          'Please select and complete a logical subset of the following incomplete tasks that makes sense to work on together'
-      );
-    } else {
-      const taskSection = buildTaskSection(task);
-      if (taskSection) {
-        promptParts.push(taskSection);
-      }
+    promptParts.push(`## ${task.title}\n`);
+    if (task.description) {
+      promptParts.push(task.description);
     }
 
     const gitRoot = await getGitRoot(baseDir);
@@ -264,14 +240,14 @@ export async function buildExecutionPromptWithoutSteps(
     const planFileReference = `\n## Plan File\n\n- ${relativePlanPath}: This is the plan file whose contents are above. You can read or edit this file if you need to check the plan again. Plan files in \`.tim/plans\` are excluded from source control, so they do not need to be committed.\n`;
     promptParts.push(planFileReference);
 
-    // Add task files if available
+    // Add work files if available
     if (task.files && task.files.length > 0) {
       const fileSection = await buildFileListSection(
         task.files,
         baseDir,
         filePathPrefix,
         'Relevant Files',
-        'These are relevant files for this task. If you think additional files are relevant, you can update them as well.'
+        'These are relevant files for this work. If you think additional files are relevant, you can update them as well.'
       );
       if (fileSection) {
         promptParts.push(fileSection);

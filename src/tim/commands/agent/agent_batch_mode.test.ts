@@ -14,6 +14,7 @@ import type { ProofWithFixesResult, RunProofWithFixesOptions } from '../../proof
 import { resetShutdownState, setShuttingDown } from '../../shutdown_state.js';
 import { checkAndMarkParentDone } from './parent_plans.js';
 import { commitAll } from '../../../common/process.js';
+import { getCompletionStatus } from '../../plans/plan_state_utils.js';
 
 // Mock functions — declared with vi.hoisted() so they are available inside vi.mock() factories
 const {
@@ -110,10 +111,6 @@ const setPlanStatusSpy = vi.fn(async (filePath: string, status: string) => {
     '# yaml-language-server: $schema=https://raw.githubusercontent.com/dimfeld/llmutils/main/schema/tim-plan-schema.json\n';
   await fs.writeFile(filePath, schemaComment + yaml.stringify(planData));
 });
-
-// Per-test find_next control
-let getAllIncompleteTasksImpl: ((p: any) => any) | null = null;
-let findNextActionableItemImpl: (() => any) | null = null;
 
 let tempDir = '';
 let planFile = '';
@@ -289,26 +286,6 @@ vi.mock('../../plans.js', () => {
   };
 });
 
-vi.mock('../../plans/find_next.js', () => ({
-  getAllIncompleteTasks: vi.fn((p: any) => {
-    if (getAllIncompleteTasksImpl !== null) {
-      return getAllIncompleteTasksImpl(p);
-    }
-    // Default: use real logic based on plan tasks
-    if (!p || !p.tasks) return [];
-    return p.tasks
-      .map((task: any, i: number) => ({ taskIndex: i, task }))
-      .filter(({ task }: any) => !task.done);
-  }),
-  findNextActionableItem: vi.fn(() => {
-    if (findNextActionableItemImpl !== null) {
-      return findNextActionableItemImpl();
-    }
-    return null;
-  }),
-  findPendingTask: vi.fn(() => null),
-}));
-
 vi.mock('../../plan_materialize.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../plan_materialize.js')>()),
   materializePlan: vi.fn(async () => {}),
@@ -410,10 +387,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     updateProofResultInPrSpy.mockClear();
     resetShutdownState();
 
-    // Reset per-test impls
-    getAllIncompleteTasksImpl = null;
-    findNextActionableItemImpl = null;
-
     // Create temporary directory and plan file
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-batch-mode-test-'));
     planFile = path.join(tempDir, 'test-plan.yml');
@@ -463,91 +436,91 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     await fs.writeFile(planFile, schemaComment + yaml.stringify(defaultPlan));
   }
 
+  /**
+   * Simulates the orchestrator writing the plan. When no open follow-up item remains, the
+   * orchestrator completed the plan (`tim mark-complete`, or `tim follow-up done` on the last open
+   * item), so the plan gets the configured completion status.
+   */
+  async function writePlanAsOrchestrator(planData: Partial<PlanSchemaInput>): Promise<void> {
+    const tasks = planData.tasks ?? [];
+    const complete = tasks.every((task) => task.done);
+    if (!complete) {
+      await createPlanFile(planData);
+      return;
+    }
+    const config = (await loadEffectiveConfigSpy.mock.results.at(-1)?.value) as
+      | { planAutocompleteStatus?: 'done' | 'needs_review' }
+      | undefined;
+    await createPlanFile({ ...planData, status: getCompletionStatus(config ?? {}) });
+  }
+
   describe('batch mode activation and loop behavior', () => {
-    test('batch mode executes by default (when options.serialTasks is not true)', async () => {
-      await createPlanFile({
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'First task',
-            steps: [{ prompt: 'Do task 1', done: false }],
-          },
-          {
-            title: 'Task 2',
-            description: 'Second task',
-            steps: [{ prompt: 'Do task 2', done: false }],
-          },
-        ],
-      });
+    test('a taskless plan gets whole-plan instructions and no task is written', async () => {
+      await createPlanFile({ tasks: [] });
 
-      const options = { log: false, dryRun: true, nonInteractive: true } as any;
-      const globalCliOptions = {};
+      await timAgent(1, { log: false, dryRun: true, nonInteractive: true } as any, {});
 
-      await timAgent(1, options, globalCliOptions);
-
-      // Should have been called with batch mode prompt
-      expect(buildExecutionPromptWithoutStepsSpy).toHaveBeenCalled();
-
-      // Check the calls to the prompt builder for batch mode characteristics
+      expect(buildExecutionPromptWithoutStepsSpy).toHaveBeenCalledTimes(1);
       const callArgs = buildExecutionPromptWithoutStepsSpy.mock.calls[0][0];
-      expect(callArgs.task.title).toContain('2 Tasks');
-      expect(callArgs.task.description).toContain('select and complete');
-      expect(callArgs.task.description).toContain('Continuous batch mode is enabled');
-      expect(callArgs.task.description).toContain('Repeat this cycle until every task');
-      expect(callArgs.task.description).toContain('Task 1: Task 1');
-      expect(callArgs.task.description).toContain('Task 2: Task 2');
+      expect(callArgs.task.title).toBe('Plan Execution');
+      expect(callArgs.task.description).toContain('Implement the whole plan');
+      expect(callArgs.task.description).toContain('`tim mark-complete 1`');
+      expect(callArgs.task.description).not.toContain('logical subset');
+      expect(callArgs.task.description).not.toContain('Open follow-up items');
+      expect(callArgs.task.description).not.toMatch(/Task \d+:/);
+
+      const plan = yaml.parse(await fs.readFile(planFile, 'utf-8'));
+      expect(plan.tasks).toEqual([]);
     });
 
-    test('batch mode can opt out of continuous batch prompt instructions', async () => {
-      await createPlanFile({
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'First task',
-            steps: [{ prompt: 'Do task 1', done: false }],
-          },
-        ],
+    test('a taskless plan completed by the orchestrator ends the loop after one iteration', async () => {
+      await createPlanFile({ tasks: [] });
+      executorExecuteSpy.mockImplementation(async () => {
+        await writePlanAsOrchestrator({ status: 'in_progress', tasks: [] });
       });
 
-      const options = {
-        continuousBatches: false,
-        log: false,
-        dryRun: true,
-        nonInteractive: true,
-      } as any;
-      const globalCliOptions = {};
+      await timAgent(1, { log: false, nonInteractive: true } as any, {});
 
-      await timAgent(1, options, globalCliOptions);
-
-      const callArgs = buildExecutionPromptWithoutStepsSpy.mock.calls[0][0];
-      expect(callArgs.task.description).not.toContain('Continuous batch mode is enabled');
-      expect(callArgs.task.description).not.toContain('Repeat this cycle until every task');
+      expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
+      const plan = yaml.parse(await fs.readFile(planFile, 'utf-8'));
+      expect(plan.status).toBe('needs_review');
+      expect(plan.tasks).toEqual([]);
     });
 
-    test('batch mode does not execute when options.serialTasks is true', async () => {
-      await createPlanFile({
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'First task',
-            steps: [{ prompt: 'Do task 1', done: false }],
-          },
-        ],
+    test('an iteration that does not complete the plan starts a continuation iteration up to the step limit', async () => {
+      await createPlanFile({ tasks: [] });
+      loadEffectiveConfigSpy.mockResolvedValue({
+        models: { execution: 'test-model' },
+        postApplyCommands: [],
+        updateDocs: { mode: 'after-completion' },
+      });
+      // The orchestrator works but never runs `tim mark-complete`.
+      executorExecuteSpy.mockImplementation(async () => {
+        await createPlanFile({
+          status: 'in_progress',
+          details: `Progress ${executorExecuteSpy.mock.calls.length}`,
+          tasks: [],
+        });
       });
 
-      // For serial mode, findNextActionableItem returns null
-      findNextActionableItemImpl = () => null;
+      await timAgent(1, { log: false, nonInteractive: true, steps: '2' } as any, {});
 
-      const options = { serialTasks: true, log: false, nonInteractive: true } as any;
-      const globalCliOptions = {};
-
-      await timAgent(1, options, globalCliOptions);
-
-      // Should not have called batch mode prompt building
-      const batchCalls = buildExecutionPromptWithoutStepsSpy.mock.calls.filter(
-        (call) => call[0].task && call[0].task.title?.includes('Batch Processing')
+      expect(executorExecuteSpy).toHaveBeenCalledTimes(2);
+      const [first, second] = buildExecutionPromptWithoutStepsSpy.mock.calls.map(
+        (call) => call[0].task.description as string
       );
-      expect(batchCalls.length).toBe(0);
+      expect(first).toContain('Implement the whole plan');
+      expect(first).not.toContain('A previous iteration did not finish');
+      expect(second).toContain('A previous iteration did not finish');
+      expect(second).toContain('`tim mark-complete 1`');
+
+      const plan = yaml.parse(await fs.readFile(planFile, 'utf-8'));
+      expect(plan.status).toBe('in_progress');
+      expect(runUpdateDocsSpy).not.toHaveBeenCalled();
+      expect(runSimplifySpy).not.toHaveBeenCalled();
+      expect(runProofWithFixesSpy).not.toHaveBeenCalled();
+      expect(handleReviewCommandSpy).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith('Step limit of 2 reached; the plan is not complete.');
     });
 
     test('batch mode continues until no incomplete tasks remain', async () => {
@@ -572,7 +545,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
         // Simulate completing tasks by modifying the file
         if (batchCallCount === 1) {
           // First call: complete Task 1
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -589,7 +562,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
           });
         } else if (batchCallCount === 2) {
           // Second call: complete Task 2
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -630,7 +603,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executorExecuteSpy.mockRejectedValueOnce(new Error('Session ended'));
 
       await expect(timAgent(1, { log: false, nonInteractive: true } as any, {})).rejects.toThrow(
-        'Batch mode stopped due to error.'
+        'Agent stopped due to error.'
       );
 
       expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
@@ -658,7 +631,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executorExecuteSpy.mockImplementation(async () => {
         batchCallCount++;
         if (batchCallCount === 2) {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -703,7 +676,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const globalCliOptions = {};
 
       await expect(timAgent(1, options, globalCliOptions)).rejects.toThrow(
-        'Batch mode stopped due to error.'
+        'Agent stopped due to error.'
       );
 
       expect(executorExecuteSpy).toHaveBeenCalledTimes(3);
@@ -711,7 +684,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
         expect.objectContaining({
           type: 'failure_report',
           sourceAgent: 'orchestrator',
-          problems: expect.stringContaining('three consecutive iterations'),
+          problems: expect.stringContaining('three consecutive plan iterations'),
         })
       );
       const retryMessages = sendStructuredSpy.mock.calls.filter(
@@ -743,7 +716,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const globalCliOptions = {};
 
       await expect(timAgent(1, options, globalCliOptions)).rejects.toThrow(
-        'Batch mode stopped due to error.'
+        'Agent stopped due to error.'
       );
 
       expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
@@ -755,7 +728,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
           type: 'agent_step_end',
           phase: 'execution',
           success: false,
-          summary: 'Batch executor step failed.',
+          summary: 'Plan iteration failed.',
         })
       );
       expect(sendStructuredSpy).not.toHaveBeenCalledWith(
@@ -767,8 +740,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       );
     });
 
-    test('batch mode terminates when all tasks are complete', async () => {
+    test('batch mode terminates when the plan is already work-complete', async () => {
       await createPlanFile({
+        status: 'needs_review',
         tasks: [
           { title: 'Task 1', description: 'First task', done: true },
           { title: 'Task 2', description: 'Second task', done: true },
@@ -781,7 +755,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
       await runWithLogger(adapter, () => timAgent(1, options, globalCliOptions));
 
-      // Should not execute anything since all tasks are already done
+      // Should not execute anything since the plan is already complete
       expect(executorExecuteSpy).not.toHaveBeenCalled();
 
       expect(sendStructuredSpy).toHaveBeenCalledWith(
@@ -793,32 +767,57 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     });
   });
 
-  describe('incomplete task detection and formatting', () => {
-    test('getAllIncompleteTasks is called to identify tasks', async () => {
-      // Use per-test impl that returns specific incomplete tasks
-      getAllIncompleteTasksImpl = () => [
-        { taskIndex: 0, task: { title: 'Task 1', description: 'First task' } },
-        { taskIndex: 2, task: { title: 'Task 3', description: 'Third task' } },
-      ];
-
+  describe('follow-up items and plan status at the start', () => {
+    test('open follow-up items are listed by title with the follow-up done instruction', async () => {
       await createPlanFile({
         tasks: [
-          { title: 'Task 1', description: 'First task' },
-          { title: 'Task 2', description: 'Second task', done: true },
-          { title: 'Task 3', description: 'Third task' },
+          { title: 'Fix the parser', description: 'Handle empty input' },
+          { title: 'Already handled', description: 'Done earlier', done: true },
+          { title: 'Add a test', description: 'Cover the error path' },
         ],
       });
 
-      const options = { log: false, dryRun: true, nonInteractive: true } as any;
-      const globalCliOptions = {};
+      await timAgent(1, { log: false, dryRun: true, nonInteractive: true } as any, {});
 
-      await timAgent(1, options, globalCliOptions);
+      const description = buildExecutionPromptWithoutStepsSpy.mock.calls[0][0].task
+        .description as string;
+      expect(description).toContain('Open follow-up items in this plan:');
+      expect(description).toContain('- Fix the parser\n  Handle empty input');
+      expect(description).toContain('- Add a test\n  Cover the error path');
+      expect(description).not.toContain('Already handled');
+      expect(description).toContain('`tim follow-up done 1 --title "<title>"`');
+      expect(description).not.toMatch(/Task \d+:/);
+      expect(description).not.toContain('logical subset');
+    });
 
-      // Check that the batch prompt includes the correct tasks
-      const callArgs = buildExecutionPromptWithoutStepsSpy.mock.calls[0][0];
-      expect(callArgs.task.description).toContain('Task 1: Task 1');
-      expect(callArgs.task.description).toContain('Task 3: Task 3');
-      expect(callArgs.task.description).not.toContain('Task 2: Task 2'); // This one is done
+    test('a needs_review plan with an open follow-up item is set to in_progress before the iteration', async () => {
+      await createPlanFile({
+        status: 'needs_review',
+        tasks: [{ title: 'User follow-up', description: 'Added by hand' }],
+      });
+
+      let statusDuringIteration: string | undefined;
+      executorExecuteSpy.mockImplementation(async () => {
+        statusDuringIteration = yaml.parse(await fs.readFile(planFile, 'utf-8')).status;
+      });
+
+      await timAgent(1, { log: false, nonInteractive: true, steps: '1' } as any, {});
+
+      expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
+      expect(statusDuringIteration).toBe('in_progress');
+      const plan = yaml.parse(await fs.readFile(planFile, 'utf-8'));
+      expect(plan.status).toBe('in_progress');
+    });
+
+    test('a work-complete plan with no open follow-up items runs no iteration', async () => {
+      await createPlanFile({ status: 'needs_review', tasks: [] });
+
+      await timAgent(1, { log: false, nonInteractive: true } as any, {});
+
+      expect(executorExecuteSpy).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith('Plan 1 is already complete.');
+      const plan = yaml.parse(await fs.readFile(planFile, 'utf-8'));
+      expect(plan.status).toBe('needs_review');
     });
   });
 
@@ -836,7 +835,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           tasks: [
             {
@@ -874,7 +873,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           tasks: [
             {
@@ -919,7 +918,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           uuid: 'plan-uuid-1',
           tasks: [
@@ -971,7 +970,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       promptConfirmSpy.mockResolvedValueOnce(false);
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           uuid: 'plan-uuid-1',
           tasks: [
@@ -1001,6 +1000,12 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(finalPlan.status).toBe('in_progress');
       expect(handleReviewCommandSpy).toHaveBeenCalledTimes(1);
       expect(promptConfirmSpy).toHaveBeenCalledTimes(1);
+      expect(promptConfirmSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('2 new follow-up item(s) added from review to plan 1.'),
+        })
+      );
+      expect(executorExecuteSpy).toHaveBeenCalledTimes(1);
     });
 
     test('parent plan status is updated when child completes', async () => {
@@ -1017,7 +1022,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           parent: 42,
           tasks: [
@@ -1057,7 +1062,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1109,7 +1114,8 @@ describe('timAgent - Batch Mode Execution Loop', () => {
           planFilePath: planFile,
           includeCurrentPlanContext: true,
           task: expect.objectContaining({
-            description: expect.stringContaining('select and complete'),
+            title: 'Plan Execution',
+            description: expect.stringContaining('`tim mark-complete 123`'),
           }),
         })
       );
@@ -1137,7 +1143,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1177,7 +1183,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const globalCliOptions = {};
 
       await expect(timAgent(1, options, globalCliOptions)).rejects.toThrow(
-        'Batch mode stopped due to error.'
+        'Agent stopped due to error.'
       );
     });
 
@@ -1199,7 +1205,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1238,7 +1244,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementationOnce(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1268,7 +1274,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       expect(executePostApplyCommandSpy).not.toHaveBeenCalled();
     });
 
-    test('batch mode skips after-completion docs when shutdown is requested after plan status is updated', async () => {
+    test('batch mode skips after-completion docs when shutdown is requested during the completing iteration', async () => {
       await createPlanFile({
         tasks: [
           {
@@ -1286,7 +1292,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementationOnce(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1296,16 +1302,6 @@ describe('timAgent - Batch Mode Execution Loop', () => {
             },
           ],
         });
-      });
-
-      setPlanStatusSpy.mockImplementationOnce(async (filePath: string, status: string) => {
-        const content = await fs.readFile(filePath, 'utf-8');
-        const planData = yaml.parse(content.replace(/^#.*\n/, ''));
-        planData.status = status;
-        planData.updatedAt = new Date().toISOString();
-        const schemaComment =
-          '# yaml-language-server: $schema=https://raw.githubusercontent.com/dimfeld/llmutils/main/schema/tim-plan-schema.json\n';
-        await fs.writeFile(filePath, schemaComment + yaml.stringify(planData));
         setShuttingDown(130);
       });
 
@@ -1376,7 +1372,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       const globalCliOptions = {};
 
       await expect(timAgent(1, options, globalCliOptions)).rejects.toThrow(
-        'Batch mode stopped due to error.'
+        'Agent stopped due to error.'
       );
 
       expect(errorSpy).toHaveBeenCalledWith('Batch execution failed:', expect.any(Error));
@@ -1410,7 +1406,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executorExecuteSpy.mockImplementation(async () => {
         callCount++;
         if (callCount === 1) {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -1426,7 +1422,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
             ],
           });
         } else {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -1486,7 +1482,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1537,7 +1533,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1564,7 +1560,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       );
     });
 
-    test('simplify is skipped when initialCompletedTaskCount===0 && iteration===1', async () => {
+    test('simplify is skipped when no follow-up item was done at the start and the plan finished in one iteration', async () => {
       await createPlanFile({
         tasks: [
           {
@@ -1582,7 +1578,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -1624,7 +1620,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1672,7 +1668,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       runSimplifySpy.mockRejectedValueOnce(new Error('boom'));
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1721,7 +1717,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executePostApplyCommandSpy.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1739,7 +1735,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       const options = { log: false, nonInteractive: true } as any;
-      await expect(timAgent(1, options, {})).rejects.toThrow('Batch mode stopped due to error.');
+      await expect(timAgent(1, options, {})).rejects.toThrow('Agent stopped due to error.');
 
       expect(runSimplifySpy).toHaveBeenCalledTimes(1);
       expect(executePostApplyCommandSpy).toHaveBeenCalledTimes(2);
@@ -1771,7 +1767,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executePostApplyCommandSpy.mockResolvedValue(true);
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1839,7 +1835,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           structuralReviewAt: new Date().toISOString(),
           tasks: [
             {
@@ -1896,7 +1892,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -1943,7 +1939,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           structuralReviewAt: new Date().toISOString(),
           tasks: [
             {
@@ -2001,7 +1997,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       handleReviewCommandSpy.mockResolvedValueOnce({ tasksAppended: 0, issuesSaved: 2 });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -2070,8 +2066,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
           // blocking finding (review.test.ts covers the real severity gate that
           // decides which findings reach that append path). This test's own
           // subject is batch_mode.ts: does an appended-task result trigger the
-          // interactive confirm and continue the loop.
+          // interactive confirm and continue the loop. Appending reopens the plan.
           await createPlanFile({
+            status: 'in_progress',
             tasks: [
               {
                 title: 'Task 0',
@@ -2100,7 +2097,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executorExecuteSpy.mockImplementation(async () => {
         executeCallCount += 1;
         if (executeCallCount === 1) {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 0',
@@ -2116,7 +2113,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
             ],
           });
         } else {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 0',
@@ -2154,8 +2151,21 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       }
 
       expect(promptConfirmSpy).toHaveBeenCalledTimes(1);
+      expect(promptConfirmSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            '1 new follow-up item(s) added from review to plan 1. You can edit the plan first if needed. Continue running?',
+        })
+      );
       expect(executorExecuteSpy).toHaveBeenCalledTimes(2);
       expect(handleReviewCommandSpy).toHaveBeenCalledTimes(2);
+      const secondDescription = buildExecutionPromptWithoutStepsSpy.mock.calls[1][0].task
+        .description as string;
+      expect(secondDescription).toContain('A previous iteration did not finish');
+      expect(secondDescription).toContain(
+        '- Address Review Feedback: fix the blocking finding\n  Follow-up from review'
+      );
+      expect(secondDescription).not.toContain('- Task 1');
 
       const finalContent = await fs.readFile(planFile, 'utf-8');
       const finalPlan = yaml.parse(finalContent.replace(/^#.*\n/, ''));
@@ -2198,7 +2208,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       handleReviewCommandSpy.mockResolvedValueOnce({ tasksAppended: 0, issuesSaved: 1 });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           uuid: 'review-proof-plan',
           tasks: [
             {
@@ -2280,7 +2290,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       handleReviewCommandSpy.mockResolvedValueOnce({ tasksAppended: 0, issuesSaved: 0 });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           uuid: 'rejected-proof-plan',
           reviewIssues: [
             {
@@ -2340,7 +2350,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
         ...options.config,
       } as never);
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           ...plan,
           status: 'in_progress',
           tasks: [...earlier, { title: 'Task 1', description: 'First task', done: true }],
@@ -2515,9 +2525,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
           failedPostApplyCommand: 'Type check',
         })
       );
-      await expect(runAgent()).rejects.toThrow('Batch mode stopped due to error.');
+      await expect(runAgent()).rejects.toThrow('Agent stopped due to error.');
       expect(errorSpy).toHaveBeenCalledWith(
-        'Batch mode stopping because required command "Type check" failed.'
+        'Agent stopping because required command "Type check" failed.'
       );
       expect(handleReviewCommandSpy).not.toHaveBeenCalled();
       expect(autoCreatePrForPlanSpy).not.toHaveBeenCalled();
@@ -2598,7 +2608,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       handleReviewCommandSpy.mockResolvedValue({ tasksAppended: 0, issuesSaved: 0 });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -2645,7 +2655,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -2695,7 +2705,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       handleReviewCommandSpy.mockResolvedValue({ tasksAppended: 0, issuesSaved: 2 });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 0',
@@ -2743,7 +2753,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -2794,7 +2804,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       executorExecuteSpy.mockImplementation(async () => {
         callCount++;
         if (callCount === 1) {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -2810,7 +2820,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
             ],
           });
         } else {
-          await createPlanFile({
+          await writePlanAsOrchestrator({
             tasks: [
               {
                 title: 'Task 1',
@@ -2860,7 +2870,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -2903,7 +2913,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       executorExecuteSpy.mockImplementation(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           tasks: [
             {
               title: 'Task 1',
@@ -2976,6 +2986,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
 
     test('batch mode uses correct executor from options', async () => {
       await createPlanFile({
+        status: 'needs_review',
         tasks: [
           {
             title: 'Task 1',
@@ -3050,7 +3061,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
     // Executor mock that marks all tasks done so batch mode transitions the plan to completion status
     function mockExecutorCompletingTasks(branch: string) {
       executorExecuteSpy.mockImplementationOnce(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           status: 'in_progress',
           branch,
           tasks: [completedTask],
@@ -3114,7 +3125,7 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
       autoCreatePrForPlanSpy.mockResolvedValue('https://github.com/acme/repo/pull/20');
       executorExecuteSpy.mockImplementationOnce(async () => {
-        await createPlanFile({
+        await writePlanAsOrchestrator({
           uuid: 'stack-plan',
           status: 'in_progress',
           branch: 'feature/my-branch',
@@ -3253,7 +3264,11 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       test('is not made in the squash-rebase workflow', async () => {
-        await runFinishedPlan({ developmentWorkflow: 'squash-rebase' });
+        // The test executor does not finalize the branch, so the squash-rebase step reports
+        // its failure to the caller.
+        await expect(runFinishedPlan({ developmentWorkflow: 'squash-rebase' })).rejects.toThrow(
+          'Plan branch finalization failed.'
+        );
         expect(requestDraftPreparationSpy).not.toHaveBeenCalled();
       });
     });

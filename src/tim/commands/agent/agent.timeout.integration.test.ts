@@ -76,6 +76,12 @@ vi.mock('../../workspace/workspace_setup.js', () => ({
   })),
 }));
 
+vi.mock('../../plan_materialize.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../plan_materialize.js')>()),
+  syncMaterializedPlan: vi.fn(async () => {}),
+  materializePlan: vi.fn(async () => ''),
+}));
+
 vi.mock('../../plans.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../plans.js')>();
   return {
@@ -137,14 +143,7 @@ describe('tim agent integration (timeout simulation)', () => {
       goal: 'Simulate executor timeout',
       details: 'Verify summary captures timeout error',
       status: 'in_progress',
-      tasks: [
-        {
-          title: 'Timeout Task',
-          description: 'Will time out',
-          done: false,
-          steps: [{ prompt: 'Simulate timeout', done: false }],
-        },
-      ],
+      tasks: [],
     };
     const planPath = path.join(tasksDir, '707.yml');
     const { details, ...planWithoutDetails } = plan;
@@ -158,11 +157,7 @@ describe('tim agent integration (timeout simulation)', () => {
 
     const summaryOut = path.join(tempDir, 'out', 'timeout-summary.txt');
     await expect(
-      timAgent(
-        707,
-        { serialTasks: true, summaryFile: summaryOut, model: 'auto', log: false },
-        { config: configPath }
-      )
+      timAgent(707, { summaryFile: summaryOut, model: 'auto', log: false }, { config: configPath })
     ).rejects.toBeInstanceOf(Error);
 
     const content = await fs.readFile(summaryOut, 'utf8');

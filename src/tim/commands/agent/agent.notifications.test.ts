@@ -270,19 +270,6 @@ describe('timAgent notifications', () => {
     expect(payload.message).toContain('completed');
   });
 
-  test('sends notification after serial execution', async () => {
-    await writePlan([{ title: 'Task 1', description: 'Do task 1', done: true }]);
-
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {} as any);
-
-    expect(executeBatchModeSpy).not.toHaveBeenCalled();
-    expect(spawnAndLogOutputSpy).toHaveBeenCalledTimes(1);
-    const [, options] = spawnAndLogOutputSpy.mock.calls[0];
-    const payload = JSON.parse(options.stdin.trim());
-    expect(payload.status).toBe('success');
-    expect(payload.message).toContain('completed');
-  });
-
   test('sends notification in dry-run mode', async () => {
     await timAgent(1, { log: false, summary: false, dryRun: true }, {} as any);
 

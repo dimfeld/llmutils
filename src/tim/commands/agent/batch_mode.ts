@@ -9,7 +9,7 @@ import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.
 import { type TimConfig } from '../../configSchema.js';
 import type { Executor, ExecutorOutput } from '../../executors/types.js';
 import { readPlanFile, setPlanStatusById, writePlanFile } from '../../plans.js';
-import { getAllIncompleteTasks } from '../../plans/find_next.js';
+import { getAllIncompleteTasks, type IncompleteTaskResult } from '../../plans/find_next.js';
 import { buildExecutionPromptWithoutSteps } from '../../prompt_builder.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../../reference_artifacts.js';
 import { checkAndMarkParentDone, markParentInProgress } from './parent_plans.js';
@@ -27,7 +27,7 @@ import {
 } from '../../proof/runner.js';
 import { isShuttingDown } from '../../shutdown_state.js';
 import { materializePlan, syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
-import { getCompletionStatus } from '../../plans/plan_state_utils.js';
+import { isReopenableCompletedStatus } from '../../plans/plan_state_utils.js';
 
 const FAST_NOOP_BATCH_RETRY_MS = 5 * 60 * 1000;
 const MAX_CONSECUTIVE_FAST_NOOP_BATCH_ITERATIONS = 3;
@@ -81,6 +81,57 @@ function executorOutputContainsSessionLimit(output: ExecutorOutput | void): bool
   return typeof output?.content === 'string' && output.content.includes(SESSION_LIMIT_MESSAGE);
 }
 
+/**
+ * Builds the work description for one whole-plan orchestrator iteration.
+ *
+ * The orchestrator works on the whole plan. Open follow-up items (review findings and items
+ * that a user added) are listed so that the orchestrator addresses them together with the plan
+ * work. The orchestrator signals completion with `tim mark-complete`.
+ */
+export function buildPlanIterationInstructions(
+  planId: number,
+  openItems: IncompleteTaskResult[],
+  isContinuation: boolean
+): string {
+  const sections: string[] = [];
+
+  if (isContinuation) {
+    sections.push(
+      'A previous iteration did not finish this plan. Read the `## Current Progress` section and the plan, then continue the remaining work.'
+    );
+  } else {
+    sections.push(
+      'Implement the whole plan as described in the plan file and its details. Work through the implementation guide in the order that makes sense, and split the work into subagent assignments as needed. If the plan has a `## Current Progress` section, earlier work exists; continue from there.'
+    );
+  }
+
+  if (openItems.length > 0) {
+    const itemList = openItems
+      .map(({ task }) => {
+        const description = task.description?.trim();
+        if (!description) {
+          return `- ${task.title}`;
+        }
+        const indented = description
+          .split('\n')
+          .map((line) => `  ${line}`)
+          .join('\n');
+        return `- ${task.title}\n${indented}`;
+      })
+      .join('\n');
+    sections.push(
+      `Open follow-up items in this plan:\n\n${itemList}\n\nAddress each open follow-up item together with the plan work. After an item is implemented, tested, and reviewed, mark it done with \`tim follow-up done ${planId} --title "<title>"\`.`
+    );
+  }
+
+  sections.push(
+    'Keep the `## Current Progress` section in the plan file up to date as you work.',
+    `When all the work in the plan is done, verified, and reviewed, and no open follow-up items remain, run \`tim mark-complete ${planId}\`. Do not run it when work remains, or when you filed new follow-up items in this plan during this run; the next iteration addresses them.`
+  );
+
+  return sections.join('\n\n');
+}
+
 export interface BatchModeResult {
   /** This run stored a proof result, also when proof failed or ended with an error. */
   proofResultStored: boolean;
@@ -88,12 +139,21 @@ export interface BatchModeResult {
   proofFailuresRemain: boolean;
   finalReviewSavedIssues: boolean;
   /**
-   * The final review added tasks, and the user stopped. The plan is not complete, also when
-   * `proofFailuresRemain` sets its status to `needs_review`.
+   * The final review added follow-up items, and the user stopped. The plan is not complete, also
+   * when `proofFailuresRemain` sets its status to `needs_review`.
    */
-  finalReviewTasksRemain: boolean;
+  finalReviewFollowUpsRemain: boolean;
 }
 
+/**
+ * Runs the whole-plan iteration loop.
+ *
+ * Each iteration is one orchestrator run on the whole plan (the executor `batchMode` flag means a
+ * whole-plan orchestrator run). The orchestrator completes the plan with `tim mark-complete`, or by
+ * marking the last open follow-up item done. After each iteration the loop reads the plan status:
+ * a work-complete status ends the loop and runs the post-completion steps; any other status
+ * starts another iteration, up to `maxSteps`.
+ */
 export async function executeBatchMode(
   {
     currentPlanFile,
@@ -109,7 +169,6 @@ export async function executeBatchMode(
     configPath,
     terminalInput,
     reviewThreadContext,
-    continuousBatches = true,
     timEnvironment,
   }: {
     currentPlanFile: string;
@@ -125,7 +184,6 @@ export async function executeBatchMode(
     configPath?: string;
     terminalInput?: boolean;
     reviewThreadContext?: string;
-    continuousBatches?: boolean;
     timEnvironment?: TimWorkspaceCommandEnvironmentOptions;
   },
   summaryCollector?: SummaryCollector
@@ -160,7 +218,7 @@ export async function executeBatchMode(
     type: 'workflow_progress',
     timestamp: timestamp(),
     phase: 'batch',
-    message: `Starting batch mode execution: ${currentPlanFile}`,
+    message: `Starting plan execution: ${currentPlanFile}`,
   });
   try {
     let hasError = false;
@@ -170,19 +228,24 @@ export async function executeBatchMode(
     let proofFailuresRemain = false;
     let proofFixChangedCode = false;
     let finalReviewSavedIssues = false;
-    let finalReviewTasksRemain = false;
+    let finalReviewFollowUpsRemain = false;
+    let planFinished = false;
 
-    // Track initial state to determine whether to skip final review
-    // We skip final review if we started with no tasks completed and finished in a single iteration
+    // Track initial state to determine whether to skip simplify and the final review.
+    // We skip them if we started with no done follow-up items and finished in a single iteration:
+    // the orchestrator already ran the full-plan review sequence in that run.
     const initialPlanData = await readPlanFile(currentPlanFile);
     const planId = initialPlanData.id;
-    const initialCompletedTaskCount = initialPlanData.tasks.filter((t) => t.done).length;
+    if (typeof planId !== 'number') {
+      throw new Error(`Plan is missing a numeric ID: ${currentPlanFile}`);
+    }
+    const initialDoneFollowUpCount = initialPlanData.tasks.filter((task) => task.done).length;
     const referenceArtifactPaths = await tryMaterializeReferenceArtifactPathsForExecution(
       baseDir,
       planId
     );
 
-    // Batch mode: continue until no incomplete tasks remain
+    // Run iterations until the plan has a work-complete status
     while (iteration < maxSteps) {
       if (isShuttingDown()) {
         break;
@@ -195,11 +258,32 @@ export async function executeBatchMode(
       // Read the (potentially rematerialized) plan file to get updated state
       let planData = await readPlanFile(currentPlanFile);
 
-      // Start or resume execution after the user requests a run.
+      if (planData.status === 'cancelled' || planData.status === 'deferred') {
+        log(`Plan ${planId} is ${planData.status}; not running the agent.`);
+        break;
+      }
+
+      const openItems = getAllIncompleteTasks(planData);
+
+      if (isReopenableCompletedStatus(planData.status) && openItems.length === 0) {
+        log(`Plan ${planId} is already complete.`);
+        sendStructured({
+          type: 'task_completion',
+          timestamp: timestamp(),
+          taskTitle: planData.title,
+          planComplete: true,
+        });
+        break;
+      }
+
+      // Start or resume execution after the user requests a run. A work-complete plan with open
+      // follow-up items is reopened, so that the status after the iteration shows whether the
+      // orchestrator completed the plan again.
       if (
         (planData.status === 'pending' ||
           planData.status === 'queued' ||
-          planData.status === 'needs_attention') &&
+          planData.status === 'needs_attention' ||
+          isReopenableCompletedStatus(planData.status)) &&
         !isShuttingDown()
       ) {
         planData.status = 'in_progress';
@@ -215,75 +299,40 @@ export async function executeBatchMode(
         }
       }
 
-      // Get all incomplete tasks
-      const incompleteTasks = getAllIncompleteTasks(planData);
-
-      // If no incomplete tasks remain, exit the loop
-      if (incompleteTasks.length === 0) {
-        sendStructured({
-          type: 'task_completion',
-          timestamp: timestamp(),
-          planComplete: true,
-        });
-        break;
-      }
-
       sendStructured({
         type: 'agent_iteration_start',
         timestamp: timestamp(),
         iterationNumber: iteration + 1,
-        taskTitle: `${incompleteTasks.length} task(s) selected`,
-        taskDescription: incompleteTasks.map((taskResult) => taskResult.task.title).join(', '),
+        taskTitle: planData.title ?? `Plan ${planId}`,
+        taskDescription:
+          openItems.length > 0
+            ? openItems.map((item) => item.task.title).join(', ')
+            : 'Implement the plan',
       });
 
-      // Format all incomplete tasks into a single prompt for the executor
-      const taskDescriptions = incompleteTasks
-        .map((taskResult) => {
-          const { taskIndex, task } = taskResult;
-          let taskDescription = `Task ${taskIndex + 1}: ${task.title}`;
-          if (task.description) {
-            taskDescription += `\nDescription: ${task.description}`;
-          }
-          return taskDescription;
-        })
-        .join('\n\n');
-
-      const continuousBatchInstructions = continuousBatches
-        ? `
-
-Continuous batch mode is enabled. After you complete and mark one coherent batch of tasks, re-read the plan file, choose another coherent batch from the remaining incomplete tasks, and continue working. Repeat this cycle until every task in the plan is complete or you are genuinely blocked.`
-        : '';
-
-      // Build the batch prompt that includes the plan context and all incomplete task details
-      const batchPrompt = await buildExecutionPromptWithoutSteps({
+      const iterationPrompt = await buildExecutionPromptWithoutSteps({
         executor,
         planData,
         planFilePath: currentPlanFile,
         baseDir,
         config,
         task: {
-          title: `${incompleteTasks.length} Tasks`,
-          description: `Please select and complete a logical subset of the following incomplete tasks that makes sense to work on together.
-
-IMPORTANT: It's better to choose a small number of closely related tasks that form an atomic unit than to take on too many at once. Focus on what can be completed well in a single iteration.
-${continuousBatchInstructions}
-
-Available tasks:\n\n${taskDescriptions}`,
+          title: 'Plan Execution',
+          description: buildPlanIterationInstructions(planId, openItems, iteration > 0),
           files: [], // Files will be included via plan context
         },
         filePathPrefix: executor.filePathPrefix,
         includeCurrentPlanContext: true,
-        batchMode: true,
         referenceArtifactPaths,
       });
 
-      let finalPrompt = batchPrompt;
+      let finalPrompt = iterationPrompt;
       if (reviewThreadContext) {
         finalPrompt = reviewThreadContext + '\n\n' + finalPrompt;
       }
 
       if (dryRun) {
-        log(boldMarkdownHeaders('\n## Batch Mode Dry Run - Generated Prompt\n'));
+        log(boldMarkdownHeaders('\n## Dry Run - Generated Prompt\n'));
         log(finalPrompt);
         log('\n--dry-run mode: Would execute the above prompt');
         break;
@@ -321,7 +370,7 @@ Available tasks:\n\n${taskDescriptions}`,
         if (!ok) {
           const fd = output?.failureDetails;
           const problems = sessionLimitReached
-            ? `Batch execution stopped: ${SESSION_LIMIT_MESSAGE}.`
+            ? `Plan iteration stopped: ${SESSION_LIMIT_MESSAGE}.`
             : fd?.problems || 'Executor reported failure.';
           sendFailureReport(problems, {
             requirements: fd?.requirements,
@@ -335,7 +384,7 @@ Available tasks:\n\n${taskDescriptions}`,
           timestamp: timestamp(),
           phase: 'execution',
           success: ok,
-          summary: ok ? 'Batch executor step completed.' : 'Batch executor step failed.',
+          summary: ok ? 'Plan iteration completed.' : 'Plan iteration failed.',
         });
         if (summaryCollector) {
           const end = Date.now();
@@ -344,7 +393,7 @@ Available tasks:\n\n${taskDescriptions}`,
           const normalizedOutput =
             typeof output === 'string' ? { content: output } : ((output as any) ?? undefined);
           summaryCollector.addStepResult({
-            title: `Batch Iteration ${iteration}`,
+            title: `Iteration ${iteration}`,
             executor: executorName ?? 'executor',
             success: ok,
             output: normalizedOutput,
@@ -365,12 +414,12 @@ Available tasks:\n\n${taskDescriptions}`,
           break;
         }
       } catch (err) {
-        error('Batch execution failed:', err);
+        error('Plan iteration failed:', err);
         hasError = true;
         iteration += 1;
         if (summaryCollector) {
           summaryCollector.addStepResult({
-            title: `Batch Iteration ${iteration}`,
+            title: `Iteration ${iteration}`,
             executor: executorName ?? 'executor',
             success: false,
             errorMessage: String(err instanceof Error ? err.message : err),
@@ -383,7 +432,7 @@ Available tasks:\n\n${taskDescriptions}`,
           timestamp: timestamp(),
           phase: 'execution',
           success: false,
-          summary: `Batch executor step threw: ${String(err instanceof Error ? err.message : err)}`,
+          summary: `Plan iteration threw: ${String(err instanceof Error ? err.message : err)}`,
         });
         break;
       }
@@ -394,25 +443,21 @@ Available tasks:\n\n${taskDescriptions}`,
 
       // After execution, re-read the plan file to get the updated state
       let updatedPlanData = await readPlanFile(currentPlanFile);
-      const remainingIncompleteTasks = getAllIncompleteTasks(updatedPlanData);
-      const remainingTaskIndices = new Set(remainingIncompleteTasks.map((task) => task.taskIndex));
-      const completedTaskTitles = incompleteTasks
-        .filter((task) => !remainingTaskIndices.has(task.taskIndex))
-        .map((task) => task.task.title);
       const workingCopyStatusAfterRun = await getWorkingCopyStatus(baseDir);
+      // A plan that the orchestrator completed is not a no-op, also when the working copy did
+      // not change.
       const shouldRetryImmediately =
+        !isReopenableCompletedStatus(updatedPlanData.status) &&
         executionDurationMs < FAST_NOOP_BATCH_RETRY_MS &&
         workingCopyStatusesMatch(workingCopyStatusBeforeRun, workingCopyStatusAfterRun);
 
-      log(
-        `Batch iteration complete. Remaining incomplete tasks: ${remainingIncompleteTasks.length}`
-      );
+      log(`Plan iteration complete. Plan status: ${updatedPlanData.status}`);
 
       if (shouldRetryImmediately) {
         consecutiveFastNoopBatchIterations += 1;
         if (consecutiveFastNoopBatchIterations >= MAX_CONSECUTIVE_FAST_NOOP_BATCH_ITERATIONS) {
           const failureMessage =
-            'Batch mode stopped after three consecutive iterations made no working copy changes and finished in under 5 minutes.';
+            'Agent stopped after three consecutive plan iterations made no working copy changes and finished in under 5 minutes.';
           error(failureMessage);
           sendFailureReport(failureMessage, {
             problems: failureMessage,
@@ -427,37 +472,33 @@ Available tasks:\n\n${taskDescriptions}`,
           break;
         }
         log(
-          'Batch iteration made no working copy changes and finished in under 5 minutes; retrying.'
+          'Plan iteration made no working copy changes and finished in under 5 minutes; retrying.'
         );
         sendStructured({
           type: 'workflow_progress',
           timestamp: timestamp(),
           phase: 'batch',
           message:
-            'Batch iteration made no working copy changes and finished in under 5 minutes; retrying.',
+            'Plan iteration made no working copy changes and finished in under 5 minutes; retrying.',
         });
         continue;
       }
 
       consecutiveFastNoopBatchIterations = 0;
 
-      // Update docs if configured for after-iteration mode
-      // Calculate which tasks were just completed by comparing before/after state
+      // Update docs if configured for after-iteration mode. This runs before the iteration
+      // commit, so the uncommitted changes are the changes of this iteration.
       if (updateDocsMode === 'after-iteration') {
         if (isShuttingDown()) {
           break;
         }
-
-        const justCompletedTaskIndices = incompleteTasks
-          .map((t) => t.taskIndex)
-          .filter((index) => !remainingTaskIndices.has(index));
 
         try {
           await runUpdateDocs(planData, currentPlanFile, config, {
             executor: config.updateDocs?.executor,
             model: config.updateDocs?.model,
             baseDir,
-            justCompletedTaskIndices,
+            iterationChanges: true,
             terminalInput,
           });
           await updatePlanTimestampWithAutoSync(currentPlanFile, baseDir, config, (plan) => {
@@ -476,32 +517,28 @@ Available tasks:\n\n${taskDescriptions}`,
       // Run post-apply commands if configured
       const failedPostApplyCommand = await runPostApplyCommands();
       if (failedPostApplyCommand) {
-        error(`Batch mode stopping because required command "${failedPostApplyCommand}" failed.`);
+        error(`Agent stopping because required command "${failedPostApplyCommand}" failed.`);
         hasError = true;
         if (summaryCollector) summaryCollector.addError('Post-apply command failed');
         break;
       }
 
-      // If all tasks are now marked done, update the plan status to 'done'
-      const finished = remainingIncompleteTasks.length === 0;
+      // The orchestrator completes the plan with `tim mark-complete` (or by marking the last
+      // open follow-up item done). That command already set the completion status and ran the
+      // parent cascade, so the harness only reads the status here.
+      const finished = isReopenableCompletedStatus(updatedPlanData.status);
       if (finished) {
+        planFinished = true;
         sendStructured({
           type: 'task_completion',
           timestamp: timestamp(),
-          taskTitle: completedTaskTitles.join(', ') || 'Batch mode iteration',
+          taskTitle: updatedPlanData.title ?? planData.title,
           planComplete: true,
         });
 
         if (isShuttingDown()) {
           break;
         }
-
-        if (typeof updatedPlanData.id !== 'number') {
-          throw new Error(`Batch mode plan is missing a numeric ID: ${currentPlanFile}`);
-        }
-
-        const completionStatus = getCompletionStatus(config);
-        await setPlanStatusById(updatedPlanData.id, completionStatus, baseDir, currentPlanFile);
 
         // Update docs if configured for after-completion mode
         if (updateDocsMode === 'after-completion') {
@@ -528,7 +565,7 @@ Available tasks:\n\n${taskDescriptions}`,
             const failedAfterCompletionDocsPostApplyCommand = await runPostApplyCommands();
             if (failedAfterCompletionDocsPostApplyCommand) {
               error(
-                `Batch mode stopping because required command "${failedAfterCompletionDocsPostApplyCommand}" failed.`
+                `Agent stopping because required command "${failedAfterCompletionDocsPostApplyCommand}" failed.`
               );
               hasError = true;
               if (summaryCollector) summaryCollector.addError('Post-apply command failed');
@@ -545,7 +582,7 @@ Available tasks:\n\n${taskDescriptions}`,
         // Skip simplify if we did everything in a single run. This implies that the plan itself was already fairly
         // simple. The standalone structural review also covers this pass.
         const structuralReviewCompleted = updatedPlanData.structuralReviewAt != null;
-        const skippedForInitialCompletion = initialCompletedTaskCount === 0 && iteration === 1;
+        const skippedForInitialCompletion = initialDoneFollowUpCount === 0 && iteration === 1;
         const shouldSkipSimplify =
           simplifyMode === 'never' || skippedForInitialCompletion || structuralReviewCompleted;
         if (structuralReviewCompleted && simplifyMode !== 'never' && !skippedForInitialCompletion) {
@@ -577,7 +614,7 @@ Available tasks:\n\n${taskDescriptions}`,
             const failedAfterSimplifyPostApplyCommand = await runPostApplyCommands();
             if (failedAfterSimplifyPostApplyCommand) {
               error(
-                `Batch mode stopping because required command "${failedAfterSimplifyPostApplyCommand}" failed.`
+                `Agent stopping because required command "${failedAfterSimplifyPostApplyCommand}" failed.`
               );
               hasError = true;
               if (summaryCollector) summaryCollector.addError('Post-apply command failed');
@@ -600,7 +637,7 @@ Available tasks:\n\n${taskDescriptions}`,
             log('Skipping proof generation: proofGeneration.instructions is not set.');
           } else {
             // Commit first, because the decision compares the stored result with the committed code.
-            await syncMaterializedPlan(updatedPlanData.id, baseDir);
+            await syncMaterializedPlan(planId, baseDir);
             await commitAll(`Plan complete: ${planData.title}`, baseDir);
             proofDecision = await decideAutomaticProof({
               planUuid: updatedPlanData.uuid,
@@ -644,12 +681,7 @@ Available tasks:\n\n${taskDescriptions}`,
                 warn(`Proof generation failed: ${proof.error.message}`);
               }
               if (proofFailuresRemain) {
-                await setPlanStatusById(
-                  updatedPlanData.id,
-                  'needs_review',
-                  baseDir,
-                  currentPlanFile
-                );
+                await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
               }
               if (proof.fixSessions > 0) {
                 updatedPlanData = await readPlanFile(currentPlanFile);
@@ -661,7 +693,7 @@ Available tasks:\n\n${taskDescriptions}`,
 
             if (failedProofPostApplyCommand) {
               error(
-                `Batch mode stopping because required command "${failedProofPostApplyCommand}" failed.`
+                `Agent stopping because required command "${failedProofPostApplyCommand}" failed.`
               );
               hasError = true;
               if (summaryCollector) summaryCollector.addError('Post-apply command failed');
@@ -675,11 +707,11 @@ Available tasks:\n\n${taskDescriptions}`,
         }
 
         // Run final review if enabled
-        // Skip if we started with no completed tasks and finished in a single iteration, unless a
-        // proof fix session changed the code. No reviewer saw that code.
+        // Skip if we started with no done follow-up items and finished in a single iteration,
+        // unless a proof fix session changed the code. No reviewer saw that code.
         const shouldSkipFinalReview =
           finalReview === false ||
-          (initialCompletedTaskCount === 0 && iteration === 1 && !proofFixChangedCode);
+          (initialDoneFollowUpCount === 0 && iteration === 1 && !proofFixChangedCode);
         let planStillCompleteAfterReview = true;
         if (!shouldSkipFinalReview) {
           const isNonInteractiveReview = terminalInput === false;
@@ -690,12 +722,12 @@ Available tasks:\n\n${taskDescriptions}`,
             message: 'Running final review',
           });
           try {
-            // blockingIssuesOnlyAppendTasks keeps cosmetic findings from becoming tasks that
-            // re-enter the batch loop. It is inert on the non-interactive path, which reaches no
+            // blockingIssuesOnlyAppendTasks keeps cosmetic findings from becoming follow-up items
+            // that re-enter the iteration loop. It is inert on the non-interactive path, which reaches no
             // append action at all and saves every finding through saveIssues instead; it is
             // passed there for uniformity, not because the gate is enforced on that path.
             const reviewResult = await handleReviewCommand(
-              updatedPlanData.id,
+              planId,
               isNonInteractiveReview
                 ? {
                     cwd: baseDir,
@@ -712,35 +744,36 @@ Available tasks:\n\n${taskDescriptions}`,
             if (isNonInteractiveReview && (reviewResult?.issuesSaved ?? 0) > 0) {
               finalReviewSavedIssues = true;
               planStillCompleteAfterReview = false;
-              await setPlanStatusById(updatedPlanData.id, 'needs_review', baseDir, currentPlanFile);
+              await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
             } else if (reviewResult?.tasksAppended && reviewResult.tasksAppended > 0) {
-              // If tasks were appended, ask if user wants to continue
-              const planIdStr = updatedPlanData.id ? ` ${updatedPlanData.id}` : '';
+              // If follow-up items were appended, ask if user wants to continue
 
               // The user may edit the plan during the prompt below, so make sure the DB is up to date here.
               // The review command handles this properly; this is just a safeguard.
-              await syncMaterializedPlan(updatedPlanData.id, baseDir, { skipRematerialize: true });
+              await syncMaterializedPlan(planId, baseDir, { skipRematerialize: true });
 
               let shouldContinue = false;
               if (!isShuttingDown()) {
                 shouldContinue = await promptConfirm({
-                  message: `${reviewResult.tasksAppended} new task(s) added from review to plan${planIdStr}. You can edit the plan first if needed. Continue running?`,
+                  message: `${reviewResult.tasksAppended} new follow-up item(s) added from review to plan ${planId}. You can edit the plan first if needed. Continue running?`,
                   default: true,
                 });
               }
 
               // Rematerialize in case the user edited the plan while the prompt was open.
-              await materializePlan(updatedPlanData.id, baseDir);
+              await materializePlan(planId, baseDir);
 
               if (shouldContinue) {
-                continue; // Continue the loop to process new tasks
+                // Run another iteration that addresses the new follow-up items.
+                planFinished = false;
+                continue;
               }
 
-              // New tasks were appended but execution is not continuing,
+              // New follow-up items were appended but execution is not continuing,
               // so the plan is no longer complete.
               planStillCompleteAfterReview = false;
-              finalReviewTasksRemain = true;
-              await setPlanStatusById(updatedPlanData.id, 'in_progress', baseDir, currentPlanFile);
+              finalReviewFollowUpsRemain = true;
+              await setPlanStatusById(planId, 'in_progress', baseDir, currentPlanFile);
             }
           } catch (err) {
             warn(`Final review failed: ${err as Error}`);
@@ -749,8 +782,8 @@ Available tasks:\n\n${taskDescriptions}`,
         }
 
         if (proofFailuresRemain && !shouldSkipFinalReview) {
-          // The review can set a different status, for example when it adds tasks.
-          await setPlanStatusById(updatedPlanData.id, 'needs_review', baseDir, currentPlanFile);
+          // The review can set a different status, for example when it adds follow-up items.
+          await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
         }
 
         if (isShuttingDown()) {
@@ -785,7 +818,7 @@ Available tasks:\n\n${taskDescriptions}`,
             const failedAfterReviewDocsPostApplyCommand = await runPostApplyCommands();
             if (failedAfterReviewDocsPostApplyCommand) {
               error(
-                `Batch mode stopping because required command "${failedAfterReviewDocsPostApplyCommand}" failed.`
+                `Agent stopping because required command "${failedAfterReviewDocsPostApplyCommand}" failed.`
               );
               hasError = true;
               if (summaryCollector) summaryCollector.addError('Post-apply command failed');
@@ -815,7 +848,7 @@ Available tasks:\n\n${taskDescriptions}`,
         }
 
         // Sync plan file changes to DB before committing
-        await syncMaterializedPlan(updatedPlanData.id, baseDir);
+        await syncMaterializedPlan(planId, baseDir);
 
         await commitAll(`Plan complete: ${planData.title}`, baseDir);
         if (summaryCollector) {
@@ -829,9 +862,9 @@ Available tasks:\n\n${taskDescriptions}`,
         }
 
         // Sync plan file changes to DB before committing
-        await syncMaterializedPlan(updatedPlanData.id, baseDir);
+        await syncMaterializedPlan(planId, baseDir);
 
-        await commitAll('Finish batch tasks iteration', baseDir);
+        await commitAll('Plan iteration', baseDir);
         if (summaryCollector) {
           await summaryCollector.trackFileChanges(baseDir);
           summaryCollector.setBatchIterations(iteration);
@@ -840,14 +873,18 @@ Available tasks:\n\n${taskDescriptions}`,
     }
 
     if (hasError) {
-      throw new Error('Batch mode stopped due to error.');
+      throw new Error('Agent stopped due to error.');
+    }
+
+    if (!planFinished && !dryRun && !isShuttingDown() && iteration >= maxSteps) {
+      log(`Step limit of ${maxSteps} reached; the plan is not complete.`);
     }
 
     return {
       proofResultStored,
       proofFailuresRemain,
       finalReviewSavedIssues,
-      finalReviewTasksRemain,
+      finalReviewFollowUpsRemain,
     };
   } finally {
     // Logging lifecycle is managed by the caller (timAgent)

@@ -2981,7 +2981,6 @@ index 1234567..abcdefg 100644
     expect(reviewerSpy).toHaveBeenCalledTimes(1);
     expect(reviewerSpy).toHaveBeenCalledWith(expect.any(String), {
       customInstructions: undefined,
-      planId: planData.id,
       useSubagents: true,
     });
   });

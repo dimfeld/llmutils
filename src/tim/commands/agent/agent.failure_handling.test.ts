@@ -5,8 +5,6 @@ import * as os from 'node:os';
 
 let tempDir: string;
 let currentTestPlanFile = '';
-let yielded = false;
-const markStepDoneSpy = vi.fn(async () => ({ planComplete: false, message: 'ok' }));
 
 vi.mock('../../configLoader.js', () => ({
   loadEffectiveConfig: vi.fn(async () => ({ models: {}, postApplyCommands: [] })),
@@ -34,37 +32,22 @@ vi.mock('../../summary/display.js', () => ({
 vi.mock('../../../common/git.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../common/git.js')>()),
   getGitRoot: vi.fn(async () => tempDir),
+  getWorkingCopyStatus: vi.fn(async () => ({ hasChanges: false, checkFailed: false, output: '' })),
 }));
 
-vi.mock('../../plans/find_next.js', () => ({
-  findNextActionableItem: vi.fn(() => {
-    if (yielded) return null;
-    yielded = true;
-    return {
-      type: 'step',
-      taskIndex: 0,
-      stepIndex: 0,
-      task: { title: 'T1', description: '', steps: [{ prompt: 'do it', done: false }] },
-    };
-  }),
-  getAllIncompleteTasks: vi.fn(() => []),
-  findPendingTask: vi.fn(() => null),
+vi.mock('../../plan_materialize.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../plan_materialize.js')>()),
+  syncMaterializedPlan: vi.fn(async () => {}),
+  materializePlan: vi.fn(async () => currentTestPlanFile),
+  withPlanAutoSync: vi.fn(async (_id: unknown, _root: unknown, fn: () => Promise<unknown>) => fn()),
 }));
 
-vi.mock('../../plans/prepare_step.js', () => ({
-  prepareNextStep: vi.fn(async () => ({
-    prompt: 'CTX',
-    promptFilePath: undefined,
-    rmfilterArgs: undefined,
-    taskIndex: 0,
-    stepIndex: 0,
-    numStepsSelected: 1,
-  })),
+vi.mock('../../reference_artifacts.js', () => ({
+  tryMaterializeReferenceArtifactPathsForExecution: vi.fn(async () => []),
 }));
 
-vi.mock('../../plans/mark_done.js', () => ({
-  markStepDone: markStepDoneSpy,
-  markTaskDone: vi.fn(async () => ({ planComplete: false })),
+vi.mock('../../prompt_builder.js', () => ({
+  buildExecutionPromptWithoutSteps: vi.fn(async () => 'PROMPT'),
 }));
 
 vi.mock('../../executors/index.js', () => ({
@@ -156,11 +139,9 @@ vi.mock('../../workspace/workspace_setup.js', () => ({
   })),
 }));
 
-describe('timAgent - serial mode failure handling', () => {
+describe('timAgent - failure handling', () => {
   beforeEach(async () => {
-    yielded = false;
-    markStepDoneSpy.mockClear();
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-failure-serial-'));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-failure-'));
     await fs.mkdir(path.join(tempDir, 'tasks'), { recursive: true });
   });
 
@@ -169,19 +150,17 @@ describe('timAgent - serial mode failure handling', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('executor failure stops loop, prints details, and does not mark step done', async () => {
+  test('executor failure stops the loop and marks the plan needs_attention', async () => {
     const planFile = path.join(tempDir, 'tasks', 'p.yml');
     currentTestPlanFile = planFile;
-    const content = `---\nid: 1\ntitle: P\ngoal: G\ndetails: D\ntasks:\n  - title: T1\n    description: Desc\n    steps:\n      - prompt: do it\n---\n`;
+    const content = `---\nid: 1\ntitle: P\ngoal: G\ndetails: D\nstatus: in_progress\ntasks: []\n---\n`;
     await fs.writeFile(planFile, content);
 
     const { timAgent } = await import('./agent.js');
-    await expect(timAgent(1, { summary: true, log: false, serialTasks: true }, {})).rejects.toThrow(
+    await expect(timAgent(1, { summary: true, log: false }, {})).rejects.toThrow(
       'Agent stopped due to error.'
     );
 
-    // Ensure we did not mark the step as done
-    expect(markStepDoneSpy).not.toHaveBeenCalled();
     const { writePlanToDb } = await import('../../plans.js');
     expect(writePlanToDb).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'needs_attention' }),

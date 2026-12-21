@@ -255,7 +255,6 @@ describe('message_formatting', () => {
       entries: [
         { key: 'Plan ID', value: '253' },
         { key: 'Plan Title', value: 'Structured messages' },
-        { key: 'Mode', value: 'serial' },
         { key: 'Duration', value: '456' },
         { key: 'Changed Files', value: 'src/a.ts\nsrc/b.ts' },
         { key: 'Errors', value: 'First error\nSecond error' },
@@ -303,7 +302,6 @@ function baseExecutionSummary() {
     planId: '253',
     planTitle: 'Structured messages',
     planFilePath: 'tasks/253-web-use-structured-data-for-client-side-messages.plan.md',
-    mode: 'serial' as const,
     startedAt: '2026-03-23T08:00:00.000Z',
     durationMs: 456,
     steps: [],

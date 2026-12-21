@@ -94,7 +94,6 @@ export const ROLE_DEFINITIONS = {
       promptContext?: SubagentPromptContext
     ) =>
       getReviewerPrompt(contextContent, {
-        planId,
         customInstructions,
         model,
         progressGuidanceOptions,
@@ -118,11 +117,10 @@ const minimalExecutor: Pick<Executor, 'filePathPrefix' | 'todoDirections' | 'exe
 /**
  * Builds the task-context section for a one-shot subagent prompt.
  *
- * With no task-index filter, every incomplete plan task is listed under the
- * standard intro. With a filter, only the named tasks are listed and the intro
- * states that other plan work is out of scope. Both branches number tasks with
- * their plan-absolute 1-based index, so the numbering an orchestrator reads
- * from a review matches the numbering it passes back in `--task-index`.
+ * With no task-index filter, the open follow-up items of the plan are listed
+ * by title, because the subagent works on the whole plan. With a filter, only
+ * the named tasks are listed (numbered with their plan-absolute 1-based index)
+ * and the intro states that other plan work is out of scope.
  *
  * Throws when a supplied index is invalid, out of range, or already done.
  */
@@ -130,33 +128,39 @@ export function buildSubagentTaskContext(
   planData: PlanSchema,
   taskIndex: string | string[] | undefined
 ): string {
-  const taskScope =
-    taskIndex !== undefined ? resolveSubagentTaskScope(planData, { taskIndex }) : undefined;
-  const contextTasks =
-    taskScope?.tasks ??
-    getAllIncompleteTasks(planData).map(({ taskIndex: index, task }) => ({
-      index: index + 1,
-      task,
-    }));
-  const taskDescriptions = contextTasks
-    .map(({ index, task }) => {
-      let description = `Task ${index}: ${task.title}`;
-      if (task.description) {
-        description += `\nDescription: ${task.description}`;
-      }
-      return description;
-    })
-    .join('\n\n');
-
-  if (taskScope) {
+  if (taskIndex !== undefined) {
+    const taskScope = resolveSubagentTaskScope(planData, { taskIndex });
+    const taskDescriptions = taskScope.tasks
+      .map(({ index, task }) => {
+        let description = `Task ${index}: ${task.title}`;
+        if (task.description) {
+          description += `\nDescription: ${task.description}`;
+        }
+        return description;
+      })
+      .join('\n\n');
     return `${taskScope.scopeNote}\n\n${taskDescriptions}`;
   }
 
-  if (contextTasks.length === 0) {
-    return 'All plan tasks are complete. Work only on the findings supplied in the instructions below.';
+  const openItems = getAllIncompleteTasks(planData);
+  if (openItems.length === 0) {
+    return 'No open follow-up items. Work on the plan as described above and on the instructions below.';
   }
 
-  return `Available tasks:\n\n${taskDescriptions}`;
+  const itemList = openItems
+    .map(({ task }) => {
+      const description = task.description?.trim();
+      if (!description) {
+        return `- ${task.title}`;
+      }
+      const indented = description
+        .split('\n')
+        .map((line) => `  ${line}`)
+        .join('\n');
+      return `- ${task.title}\n${indented}`;
+    })
+    .join('\n');
+  return `Open follow-up items in this plan:\n\n${itemList}`;
 }
 
 /**
@@ -203,15 +207,12 @@ export async function prepareSubagentExecution(
     baseDir: gitRoot,
     config,
     task: {
-      // Batch mode renders only the description; the title is required by the
-      // prompt-builder type but never emitted.
-      title: 'Remaining Tasks',
+      title: 'Open Follow-up Items',
       description: taskContext,
       files: [],
     },
     filePathPrefix: '@',
     includeCurrentPlanContext: true,
-    batchMode: true,
     referenceArtifactPaths,
   });
 

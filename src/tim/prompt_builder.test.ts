@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   buildProjectContextSection,
-  buildTaskSection,
   buildDocumentationSection,
   buildFileListSection,
   buildExecutionPromptWithoutSteps,
@@ -72,31 +71,6 @@ describe('prompt_builder', () => {
       expect(result).toContain('# Project Goal: Plan Goal');
       expect(result).toContain('## Project Details:\n\nPlan Details');
       expect(result).not.toContain('Current Phase Goal');
-    });
-  });
-
-  describe('buildTaskSection', () => {
-    test('builds task section with description', () => {
-      const task = {
-        title: 'Test Task',
-        description: 'Task Description',
-      };
-
-      const result = buildTaskSection(task);
-
-      expect(result).toContain('## Task: Test Task');
-      expect(result).toContain('Description: Task Description');
-    });
-
-    test('builds task section without description', () => {
-      const task = {
-        title: 'Test Task',
-      };
-
-      const result = buildTaskSection(task);
-
-      expect(result).toContain('## Task: Test Task');
-      expect(result).toContain('Description: No description provided');
     });
   });
 
@@ -355,7 +329,7 @@ describe('prompt_builder', () => {
       expect(result).not.toContain('## Reference Artifacts');
     });
 
-    test('builds prompt for simple task', async () => {
+    test('renders the given work title and description', async () => {
       const planData: PlanSchema = {
         title: 'Plan with Task',
         goal: 'Plan Goal',
@@ -381,8 +355,11 @@ describe('prompt_builder', () => {
       });
 
       expect(result).toContain('# Project Goal: Plan Goal');
-      expect(result).toContain('## Task: Simple Task');
-      expect(result).toContain('Description: Task Description');
+      expect(result).toContain('## Simple Task\n');
+      expect(result).toContain('Task Description');
+      expect(result).not.toContain('## Task:');
+      expect(result).not.toContain('## Remaining Tasks');
+      expect(result).not.toContain('select and complete a logical subset');
       expect(result).toContain('## Relevant Files');
       expect(result).toContain('@/task/file1.ts');
       expect(result).toContain('@/task/file2.ts');
@@ -437,8 +414,8 @@ describe('prompt_builder', () => {
     });
   });
 
-  describe('batch mode functionality', () => {
-    describe('buildExecutionPromptWithoutSteps batch mode integration', () => {
+  describe('plan file reference', () => {
+    describe('buildExecutionPromptWithoutSteps plan file reference', () => {
       // Local variables for this test suite
       let localTempDir: string;
       const localMockConfig: TimConfig = {
@@ -461,7 +438,7 @@ describe('prompt_builder', () => {
         await fs.rm(localTempDir, { recursive: true, force: true });
       });
 
-      test('includes plan file reference in batch mode', async () => {
+      test('includes plan file reference', async () => {
         const planData: PlanSchema = {
           title: 'Batch Plan',
           goal: 'Batch Goal',
@@ -484,7 +461,6 @@ describe('prompt_builder', () => {
           task: batchTask,
           filePathPrefix: '@/',
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         expect(result).toContain('## Plan File');
@@ -524,7 +500,6 @@ describe('prompt_builder', () => {
           task: batchTask,
           filePathPrefix: '@/',
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         expect(result).toContain('## Plan File');
@@ -555,7 +530,6 @@ describe('prompt_builder', () => {
           task: batchTask,
           filePathPrefix: '@/',
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         expect(result).toContain('## Plan File');
@@ -584,7 +558,6 @@ describe('prompt_builder', () => {
           task: batchTask,
           // filePathPrefix intentionally omitted
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         expect(result).toContain('## Plan File');
@@ -614,40 +587,10 @@ describe('prompt_builder', () => {
           task: batchTask,
           filePathPrefix: '$PROJECT/',
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         expect(result).toContain('## Plan File');
         expect(result).toContain('custom-prefix-batch-plan.yml: This is the plan file ');
-      });
-
-      test('batch mode detection works with description-based detection', async () => {
-        const planData: PlanSchema = {
-          title: 'Description Batch Plan',
-          goal: 'Description Goal',
-          details: 'Description Details',
-          tasks: [],
-        };
-
-        const descriptionBatchTask = {
-          title: 'Regular Task Name',
-          description: 'Execute this task in batch mode for efficiency',
-        };
-
-        const result = await buildExecutionPromptWithoutSteps({
-          executor: localMockExecutor,
-          planData,
-          planFilePath: 'description-batch-plan.yml',
-          baseDir: localTempDir,
-          config: localMockConfig,
-          task: descriptionBatchTask,
-          filePathPrefix: '@/',
-          includeCurrentPlanContext: false,
-          batchMode: true,
-        });
-
-        expect(result).toContain('## Plan File');
-        expect(result).toContain('description-batch-plan.yml: This is the plan file ');
       });
 
       test('handles git root resolution errors gracefully', async () => {
@@ -679,7 +622,6 @@ describe('prompt_builder', () => {
             task: batchTask,
             filePathPrefix: '@/',
             includeCurrentPlanContext: false,
-            batchMode: true,
           })
         ).rejects.toThrow('Not a git repository');
 
@@ -711,7 +653,6 @@ describe('prompt_builder', () => {
           task: batchTask,
           filePathPrefix: '@/',
           includeCurrentPlanContext: false,
-          batchMode: true,
         });
 
         // Verify the exact format of the plan file reference section

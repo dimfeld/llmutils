@@ -5,7 +5,6 @@ const summaryFixture = {
   planId: '168',
   planTitle: 'Structured Logging',
   planFilePath: 'tasks/168.plan.md',
-  mode: 'serial' as const,
   startedAt: '2026-02-08T00:00:00.000Z',
   endedAt: '2026-02-08T00:10:00.000Z',
   durationMs: 600000,

@@ -45,7 +45,7 @@ Read the relevant doc before working in these areas:
 - **Persistent Codex agent provider** (private app-server per agent, turn state machine, steer/idle delivery, cleanup) → `docs/persistent-codex-agent.md`
 - **Parent-child plan relationships** → `docs/parent-child-relationships.md`
 - **Planning workflow** → `docs/planning.md`
-- **Batch tasks** → `docs/batch-tasks-feature.md`
+- **Agent execution loop** (whole-plan iterations, completion by `tim mark-complete`, `--steps`, post-completion steps) → `docs/agent-execution-loop.md`
 - **Next-ready plan logic** → `docs/next-ready-feature.md`
 - **Linear integration** → `docs/linear-integration.md`
 - **Boardflow integration** (issue tracker for the Deviceflow board, REST client, credentials, inbox runner) → `docs/boardflow-integration.md`

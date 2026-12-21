@@ -75,7 +75,12 @@
 
   <div class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
     <div><span class="text-muted-foreground">Plan ID:</span> {summary.planId}</div>
-    <div><span class="text-muted-foreground">Mode:</span> {summary.mode}</div>
+    {#if summary.metadata.batchIterations != null}
+      <div>
+        <span class="text-muted-foreground">Iterations:</span>
+        {summary.metadata.batchIterations}
+      </div>
+    {/if}
     <div>
       <span class="text-muted-foreground">Steps Executed:</span>
       {summary.metadata.totalSteps}

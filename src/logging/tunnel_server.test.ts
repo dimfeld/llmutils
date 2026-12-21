@@ -531,7 +531,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   endedAt: 42,
                   durationMs: 'not-a-number',
@@ -556,7 +555,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: ['garbage', 42, null],
                   changedFiles: [],
@@ -577,7 +575,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [],
                   changedFiles: [],
@@ -599,7 +596,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [
                     {
@@ -627,7 +623,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [
                     {
@@ -655,7 +650,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [
                     {
@@ -683,7 +677,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [
                     {
@@ -714,7 +707,6 @@ describe('createTunnelServer', () => {
                   planId: '168',
                   planTitle: 'Structured Logging',
                   planFilePath: 'tasks/168.plan.md',
-                  mode: 'serial',
                   startedAt: '2026-02-08T00:00:00.000Z',
                   steps: [
                     {

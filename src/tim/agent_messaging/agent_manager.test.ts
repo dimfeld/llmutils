@@ -2629,8 +2629,12 @@ describe('provider-neutral launch contracts and test fakes', () => {
           details: 'A real plan fixture for AgentManager preparation.',
           status: 'pending',
           tasks: [
-            { title: 'Ignore the first task', description: 'This task must be out of scope.' },
-            { title: 'Prepare the second task', description: 'This task must be in scope.' },
+            {
+              title: 'Finished follow-up item',
+              description: 'This item is done.',
+              done: true,
+            },
+            { title: 'Prepare the open item', description: 'This item is still open.' },
           ],
         },
         { cwdForIdentity: repoRoot }
@@ -2645,7 +2649,6 @@ describe('provider-neutral launch contracts and test fakes', () => {
         const preparation = createAgentPreparation({
           planId,
           model: 'gpt-5-codex',
-          taskIndex: '2',
           configPath,
           repositoryRoot: repoRoot,
         });
@@ -2666,13 +2669,14 @@ describe('provider-neutral launch contracts and test fakes', () => {
         });
         expect(prepared.plan.id).toBe(planId);
         expect(prepared.config.resolvedConfigPath).toBe(configPath);
-        expect(prepared.prompt).toContain('Task 2: Prepare the second task');
-        expect(prepared.prompt).toContain('This task must be in scope.');
+        expect(prepared.prompt).toContain('Open follow-up items in this plan:');
+        expect(prepared.prompt).toContain('- Prepare the open item');
+        expect(prepared.prompt).toContain('This item is still open.');
         expect(prepared.prompt).toContain(initialMessage);
         expect(prepared.prompt).toContain('## Team Communication');
         expect(prepared.prompt).not.toContain('StartTimAgent');
         expect(prepared.prompt).not.toContain('StopTimAgent');
-        expect(prepared.prompt).not.toContain('Task 1: Ignore the first task');
+        expect(prepared.prompt).not.toContain('Finished follow-up item');
 
         const oneShotPrepared = await preparation.prepare({
           identity: reservation.identity,

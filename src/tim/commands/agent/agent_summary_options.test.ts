@@ -37,7 +37,6 @@ const {
       planId: '1',
       planTitle: 'Test Plan',
       planFilePath: '',
-      mode: 'batch',
       startedAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
       durationMs: 0,

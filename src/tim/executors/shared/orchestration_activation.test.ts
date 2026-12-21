@@ -129,9 +129,16 @@ describe('collaborative orchestration activation matrix', () => {
       expect(output).not.toContain('Scope every review-fix subagent run');
       expect(output).not.toContain('a subagent `--task-index`');
       expect(output).toContain('## Failure Protocol');
-      expect(output).toContain('tim follow-up done 421 --title "<taskTitle>"');
+      if (batchMode) {
+        expect(output).toContain('tim follow-up done 421 --title "<title>"');
+        expect(output).toContain('tim mark-complete 421');
+      } else {
+        expect(output).not.toContain('tim mark-complete 421');
+        expect(output).toContain('## Committing Your Work');
+      }
       expect(output).not.toContain('set-task-done');
-      expect(output).toContain('After marking tasks done, commit your changes');
+      expect(output).not.toContain('--task-index');
+      expect(output).not.toContain('Task Selection');
       expect(output).toContain('## Plan Documentation During Implementation');
       expect(output).toContain('## Progress Updates (Plan File)');
 
@@ -153,7 +160,7 @@ describe('collaborative orchestration activation matrix', () => {
       );
 
       if (batchMode) {
-        expect(output).toContain('Review the selected task batch yourself');
+        expect(output).toContain('Review each chunk of work yourself');
         expect(output).toContain('final-plan review sequence');
         expect(output).toContain('--structural-only');
         expect(output).toContain(
@@ -273,17 +280,17 @@ describe('collaborative orchestration activation matrix', () => {
         'Scope every review-fix agent assignment with StartTimAgent or SendTimAgentMessage.'
       );
       expect(output).toContain(
-        'Include the owning task, exact file scope, accepted findings, constraints, and verification'
+        'Include the owning part of the plan, exact file scope, accepted findings, constraints, and verification'
       );
       expect(output).toContain(
         'run `tim review 421 --print --output-file <output_path>` with `--since <that commit>`'
       );
       expect(output).toContain(
-        'Review #1 is the full-plan bookend: run `tim review 421 --print --output-file <output_path>` without any `--task-index` or `--since` arguments'
+        'Review #1 is the full-plan bookend: run `tim review 421 --print --output-file <output_path>` without `--since`'
       );
       expect(output).not.toContain('Scope every review-fix subagent run');
       expect(output).not.toContain(
-        'Include the findings being fixed in `--input` or `--input-file`'
+        'pass the findings being fixed and their file scope in `--input` or `--input-file`'
       );
       expect(output).not.toMatch(/tim subagent (implementer|tester|tdd-tests|reviewer)/);
       expect(output).not.toMatch(/tim subagent [^\n]*(?:--task-index|--input|--input-file|-x)/);
@@ -331,7 +338,10 @@ describe('collaborative orchestration activation matrix', () => {
         expect(output).not.toContain(tool);
       }
       expect(output).toContain('Scope every review-fix subagent run');
-      expect(output).toContain('Include the findings being fixed in `--input` or `--input-file`');
+      expect(output).toContain(
+        'pass the findings being fixed and their file scope in `--input` or `--input-file`'
+      );
+      expect(output).not.toContain('--task-index');
       expect(output).toContain('tim subagent reviewer 421 --print --output-file <output_path>');
       for (const role of wrapper.legacyRoles) {
         const executorFlag = role === 'reviewer' ? '' : ' -x codex-cli';
@@ -342,7 +352,7 @@ describe('collaborative orchestration activation matrix', () => {
         expect(output).toContain(
           'tim subagent reviewer 421 --print --output-file <output_path> --structural-only'
         );
-        expect(output).toContain('Review the selected task batch yourself');
+        expect(output).toContain('Review each chunk of work yourself');
         expect(output).toContain('final-plan review sequence');
       } else {
         expect(output).not.toContain('--structural-only');
@@ -390,10 +400,11 @@ describe('formal review rendering for collaborative activation', () => {
       const command = buildReviewCommand('421', options);
       const guidance = buildReviewIterationGuidance(command, '421', options);
 
-      expect(guidance).toContain(`run \`${command}\` with the same \`--task-index\` scope`);
       expect(guidance).toContain(
-        `with \`--since <that commit>\` plus the same \`--task-index\` scope`
+        `The first ordinary review covers the full plan scope: run \`${command}\` with no \`--since\``
       );
+      expect(guidance).toContain(`with \`--since <that commit>\` and the same full-plan scope`);
+      expect(guidance).not.toContain('--task-index');
       expect(guidance).toContain(
         'final review within the four-review budget is full declared scope'
       );
@@ -404,13 +415,13 @@ describe('formal review rendering for collaborative activation', () => {
       expect(guidance).toContain('This is blocking.');
       expect(guidance).toContain('This is non-blocking.');
       expect(guidance).toContain('must NEVER by themselves trigger');
-      expect(guidance).toContain('Allow at most 4 ordinary review runs per task batch');
+      expect(guidance).toContain('Allow at most 4 ordinary review runs per review loop');
       if (enabled) {
         expect(guidance).toContain('StartTimAgent or SendTimAgentMessage');
         expect(guidance).toContain(
           'enumerate in `--input` (or provide through `--input-file <paths...>`) the specific findings being re-checked'
         );
-        expect(guidance).not.toContain('Include the findings being fixed in');
+        expect(guidance).not.toContain('pass the findings being fixed and their file scope');
       } else {
         expect(guidance).not.toContain('StartTimAgent');
         expect(guidance).not.toContain('ListTimAgents');
@@ -444,7 +455,7 @@ describe('formal review rendering for collaborative activation', () => {
     );
     expect(enabled).toContain('post-structural validation review');
     expect(enabled).toContain('Do not restart the ordinary review loop');
-    expect(enabled).toContain('capture each remaining finding worth fixing in a follow-up task');
+    expect(enabled).toContain('capture each remaining finding worth fixing in a follow-up item');
     expect(enabled).toContain('four-review budget');
     expect(enabled).not.toContain('StartTimAgent');
     expect(enabled).not.toContain('ListTimAgents');

@@ -64,7 +64,7 @@ tim generate 123 --non-interactive              # Skip interactive prompts
 
 ### tim agent / tim run
 
-Execute a plan with automated agent.
+Execute a plan with automated agent. The orchestrator works on the whole plan and its open follow-up items, and completes the plan with `tim mark-complete`. If an iteration ends without completing the plan, tim runs another iteration, up to `--steps`.
 
 ```bash
 tim agent 123
@@ -75,9 +75,8 @@ tim agent 123 --executor claude-code
 tim agent 123 --executor codex-cli
 
 # Execution modes
-tim agent 123 --serial-tasks           # One task at a time
 tim agent 123 --simple                 # Skip full review cycle
-tim agent 123 --steps 3                # Limit to N steps
+tim agent 123 --steps 3                # Run at most 3 iterations
 
 # Plan discovery
 tim agent --next                       # Next ready plan

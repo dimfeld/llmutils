@@ -1,5 +1,5 @@
 // Shared documentation updater used by the workspace-aware update-docs flow
-// and agent/batch follow-up work.
+// and agent follow-up work.
 
 import { getGitRoot } from '../../common/git.js';
 import { boldMarkdownHeaders, log } from '../../logging.js';
@@ -18,15 +18,16 @@ import { resolveRepoRoot } from '../plan_repo_root.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 
 interface UpdateDocsPromptOptions {
-  justCompletedTaskIndices?: number[];
+  /** The docs update runs after one agent iteration; the uncommitted changes are that iteration. */
+  iterationChanges?: boolean;
   include?: string[];
   exclude?: string[];
 }
 
 /**
- * Build the documentation update prompt based on plan metadata and completed tasks
+ * Build the documentation update prompt based on plan metadata
  * @param planData - The plan data
- * @param options - Options including justCompletedTaskIndices and include/exclude patterns
+ * @param options - Options including iterationChanges and include/exclude patterns
  */
 function buildUpdateDocsPrompt(
   planData: PlanSchema,
@@ -34,14 +35,13 @@ function buildUpdateDocsPrompt(
 ): string {
   const parts: string[] = [];
 
-  const { justCompletedTaskIndices, include, exclude } = options;
-  const hasJustCompleted = justCompletedTaskIndices && justCompletedTaskIndices.length > 0;
-  const justCompletedSet = new Set(justCompletedTaskIndices ?? []);
+  const { iterationChanges, include, exclude } = options;
 
-  if (hasJustCompleted) {
+  if (iterationChanges) {
     parts.push(
-      'You have just completed work on the following tasks. Please find and update any relevant',
-      'documentation files in the repository to reflect the changes made.\n'
+      'You have just finished an iteration of work on the following plan. The uncommitted changes in',
+      'the working copy are the changes from this iteration. Look at them (for example with `git diff`',
+      'or `jj diff`) and update the documentation that is related to them.\n'
     );
   } else {
     parts.push(
@@ -54,47 +54,6 @@ function buildUpdateDocsPrompt(
 
   if (planData.goal) {
     parts.push(`## Goal\n${planData.goal}\n`);
-  }
-
-  // Separate tasks into just-completed and previously completed
-  const allTasks = planData.tasks ?? [];
-  const justCompletedTasks: { index: number; task: (typeof allTasks)[0] }[] = [];
-  const previouslyCompletedTasks: { index: number; task: (typeof allTasks)[0] }[] = [];
-
-  allTasks.forEach((task, index) => {
-    if (justCompletedSet.has(index)) {
-      justCompletedTasks.push({ index, task });
-    } else if (task.done) {
-      previouslyCompletedTasks.push({ index, task });
-    }
-  });
-
-  // Show just-completed tasks first with clear labeling
-  if (justCompletedTasks.length > 0) {
-    parts.push('## Just Completed Tasks\n');
-    parts.push(
-      'These tasks were just completed in this iteration. Documentation updates should be related to these tasks.\n'
-    );
-    for (const { index, task } of justCompletedTasks) {
-      parts.push(`### Task ${index + 1}: ${task.title}`);
-      if (task.description) {
-        parts.push(task.description);
-      }
-      parts.push('');
-    }
-  }
-
-  // Show previously completed tasks for context
-  if (previouslyCompletedTasks.length > 0) {
-    parts.push('## Previously Completed Tasks\n');
-    parts.push('These tasks were completed in earlier iterations (for context only).\n');
-    for (const { index, task } of previouslyCompletedTasks) {
-      parts.push(`### Task ${index + 1}: ${task.title}`);
-      if (task.description) {
-        parts.push(task.description);
-      }
-      parts.push('');
-    }
   }
 
   if (planData.details) {
@@ -170,7 +129,7 @@ export async function runUpdateDocs(
         model?: string;
         baseDir?: string;
         configPath?: string;
-        justCompletedTaskIndices?: number[];
+        iterationChanges?: boolean;
         nonInteractive?: boolean;
         terminalInput?: boolean;
       },
@@ -179,7 +138,7 @@ export async function runUpdateDocs(
     model?: string;
     baseDir?: string;
     configPath?: string;
-    justCompletedTaskIndices?: number[];
+    iterationChanges?: boolean;
     nonInteractive?: boolean;
     terminalInput?: boolean;
   }
@@ -207,7 +166,7 @@ export async function runUpdateDocs(
 
   // Build the prompt
   const prompt = buildUpdateDocsPrompt(planData, {
-    justCompletedTaskIndices: options.justCompletedTaskIndices,
+    iterationChanges: options.iterationChanges,
     include: effectiveConfig.updateDocs?.include,
     exclude: excludePatterns.length > 0 ? excludePatterns : undefined,
   });

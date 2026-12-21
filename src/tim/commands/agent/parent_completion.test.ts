@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import yaml from 'yaml';
-import { markTaskDone, markStepDone } from '../../plans/mark_done.js';
+import { setTaskDone } from '../../plans/mark_done.js';
 import { checkAndMarkParentDone as agentCheckAndMarkParentDone } from './parent_plans.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile } from '../../plans.js';
 import type { PlanSchema, PlanSchemaInput } from '../../planSchema.js';
@@ -153,15 +153,15 @@ describe('Parent Plan Completion', () => {
     const child2Path = path.join(tasksDir, '3.yaml');
     await writeDbBackedPlan(child2Path, child2);
 
-    // Mark child 1 task as done (simple task without steps)
-    await markTaskDone(2, 0, { commit: false }, tempDir, config);
+    // Mark the child 1 follow-up item as done
+    await setTaskDone(2, { title: 'Child 1 Task', commit: false }, tempDir, config);
 
     // Parent should still be in_progress
     let parent = await readPlanFile(parentPath);
     expect(parent.status).toBe('in_progress');
 
-    // Mark child 2 steps as done
-    await markStepDone(3, { steps: 2 }, { taskIndex: 0, stepIndex: 0 }, tempDir, config);
+    // Mark the child 2 follow-up item as done
+    await setTaskDone(3, { title: 'Child 2 Task', commit: false }, tempDir, config);
 
     // Parent should now be needs_review
     parent = await readDbPlan(1);
@@ -334,7 +334,7 @@ describe('Parent Plan Completion', () => {
     const childPath = path.join(tasksDir, '2.yaml');
     await writeDbBackedPlan(childPath, childPlan);
 
-    await markTaskDone(2, 0, { commit: false }, tempDir, config);
+    await setTaskDone(2, { title: 'Child Task', commit: false }, tempDir, config);
 
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('in_progress');
@@ -392,7 +392,7 @@ describe('Parent Plan Completion', () => {
     await writeDbBackedPlan(childPath, childPlan);
 
     // Mark child task as done
-    await markTaskDone(3, 0, { commit: false }, tempDir, config);
+    await setTaskDone(3, { title: 'Child Task', commit: false }, tempDir, config);
 
     // Both parent and grandparent should be needs_review
     const parent = await readDbPlan(2);
@@ -444,7 +444,7 @@ describe('Parent Plan Completion', () => {
     await writeDbBackedPlan(childPath, childPlan);
 
     // Mark child as done — all children complete, but parent has an unfinished task
-    await markTaskDone(2, 0, { commit: false }, tempDir, config);
+    await setTaskDone(2, { title: 'Child Task', commit: false }, tempDir, config);
 
     // Parent should still be in_progress because it has an unfinished task
     const parent = await readDbPlan(1);
@@ -506,7 +506,7 @@ describe('Parent Plan Completion', () => {
     await writeDbBackedPlan(child2Path, child2);
 
     // Mark only child 1 as done
-    await markTaskDone(2, 0, { commit: false }, tempDir, config);
+    await setTaskDone(2, { title: 'Child 1 Task', commit: false }, tempDir, config);
 
     // Parent should still be in_progress
     const parent = await readPlanFile(parentPath);

@@ -156,7 +156,9 @@ export function formatExecutionSummaryToLines(summary: ExecutionSummary): string
 
   const tableData = [
     [chalk.bold('Plan ID'), summary.planId],
-    [chalk.bold('Mode'), summary.mode],
+    ...(summary.metadata.batchIterations != null
+      ? [[chalk.bold('Iterations'), String(summary.metadata.batchIterations)]]
+      : []),
     [chalk.bold('Steps Executed'), String(summary.metadata.totalSteps)],
     [chalk.bold('Failed Steps'), String(summary.metadata.failedSteps)],
     [chalk.bold('Files Changed'), String(summary.changedFiles.length)],

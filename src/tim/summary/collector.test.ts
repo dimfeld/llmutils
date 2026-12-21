@@ -37,7 +37,6 @@ describe('SummaryCollector', () => {
       planId: '123',
       planTitle: 'Demo Plan',
       planFilePath: 'tasks/demo.plan.yml',
-      mode: 'serial',
     });
 
     collector.recordExecutionStart('/tmp/repo');
@@ -58,7 +57,6 @@ describe('SummaryCollector', () => {
     expect(summary.planId).toBe('123');
     expect(summary.planTitle).toBe('Demo Plan');
     expect(summary.planFilePath).toBe('tasks/demo.plan.yml');
-    expect(summary.mode).toBe('serial');
     expect(summary.startedAt).toBeTruthy();
     expect(summary.endedAt).toBeTruthy();
     expect(summary.durationMs).toBeGreaterThanOrEqual(0);
@@ -83,7 +81,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'serial',
     });
 
     // Create a large output exceeding default truncate (100_000) used inside collector
@@ -106,7 +103,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'serial',
     });
 
     const mega = 'X'.repeat(10_000_010); // > 10MB
@@ -128,7 +124,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'serial',
     });
     const data = 'Y'.repeat(1000);
     collector.addStepResult({
@@ -147,7 +142,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'batch',
     });
     collector.setBatchIterations(3);
     const meta = collector.getExecutionSummary().metadata;
@@ -162,7 +156,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'serial',
     });
     await collector.trackFileChanges('/tmp/repo');
     expect(mockGetChangedFilesOnBranch).toHaveBeenCalled();
@@ -176,7 +169,6 @@ describe('SummaryCollector', () => {
       planId: 'p',
       planTitle: 'T',
       planFilePath: 'tasks/x.yml',
-      mode: 'serial',
     });
     collector.addStepResult({ title: 'A', executor: 'e', success: true });
     collector.addStepResult({ title: 'B', executor: 'e', success: false, errorMessage: 'x' });
@@ -195,7 +187,6 @@ describe('SummaryCollector', () => {
       planId: 'p2',
       planTitle: 'T2',
       planFilePath: 'tasks/y.yml',
-      mode: 'batch',
     });
 
     await collector.trackFileChanges();

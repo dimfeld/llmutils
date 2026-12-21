@@ -12,10 +12,12 @@ the Claude (`src/tim/executors/claude_code.ts`) and Codex
 than driving an implement/test/review loop in TypeScript, they wrap the prompt
 in a single large **orchestration prompt** and launch one top-level process. That
 process then coordinates the actual work by invoking `tim subagent ...` as shell
-commands. In batch mode, the orchestrator reviews each selected task batch
-itself and may use its native subagent mechanism for help. It invokes
-`tim subagent reviewer ...` only for the final full-plan review after every task
-is complete.
+commands. In a whole-plan `tim agent` run (`batchMode`), the orchestrator
+reviews each chunk of work itself and may use its native subagent mechanism for
+help. It invokes `tim subagent reviewer ...` only for the final full-plan review
+after the implementation pass for the whole plan is complete, and then completes
+the plan with `tim mark-complete`. See
+[docs/agent-execution-loop.md](agent-execution-loop.md).
 
 Both executors set `supportsSubagents = true`. When `experimental.agentMessaging`
 is absent or `false`, the orchestration prompts delegate through `tim subagent`
@@ -248,14 +250,16 @@ command examples. The wrappers support `batchMode`, `planFilePath`,
 `reviewExecutor`, `reviewerInstructionsPath`, `simpleMode`, a fixed
 `subagentExecutor` (`-x codex-cli` or `-x claude-code`), dynamic
 executor-selection guidance, `useJj` guidance, progress-section guidance, the
-failure protocol, and batch task selection / marking guidance.
+failure protocol, and the whole-plan completion guidance (`tim follow-up done`
+and `tim mark-complete`).
 
 All three wrappers also teach the review-fix scope rule, in the spelling that
 matches the mode. With `experimental.agentMessaging` absent or `false`, a
-fix-round implementer / tester / `tdd-tests` run passes `--task-index` for the
-tasks that own the findings. With the flag `true`, the same scope travels in the
-`StartTimAgent` or `SendTimAgentMessage` assignment instead of CLI flags. In both
-modes the first run of a batch is not a fix round and carries no fix scope. See
+fix-round implementer / tester / `tdd-tests` run gets the findings and their
+file scope in `--input` or `--input-file`. With the flag `true`, the same scope
+travels in the `StartTimAgent` or `SendTimAgentMessage` assignment. In both
+modes the first run for a part of the plan is not a fix round and carries no
+fix scope. See
 `docs/review-iteration-policy.md`.
 
 > **Gotcha — wording ≠ runtime config.** When "generalizing wording" in this
@@ -297,12 +301,12 @@ Claude's `retryFastNoopOrchestratorTurn` continuation workaround.
 - **TDD** — `tim subagent tdd-tests` before implementation, then tester/reviewer or
   reviewer depending on simple mode.
 
-For non-batch execution, review uses `tim subagent reviewer`. For batch
-execution, selected-task reviews are performed directly by the orchestrator; it
-may start a native review subagent if useful. `tim subagent reviewer` is reserved
-for the ordinary and structural full-plan review sequence after the last tasks
-are finished. When `agents.reviewer.instructions` is configured, the batch
-review prompt references that configured path verbatim and directs the
+For non-batch execution, review uses `tim subagent reviewer`. For whole-plan
+execution, chunk reviews are performed directly by the orchestrator; it may
+start a native review subagent if useful. `tim subagent reviewer` is reserved
+for the ordinary and structural full-plan review sequence after the
+implementation pass. When `agents.reviewer.instructions` is configured, the
+chunk review prompt references that configured path verbatim and directs the
 orchestrator to read and apply the file.
 
 #### Flag on (collaborative mode)
@@ -322,10 +326,10 @@ iteration policy is unchanged. StartTimAgent reviewers are advisory and read-onl
 agents, but the formal review command keeps its own `--input` / `--input-file`
 notes.
 
-Batch review ownership is also unchanged: the orchestrator still performs the
-selected-task batch review itself and owns its result. An advisory StartTimAgent
-reviewer may contribute read-only findings, and the final full-plan sequence
-after the last task still runs through `tim review`.
+Chunk review ownership is also unchanged: the orchestrator still performs each
+chunk review itself and owns its result. An advisory StartTimAgent reviewer may
+contribute read-only findings, and the final full-plan sequence after the
+implementation pass still runs through `tim review`.
 
 ### Option pass-through
 
@@ -337,17 +341,16 @@ same detailed or delegated wording; see
 `--review-executor` is reflected in prompts that invoke `tim subagent reviewer`,
 which delegates to the `tim review` handler. It applies to ordinary reviewer-
 subagent passes. The final full-plan review intentionally omits `--executor` so
-the review can run all configured agents for full coverage. In batch mode this
-applies after the orchestrator-owned selected-task reviews. Ordinary
+the review can run all configured agents for full coverage. In a whole-plan run
+this applies after the orchestrator-owned chunk reviews. Ordinary
 reviewer-subagent passes are stateless, so the orchestration
-prompt picks the scope of each pass: the first review of a batch and the review
-that ends the loop cover the complete declared task or plan scope, while
-intermediate fix-verification reviews use `--since <commit>` over the same task
-scope. The loop stops when a complete review produces no new blocking
+prompt picks the scope of each pass: the first review and the review that ends
+the loop cover the complete plan scope, while intermediate fix-verification
+reviews use `--since <commit>` over the same scope. The loop stops when a complete review produces no new blocking
 (`critical`/`major`) findings, or when the four-review bound is reached.
-Non-blocking findings are rejected with a reason or filed as follow-up tasks and
-never trigger another round. A completed batch uses this same loop, under its own
-separate budget, for its final full-plan review. See
+Non-blocking findings are rejected with a reason or filed as follow-up items and
+never trigger another round. The final full-plan review after the implementation
+pass uses this same loop, under its own separate budget. See
 `docs/review-iteration-policy.md` for the full policy.
 
 The orchestrator itself compares successive findings and decides whether they

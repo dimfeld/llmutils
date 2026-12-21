@@ -12,16 +12,7 @@ let planFile = '';
 let effectiveConfig: Record<string, unknown> = {};
 
 // Per-test control vars
-let findNextActionableItemImpl: () => any = () => null;
 let executeBatchModeImpl: () => Promise<any> = async () => undefined;
-let prepareNextStepImpl: () => Promise<any> = async () => ({
-  prompt: 'CTX',
-  promptFilePath: undefined,
-  rmfilterArgs: undefined,
-  taskIndex: 0,
-  stepIndex: 0,
-  numStepsSelected: 1,
-});
 
 // summaryOrder is not used in vi.mock factories but is used in spy implementations below
 const summaryOrder: string[] = [];
@@ -36,8 +27,6 @@ const {
   closeLogFileSpy,
   openLogFileSpy,
   loadEffectiveConfigSpy,
-  markStepDoneSpy,
-  markTaskDoneSpy,
   runUpdateDocsSpy,
   runUpdateLessonsSpy,
   executePostApplyCommandSpy,
@@ -62,8 +51,6 @@ const {
     closeLogFileSpy: vi.fn(async () => {}),
     openLogFileSpy: vi.fn(() => {}),
     loadEffectiveConfigSpy: vi.fn(async () => ({}) as Record<string, unknown>),
-    markStepDoneSpy: vi.fn(async () => ({ message: 'Step marked', planComplete: false })),
-    markTaskDoneSpy: vi.fn(async () => ({ message: 'Task marked', planComplete: false })),
     runUpdateDocsSpy: vi.fn(async () => {}),
     runUpdateLessonsSpy: vi.fn(async () => true),
     executePostApplyCommandSpy: vi.fn(async () => true),
@@ -173,11 +160,6 @@ vi.mock('../../notifications.js', () => ({
   sendNotification: sendNotificationSpy,
 }));
 
-vi.mock('../../plans/mark_done.js', () => ({
-  markStepDone: markStepDoneSpy,
-  markTaskDone: markTaskDoneSpy,
-}));
-
 vi.mock('../update-docs.js', () => ({
   runUpdateDocs: runUpdateDocsSpy,
 }));
@@ -194,18 +176,8 @@ vi.mock('../../artifacts/service.js', () => ({
   purgeArtifacts: purgeArtifactsSpy,
 }));
 
-vi.mock('../../plans/find_next.js', () => ({
-  findNextActionableItem: vi.fn(() => findNextActionableItemImpl()),
-  getAllIncompleteTasks: vi.fn(() => []),
-  findPendingTask: vi.fn(() => null),
-}));
-
 vi.mock('./batch_mode.js', () => ({
   executeBatchMode: vi.fn(async (...args: any[]) => executeBatchModeImpl()),
-}));
-
-vi.mock('../../plans/prepare_step.js', () => ({
-  prepareNextStep: vi.fn(async (...args: any[]) => prepareNextStepImpl()),
 }));
 
 vi.mock('../../plans.js', async (importOriginal) => {
@@ -302,8 +274,6 @@ describe('timAgent lifecycle integration', () => {
     openLogFileSpy.mockClear();
     loadEffectiveConfigSpy.mockClear();
     loadEffectiveConfigSpy.mockImplementation(async () => effectiveConfig);
-    markStepDoneSpy.mockClear();
-    markTaskDoneSpy.mockClear();
     runUpdateDocsSpy.mockClear();
     runUpdateLessonsSpy.mockClear();
     executePostApplyCommandSpy.mockClear();
@@ -315,16 +285,7 @@ describe('timAgent lifecycle integration', () => {
     claudePermissionCoordinatorDisposeSpy.mockClear();
 
     // Reset per-test behavior
-    findNextActionableItemImpl = () => null;
     executeBatchModeImpl = async () => undefined;
-    prepareNextStepImpl = async () => ({
-      prompt: 'CTX',
-      promptFilePath: undefined,
-      rmfilterArgs: undefined,
-      taskIndex: 0,
-      stepIndex: 0,
-      numStepsSelected: 1,
-    });
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-agent-lifecycle-'));
     const tasksDir = path.join(tempDir, 'tasks');
@@ -364,13 +325,7 @@ describe('timAgent lifecycle integration', () => {
         goal: 'Test lifecycle integration',
         details: 'Exercise shutdown-aware cleanup',
         status: 'pending',
-        tasks: [
-          {
-            title: 'Task 1',
-            description: 'Do the work',
-            steps: [{ prompt: 'implement', done: false }],
-          },
-        ],
+        tasks: [],
         updatedAt: new Date().toISOString(),
       },
       { cwdForIdentity: tempDir }
@@ -399,9 +354,9 @@ describe('timAgent lifecycle integration', () => {
 
   test('runs lifecycle startup and shutdown and exits with the captured signal code', async () => {
     // Simulate signal arriving DURING the execution loop (after startup)
-    findNextActionableItemImpl = () => {
+    executeBatchModeImpl = async () => {
       setShuttingDown(130);
-      return null;
+      return undefined;
     };
 
     const originalExit = process.exit;
@@ -412,9 +367,9 @@ describe('timAgent lifecycle integration', () => {
     try {
       const { timAgent } = await import('./agent.js');
 
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-      ).rejects.toThrow('process.exit(130)');
+      await expect(timAgent(1, { log: false, summary: false }, {})).rejects.toThrow(
+        'process.exit(130)'
+      );
     } finally {
       process.exit = originalExit;
     }
@@ -519,31 +474,15 @@ describe('timAgent lifecycle integration', () => {
     const executionError = new Error('executor execution failed');
     const disposalError = new Error('coordinator disposal failed');
     const executionEvents: string[] = [];
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
+    executeBatchModeImpl = async () => {
+      executionEvents.push('executor-started');
+      throw executionError;
     };
-    buildExecutorAndLogSpy.mockImplementationOnce(() => ({
-      execute: vi.fn(async () => {
-        executionEvents.push('executor-started');
-        throw executionError;
-      }),
-      filePathPrefix: '',
-    }));
     claudePermissionCoordinatorDisposeSpy.mockRejectedValueOnce(disposalError);
 
     const { timAgent } = await import('./agent.js');
 
-    await expect(
-      timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-    ).rejects.toThrow('Agent stopped due to error.');
+    await expect(timAgent(1, { log: false, summary: false }, {})).rejects.toBe(executionError);
     expect(executionEvents).toEqual(['executor-started']);
     expect(claudePermissionCoordinatorDisposeSpy).toHaveBeenCalledTimes(1);
     expect(sendNotificationSpy).toHaveBeenCalledWith(
@@ -560,24 +499,10 @@ describe('timAgent lifecycle integration', () => {
     };
     const disposalError = new Error('coordinator disposal failed');
     const executionEvents: string[] = [];
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
+    executeBatchModeImpl = async () => {
+      executionEvents.push('executor-complete');
+      return undefined;
     };
-    buildExecutorAndLogSpy.mockImplementationOnce(() => ({
-      execute: vi.fn(async () => {
-        executionEvents.push('executor-complete');
-        return { success: true };
-      }),
-      filePathPrefix: '',
-    }));
     claudePermissionCoordinatorDisposeSpy.mockImplementationOnce(async () => {
       executionEvents.push('coordinator-dispose');
       throw disposalError;
@@ -585,9 +510,9 @@ describe('timAgent lifecycle integration', () => {
 
     const { timAgent } = await import('./agent.js');
 
-    await expect(
-      timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {})
-    ).rejects.toBe(disposalError);
+    await expect(timAgent(1, { log: false, summary: false, finalReview: false }, {})).rejects.toBe(
+      disposalError
+    );
     expect(executionEvents).toEqual(['executor-complete', 'coordinator-dispose']);
     expect(claudePermissionCoordinatorDisposeSpy).toHaveBeenCalledTimes(1);
   });
@@ -614,10 +539,8 @@ describe('timAgent lifecycle integration', () => {
         ],
       },
     };
-    findNextActionableItemImpl = () => null;
-
     const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
+    await timAgent(1, { log: false, summary: false }, {});
 
     expect(await fs.readFile(markerFile, 'utf-8')).toBe(`workspace-374|${tempDir}|1|${planFile}`);
   });
@@ -628,10 +551,8 @@ describe('timAgent lifecycle integration', () => {
       expect(await fs.readFile(shutdownFile, 'utf-8')).toBe('stopped');
     });
 
-    findNextActionableItemImpl = () => null;
-
     const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: true, summary: true, serialTasks: true }, {});
+    await timAgent(1, { log: true, summary: true }, {});
 
     expect(await fs.readFile(shutdownFile, 'utf-8')).toBe('stopped');
     expect(summaryOrder).toEqual(['record-end', 'track-files', 'write-summary', 'close-log']);
@@ -660,7 +581,7 @@ describe('timAgent lifecycle integration', () => {
     };
 
     const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: true, summary: true, serialTasks: true }, {});
+    await timAgent(1, { log: true, summary: true }, {});
 
     expect(summaryOrder).toContain('purge-was-nonblocking');
     releasePurge?.();
@@ -698,8 +619,6 @@ describe('timAgent lifecycle integration', () => {
     // Set shutdown flag BEFORE timAgent starts
     setShuttingDown(130);
 
-    findNextActionableItemImpl = () => null;
-
     const originalExit = process.exit;
     process.exit = ((code?: number) => {
       throw new Error(`process.exit(${code})`);
@@ -708,9 +627,9 @@ describe('timAgent lifecycle integration', () => {
     try {
       const { timAgent } = await import('./agent.js');
 
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-      ).rejects.toThrow('process.exit(130)');
+      await expect(timAgent(1, { log: false, summary: false }, {})).rejects.toThrow(
+        'process.exit(130)'
+      );
     } finally {
       process.exit = originalExit;
     }
@@ -721,473 +640,5 @@ describe('timAgent lifecycle integration', () => {
       .then(() => true)
       .catch(() => false);
     expect(startupFileExists).toBe(false);
-  });
-
-  test('serial step execution does not mark the step done after shutdown is requested during docs update', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-iteration' };
-    runUpdateDocsSpy.mockImplementationOnce(async () => {
-      setShuttingDown(130);
-    });
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const originalExit = process.exit;
-    process.exit = ((code?: number) => {
-      throw new Error(`process.exit(${code})`);
-    }) as typeof process.exit;
-
-    try {
-      const { timAgent } = await import('./agent.js');
-
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-      ).rejects.toThrow('process.exit(130)');
-    } finally {
-      process.exit = originalExit;
-    }
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(markStepDoneSpy).not.toHaveBeenCalled();
-  });
-
-  test('serial step execution skips after-iteration docs when shutdown is requested after post-apply commands', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-iteration' };
-    effectiveConfig.postApplyCommands = [{ title: 'post-apply', command: 'echo ok' }];
-    executePostApplyCommandSpy.mockImplementationOnce(async () => {
-      setShuttingDown(130);
-      return true;
-    });
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const originalExit = process.exit;
-    process.exit = ((code?: number) => {
-      throw new Error(`process.exit(${code})`);
-    }) as typeof process.exit;
-
-    try {
-      const { timAgent } = await import('./agent.js');
-
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-      ).rejects.toThrow('process.exit(130)');
-    } finally {
-      process.exit = originalExit;
-    }
-
-    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
-    expect(markStepDoneSpy).not.toHaveBeenCalled();
-  });
-
-  test('serial task execution does not mark the task done after shutdown is requested during docs update', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-iteration' };
-    runUpdateDocsSpy.mockImplementationOnce(async () => {
-      setShuttingDown(130);
-    });
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'task',
-        taskIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const originalExit = process.exit;
-    process.exit = ((code?: number) => {
-      throw new Error(`process.exit(${code})`);
-    }) as typeof process.exit;
-
-    try {
-      const { timAgent } = await import('./agent.js');
-
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true }, {})
-      ).rejects.toThrow('process.exit(130)');
-    } finally {
-      process.exit = originalExit;
-    }
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(markTaskDoneSpy).not.toHaveBeenCalled();
-  });
-
-  test('serial step completion skips after-completion docs when shutdown is requested after marking the step done', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-completion' };
-    markStepDoneSpy.mockImplementationOnce(async () => {
-      setShuttingDown(130);
-      return { message: 'Step marked', planComplete: true };
-    });
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const originalExit = process.exit;
-    process.exit = ((code?: number) => {
-      throw new Error(`process.exit(${code})`);
-    }) as typeof process.exit;
-
-    try {
-      const { timAgent } = await import('./agent.js');
-
-      await expect(
-        timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {})
-      ).rejects.toThrow('process.exit(130)');
-    } finally {
-      process.exit = originalExit;
-    }
-
-    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-  });
-
-  test('manual mode skips docs after plan completion (serial step)', async () => {
-    effectiveConfig.updateDocs = { mode: 'manual' };
-
-    markStepDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Step marked',
-      planComplete: true,
-    }));
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {});
-
-    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-  });
-
-  test('manual mode skips docs after plan completion (serial task)', async () => {
-    effectiveConfig.updateDocs = { mode: 'manual' };
-
-    markTaskDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Task marked',
-      planComplete: true,
-    }));
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'task',
-        taskIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {});
-
-    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-  });
-
-  test('manual mode skips after-iteration docs in serial step path', async () => {
-    effectiveConfig.updateDocs = { mode: 'manual' };
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
-
-    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
-  });
-
-  test('docsUpdatedAt is set after successful runUpdateDocs (after-completion, serial step)', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-completion' };
-
-    markStepDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Step marked',
-      planComplete: true,
-    }));
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    // Verify it's a valid ISO date
-    expect(new Date(updatedPlan.docsUpdatedAt!).toISOString()).toBe(updatedPlan.docsUpdatedAt);
-  });
-
-  test('docsUpdatedAt is set after successful runUpdateDocs (after-iteration, serial step)', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-iteration' };
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    expect(new Date(updatedPlan.docsUpdatedAt!).toISOString()).toBe(updatedPlan.docsUpdatedAt);
-  });
-
-  test('after-review mode runs docs after a clean final review in serial task mode', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-review' };
-
-    const reviewModule = await import('../review.js');
-    vi.mocked(reviewModule.handleReviewCommand).mockResolvedValueOnce({
-      tasksAppended: 0,
-      issuesSaved: 0,
-    } as any);
-
-    markTaskDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Task marked',
-      planComplete: true,
-    }));
-
-    const initialPlan = await readPlanFile(planFile);
-    initialPlan.tasks = [
-      { title: 'Task 0', description: 'Already done', done: true },
-      { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-    ];
-    await writePlanFile(planFile, initialPlan);
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'task',
-        taskIndex: 1,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    expect(updatedPlan.lessonsAppliedAt).toBeUndefined();
-  });
-
-  test('after-review mode runs docs when final review is skipped in serial task mode', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-review' };
-
-    markTaskDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Task marked',
-      planComplete: true,
-    }));
-
-    const initialPlan = await readPlanFile(planFile);
-    initialPlan.tasks = [
-      { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-    ];
-    await writePlanFile(planFile, initialPlan);
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'task',
-        taskIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    expect(updatedPlan.lessonsAppliedAt).toBeUndefined();
-  });
-
-  test('after-review mode runs docs when final review saves issues in serial task mode', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-review' };
-
-    const reviewModule = await import('../review.js');
-    vi.mocked(reviewModule.handleReviewCommand).mockResolvedValueOnce({
-      tasksAppended: 0,
-      issuesSaved: 1,
-    } as any);
-
-    markTaskDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Task marked',
-      planComplete: true,
-    }));
-
-    const initialPlan = await readPlanFile(planFile);
-    initialPlan.tasks = [
-      { title: 'Task 0', description: 'Already done', done: true },
-      { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-    ];
-    await writePlanFile(planFile, initialPlan);
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'task',
-        taskIndex: 1,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.status).toBe('needs_review');
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    expect(updatedPlan.lessonsAppliedAt).toBeUndefined();
-  });
-
-  test('docsUpdatedAt is NOT set when runUpdateDocs throws', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-completion' };
-
-    runUpdateDocsSpy.mockImplementationOnce(async () => {
-      throw new Error('docs update failed');
-    });
-
-    markStepDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Step marked',
-      planComplete: true,
-    }));
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeUndefined();
-  });
-
-  test('agent does not automatically apply lessons after completion', async () => {
-    effectiveConfig.updateDocs = { mode: 'after-completion' };
-
-    markStepDoneSpy.mockImplementationOnce(async () => ({
-      message: 'Step marked',
-      planComplete: true,
-    }));
-
-    let itemReturned = false;
-    findNextActionableItemImpl = () => {
-      if (itemReturned) return null;
-      itemReturned = true;
-      return {
-        type: 'step',
-        taskIndex: 0,
-        stepIndex: 0,
-        task: { title: 'Task 1', description: 'Do the work', steps: [{ prompt: 'implement' }] },
-      };
-    };
-
-    const { timAgent } = await import('./agent.js');
-    await timAgent(1, { log: false, summary: false, serialTasks: true, finalReview: false }, {});
-
-    expect(runUpdateDocsSpy).toHaveBeenCalledTimes(1);
-    expect(runUpdateLessonsSpy).not.toHaveBeenCalled();
-
-    const updatedPlan = await readPlanFile(planFile);
-    expect(updatedPlan.docsUpdatedAt).toBeDefined();
-    expect(updatedPlan.lessonsAppliedAt).toBeUndefined();
-    expect(new Date(updatedPlan.docsUpdatedAt!).toISOString()).toBe(updatedPlan.docsUpdatedAt);
   });
 });
