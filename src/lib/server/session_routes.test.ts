@@ -532,9 +532,10 @@ describe('lib/server/session_routes', () => {
     });
     manager.handleWebSocketDisconnect('conn-1');
     manager.dismissSession('conn-1');
+    manager.emitHostUpdated('laptop');
 
     const receivedEvents = [];
-    for (let index = 0; index < 14; index += 1) {
+    for (let index = 0; index < 15; index += 1) {
       const event = await readSseEvent(reader!, decoder, streamState);
       expect(event).not.toBeNull();
       receivedEvents.push(event!);
@@ -556,6 +557,7 @@ describe('lib/server/session_routes', () => {
       'session:activity', // 11: prompt_answered activity
       'session:disconnect', // 12: WS disconnect
       'session:dismissed', // 13: dismiss conn-1
+      'host:updated', // 14: host state changed
     ]);
 
     expect(receivedEvents[0]).toEqual({
@@ -628,10 +630,11 @@ describe('lib/server/session_routes', () => {
       event: 'session:dismissed',
       data: { connectionId: 'conn-1' },
     });
+    expect(receivedEvents[14]).toEqual({ event: 'host:updated', data: { hostId: 'laptop' } });
 
     abortController.abort();
     expect(await reader!.read()).toEqual({ done: true, value: undefined });
-    expect(unsubscribeSpy).toHaveBeenCalledTimes(13);
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(14);
   });
 
   test('createSessionEventsResponse snapshot hides replayed prompts until replay ends', async () => {

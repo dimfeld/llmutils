@@ -482,15 +482,28 @@ Task completion counts are fetched via a remote query in `src/lib/remote/plan_ta
 
 - **`getPlanTaskCounts`** (`query`): Returns `{ done, total }` task counts for a plan by UUID. Used by `SessionDetail` to display task progress (e.g. "3/5 completed") in the session header.
 
-## Project Settings
+## Settings
 
-The Settings tab (`/projects/[projectId]/settings`) allows configuring per-project settings stored in the database. The tab is hidden for the `all` pseudo-project since settings are per-project. `/projects/all/settings` is instead the **Show and Hide Projects** page (`ProjectVisibilityManager.svelte`), which lists every project with its `sidebarVisibility` control. The eye button at the bottom of `ProjectSidebar` links to it. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
+The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+layout.svelte` renders the sub-tab bar. `src/lib/utils/settings_tabs.ts` defines the sub-tabs (`settingsTabsForProject`, `settingsTabUrl`, `activeSettingsTab`).
+
+| Sub-tab  | Route               | Contents                                                                                                |
+| -------- | ------------------- | ------------------------------------------------------------------------------------------------------- |
+| Project  | `settings`          | The per-project settings in the database. Numeric projects only.                                        |
+| Global   | `settings/global`   | Settings that are saved in this browser (`localStorage`), for example review guide diff virtualization. |
+| Projects | `settings/projects` | **Show and Hide Projects** (`ProjectVisibilityManager.svelte`).                                         |
+| Hosts    | `settings/hosts`    | The hosts of the remote runner feature. See [Hosts Page](#hosts-page).                                  |
+
+- Settings is a top tab in every context. In the all-projects context it is the last tab, so that the Ctrl+N shortcuts of the other tabs do not change (`ALL_PROJECTS_TABS` in `src/lib/utils/tab_navigation.ts`).
+- The all-projects context has no Project sub-tab. `/projects/all/settings` redirects to `/projects/all/settings/global`.
+- `resolvePreservedTabForProjectSwitch` keeps `settings` on a project switch. The sub-path is not kept: a switch to a project opens its Project sub-tab, and a switch to all projects opens Global.
+- **Show and Hide Projects** lists every project with its `sidebarVisibility` control. The eye button at the bottom of `ProjectSidebar` and the link in `MobileProjectSwitcher` open `/projects/all/settings/projects`. The sidebar marks the eye button as current only on that page. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
 
 ### Route Structure
 
-- `+page.server.ts`: Loads current settings via `getProjectSettingsWithMetadata()` and returns `allProjects: false`. When projectId is `all`, it returns `allProjects: true` and the `sidebarVisibility` revision for each project (`sidebarVisibilityRevisions`); the project list comes from the root layout data.
-- `+page.svelte`: Renders `ProjectVisibilityManager` when `allProjects` is true. Each change there saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
-- `+page.svelte`: Form with toggle controls for each known setting. Tracks dirty state and submits changed settings via the `updateProjectSetting` remote command.
+- `settings/+page.server.ts`: Loads the current settings with `getProjectSettingsWithMetadata()`. It redirects the `all` context to the Global sub-tab.
+- `settings/+page.svelte`: Form with controls for each known setting. Tracks dirty state and submits changed settings with the `updateProjectSettings` remote command.
+- `settings/projects/+page.server.ts`: Loads the `sidebarVisibility` revision of each project (`sidebarVisibilityRevisions`). The project list comes from the root layout data. Each change in `ProjectVisibilityManager` saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
+- `settings/global/+page.svelte`: Reads the browser setting in `onMount` and writes it in a function binding of the switch.
 
 ### Remote Command
 
@@ -506,9 +519,21 @@ The Settings tab (`/projects/[projectId]/settings`) allows configuring per-proje
 - **Automatic Plan Execution** (`autoRun` object): Enables execution of queued plans for this project and stores a required positive `maxConcurrent` limit and the ID of the machine that runs the queue (`runnerNodeId`). This is the `nodeId` of the machine whose web server saved the enabled setting. If the `nodeId` of that machine changes, the queue stops without an error. Its web service starts plans with unfinished tasks, or taskless simple plans, after their dependencies complete and counts live agent session files against the limit.
 - **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The preparation runs on the machine that ran the agent. See `pr_draft_preparation` in [the database guide](database.md).
 
+### Hosts Page
+
+`settings/hosts/+page.svelte` shows the server host and each runner host. It is the same in every project context. See [docs/runner.md](runner.md) for the feature.
+
+- `src/lib/remote/hosts.remote.ts`:
+  - `listHostsWithStatus` (query) returns `HostView[]` (`src/lib/types/host.ts`). `listHostViews()` in `src/lib/server/hosts.ts` builds it. The result has no token hash. The state comes from `hostState()`: the server host is always `online`; a revoked host is `revoked`, also when it is connected; a host that the `RunnerHub` has connected is `online`; a host that never connected is `never_connected`; other hosts are `offline`. Without a hub, runner hosts are offline. Each reported project has `serverProject`, the server project with the same `repository_id`, or null ("not on server"). The report of the server host is built from the server DB with `buildRunnerReport()`.
+  - `addHost` (command) returns the host ID, the token, the guessed server URL, and the `tim runner configure` command. The page shows them one time. A `HostIdError` becomes a 400 error with its message.
+  - `revokeHost` and `removeHost` (commands) change the DB, then call `RunnerHub.disconnectHost()`, so that a connected runner is disconnected at once. The server host cannot be revoked or removed.
+  - Each command refreshes `listHostsWithStatus`.
+- `HostCard.svelte` shows one host: state badge, markers for the server and ephemeral hosts, platform, version, last contact, last error, reported projects and workspaces, and the Revoke and Remove buttons (runner hosts only). `src/lib/utils/host_display.ts` has the labels.
+- The page refreshes the query on the `host:updated` SSE event (`sessionManager.onEvent`), and every 30 seconds as a fallback.
+
 ### Sidebar Integration
 
-`getProjectsWithMetadata()` in `db_queries.ts` loads the `featured`, `abbreviation`, `color`, and `sidebarVisibility` settings for each project, adding them as fields on `ProjectWithMetadata` (`featured: boolean` defaults to `true`; `sidebarVisibility` is `'auto' | 'show' | 'hide'` and defaults to `'auto'`; `abbreviation?: string` and `color?: string` are optional). `getSidebarOrderedProjects()` in `src/lib/stores/project.svelte.ts` keeps only the projects for which `isProjectShownInSidebar()` is true, featured first. The sidebar and the Ctrl+Shift+number project shortcuts both use it, so they stay in the same order. The sidebar's "All Projects" link falls back to the `sessions` tab when the current tab is `settings`, since the `all` pseudo-project has no settings route.
+`getProjectsWithMetadata()` in `db_queries.ts` loads the `featured`, `abbreviation`, `color`, and `sidebarVisibility` settings for each project, adding them as fields on `ProjectWithMetadata` (`featured: boolean` defaults to `true`; `sidebarVisibility` is `'auto' | 'show' | 'hide'` and defaults to `'auto'`; `abbreviation?: string` and `color?: string` are optional). `getSidebarOrderedProjects()` in `src/lib/stores/project.svelte.ts` keeps only the projects for which `isProjectShownInSidebar()` is true, featured first. The sidebar and the Ctrl+Shift+number project shortcuts both use it, so they stay in the same order. The sidebar's "All Projects" link keeps the current tab when the all-projects context has it (`settings` too), and falls back to `sessions` for a project-only tab such as Corrections.
 
 ### Collapsible Sidebar
 
@@ -538,11 +563,12 @@ The sessions system uses a discovery-based architecture where the web GUI discov
 
 3. **Tim-gui WebSocket server**: The web interface also runs a WebSocket server on port 8123 for the HTTP notification endpoint and the browser-facing PTY relay (`/pty`, see [PTY Sessions](#pty-sessions)).
 
-- **WebSocket server** (`src/lib/server/ws_server.ts`): Listens on port 8123 (configurable via `TIM_WS_PORT` env var or `headless.url` config). Accepts HTTP POST notifications at `/messages` and browser PTY websocket upgrades at `/pty`. It listens on `127.0.0.1` by default. See [WebSocket Server Access](#websocket-server-access) for the authorization rules. It is not used for agent session connections (those go through the discovery client). Message parsing uses shared utilities from `src/logging/headless_message_utils.ts`.
+- **WebSocket server** (`src/lib/server/ws_server.ts`): Listens on port 8123 (configurable via `TIM_WS_PORT` env var or `headless.url` config). Accepts HTTP POST notifications at `/messages`, browser PTY websocket upgrades at `/pty`, and `tim runner` connections at `/tim-runner`. It listens on `127.0.0.1` by default. See [WebSocket Server Access](#websocket-server-access) for the authorization rules. It is not used for agent session connections (those go through the discovery client). Message parsing uses shared utilities from `src/logging/headless_message_utils.ts`.
 - **Session discovery client** (`src/lib/server/session_discovery.ts`): Watches the session directory, manages WebSocket client connections to discovered agent processes, and feeds messages into SessionManager via `handleWebSocketConnect/Message/Disconnect`. Uses the session info file's `sessionId` as the `connectionId` for SessionManager. Session registration is gated on validated `session_info` (sessionId must match PID file); reconnections to existing offline sessions buffer messages until `replay_end` to protect existing session history.
 - **Session manager** (`src/lib/server/session_manager.ts`): Central state management singleton. Tracks active/offline/notification sessions, passes structured messages through to the client as-is (category set to `'structured'`), handles replay buffering, prompt tracking, and project resolution from DB. Display category computation (lifecycle, llmOutput, toolUse, etc.) is done client-side via `src/lib/utils/message_formatting.ts`. Also tracks SSE subscriber count via `registerSSESubscriber()`/`unregisterSSESubscriber()` and broadcasts `notification_subscribers_changed` messages to all connected agents when the count crosses the 0↔1 boundary, enabling agents to suppress duplicate command-based notifications when the web UI is open. Newly connected agents receive the current subscriber status immediately on WebSocket connect.
-- **Session context** (`src/lib/server/session_context.ts`): HMR-safe singleton (uses `Symbol.for`) exposing `getSessionManager()`, `getWsConnections()`, `getSessionDiscoveryClient()` / `setSessionDiscoveryClient()`, and `getWebhookPoller()` / `setWebhookPoller()` for use by SSE and API routes.
-- **Server init** (`src/hooks.server.ts`): Starts the WebSocket server, session discovery client, webhook poller, Slack review-request notifier, and operation log pruner on SvelteKit boot via the `init` export. The pruner runs in all configurations (see [Operation Log Retention](plan-operations-guide.md#operation-log-retention)).
+- **Session context** (`src/lib/server/session_context.ts`): HMR-safe singleton (uses `Symbol.for`) exposing `getSessionManager()`, `getWsConnections()`, `getSessionDiscoveryClient()` / `setSessionDiscoveryClient()`, `getWebhookPoller()` / `setWebhookPoller()`, and `getRunnerHub()` / `setRunnerHub()` for use by SSE and API routes.
+- **Runner hub** (`src/lib/server/runner_hub.ts`): Keeps the open `tim runner` connections by host ID, checks `hello`, answers `ping`, stores reports, closes connections without a heartbeat, and removes old ephemeral hosts. The online state is in memory only. Each change of a host calls `SessionManager.emitHostUpdated(hostId)`, which sends the `host:updated` SSE event (`{ hostId }`). See [docs/runner.md](runner.md).
+- **Server init** (`src/hooks.server.ts`): Starts the WebSocket server, session discovery client, webhook poller, Slack review-request notifier, runner hub, and operation log pruner on SvelteKit boot via the `init` export. `ensureRunnerHub()` creates the row of the server host (its `nodeId`, host name, platform, and version) and starts the hub. The init tracks the hub for rollback, and the shutdown handler stops it before the WebSocket server. `startWebSocketServer()` gets the hub through a `getRunnerHub` getter, so that a hub that is created after HMR is used. The pruner runs in all configurations (see [Operation Log Retention](plan-operations-guide.md#operation-log-retention)).
 
 ### Message Processing
 
@@ -769,6 +795,18 @@ To use `tim shell` terminals in a browser on a different machine, set the listen
 The web interface has no login. Each person who can open it can get a PTY ticket, so you must protect its own port separately. Keep the token in the environment variable or in a config file that is not committed.
 
 Do not use `TIM_WS_BEARER_TOKEN` for this server. It sets a token on the embedded server of each agent, and the discovery client skips those sessions.
+
+#### The runner path
+
+`/tim-runner` is the only exception to the general check. `fetch` handles it first, with its own, stricter check:
+
+- The request must have `Authorization: Bearer <host token>`, also from loopback. Without it, the response is 401 and there is no upgrade. The server does not accept the token in the URL, and `headless.token` does not open this path.
+- Without a runner hub, the response is 503.
+- With a bearer header, `RunnerHub.authenticateToken()` hashes the token and finds the host by `token_hash`. The server upgrades the request also for an unknown or revoked token. The runner cannot read the HTTP status of a failed upgrade, so the hub sends a typed `error` message (`unauthorized` or `revoked`) and closes with code 4001. A revoked attempt is recorded as the last error of the host.
+- A host token gives no access to the other paths. Those paths still use the general check.
+- The database stores only the SHA-256 hash of a host token (`host.token_hash`, see [Hosts](database.md#hosts)). The token is shown one time, when the host is registered.
+
+The protocol and the close codes are in `src/tim/runner/protocol.ts` and [docs/runner.md](runner.md).
 
 ### Message Limits
 

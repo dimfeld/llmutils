@@ -1,0 +1,241 @@
+import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import { RunnerHub } from '../../lib/server/runner_hub.js';
+import { SessionManager } from '../../lib/server/session_manager.js';
+import { startWebSocketServer, type WebSocketServerHandle } from '../../lib/server/ws_server.js';
+import { clearAllTimCaches } from '../../testing.js';
+import { closeDatabaseForTesting, openDatabase } from '../db/database.js';
+import { createRunnerHost, getHost } from '../db/host.js';
+import { handleRunnerCommand } from '../commands/runner.js';
+import {
+  RunnerClient,
+  runnerConnectUrl,
+  type RunnerClientOptions,
+  type RunnerClientResult,
+  type RunnerClientState,
+} from './client.js';
+import { RUNNER_CLOSE_CODES, RUNNER_PROTOCOL_VERSION, type RunnerReport } from './protocol.js';
+
+const REPORT: RunnerReport = {
+  projects: [{ repositoryId: 'github.com__a__b', remoteUrl: null, gitRoot: '/src/b' }],
+  workspaces: [],
+};
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error('timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe('RunnerClient against a real server', () => {
+  let db: Database;
+  let hub: RunnerHub;
+  let server: WebSocketServerHandle;
+  let serverUrl: string;
+  const clients: RunnerClient[] = [];
+
+  beforeEach(() => {
+    db = openDatabase(':memory:');
+    process.env.TIM_WS_PORT = '0';
+    hub = new RunnerHub(db, { heartbeatIntervalMs: 50 });
+    hub.start();
+    server = startWebSocketServer(new SessionManager(db), {}, { getRunnerHub: () => hub });
+    serverUrl = `ws://127.0.0.1:${server.port}`;
+  });
+
+  afterEach(() => {
+    for (const client of clients.splice(0)) {
+      client.stop();
+    }
+    hub.stop();
+    server.stop();
+    db.close(false);
+    delete process.env.TIM_WS_PORT;
+  });
+
+  function startClient(
+    token: string,
+    overrides: Partial<RunnerClientOptions> = {}
+  ): { client: RunnerClient; states: RunnerClientState[]; result: Promise<RunnerClientResult> } {
+    const states: RunnerClientState[] = [];
+    const client = new RunnerClient({
+      serverUrl,
+      token,
+      hostId: 'laptop',
+      name: 'Laptop',
+      buildReport: () => REPORT,
+      reconnectBaseMs: 10,
+      reconnectMaxMs: 50,
+      onStateChange: (state) => states.push(state),
+      ...overrides,
+    });
+    clients.push(client);
+    return { client, states, result: client.run() };
+  }
+
+  test('connects, sends hello and a report, and stays online with pings', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const { states } = startClient(token, { version: 'runner-v1', platform: 'darwin' });
+
+    await waitUntil(() => getHost(db, 'laptop')?.report !== null);
+    expect(hub.isOnline('laptop')).toBe(true);
+    expect(getHost(db, 'laptop')).toMatchObject({
+      name: 'Laptop',
+      platform: 'darwin',
+      version: 'runner-v1',
+      protocol_version: RUNNER_PROTOCOL_VERSION,
+      report: REPORT,
+    });
+    expect(states.map((state) => state.status)).toEqual(['connecting', 'connected']);
+
+    // More than the server heartbeat timeout (150 ms): the pings keep the connection open.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(hub.isOnline('laptop')).toBe(true);
+    expect(states.filter((state) => state.status === 'connected')).toHaveLength(1);
+  });
+
+  test('reconnects after the server closes the connection', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const { states } = startClient(token);
+    await waitUntil(() => hub.isOnline('laptop'));
+
+    // A second connection of the same host replaces the first one with close code 4003.
+    const other = startClient(token);
+    await waitUntil(() =>
+      states.some(
+        (state) => state.status === 'disconnected' && state.code === RUNNER_CLOSE_CODES.replaced
+      )
+    );
+    other.client.stop();
+    await waitUntil(() => states.filter((state) => state.status === 'connected').length === 2);
+    expect(states.some((state) => state.status === 'reconnecting')).toBe(true);
+    await waitUntil(() => hub.isOnline('laptop'));
+  });
+
+  test('retries while the server is down', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const port = server.port;
+    server.stop();
+    const { states } = startClient(token, { serverUrl: `ws://127.0.0.1:${port}` });
+
+    await waitUntil(() => states.filter((state) => state.status === 'reconnecting').length >= 2);
+    expect(hub.isOnline('laptop')).toBe(false);
+  });
+
+  test('a revoke stops the client without a reconnect', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const { states, result } = startClient(token);
+    await waitUntil(() => hub.isOnline('laptop'));
+
+    hub.disconnectHost('laptop', 'revoked');
+    const final = await result;
+    expect(final).toMatchObject({ kind: 'fatal', reason: 'revoked' });
+    expect(final.kind === 'fatal' && final.message).toContain('tim host add');
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(states.some((state) => state.status === 'reconnecting')).toBe(false);
+    expect(states.at(-1)).toMatchObject({ status: 'fatal', reason: 'revoked' });
+  });
+
+  test('an unknown token is fatal', async () => {
+    const { result, states } = startClient('timh_never_issued');
+    const final = await result;
+    expect(final).toMatchObject({ kind: 'fatal', reason: 'unauthorized' });
+    expect(states.some((state) => state.status === 'reconnecting')).toBe(false);
+  });
+
+  test('an incompatible protocol version is fatal', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const { result } = startClient(token, { protocolVersion: RUNNER_PROTOCOL_VERSION + 1 });
+
+    const final = await result;
+    expect(final).toMatchObject({ kind: 'fatal', reason: 'incompatible_version' });
+    expect(final.kind === 'fatal' && final.message).toContain('Update tim');
+    expect(getHost(db, 'laptop')?.last_error).toContain('Incompatible protocol version');
+  });
+
+  test('a missing pong makes the client reconnect', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    // A clock that jumps forward, as after a laptop sleep.
+    let offset = 0;
+    const { states } = startClient(token, { now: () => Date.now() + offset });
+    await waitUntil(() => hub.isOnline('laptop'));
+
+    offset = 10_000;
+    await waitUntil(() =>
+      states.some((state) => state.status === 'disconnected' && state.code === 4000)
+    );
+    offset = 0;
+    await waitUntil(() => states.filter((state) => state.status === 'connected').length === 2);
+  });
+});
+
+describe('runnerConnectUrl', () => {
+  test('adds the runner path only when it is missing', () => {
+    expect(runnerConnectUrl('ws://server:8123')).toBe('ws://server:8123/tim-runner');
+    expect(runnerConnectUrl('ws://server:8123/')).toBe('ws://server:8123/tim-runner');
+    expect(runnerConnectUrl('wss://server/tim-runner')).toBe('wss://server/tim-runner');
+  });
+});
+
+describe('tim runner command', () => {
+  let tempDir: string;
+  const originalEnv = { ...process.env };
+
+  beforeEach(async () => {
+    closeDatabaseForTesting();
+    clearAllTimCaches();
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-runner-cmd-'));
+    process.env.XDG_CONFIG_HOME = tempDir;
+    // The runner settings come only from the global config.
+    delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+    delete process.env.TIM_RUNNER_SERVER_URL;
+    delete process.env.TIM_RUNNER_TOKEN;
+  });
+
+  afterEach(async () => {
+    process.env = { ...originalEnv };
+    closeDatabaseForTesting();
+    clearAllTimCaches();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  test('fails before connecting when the config is missing', async () => {
+    let created = false;
+    await expect(handleRunnerCommand({}, { onClient: () => (created = true) })).rejects.toThrow(
+      /Missing: runner\.serverUrl \(or TIM_RUNNER_SERVER_URL\), runner\.hostId, runner\.token[\s\S]*tim runner configure/
+    );
+    expect(created).toBe(false);
+  });
+
+  test('runs the client with the configured values and returns a fatal result', async () => {
+    await fs.mkdir(path.join(tempDir, 'tim'), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, 'tim', 'config.yml'),
+      'runner:\n  serverUrl: ws://127.0.0.1:1\n  hostId: laptop\n  token: timh_config\n'
+    );
+
+    // A server that refuses the token, to end the run.
+    const db = openDatabase(':memory:');
+    process.env.TIM_WS_PORT = '0';
+    const hub = new RunnerHub(db);
+    const server = startWebSocketServer(new SessionManager(db), {}, { getRunnerHub: () => hub });
+    process.env.TIM_RUNNER_SERVER_URL = `ws://127.0.0.1:${server.port}`;
+    try {
+      const result = await handleRunnerCommand({});
+      expect(result).toMatchObject({ kind: 'fatal', reason: 'unauthorized' });
+    } finally {
+      hub.stop();
+      server.stop();
+      db.close(false);
+    }
+  });
+});

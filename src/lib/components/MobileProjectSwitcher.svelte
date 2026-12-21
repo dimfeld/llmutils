@@ -100,7 +100,7 @@
       {/each}
     </nav>
     <a
-      href={projectUrl('all', 'settings')}
+      href={projectUrl('all', 'settings/projects')}
       class="flex h-12 shrink-0 items-center gap-3 rounded-lg px-3 text-base text-muted-foreground"
       onclick={() => (open = false)}
     >

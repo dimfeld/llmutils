@@ -488,11 +488,11 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 - **Activity** - log of recently run jobs (agents, review guides, proofs, plan generation, PR creation, and more), each linking to its primary output (review guide, plan artifacts, PR, or plan)
 - **Inbox** - a global toolbar bell for recent PR notifications across projects, with an unread count, popup links, and read controls; plus a full inbox page (per-project or all-project) with a button that starts a PR fix session for comments on your PRs
 - **Plans** - searchable plan browser and plan detail pages
-- **Settings** - per-project settings such as branch prefix, project color, and sidebar visibility
+- **Settings** - sub-tabs: **Project** (per-project settings such as branch prefix, project color, and sidebar visibility), **Global** (settings saved in this browser), **Projects** (show and hide projects), and **Hosts** (remote runner hosts). The all-projects context has Settings too, without the Project sub-tab.
 - **Corrections** - mistakes that repeat in code reviews, with a proposed prevention for each
 - **Scheduled** - agent prompts that run on a schedule, with their run history and results
 
-By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (`/projects/all/settings`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
+By default, the project sidebar shows only projects that have at least one plan. To change this, click the eye button at the bottom of the sidebar. It opens **Show and Hide Projects** (the **Projects** sub-tab of Settings, `/projects/all/settings/projects`), which lists every project. For each project, select **Automatic** (show the project when it has plans), **Always show**, or **Always hide**. The same choice is also on each project's **Settings** tab. The choice is a project setting, so it syncs to other nodes like the other project settings.
 
 A session that works on a pull request (for example `pr fix`, `pr fix-ci`, or `pr rebase`) has a **PR diff** button in its header. Press it, or `Alt+D`, to open or close the PR diff next to the transcript, with the review comments, also when the session is in a floating window. When the window is too narrow for both, a toggle changes between **Transcript** and **PR diff**. The diff shows the commits on GitHub, not local changes that the session did not push yet. When the PR is in a stack (for example in a `pr decide` session), the pane shows the diff of the whole stack first. Use the selector in the pane header to show the diff of one PR in the stack. The whole-stack diff is read-only: to add comments or mark files as viewed, select one PR.
 
@@ -562,6 +562,16 @@ An environment variable overrides the config value.
 **Warning:** The web interface has no login. Each person who can open it can get a ticket and use your terminals. Protect the port of the web interface separately, for example with a firewall or Tailscale access rules.
 
 `TIM_WS_BEARER_TOKEN` is a different setting. It protects the embedded server of each agent, and the web interface does not show sessions that use it.
+
+### Remote runners and hosts
+
+Another machine, such as a laptop, can connect to the web server as a host. The machine runs `tim runner`, which opens one outbound WebSocket to the server. The machine needs no open port. The **Hosts** sub-tab of **Settings** shows each host as online, offline, revoked, or never connected, with the projects and workspaces that the host reports.
+
+1. On the server, register the host: `tim host add laptop --host-id laptop`, or use **Settings → Hosts → Add host**. The token is shown one time.
+2. On the laptop, run the printed `tim runner configure --server ... --host-id ... --token ...` command.
+3. On the laptop, run `tim runner`. It reconnects automatically after sleep or a network loss.
+
+The runner path always needs the host token. A host token gives no access to the other paths. A revoked token or an incompatible version stops the runner with a clear error and exit code 78. See [`docs/runner.md`](docs/runner.md) for the Tailscale setup, the host commands, and launchd and systemd service examples.
 
 ## Session windows
 
@@ -1207,6 +1217,7 @@ Important config areas:
 - `boardflowInbox` - global config: the tim project that handles the Boardflow inbox, and the inbox settings
 - `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`), `labelProjects` to send issues with a label to a different project, and `kbIntegration` (`executor`, `model`) for the agent that handles the knowledge base integration queue
 - `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
+- `runner` - global config: `serverUrl`, `hostId`, `name`, and `token` for `tim runner`. Set it with `tim runner configure`. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md))
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs
@@ -1642,6 +1653,7 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/slack-integration.md`](docs/slack-integration.md) - Slack review notification setup and CLI reference
 - [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md) - active plans in workspaces, locking, and sync behavior
 - [`docs/web-interface.md`](docs/web-interface.md) - web architecture and UI workflow details
+- [`docs/runner.md`](docs/runner.md) - remote runners and hosts: Tailscale setup, registration, the connection protocol, fatal errors, and launchd and systemd services
 - [`docs/database.md`](docs/database.md) - SQLite-backed plan storage and materialization
 - [`docs/correct.md`](docs/correct.md) - repeated review findings: outcome rules, class states, decisions, and the weekly run
 - [`docs/scheduled-tasks.md`](docs/scheduled-tasks.md) - scheduled agent prompts: schedule, result file, proposals, inbox, and the result command

@@ -15,6 +15,7 @@ import {
   isValidIanaTimeZone,
 } from '../common/slack/slack_daily_digest_config.js';
 import { RESERVED_TIM_ENVIRONMENT_VARIABLE_SET } from './environment_templates.js';
+import { HOST_ID_PATTERN } from './runner/protocol.js';
 
 const subagentDifficultyModelsSchema = z
   .object({
@@ -283,6 +284,24 @@ export const slackConfigSchema = z
     workspaces: z.record(z.string(), slackWorkspaceConfigSchema).optional(),
   })
   .strict();
+
+export const runnerConfigSchema = z
+  .object({
+    serverUrl: z
+      .url({ protocol: /^wss?$/ })
+      .optional()
+      .describe('WebSocket URL of the tim server, for example ws://server.tailnet:8123'),
+    hostId: z
+      .string()
+      .regex(HOST_ID_PATTERN, 'Use lowercase letters, digits, "-", "_", or "."; at most 64')
+      .optional()
+      .describe('ID of this host, as registered on the server with `tim host add`'),
+    name: z.string().min(1).optional().describe('Display name of this host'),
+    token: z.string().min(1).optional().describe('Host token from `tim host add`'),
+  })
+  .strict();
+
+export type RunnerConfig = z.infer<typeof runnerConfigSchema>;
 
 export type SlackWorkspaceConfig = z.infer<typeof slackWorkspaceConfigSchema>;
 export type SlackConfigInput = z.infer<typeof slackConfigSchema>;
@@ -556,6 +575,12 @@ export const timConfigSchema = z
       .min(1)
       .optional()
       .describe('Stable ID of this machine. It is used only in the global config.'),
+    /** Connection settings for `tim runner`. Read from the global config only. */
+    runner: runnerConfigSchema
+      .optional()
+      .describe(
+        'Machine-local settings for `tim runner`, which connects this machine to a tim server. It is used only in the global config. Set it with `tim runner configure`.'
+      ),
     /** Old node sync section. The loader moves `sync.nodeId` to `nodeId` and drops the rest. */
     sync: z
       .unknown()

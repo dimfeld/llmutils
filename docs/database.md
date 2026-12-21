@@ -701,6 +701,18 @@ The `job` table records every non-tunneled session that starts an embedded serve
 - **`reconcileDeadJobs(db, { isProcessAlive, now })`**: Marks `running` jobs as `failed` when their process is gone. `recordJobStart` stores the process `pid` (migration v65), because a process that crashes or is killed cannot record its own outcome. A `running` row without a `pid` comes from an older tim version, so it is marked as failed only when it is older than 24 hours. The shepherd bot runner calls this on each web server tick and queues a `session_ended` trigger for each changed job that has a `pid`. The `tim shepherd-bot run` command also calls it before it reads the jobs for the bot prompt, so that a crashed session does not block a stack.
 - **`listRecentJobs(db, { projectId, limit })`**: Returns recent jobs most-recent-first, left-joining `plan` and `pr_status` to backfill `plan_id`/`plan_title`/`pr_number`. The activity route (`src/routes/projects/[projectId]/activity/+page.server.ts`) resolves each job's primary output link (latest review guide, plan artifacts page, PR, or plan) at display time.
 
+### Hosts
+
+Migration v95 added the `host` table for `tim runner` (see plan 446). `src/tim/db/host.ts` is the only module that writes to it.
+
+- One row for each host. `kind` is `server` (this web server, with its `nodeId` as the host ID) or `runner` (a remote machine). The helper layer validates `kind`; the column has no `CHECK`.
+- `createRunnerHost()` accepts an optional host ID (a slug: lowercase letters, digits, `-`, `_`, `.`, at most 64 characters) or generates a UUID. It rejects an ID that is in use, also the ID of the server host. It returns the token (`timh_` + 32 random bytes in base64url) once. Only `hashToken(token)` is stored in `token_hash` (UNIQUE), and the runner hub finds the host with `findHostByTokenHash()`.
+- `revokeHost()` sets `revoked_at` and keeps `token_hash`, so that a later connection with the same token gets a clear "revoked" error. `deleteHost()` deletes the row; then the same host ID can be registered again. The server host cannot be revoked or deleted.
+- `recordHostConnected()` sets the platform, version, protocol version, and contact times, and clears `last_error`: the error of an earlier attempt no longer describes the host. `recordHostError()` stores a rejected attempt or another error.
+- `report_json` holds the latest project and workspace report of the host (`RunnerReport` from `src/tim/runner/protocol.ts`). `recordHostReport()` replaces it. This is host state for display. Never write it into the `project` or `workspace` tables.
+- Online state is not stored. The runner hub keeps it in memory, so a host is not online after a server restart. `last_seen_at` is the last contact.
+- `ephemeral` hosts are removed automatically after 24 hours without contact. `listEphemeralHostsToRemove(db, cutoffIso)` compares `COALESCE(last_seen_at, created_at)` with the cutoff. The caller must skip hosts that are online now.
+
 ### Testing
 
 - Use `openDatabase(':memory:')` for isolated test databases

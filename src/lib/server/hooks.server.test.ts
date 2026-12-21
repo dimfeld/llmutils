@@ -20,7 +20,18 @@ describe('hooks.server init', () => {
         stop(): void {}
       },
     }));
+    // The tests use a fake DB, and the real node ID would be written to the global config.
+    vi.doMock('$lib/server/runner_hub.js', () => ({
+      RunnerHub: class {
+        start(): void {}
+        stop(): void {}
+      },
+    }));
+    vi.doMock('$tim/sync/config.js', () => ({
+      getLocalNodeId: async (): Promise<string> => 'test-node',
+    }));
     const sessionContext = await import('./session_context.js');
+    sessionContext.setRunnerHub(null);
     sessionContext.getAutoRunScheduler()?.stop();
     sessionContext.setAutoRunScheduler(null);
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
@@ -52,6 +63,7 @@ describe('hooks.server init', () => {
     sessionContext.getOperationLogPruner()?.stop();
     sessionContext.setOperationLogPruner(null);
     sessionContext.setSessionInitPromise(null);
+    sessionContext.setRunnerHub(null);
     const globalState = globalThis as typeof globalThis & {
       [sessionShutdownKey]?: { cleanup: (() => void) | null };
     };
@@ -61,6 +73,8 @@ describe('hooks.server init', () => {
     vi.clearAllMocks();
     vi.doUnmock('$lib/server/init.js');
     vi.doUnmock('$lib/server/auto_run.js');
+    vi.doUnmock('$lib/server/runner_hub.js');
+    vi.doUnmock('$tim/sync/config.js');
     vi.doUnmock('$lib/server/daily_digest.js');
     vi.doUnmock('$lib/server/session_discovery.js');
     vi.doUnmock('$lib/server/slack_notifier.js');
@@ -93,7 +107,10 @@ describe('hooks.server init', () => {
 
     expect(getServerContext).toHaveBeenCalledTimes(2);
     expect(startWebSocketServer).toHaveBeenCalledTimes(1);
-    expect(startWebSocketServer).toHaveBeenCalledWith(expect.anything(), config);
+    expect(startWebSocketServer).toHaveBeenCalledWith(expect.anything(), config, {
+      getRunnerHub: sessionContext.getRunnerHub,
+    });
+    expect(sessionContext.getRunnerHub()).not.toBeNull();
     expect(sessionContext.getSessionManager()).toEqual(expect.anything());
     expect(sessionContext.getWebSocketServerHandle()).toBe(serverHandle);
     expect(sessionContext.getSessionInitPromise()).toEqual(expect.any(Promise));

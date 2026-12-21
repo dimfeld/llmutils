@@ -1,3 +1,4 @@
+import * as os from 'node:os';
 import process from 'node:process';
 import type { Database } from 'bun:sqlite';
 import type { TimConfig } from '$tim/configSchema.js';
@@ -19,6 +20,9 @@ import { CorrectRunner } from '$lib/server/correct.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
 import { ScheduledTaskRunner } from '$lib/server/scheduled_tasks.js';
+import { RunnerHub } from '$lib/server/runner_hub.js';
+import { getVersionString } from '$tim/build_info.js';
+import { getLocalNodeId } from '$tim/sync/config.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
@@ -31,6 +35,7 @@ import {
   getBoardflowInboxRunner,
   getBoardflowKbRunner,
   getScheduledTaskRunner,
+  getRunnerHub,
   getSessionDiscoveryClient,
   getSessionInitPromise,
   getSessionManager,
@@ -49,6 +54,7 @@ import {
   setBoardflowInboxRunner,
   setBoardflowKbRunner,
   setScheduledTaskRunner,
+  setRunnerHub,
   setSessionInitPromise,
   setSessionManager,
   setSlackNotifier,
@@ -118,6 +124,7 @@ function registerCurrentShutdownHandlers(): void {
     getSlackNotifier()?.stop();
     getWebhookPoller()?.stop();
     getSessionDiscoveryClient()?.stop();
+    getRunnerHub()?.stop();
     getWebSocketServerHandle()?.stop();
     getSessionManager().stop();
   });
@@ -254,6 +261,28 @@ function ensureScheduledTaskRunner(db: Database): boolean {
   return true;
 }
 
+async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean> {
+  if (getRunnerHub()) return false;
+  const hub = new RunnerHub(db, {
+    serverHost: {
+      hostId: await getLocalNodeId(config),
+      name: os.hostname(),
+      platform: process.platform,
+      version: getVersionString(),
+    },
+    onHostUpdated: (hostId) => {
+      try {
+        getSessionManager().emitHostUpdated(hostId);
+      } catch {
+        // The session manager may not be initialized yet.
+      }
+    },
+  });
+  hub.start();
+  setRunnerHub(hub);
+  return true;
+}
+
 function ensureOperationLogPruner(db: Database): boolean {
   if (getOperationLogPruner()) return false;
   setOperationLogPruner(startOperationLogPruner({ db }));
@@ -275,6 +304,7 @@ export const init: ServerInit = async () => {
     ensureBoardflowKbRunner(db);
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
+    await ensureRunnerHub(db, config);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -328,6 +358,7 @@ export const init: ServerInit = async () => {
     ensureBoardflowKbRunner(db);
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
+    await ensureRunnerHub(db, config);
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
       if (slackNotifier) {
@@ -361,6 +392,7 @@ export const init: ServerInit = async () => {
     boardflowKbRunner: false,
     scheduledTaskRunner: false,
     operationLogPruner: false,
+    runnerHub: false,
   };
 
   const initPromise = (async () => {
@@ -375,10 +407,12 @@ export const init: ServerInit = async () => {
     createdResources.boardflowKbRunner = ensureBoardflowKbRunner(db);
     createdResources.scheduledTaskRunner = ensureScheduledTaskRunner(db);
     createdResources.operationLogPruner = ensureOperationLogPruner(db);
+    createdResources.runnerHub = await ensureRunnerHub(db, config);
     const sessionManager = existingServer
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
-    const serverHandle = existingServer ?? startWebSocketServer(sessionManager, config);
+    const serverHandle =
+      existingServer ?? startWebSocketServer(sessionManager, config, { getRunnerHub });
     const discoveryClient = existingDiscoveryClient ?? new SessionDiscoveryClient(sessionManager);
     const webhookPoller =
       existingWebhookPoller ??
@@ -479,6 +513,10 @@ export const init: ServerInit = async () => {
     if (createdResources.operationLogPruner) {
       getOperationLogPruner()?.stop();
       setOperationLogPruner(null);
+    }
+    if (createdResources.runnerHub) {
+      getRunnerHub()?.stop();
+      setRunnerHub(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

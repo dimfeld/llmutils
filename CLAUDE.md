@@ -35,6 +35,7 @@ Read the relevant doc before working in these areas:
 - **Database** → `docs/database.md`
 - **Plan operations** (REQUIRED before changing plan, task, project setting, or artifact writes) → `docs/plan-operations-guide.md`
 - **Multi-workspace workflow** → `docs/multi-workspace-workflow.md`
+- **Remote runners and hosts** (`tim runner`, `tim host`, `/tim-runner` protocol, host tokens, Hosts page, launchd/systemd setup) → `docs/runner.md`
 - **Project environment foundation** (`TIM_*` vars, reserved built-ins, renderer conventions) → `docs/project-environment.md`
 - **Agent messaging** (collaborative orchestration, flag states, tool sets, roles, naming, capacity, delivery, lifecycle, workspace coordination, advisory vs formal review, contracts, mailbox transport) → `docs/agent-messaging.md`
 - **Agent manager** (orchestrator authorization, naming, capacity, StartAgent/ListAgents/SendAgentMessage, FinishAgent/StopAgent lifecycle) → `docs/agent-manager.md`

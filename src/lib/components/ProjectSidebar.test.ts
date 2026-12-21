@@ -104,8 +104,8 @@ describe('ProjectSidebar', () => {
     expect(body).not.toContain('>Other Projects<');
   });
 
-  test('uses the sessions tab for the all-projects link when the current tab is settings', () => {
-    pageState.url = new URL('http://localhost/projects/1/settings');
+  test('uses the sessions tab for the all-projects link when the current tab is project-only', () => {
+    pageState.url = new URL('http://localhost/projects/1/corrections');
 
     const { body } = render(ProjectSidebar, {
       props: {
@@ -116,7 +116,21 @@ describe('ProjectSidebar', () => {
     });
 
     expect(body).toMatch(/href="\/projects\/all\/sessions"[^>]*aria-label="All Projects"/);
-    expect(body).not.toMatch(/href="\/projects\/all\/settings"[^>]*aria-label="All Projects"/);
+    expect(body).not.toMatch(/href="\/projects\/all\/corrections"[^>]*aria-label="All Projects"/);
+  });
+
+  test('keeps the settings tab for the all-projects link', () => {
+    pageState.url = new URL('http://localhost/projects/1/settings');
+
+    const { body } = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: '1',
+        currentUsername: 'alice',
+      },
+    });
+
+    expect(body).toMatch(/href="\/projects\/all\/settings"[^>]*aria-label="All Projects"/);
   });
 
   test('links to the show and hide projects page and marks it current there', () => {
@@ -129,10 +143,20 @@ describe('ProjectSidebar', () => {
       },
     }).body;
     expect(onProject).toMatch(
-      /href="\/projects\/all\/settings"[^>]*aria-label="Show and hide projects">/
+      /href="\/projects\/all\/settings\/projects"[^>]*aria-label="Show and hide projects">/
     );
 
-    pageState.url = new URL('http://localhost/projects/all/settings');
+    pageState.url = new URL('http://localhost/projects/all/settings/hosts');
+    const onHostsPage = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: 'all',
+        currentUsername: 'alice',
+      },
+    }).body;
+    expect(onHostsPage).not.toMatch(/aria-label="Show and hide projects" aria-current="page"/);
+
+    pageState.url = new URL('http://localhost/projects/all/settings/projects');
     const onManagePage = render(ProjectSidebar, {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],

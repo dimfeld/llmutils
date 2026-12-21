@@ -2512,6 +2512,33 @@ const migrations: Migration[] = [
       DROP TABLE IF EXISTS assignment;
     `,
   },
+  {
+    version: 95,
+    // Hosts: the server itself and the remote machines that run `tim runner`. Only the hash of a
+    // runner token is stored. `report_json` is the latest project and workspace report of the host.
+    up: `
+      CREATE TABLE IF NOT EXISTS host (
+        host_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        platform TEXT,
+        version TEXT,
+        protocol_version INTEGER,
+        token_hash TEXT UNIQUE,
+        token_created_at TEXT,
+        revoked_at TEXT,
+        last_seen_at TEXT,
+        last_connected_at TEXT,
+        last_error TEXT,
+        last_error_at TEXT,
+        report_json TEXT,
+        report_at TEXT,
+        ephemeral INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+    `,
+  },
 ];
 
 /** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */

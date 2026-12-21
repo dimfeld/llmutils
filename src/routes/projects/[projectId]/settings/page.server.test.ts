@@ -18,6 +18,7 @@ vi.mock('$lib/server/init.js', () => ({
 }));
 
 import { load } from './+page.server.js';
+import { load as loadProjectsPage } from './projects/+page.server.js';
 
 describe('projects/[projectId]/settings/+page.server', () => {
   let tempDir: string;
@@ -43,15 +44,19 @@ describe('projects/[projectId]/settings/+page.server', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('loads sidebarVisibility revisions for the all-projects page', async () => {
+  test('redirects the all-projects context to the Global sub-tab', async () => {
+    await expect(load({ params: { projectId: 'all' } } as never)).rejects.toMatchObject({
+      status: 307,
+      location: '/projects/all/settings/global',
+    });
+  });
+
+  test('the Projects sub-tab loads sidebarVisibility revisions', async () => {
     setProjectSetting(currentDb, projectId, 'sidebarVisibility', 'hide');
     setProjectSetting(currentDb, projectId, 'sidebarVisibility', 'show');
     setProjectSetting(currentDb, projectId, 'featured', false);
 
-    await expect(load({ params: { projectId: 'all' } } as never)).resolves.toEqual({
-      allProjects: true,
-      settings: {},
-      settingMetadata: {},
+    await expect(loadProjectsPage({ params: { projectId: 'all' } } as never)).resolves.toEqual({
       sidebarVisibilityRevisions: { [String(projectId)]: 2 },
     });
   });
@@ -64,8 +69,6 @@ describe('projects/[projectId]/settings/+page.server', () => {
         params: { projectId: String(projectId) },
       } as never)
     ).resolves.toEqual({
-      allProjects: false,
-      sidebarVisibilityRevisions: {},
       settings: {
         featured: false,
       },

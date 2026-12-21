@@ -540,6 +540,8 @@ export async function loadConfig(
     if (options.stripNodeId) {
       delete configRecord.nodeId;
       delete configRecord.sync;
+      // The runner connection settings (with the host token) are machine-local too.
+      delete configRecord.runner;
     }
     if (options.stripSlack) {
       delete configRecord.slack;
@@ -730,6 +732,8 @@ export async function loadEffectiveConfig(
     // (or an explicit --config pointing at the global file).
     const machineLocalNodeId =
       globalConfig?.nodeId ?? (configIsGlobal ? config?.nodeId : undefined);
+    const machineLocalRunner =
+      globalConfig?.runner ?? (configIsGlobal ? config?.runner : undefined);
     const machineLocalSlack = globalConfig?.slack ?? (configIsGlobal ? config?.slack : undefined);
     const machineLocalGitHubWebhooks =
       globalConfig?.githubWebhooks ?? (configIsGlobal ? config?.githubWebhooks : undefined);
@@ -787,6 +791,14 @@ export async function loadEffectiveConfig(
       effectiveConfig = { ...effectiveConfig, nodeId: machineLocalNodeId };
     } else {
       const { nodeId: _stripped, ...rest } = effectiveConfig;
+      effectiveConfig = rest as TimConfig;
+    }
+
+    // Restore the runner settings from the global config; repo/local configs cannot set them.
+    if (machineLocalRunner !== undefined) {
+      effectiveConfig = { ...effectiveConfig, runner: machineLocalRunner };
+    } else {
+      const { runner: _stripped, ...rest } = effectiveConfig;
       effectiveConfig = rest as TimConfig;
     }
 

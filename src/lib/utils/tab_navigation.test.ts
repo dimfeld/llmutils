@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+  ALL_PROJECTS_TABS,
   BASE_TABS,
   PROJECT_TABS,
+  allProjectsTabSlugs,
   baseTabSlugs,
   isProjectOnlyTab,
   projectTabSlugs,
@@ -39,6 +41,11 @@ describe('tab_navigation', () => {
     ]);
   });
 
+  test('ALL_PROJECTS_TABS appends Settings to the base tabs', () => {
+    expect(ALL_PROJECTS_TABS.map((t) => t.slug)).toEqual([...baseTabSlugs, 'settings']);
+    expect(isProjectOnlyTab('settings')).toBe(false);
+  });
+
   test('baseTabSlugs is derived from BASE_TABS', () => {
     expect(baseTabSlugs).toEqual(BASE_TABS.map((t) => t.slug));
   });
@@ -73,8 +80,8 @@ describe('tab_navigation', () => {
       expect(resolveTabSlugForIndex('1', 5)).toBe('inbox');
     });
 
-    test('Ctrl+8 is out of range for the all-projects context (no settings tab)', () => {
-      expect(resolveTabSlugForIndex('all', 8)).toBeUndefined();
+    test('Ctrl+8 resolves to settings in the all-projects context', () => {
+      expect(resolveTabSlugForIndex('all', 8)).toBe('settings');
     });
 
     test('Ctrl+9 resolves to settings for a specific project', () => {
@@ -106,8 +113,14 @@ describe('tab_navigation', () => {
       }
     });
 
-    test('falls back to sessions from settings, which is not a shared base tab', () => {
-      expect(resolvePreservedTabForProjectSwitch('settings')).toBe('sessions');
+    test('preserves settings, which every context has', () => {
+      expect(resolvePreservedTabForProjectSwitch('settings')).toBe('settings');
+    });
+
+    test('falls back to sessions from tabs that only a project has', () => {
+      for (const slug of ['triage', 'corrections', 'scheduled']) {
+        expect(resolvePreservedTabForProjectSwitch(slug)).toBe('sessions');
+      }
     });
 
     test('falls back to sessions for an unrecognized tab', () => {
@@ -119,7 +132,7 @@ describe('tab_navigation', () => {
 describe('splitMobileTabs', () => {
   test.each([
     ['1', projectTabSlugs],
-    ['all', baseTabSlugs],
+    ['all', allProjectsTabSlugs],
   ])('puts each tab of project %s in the bar or in the More menu', (projectId, slugs) => {
     const { primary, more } = splitMobileTabs(projectId);
     expect(primary.map((tab) => tab.slug)).toEqual(['sessions', 'active', 'inbox', 'plans']);

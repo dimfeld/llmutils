@@ -5,8 +5,10 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { resolveHeadlessUrl } from '$tim/headless.js';
 
 import { parseHeadlessMessage } from '../../logging/headless_message_utils.js';
-import { hasValidBearerToken } from '../../webhooks/security.js';
+import { RUNNER_PATH } from '$tim/runner/protocol.js';
+import { getBearerToken, hasValidBearerToken } from '../../webhooks/security.js';
 import { PtyTicketStore } from './pty_tickets.js';
+import type { RunnerAuthResult, RunnerConnection, RunnerHub } from './runner_hub.js';
 import type { MessagePayload, SessionManager } from './session_manager.js';
 
 const DEFAULT_WS_PORT = 8123;
@@ -27,7 +29,23 @@ interface PtyWebSocketData {
   unsubscribe?: () => void;
 }
 
-type WebSocketData = AgentWebSocketData | PtyWebSocketData;
+interface RunnerWebSocketData {
+  kind: 'runner';
+  hub: RunnerHub;
+  auth: RunnerAuthResult;
+  connection?: RunnerConnection | null;
+}
+
+type WebSocketData = AgentWebSocketData | PtyWebSocketData | RunnerWebSocketData;
+
+export interface StartWebSocketServerOptions {
+  /**
+   * Returns the hub for `tim runner` connections. It is read for each request, so that a hub
+   * that is created later (for example after HMR) is used. Without a hub, the runner path
+   * refuses connections.
+   */
+  getRunnerHub?: () => RunnerHub | null;
+}
 
 export interface WebSocketServerHandle {
   port: number;
@@ -201,7 +219,8 @@ function decodeWebSocketMessage(rawMessage: string | BufferSource): string {
 
 export function startWebSocketServer(
   sessionManager: SessionManager,
-  config: Pick<TimConfig, 'headless'>
+  config: Pick<TimConfig, 'headless'>,
+  options: StartWebSocketServerOptions = {}
 ): WebSocketServerHandle {
   const { port, agentPath, listenAddress, token } = resolveHeadlessServerConfig(config);
   const ptyTickets = new PtyTicketStore();
@@ -219,6 +238,13 @@ export function startWebSocketServer(
     hostname: listenAddress,
     fetch(request, serverRef) {
       const url = new URL(request.url);
+
+      // The runner path has its own, stricter check: it always needs a host token, also from
+      // loopback, so that the host is always known. A host token gives no access to other paths.
+      if (url.pathname === RUNNER_PATH) {
+        return handleRunnerRequest(request, serverRef, options.getRunnerHub?.() ?? null);
+      }
+
       const ptyConnectionId = url.searchParams.get('connectionId')?.trim();
       const ptyTicket = url.searchParams.get('ticket');
       const hasValidPtyTicket =
@@ -301,6 +327,19 @@ export function startWebSocketServer(
     },
     websocket: {
       open(ws) {
+        if (ws.data.kind === 'runner') {
+          ws.data.connection = ws.data.hub.handleOpen(
+            {
+              send: (data) => {
+                ws.send(data);
+              },
+              close: (code, reason) => ws.close(code, reason),
+            },
+            ws.data.auth
+          );
+          return;
+        }
+
         const { connectionId, kind } = ws.data;
         if (kind === 'pty') {
           // Forward each base64 pty_output frame to this browser viewer. We do
@@ -320,6 +359,17 @@ export function startWebSocketServer(
         });
       },
       message(ws, rawMessage) {
+        if (ws.data.kind === 'runner') {
+          if (ws.data.connection) {
+            try {
+              ws.data.hub.handleMessage(ws.data.connection, decodeWebSocketMessage(rawMessage));
+            } catch (error) {
+              console.warn('[ws_server] Error handling runner message', error);
+            }
+          }
+          return;
+        }
+
         const payload = decodeWebSocketMessage(rawMessage);
         if (ws.data.kind === 'pty') {
           handlePtyBrowserMessage(sessionManager, ws.data.connectionId, payload);
@@ -348,6 +398,13 @@ export function startWebSocketServer(
         }
       },
       close(ws) {
+        if (ws.data.kind === 'runner') {
+          if (ws.data.connection) {
+            ws.data.hub.handleClose(ws.data.connection);
+          }
+          return;
+        }
+
         if (ws.data.kind === 'pty') {
           ws.data.unsubscribe?.();
           ws.data.unsubscribe = undefined;
@@ -364,6 +421,32 @@ export function startWebSocketServer(
     createPtyTicket: (connectionId: string): string => ptyTickets.create(connectionId),
     stop: () => server.stop(true),
   };
+}
+
+function handleRunnerRequest(
+  request: Request,
+  serverRef: Bun.Server<WebSocketData>,
+  hub: RunnerHub | null
+): Response | undefined {
+  if (request.method !== 'GET') {
+    return new Response('Method Not Allowed\n', { status: 405, headers: { Allow: 'GET' } });
+  }
+  // Only the Authorization header is accepted, never a token in the URL.
+  const token = getBearerToken(request);
+  if (!token) {
+    return new Response('Unauthorized\n', { status: 401 });
+  }
+  if (!hub) {
+    return new Response('Runner connections are not available\n', { status: 503 });
+  }
+
+  // Upgrade also for an unknown or revoked token: the runner cannot read the HTTP status of a
+  // failed upgrade, so the hub sends it a typed error and closes the socket.
+  const auth = hub.authenticateToken(token);
+  if (serverRef.upgrade(request, { data: { kind: 'runner', hub, auth } })) {
+    return;
+  }
+  return new Response('WebSocket upgrade failed\n', { status: 400 });
 }
 
 function handlePtyBrowserMessage(

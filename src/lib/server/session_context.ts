@@ -11,6 +11,7 @@ import type { BoardflowInboxRunner } from './boardflow_inbox.js';
 import type { BoardflowKbRunner } from './boardflow_kb.js';
 import type { ScheduledTaskRunner } from './scheduled_tasks.js';
 import type { OperationLogPruner } from '$tim/sync/retention.js';
+import type { RunnerHub } from './runner_hub.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -43,6 +44,7 @@ interface SessionContextState {
   boardflowKbRunner: BoardflowKbRunner | null;
   scheduledTaskRunner: ScheduledTaskRunner | null;
   operationLogPruner: OperationLogPruner | null;
+  runnerHub: RunnerHub | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -70,6 +72,7 @@ function getState(): SessionContextState {
     boardflowKbRunner: null,
     scheduledTaskRunner: null,
     operationLogPruner: null,
+    runnerHub: null,
     initPromise: null,
   };
 
@@ -209,6 +212,14 @@ export function getOperationLogPruner(): OperationLogPruner | null {
 
 export function setOperationLogPruner(pruner: OperationLogPruner | null): void {
   getState().operationLogPruner = pruner;
+}
+
+export function getRunnerHub(): RunnerHub | null {
+  return getState().runnerHub ?? null;
+}
+
+export function setRunnerHub(hub: RunnerHub | null): void {
+  getState().runnerHub = hub;
 }
 
 export function getSessionInitPromise(): Promise<SessionManager> | null {

@@ -40,14 +40,14 @@ describe('TabNav', () => {
     expect(body).toContain('href="/projects/1/settings"');
   });
 
-  test('does not render the settings tab for the all-projects view', () => {
+  test('renders the settings tab for the all-projects view', () => {
     const { body } = render(TabNav, {
       props: {
         projectId: 'all',
       },
     });
 
-    expect(body).not.toContain('href="/projects/all/settings"');
+    expect(body).toContain('href="/projects/all/settings"');
   });
 
   test('always renders the standard project tabs', () => {

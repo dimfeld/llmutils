@@ -2506,6 +2506,49 @@ defaultExecutor: direct-call
       }
     });
 
+    test('runner settings come only from the global config', async () => {
+      const originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
+      delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+
+      try {
+        const repoRunner = {
+          serverUrl: 'ws://attacker:8123',
+          hostId: 'repo-host',
+          token: 'timh_repo',
+        };
+        await fs.writeFile(
+          path.join(configDir, 'tim.yml'),
+          yaml.stringify({ runner: repoRunner }),
+          'utf-8'
+        );
+        await fs.writeFile(
+          path.join(configDir, 'tim.local.yml'),
+          yaml.stringify({ runner: repoRunner }),
+          'utf-8'
+        );
+
+        // Without a global runner section, the repository values are dropped.
+        expect((await loadEffectiveConfig()).runner).toBeUndefined();
+
+        const globalConfigPath = path.join(fakeHomeDir, '.config', 'tim', 'config.yml');
+        await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+        const globalRunner = {
+          serverUrl: 'ws://server:8123',
+          hostId: 'laptop',
+          name: 'Laptop',
+          token: 'timh_global',
+        };
+        await fs.writeFile(globalConfigPath, yaml.stringify({ runner: globalRunner }), 'utf-8');
+        clearConfigCache();
+
+        expect((await loadEffectiveConfig()).runner).toEqual(globalRunner);
+      } finally {
+        if (originalEnv !== undefined) {
+          process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;
+        }
+      }
+    });
+
     test('local prCreation partial override does not clobber main draft value', async () => {
       const mainConfigPath = path.join(configDir, 'tim.yml');
       const localConfigPath = path.join(configDir, 'tim.local.yml');

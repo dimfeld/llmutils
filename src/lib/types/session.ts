@@ -317,6 +317,10 @@ export interface RateLimitUpdatedEvent {
   state: RateLimitState;
 }
 
+export interface HostUpdatedEvent {
+  hostId: string;
+}
+
 export interface SessionClientEventMap {
   'session:list': SessionListEvent;
   'session:sync-complete': SessionSyncCompleteEvent;
@@ -335,6 +339,7 @@ export interface SessionClientEventMap {
   'inbox:updated': InboxUpdatedEvent;
   'boardflow:prep-finished': BoardflowPreparationFinishedEvent;
   'rate-limit:updated': RateLimitUpdatedEvent;
+  'host:updated': HostUpdatedEvent;
 }
 
 export type SessionClientEventName = keyof SessionClientEventMap;

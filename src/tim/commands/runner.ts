@@ -1,0 +1,121 @@
+import * as os from 'node:os';
+
+import { CleanupRegistry } from '../../common/cleanup_registry.js';
+import { error, log, writeStderr } from '../../logging.js';
+import { loadEffectiveConfig } from '../configLoader.js';
+import { runnerConfigSchema, type RunnerConfig } from '../configSchema.js';
+import { getDatabase } from '../db/database.js';
+import { readGlobalConfigFile, writeGlobalConfigFile } from '../global_config_file.js';
+import {
+  RunnerClient,
+  type RunnerClientOptions,
+  type RunnerClientResult,
+  type RunnerClientState,
+} from '../runner/client.js';
+import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
+import { buildRunnerReport } from '../runner/report.js';
+
+export interface RunnerConfigureOptions {
+  server: string;
+  hostId: string;
+  token: string;
+  name?: string;
+}
+
+/**
+ * Writes the `runner` section of the global config. The section is replaced; other keys stay.
+ * The file gets mode 0600, because it holds the host token.
+ */
+export async function writeRunnerConfig(options: RunnerConfigureOptions): Promise<{
+  configPath: string;
+  runner: RunnerConfig;
+}> {
+  const result = runnerConfigSchema.safeParse({
+    serverUrl: options.server.trim(),
+    hostId: options.hostId.trim(),
+    token: options.token.trim(),
+    name: options.name?.trim() || os.hostname(),
+  });
+  if (!result.success) {
+    const problems = result.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid runner settings: ${problems}`);
+  }
+
+  const globalConfig = await readGlobalConfigFile();
+  const configPath = await writeGlobalConfigFile(
+    { ...globalConfig, runner: result.data },
+    { mode: 0o600 }
+  );
+  return { configPath, runner: result.data };
+}
+
+export async function handleRunnerConfigureCommand(options: RunnerConfigureOptions): Promise<void> {
+  const { configPath, runner } = await writeRunnerConfig(options);
+  log(`Saved the runner settings for host "${runner.hostId}" (${runner.name}) to ${configPath}.`);
+  log('Start the runner with `tim runner`.');
+}
+
+export function formatRunnerState(state: RunnerClientState): string {
+  switch (state.status) {
+    case 'connecting':
+      return `Connecting to ${state.url}`;
+    case 'connected':
+      return `Connected (server version ${state.serverVersion})`;
+    case 'disconnected':
+      return `Disconnected (code ${state.code}${state.reason ? `: ${state.reason}` : ''})`;
+    case 'reconnecting':
+      return `Reconnecting in ${(state.delayMs / 1000).toFixed(1)} s (attempt ${state.attempt})`;
+    case 'fatal':
+      return `Stopped: ${state.reason}`;
+    case 'stopped':
+      return 'Stopped';
+  }
+}
+
+export interface RunnerCommandOptions {
+  /** Only for tests: more client options, for example short intervals. */
+  clientOptions?: Partial<RunnerClientOptions>;
+  /** Called with the client after it was created, so that tests can stop it. */
+  onClient?: (client: RunnerClient) => void;
+}
+
+/**
+ * Runs `tim runner` until it is stopped or a fatal error occurs. Throws before any connection
+ * when the runner settings are missing or invalid.
+ */
+export async function handleRunnerCommand(
+  globalOptions: { config?: string },
+  commandOptions: RunnerCommandOptions = {}
+): Promise<RunnerClientResult> {
+  const config = await loadEffectiveConfig(globalOptions.config, { quiet: true });
+  const runner = requireRunnerConfig(resolveRunnerConfig(config));
+  const db = getDatabase();
+
+  const client = new RunnerClient({
+    serverUrl: runner.serverUrl,
+    token: runner.token,
+    hostId: runner.hostId,
+    name: runner.name || os.hostname(),
+    buildReport: () => buildRunnerReport(db),
+    onStateChange: (state) => {
+      if (state.status !== 'fatal') {
+        writeStderr(`[runner] ${formatRunnerState(state)}\n`);
+      }
+    },
+    ...commandOptions.clientOptions,
+  });
+  commandOptions.onClient?.(client);
+  const unregister = CleanupRegistry.getInstance().register(() => client.stop());
+
+  try {
+    const result = await client.run();
+    if (result.kind === 'fatal') {
+      error(result.message);
+    }
+    return result;
+  } finally {
+    unregister();
+  }
+}

@@ -39,38 +39,42 @@ export const PROJECT_TABS: readonly TabDescriptor[] = [
   SCHEDULED_TAB,
 ];
 
+/**
+ * The tabs of the all-projects context. Settings is last, so that the Ctrl+N shortcuts of the
+ * other tabs do not change. Its sub-tabs there are Global, Projects, and Hosts.
+ */
+export const ALL_PROJECTS_TABS: readonly TabDescriptor[] = [...BASE_TABS, SETTINGS_TAB];
+
 export const baseTabSlugs = BASE_TABS.map((t) => t.slug);
 export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
+export const allProjectsTabSlugs = ALL_PROJECTS_TABS.map((t) => t.slug);
+
+/** The tabs of a project context: `all` or a numeric project ID. */
+export function tabsForProject(projectId: string): readonly TabDescriptor[] {
+  return projectId === 'all' ? ALL_PROJECTS_TABS : PROJECT_TABS;
+}
 
 /** True for a tab that the all-projects context does not have. */
 export function isProjectOnlyTab(slug: string): boolean {
-  return projectTabSlugs.includes(slug) && !baseTabSlugs.includes(slug);
+  return projectTabSlugs.includes(slug) && !allProjectsTabSlugs.includes(slug);
 }
 
 /**
  * Resolves the tab slug that Ctrl+`tabIndex` should navigate to for the given project
- * context. Returns undefined when the index is out of range, or when it would resolve
- * to Settings while viewing the all-projects context (Settings isn't valid there).
+ * context. Returns undefined when the index is out of range.
  */
 export function resolveTabSlugForIndex(projectId: string, tabIndex: number): string | undefined {
-  const tabSlugs = projectId === 'all' ? baseTabSlugs : projectTabSlugs;
-  const slug = tabSlugs[tabIndex - 1];
-  if (slug && !(projectId === 'all' && isProjectOnlyTab(slug))) {
-    return slug;
-  }
-  return undefined;
+  return tabsForProject(projectId)[tabIndex - 1]?.slug;
 }
 
 /**
  * Resolves which tab should remain active after a Ctrl+Shift+N project switch.
- * Falls back to 'sessions' when the current tab isn't a shared base tab (e.g. Settings,
- * which doesn't exist on other projects).
+ * Falls back to 'sessions' when the current tab is not in every context (for example
+ * Corrections). Settings is in every context: `/projects/all/settings` opens its Global
+ * sub-tab, and the settings of a project open its Project sub-tab.
  */
 export function resolvePreservedTabForProjectSwitch(currentTab: string): string {
-  if (currentTab === 'settings' || !baseTabSlugs.includes(currentTab)) {
-    return 'sessions';
-  }
-  return currentTab;
+  return allProjectsTabSlugs.includes(currentTab) ? currentTab : 'sessions';
 }
 
 /** The tabs in the bottom bar of a small screen. The other tabs go in its More menu. */
@@ -80,7 +84,7 @@ export function splitMobileTabs(projectId: string): {
   primary: TabDescriptor[];
   more: TabDescriptor[];
 } {
-  const tabs = projectId === 'all' ? BASE_TABS : PROJECT_TABS;
+  const tabs = tabsForProject(projectId);
   return {
     primary: tabs.filter((tab) => MOBILE_PRIMARY_SLUGS.includes(tab.slug)),
     more: tabs.filter((tab) => !MOBILE_PRIMARY_SLUGS.includes(tab.slug)),

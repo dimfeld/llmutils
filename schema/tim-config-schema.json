@@ -31,6 +31,33 @@
       "type": "string",
       "minLength": 1
     },
+    "runner": {
+      "description": "Machine-local settings for `tim runner`, which connects this machine to a tim server. It is used only in the global config. Set it with `tim runner configure`.",
+      "type": "object",
+      "properties": {
+        "serverUrl": {
+          "description": "WebSocket URL of the tim server, for example ws://server.tailnet:8123",
+          "type": "string",
+          "format": "uri"
+        },
+        "hostId": {
+          "description": "ID of this host, as registered on the server with `tim host add`",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "name": {
+          "description": "Display name of this host",
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "description": "Host token from `tim host add`",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "sync": {
       "description": "Deprecated. Node sync was removed. Move `sync.nodeId` to the top-level `nodeId`."
     },

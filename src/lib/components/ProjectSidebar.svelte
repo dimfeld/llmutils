@@ -23,13 +23,13 @@
     currentUsername: string;
   } = $props();
 
-  let currentTab = $derived.by(() => {
-    const parts = page.url.pathname.split('/');
-    return parts[3] ?? 'plans';
-  });
+  let pathParts = $derived(page.url.pathname.split('/'));
+  let currentTab = $derived(pathParts[3] ?? 'plans');
 
   let allProjectsTab = $derived(isProjectOnlyTab(currentTab) ? 'sessions' : currentTab);
-  let manageProjectsSelected = $derived(selectedProjectId === 'all' && currentTab === 'settings');
+  let manageProjectsSelected = $derived(
+    selectedProjectId === 'all' && currentTab === 'settings' && pathParts[4] === 'projects'
+  );
   let orderedProjects = $derived(getSidebarOrderedProjects(projects));
   let featuredProjects = $derived(orderedProjects.filter((p) => p.featured));
   let unfeaturedProjects = $derived(orderedProjects.filter((p) => !p.featured));
@@ -119,7 +119,7 @@
         {#snippet child({ props: triggerProps })}
           <a
             {...triggerProps}
-            href={projectUrl('all', 'settings')}
+            href={projectUrl('all', 'settings/projects')}
             class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground {manageProjectsSelected
               ? 'bg-muted text-foreground'
               : ''}"

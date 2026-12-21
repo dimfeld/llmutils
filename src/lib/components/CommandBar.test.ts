@@ -97,7 +97,8 @@ describe('command_bar_utils', () => {
   });
 
   test('omits project-scoped navigation items when projectId is all', () => {
-    expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('settings');
+    // Settings is in every context. In the all-projects context it opens the Global sub-tab.
+    expect(getNavigationItems('all', '').map((item) => item.slug)).toContain('settings');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('import');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('plans/new');
     expect(getNavigationItems('all', '').map((item) => item.slug)).not.toContain('triage');

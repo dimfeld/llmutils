@@ -499,9 +499,22 @@ describe('handleGlobalShortcuts', () => {
       expect(event.preventDefault).toHaveBeenCalledOnce();
     });
 
-    test('Ctrl+8 does nothing for all-projects (no settings tab)', () => {
+    test('Ctrl+8 reaches the Settings tab in the all-projects context', () => {
       let resolvedSlug: string | undefined = 'unset';
       const event = makeKeyEvent('Digit8', { ctrlKey: true });
+      handleGlobalShortcuts(event, {
+        navigateTab(tabIndex) {
+          resolvedSlug = resolveTabSlugForIndex('all', tabIndex);
+          return !!resolvedSlug;
+        },
+      });
+      expect(resolvedSlug).toBe('settings');
+      expect(event.preventDefault).toHaveBeenCalled();
+    });
+
+    test('Ctrl+9 does nothing for all-projects', () => {
+      let resolvedSlug: string | undefined = 'unset';
+      const event = makeKeyEvent('Digit9', { ctrlKey: true });
       handleGlobalShortcuts(event, {
         navigateTab(tabIndex) {
           resolvedSlug = resolveTabSlugForIndex('all', tabIndex);

@@ -1,38 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import * as fs from 'node:fs/promises';
-import * as path from 'node:path';
-import * as yaml from 'js-yaml';
-import { getTimConfigRoot } from '../../common/config_paths.js';
+import { readGlobalConfigFile, writeGlobalConfigFile } from '../global_config_file.js';
 import type { TimConfig } from '../configSchema.js';
-
-function globalConfigPath(): string {
-  return path.join(getTimConfigRoot(), 'config.yml');
-}
-async function readGlobalConfigFile(): Promise<Record<string, unknown>> {
-  const configPath = globalConfigPath();
-  try {
-    const content = await fs.readFile(configPath, 'utf-8');
-    const parsed = yaml.load(content);
-    if (parsed === null || parsed === undefined) {
-      return {};
-    }
-    if (typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error(`Global tim config must be a YAML object: ${configPath}`);
-    }
-    return parsed as Record<string, unknown>;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return {};
-    }
-    throw err;
-  }
-}
-
-async function writeGlobalConfigFile(config: Record<string, unknown>): Promise<void> {
-  const configPath = globalConfigPath();
-  await fs.mkdir(path.dirname(configPath), { recursive: true });
-  await fs.writeFile(configPath, yaml.dump(config), 'utf-8');
-}
 
 /** Returns the node ID of a raw config file. The config loader uses the same order. */
 function nodeIdFromFile(config: Record<string, unknown>): string | undefined {

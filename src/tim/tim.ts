@@ -1393,6 +1393,70 @@ projectCommand
     await handleProjectDeleteCommand(projectRef, options, command).catch(handleCommandError);
   });
 
+const runnerCommand = program
+  .command('runner')
+  .description('Connect this machine to a tim server as a remote host')
+  .action(async (_options, command) => {
+    const { handleRunnerCommand } = await import('./commands/runner.js');
+    const { RUNNER_FATAL_EXIT_CODE } = await import('./runner/client.js');
+    const result = await handleRunnerCommand(command.parent.opts()).catch(handleCommandError);
+    process.exit(result?.kind === 'fatal' ? RUNNER_FATAL_EXIT_CODE : 0);
+  });
+
+runnerCommand
+  .command('configure')
+  .description('Save the server URL, host ID, and host token in the global config')
+  .requiredOption('--server <url>', 'WebSocket URL of the tim server (ws:// or wss://)')
+  .requiredOption('--host-id <id>', 'Host ID from `tim host add`')
+  .requiredOption('--token <token>', 'Host token from `tim host add`')
+  .option('--name <name>', 'Display name of this host (default: the hostname)')
+  .action(async (options) => {
+    const { handleRunnerConfigureCommand } = await import('./commands/runner.js');
+    await handleRunnerConfigureCommand(options).catch(handleCommandError);
+  });
+
+const hostCommand = program
+  .command('host')
+  .description('Register and manage remote runner hosts (run on the server machine)');
+
+hostCommand
+  .command('add <name>')
+  .description('Register a runner host and print its token once')
+  .option('--host-id <id>', 'A readable, stable host ID (default: a random ID)')
+  .option('--ephemeral', 'Remove the host automatically after 24 hours offline')
+  .option('--server-url <url>', 'The URL that the runner uses to reach this server')
+  .action(async (name, options, command) => {
+    const { handleHostAddCommand } = await import('./commands/host.js');
+    await handleHostAddCommand(name, options, command.parent.parent.opts()).catch(
+      handleCommandError
+    );
+  });
+
+hostCommand
+  .command('list')
+  .description('List the registered hosts')
+  .action(async () => {
+    const { handleHostListCommand } = await import('./commands/host.js');
+    await handleHostListCommand().catch(handleCommandError);
+  });
+
+hostCommand
+  .command('revoke <hostId>')
+  .description('Revoke the token of a runner host')
+  .action(async (hostId) => {
+    const { handleHostRevokeCommand } = await import('./commands/host.js');
+    await handleHostRevokeCommand(hostId).catch(handleCommandError);
+  });
+
+hostCommand
+  .command('remove <hostId>')
+  .alias('rm')
+  .description('Remove a runner host')
+  .action(async (hostId) => {
+    const { handleHostRemoveCommand } = await import('./commands/host.js');
+    await handleHostRemoveCommand(hostId).catch(handleCommandError);
+  });
+
 const slackCommand = program.command('slack').description('Manage Slack review notifications');
 
 slackCommand

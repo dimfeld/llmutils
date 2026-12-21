@@ -189,6 +189,8 @@ export interface SessionManagerEvents {
   'inbox:updated': { projectIds: number[] };
   'boardflow:prep-finished': BoardflowPreparationFinishedEvent;
   'rate-limit:updated': { state: RateLimitState };
+  /** The state of a host changed (connection, report, error, revoke, or removal). */
+  'host:updated': { hostId: string };
 }
 
 type SessionEventName = keyof SessionManagerEvents;
@@ -223,6 +225,7 @@ const SESSION_EVENT_NAMES: SessionEventName[] = [
   'inbox:updated',
   'boardflow:prep-finished',
   'rate-limit:updated',
+  'host:updated',
 ];
 
 const NOTIFICATION_SEQ = 0;
@@ -1288,6 +1291,11 @@ export class SessionManager {
     }
 
     this.emit('inbox:updated', { projectIds });
+  }
+
+  /** Tell the web clients that the state of a host changed. */
+  emitHostUpdated(hostId: string): void {
+    this.emit('host:updated', { hostId });
   }
 
   /** Tell the web clients that the agent finished a Boardflow inbox preparation. */
