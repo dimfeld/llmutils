@@ -230,23 +230,6 @@ export async function spawnChatForPrProcess(
   });
 }
 
-export async function spawnTrunkChatProcess(
-  chatId: string,
-  cwd: string,
-  executor: string,
-  model?: string,
-  options: { initialPrompt?: string; title?: string } = {}
-): Promise<SpawnTargetProcessResult> {
-  return spawnProjectChatProcess({
-    chatId,
-    cwd,
-    executor,
-    model,
-    prompt: buildTrunkChatPrompt(options.initialPrompt),
-    title: options.title,
-  });
-}
-
 export interface ProjectChatLaunch {
   /** The web interface finds the session by this ID. */
   chatId: string;

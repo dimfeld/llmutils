@@ -15,6 +15,10 @@ import {
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
+import {
+  RunnerScheduledTaskRuns,
+  type RunnerScheduledTaskRunsOptions,
+} from '../runner/scheduled_task_runs.js';
 import { RunnerSetupHandler } from '../runner/setup_handler.js';
 import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
 
@@ -86,6 +90,8 @@ export interface RunnerCommandOptions {
   relayOptions?: Partial<Omit<SessionRelayOptions, 'send'>>;
   /** Only for tests: more launch handler options, for example a fake spawn. */
   launchOptions?: Partial<Omit<RunnerLaunchHandlerOptions, 'send' | 'db'>>;
+  /** Only for tests: more options for the scheduled task runs, for example a fake spawn. */
+  scheduledTaskOptions?: Partial<Omit<RunnerScheduledTaskRunsOptions, 'send'>>;
 }
 
 /**
@@ -106,9 +112,14 @@ export async function handleRunnerCommand(
     send: (message) => client?.sendRelayMessage(message) ?? false,
     ...commandOptions.relayOptions,
   });
+  const scheduledTaskRuns = new RunnerScheduledTaskRuns({
+    send: (message) => client?.sendRelayMessage(message) ?? false,
+    ...commandOptions.scheduledTaskOptions,
+  });
   const launchHandler = new RunnerLaunchHandler({
     db,
     send: (message) => client?.sendRelayMessage(message) ?? false,
+    startScheduledTaskRun: (spec) => scheduledTaskRuns.start(spec),
     ...commandOptions.launchOptions,
   });
   const setupHandler = new RunnerSetupHandler({
@@ -127,7 +138,11 @@ export async function handleRunnerCommand(
         writeStderr(`[runner] ${formatRunnerState(state)}\n`);
       }
     },
-    onWelcome: () => relay.handleWelcome(),
+    onWelcome: () => {
+      relay.handleWelcome();
+      scheduledTaskRuns.resendPending();
+    },
+    onScheduledTaskResultAck: (message) => scheduledTaskRuns.handleAck(message.runId),
     onSessionCommand: (message) => relay.handleSessionCommand(message),
     onImageRequest: (message) => {
       relay.handleImageRequest(message).catch((err: unknown) => {
@@ -161,16 +176,19 @@ export async function handleRunnerCommand(
   const unregister = CleanupRegistry.getInstance().register(() => {
     runnerClient.stop();
     relay.stop();
+    scheduledTaskRuns.stopWatching();
   });
 
   try {
     await relay.start();
+    scheduledTaskRuns.startWatching();
     const result = await runnerClient.run();
     if (result.kind === 'fatal') {
       error(result.message);
     }
     return result;
   } finally {
+    scheduledTaskRuns.stopWatching();
     relay.stop();
     unregister();
   }

@@ -76,6 +76,9 @@
       <p class="text-xs text-muted-foreground">
         Run {run.id}: <ScheduledTaskRunStatus {run} />
       </p>
+      {#if run.hostName !== null}
+        <p class="text-xs text-muted-foreground">Host: {run.hostName}</p>
+      {/if}
       {#if sessionId}
         <a
           class="text-xs underline"
@@ -130,14 +133,16 @@
     {#if run.resultCommand && run.status === 'completed'}
       <section class="flex max-w-4xl flex-col gap-2" aria-label="Result command">
         <h3 class="text-sm font-semibold text-foreground">Result command</h3>
-        <p class="text-xs text-muted-foreground">
-          {run.resultCommand.mode === 'automatic'
-            ? 'This command starts automatically after the run.'
-            : 'This command starts only when you select the button.'}
-          {#if run.resultCommand.startedAt}
-            Last start: {formatTime(run.resultCommand.startedAt)}.
-          {/if}
-        </p>
+        {#if run.resultCommand.unavailableReason === null}
+          <p class="text-xs text-muted-foreground">
+            {run.resultCommand.mode === 'automatic'
+              ? 'This command starts automatically after the run.'
+              : 'This command starts only when you select the button.'}
+            {#if run.resultCommand.startedAt}
+              Last start: {formatTime(run.resultCommand.startedAt)}.
+            {/if}
+          </p>
+        {/if}
         <ScheduledTaskResultCommand
           {projectId}
           {runId}

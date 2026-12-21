@@ -19,6 +19,7 @@ import { TriageBotRunner } from '$lib/server/triage_bot.js';
 import { CorrectRunner } from '$lib/server/correct.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
+import { RemoteScheduledTaskRuns } from '$lib/server/scheduled_task_remote_runs.js';
 import { ScheduledTaskRunner } from '$lib/server/scheduled_tasks.js';
 import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
@@ -301,6 +302,17 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
   hub.setSessionHandler(relay);
   const launchClient = new RemoteLaunchClient(hub);
   hub.setLaunchHandler(launchClient);
+  hub.setScheduledTaskHandler(
+    new RemoteScheduledTaskRuns(db, hub, {
+      onInboxChange: (projectId) => {
+        try {
+          getSessionManager().emitInboxUpdate([projectId]);
+        } catch {
+          // The session manager may not be initialized yet.
+        }
+      },
+    })
+  );
   hub.start();
   setRunnerHub(hub);
   setRemoteSessionRelay(relay);

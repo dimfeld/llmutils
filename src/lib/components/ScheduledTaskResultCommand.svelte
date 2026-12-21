@@ -57,19 +57,24 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-2 text-xs">
-  <Button
-    variant="outline"
-    size="xs"
-    disabled={starting || command.state === 'running'}
-    onclick={start}
-  >
-    {command.state === 'not_started' ? 'Run command' : 'Run command again'}
-  </Button>
+  {#if command.unavailableReason === null}
+    <Button
+      variant="outline"
+      size="xs"
+      disabled={starting || command.state === 'running'}
+      onclick={start}
+    >
+      {command.state === 'not_started' ? 'Run command' : 'Run command again'}
+    </Button>
+  {/if}
   <span role="status" class={display.class}>
     {display.label}{command.exitCode === null ? '' : ` (exit code ${command.exitCode})`}
   </span>
   <code class="min-w-0 break-all text-muted-foreground">{command.command}</code>
 </div>
+{#if command.unavailableReason !== null}
+  <p class="text-xs text-muted-foreground">{command.unavailableReason}</p>
+{/if}
 {#if startError ?? command.error}
   <p role="alert" class="text-xs whitespace-pre-wrap text-red-700 dark:text-red-400">
     {startError ?? command.error}

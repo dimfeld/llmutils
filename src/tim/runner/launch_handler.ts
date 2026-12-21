@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import { executeLaunch } from '../launch/launch_request.js';
+import { executeLaunch, type ExecuteLaunchOptions } from '../launch/launch_request.js';
 import { listDirectories } from '../launch/list_directories.js';
 import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
 import type {
@@ -21,6 +21,7 @@ export interface RunnerLaunchHandlerOptions {
   /** Replaces the real process start, for tests. */
   spawn?: SpawnDetachedTimProcess;
   now?: () => number;
+  startScheduledTaskRun?: ExecuteLaunchOptions['startScheduledTaskRun'];
 }
 
 interface LaunchEntry {
@@ -88,6 +89,7 @@ export class RunnerLaunchHandler {
       const result = await executeLaunch(message.launch, this.options.db, {
         spawn: this.options.spawn,
         logPrefix: '[runner]',
+        startScheduledTaskRun: this.options.startScheduledTaskRun,
       });
       if (result.success) {
         return {

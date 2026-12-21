@@ -27,6 +27,8 @@ import {
   type ImageResponseMessage,
   type LaunchResultMessage,
   type RunnerErrorCode,
+  type ScheduledTaskHeartbeatMessage,
+  type ScheduledTaskResultMessage,
   type ServerToRunnerMessage,
   type SessionClosedMessage,
   type SessionFrameMessage,
@@ -83,6 +85,14 @@ export interface RunnerLaunchResponseHandler {
   handleHostDisconnected(hostId: string): void;
   /** The host was revoked or removed. */
   handleHostRemoved(hostId: string): void;
+}
+
+/** Runner messages about the scheduled task runs on its host. */
+export type RunnerScheduledTaskMessage = ScheduledTaskHeartbeatMessage | ScheduledTaskResultMessage;
+
+export interface RunnerScheduledTaskHandler {
+  /** A message from the current, ready connection of a host. */
+  handleScheduledTaskMessage(hostId: string, message: RunnerScheduledTaskMessage): Promise<void>;
 }
 
 /** The result of the token check, before the WebSocket upgrade. */
@@ -143,6 +153,7 @@ export class RunnerHub {
   private serverHostId: string | null = null;
   private sessionHandler: RunnerSessionHandler | null = null;
   private launchHandler: RunnerLaunchResponseHandler | null = null;
+  private scheduledTaskHandler: RunnerScheduledTaskHandler | null = null;
 
   constructor(
     private readonly db: Database,
@@ -194,6 +205,10 @@ export class RunnerHub {
 
   setLaunchHandler(handler: RunnerLaunchResponseHandler | null): void {
     this.launchHandler = handler;
+  }
+
+  setScheduledTaskHandler(handler: RunnerScheduledTaskHandler | null): void {
+    this.scheduledTaskHandler = handler;
   }
 
   /**
@@ -352,6 +367,17 @@ export class RunnerHub {
           return;
         }
         this.launchHandler?.handleLaunchMessage(connection.hostId, message);
+        return;
+      case 'scheduled_task_heartbeat':
+      case 'scheduled_task_result':
+        if (this.connections.get(connection.hostId) !== connection) {
+          return;
+        }
+        this.scheduledTaskHandler
+          ?.handleScheduledTaskMessage(connection.hostId, message)
+          .catch((err: unknown) => {
+            console.warn(`[runner_hub] Could not handle "${message.type}"`, err);
+          });
         return;
     }
   }

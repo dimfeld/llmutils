@@ -2288,6 +2288,16 @@ scheduledTaskCommand
     ).catch(handleCommandError);
   });
 
+// `tim runner` starts this for a run on its host.
+scheduledTaskCommand
+  .command('agent-run', { hidden: true })
+  .requiredOption('--spec-file <file>', 'The launch spec from the server')
+  .requiredOption('--output <file>', 'Where to write how the agent ended')
+  .action(async (options) => {
+    const { handleScheduledTaskAgentRunCommand } = await import('./commands/scheduled_task_run.js');
+    await handleScheduledTaskAgentRunCommand(options).catch(handleCommandError);
+  });
+
 const prCommand = program.command('pr').description('GitHub PR commands');
 
 prCommand

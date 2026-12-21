@@ -27,6 +27,7 @@ describe('hooks.server init', () => {
         stop(): void {}
         setSessionHandler(): void {}
         setLaunchHandler(): void {}
+        setScheduledTaskHandler(): void {}
       },
     }));
     vi.doMock('$tim/sync/config.js', () => ({

@@ -246,6 +246,32 @@ describe('runner protocol', () => {
     });
   });
 
+  test('parses the messages of scheduled task runs', () => {
+    const runnerMessages: RunnerToServerMessage[] = [
+      { type: 'scheduled_task_heartbeat', runId: 7 },
+      { type: 'scheduled_task_result', runId: 7, ok: true, output: { summary: 'Done' } },
+      { type: 'scheduled_task_result', runId: 7, ok: false, error: 'x', reportedFailure: true },
+    ];
+    for (const message of runnerMessages) {
+      expect(parseRunnerToServerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+    const ack: ServerToRunnerMessage = { type: 'scheduled_task_result_ack', runId: 7 };
+    expect(parseServerToRunnerMessage(encodeRunnerMessage(ack))).toEqual({
+      kind: 'message',
+      message: ack,
+    });
+    for (const message of [
+      { type: 'scheduled_task_heartbeat' },
+      { type: 'scheduled_task_result', runId: '../7', ok: true },
+      { type: 'scheduled_task_result', runId: 7 },
+    ]) {
+      expect(parseRunnerToServerMessage(JSON.stringify(message)).kind).toBe('invalid');
+    }
+  });
+
   test('ignores extra fields in setup messages', () => {
     const inspect = { type: 'inspect_directory', requestId: 'r1', path: '/a' };
     expect(parseServerToRunnerMessage(JSON.stringify({ ...inspect, extra: 1 }))).toEqual({

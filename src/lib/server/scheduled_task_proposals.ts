@@ -21,7 +21,6 @@ import {
   type ScheduledTaskProposalRow,
   type ScheduledTaskProposalState,
 } from '$tim/db/scheduled_task.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { requireBoardflowApi } from '$tim/scheduled_tasks/boardflow.js';
 import {
   parseProposalPayload,
@@ -29,10 +28,11 @@ import {
   type ProposalType,
 } from '$tim/scheduled_tasks/proposals.js';
 
+import { launchChat } from './chat_launch.js';
 import { serverLaunchCwdOrThrow } from './launch_host.js';
-import { spawnTrunkChatProcess } from './plan_actions.js';
 import { launchAgent, launchGenerate } from './plan_launch.js';
 import { createPlanFromWeb } from './plan_metadata.js';
+import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
 
 /** The payload or the options from the user are not valid. Nothing was changed. */
 export class ProposalInputError extends Error {
@@ -147,18 +147,16 @@ const PROPOSAL_ACTIONS: { [T in ProposalType]: ProposalAction<T, any> } = {
       model: z.string().min(1).optional(),
     }),
     apply: async ({ db, projectId, payload, options }) => {
-      const cwd = getPrimaryWorkspacePath(db, projectId);
-      if (!cwd) {
-        throw new Error('This project has no primary workspace, so it cannot start a chat.');
-      }
-      const chatId = randomUUID();
-      const started = await spawnTrunkChatProcess(chatId, cwd, options.executor, options.model, {
-        initialPrompt: payload.prompt,
-        title: payload.title,
-      });
-      if (!started.success) {
-        throw new Error(started.error);
-      }
+      const { chatId } = await launchChat(
+        {
+          projectId,
+          executor: options.executor,
+          model: options.model,
+          initialPrompt: payload.prompt,
+          title: payload.title,
+        },
+        { db, hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() }
+      );
       return { result: { label: 'Chat', href: `/projects/${projectId}/sessions/chat/${chatId}` } };
     },
   }),

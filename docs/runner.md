@@ -193,7 +193,7 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 ### Protocol messages
 
-The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup). The protocol version stays 1.
+The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup), and those for scheduled tasks are in [Scheduled task runs](#scheduled-task-runs). The protocol version stays 1.
 
 | Message            | Direction        | Content                                                                                                                                          |
 | ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -253,16 +253,16 @@ An image that a remote session shows is in the image cache of the remote machine
 
 ## Launch
 
-The server can start a chat on a connected runner host. The web interface uses this for the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
+The server can start a chat or a [scheduled task run](#scheduled-task-runs) on a connected runner host. The web interface starts chats from the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
 
 - A **project chat** in the location of the project on the selected host. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
-Only project chats from the **New Chat** dialog and from the Triage tab can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). All other launches start only on the server. Most of them refuse or skip a project whose policy names a different host (see [Server-only launches](#server-only-launches)).
+Only project chats (from the **New Chat** dialog, from the Triage tab, and from the `chat` proposal of a scheduled task) and scheduled task runs can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). All other launches start only on the server. Most of them refuse or skip a project whose policy names a different host (see [Server-only launches](#server-only-launches)).
 
 ### Project locations and host policy
 
-The `hostPolicy` project setting controls where the chats of a project run (see [database.md](database.md#project-host-locations) for the stored value):
+The `hostPolicy` project setting controls where the chats and the scheduled task runs of a project run (see [database.md](database.md#project-host-locations) for the stored value):
 
 - `any` (the default): a launch without a host choice uses the server.
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
@@ -276,11 +276,11 @@ The server uses `selectLaunchHost()` (`src/lib/server/launch_host.ts`) to apply 
 
 When a runner reports a primary workspace for a remote-based repository ID that matches a server project, the server adds a `ready` location only if no location exists for that host. It ignores `local__` IDs and never changes an existing location.
 
-A runner can start a project that its local database does not know, because the launch contains the path and the project kind. The runner passes the repository ID of the server project to the chat process in `TIM_PROJECT_REPOSITORY_ID`. This links the session to the server project, also for a `local__` project. The chat also registers its trunk workspace under this ID, so the runner's database can get a project row with the `local__` ID of the server. The chat removes the variable from its environment at startup, so that child `tim` processes do not inherit it.
+A runner can start a project that its local database does not know, because the launch contains the path and the project kind. The runner passes the repository ID of the server project to the process of the chat or the scheduled task run in `TIM_PROJECT_REPOSITORY_ID`. This links the session to the server project, also for a `local__` project. The process also registers its trunk workspace under this ID, so the runner's database can get a project row with the `local__` ID of the server. The process removes the variable from its environment at startup, so that child `tim` processes do not inherit it.
 
 ### Server-only launches
 
-All launches except the project chats and directory chats above can run only on the server:
+All launches except the chats and the scheduled task runs above can run only on the server:
 
 - **User actions:** plan commands and plan chats, PR commands and PR chats, Boardflow inbox chats, corrections runs and reviews, triage runs, and the `plan` proposal of a scheduled task.
 - **Background runners:** automatic plan execution, the shepherd bot, draft preparation, scheduled triage and corrections runs, Boardflow inbox preparation and mention chats, and the Boardflow KB queue.
@@ -300,13 +300,16 @@ A `default` runner host also stops these launches, because the content or the ap
 - A background runner skips the project. Queued items stay pending and do not fail, so they continue when the project can launch on the server again. The runner logs a skip one time for each project and reason, not on each tick. Exception: a fix that a shepherd bot run already requested is rejected with the message.
 - Review guide comments and review commands are skipped with a log message. A Boardflow delegation imports the issue and then records the message as its error. The `import` action works for each project.
 
-Two launches do not check the policy: scheduled task runs, and the `chat` proposal of a scheduled task. They start in the primary workspace on the server.
-
 The helpers are in `src/lib/server/launch_host.ts`. All of them use `resolveServerLaunchCwd()`: `requireServerLaunchCwd()` for remote functions, `serverLaunchCwdOrThrow()` for server services, and `createServerLaunchSkipLogger()` for background runners. Do the check before you take a lock, claim an item, or write a row.
 
 ### Allowed commands only
 
-The `launch` field of `launch_request` is a launch spec (`chatLaunchSpecSchema` in `src/tim/launch/launch_request.ts`). It is a discriminated union on `kind`. The only kind now is `chat`, with `target`, `chatId`, `prompt`, `executor`, `model`, and `title`.
+The `launch` field of `launch_request` is a launch spec (`launchSpecSchema` in `src/tim/launch/launch_request.ts`). It is a discriminated union on `kind`:
+
+- `chat`: `target`, `chatId`, `prompt`, `executor`, `model`, and `title`.
+- `scheduled-task-run`: `runId`, `target` (the path and the project kind), `repositoryId`, and `agent` (the input of the agent, see [Scheduled task runs](#scheduled-task-runs)).
+
+These rules apply:
 
 - The spec has no argv, no shell text, and no arbitrary environment values. The runner builds the `tim chat` argv from the fields (`buildChatLaunchArgs()`) and builds the environment itself. For project targets, it sets the session repository ID from the validated `repositoryId` field.
 - The runner validates the spec. An unknown `kind`, an unknown executor, or a field that is not valid gives `launch_result` with `ok: false` and a clear error. No process starts. Extra fields have no effect.
@@ -314,18 +317,45 @@ The `launch` field of `launch_request` is a launch spec (`chatLaunchSpecSchema` 
 
 ### Request ID and retries
 
-The request ID of a launch is the chat ID. The runner keeps the request IDs of the last 10 minutes (`RunnerLaunchHandler`, `src/tim/runner/launch_handler.ts`). A request ID that is in progress or finished does not start a second process. The runner sends the same result again.
+The request ID of a launch is the chat ID, or `scheduled-task-run-<runId>` for a scheduled task run. The runner keeps the request IDs of the last 10 minutes (`RunnerLaunchHandler`, `src/tim/runner/launch_handler.ts`). A request ID that is in progress or finished does not start a second process. The runner sends the same result again.
 
 The server keeps each launch pending (`RemoteLaunchClient`, `src/lib/server/remote_launch.ts`):
 
-- When the host connection drops, the launch stays pending. When the runner connects again, the server sends the same `launch_request` again. The dedup on the runner makes sure that only one chat starts.
-- The server waits up to 60 seconds in total. Then the launch fails with "The host did not answer the launch request. The chat may have started on the host."
+- When the host connection drops, the launch stays pending. When the runner connects again, the server sends the same `launch_request` again. The dedup on the runner makes sure that only one process starts.
+- The server waits up to 60 seconds in total. Then the launch fails with "The host did not answer the launch request. The chat may have started on the host." (or "The run may have started ...").
 - When the host is removed or revoked, the launch fails at once.
 - The server refuses a launch on a host that is offline, revoked, or not registered, before it sends anything.
 
 ### Errors
 
 When the start fails on the host (project not on the host, directory missing, or `tim chat` exits early), `launch_result` has `ok: false` and the error. For an early exit, the error contains the startup log. The web interface shows the error as `Host <name>: <error>`.
+
+### Scheduled task runs
+
+A [scheduled task](scheduled-tasks.md#runs-on-a-runner-host) of a project whose policy names a runner host runs its agent on that host. The server creates the run and sends a `scheduled-task-run` launch. The runner starts the hidden command `tim scheduled-task agent-run --spec-file <file> --output <file>` in the location of the project. This command does only the agent part. It does not use the scheduled task tables.
+
+| Message                     | Direction        | Content                                                                                              |
+| --------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `scheduled_task_heartbeat`  | runner to server | `runId`. The process of the run is active. The runner sends it every 30 seconds.                     |
+| `scheduled_task_result`     | runner to server | `runId`, `ok`, and `output` (the content of the result file), or `error` and `reportedFailure`.      |
+| `scheduled_task_result_ack` | server to runner | `runId`. The server stored the result, or does not want it. The runner deletes the files of the run. |
+
+The runner keeps the state of each run in `runner/scheduled-task-runs/<runId>/` in the tim data directory:
+
+| File          | Content                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| `spec.json`   | The launch spec.                                                                                              |
+| `started-at`  | The start time in milliseconds. The time limits also apply after a restart of the runner.                     |
+| `pid`         | The process ID of the run. The process updates the time of this file every 30 seconds as its local heartbeat. |
+| `output.json` | How the agent ended. The process of the run writes it.                                                        |
+| `result.json` | The `scheduled_task_result` message. The runner writes it before it sends it, and keeps it until the ack.     |
+
+- **Detached process.** The run continues when the runner stops or loses its connection. A new runner process finds the active runs in these files.
+- **Checks.** The runner checks each run every 5 seconds. A process that exits without an output, or that does not start in 2 minutes, gives a failure result.
+- **Time limit.** After 2 hours, the runner stops the process and its agent, and sends a failure result. A later output does not replace this result. When the process sees that its run ended, it also stops itself. This is for a computer that was asleep.
+- **Process IDs.** The operating system can use an ID again. Thus the runner sends heartbeats for a process, and stops it, only when the time of the `pid` file is less than 3 minutes old. The server never stores the process ID of a runner host.
+- **Delivery.** The runner sends each result without an ack again after each `welcome`. The server stores a result only for a `running` run of the same host. It confirms all other results and ignores them. When the server cannot store a result, it sends no ack.
+- **A launch without an answer.** When the host does not answer the launch in 60 seconds, the server fails the run. When the run did start on the host, its result is then confirmed and ignored.
 
 ### Directory listing
 
@@ -383,7 +413,7 @@ The New Project page can create a project on a connected runner host. The server
 - **Adopted project:** a discovered project keeps its plans, its settings, and its server location, if it has one. The selected policy replaces an earlier policy; `any` removes it.
 - A directory in a repository, also a missing directory, uses the repository project. Its location is the Git root, and the host does not create the directory.
 
-A project that has no location on the server can run only project chats for now. All other launches are refused or skipped (see [Server-only launches](#server-only-launches)).
+A project that has no location on the server can run only project chats and scheduled tasks for now. All other launches are refused or skipped (see [Server-only launches](#server-only-launches)).
 
 ## Runner HTTP API and CLI
 
@@ -586,6 +616,7 @@ sudo loginctl enable-linger "$USER"
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
+- Scheduled task runs: `src/tim/runner/scheduled_task_runs.ts` and `scheduled_task_run_files.ts` (runner), `handleScheduledTaskAgentRunCommand()` in `src/tim/commands/scheduled_task_run.ts` (the process of the run), `src/lib/server/scheduled_task_remote_runs.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`

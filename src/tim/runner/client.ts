@@ -15,6 +15,7 @@ import {
   type RunnerErrorCode,
   type RunnerReport,
   type RunnerToServerMessage,
+  type ScheduledTaskResultAckMessage,
   type SessionCommandMessage,
 } from './protocol.js';
 
@@ -69,6 +70,7 @@ export interface RunnerClientOptions {
   onListDirectories?: (message: ListDirectoriesMessage) => void;
   onInspectDirectory?: (message: InspectDirectoryMessage) => void;
   onCloneRepository?: (message: CloneRepositoryMessage) => void;
+  onScheduledTaskResultAck?: (message: ScheduledTaskResultAckMessage) => void;
   /**
    * When the socket has more than this many bytes queued, `sendRelayMessage()` closes the
    * connection (close code `backpressure`) and the normal reconnect runs. Default 8 MB.
@@ -315,6 +317,9 @@ export class RunnerClient {
         return;
       case 'clone_repository':
         this.callListener(() => this.options.onCloneRepository?.(message));
+        return;
+      case 'scheduled_task_result_ack':
+        this.callListener(() => this.options.onScheduledTaskResultAck?.(message));
         return;
       case 'pong':
         this.lastPongAt = this.now();

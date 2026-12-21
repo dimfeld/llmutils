@@ -19,8 +19,9 @@ import {
   type ScheduledTaskRunRow,
   type StartScheduledTaskRunInput,
 } from '$tim/db/scheduled_task.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getProjectById } from '$tim/db/project.js';
 import { isProcessAlive } from '$tim/db/workspace_lock.js';
+import { buildScheduledTaskAgentInput } from '$tim/scheduled_tasks/agent_input.js';
 import {
   RESULT_COMMAND_KILL_DELAY_MS,
   RESULT_COMMAND_LOST_ERROR,
@@ -35,12 +36,21 @@ import {
 import { getNextRunAt } from '$tim/scheduled_tasks/schedule.js';
 
 import {
+  LaunchHostError,
+  selectLaunchHost,
+  type LaunchHostErrorCode,
+  type SelectedLaunchHost,
+} from './launch_host.js';
+import {
   interruptDeadRuns,
   PeriodicRunner,
   stopRunProcess,
   type PeriodicRunnerOptions,
 } from './periodic_runner.js';
 import { spawnScheduledTaskRunProcess, type SpawnTargetProcessResult } from './plan_actions.js';
+import type { RemoteLaunchClient } from './remote_launch.js';
+import type { RunnerHub } from './runner_hub.js';
+import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RUN_DURATION_MS = 2 * 60 * 60 * 1000;
@@ -59,23 +69,65 @@ export type StartScheduledTaskResult =
   | { status: 'started'; runId: number }
   /** A run of this or of a different scheduled task is active in the project. */
   | { status: 'run_active'; runId: number }
-  | { status: 'no_primary_workspace' };
+  | { status: 'no_primary_workspace' }
+  /** The host of the policy cannot start the run now. `message` is for the user. */
+  | { status: 'host_unavailable'; code: LaunchHostErrorCode; message: string };
+
+/** The connection to the runner hosts. Null before the server created it. */
+export interface ScheduledTaskRemote {
+  hub: RunnerHub | null;
+  remoteLaunchClient: RemoteLaunchClient | null;
+}
+
+/** How to start the process of a run, on the server or on a runner host. */
+interface StartRunDependencies {
+  spawn: ScheduledTaskSpawn;
+  remote: ScheduledTaskRemote;
+}
+
+function getCurrentRemote(): ScheduledTaskRemote {
+  return { hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() };
+}
+
+function selectRunHost(
+  db: Database,
+  { hub, remoteLaunchClient }: ScheduledTaskRemote,
+  projectId: number
+): SelectedLaunchHost {
+  const selected = selectLaunchHost(db, hub, { projectId });
+  if (selected.kind === 'runner' && !remoteLaunchClient) {
+    throw new LaunchHostError(`Host ${selected.host!.name} is offline.`, 'host_offline');
+  }
+  return selected;
+}
 
 /**
- * Create a run and start its process in the primary workspace, where the process gets an auto
- * workspace for the agent. When the process cannot start, the run fails and the error is thrown.
+ * Create a run and start its process on the host of the project. On the server, this is in the
+ * primary workspace, where the process gets an auto workspace for the agent. When the process
+ * cannot start, the run fails and the error is thrown.
  */
 async function startRun(
   db: Database,
   scheduledTask: ScheduledTaskRow,
   input: Omit<StartScheduledTaskRunInput, 'scheduledTaskId'>,
-  spawn: ScheduledTaskSpawn
+  { spawn, remote }: StartRunDependencies
 ): Promise<StartScheduledTaskResult> {
-  const cwd = getPrimaryWorkspacePath(db, scheduledTask.project_id);
-  if (!cwd) {
-    return { status: 'no_primary_workspace' };
+  let selected: SelectedLaunchHost;
+  try {
+    selected = selectRunHost(db, remote, scheduledTask.project_id);
+  } catch (err) {
+    if (!(err instanceof LaunchHostError)) throw err;
+    // `setupAvailable` is only true for a runner host.
+    return err.code === 'project_not_on_host' && !err.setupAvailable
+      ? { status: 'no_primary_workspace' }
+      : { status: 'host_unavailable', code: err.code, message: err.message };
   }
-  const started = startScheduledTaskRun(db, { ...input, scheduledTaskId: scheduledTask.id });
+  const isRemote = selected.kind === 'runner';
+  const started = startScheduledTaskRun(db, {
+    ...input,
+    scheduledTaskId: scheduledTask.id,
+    ...(isRemote && { hostId: selected.host!.host_id }),
+  });
   if (started.status === 'run_active') {
     return { status: 'run_active', runId: started.activeRun.id };
   }
@@ -83,16 +135,38 @@ async function startRun(
   const { run } = started;
   let result: SpawnTargetProcessResult;
   try {
-    result = await spawn({ scheduledTaskId: scheduledTask.id, runId: run.id }, cwd);
+    result = isRemote
+      ? await launchRemoteRun(db, run, selected, remote.remoteLaunchClient!)
+      : await spawn({ scheduledTaskId: scheduledTask.id, runId: run.id }, selected.path);
   } catch (err) {
     result = { success: false, error: err instanceof Error ? err.message : String(err) };
   }
   if (!result.success) {
-    // This changes nothing when the process recorded its own error before it stopped.
+    // This changes nothing when the run already ended, for example because the process recorded its
+    // own error before it stopped.
     failRun(db, run, result.error);
     throw new Error(result.error);
   }
   return { status: 'started', runId: run.id };
+}
+
+/** Send the agent part of a run to a runner host. The host sends the result back later. */
+async function launchRemoteRun(
+  db: Database,
+  run: ScheduledTaskRunRow,
+  { host, path, projectKind }: SelectedLaunchHost,
+  client: RemoteLaunchClient
+): Promise<SpawnTargetProcessResult> {
+  const result = await client.requestLaunch(host!.host_id, {
+    kind: 'scheduled-task-run',
+    runId: run.id,
+    target: { path, projectKind },
+    repositoryId: getProjectById(db, run.project_id)!.repository_id,
+    agent: await buildScheduledTaskAgentInput(db, run),
+  });
+  return result.ok
+    ? { success: true }
+    : { success: false, error: `Host ${host!.name}: ${result.error}` };
 }
 
 function failRun(db: Database, run: ScheduledTaskRunRow, error: string): void {
@@ -106,30 +180,47 @@ function failRun(db: Database, run: ScheduledTaskRunRow, error: string): void {
 export async function startScheduledTaskManually(
   db: Database,
   scheduledTaskId: number,
-  spawn: ScheduledTaskSpawn = spawnScheduledTaskRunProcess
+  spawn: ScheduledTaskSpawn = spawnScheduledTaskRunProcess,
+  remote: ScheduledTaskRemote = getCurrentRemote()
 ): Promise<StartScheduledTaskResult> {
   const scheduledTask = getScheduledTask(db, scheduledTaskId);
   if (!scheduledTask) {
     throw new Error(`Scheduled task ${scheduledTaskId} not found`);
   }
-  return startRun(db, scheduledTask, { reason: 'manual' }, spawn);
+  return startRun(db, scheduledTask, { reason: 'manual' }, { spawn, remote });
+}
+
+export const REMOTE_RESULT_COMMAND_ERROR =
+  'Result commands of runs on a runner host are not supported yet.';
+
+export class RemoteResultCommandError extends Error {
+  constructor() {
+    super(REMOTE_RESULT_COMMAND_ERROR);
+    this.name = 'RemoteResultCommandError';
+  }
 }
 
 /**
  * Start the result command of a completed run for the user, also when it ran before. The command
  * runs in this process. Returns null when it cannot start now, because it is running or because the
- * run has no result or no command. `ended` resolves after its result is stored.
+ * run has no result or no command. `ended` resolves after its result is stored. Throws
+ * `RemoteResultCommandError` for a run on a runner host.
  */
 export function startResultCommandManually(
   db: Database,
   runId: number
 ): { ended: Promise<void> } | null {
+  if (getScheduledTaskRun(db, runId)?.host_id) {
+    throw new RemoteResultCommandError();
+  }
   const run = startScheduledTaskResultCommand(db, runId, process.pid);
   return run && { ended: runResultCommandManually(db, run) };
 }
 
 export interface ScheduledTaskRunnerOptions extends PeriodicRunnerOptions {
   spawn?: ScheduledTaskSpawn;
+  /** Default: the current connection of the server, which can start later than this runner. */
+  remote?: ScheduledTaskRemote;
   isProcessAlive?: (pid: number) => boolean;
   killProcess?: (pid: number) => void;
   /** Called with the projects whose runs ended, or whose proposals are pending again. */
@@ -145,6 +236,8 @@ export class ScheduledTaskRunner extends PeriodicRunner {
   /** The newest run that the runner knows. Null until the first tick. */
   private lastRunId: number | null = null;
   private lastCleanupAt: Date | null = null;
+  /** The last logged reason why a due scheduled task did not start, by scheduled task ID. */
+  private readonly loggedSkips = new Map<number, string>();
 
   constructor(
     private readonly db: Database,
@@ -229,7 +322,8 @@ export class ScheduledTaskRunner extends PeriodicRunner {
 
   /**
    * A scheduled task stays due while a different run is active in its project, or while the project
-   * has no primary workspace. It then does one late run, whatever the number of missed times.
+   * has no primary workspace, or while its host is not available. It then does one late run,
+   * whatever the number of missed times.
    */
   private async startDueRuns(): Promise<void> {
     for (const scheduledTask of listDueScheduledTasks(this.db, this.now())) {
@@ -245,21 +339,44 @@ export class ScheduledTaskRunner extends PeriodicRunner {
   }
 
   private async startDueRun(scheduledTask: ScheduledTaskRow): Promise<void> {
-    const spawn = this.options.spawn ?? spawnScheduledTaskRunProcess;
     let nextRunAt: Date;
     try {
       nextRunAt = getNextRunAt(scheduledTask, this.now());
     } catch (err) {
       // For example, the time zone does not exist any more. The failed run shows this to the user.
-      // Without a next time, it occurs only once.
-      const error = `Could not calculate the next time: ${(err as Error).message}`;
-      await startRun(this.db, scheduledTask, { reason: 'schedule', nextRunAt: null }, async () => ({
-        success: false,
-        error,
-      }));
+      // Without a next time, it occurs only once. No process starts, so the host is not important.
+      const started = startScheduledTaskRun(this.db, {
+        scheduledTaskId: scheduledTask.id,
+        reason: 'schedule',
+        nextRunAt: null,
+      });
+      if (started.status === 'started') {
+        const error = `Could not calculate the next time: ${(err as Error).message}`;
+        failRun(this.db, started.run, error);
+        throw new Error(error, { cause: err });
+      }
       return;
     }
-    await startRun(this.db, scheduledTask, { reason: 'schedule', nextRunAt }, spawn);
+    const result = await startRun(
+      this.db,
+      scheduledTask,
+      { reason: 'schedule', nextRunAt },
+      {
+        spawn: this.options.spawn ?? spawnScheduledTaskRunProcess,
+        remote: this.options.remote ?? getCurrentRemote(),
+      }
+    );
+    this.logSkip(scheduledTask.id, result.status === 'host_unavailable' ? result.message : null);
+  }
+
+  /** The scheduled task is due on each tick, so log each reason only once. */
+  private logSkip(scheduledTaskId: number, reason: string | null): void {
+    if (reason === null) {
+      this.loggedSkips.delete(scheduledTaskId);
+    } else if (this.loggedSkips.get(scheduledTaskId) !== reason) {
+      this.loggedSkips.set(scheduledTaskId, reason);
+      console.info(`[scheduled_tasks] Scheduled task ${scheduledTaskId} stays due: ${reason}`);
+    }
   }
 
   private reportEndedRuns(): void {

@@ -1,10 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import * as z from 'zod/v4';
 
 import { CleanupRegistry } from '../../common/cleanup_registry.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
-import { log, warn } from '../../logging.js';
+import { error as logError, log, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
@@ -12,36 +13,37 @@ import {
   completeScheduledTaskRun,
   failScheduledTaskRun,
   getActiveScheduledTaskRun,
-  getLastCompletedScheduledTaskRun,
   getScheduledTask,
   getScheduledTaskRun,
   heartbeatScheduledTaskRun,
-  listEarlierScheduledTaskProposals,
   startScheduledTaskRun,
   type ScheduledTaskInboxItemInput,
   type ScheduledTaskRow,
   type ScheduledTaskRunRow,
 } from '../db/scheduled_task.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
+import { getProjectById } from '../db/project.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
-import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
-import { createExecutor } from '../executors/index.js';
-import type { Executor, ExecutorOutput } from '../executors/types.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
-import { TMP_DIR } from '../plan_materialize.js';
+import {
+  scheduledTaskRunLaunchSpecSchema,
+  type ScheduledTaskRunLaunchSpec,
+} from '../launch/launch_request.js';
+import { getRunnerPolicyHost } from '../projects/host_policy.js';
 import { getDeadRunReason } from '../run_liveness.js';
-import { loadBoardflowLists, type BoardflowLists } from '../scheduled_tasks/boardflow.js';
 import {
-  parseScheduledTaskOutput,
-  type ScheduledTaskOutput,
-  type ScheduledTaskOutputContract,
-  type ScheduledTaskOutputResult,
-} from '../scheduled_tasks/output.js';
+  readFileIfExists,
+  RUN_FILES,
+  writeFileAtomically,
+  type ScheduledTaskRunOutcome,
+} from '../runner/scheduled_task_run_files.js';
+import { buildScheduledTaskAgentInput } from '../scheduled_tasks/agent_input.js';
 import {
-  buildScheduledTaskCorrectionPrompt,
-  buildScheduledTaskPrompt,
-} from '../scheduled_tasks/prompt.js';
-import { getProposalTypeDefinition } from '../scheduled_tasks/proposals.js';
+  ReportedFailureError,
+  runScheduledTaskAgent,
+  type ScheduledTaskAgentDependencies,
+} from '../scheduled_tasks/agent_run.js';
+import { toResultFileContent } from '../scheduled_tasks/output.js';
 import { runResultCommand } from '../scheduled_tasks/result_command.js';
 import {
   buildErrorNotice,
@@ -50,49 +52,8 @@ import {
   notifyUser,
 } from '../scheduled_tasks/run_notice.js';
 import { getScheduledTaskRunPath } from '../scheduled_tasks/run_path.js';
-import { touchWorkspaceInfo } from '../workspace/workspace_info.js';
-import { setupTrunkWorkspace } from '../workspace/workspace_setup.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
-const RECENT_PROPOSALS_MS = 30 * 24 * 60 * 60 * 1000;
-
-/** The parts of a run that tests replace. */
-export interface ScheduledTaskRunDependencies {
-  setupWorkspace: typeof setupTrunkWorkspace;
-  createExecutor: (
-    run: ScheduledTaskRunRow,
-    baseDir: string,
-    config: TimConfig
-  ) => Pick<Executor, 'execute'>;
-}
-
-const DEFAULT_DEPENDENCIES: ScheduledTaskRunDependencies = {
-  setupWorkspace: setupTrunkWorkspace,
-  createExecutor: createRunExecutor,
-};
-
-function createRunExecutor(
-  run: ScheduledTaskRunRow,
-  baseDir: string,
-  config: TimConfig
-): Pick<Executor, 'execute'> {
-  // Not `buildExecutorAndLog()`, which exits the process after an error.
-  const result = createExecutor(
-    run.executor,
-    {},
-    {
-      baseDir,
-      model: run.model ?? undefined,
-      noninteractive: true,
-      timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(config, baseDir),
-    },
-    config
-  );
-  if (!('executor' in result) || !result.executor) {
-    throw new Error(result.error);
-  }
-  return result.executor;
-}
 
 /** Use the run that the web server made for this scheduled task. */
 export function getPreparedRun(
@@ -113,6 +74,15 @@ export function getPreparedRun(
 /** Create a manual run. Throws when a different run is active in the project. */
 export function startManualRun(db: Database, scheduledTask: ScheduledTaskRow): ScheduledTaskRunRow {
   const projectId = scheduledTask.project_id;
+  const runnerHost = getRunnerPolicyHost(db, projectId);
+  if (runnerHost) {
+    // Only the web server has the connection to the runner hosts.
+    const project = getProjectById(db, projectId);
+    throw new Error(
+      `Project ${project?.name || project?.repository_id} runs on host ${runnerHost.name}. ` +
+        'Use Run now in the web interface.'
+    );
+  }
   if (!getPrimaryWorkspacePath(db, projectId)) {
     throw new Error(`Project ${projectId} does not have a primary workspace`);
   }
@@ -141,7 +111,7 @@ export function startManualRun(db: Database, scheduledTask: ScheduledTaskRow): S
 export async function executeScheduledTaskRun(
   run: ScheduledTaskRunRow,
   configPath?: string,
-  dependencies: ScheduledTaskRunDependencies = DEFAULT_DEPENDENCIES
+  dependencies?: ScheduledTaskAgentDependencies
 ): Promise<void> {
   const db = getDatabase();
   // A signal stops the process without the `catch` block.
@@ -199,7 +169,7 @@ async function runSession(
   run: ScheduledTaskRunRow,
   cwd: string,
   config: TimConfig,
-  { setupWorkspace, createExecutor: createAgent }: ScheduledTaskRunDependencies
+  dependencies: ScheduledTaskAgentDependencies | undefined
 ): Promise<SessionEnd> {
   return runWithHeadlessAdapterIfEnabled({
     enabled: !isTunnelActive(),
@@ -210,17 +180,11 @@ async function runSession(
       returnTo: getScheduledTaskRunPath(run.project_id, run.id),
     },
     callback: async () => {
-      const baseDir = await setupWorkspace(cwd, config, 'tim scheduled-task run', {
-        nonInteractive: true,
+      const input = await buildScheduledTaskAgentInput(db, run);
+      const output = await runScheduledTaskAgent(input, cwd, config, {
+        projectKind: 'repository',
+        dependencies,
       });
-      try {
-        touchWorkspaceInfo(baseDir);
-      } catch (err) {
-        warn(`Could not update the last used time of the workspace: ${err as Error}`);
-      }
-
-      log(`Running scheduled task ${run.scheduled_task_id} with ${run.executor}`);
-      const output = await runAgent(db, run, baseDir, () => createAgent(run, baseDir, config));
       const inboxItem = buildResultNotice(db, run, output);
       const hasCommand = run.result_command !== null && run.result_command_mode === 'automatic';
       const commandPid = hasCommand ? process.pid : undefined;
@@ -248,115 +212,6 @@ async function runSession(
   });
 }
 
-/** Get a valid result from the agent, with at most one correction. */
-async function runAgent(
-  db: Database,
-  run: ScheduledTaskRunRow,
-  baseDir: string,
-  createAgent: () => Pick<Executor, 'execute'>
-): Promise<ScheduledTaskOutput> {
-  const contract: ScheduledTaskOutputContract = {
-    proposalTypes: run.proposal_types,
-    outputSchema: run.output_schema,
-  };
-  const resultPath = path.join(baseDir, TMP_DIR, `scheduled-task-result-${run.id}.json`);
-  const execute = async (prompt: string): Promise<ExecutorOutput | void> =>
-    createAgent().execute(prompt, {
-      planId: `scheduled-task-${run.id}`,
-      planTitle: 'Scheduled task',
-      captureOutput: 'result',
-      executionMode: 'bare',
-    });
-
-  const boardflow = await loadPromptLists(run);
-
-  await fs.mkdir(path.dirname(resultPath), { recursive: true });
-  await fs.rm(resultPath, { force: true });
-  try {
-    const firstOutput = await execute(
-      buildScheduledTaskPrompt({
-        ...contract,
-        boardflow,
-        prompt: run.prompt,
-        resultPath,
-        lastCompletedRun: getLastCompletedScheduledTaskRun(db, run.scheduled_task_id),
-        earlierProposals: listEarlierScheduledTaskProposals(
-          db,
-          run.scheduled_task_id,
-          new Date(Date.now() - RECENT_PROPOSALS_MS)
-        ),
-      })
-    );
-    const first = await readResult(resultPath, contract);
-    if (first.ok) {
-      // A valid file is the result, also when the last message looks like a failure report. The
-      // executors find a line such as "FAILED: test name", which a report about tests can have.
-      return first.output;
-    }
-    throwIfFailed(firstOutput);
-
-    warn(`The result file is not valid:\n${first.errors.join('\n')}\nAsking for one correction.`);
-    const secondOutput = await execute(
-      buildScheduledTaskCorrectionPrompt({
-        ...contract,
-        boardflow,
-        resultPath,
-        errors: first.errors,
-        firstOutput: firstOutput?.content ?? '',
-      })
-    );
-    const second = await readResult(resultPath, contract);
-    if (second.ok) {
-      return second.output;
-    }
-    throwIfFailed(secondOutput);
-    throw new Error(
-      `The agent did not write a valid result, also after one correction:\n${second.errors.join('\n')}`
-    );
-  } finally {
-    await fs.rm(resultPath, { force: true });
-  }
-}
-
-/** A run also continues without the lists. The user can then select the project and the person. */
-async function loadPromptLists(run: ScheduledTaskRunRow): Promise<BoardflowLists | null> {
-  if (!run.proposal_types.some((type) => getProposalTypeDefinition(type).needsBoardflow)) {
-    return null;
-  }
-  try {
-    return await loadBoardflowLists(run.project_id);
-  } catch (err) {
-    warn(
-      `The agent gets no lists from Boardflow: ${err instanceof Error ? err.message : String(err)}`
-    );
-    return null;
-  }
-}
-
-async function readResult(
-  resultPath: string,
-  contract: ScheduledTaskOutputContract
-): Promise<ScheduledTaskOutputResult> {
-  let text: string;
-  try {
-    text = await fs.readFile(resultPath, 'utf8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { ok: false, errors: ['The result file does not exist'] };
-    }
-    throw err;
-  }
-  return parseScheduledTaskOutput(text, contract);
-}
-
-function throwIfFailed(output: ExecutorOutput | void): void {
-  if (output?.success === false) {
-    throw new Error(
-      `The agent reported a failure: ${output.failureDetails?.problems ?? output.content}`
-    );
-  }
-}
-
 /** Returns the stored inbox item, or undefined when the run had already ended. */
 async function failRun(
   db: Database,
@@ -374,5 +229,113 @@ async function failRun(
     // Keep the original error. The web server interrupts a run whose process is gone.
     warn(`Could not mark run ${run.id} as failed: ${err as Error}`);
     return undefined;
+  }
+}
+
+export interface ScheduledTaskAgentRunOptions {
+  specFile: string;
+  output: string;
+}
+
+/**
+ * The process of a run on a runner host. It does only the agent part, and writes how it ended to
+ * the output file for `tim runner`. The server has all the data of the run, so this must not use the
+ * scheduled task tables. `dependencies` is replaced in tests.
+ */
+export async function handleScheduledTaskAgentRunCommand(
+  options: ScheduledTaskAgentRunOptions,
+  dependencies?: ScheduledTaskAgentDependencies
+): Promise<void> {
+  const spec = await readRunSpec(options.specFile);
+  const runDir = path.dirname(options.output);
+  const pidPath = path.join(runDir, RUN_FILES.pid);
+  writeFileAtomically(pidPath, String(process.pid));
+  const heartbeat = setInterval(() => void updateRunFiles(runDir, pidPath), HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
+  try {
+    const outcome = await runWithHeadlessAdapterIfEnabled({
+      enabled: !isTunnelActive(),
+      command: 'scheduled-task',
+      interactive: false,
+      sessionInfo: {
+        customTitle: spec.agent.title,
+        returnTo: getScheduledTaskRunPath(spec.agent.projectId, spec.runId),
+      },
+      callback: () => runAgentForServer(spec, dependencies),
+    });
+    writeFileAtomically(options.output, JSON.stringify(outcome));
+  } finally {
+    clearInterval(heartbeat);
+  }
+}
+
+async function readRunSpec(specFile: string): Promise<ScheduledTaskRunLaunchSpec> {
+  const text = await fs.readFile(specFile, 'utf8');
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`The spec file ${specFile} is not valid JSON: ${(err as Error).message}`);
+  }
+  const parsed = scheduledTaskRunLaunchSpecSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new Error(`The spec file ${specFile} is not valid: ${z.prettifyError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+/** An error is a usual end of the run. The runner sends it to the server. */
+async function runAgentForServer(
+  { target, agent }: ScheduledTaskRunLaunchSpec,
+  dependencies: ScheduledTaskAgentDependencies | undefined
+): Promise<ScheduledTaskRunOutcome> {
+  try {
+    const config = await loadEffectiveConfig(undefined, { cwd: target.path });
+    const output = await runScheduledTaskAgent(agent, target.path, config, {
+      projectKind: target.projectKind,
+      dependencies,
+    });
+    log(`\n${output.summary}\n\nRun ${agent.runId} completed`);
+    return { ok: true, output: toResultFileContent(output) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logError(`Run ${agent.runId} failed: ${message}`);
+    return {
+      ok: false,
+      error: message,
+      ...(err instanceof ReportedFailureError && { reportedFailure: true }),
+    };
+  }
+}
+
+/**
+ * Show the runner that this process is active. When the runner already ended the run, for example
+ * after the computer was asleep for hours, nobody wants the result, so stop the agent.
+ */
+async function updateRunFiles(runDir: string, pidPath: string): Promise<void> {
+  try {
+    if (readFileIfExists(path.join(runDir, RUN_FILES.result)) === null) {
+      const now = new Date();
+      await fs.utimes(pidPath, now, now);
+      return;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      warn(`Heartbeat failed: ${err as Error}`);
+      return;
+    }
+    // The server confirmed the end, and the runner deleted the files.
+  }
+  warn('The runner already ended this run, so the agent stops now.');
+  stopOwnProcessGroup();
+}
+
+/** Stop this process with its agent. The daemon launcher made this process a group leader. */
+function stopOwnProcessGroup(): void {
+  try {
+    process.kill(-process.pid, 'SIGTERM');
+  } catch {
+    // Not a group leader, for example when the user started the command in a terminal.
+    process.kill(process.pid, 'SIGTERM');
   }
 }

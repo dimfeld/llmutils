@@ -14,11 +14,14 @@ import {
   ProposalNotPendingError,
 } from '$lib/server/scheduled_task_proposals.js';
 import {
+  REMOTE_RESULT_COMMAND_ERROR,
+  RemoteResultCommandError,
   startResultCommandManually,
   startScheduledTaskManually,
 } from '$lib/server/scheduled_tasks.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { getProjectDisplayName } from '$common/project_display.js';
+import { getHost } from '$tim/db/host.js';
 import { getProjectById, getProjectNameUsername } from '$tim/db/project.js';
 import {
   countUndecidedScheduledTaskProposals,
@@ -42,6 +45,7 @@ import {
   type ScheduledTaskRunStatus,
 } from '$tim/db/scheduled_task.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getRunnerPolicyHost } from '$tim/projects/host_policy.js';
 import {
   hasBoardflowCredentials,
   loadBoardflowLists,
@@ -125,6 +129,8 @@ export interface ScheduledTaskSummary {
 
 export interface ScheduledTaskOverview {
   hasPrimaryWorkspace: boolean;
+  /** The name of the runner host where the project runs, or null for the server. */
+  runnerHost: string | null;
   /** Without credentials, the user cannot select the Boardflow proposal types. */
   hasBoardflow: boolean;
   /** The active run of the project. Only one scheduled task can run at a time. */
@@ -143,11 +149,15 @@ export interface ScheduledTaskResultCommandView {
   output: string | null;
   /** Why the command has no usual end, such as a time limit. */
   error: string | null;
+  /** Why the command cannot start for this run, or null when it can. */
+  unavailableReason: string | null;
 }
 
 export interface ScheduledTaskRunDetail extends ScheduledTaskRunSummary {
   scheduledTaskId: number;
   scheduledTaskName: string;
+  /** The name of the runner host of the run, or null for the server. */
+  hostName: string | null;
   summary: string | null;
   nothingToReport: boolean;
   /** The custom data, or null. */
@@ -250,6 +260,7 @@ function toResultCommandView(run: ScheduledTaskRunRow): ScheduledTaskResultComma
       exitCode: run.command_exit_code,
       output: run.command_output,
       error: run.command_error,
+      unavailableReason: run.host_id === null ? null : REMOTE_RESULT_COMMAND_ERROR,
     }
   );
 }
@@ -293,6 +304,7 @@ export const getScheduledTasks = query(
     const activeRun = getActiveScheduledTaskRun(db, projectId);
     return {
       hasPrimaryWorkspace: getPrimaryWorkspacePath(db, projectId) !== null,
+      runnerHost: getRunnerPolicyHost(db, projectId)?.name ?? null,
       hasBoardflow: await hasBoardflowCredentials(projectId),
       activeRun: activeRun && { id: activeRun.id, scheduledTaskId: activeRun.scheduled_task_id },
       scheduledTasks: listScheduledTasks(db, projectId).map((row) => toSummary(db, row)),
@@ -322,6 +334,8 @@ export const getScheduledTaskRunDetail = query(
       ...toRunSummary(run),
       scheduledTaskId: run.scheduled_task_id,
       scheduledTaskName: getScheduledTask(db, run.scheduled_task_id)!.name,
+      // The user can remove a host, but its runs stay.
+      hostName: run.host_id && (getHost(db, run.host_id)?.name ?? run.host_id),
       summary: run.summary,
       nothingToReport: run.nothing_to_report,
       data: run.data,
@@ -408,6 +422,9 @@ export const runScheduledTask = command(
     }
     if (result.status === 'no_primary_workspace') {
       error(409, 'This project has no primary workspace, so it cannot run scheduled tasks.');
+    }
+    if (result.status === 'host_unavailable') {
+      error(409, result.message);
     }
     return { runId: result.runId };
   }
@@ -534,7 +551,13 @@ export const runScheduledTaskResultCommand = command(
     if (getScheduledTaskRun(db, runId)?.project_id !== projectId) {
       error(404, 'Run not found');
     }
-    const started = startResultCommandManually(db, runId);
+    let started: ReturnType<typeof startResultCommandManually>;
+    try {
+      started = startResultCommandManually(db, runId);
+    } catch (err) {
+      if (err instanceof RemoteResultCommandError) error(409, err.message);
+      throw err;
+    }
     if (!started) {
       error(409, 'The result command cannot start now. It is possibly running.');
     }

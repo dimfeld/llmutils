@@ -71,6 +71,7 @@ function overview(
 ): ScheduledTaskOverview {
   return {
     hasPrimaryWorkspace: true,
+    runnerHost: null,
     hasBoardflow: false,
     activeRun: null,
     scheduledTasks,
@@ -316,6 +317,14 @@ describe('Scheduled page', () => {
     renderPage();
     await expect.element(page.getByText(/has no primary workspace/)).toBeVisible();
     await expect.element(runButton).toBeDisabled();
+  });
+
+  test('can run on a runner host without a primary workspace', async () => {
+    state.overview.set(overview([task()], { hasPrimaryWorkspace: false, runnerHost: 'Laptop' }));
+    renderPage();
+    await expect.element(page.getByText(/runs on host Laptop/)).toBeVisible();
+    await expect.element(runButton).toBeEnabled();
+    expect(page.getByText(/has no primary workspace/).elements()).toEqual([]);
   });
 
   test('asks before it deletes, and shows why it was refused', async () => {

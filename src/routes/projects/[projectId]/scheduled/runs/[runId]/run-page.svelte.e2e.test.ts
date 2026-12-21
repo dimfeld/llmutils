@@ -52,6 +52,7 @@ function run(overrides: Partial<ScheduledTaskRunDetail> = {}): ScheduledTaskRunD
     error: null,
     scheduledTaskId: 1,
     scheduledTaskName: 'Flaky tests',
+    hostName: null,
     summary: 'Found **two** tests',
     nothingToReport: false,
     data: null,
@@ -70,6 +71,7 @@ const COMMAND: ScheduledTaskResultCommandView = {
   exitCode: null,
   output: null,
   error: null,
+  unavailableReason: null,
 };
 const ACTIVE = run({ status: 'running', finishedAt: null, summary: null });
 
@@ -288,6 +290,18 @@ describe('Scheduled task run page', () => {
     query.set(run({ resultCommand: { ...COMMAND, mode: 'automatic', state: 'failed', error } }));
     renderPage();
     await expect.element(page.getByRole('alert')).toHaveTextContent(error);
+  });
+
+  test('shows the runner host, and a note in place of the button of its command', async () => {
+    const unavailableReason = 'Not supported yet.';
+    const resultCommand = { ...COMMAND, mode: 'automatic', unavailableReason } as const;
+    query.set(run({ hostName: 'Laptop', resultCommand }));
+    renderPage();
+    await expect.element(page.getByText('Host: Laptop')).toBeVisible();
+    const command = page.getByRole('region', { name: 'Result command' });
+    await expect.element(command).toHaveTextContent('Not supported yet.');
+    expect(command.element().textContent).not.toContain('starts automatically');
+    expect(command.getByRole('button').elements()).toEqual([]);
   });
 
   test('shows that a run does not exist, and that a run could not load', async () => {

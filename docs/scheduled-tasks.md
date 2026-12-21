@@ -26,7 +26,7 @@ tim scheduled-task set 3 --cron "0 7 * * 1" --timezone Europe/Berlin
 tim scheduled-task set 3 --no-proposals --result-command "./scripts/report.sh"
 tim scheduled-task disable 3
 tim scheduled-task enable 3
-tim scheduled-task run 3                        # Run it now in this terminal
+tim scheduled-task run 3                        # Run it now in this terminal, on the server
 tim scheduled-task remove 3                     # Asks first. --yes does not ask
 ```
 
@@ -67,8 +67,9 @@ The schedule is a cron expression with 5 fields (minute, hour, day, month, weekd
 - The web server does a check each minute (`ScheduledTaskRunner` in `src/lib/server/scheduled_tasks.ts`). Without an active web server, no scheduled run starts. A run that starts with `tim scheduled-task run` does not need the web server.
 - Each project has at most one active run. Other scheduled tasks stay due, and start after it ends.
 - When times were missed, there is one late run, not one for each missed time. The next time is then calculated from now.
-- A project without a primary workspace starts no runs. Its scheduled tasks stay due.
-- Runs do not check the [host policy](runner.md#server-only-launches) of the project. They always start on the server. The `plan` proposal does check it: when the policy names a runner host, tim refuses to apply the proposal and creates no plan, also with no start selected. The proposal stays pending.
+- A project that runs on the server needs a primary workspace. Without one, it starts no runs, and its scheduled tasks stay due.
+- The [host policy](runner.md#project-locations-and-host-policy) of the project selects the host. When this host is offline, or cannot run the project for a different reason, no run is created and the scheduled task stays due. The server logs each reason one time. The run starts at the first check after the host connects. It never starts on a different host.
+- The `plan` proposal can start only on the server: when the policy names a runner host, tim refuses to apply the proposal and creates no plan, also with no start selected. The proposal stays pending.
 - When tim cannot calculate the next time (for example, the time zone does not exist any more), it stores one failed run and makes an inbox item. The scheduled task then has no next time until you correct its schedule or its time zone.
 - **Run now** and `tim scheduled-task run` also work for a scheduled task that is off. They do not change the next time.
 - A failed run does not start again by itself. The next run is at the next time of the schedule.
@@ -87,6 +88,21 @@ The prompt of the agent has:
 - For Boardflow proposal types, the lists of projects and people. When Boardflow does not answer, the run continues without the lists, and you select the project later.
 
 These rules are only instructions. tim does not prevent a commit, a push, or a write to an external system by the agent.
+
+### Runs on a runner host
+
+When the host policy names a [runner host](runner.md), the agent runs on that host, in the location of the project there. A repository project gets an auto workspace on the trunk branch, as on the server. The agent of a `directory` project runs in the project directory itself.
+
+- **The server** keeps the scheduled task, the run, the proposals, and the inbox items. It sends the settings of the run, the summary of the last run, the earlier proposals, and the Boardflow lists to the host.
+- **The host** makes the prompt, runs the agent, asks for one correction if necessary, and sends the result to the server. The server checks the result again before it stores it. The host stores nothing about scheduled tasks in its own database.
+- **The tim config** for the agent, such as the executor settings, is the config on the host. The config on the server has no effect on the agent.
+- **The transcript** shows in the **Sessions** tab of the project on the server. The run page shows the name of the host.
+- **A lost connection** does not stop the agent. The host keeps the result until the server confirms it. But when the server gets no heartbeat for 3 minutes, the run becomes `interrupted`, and the server ignores a later result.
+- **Run now** shows an error when the host cannot start the run, for example "Host Laptop is offline." Then no run is created.
+- **The CLI.** `tim scheduled-task run` refuses such a project, because only the web server has the connection to the host. Use **Run now** in the web interface.
+- **Result commands** do not run for these runs yet. See [Result command](#result-command).
+
+See [runner.md](runner.md#scheduled-task-runs) for the messages and the files on the host.
 
 ### Result file
 
@@ -120,18 +136,18 @@ tim deletes the file before and after the run.
 
 ### States of a run
 
-| State         | Meaning                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------- |
-| `running`     | The process is active. It writes a heartbeat every 30 seconds.                                                |
-| `completed`   | The result is valid and stored.                                                                               |
-| `failed`      | The agent, the result, or the start of the process had an error.                                              |
-| `interrupted` | The process stopped, sent no heartbeat for 3 minutes, or took more than 2 hours. After 2 hours, tim stops it. |
+| State         | Meaning                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `running`     | The process is active. It writes a heartbeat every 30 seconds. A runner host sends the heartbeat to the server. |
+| `completed`   | The result is valid and stored.                                                                                 |
+| `failed`      | The agent, the result, or the start of the process had an error.                                                |
+| `interrupted` | The process stopped, sent no heartbeat for 3 minutes, or took more than 2 hours. After 2 hours, tim stops it.   |
 
 ## Proposals
 
 | Type                       | Fields                                                                      | Action                                                                                                      |
 | -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `chat`                     | `title`, `prompt`                                                           | Start a chat on the trunk branch. You select the executor and the model.                                    |
+| `chat`                     | `title`, `prompt`                                                           | Start a chat on the trunk branch, on the host of the host policy. You select the executor and the model.    |
 | `plan`                     | `title`, optional `goal`, `details`, `priority`                             | Create a plan, and optionally start `tim generate` or `tim agent`. With `agent`, the plan is a simple plan. |
 | `boardflow_issue`          | `title`, `body`, optional `priority`, `category`, `projectId`, `assigneeId` | Create an issue with the status `triage`.                                                                   |
 | `boardflow_project_update` | `body`, optional `projectId` and `progress` (an integer from 0 to 100)      | Post a status update of a project. Select the project before you apply it, if the agent did not.            |
@@ -188,11 +204,15 @@ Each run has at most one inbox item (kind `scheduled_task_result`). It links to 
 
 For the same reasons, the process of the run also runs the `notifications` command of the config, with the event `scheduled_task_result`. It sends at most one notification. When an automatic result command fails, its failure replaces the notification of the result. A manual command sends its own notification when it fails. When the process cannot start, or when the run or the command is interrupted, there is an inbox item but no notification.
 
+For a run on a runner host, the web server sends the notification, not the host. It uses the config of the primary workspace on the server. When the project has no primary workspace there, it uses only the global config of the server.
+
 The **Inbox** page shows the undecided proposals in their own section above the items, grouped by run. Reading or dismissing the inbox item does not change the proposals. After you decide on the last proposal of a run, its inbox item is marked as read, unless the result command failed. The number on the bell counts unread inbox items, and not proposals.
 
 ## Result command
 
 The result command connects a scheduled task to other systems. tim runs it with `sh -c` after a run completes.
+
+A run on a runner host cannot run its result command yet. An automatic command stays `not_started`, and the run page shows a note in place of the button.
 
 - **Input.** It gets one line of JSON on stdin, with the fields of the result file: `summary`, `nothingToReport`, `proposals`, and, if it exists, `data`. The proposals have the text of the agent, not your edits.
 - **Directory.** It runs in the primary workspace of the project, not in the workspace of the agent.
@@ -218,7 +238,7 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 
 ## Limits
 
-- **One machine.** A scheduled task runs only on the machine where you created it.
+- **One server.** A scheduled task is only on the server where you created it. Its agent runs on that server or on the runner host of the host policy.
 - **Active web server.** Scheduled runs start only while the web server is active.
 - **Instructions, not technical blocks.** See [Run](#run).
 - **Background children.** A result command that leaves a child process that keeps its output open counts as `running` until this child ends or the time limit passes. tim does not stop a process that left the process group, for example with `setsid`.
@@ -229,8 +249,11 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 
 - `src/tim/db/scheduled_task.ts`: tables and state changes
 - `src/tim/scheduled_tasks/`: schedule, checks, prompt, result contract, proposal types, result command, notices
+- `src/tim/scheduled_tasks/agent_input.ts`, `agent_run.ts`: the agent part of a run, for the server and for a runner host
 - `src/tim/commands/scheduled_task.ts`, `scheduled_task_run.ts`: the CLI and the run
 - `src/lib/server/scheduled_tasks.ts`: the runner in the web server
+- `src/lib/server/scheduled_task_remote_runs.ts`: the heartbeats and the results from runner hosts
+- `src/tim/runner/scheduled_task_runs.ts`: the runs on a runner host
 - `src/lib/server/scheduled_task_proposals.ts`: edit, apply, and dismiss
 - `src/lib/remote/scheduled_tasks.remote.ts`: the functions for the browser
 - `src/lib/components/ScheduledTask*.svelte`, `src/routes/projects/[projectId]/scheduled/`: the tab, the run page, and the inbox section

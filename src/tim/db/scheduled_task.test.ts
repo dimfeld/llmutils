@@ -75,6 +75,20 @@ describe('scheduled task DB', () => {
     db.close(false);
   });
 
+  test('a run stores its runner host, and a run on the server has none', () => {
+    const { id } = createScheduledTask(db, projectId, input());
+    const other = createScheduledTask(db, otherProjectId, input());
+    const started = startScheduledTaskRun(db, {
+      scheduledTaskId: id,
+      reason: 'manual',
+      hostId: 'laptop',
+    });
+    expect(started).toMatchObject({ status: 'started', run: { host_id: 'laptop', pid: null } });
+    const run = start(other.id);
+    expect(getActiveScheduledTaskRun(db, projectId)?.host_id).toBe('laptop');
+    expect(getScheduledTaskRun(db, run.id)?.host_id).toBeNull();
+  });
+
   function start(scheduledTaskId: number): ScheduledTaskRunRow {
     const result = startScheduledTaskRun(db, { scheduledTaskId, reason: 'schedule' });
     expect(result.status).toBe('started');

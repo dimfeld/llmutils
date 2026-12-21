@@ -50,7 +50,6 @@ import {
   spawnChatProcess,
   spawnChatForPrProcess,
   spawnProjectChatProcess,
-  spawnTrunkChatProcess,
   spawnGenerateProcess,
   spawnPlanReviewGuideProcess,
   spawnPrDecideProcess,
@@ -473,13 +472,13 @@ describe('lib/server/plan_actions', () => {
         title: 'PR title',
       }
     );
-    const trunkResult = spawnTrunkChatProcess(
-      '11111111-1111-4111-8111-111111111111',
-      '/tmp/primary-workspace',
-      'claude',
-      undefined,
-      { title: 'Trunk title' }
-    );
+    const trunkResult = spawnProjectChatProcess({
+      chatId: '11111111-1111-4111-8111-111111111111',
+      cwd: '/tmp/primary-workspace',
+      executor: 'claude',
+      prompt: 'Hello',
+      title: 'Trunk title',
+    });
     await vi.advanceTimersByTimeAsync(2000);
     await Promise.all([planResult, prResult, trunkResult]);
 
@@ -511,20 +510,18 @@ describe('lib/server/plan_actions', () => {
     );
   });
 
-  test('spawnTrunkChatProcess launches a trunk chat with an initial prompt', async () => {
+  test('spawnProjectChatProcess launches a trunk chat with an initial prompt', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
     const chatId = '11111111-1111-4111-8111-111111111111';
 
-    const resultPromise = spawnTrunkChatProcess(
+    const resultPromise = spawnProjectChatProcess({
       chatId,
-      '/tmp/primary-workspace',
-      'claude',
-      'opus',
-      {
-        initialPrompt: 'Rebase plan 12',
-      }
-    );
+      cwd: '/tmp/primary-workspace',
+      executor: 'claude',
+      model: 'opus',
+      prompt: buildTrunkChatPrompt('Rebase plan 12'),
+    });
     await vi.advanceTimersByTimeAsync(2000);
     expect(await resultPromise).toEqual({ success: true });
     const workerCommand = daemonPayload(spawnSpy.mock.calls[0][1] as never).workerCommand;

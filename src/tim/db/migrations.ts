@@ -2588,6 +2588,20 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 100,
+    // The runner host of a scheduled task run. Null is the server. There is no foreign key: the
+    // history of the runs must stay when the host is removed.
+    up: `SELECT 1;`,
+    afterUp: (db: Database) => {
+      if (
+        tableExists(db, 'scheduled_task_run') &&
+        !tableColumns(db, 'scheduled_task_run').has('host_id')
+      ) {
+        db.exec('ALTER TABLE scheduled_task_run ADD COLUMN host_id TEXT');
+      }
+    },
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

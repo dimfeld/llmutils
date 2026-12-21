@@ -25,6 +25,19 @@ export function getProjectHostPolicy(db: Database, projectId: number): HostPolic
   return parseHostPolicy(getProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY));
 }
 
+/** The host of the policy, or null when the project runs on the server. */
+export function getRunnerPolicyHost(
+  db: Database,
+  projectId: number
+): { hostId: string; name: string } | null {
+  const policy = getProjectHostPolicy(db, projectId);
+  if (policy.mode === 'any') return null;
+  const host = getHost(db, policy.hostId);
+  return host?.kind === 'server'
+    ? null
+    : { hostId: policy.hostId, name: host?.name ?? policy.hostId };
+}
+
 export function validateHostPolicyForWrite(db: Database, policy: HostPolicy): void {
   if (policy.mode === 'any') return;
   if (!getHost(db, policy.hostId)) {

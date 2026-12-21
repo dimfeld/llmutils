@@ -8,6 +8,7 @@ import * as z from 'zod/v4';
 
 import { getProject, type ProjectKind } from '../db/project.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
+import { scheduledTaskAgentInputSchema } from '../scheduled_tasks/agent_input.js';
 import { TIM_PROJECT_REPOSITORY_ID_ENV } from '../session_environment.js';
 import { expandLeadingTilde } from './paths.js';
 import { spawnDetachedTimProcess, type SpawnDetachedTimProcess } from './spawn_process.js';
@@ -41,14 +42,33 @@ export const chatLaunchSpecSchema = z.object({
   title: z.string().max(200).optional(),
 });
 
+/** The agent part of a scheduled task run. The server keeps the run and stores its result. */
+export const scheduledTaskRunLaunchSpecSchema = z.object({
+  kind: z.literal('scheduled-task-run'),
+  /** The ID on the server. */
+  runId: z.number().int().positive(),
+  /** The location of the project on the host. */
+  target: z.object({
+    path: z.string().refine((value) => path.isAbsolute(value), 'The path must be absolute'),
+    projectKind: z.enum(['repository', 'directory']),
+  }),
+  /** Links the session of the run to the server project. */
+  repositoryId: z.string().min(1),
+  agent: scheduledTaskAgentInputSchema,
+});
+
 /**
  * Only known commands can be launched. The spec has no argv, shell text, or environment values;
  * unknown fields are stripped.
  */
-export const launchSpecSchema = z.discriminatedUnion('kind', [chatLaunchSpecSchema]);
+export const launchSpecSchema = z.discriminatedUnion('kind', [
+  chatLaunchSpecSchema,
+  scheduledTaskRunLaunchSpecSchema,
+]);
 
 export type ChatLaunchTarget = z.infer<typeof chatLaunchTargetSchema>;
 export type ChatLaunchSpec = z.infer<typeof chatLaunchSpecSchema>;
+export type ScheduledTaskRunLaunchSpec = z.infer<typeof scheduledTaskRunLaunchSpecSchema>;
 export type LaunchSpec = z.infer<typeof launchSpecSchema>;
 
 export interface ProjectChatArgsInput {
@@ -163,7 +183,8 @@ export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): Resolve
   return { cwd: directory, projectKind: null };
 }
 
-function resolveLaunchDirectory(inputPath: string): string {
+/** Check that a path is an absolute, existing directory. Throws `LaunchError`. */
+export function resolveLaunchDirectory(inputPath: string): string {
   const directory = expandLeadingTilde(inputPath.trim());
   if (!path.isAbsolute(directory)) {
     throw new LaunchError(`The directory must be an absolute path: ${inputPath}`);
@@ -188,6 +209,8 @@ export interface ExecuteLaunchOptions {
   spawn?: SpawnDetachedTimProcess;
   /** Prefix for console messages, for example `[web-ui]` or `[runner]`. */
   logPrefix?: string;
+  /** Starts a scheduled task run. Only `tim runner` has it, because it must watch the run. */
+  startScheduledTaskRun?: (spec: ScheduledTaskRunLaunchSpec) => Promise<ExecuteLaunchResult>;
 }
 
 export type ExecuteLaunchResult =
@@ -219,6 +242,11 @@ export async function executeLaunch(
     return { success: false, error: `Invalid launch request: ${z.prettifyError(parsed.error)}` };
   }
   const spec = parsed.data;
+  if (spec.kind === 'scheduled-task-run') {
+    return options.startScheduledTaskRun
+      ? await options.startScheduledTaskRun(spec)
+      : { success: false, error: 'This process cannot start a scheduled task run.' };
+  }
 
   let resolved: ResolvedLaunchTarget;
   try {

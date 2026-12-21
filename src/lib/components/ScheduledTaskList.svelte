@@ -26,6 +26,9 @@
   // Not `await`: a poll that fails would then remove the form and the text in it.
   let overview = $derived(getScheduledTasks({ projectId }));
   let activeRun = $derived(overview.current?.activeRun ?? null);
+  let runnerHost = $derived(overview.current?.runnerHost ?? null);
+  /** When the runner host cannot start a run, the server gives the reason. */
+  let canRun = $derived(runnerHost !== null || (overview.current?.hasPrimaryWorkspace ?? false));
 
   /** The open form. Its scheduled task is null for a new one. */
   let form = $state.raw<{ scheduledTask: ScheduledTaskSummary | null } | null>(null);
@@ -92,7 +95,10 @@
       <h2 class="text-sm font-semibold text-foreground">Scheduled tasks</h2>
       <p class="text-xs text-muted-foreground">
         An agent does this work on the trunk branch at the scheduled times, and the result goes to
-        the inbox. Scheduled tasks run only on this computer, while this web server is active.
+        the inbox. They start only while this web server is active.
+        {#if runnerHost !== null}
+          This project runs on host {runnerHost}.
+        {/if}
       </p>
     </div>
     <Button size="sm" disabled={form !== null} onclick={() => (form = { scheduledTask: null })}>
@@ -100,7 +106,7 @@
     </Button>
   </div>
 
-  {#if overview.current && !overview.current.hasPrimaryWorkspace}
+  {#if overview.current && !canRun}
     <p class="rounded-md border border-border px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
       This project has no primary workspace, so it cannot run scheduled tasks here.
     </p>
@@ -182,9 +188,7 @@
               <Button
                 variant="outline"
                 size="xs"
-                disabled={busyId !== null ||
-                  activeRun !== null ||
-                  !overview.current.hasPrimaryWorkspace}
+                disabled={busyId !== null || activeRun !== null || !canRun}
                 title={activeRun && !isActive
                   ? 'A different scheduled task is running in this project'
                   : undefined}

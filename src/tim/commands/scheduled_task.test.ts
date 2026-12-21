@@ -9,7 +9,9 @@ import { runWithLogger } from '../../logging.js';
 import { createRecordingAdapter } from '../../logging/test_helpers.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { listRecentInboxItems, type InboxItemRow } from '../db/inbox_item.js';
+import { createRunnerHost } from '../db/host.js';
 import { getOrCreateProject } from '../db/project.js';
+import { setProjectSetting } from '../db/project_settings.js';
 import {
   applyScheduledTaskProposal,
   claimScheduledTaskProposal,
@@ -28,6 +30,7 @@ import {
 } from '../db/scheduled_task.js';
 import { recordWorkspace } from '../db/workspace.js';
 import type { ExecutorOutput } from '../executors/types.js';
+import { HOST_POLICY_SETTING_KEY } from '../projects/host_policy.js';
 import { addScheduledTask, type ScheduledTaskSettings } from '../scheduled_tasks/service.js';
 import {
   handleScheduledTaskAddCommand,
@@ -38,6 +41,7 @@ import {
   handleScheduledTaskSetCommand,
   handleScheduledTaskShowCommand,
 } from './scheduled_task.js';
+import { handleScheduledTaskAgentRunCommand } from './scheduled_task_run.js';
 
 vi.mock('../../common/input.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/input.js')>()),
@@ -606,11 +610,124 @@ describe('tim scheduled-task', () => {
       expect(inbox()).toHaveLength(1);
     });
 
+    test('refuses a project that runs on a runner host, and makes no run (AS-11)', async () => {
+      const db = getDatabase();
+      createRunnerHost(db, { hostId: 'laptop', name: 'Laptop' });
+      setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, {
+        mode: 'required',
+        hostId: 'laptop',
+      });
+      const id = create();
+      await expect(run(id, [])).rejects.toThrow(
+        'Project owner/repo runs on host Laptop. Use Run now in the web interface.'
+      );
+      expect(listScheduledTaskRuns(db, id)).toEqual([]);
+    });
+
     test('needs a primary workspace, and makes no run without one', async () => {
       const id = create();
       getDatabase().run('DELETE FROM workspace');
       await expect(run(id, [])).rejects.toThrow('does not have a primary workspace');
       expect(listScheduledTaskRuns(getDatabase(), id)).toEqual([]);
+    });
+  });
+
+  describe('agent-run', () => {
+    let projectDir: string;
+    let specFile: string;
+    let output: string;
+    let agentCalls: number;
+
+    beforeEach(async () => {
+      projectDir = path.join(tempDir, 'notes');
+      const runDir = path.join(tempDir, 'run');
+      specFile = path.join(runDir, 'spec.json');
+      output = path.join(runDir, 'output.json');
+      agentCalls = 0;
+      await fs.mkdir(projectDir);
+      await fs.mkdir(runDir);
+    });
+
+    /** The run is not in the database of this host. */
+    async function agentRun(
+      agent: object,
+      execute: (resultPath: string) => Promise<ExecutorOutput | void>
+    ): Promise<unknown> {
+      await fs.writeFile(
+        specFile,
+        JSON.stringify({
+          kind: 'scheduled-task-run',
+          runId: 812,
+          target: { path: projectDir, projectKind: 'directory' },
+          repositoryId: 'local__notes',
+          agent: {
+            runId: 812,
+            projectId: 999,
+            title: 'Daily',
+            prompt: 'Check',
+            executor: 'claude-code',
+            proposalTypes: ['chat'],
+            outputSchema: null,
+            lastCompletedRun: null,
+            earlierProposals: [],
+            boardflow: null,
+            ...agent,
+          },
+        })
+      );
+      await capture(() =>
+        handleScheduledTaskAgentRunCommand(
+          { specFile, output },
+          {
+            setupWorkspace: async () => {
+              throw new Error('A directory project has no trunk workspace');
+            },
+            createExecutor: (_input, baseDir) => ({
+              execute: async () => {
+                agentCalls++;
+                expect(baseDir).toBe(projectDir);
+                return await execute(path.join(baseDir, '.tim/tmp/scheduled-task-result-812.json'));
+              },
+            }),
+          }
+        )
+      );
+      return JSON.parse(await fs.readFile(output, 'utf8'));
+    }
+
+    test('writes the result in the form of the result file, and its process ID', async () => {
+      const file = { summary: 'Done', proposals: [CHAT] };
+      expect(
+        await agentRun({}, (resultPath) => fs.writeFile(resultPath, JSON.stringify(file)))
+      ).toEqual({ ok: true, output: expect.objectContaining(file) });
+      expect(await fs.readFile(path.join(tempDir, 'run', 'pid'), 'utf8')).toBe(String(process.pid));
+    });
+
+    test('writes the failure', async () => {
+      expect(
+        await agentRun({}, async () => {
+          throw new Error('No executor');
+        })
+      ).toEqual({ ok: false, error: 'No executor' });
+      expect(
+        await agentRun({}, async () => ({
+          content: 'FAILED: no access',
+          success: false,
+          failureDetails: { problems: 'No access' },
+        }))
+      ).toEqual({
+        ok: false,
+        error: expect.stringContaining('No access'),
+        reportedFailure: true,
+      });
+    });
+
+    test('refuses an invalid spec before the agent starts', async () => {
+      await expect(agentRun({ executor: 'bash' }, async () => {})).rejects.toThrow(
+        `The spec file ${specFile} is not valid`
+      );
+      expect(agentCalls).toBe(0);
+      await expect(fs.stat(output)).rejects.toThrow('ENOENT');
     });
   });
 });

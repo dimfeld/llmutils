@@ -78,6 +78,17 @@ export function parseScheduledTaskOutput(
   };
 }
 
+/** Convert a checked result back to the form of the result file. */
+export function toResultFileContent(output: ScheduledTaskOutput): Record<string, unknown> {
+  const { summary, nothingToReport, proposals, data } = output;
+  return {
+    summary,
+    nothingToReport,
+    proposals: proposals.map(({ type, payload }) => ({ type, ...payload })),
+    ...(data !== undefined && { data }),
+  };
+}
+
 /** The envelope schema reports a list, or an item, that has an incorrect JSON type. */
 function parseProposals(
   items: unknown,

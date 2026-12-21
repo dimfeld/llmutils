@@ -51,7 +51,8 @@
 />
 {#if chat.current && !chat.current.available}
   <p class="text-xs text-amber-700 dark:text-amber-400">
-    This project has no primary workspace, so it cannot start a chat.
+    A chat cannot start now, because the host of this project is offline or does not have the
+    project.
   </p>
 {/if}
 <div class="flex flex-wrap items-center gap-2">

@@ -56,6 +56,9 @@ export interface ScheduledTaskRunRow extends RunSettingsRow {
   project_id: number;
   status: ScheduledTaskRunStatus;
   reason: ScheduledTaskRunReason;
+  /** The runner host of the run. Null is the server. */
+  host_id: string | null;
+  /** Always null for a run on a runner host, because the ID is valid only on that machine. */
   pid: number | null;
   started_at: string;
   heartbeat_at: string;
@@ -334,6 +337,8 @@ export interface StartScheduledTaskRunInput {
   reason: ScheduledTaskRunReason;
   /** Stored in the same transaction as the run. If omitted, the next time does not change. */
   nextRunAt?: Date | null;
+  /** The runner host that does the run. If omitted, the server does it. */
+  hostId?: string;
 }
 
 export type StartScheduledTaskRunResult =
@@ -361,10 +366,11 @@ export function startScheduledTaskRun(
       const run = getOne(
         db,
         toRun,
-        `INSERT INTO scheduled_task_run (scheduled_task_id, project_id, reason, ${settings})
-         SELECT id, project_id, ?, ${settings} FROM scheduled_task WHERE id = ?
+        `INSERT INTO scheduled_task_run (scheduled_task_id, project_id, reason, host_id, ${settings})
+         SELECT id, project_id, ?, ?, ${settings} FROM scheduled_task WHERE id = ?
          RETURNING *`,
         input.reason,
+        input.hostId ?? null,
         scheduledTask.id
       )!;
       if (input.nextRunAt !== undefined) {

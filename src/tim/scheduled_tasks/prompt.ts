@@ -1,3 +1,4 @@
+import type { ProjectKind } from '../db/project.js';
 import type { ScheduledTaskProposalRow, ScheduledTaskRunRow } from '../db/scheduled_task.js';
 import type { BoardflowLists } from './boardflow.js';
 import type { ScheduledTaskOutputContract } from './output.js';
@@ -16,6 +17,8 @@ export interface ScheduledTaskPromptInput extends ResultFormatInput {
   prompt: string;
   /** The absolute path where the agent writes the result. */
   resultPath: string;
+  /** The agent of a `directory` project runs in the project directory, which has no trunk. */
+  projectKind?: ProjectKind;
   lastCompletedRun: Pick<ScheduledTaskRunRow, 'finished_at' | 'summary'> | null;
   /** The pending proposals, and those that the user decided recently. */
   earlierProposals: ReadonlyArray<
@@ -28,7 +31,11 @@ export function buildScheduledTaskPrompt(input: ScheduledTaskPromptInput): strin
     input.prompt.trim(),
     `# Rules for this scheduled task
 
-You run as a scheduled task in a checkout of the trunk branch. The user is not present, so do not ask questions.
+You run as a scheduled task in ${
+      input.projectKind === 'directory'
+        ? 'the directory of the project'
+        : 'a checkout of the trunk branch'
+    }. The user is not present, so do not ask questions.
 
 Unless the instructions above tell you to do it, do not commit, do not push, and do not change external systems (such as issue trackers, pull requests, and chat). ${
       input.proposalTypes.length > 0

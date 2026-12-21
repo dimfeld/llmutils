@@ -235,6 +235,31 @@ export const cloneResultMessageSchema = z.object({
   error: z.string().optional(),
 });
 
+const scheduledTaskRunIdSchema = z.number().int().positive();
+
+/** The process of a scheduled task run on this host is active. */
+export const scheduledTaskHeartbeatMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('scheduled_task_heartbeat'),
+  runId: scheduledTaskRunIdSchema,
+});
+
+/**
+ * A scheduled task run on this host ended. The runner sends it again after each `welcome` until
+ * the server answers with `scheduled_task_result_ack`.
+ */
+export const scheduledTaskResultMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('scheduled_task_result'),
+  runId: scheduledTaskRunIdSchema,
+  ok: z.boolean(),
+  /** The content of the result file. The server checks it. */
+  output: z.unknown().optional(),
+  error: z.string().optional(),
+  /** The agent itself said that it failed. */
+  reportedFailure: z.boolean().optional(),
+});
+
 // Server → runner
 
 export const welcomeMessageSchema = z.object({
@@ -319,6 +344,13 @@ export const cloneRepositoryMessageSchema = z.object({
   targetPath: z.string().optional(),
 });
 
+/** The runner can delete the result of this run. The server stored it, or does not want it. */
+export const scheduledTaskResultAckMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('scheduled_task_result_ack'),
+  runId: scheduledTaskRunIdSchema,
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -332,6 +364,8 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   directoryListMessageSchema,
   directoryInfoMessageSchema,
   cloneResultMessageSchema,
+  scheduledTaskHeartbeatMessageSchema,
+  scheduledTaskResultMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -345,6 +379,7 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   listDirectoriesMessageSchema,
   inspectDirectoryMessageSchema,
   cloneRepositoryMessageSchema,
+  scheduledTaskResultAckMessageSchema,
 ]);
 
 /**
@@ -387,6 +422,10 @@ export type DirectoryInfoMessage = z.infer<typeof directoryInfoMessageSchema>;
 export type CloneResultMessage = z.infer<typeof cloneResultMessageSchema>;
 export type InspectDirectoryMessage = z.infer<typeof inspectDirectoryMessageSchema>;
 export type CloneRepositoryMessage = z.infer<typeof cloneRepositoryMessageSchema>;
+
+export type ScheduledTaskHeartbeatMessage = z.infer<typeof scheduledTaskHeartbeatMessageSchema>;
+export type ScheduledTaskResultMessage = z.infer<typeof scheduledTaskResultMessageSchema>;
+export type ScheduledTaskResultAckMessage = z.infer<typeof scheduledTaskResultAckMessageSchema>;
 
 export type RunnerToServerMessage = z.infer<typeof runnerToServerMessageSchema>;
 export type ServerToRunnerMessage = z.infer<typeof serverToRunnerMessageSchema>;

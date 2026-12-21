@@ -189,7 +189,8 @@ tim scheduled-task disable 3
 - **Inbox.** A run makes an inbox item and runs the `notifications` command when there is something to report, or when the run fails.
 - **Result command.** A shell command can receive the result as JSON, immediately or after you select a button.
 - **Custom data.** Add a JSON Schema to get structured data in the result.
-- **Limits.** Scheduled runs start only while the web server is active, and only on the machine where you created the scheduled task. The agent gets the instruction not to push or change external systems, but tim does not prevent this.
+- **Hosts.** The agent runs on the host of the [project host policy](docs/runner.md#project-locations-and-host-policy): the server, or a connected runner host. The server keeps the results. When the runner host is offline, the scheduled task stays due and runs after the host connects. Result commands do not run for runs on a runner host yet.
+- **Limits.** Scheduled runs start only while the web server is active. The agent gets the instruction not to push or change external systems, but tim does not prevent this.
 
 See [`docs/scheduled-tasks.md`](docs/scheduled-tasks.md) for all the rules.
 
@@ -285,7 +286,7 @@ tim checks all of this before it clones, creates a directory, or writes to the d
 
 In the web interface, select **+** below the project list in the sidebar (or **New project** in the project switcher on a small screen, or on the **Settings → Projects** page). Choose the source and enter the path or the Git URL, then select **Check**. The page shows the detected values and any problems. Edit the name and the description, and select **Create project**. The same rules apply. A clone can take some time; the page shows that it is busy. After the create, the page opens the Sessions tab of the new project, and the project shows in the sidebar also when it has no plans.
 
-To create a project that is on a different machine, select a connected runner host in the **Host** field. The page then checks the path on that host, and tim clones a Git URL on that host, not on the server. Leave the target directory empty to use the default directory on the host. Before the create, choose the host policy; **Required** is preselected, so that chats always use this host. Such a project has no location on the server. For now, only chats can run for it. Plan and PR actions, scheduled tasks, and automatic execution need a location on the server.
+To create a project that is on a different machine, select a connected runner host in the **Host** field. The page then checks the path on that host, and tim clones a Git URL on that host, not on the server. Leave the target directory empty to use the default directory on the host. Before the create, choose the host policy; **Required** is preselected, so that chats and scheduled tasks always use this host. Such a project has no location on the server. For now, only chats and scheduled tasks can run for it. Plan and PR actions and automatic execution need a location on the server.
 
 On a runner machine (see [docs/runner.md](docs/runner.md#runner-http-api-and-cli)), `--server` creates the project on the tim server, with its location on this machine. A Git URL is cloned on this machine. The server checks the create before the clone. The default host policy is `required` with this host.
 
@@ -362,7 +363,7 @@ tim project delete notes               # shows what it removes, then asks
 
 - `tim project list` shows the ID, name, kind, origin, archive time, repository ID, path, and highest plan ID, sorted by name. `--format tsv|json` and `--no-header` also work.
 - Project names are unique (case-insensitive). `edit` and `adopt` refuse a name that another project uses, and change nothing.
-- The host policy controls which host runs the project chats that you start from **New Chat** or the Triage tab. Other launches (for example, plan and PR actions, bots, and automatic plan execution) can run only on the server. tim refuses or skips them when the policy names a runner host (see [docs/runner.md](docs/runner.md#server-only-launches)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. That section also sets up the project on a runner host and removes its location there. There are three modes:
+- The host policy controls which host runs the project chats that you start from **New Chat**, the Triage tab, or a chat proposal, and the scheduled tasks. Other launches (for example, plan and PR actions, bots, and automatic plan execution) can run only on the server. tim refuses or skips them when the policy names a runner host (see [docs/runner.md](docs/runner.md#server-only-launches)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. That section also sets up the project on a runner host and removes its location there. There are three modes:
   - `any` (the default): you choose the host. The server is preselected.
   - `default <host>`: this host is preselected. You can choose a different host.
   - `required <host>`: these chats always use this host. The server refuses other hosts.

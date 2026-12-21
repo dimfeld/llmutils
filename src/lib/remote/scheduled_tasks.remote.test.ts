@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { setRunnerHostPolicy, TEST_RUNNER_HOST_ID } from '$lib/server/host_policy.test-helpers.js';
 import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -34,6 +35,7 @@ import {
   getScheduledTasks,
   previewSchedule,
   runScheduledTask,
+  runScheduledTaskResultCommand,
   toggleScheduledTask,
   updateScheduledTask,
   type ScheduledTaskFormSettings,
@@ -121,6 +123,7 @@ describe('scheduled task remote functions', () => {
   test('creates, changes, and turns off a scheduled task', async () => {
     expect(await invokeQuery(getScheduledTasks, { projectId })).toEqual({
       hasPrimaryWorkspace: true,
+      runnerHost: null,
       hasBoardflow: false,
       activeRun: null,
       scheduledTasks: [],
@@ -248,6 +251,41 @@ describe('scheduled task remote functions', () => {
     ]);
   });
 
+  test('Run now does not start on the server when the runner host is offline (AS-4)', async () => {
+    setRunnerHostPolicy(currentDb, projectId, 'default');
+    const target = { projectId, scheduledTaskId: add().id };
+    expect((await invokeQuery(getScheduledTasks, { projectId })).runnerHost).toBe('Laptop');
+    await expect(invokeCommand(runScheduledTask, target)).rejects.toMatchObject({
+      status: 409,
+      body: { message: 'Host Laptop is offline.' },
+    });
+    expect(await invokeQuery(getScheduledTaskRuns, target)).toEqual([]);
+    expect(spawnScheduledTaskRunProcess).not.toHaveBeenCalled();
+  });
+
+  test('refuses the result command of a run on a runner host (AS-8)', async () => {
+    setRunnerHostPolicy(currentDb, projectId);
+    const started = startScheduledTaskRun(currentDb, {
+      scheduledTaskId: add().id,
+      reason: 'manual',
+      hostId: TEST_RUNNER_HOST_ID,
+    });
+    if (started.status !== 'started') throw new Error('A run is active');
+    const target = { projectId, runId: started.run.id };
+    completeRun(target.runId);
+    const message = 'Result commands of runs on a runner host are not supported yet.';
+    const before = getScheduledTaskRun(currentDb, target.runId);
+    await expect(invokeCommand(runScheduledTaskResultCommand, target)).rejects.toMatchObject({
+      status: 409,
+      body: { message },
+    });
+    expect(getScheduledTaskRun(currentDb, target.runId)).toEqual(before);
+    expect(await invokeQuery(getScheduledTaskRunDetail, target)).toMatchObject({
+      hostName: 'Laptop',
+      resultCommand: { state: 'not_started', unavailableReason: message },
+    });
+  });
+
   test('shows the runs, newest first, and the result of one run', async () => {
     const scheduledTaskId = add().id;
     const completed = startRun(scheduledTaskId);
@@ -267,9 +305,14 @@ describe('scheduled task remote functions', () => {
       ...runs[1],
       scheduledTaskId,
       scheduledTaskName: 'Find flaky tests',
+      hostName: null,
       summary: 'Two flaky tests',
       nothingToReport: false,
-      resultCommand: expect.objectContaining({ command: 'cat', state: 'not_started' }),
+      resultCommand: expect.objectContaining({
+        command: 'cat',
+        state: 'not_started',
+        unavailableReason: null,
+      }),
       data: { count: 2 },
       proposals: [expect.objectContaining({ type: 'chat', state: 'pending' })],
     });

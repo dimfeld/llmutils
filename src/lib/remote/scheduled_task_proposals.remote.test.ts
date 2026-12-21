@@ -5,16 +5,26 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { FakeBoardflow } from '$common/boardflow/test_helpers.js';
-import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
+import {
+  SERVER_ONLY_MESSAGE,
+  setRunnerHostPolicy,
+  TEST_RUNNER_HOST_ID,
+} from '$lib/server/host_policy.test-helpers.js';
 import { resetLaunchLockState } from '$lib/server/launch_lock.js';
-import { setSessionManager } from '$lib/server/session_context.js';
+import {
+  setRemoteLaunchClient,
+  setRunnerHub,
+  setSessionManager,
+} from '$lib/server/session_context.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
 import { clearConfigCache } from '$tim/configLoader.js';
 import { openDatabase } from '$tim/db/database.js';
 import { countUnreadInboxItems, listRecentInboxItems } from '$tim/db/inbox_item.js';
 import { getPlansByProject } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import {
   completeScheduledTaskRun,
   getResultCommandState,
@@ -36,7 +46,7 @@ vi.mock('$lib/server/init.js', () => ({
 // These start real processes.
 vi.mock('$lib/server/plan_actions.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/server/plan_actions.js')>()),
-  spawnTrunkChatProcess: vi.fn(),
+  spawnProjectChatProcess: vi.fn(),
   spawnGenerateProcess: vi.fn(),
   spawnAgentProcess: vi.fn(),
 }));
@@ -44,7 +54,7 @@ vi.mock('$lib/server/plan_actions.js', async (importOriginal) => ({
 import {
   spawnAgentProcess,
   spawnGenerateProcess,
-  spawnTrunkChatProcess,
+  spawnProjectChatProcess,
 } from '$lib/server/plan_actions.js';
 import * as planMetadata from '$lib/server/plan_metadata.js';
 import {
@@ -88,7 +98,7 @@ describe('scheduled task proposal remote functions', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     clearConfigCache();
-    vi.mocked(spawnTrunkChatProcess).mockResolvedValue({ success: true });
+    vi.mocked(spawnProjectChatProcess).mockResolvedValue({ success: true });
     vi.mocked(spawnGenerateProcess).mockResolvedValue({ success: true, planId: 1 });
     vi.mocked(spawnAgentProcess).mockResolvedValue({ success: true, planId: 1 });
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-proposals-test-'));
@@ -201,7 +211,7 @@ describe('scheduled task proposal remote functions', () => {
       })
     ).rejects.toMatchObject({ status: 400, body: { message: /options are not valid/ } });
     expect(load(proposal)).toEqual(before);
-    expect(spawnTrunkChatProcess).not.toHaveBeenCalled();
+    expect(spawnProjectChatProcess).not.toHaveBeenCalled();
 
     await invokeCommand(editScheduledTaskProposal, { ...target, payload: CHAT.payload });
     expect(load(proposal).edited_payload).toBeNull();
@@ -217,14 +227,16 @@ describe('scheduled task proposal remote functions', () => {
       payload,
       options: CHAT_OPTIONS,
     });
-    expect(spawnTrunkChatProcess).toHaveBeenCalledExactlyOnceWith(
-      expect.any(String),
-      tempDir,
-      'codex-cli',
-      'gpt-5',
-      { initialPrompt: 'Typed just now', title: 'New title' }
-    );
-    const [chatId] = vi.mocked(spawnTrunkChatProcess).mock.calls[0];
+    expect(spawnProjectChatProcess).toHaveBeenCalledTimes(1);
+    const [launch] = vi.mocked(spawnProjectChatProcess).mock.calls[0];
+    expect(launch).toMatchObject({
+      cwd: tempDir,
+      executor: 'codex-cli',
+      model: 'gpt-5',
+      prompt: expect.stringContaining('Typed just now'),
+      title: 'New title',
+    });
+    const { chatId } = launch;
     expect(result).toMatchObject({
       state: 'applied',
       payload,
@@ -267,7 +279,7 @@ describe('scheduled task proposal remote functions', () => {
   test('two attempts at the same time start one chat', async () => {
     const [proposal] = addProposals([CHAT]);
     let finish!: () => void;
-    vi.mocked(spawnTrunkChatProcess).mockReturnValue(
+    vi.mocked(spawnProjectChatProcess).mockReturnValue(
       new Promise((resolve) => (finish = () => resolve({ success: true })))
     );
     const apply = (prompt: string) =>
@@ -278,7 +290,7 @@ describe('scheduled task proposal remote functions', () => {
         options: CHAT_OPTIONS,
       });
     const first = apply('First');
-    await expect.poll(() => vi.mocked(spawnTrunkChatProcess).mock.calls.length).toBe(1);
+    await expect.poll(() => vi.mocked(spawnProjectChatProcess).mock.calls.length).toBe(1);
 
     const busy = { status: 409, body: { message: 'This proposal is being applied now.' } };
     await expect(apply('Second')).rejects.toMatchObject(busy);
@@ -295,7 +307,7 @@ describe('scheduled task proposal remote functions', () => {
       status: 409,
       body: { message: 'This proposal was already applied.' },
     });
-    expect(spawnTrunkChatProcess).toHaveBeenCalledTimes(1);
+    expect(spawnProjectChatProcess).toHaveBeenCalledTimes(1);
     expect(load(proposal)).toMatchObject({
       state: 'applied',
       edited_payload: { title: 'Fix it', prompt: 'First' },
@@ -304,7 +316,7 @@ describe('scheduled task proposal remote functions', () => {
 
   test('a failed action keeps the edits, and the user can try again', async () => {
     const [proposal] = addProposals([CHAT]);
-    vi.mocked(spawnTrunkChatProcess).mockResolvedValueOnce({ success: false, error: 'No tim' });
+    vi.mocked(spawnProjectChatProcess).mockResolvedValueOnce({ success: false, error: 'No tim' });
     const payload = { title: 'Fix it', prompt: 'Edited' };
     const attempt = { projectId, proposalId: proposal.id, payload, options: CHAT_OPTIONS };
     await expect(invokeCommand(applyScheduledTaskProposal, attempt)).rejects.toMatchObject({
@@ -332,8 +344,57 @@ describe('scheduled task proposal remote functions', () => {
         payload: CHAT.payload,
         options: CHAT_OPTIONS,
       })
-    ).rejects.toMatchObject({ body: { message: /no primary workspace/ } });
+    ).rejects.toMatchObject({ body: { message: /is not on the server/ } });
     expect(load(proposal).state).toBe('pending');
+  });
+
+  test('a chat starts on the runner host of the project, and never on the server (AS-9)', async () => {
+    const server = new RunnerTestServer(currentDb);
+    setRunnerHub(server.hub);
+    setRemoteLaunchClient(server.client);
+    try {
+      server.addHost(TEST_RUNNER_HOST_ID, 'Laptop');
+      setRunnerHostPolicy(currentDb, projectId);
+      setProjectHostLocation(currentDb, {
+        projectId,
+        hostId: TEST_RUNNER_HOST_ID,
+        path: '/laptop/repo',
+        state: 'ready',
+      });
+      const [proposal] = addProposals([CHAT]);
+      const attempt = {
+        projectId,
+        proposalId: proposal.id,
+        payload: CHAT.payload,
+        options: CHAT_OPTIONS,
+      };
+      await expect(invokeCommand(applyScheduledTaskProposal, attempt)).rejects.toMatchObject({
+        body: { message: 'Host Laptop is offline.' },
+      });
+      expect(load(proposal).state).toBe('pending');
+
+      const runner = await server.connect(TEST_RUNNER_HOST_ID, (message, { send }) => {
+        if (message.type === 'launch_request') {
+          send({ type: 'launch_result', requestId: message.requestId, ok: true });
+        }
+      });
+      const result = await invokeCommand(applyScheduledTaskProposal, attempt);
+      const request = runner.messages.find((message) => message.type === 'launch_request');
+      expect(request?.launch).toMatchObject({
+        kind: 'chat',
+        target: { path: '/laptop/repo' },
+        title: 'Fix it',
+        prompt: expect.stringContaining('Fix the test.'),
+      });
+      expect(result.result?.href).toBe(
+        `/projects/${projectId}/sessions/chat/${request?.requestId}`
+      );
+      expect(spawnProjectChatProcess).not.toHaveBeenCalled();
+    } finally {
+      setRunnerHub(null);
+      setRemoteLaunchClient(null);
+      server.stop();
+    }
   });
 
   test.each([
@@ -439,7 +500,7 @@ describe('scheduled task proposal remote functions', () => {
     await expect(
       invokeCommand(editScheduledTaskProposal, { ...target, payload: CHAT.payload })
     ).rejects.toMatchObject(refused);
-    expect(spawnTrunkChatProcess).not.toHaveBeenCalled();
+    expect(spawnProjectChatProcess).not.toHaveBeenCalled();
   });
 
   describe('Boardflow', () => {

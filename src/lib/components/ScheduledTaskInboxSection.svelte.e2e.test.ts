@@ -388,6 +388,7 @@ describe('ScheduledTaskInboxSection', () => {
       exitCode: null,
       output: null,
       error: null,
+      unavailableReason: null,
     };
     query.set([
       group([CHAT], { resultCommand }),
@@ -463,6 +464,6 @@ describe('ScheduledTaskInboxSection', () => {
     await expect.element(plan.getByRole('button', { name: 'Create plan' })).toBeDisabled();
     await expect.element(plan.getByRole('textbox', { name: 'Title' })).toBeDisabled();
     await expect.element(chat.getByRole('button', { name: 'Start chat' })).toBeDisabled();
-    await expect.element(chat).toHaveTextContent('no primary workspace');
+    await expect.element(chat).toHaveTextContent('A chat cannot start now');
   });
 });

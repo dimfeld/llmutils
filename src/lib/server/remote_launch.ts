@@ -1,4 +1,4 @@
-import type { ChatLaunchSpec } from '$tim/launch/launch_request.js';
+import type { LaunchSpec } from '$tim/launch/launch_request.js';
 import type { ListDirectoriesResult } from '$tim/launch/list_directories.js';
 import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 import type {
@@ -21,6 +21,8 @@ const HOST_REMOVED_ERROR = 'The host was removed or its token was revoked.';
 
 export const LAUNCH_TIMEOUT_ERROR =
   'The host did not answer the launch request. The chat may have started on the host.';
+const RUN_LAUNCH_TIMEOUT_ERROR =
+  'The host did not answer the launch request. The run may have started on the host.';
 
 /** The answer of a host to a launch request. */
 export type RemoteLaunchResult =
@@ -29,7 +31,7 @@ export type RemoteLaunchResult =
 
 interface PendingLaunch {
   hostId: string;
-  spec: ChatLaunchSpec;
+  spec: LaunchSpec;
   timer: ReturnType<typeof setTimeout>;
   resolve: (result: RemoteLaunchResult) => void;
 }
@@ -47,6 +49,11 @@ type AnswerMessage = DirectoryListMessage | DirectoryInfoMessage | CloneResultMe
 type RequestOutcome<T extends AnswerMessage> =
   | { answered: true; message: T }
   | { answered: false; error: string };
+
+/** The runner starts only one process for each ID. */
+function getLaunchRequestId(spec: LaunchSpec): string {
+  return spec.kind === 'chat' ? spec.chatId : `scheduled-task-run-${spec.runId}`;
+}
 
 /** A request that is sent only one time. It fails when the connection closes. */
 interface PendingRequest {
@@ -103,11 +110,11 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
   }
 
   /**
-   * Asks a runner host to start a launch. The request ID is the chat ID. Always resolves: a
-   * failure, a timeout, or a removed host gives `ok: false` with the error text.
+   * Asks a runner host to start a launch. Always resolves: a failure, a timeout, or a removed host
+   * gives `ok: false` with the error text.
    */
-  requestLaunch(hostId: string, spec: ChatLaunchSpec): Promise<RemoteLaunchResult> {
-    const requestId = spec.chatId;
+  requestLaunch(hostId: string, spec: LaunchSpec): Promise<RemoteLaunchResult> {
+    const requestId = getLaunchRequestId(spec);
     if (this.pendingLaunches.has(requestId)) {
       return Promise.resolve({
         ok: false,
@@ -118,7 +125,10 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pendingLaunches.delete(requestId);
-        resolve({ ok: false, error: LAUNCH_TIMEOUT_ERROR });
+        resolve({
+          ok: false,
+          error: spec.kind === 'chat' ? LAUNCH_TIMEOUT_ERROR : RUN_LAUNCH_TIMEOUT_ERROR,
+        });
       }, this.launchTimeoutMs);
       this.pendingLaunches.set(requestId, { hostId, spec, timer, resolve });
       // When the send fails, the request stays pending until the host is ready again.
@@ -252,7 +262,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     this.failRequests(hostId, HOST_REMOVED_ERROR);
   }
 
-  private sendLaunch(requestId: string, hostId: string, spec: ChatLaunchSpec): void {
+  private sendLaunch(requestId: string, hostId: string, spec: LaunchSpec): void {
     this.hub.sendToHost(hostId, { type: 'launch_request', requestId, launch: spec });
   }
 
@@ -269,7 +279,9 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     } else {
       pending.resolve({
         ok: false,
-        error: message.error || 'The host could not start the chat.',
+        error:
+          message.error ||
+          `The host could not start the ${pending.spec.kind === 'chat' ? 'chat' : 'run'}.`,
         ...cwd,
       });
     }

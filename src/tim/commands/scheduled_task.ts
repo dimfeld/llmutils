@@ -11,6 +11,7 @@ import {
   listScheduledTasks,
   type ScheduledTaskRow,
 } from '../db/scheduled_task.js';
+import type { ScheduledTaskAgentDependencies } from '../scheduled_tasks/agent_run.js';
 import { hasBoardflowCredentials } from '../scheduled_tasks/boardflow.js';
 import {
   addScheduledTask,
@@ -20,12 +21,7 @@ import {
   type ScheduledTaskSettings,
 } from '../scheduled_tasks/service.js';
 import { resolveProjectIdOption } from '../utils/project_option.js';
-import {
-  executeScheduledTaskRun,
-  getPreparedRun,
-  startManualRun,
-  type ScheduledTaskRunDependencies,
-} from './scheduled_task_run.js';
+import { executeScheduledTaskRun, getPreparedRun, startManualRun } from './scheduled_task_run.js';
 
 const SHOWN_RUNS = 10;
 
@@ -284,7 +280,7 @@ export async function handleScheduledTaskRunCommand(
   idArg: string,
   options: ScheduledTaskRunOptions,
   globalOpts: { config?: string } = {},
-  dependencies?: ScheduledTaskRunDependencies
+  dependencies?: ScheduledTaskAgentDependencies
 ): Promise<void> {
   let run;
   if (options.runId !== undefined) {

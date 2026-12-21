@@ -15,6 +15,7 @@ import {
   resolveLaunchCwd,
   resolveLaunchTarget,
   type ChatLaunchSpec,
+  type ScheduledTaskRunLaunchSpec,
 } from './launch_request.js';
 import type { SpawnDetachedTimProcess } from './spawn_process.js';
 
@@ -30,6 +31,33 @@ function chatSpec(overrides: Partial<ChatLaunchSpec> = {}): ChatLaunchSpec {
     ...overrides,
   };
 }
+
+const RUN_SPEC: ScheduledTaskRunLaunchSpec = {
+  kind: 'scheduled-task-run',
+  runId: 7,
+  target: { path: '/tmp', projectKind: 'repository' },
+  repositoryId: 'github.com__owner__repo',
+  agent: {
+    runId: 7,
+    projectId: 3,
+    title: 'Daily',
+    prompt: 'Check',
+    executor: 'claude-code',
+    model: 'opus',
+    proposalTypes: ['chat'],
+    outputSchema: { type: 'object' },
+    lastCompletedRun: { finishedAt: '2026-01-01T00:00:00.000Z', summary: 'Done' },
+    earlierProposals: [
+      {
+        type: 'chat',
+        state: 'applied',
+        original_payload: { title: 'Fix', prompt: 'Fix it' },
+        edited_payload: null,
+      },
+    ],
+    boardflow: { projects: [{ id: 'p', name: 'P' }], people: [{ id: 'u', name: 'U' }] },
+  },
+};
 
 describe('tim/launch/launch_request', () => {
   let tempDir: string;
@@ -160,6 +188,33 @@ describe('tim/launch/launch_request', () => {
       expect(launchSpecSchema.safeParse({ ...chatSpec(), title: 'x'.repeat(201) }).success).toBe(
         false
       );
+    });
+  });
+
+  describe('scheduled task run', () => {
+    test('the schema keeps a valid spec, and refuses an invalid one', () => {
+      expect(launchSpecSchema.parse(JSON.parse(JSON.stringify(RUN_SPEC)))).toEqual(RUN_SPEC);
+      for (const change of [
+        { target: { path: 'src/app', projectKind: 'repository' } },
+        { target: { path: '/tmp', projectKind: 'other' } },
+        { runId: 0 },
+        { repositoryId: '' },
+        { agent: { ...RUN_SPEC.agent, executor: 'bash' } },
+        { agent: undefined },
+      ]) {
+        expect(launchSpecSchema.safeParse({ ...RUN_SPEC, ...change }).success).toBe(false);
+      }
+    });
+
+    test('only a process that watches the run can start it', async () => {
+      const startScheduledTaskRun = vi.fn(async () => ({ success: true as const, cwd: '/tmp' }));
+      expect(await executeLaunch(RUN_SPEC, db, { spawn, startScheduledTaskRun })).toEqual({
+        success: true,
+        cwd: '/tmp',
+      });
+      expect(startScheduledTaskRun).toHaveBeenCalledWith(RUN_SPEC);
+      expect(await executeLaunch(RUN_SPEC, db, { spawn })).toMatchObject({ success: false });
+      expect(spawn).not.toHaveBeenCalled();
     });
   });
 
