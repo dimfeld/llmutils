@@ -287,6 +287,14 @@ In the web interface, select **+** below the project list in the sidebar (or **N
 
 To create a project that is on a different machine, select a connected runner host in the **Host** field. The page then checks the path on that host, and tim clones a Git URL on that host, not on the server. Leave the target directory empty to use the default directory on the host. Before the create, choose the host policy; **Required** is preselected, so that chats always use this host. Such a project has no location on the server. For now, only chats can run for it. Plan and PR actions, scheduled tasks, and automatic execution need a location on the server.
 
+On a runner machine (see [docs/runner.md](docs/runner.md#runner-http-api-and-cli)), `--server` creates the project on the tim server, with its location on this machine. A Git URL is cloned on this machine. The server checks the create before the clone. The default host policy is `required` with this host.
+
+```bash
+tim project create --server                                    # the repository of the current directory
+tim project create ~/notes --server --directory --create-dir   # a plain directory
+tim project create --server --url git@github.com:acme/app.git  # clone on this machine
+```
+
 The default project config lives at:
 
 ```text
@@ -361,6 +369,7 @@ tim project delete notes               # shows what it removes, then asks
 - `tim project create --host-policy <mode> --host <host>` sets the policy of the new project. tim checks the host before it creates or clones anything.
 - When the policy host is offline, was removed, or does not have the project, the chat does not start. tim never uses a different host.
 - `tim project show` lists the server location (the primary workspace) and each runner location with its path, state, and error. The CLI on the server cannot change runner locations.
+- `tim project location add [project] [path]` runs on a runner machine. It records a directory of that machine (default: the current directory) as the location of a project on the tim server. Without a project, choose from the server projects.
 - An archived project still works in all commands. Archive only hides it.
 - A discovered project is a project that tim made as a side effect of a command. `adopt` makes it user-created. When you give no `--name` and the project has no name, tim gives it a name that no other project uses.
 - `tim project delete` lists the database records that it removes (plans, tasks, workspace records, permissions, reviews, PR statuses, settings, scheduled tasks, jobs, inbox items, and other per-project records). It removes only database records. Files on disk (checkouts, plan files, and project directories) are not removed. Use `--yes` to skip the question.

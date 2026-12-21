@@ -17,6 +17,9 @@ export const RUNNER_PROTOCOL_VERSION = 1;
 /** The WebSocket path on the server for runner connections. */
 export const RUNNER_PATH = '/tim-runner';
 
+/** The prefix of the HTTP API for the CLI on a runner machine. The action name follows it. */
+export const RUNNER_API_PATH_PREFIX = '/tim-runner/api/';
+
 export const RUNNER_CONTROL_CHANNEL = 'control';
 
 /** A host ID: lowercase letters, digits, `-`, `_`, `.`; at most 64 characters. */

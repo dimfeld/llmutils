@@ -1,9 +1,11 @@
 import type { Database } from 'bun:sqlite';
 
 import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '$lib/server/remote_launch.js';
+import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
+import type { TimConfig } from '$tim/configSchema.js';
 import { createRunnerHost } from '$tim/db/host.js';
 import {
   RUNNER_PATH,
@@ -37,6 +39,8 @@ export interface TestRunner {
 export class RunnerTestServer {
   readonly hub: RunnerHub;
   readonly client: RemoteLaunchClient;
+  /** The host of each change that the runner HTTP API made. */
+  readonly apiHostUpdates: string[] = [];
   private readonly manager: SessionManager;
   private readonly server: ReturnType<typeof startWebSocketServer>;
   private readonly hosts = new Map<string, { token: string; name: string }>();
@@ -59,7 +63,16 @@ export class RunnerTestServer {
       this.server = startWebSocketServer(
         this.manager,
         { headless: {} },
-        { getRunnerHub: () => this.hub }
+        {
+          getRunnerHub: () => this.hub,
+          getRunnerApi: () => (request) =>
+            handleRunnerApiRequest(request, {
+              db: this.db,
+              config: { nodeId: 'server-node' } as TimConfig,
+              hub: this.hub,
+              onHostUpdated: (hostId) => this.apiHostUpdates.push(hostId),
+            }),
+        }
       );
     } finally {
       if (previousPort === undefined) delete process.env.TIM_WS_PORT;
@@ -67,8 +80,16 @@ export class RunnerTestServer {
     }
   }
 
-  addHost(hostId: string, name: string = hostId): void {
-    this.hosts.set(hostId, { token: createRunnerHost(this.db, { name, hostId }).token, name });
+  /** The server URL for a runner config. */
+  get url(): string {
+    return `ws://127.0.0.1:${this.server.port}`;
+  }
+
+  /** Registers a host and returns its token. */
+  addHost(hostId: string, name: string = hostId): string {
+    const { token } = createRunnerHost(this.db, { name, hostId });
+    this.hosts.set(hostId, { token, name });
+    return token;
   }
 
   /** Connects a runner host and waits for `welcome`. */

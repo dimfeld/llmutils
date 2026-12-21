@@ -102,9 +102,13 @@ export interface CreatedProjectResult {
  * detection, a name in use, a failed clone). The message is meant for the user.
  */
 export class ProjectCreateRefusedError extends Error {
-  constructor(message: string) {
+  /** True when a project, name, or location that exists already blocks the create. */
+  readonly conflict: boolean;
+
+  constructor(message: string, options: { conflict?: boolean } = {}) {
     super(message);
     this.name = 'ProjectCreateRefusedError';
+    this.conflict = options.conflict ?? false;
   }
 }
 
@@ -462,7 +466,8 @@ export function validateProjectName(
   const other = getProjectByName(db, trimmed);
   if (other && other.id !== detection.existingProject?.id) {
     throw new ProjectCreateRefusedError(
-      `The project name "${trimmed}" is in use by project ${describeProjectForMessage(other)}.`
+      `The project name "${trimmed}" is in use by project ${describeProjectForMessage(other)}.`,
+      { conflict: true }
     );
   }
   return trimmed;

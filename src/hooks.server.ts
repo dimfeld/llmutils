@@ -20,6 +20,7 @@ import { CorrectRunner } from '$lib/server/correct.js';
 import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
 import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
 import { ScheduledTaskRunner } from '$lib/server/scheduled_tasks.js';
+import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
 import { getVersionString } from '$tim/build_info.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
@@ -436,7 +437,21 @@ export const init: ServerInit = async () => {
       ? getSessionManager()
       : new SessionManager(db, { retention: config.headless?.sessionRetention });
     const serverHandle =
-      existingServer ?? startWebSocketServer(sessionManager, config, { getRunnerHub });
+      existingServer ??
+      startWebSocketServer(sessionManager, config, {
+        getRunnerHub,
+        getRunnerApi: () => {
+          const hub = getRunnerHub();
+          if (!hub) return null;
+          return (request) =>
+            handleRunnerApiRequest(request, {
+              db,
+              config,
+              hub,
+              onHostUpdated: (hostId) => getSessionManager().emitHostUpdated(hostId),
+            });
+        },
+      });
     const discoveryClient = existingDiscoveryClient ?? new SessionDiscoveryClient(sessionManager);
     const webhookPoller =
       existingWebhookPoller ??

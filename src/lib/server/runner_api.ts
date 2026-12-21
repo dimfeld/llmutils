@@ -1,0 +1,294 @@
+// The HTTP API for the tim CLI on a runner machine: `POST /tim-runner/api/<action>`.
+//
+// This is a machine API. Its client is the CLI, which has a host token and no web session. The
+// WebSocket server serves it (`ws_server.ts`), outside SvelteKit, on the URL that the runner already
+// uses. Thus it is an allowed exception to the "remote functions only" rule. See `docs/runner.md`.
+
+import type { Database } from 'bun:sqlite';
+import type * as z from 'zod/v4';
+
+import type { TimConfig } from '$tim/configSchema.js';
+import { getHost, recordHostError, type HostRow } from '$tim/db/host.js';
+import {
+  getProjectHostLocation,
+  listLocationsForHost,
+  setProjectHostLocation,
+} from '$tim/db/project_host_location.js';
+import { listProjects, type Project } from '$tim/db/project.js';
+import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
+import type { HostPolicy } from '$tim/projects/host_policy.js';
+import { resolveProjectReference } from '$tim/projects/project_management.js';
+import type { SourceFacts } from '$tim/projects/source_facts.js';
+import { RUNNER_API_PATH_PREFIX } from '$tim/runner/protocol.js';
+import {
+  projectCreateRequestSchema,
+  projectLocationRequestSchema,
+  projectsRequestSchema,
+  type ProjectCreateCheckResponse,
+  type ProjectCreateRequest,
+  type ProjectCreateResponse,
+  type ProjectLocationRequest,
+  type ProjectLocationResponse,
+  type ProjectsResponse,
+  type RunnerHostPolicyMode,
+  type ServerProject,
+} from '$tim/runner/server_api_schema.js';
+
+import { getBearerToken } from '../../webhooks/security.js';
+import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
+import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
+import type { RunnerHub } from './runner_hub.js';
+
+export interface RunnerApiDeps {
+  db: Database;
+  config: TimConfig;
+  hub: RunnerHub;
+  /** Called after a change of a host or its locations, so that open pages can refresh. */
+  onHostUpdated?: (hostId: string) => void;
+}
+
+/** A refused request. The message is for the user of the CLI. */
+export class RunnerApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'RunnerApiError';
+  }
+}
+
+interface RunnerApiContext extends RunnerApiDeps {
+  /** The host of the token. A request can never name a host. */
+  host: HostRow;
+}
+
+type RunnerApiAction = (context: RunnerApiContext, body: unknown) => object | Promise<object>;
+
+/** Combines the body schema of an action with its function. */
+function defineAction<T>(
+  schema: z.ZodType<T>,
+  run: (context: RunnerApiContext, body: T) => object | Promise<object>
+): RunnerApiAction {
+  return (context, body) => {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((issue) =>
+        issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+      );
+      throw new RunnerApiError(400, `Invalid request: ${issues.join('; ')}`);
+    }
+    return run(context, parsed.data);
+  };
+}
+
+const actions = new Map<string, RunnerApiAction>([
+  ['projects', defineAction(projectsRequestSchema, listServerProjects)],
+  ['project-location', defineAction(projectLocationRequestSchema, setLocation)],
+  ['project-create', defineAction(projectCreateRequestSchema, checkOrCreateProject)],
+]);
+
+export async function handleRunnerApiRequest(
+  request: Request,
+  deps: RunnerApiDeps
+): Promise<Response> {
+  if (request.method !== 'POST') {
+    return errorResponse(405, 'Method not allowed. Use POST.', { Allow: 'POST' });
+  }
+  try {
+    const host = authenticate(request, deps);
+    const actionName = new URL(request.url).pathname.slice(RUNNER_API_PATH_PREFIX.length);
+    const action = actions.get(actionName);
+    if (!action) {
+      throw new RunnerApiError(404, `Unknown runner API action: ${actionName}`);
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new RunnerApiError(400, 'The request body is not valid JSON.');
+    }
+    return Response.json(await action({ ...deps, host }, body));
+  } catch (err) {
+    if (err instanceof RunnerApiError) return errorResponse(err.status, err.message);
+    if (err instanceof ProjectHostSetupError) return errorResponse(400, err.message);
+    if (err instanceof ProjectCreateRefusedError) {
+      return errorResponse(err.conflict ? 409 : 400, err.message);
+    }
+    console.error('[runner_api] A request failed', err);
+    return errorResponse(500, 'The server had an internal error. See the server log.');
+  }
+}
+
+function errorResponse(
+  status: number,
+  error: string,
+  headers: Record<string, string> = {}
+): Response {
+  return Response.json({ ok: false, error }, { status, headers });
+}
+
+/** Returns the host of the token. Only the Authorization header is accepted. */
+function authenticate(request: Request, { db, hub, onHostUpdated }: RunnerApiDeps): HostRow {
+  const token = getBearerToken(request);
+  const auth = token ? hub.authenticateToken(token) : null;
+  const host = auth && auth.status !== 'unknown' ? getHost(db, auth.hostId) : null;
+  if (!auth || !host) {
+    throw new RunnerApiError(401, 'The host token is not valid. Register this host again.');
+  }
+  if (auth.status === 'revoked') {
+    recordHostError(db, host.host_id, 'A revoked token was used');
+    onHostUpdated?.(host.host_id);
+    throw new RunnerApiError(
+      403,
+      `The token of host ${host.name} was revoked. Remove the host on the server and register it again.`
+    );
+  }
+  return host;
+}
+
+function toServerProject(project: Project): ServerProject {
+  return {
+    id: project.id,
+    uuid: project.uuid,
+    name: project.name,
+    repositoryId: project.repository_id,
+    kind: project.kind,
+  };
+}
+
+/** The same projects as `tim project list` without `--all`. */
+function listServerProjects({ db, host }: RunnerApiContext): ProjectsResponse {
+  const locations = new Map(
+    listLocationsForHost(db, host.host_id).map((location) => [location.project_id, location])
+  );
+  return {
+    ok: true,
+    projects: listProjects(db)
+      .filter((project) => project.origin !== 'discovered' && !project.archived_at)
+      .map((project) => {
+        const location = locations.get(project.id);
+        return {
+          ...toServerProject(project),
+          remoteUrl: project.remote_url,
+          location: location ? { path: location.path, state: location.state } : null,
+        };
+      }),
+  };
+}
+
+function setLocation(
+  { db, host, onHostUpdated }: RunnerApiContext,
+  body: ProjectLocationRequest
+): ProjectLocationResponse {
+  const project = resolveProjectReference(db, body.project);
+  if (!project) throw new RunnerApiError(404, `Project not found: ${body.project}`);
+
+  const gitRoot = body.gitRoot ?? (body.repositoryId ? body.path : undefined);
+  const checked = checkDirectory(
+    { project, host },
+    {
+      path: body.path,
+      exists: true,
+      isGitRepository: gitRoot !== undefined,
+      gitRoot,
+      repositoryId: body.repositoryId,
+      remoteUrl: body.remoteUrl,
+      created: false,
+    }
+  );
+  const previous = getProjectHostLocation(db, project.id, host.host_id);
+  if (previous?.state === 'setting_up') {
+    throw new RunnerApiError(
+      409,
+      `A setup of this project on host ${host.name} is in progress. Wait until it ends, or remove the location in the project settings.`
+    );
+  }
+  setProjectHostLocation(db, {
+    projectId: project.id,
+    hostId: host.host_id,
+    path: checked.path,
+    state: 'ready',
+  });
+  onHostUpdated?.(host.host_id);
+  return {
+    ok: true,
+    project: toServerProject(project),
+    path: checked.path,
+    // A failed setup can have an empty path.
+    previousPath: previous?.path || null,
+    ...(checked.note ? { note: checked.note } : {}),
+  };
+}
+
+/** The runner already checked its directory, so the facts come from the request. */
+function factsFromRequest(body: ProjectCreateRequest): SourceFacts {
+  const isRepository = body.kind === 'repository';
+  const gitRoot = isRepository ? (body.gitRoot ?? body.path) : null;
+  return {
+    kind: body.kind,
+    repositoryId: (isRepository && body.repositoryId) || null,
+    remoteUrl: (isRepository && body.remoteUrl) || null,
+    gitRoot,
+    targetDirectory: gitRoot ?? body.path,
+    pathExists: true,
+    insideGitRepository: false,
+    problems: [],
+  };
+}
+
+function toHostPolicy(mode: RunnerHostPolicyMode, hostId: string): HostPolicy {
+  return mode === 'any' ? { mode } : { mode, hostId };
+}
+
+async function checkOrCreateProject(
+  { db, config, host, onHostUpdated }: RunnerApiContext,
+  body: ProjectCreateRequest
+): Promise<ProjectCreateCheckResponse | ProjectCreateResponse> {
+  const facts = factsFromRequest(body);
+  if (body.check) return checkProjectCreate(db, host, body, facts);
+
+  const result = await writeProjectOnHost(
+    db,
+    config,
+    { onLocationsChanged: onHostUpdated },
+    {
+      host,
+      source: body.source,
+      facts,
+      name: body.name,
+      description: body.description,
+      hostPolicy: toHostPolicy(body.hostPolicy?.mode ?? 'required', host.host_id),
+    }
+  );
+  return {
+    ok: true,
+    project: toServerProject(result.project),
+    action: result.action,
+    path: result.path,
+  };
+}
+
+function checkProjectCreate(
+  db: Database,
+  host: HostRow,
+  body: ProjectCreateRequest,
+  facts: SourceFacts
+): ProjectCreateCheckResponse {
+  const detection = evaluateFacts(db, host, body.source, facts);
+  const problems = [...detection.problems];
+  let name = (body.name ?? detection.suggestedName).trim();
+  try {
+    name = validateProjectName(db, body.name, detection);
+  } catch (err) {
+    if (!(err instanceof ProjectCreateRefusedError)) throw err;
+    problems.push(err.message);
+  }
+  return {
+    ok: true,
+    action: problems.length > 0 ? 'refuse' : detection.existingProject ? 'adopt' : 'create',
+    name,
+    existingProject: detection.existingProject,
+    problems,
+  };
+}

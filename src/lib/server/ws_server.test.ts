@@ -7,7 +7,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import type { HeadlessServerMessage } from '../../logging/headless_protocol.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { createRunnerHost } from '$tim/db/host.js';
 import { PTY_TICKET_LIFETIME_MS } from './pty_tickets.js';
+import { handleRunnerApiRequest } from './runner_api.js';
+import { RunnerHub } from './runner_hub.js';
 import { SessionManager } from './session_manager.js';
 import type { SessionManager as SessionManagerType } from './session_manager.js';
 import {
@@ -780,6 +783,68 @@ describe('lib/server/ws_server', () => {
         expect(await postNotification(`http://127.0.0.1:${server.port}`)).toBe(202);
       }
     );
+  });
+
+  describe('runner API path', () => {
+    const headless = { token: TOKEN };
+
+    function startServerWithApi(): { baseUrl: string; hostToken: string } {
+      process.env.TIM_WS_PORT = '0';
+      const db = createTestDatabase();
+      const { token } = createRunnerHost(db, { name: 'Laptop', hostId: 'laptop' });
+      const hub = new RunnerHub(db, {
+        serverHost: { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' },
+      });
+      const server = startWebSocketServer(
+        createSessionManagerStub(),
+        { headless },
+        {
+          getRunnerHub: () => hub,
+          getRunnerApi: () => (request) =>
+            handleRunnerApiRequest(request, { db, config: {} as TimConfig, hub }),
+        }
+      );
+      serversToStop.push(server);
+      return { baseUrl: `http://127.0.0.1:${server.port}`, hostToken: token };
+    }
+
+    function post(url: string, headers: Record<string, string> = {}): Promise<Response> {
+      return fetch(url, { method: 'POST', headers, body: '{}' });
+    }
+
+    test('a non-local request needs only the host token', async () => {
+      const { baseUrl, hostToken } = startServerWithApi();
+      const url = `${baseUrl}/tim-runner/api/projects`;
+
+      const response = await post(url, { ...REMOTE_HEADERS, Authorization: `Bearer ${hostToken}` });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, projects: [] });
+
+      // Also a local request needs the host token, and the headless token does not open this path.
+      expect((await post(url)).status).toBe(401);
+      expect((await post(url, { Authorization: `Bearer ${TOKEN}` })).status).toBe(401);
+      expect((await post(`${url}?token=${hostToken}`)).status).toBe(401);
+    });
+
+    test('a host token does not open other paths', async () => {
+      const { baseUrl, hostToken } = startServerWithApi();
+      const headers = { ...REMOTE_HEADERS, Authorization: `Bearer ${hostToken}` };
+
+      expect(await postNotification(baseUrl, headers)).toBe(401);
+      for (const requestPath of [...ALL_PATHS, '/tim-runner/api', '/tim-runner/apis/projects']) {
+        expect((await post(baseUrl + requestPath, headers)).status, requestPath).toBe(401);
+      }
+    });
+
+    test('without a handler the answer is 503', async () => {
+      const { server } = createRealPtyServerFixture();
+      const response = await post(`http://127.0.0.1:${server.port}/tim-runner/api/projects`);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: 'The runner API is not available.',
+      });
+    });
   });
 
   describe('PTY tickets', () => {

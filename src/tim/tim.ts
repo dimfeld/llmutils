@@ -1302,6 +1302,10 @@ projectCommand
   .option('--description <text>', 'A description of the project')
   .option('--host-policy <mode>', 'Where chats run: any, default, or required')
   .option('--host <host>', 'The host ID or name for the default or required policy')
+  .option(
+    '--server',
+    'On a runner machine: create the project on the tim server, with its location on this host (default policy: required)'
+  )
   .option('--yes', 'Skip the confirmation prompt')
   .action(async (pathArg, options, command) => {
     const { handleProjectCreateCommand } = await import('./commands/project.js');
@@ -1384,6 +1388,23 @@ projectCommand
   .action(async (projectRef, options) => {
     const { handleProjectRelocateCommand } = await import('./commands/project.js');
     await handleProjectRelocateCommand(projectRef, options).catch(handleCommandError);
+  });
+
+const projectLocationCommand = projectCommand
+  .command('location')
+  .description('Manage the locations of server projects on this runner machine');
+
+projectLocationCommand
+  .command('add [project] [path]')
+  .description(
+    'Record a directory of this runner machine as the location of a project on the tim server. The path defaults to the current directory. Without a project, choose from the server projects'
+  )
+  .option('--yes', 'Skip the prompts; without a project, use the project with the same repository')
+  .action(async (projectRef, pathArg, options, command) => {
+    const { handleProjectLocationAddCommand } = await import('./commands/project_runner.js');
+    await handleProjectLocationAddCommand(projectRef, pathArg, options, command).catch(
+      handleCommandError
+    );
   });
 
 const runnerCommand = program

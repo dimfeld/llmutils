@@ -5,7 +5,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { resolveHeadlessUrl } from '$tim/headless.js';
 
 import { parseHeadlessMessage } from '../../logging/headless_message_utils.js';
-import { RUNNER_PATH } from '$tim/runner/protocol.js';
+import { RUNNER_API_PATH_PREFIX, RUNNER_PATH } from '$tim/runner/protocol.js';
 import { getBearerToken, hasValidBearerToken } from '../../webhooks/security.js';
 import { PtyTicketStore } from './pty_tickets.js';
 import type { RunnerAuthResult, RunnerConnection, RunnerHub } from './runner_hub.js';
@@ -45,6 +45,11 @@ export interface StartWebSocketServerOptions {
    * refuses connections.
    */
   getRunnerHub?: () => RunnerHub | null;
+  /**
+   * Returns the handler for the runner HTTP API. It is also read for each request. The handler
+   * checks the host token.
+   */
+  getRunnerApi?: () => ((request: Request) => Promise<Response>) | null;
 }
 
 export interface WebSocketServerHandle {
@@ -239,10 +244,19 @@ export function startWebSocketServer(
     fetch(request, serverRef) {
       const url = new URL(request.url);
 
-      // The runner path has its own, stricter check: it always needs a host token, also from
+      // The runner paths have their own, stricter check: they always need a host token, also from
       // loopback, so that the host is always known. A host token gives no access to other paths.
       if (url.pathname === RUNNER_PATH) {
         return handleRunnerRequest(request, serverRef, options.getRunnerHub?.() ?? null);
+      }
+      if (url.pathname.startsWith(RUNNER_API_PATH_PREFIX)) {
+        const handleRunnerApi = options.getRunnerApi?.();
+        return handleRunnerApi
+          ? handleRunnerApi(request)
+          : Response.json(
+              { ok: false, error: 'The runner API is not available.' },
+              { status: 503 }
+            );
       }
 
       const ptyConnectionId = url.searchParams.get('connectionId')?.trim();

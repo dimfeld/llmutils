@@ -10,10 +10,11 @@ import {
 } from '$tim/db/project_host_location.js';
 import { getProjectById, type Project } from '$tim/db/project.js';
 import { isLocalRepositoryId } from '$tim/db/project_location.js';
+import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 
 import { LaunchHostError, resolveLaunchHostRow } from './launch_host.js';
 import { toLocationView } from './project_hosts.js';
-import type { RemoteDirectoryInfo, RemoteLaunchClient } from './remote_launch.js';
+import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RunnerHub } from './runner_hub.js';
 import { getRemoteLaunchClient, getRunnerHub, getSessionManager } from './session_context.js';
 
@@ -134,9 +135,9 @@ function saveLocation(
 }
 
 /** Find the path to store for an inspected directory, or refuse the directory. */
-function checkDirectory(
-  { project, host }: SetupContext,
-  info: RemoteDirectoryInfo
+export function checkDirectory(
+  { project, host }: Pick<SetupContext, 'project' | 'host'>,
+  info: HostDirectoryInfo
 ): { path: string; note?: string } {
   if (!info.exists) {
     throw new ProjectHostSetupError(`Directory ${info.path} does not exist on host ${host.name}.`);

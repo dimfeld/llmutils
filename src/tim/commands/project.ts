@@ -22,8 +22,6 @@ import {
 import {
   createProject,
   detectProjectSource,
-  type ProjectDetection,
-  type ProjectSourceInput,
   validateProjectName,
 } from '../projects/create_project.js';
 import {
@@ -43,6 +41,15 @@ import {
 } from '../projects/project_management.js';
 import { formatProjectDeleteSummary, getProjectDeleteSummary } from '../sync/project_delete.js';
 import type { TimConfig } from '../configSchema.js';
+import {
+  ACTION_DESCRIPTIONS,
+  getRootCommand,
+  logDetection,
+  logRows,
+  projectSourceFromOptions,
+  type ProjectCreateOptions,
+} from './project_create_shared.js';
+import { handleRunnerProjectCreate } from './project_runner.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
 
 interface ProjectListOptions {
@@ -53,14 +60,6 @@ interface ProjectListOptions {
 
 interface ProjectDeleteOptions {
   yes?: boolean;
-}
-
-function getRootCommand(command: any): any {
-  let cursor = command;
-  while (cursor?.parent) {
-    cursor = cursor.parent;
-  }
-  return cursor;
 }
 
 /** Loads the config only to pass it to the write router. This does not create a project. */
@@ -267,10 +266,7 @@ export async function handleProjectShowCommand(
     ['Host policy', formatHostPolicy(db, hostPolicy)],
     ['Plans', String(details.planCount)],
   ];
-  const width = Math.max(...rows.map(([label]) => label.length));
-  for (const [label, value] of rows) {
-    log(`${chalk.bold(`${label}:`.padEnd(width + 1))} ${value}`);
-  }
+  logRows(rows);
   log(chalk.bold('Locations:'));
   for (const location of details.locations) {
     log(`  ${formatProjectLocation(location)}`);
@@ -447,17 +443,6 @@ export async function handleProjectRelocateCommand(
   }
 }
 
-export interface ProjectCreateOptions {
-  url?: string;
-  directory?: boolean;
-  createDir?: boolean;
-  name?: string;
-  description?: string;
-  hostPolicy?: string;
-  host?: string;
-  yes?: boolean;
-}
-
 /** The policy of `--host-policy` and `--host`, or null when neither is given. */
 function hostPolicyFromOptions(db: Database, options: ProjectCreateOptions): HostPolicy | null {
   if (options.hostPolicy === undefined) {
@@ -469,76 +454,10 @@ function hostPolicyFromOptions(db: Database, options: ProjectCreateOptions): Hos
   return resolveHostPolicyInput(db, options.hostPolicy, options.host);
 }
 
-function projectSourceFromOptions(
-  pathArg: string | undefined,
-  options: ProjectCreateOptions
-): ProjectSourceInput {
-  if (options.url && options.directory) {
-    throw new Error('Use only one of --url and --directory.');
-  }
-  if (options.createDir && !options.directory) {
-    throw new Error('--create-dir needs --directory.');
-  }
-  if (options.url) {
-    return { source: 'git-url', url: options.url, directory: pathArg };
-  }
-  const sourcePath = pathArg ?? process.cwd();
-  if (options.directory) {
-    return { source: 'directory', path: sourcePath, create: options.createDir === true };
-  }
-  return { source: 'local', path: sourcePath };
-}
-
-const ACTION_DESCRIPTIONS: Record<ProjectDetection['action'], string> = {
-  create: 'create a new project',
-  adopt: 'adopt the discovered project',
-  convert: 'convert the project to the remote-based identity',
-  refuse: 'refuse',
-};
-
-function logDetection(detection: ProjectDetection, hostPolicy: string | null): void {
-  const rows: Array<[string, string]> = [
-    ['Kind', detection.kind],
-    ['Repository ID', detection.repositoryId ?? 'assigned at create'],
-    ['Remote URL', detection.remoteUrl ?? '(none)'],
-    ['Git root', detection.gitRoot ?? '(none)'],
-    [
-      'Target directory',
-      `${detection.targetDirectory}${detection.pathExists ? '' : ' (does not exist yet)'}`,
-    ],
-    ['Suggested name', detection.suggestedName],
-  ];
-  if (detection.insideGitRepository) {
-    rows.push(['Note', 'The path is inside a Git repository, so the repository project is used.']);
-  }
-  if (detection.existingProject) {
-    const existing = detection.existingProject;
-    rows.push([
-      'Existing project',
-      `${existing.name ?? existing.repositoryId} (ID ${existing.id}, ${existing.repositoryId}, ${existing.origin ?? 'unknown origin'})`,
-    ]);
-  }
-  if (detection.conflictingProject) {
-    const conflict = detection.conflictingProject;
-    rows.push([
-      'Conflicting project',
-      `${conflict.name ?? conflict.repositoryId} (ID ${conflict.id}, ${conflict.repositoryId})`,
-    ]);
-  }
-  if (hostPolicy) {
-    rows.push(['Host policy', hostPolicy]);
-  }
-  rows.push(['Action', ACTION_DESCRIPTIONS[detection.action]]);
-
-  const width = Math.max(...rows.map(([label]) => label.length));
-  for (const [label, value] of rows) {
-    log(`${chalk.bold(`${label}:`.padEnd(width + 1))} ${value}`);
-  }
-}
-
 /**
  * Creates a project from a local repository, a Git URL, or a plain directory. Shows the detected
- * values first and asks for confirmation unless `--yes` is given.
+ * values first and asks for confirmation unless `--yes` is given. With `--server`, the project is
+ * created on the tim server of the runner config, not in the local database.
  */
 export async function handleProjectCreateCommand(
   pathArg: string | undefined,
@@ -546,6 +465,10 @@ export async function handleProjectCreateCommand(
   command: any
 ): Promise<void> {
   const source = projectSourceFromOptions(pathArg, options);
+  if (options.server) {
+    await handleRunnerProjectCreate(source, options, command);
+    return;
+  }
   const db = getDatabase();
   // Check the policy before the detection and the clone, so that a bad host creates nothing.
   const hostPolicy = hostPolicyFromOptions(db, options);

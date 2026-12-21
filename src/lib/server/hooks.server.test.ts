@@ -111,8 +111,17 @@ describe('hooks.server init', () => {
     expect(startWebSocketServer).toHaveBeenCalledTimes(1);
     expect(startWebSocketServer).toHaveBeenCalledWith(expect.anything(), config, {
       getRunnerHub: sessionContext.getRunnerHub,
+      getRunnerApi: expect.any(Function),
     });
     expect(sessionContext.getRunnerHub()).not.toBeNull();
+    // The runner API uses the current hub, also when it changes after the server start.
+    const { getRunnerApi } = startWebSocketServer.mock.calls[0][2];
+    const response = await getRunnerApi()(new Request('http://server/tim-runner/api/projects'));
+    expect(response.status).toBe(405);
+    const hub = sessionContext.getRunnerHub();
+    sessionContext.setRunnerHub(null);
+    expect(getRunnerApi()).toBeNull();
+    sessionContext.setRunnerHub(hub);
     expect(sessionContext.getSessionManager()).toEqual(expect.anything());
     expect(sessionContext.getWebSocketServerHandle()).toBe(serverHandle);
     expect(sessionContext.getSessionInitPromise()).toEqual(expect.any(Promise));

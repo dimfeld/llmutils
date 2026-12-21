@@ -1,5 +1,6 @@
 import type { ChatLaunchSpec } from '$tim/launch/launch_request.js';
 import type { ListDirectoriesResult } from '$tim/launch/list_directories.js';
+import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 import type {
   CloneRepositoryMessage,
   CloneResultMessage,
@@ -33,24 +34,8 @@ interface PendingLaunch {
   resolve: (result: RemoteLaunchResult) => void;
 }
 
-/** What a host found at a path. */
-export interface RemoteDirectoryInfo {
-  /** The resolved path of the directory. */
-  path: string;
-  exists: boolean;
-  /** For a missing directory, the Git fields are about the nearest directory above it that exists. */
-  isGitRepository: boolean;
-  /** Set only for a Git repository. It can be a parent of `path`. */
-  gitRoot?: string;
-  /** Set only when the ID comes from the origin remote. */
-  repositoryId?: string;
-  remoteUrl?: string;
-  /** True when the host created the directory for this request. */
-  created: boolean;
-}
-
 export type RemoteDirectoryInfoResult =
-  | { ok: true; info: RemoteDirectoryInfo }
+  | { ok: true; info: HostDirectoryInfo }
   | { ok: false; error: string };
 
 export type RemoteCloneResult = { ok: true; path: string } | { ok: false; error: string };

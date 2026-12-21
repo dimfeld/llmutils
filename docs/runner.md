@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)).
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)). From the runner machine, the `tim` CLI can add project locations and create projects on the server (see [Runner HTTP API and CLI](#runner-http-api-and-cli)).
 
 ## Overview
 
@@ -375,7 +375,7 @@ After each change of a location, the server sends a `host:updated` event, so tha
 
 ### Project create
 
-The New Project page can create a project on a connected runner host. The server service is `src/lib/server/project_host_create.ts`.
+The New Project page can create a project on a connected runner host. The server service is `src/lib/server/project_host_create.ts`. The rules for a source (repository, Git URL, or directory) are in `src/tim/projects/source_facts.ts`; the CLI on the runner machine uses the same rules (see [Runner HTTP API and CLI](#runner-http-api-and-cli)).
 
 - **Detection** (`detectProjectOnHost()`): the server sends `inspect_directory` without `create` and applies its own rules to the answer. It writes nothing, and the host creates nothing. A Git URL without a target directory needs no message. An existing user-created project with the same repository ID is a problem, and a discovered project is adopted. An existing project that has a location on the host, and a path that is the location of another project on the host, are also problems.
 - **Create** (`createProjectOnHost()`): the server does the detection again and checks the name and the policy. Then the host clones the repository (`clone_repository`, then `inspect_directory` to compare the repository ID) or creates the directory (`inspect_directory` with `create`). The server then checks the project, the path, the name, and the host again, because a clone can take minutes.
@@ -384,6 +384,81 @@ The New Project page can create a project on a connected runner host. The server
 - A directory in a repository, also a missing directory, uses the repository project. Its location is the Git root, and the host does not create the directory.
 
 A project that has no location on the server can run only project chats for now. All other launches are refused or skipped (see [Server-only launches](#server-only-launches)).
+
+## Runner HTTP API and CLI
+
+Two `tim` commands on the runner machine change projects on the server. They use the server URL and the token of the [runner config](#configure-the-runner). `tim runner` does not have to run. When the config is not complete, the commands stop with an error that shows the `tim runner configure` command.
+
+The commands never write to the local database of the runner machine. They only read it to find the identity of a repository.
+
+### Add a location
+
+```bash
+cd ~/src/app
+tim project location add            # choose the server project
+tim project location add App        # the current directory is the location of App
+tim project location add App ~/src/app --yes
+```
+
+This records a directory of this machine as the location of a project that is on the server.
+
+- The project can be an ID, a UUID, a repository ID, or a name. An archived or discovered project does not show in the list, but you can name it.
+- The first argument is always the project. To give a path, you must also give the project.
+- Without a project, the command shows the server projects. It preselects the project with the same repository. With `--yes`, it uses that project, or stops when there is none.
+- The command shows the project, the host, and the path, and then asks for confirmation. `--yes` skips the question.
+- The rules for the directory are the same as for a setup from the web interface (see [Project setup](#project-setup)). The location of a repository project is the Git root. The location of a directory project is the directory itself, also in a repository.
+- A new location replaces a `ready` or `failed` location, and the command shows the old path. The server refuses the request while the location is `setting_up`. This includes a location that stayed `setting_up` after a server restart. Remove such a location in the project settings, and then try again.
+
+### Create a project on the server
+
+```bash
+tim project create --server                                       # the repository of the current directory
+tim project create ~/notes --server --directory --create-dir      # a plain directory
+tim project create --server --url git@github.com:acme/app.git     # clone on this machine
+tim project create --server --host-policy default --name "App"
+```
+
+With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command uses the local database, also on a runner machine.
+
+1. The command checks the source on this machine.
+2. It asks the server to check the create. The server writes nothing.
+3. It shows the values and the answer of the server. If the server refuses, the command stops. It clones nothing and makes no directory.
+4. It asks for confirmation. `--yes` skips the question.
+5. It clones the repository or makes the directory on this machine. The default clone target is `<tim data dir>/projects/<repository>` on this machine.
+6. The server checks the values again and writes the project.
+
+If step 5 or step 6 fails after the clone, the clone stays on the disk, and the command shows its path. The same applies to a new directory.
+
+The host policy is `required` with this host, unless you give `--host-policy default` or `--host-policy any`. You cannot use `--host` with `--server`, because the host is always this host.
+
+### API
+
+The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <host token>` and a JSON body. The CLI changes `ws://` to `http://` and `wss://` to `https://` in the server URL.
+
+| Action             | Body                                                                                                                            | Result                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects`         | `{}`                                                                                                                            | `projects`: the same projects as `tim project list`, each with its `location` on this host or `null`.                                 |
+| `project-location` | `project`, `path`, `gitRoot?`, `repositoryId?`, `remoteUrl?`                                                                    | `project`, `path`, `previousPath`, `note?`. Writes a `ready` location.                                                                |
+| `project-create`   | `source`, `kind`, `path`, `gitRoot?`, `repositoryId?`, `remoteUrl?`, `name?`, `description?`, `hostPolicy?: { mode }`, `check?` | `project`, `action`, `path`. With `check: true`: `action`, `name`, `existingProject`, and `problems`; the server then writes nothing. |
+
+The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
+
+A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check with problems is also a success. A refusal has `{ "ok": false, "error": "..." }`, writes no project, setting, or location, and has one of these statuses:
+
+| Status | Cause                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
+| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository.      |
+| 401    | The token is missing or unknown.                                                                           |
+| 403    | The token was revoked. The server records this as the last error of the host.                              |
+| 404    | The action or the project does not exist.                                                                  |
+| 405    | The method is not `POST`.                                                                                  |
+| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. |
+| 500    | An internal error. The details are only in the server log.                                                 |
+| 503    | The runner API is not available, for example while the server starts.                                      |
+
+The CLI shows the `error` text without changes.
+
+**Why this is not a remote function.** The web interface uses only SvelteKit remote functions. This API is an exception, because its client is a program with a host token, not a browser. The WebSocket server (`src/lib/server/ws_server.ts`) serves it on the same port as `/tim-runner`, so a runner machine needs only one URL and one token. A host token does not open other paths. Do not use this API from the web interface.
 
 ## Fatal errors
 
@@ -511,6 +586,7 @@ sudo loginctl enable-linger "$USER"
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
-- Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`
+- Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
+- Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`
