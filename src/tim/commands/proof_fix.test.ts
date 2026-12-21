@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { getOctokit } from '../../common/github/octokit.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { log } from '../../logging.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
@@ -18,6 +19,9 @@ vi.mock('../executors/index.js', () => ({
   DEFAULT_EXECUTOR: 'codex-cli',
   defaultModelForExecutor: vi.fn(() => 'test-model'),
 }));
+
+// Proof writes its result to the PR description. The tests must not send requests to GitHub.
+vi.mock('../../common/github/octokit.js', () => ({ getOctokit: vi.fn() }));
 
 vi.mock('../../logging.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../logging.js')>()),
@@ -38,6 +42,7 @@ describe('tim proof --fix and --only-failed', () => {
   /** The states of AS-1 and AS-2 in the next proof runs. */
   let proofStates: [CheckState, CheckState][];
   let fix: () => Promise<void>;
+  const updatePr = vi.fn(async (_input: { pull_number: number; body: string }) => {});
 
   async function git(cwd: string, ...args: string[]): Promise<string> {
     return (await Bun.$`git ${args}`.cwd(cwd).quiet().text()).trim();
@@ -90,6 +95,11 @@ describe('tim proof --fix and --only-failed', () => {
     clearAllTimCaches();
     closeDatabaseForTesting();
     vi.clearAllMocks();
+    vi.mocked(getOctokit).mockReturnValue({
+      rest: {
+        pulls: { get: vi.fn(async () => ({ data: { body: 'Summary' } })), update: updatePr },
+      },
+    } as unknown as ReturnType<typeof getOctokit>);
     sessions = [];
     prompts = [];
     proofStates = [];
@@ -245,6 +255,9 @@ describe('tim proof --fix and --only-failed', () => {
     await runProof({ fix: true, maxFixRounds: 1 });
     expect(prompts[1]).toContain('Do not commit and do not push.');
     expect(await remoteFile('tip')).toBe('fixed');
+    expect(updatePr).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pull_number: 1, body: expect.stringContaining('AS-2') })
+    );
   });
 
   test('does not push when a fix session changed nothing', async () => {
