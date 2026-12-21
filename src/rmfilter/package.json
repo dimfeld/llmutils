@@ -25,7 +25,6 @@
     "@modelcontextprotocol/sdk": "^1.26.0",
     "@openrouter/ai-sdk-provider": "^0.7.2",
     "@opentelemetry/api": "^1.9.0",
-    "@types/glob": "^9.0.0",
     "@xmldom/xmldom": "^0.9.8",
     "ai": "^4.3.16",
     "chalk": "^5.4.1",
@@ -36,7 +35,6 @@
     "dotenv": "^16.5.0",
     "fastmcp": "^3.26.7",
     "find-up": "^8.0.0",
-    "glob": "^13.0.6",
     "globby": "^16.1.1",
     "gpt-tokenizer": "^3.0.1",
     "gray-matter": "^4.0.3",
@@ -57,7 +55,7 @@
     "web-tree-sitter": "^0.25.10",
     "which": "^6.0.1",
     "yaml": "^2.8.0",
-    "zod": "^3.25.67"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
