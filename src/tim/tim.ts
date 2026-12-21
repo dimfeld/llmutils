@@ -1384,6 +1384,22 @@ projectCommand
   });
 
 projectCommand
+  .command('create [path]')
+  .description(
+    'Create a project from a local Git/jj repository (default), a Git URL, or a plain directory. The path defaults to the current directory; with --url it is the clone target'
+  )
+  .option('--url <git-url>', 'Clone this Git URL (default target: <tim data dir>/projects/<repo>)')
+  .option('--directory', 'Create a project for a plain directory, not a repository')
+  .option('--create-dir', 'With --directory: create the directory when it does not exist')
+  .option('--name <name>', 'The project name (default: the suggested name)')
+  .option('--description <text>', 'A description of the project')
+  .option('--yes', 'Skip the confirmation prompt')
+  .action(async (pathArg, options, command) => {
+    const { handleProjectCreateCommand } = await import('./commands/project.js');
+    await handleProjectCreateCommand(pathArg, options, command).catch(handleCommandError);
+  });
+
+projectCommand
   .command('delete <project>')
   .alias('rm')
   .description('Delete a project and all related data')

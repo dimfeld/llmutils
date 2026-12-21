@@ -5,7 +5,12 @@ import * as path from 'path';
 import yaml from 'yaml';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProject, getProjectById } from '../db/project.js';
+
+vi.mock('../../logging.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../logging.js')>();
+  return { ...actual, log: vi.fn() };
+});
 
 vi.mock('../../common/git.js', () => ({
   getGitRoot: vi.fn(),
@@ -26,6 +31,7 @@ import { handleInitCommand } from './init.js';
 import { getGitRoot } from '../../common/git.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { confirm, input, select } from '@inquirer/prompts';
+import { log } from '../../logging.js';
 
 describe('tim init command', () => {
   let tempDir: string;
@@ -46,9 +52,11 @@ describe('tim init command', () => {
     // Mock git.js to return our temp directory as git root
     vi.mocked(getGitRoot).mockResolvedValue(tempDir);
     vi.mocked(getRepositoryIdentity).mockResolvedValue({
+      source: 'remote',
       repositoryId: 'github.com__test__repository',
       remoteUrl: 'git@github.com:test/repository.git',
       gitRoot: tempDir,
+      isGitRepository: true,
     });
   });
 
@@ -113,19 +121,45 @@ describe('tim init command', () => {
     expect(config).not.toHaveProperty('postApplyCommands');
   });
 
-  test('skips primary workspace registration when the repository has no origin remote', async () => {
+  test('registers a created local__ project when the repository has no origin remote', async () => {
     vi.mocked(getRepositoryIdentity).mockResolvedValue({
-      repositoryId: 'repository-without-remote',
+      source: 'unregistered',
+      repositoryId: 'unregistered__0123456789abcdef',
       remoteUrl: null,
       gitRoot: tempDir,
+      isGitRepository: true,
     });
 
     await handleInitCommand({ yes: true }, {});
 
-    expect(getWorkspaceByPath(getDatabase(), tempDir)).toBeNull();
-    expect(getDatabase().prepare('SELECT COUNT(*) AS count FROM project').get()).toEqual({
-      count: 0,
+    const db = getDatabase();
+    const workspace = getWorkspaceByPath(db, tempDir);
+    expect(workspace?.workspace_type).toBe(1);
+    const project = getProjectById(db, workspace!.project_id)!;
+    expect(project.repository_id).toBe(`local__${project.uuid}`);
+    expect(project.kind).toBe('repository');
+    expect(project.origin).toBe('created');
+    expect(db.prepare('SELECT COUNT(*) AS count FROM project').get()).toEqual({ count: 1 });
+
+    const messages = vi.mocked(log).mock.calls.map((call) => call.join(' '));
+    expect(messages.some((message) => message.includes('Skipping'))).toBe(false);
+    expect(messages.some((message) => message.includes('Registered primary workspace'))).toBe(true);
+  });
+
+  test('promotes a discovered project and registers its primary workspace', async () => {
+    const db = getDatabase();
+    const discovered = getOrCreateProject(db, 'github.com__test__repository', {
+      origin: 'discovered',
     });
+
+    await handleInitCommand({ yes: true }, {});
+
+    const project = getProjectById(db, discovered.id)!;
+    expect(project.origin).toBe('created');
+    expect(project.name).not.toBeNull();
+    const workspace = getWorkspaceByPath(db, tempDir);
+    expect(workspace?.project_id).toBe(discovered.id);
+    expect(workspace?.workspace_type).toBe(1);
   });
 
   test('refuses to overwrite existing configuration without --force', async () => {

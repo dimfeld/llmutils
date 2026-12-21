@@ -252,7 +252,35 @@ tim show-config
 Interactive `tim init` asks for the agent quality level, development workflow, and a
 dependency install command. It suggests the install command from the project lockfile
 or `package.json` package manager. The command is saved in `lifecycle.commands` when
-provided. Init also registers the current checkout as the primary workspace.
+provided. Init also registers the current checkout as the primary workspace, also when the
+repository has no origin remote, and marks the project as user-created.
+
+### Create a Project
+
+`tim project create` makes a project explicitly. It shows the detected values first: the kind, the repository ID (or "assigned at create" for a `local__` ID), the remote URL, the Git root, the target directory, the suggested name, and the existing project for this identity. Then it asks for confirmation. Use `--yes` to skip the question.
+
+```bash
+tim project create                          # the repository of the current directory
+tim project create ~/src/app --name "App"   # a local Git or jj checkout
+tim project create --url git@github.com:acme/app.git              # clone a Git URL
+tim project create ~/src/app --url git@github.com:acme/app.git    # clone into this directory
+tim project create ~/notes --directory --create-dir --description "Meeting notes"
+```
+
+There are three sources:
+
+- **Local repository** (default): an existing Git or jj checkout. The Git root becomes the primary workspace, also when the path is a subdirectory. A repository with an origin remote gets the remote-based ID. A repository without an origin remote gets `local__<project uuid>`.
+- **Git URL** (`--url`): tim clones the URL and then continues as for a local repository. The default target is `<tim data dir>/projects/<repo-name>` (`~/.local/share/tim/projects/<repo-name>`, or under `XDG_DATA_HOME` when set). When that directory exists, tim suggests `<repo-name>-2`, `<repo-name>-3`, and so on. Give a path to use a different target. tim refuses a target that exists and is not empty.
+- **Directory** (`--directory`): a plain directory for general work or a knowledge base. The ID is `local__<project uuid>`. `--create-dir` creates a missing directory. A directory inside a Git or jj repository does not make a second project: tim uses the repository project, with the repository root as primary workspace.
+
+Rules for existing projects:
+
+- If tim only discovered a project for this identity (a side effect of an earlier command), the create adopts it. The project keeps its plans and settings and becomes user-created.
+- If a user-created project exists for this identity, the create is refused, and tim shows that project.
+- If a repository without a remote had a `local__` project and then got an origin remote, the create converts that project to the remote-based ID. It keeps its UUID, plans, settings, and name. If a project with the remote-based ID exists too, tim refuses and names both projects. tim cannot merge projects.
+- Project names are unique (case-insensitive). tim refuses a `--name` that another project uses. When you give no name, the suggested name does not collide with other names.
+
+tim checks all of this before it clones, creates a directory, or writes to the database.
 
 The default project config lives at:
 
@@ -286,7 +314,7 @@ tim project relocate my-notes   # or name the project (ID, UUID, repository ID, 
 tim project relocate my-notes --path /new/location
 ```
 
-`tim project relocate` replaces the project's primary workspace path. It refuses a path that does not exist, a path that another project uses, a repository with a different remote for a project with a remote, and a Git repository for a directory project. It never creates a project.
+`tim project relocate` replaces the project's primary workspace path. It refuses a path that does not exist, a path that another project uses, a repository with a different remote for a project with a remote, and a Git repository for a directory project. It never creates a project. If a project without a remote moves to a repository that now has an origin remote, relocate also converts the project to the remote-based ID, as `tim project create` does. If a project with that ID exists too, relocate refuses and names both projects.
 
 Common project settings:
 
@@ -433,8 +461,8 @@ The primary workspace is a normal Git checkout that anchors the project in `tim`
 
 By default, tim creates execution workspaces in a directory specific to the primary checkout under `~/.local/share/tim/workspaces/` on Unix systems. It uses `XDG_DATA_HOME` when set, or `%APPDATA%\\tim\\workspaces` on Windows. Set `workspaceCreation.cloneLocation` to use another directory. Existing registered workspaces remain available at their recorded paths.
 
-`tim init` registers the current checkout as primary. To register a checkout without
-running init, use:
+`tim init` registers the current checkout as primary, and `tim project create` registers its target (see
+[Create a Project](#create-a-project)). To register a checkout without running init, use:
 
 ```bash
 cd /path/to/your-project-primary

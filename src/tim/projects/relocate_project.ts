@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { realpathWorkspacePath } from '../assignments/workspace_path.js';
+import type { TimConfig } from '../configSchema.js';
 import { getProjectById, updateProject, type Project } from '../db/project.js';
 import { isLocalRepositoryId } from '../db/project_location.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
@@ -11,11 +12,20 @@ import {
   getWorkspaceByPath,
   WORKSPACE_TYPE_VALUES,
 } from '../db/workspace.js';
+import { convertLocalProjectToRemote } from './create_project.js';
 
 export interface RelocateProjectResult {
   project: Project;
   oldPath: string | null;
   newPath: string;
+  /** True when a `local__` project got the remote-based identity of the new location. */
+  converted: boolean;
+}
+
+interface RelocationTarget {
+  path: string;
+  /** Set when a `local__` project moves to a repository that has an origin remote. */
+  convertTo: { repositoryId: string; remoteUrl: string } | null;
 }
 
 /**
@@ -26,7 +36,7 @@ async function resolveRelocationTarget(
   db: Database,
   project: Project,
   newPathInput: string
-): Promise<string> {
+): Promise<RelocationTarget> {
   if (!fs.existsSync(newPathInput) || !fs.statSync(newPathInput).isDirectory()) {
     throw new Error(`Directory does not exist: ${newPathInput}`);
   }
@@ -40,7 +50,7 @@ async function resolveRelocationTarget(
         `${identity.gitRoot} is a Git repository. A directory project cannot be inside a repository, because tim finds the repository project there.`
       );
     }
-    return realpathWorkspacePath(newPathInput);
+    return { path: realpathWorkspacePath(newPathInput), convertTo: null };
   }
 
   if (!identity.isGitRepository) {
@@ -54,24 +64,29 @@ async function resolveRelocationTarget(
       );
     }
   } else if (identity.source === 'remote') {
-    throw new Error(
-      `The repository at ${identity.gitRoot} has an origin remote (${identity.repositoryId}). A project without a remote can only move to a repository without a remote.`
-    );
+    // The repository got an origin remote: the project takes the remote-based identity.
+    return {
+      path: identity.gitRoot,
+      convertTo: { repositoryId: identity.repositoryId, remoteUrl: identity.remoteUrl! },
+    };
   }
 
-  return identity.gitRoot;
+  return { path: identity.gitRoot, convertTo: null };
 }
 
 /**
  * Moves the primary workspace of a project to a new location, for example after its folder was
- * moved. Other workspace rows are kept. This never creates a project.
+ * moved. Other workspace rows are kept. This never creates a project. When a `local__` project
+ * moves to a repository that now has an origin remote, the project gets the remote-based identity
+ * (see `convertLocalProjectToRemote`).
  */
 export async function relocateProject(
   db: Database,
+  config: TimConfig,
   project: Project,
   newPathInput: string
 ): Promise<RelocateProjectResult> {
-  const newPath = await resolveRelocationTarget(db, project, newPathInput);
+  const { path: newPath, convertTo } = await resolveRelocationTarget(db, project, newPathInput);
 
   const owner = getWorkspaceByPath(db, newPath);
   if (owner && owner.project_id !== project.id) {
@@ -82,6 +97,10 @@ export async function relocateProject(
   }
 
   const oldPath = getPrimaryWorkspacePath(db, project.id);
+  // The conversion checks for a conflicting project before it writes anything.
+  if (convertTo) {
+    await convertLocalProjectToRemote(db, config, project, convertTo);
+  }
   db.transaction(() => {
     const primaryRows = db
       .prepare('SELECT id FROM workspace WHERE project_id = ? AND workspace_type = ? ORDER BY id')
@@ -119,7 +138,12 @@ export async function relocateProject(
     updateProject(db, project.id, { lastGitRoot: newPath });
   }).immediate();
 
-  return { project: getProjectById(db, project.id)!, oldPath, newPath };
+  return {
+    project: getProjectById(db, project.id)!,
+    oldPath,
+    newPath,
+    converted: convertTo !== null,
+  };
 }
 
 export interface MissingLocationProject {

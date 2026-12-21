@@ -9,9 +9,18 @@ import { log } from '../../logging.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { handleProjectRelocateCommand } from '../commands/project.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getOrCreateProjectForIdentity, listProjects, type Project } from '../db/project.js';
+import {
+  getOrCreateProject,
+  getOrCreateProjectForIdentity,
+  listProjects,
+  type Project,
+} from '../db/project.js';
+import { getProjectSetting, setProjectSetting } from '../db/project_settings.js';
 import { getPrimaryWorkspacePath, recordWorkspace } from '../db/workspace.js';
 import { listProjectsWithMissingPrimaryWorkspace, relocateProject } from './relocate_project.js';
+import type { TimConfig } from '../configSchema.js';
+
+const config = { nodeId: 'test-node' } as TimConfig;
 
 vi.mock('../../common/input.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../common/input.js')>();
@@ -80,7 +89,7 @@ describe('relocateProject', () => {
     // Before the remap, the new location does not find the project.
     expect((await getRepositoryIdentity({ cwd: newDir })).source).toBe('unregistered');
 
-    const result = await relocateProject(getDatabase(), project, newDir);
+    const result = await relocateProject(getDatabase(), config, project, newDir);
 
     expect(result).toMatchObject({ oldPath: oldDir, newPath: newDir });
     expect(result.project).toMatchObject({
@@ -103,12 +112,64 @@ describe('relocateProject', () => {
     const project = await createProjectAt(oldDir, { git: true });
     await fs.rename(oldDir, newDir);
 
-    await relocateProject(getDatabase(), project, path.join(newDir));
+    const result = await relocateProject(getDatabase(), config, project, path.join(newDir));
+    expect(result.converted).toBe(false);
+    expect(result.project.repository_id).toBe(project.repository_id);
 
     const identity = await getRepositoryIdentity({ cwd: newDir });
     expect(identity.source).toBe('local');
     expect(identity.repositoryId).toBe(project.repository_id);
     expect(listProjects(getDatabase())).toHaveLength(1);
+  });
+
+  describe('a repository without a remote that got a remote', () => {
+    async function movedRepoWithRemote(): Promise<{ project: Project; newDir: string }> {
+      const oldDir = path.join(tempRoot, 'tool');
+      const newDir = path.join(tempRoot, 'tool-moved');
+      const project = await createProjectAt(oldDir, { git: true });
+      setProjectSetting(getDatabase(), project.id, 'color', '#123456');
+      await fs.rename(oldDir, newDir);
+      await $`git remote add origin git@github.com:acme/tool.git`.cwd(newDir).quiet();
+      return { project, newDir };
+    }
+
+    test('relocate converts the project to the remote-based identity', async () => {
+      const { project, newDir } = await movedRepoWithRemote();
+
+      const result = await relocateProject(getDatabase(), config, project, newDir);
+
+      expect(result.converted).toBe(true);
+      expect(result.project).toMatchObject({
+        id: project.id,
+        uuid: project.uuid,
+        name: project.name,
+        repository_id: 'github.com__acme__tool',
+        remote_url: 'git@github.com:acme/tool.git',
+      });
+      expect(getProjectSetting(getDatabase(), project.id, 'color')).toBe('#123456');
+      expect(getPrimaryWorkspacePath(getDatabase(), project.id)).toBe(newDir);
+      expect((await getRepositoryIdentity({ cwd: newDir })).repositoryId).toBe(
+        'github.com__acme__tool'
+      );
+      expect(listProjects(getDatabase())).toHaveLength(1);
+    });
+
+    test('relocate refuses and names both projects when the remote project exists', async () => {
+      const { project, newDir } = await movedRepoWithRemote();
+      getOrCreateProject(getDatabase(), 'github.com__acme__tool', {
+        origin: 'created',
+        name: 'Remote Tool',
+      });
+      const before = snapshot();
+
+      const error = await relocateProject(getDatabase(), config, project, newDir).catch(
+        (e: Error) => e
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain(`"${project.name}"`);
+      expect((error as Error).message).toContain('"Remote Tool"');
+      expect(snapshot()).toEqual(before);
+    });
   });
 
   test('relocates a remote project to another checkout of the same remote', async () => {
@@ -120,7 +181,12 @@ describe('relocateProject', () => {
     await $`git remote add origin ${remote}`.cwd(otherCheckout).quiet();
 
     // A subdirectory resolves to the Git root.
-    const result = await relocateProject(getDatabase(), project, path.join(otherCheckout, 'src'));
+    const result = await relocateProject(
+      getDatabase(),
+      config,
+      project,
+      path.join(otherCheckout, 'src')
+    );
     expect(result.newPath).toBe(otherCheckout);
     expect(getPrimaryWorkspacePath(getDatabase(), project.id)).toBe(otherCheckout);
   });
@@ -132,7 +198,7 @@ describe('relocateProject', () => {
     await fs.mkdir(newDir);
     recordWorkspace(getDatabase(), { projectId: project.id, workspacePath: newDir });
 
-    await relocateProject(getDatabase(), project, newDir);
+    await relocateProject(getDatabase(), config, project, newDir);
 
     const rows = getDatabase()
       .prepare('SELECT workspace_path, workspace_type FROM workspace WHERE project_id = ?')
@@ -145,7 +211,7 @@ describe('relocateProject', () => {
       const project = await createProjectAt(path.join(tempRoot, 'notes'));
       const before = snapshot();
       await expect(
-        relocateProject(getDatabase(), project, path.join(tempRoot, 'missing'))
+        relocateProject(getDatabase(), config, project, path.join(tempRoot, 'missing'))
       ).rejects.toThrow(/does not exist/);
       expect(snapshot()).toEqual(before);
     });
@@ -155,7 +221,7 @@ describe('relocateProject', () => {
       const otherDir = path.join(tempRoot, 'other');
       const other: Project = await createProjectAt(otherDir);
       const before = snapshot();
-      await expect(relocateProject(getDatabase(), project, otherDir)).rejects.toThrow(
+      await expect(relocateProject(getDatabase(), config, project, otherDir)).rejects.toThrow(
         new RegExp(`already a workspace of project ${other.name}`)
       );
       expect(snapshot()).toEqual(before);
@@ -173,10 +239,10 @@ describe('relocateProject', () => {
       await fs.mkdir(plainDir);
       const before = snapshot();
 
-      await expect(relocateProject(getDatabase(), project, otherRepo)).rejects.toThrow(
+      await expect(relocateProject(getDatabase(), config, project, otherRepo)).rejects.toThrow(
         /github.com__acme__gadgets, not github.com__acme__widgets/
       );
-      await expect(relocateProject(getDatabase(), project, plainDir)).rejects.toThrow(
+      await expect(relocateProject(getDatabase(), config, project, plainDir)).rejects.toThrow(
         /not inside a Git or jj repository/
       );
       expect(snapshot()).toEqual(before);
@@ -188,7 +254,7 @@ describe('relocateProject', () => {
       await fs.mkdir(repo);
       await $`git init -b main`.cwd(repo).quiet();
       const before = snapshot();
-      await expect(relocateProject(getDatabase(), project, repo)).rejects.toThrow(
+      await expect(relocateProject(getDatabase(), config, project, repo)).rejects.toThrow(
         /cannot be inside a repository/
       );
       expect(snapshot()).toEqual(before);

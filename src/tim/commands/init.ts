@@ -109,15 +109,12 @@ export async function handleInitCommand(options: InitOptions, _command: any) {
 
 async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
   const identity = await getRepositoryIdentity({ cwd: gitRoot });
-  if (!identity.remoteUrl) {
-    log(
-      chalk.gray(
-        'Skipping primary workspace registration: no origin remote found. Run `tim workspace register --primary` after adding a Git remote.'
-      )
-    );
-    return;
-  }
+  // Read the workspace before the project write: for a repository without a remote, the project
+  // write already records the primary workspace row.
+  const existing = getWorkspaceInfoByPath(identity.gitRoot);
 
+  // With a remote, this creates or promotes the remote-based project. Without a remote, it creates
+  // a `local__<uuid>` project (kind `repository`) with the Git root as primary workspace.
   const db = getDatabase();
   const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
   await writeProjectUpsert(db, await loadEffectiveConfig(), {
@@ -128,7 +125,6 @@ async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
     highestPlanId: project.highest_plan_id,
   });
 
-  const existing = getWorkspaceInfoByPath(identity.gitRoot);
   if (existing?.workspaceType === 'primary') {
     log(chalk.green('✓ Primary workspace already registered:'), identity.gitRoot);
     return;

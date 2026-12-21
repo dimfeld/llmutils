@@ -20,6 +20,13 @@ import {
   listProjectsWithMissingPrimaryWorkspace,
   relocateProject,
 } from '../projects/relocate_project.js';
+import {
+  createProject,
+  detectProjectSource,
+  type ProjectDetection,
+  type ProjectSourceInput,
+  validateProjectName,
+} from '../projects/create_project.js';
 import { getProjectDeleteSummary } from '../sync/project_delete.js';
 import { writeProjectDelete } from '../sync/write_router.js';
 
@@ -183,10 +190,143 @@ export async function handleProjectRelocateCommand(
     }
   }
 
-  const result = await relocateProject(db, project, targetPath);
+  const config = await loadEffectiveConfig();
+  const result = await relocateProject(db, config, project, targetPath);
   log(
     chalk.green(
       `Moved project ${describeProject(result.project)} from ${result.oldPath ?? '(no location)'} to ${result.newPath}`
     )
   );
+  if (result.converted) {
+    log(
+      chalk.green(
+        `The repository has an origin remote, so the project now uses the identity ${result.project.repository_id}.`
+      )
+    );
+  }
+}
+
+export interface ProjectCreateOptions {
+  url?: string;
+  directory?: boolean;
+  createDir?: boolean;
+  name?: string;
+  description?: string;
+  yes?: boolean;
+}
+
+function projectSourceFromOptions(
+  pathArg: string | undefined,
+  options: ProjectCreateOptions
+): ProjectSourceInput {
+  if (options.url && options.directory) {
+    throw new Error('Use only one of --url and --directory.');
+  }
+  if (options.createDir && !options.directory) {
+    throw new Error('--create-dir needs --directory.');
+  }
+  if (options.url) {
+    return { source: 'git-url', url: options.url, directory: pathArg };
+  }
+  const sourcePath = pathArg ?? process.cwd();
+  if (options.directory) {
+    return { source: 'directory', path: sourcePath, create: options.createDir === true };
+  }
+  return { source: 'local', path: sourcePath };
+}
+
+const ACTION_DESCRIPTIONS: Record<ProjectDetection['action'], string> = {
+  create: 'create a new project',
+  adopt: 'adopt the discovered project',
+  convert: 'convert the project to the remote-based identity',
+  refuse: 'refuse',
+};
+
+function logDetection(detection: ProjectDetection): void {
+  const rows: Array<[string, string]> = [
+    ['Kind', detection.kind],
+    ['Repository ID', detection.repositoryId ?? 'assigned at create'],
+    ['Remote URL', detection.remoteUrl ?? '(none)'],
+    ['Git root', detection.gitRoot ?? '(none)'],
+    [
+      'Target directory',
+      `${detection.targetDirectory}${detection.pathExists ? '' : ' (does not exist yet)'}`,
+    ],
+    ['Suggested name', detection.suggestedName],
+  ];
+  if (detection.insideGitRepository) {
+    rows.push(['Note', 'The path is inside a Git repository, so the repository project is used.']);
+  }
+  if (detection.existingProject) {
+    const existing = detection.existingProject;
+    rows.push([
+      'Existing project',
+      `${existing.name ?? existing.repositoryId} (ID ${existing.id}, ${existing.repositoryId}, ${existing.origin ?? 'unknown origin'})`,
+    ]);
+  }
+  if (detection.conflictingProject) {
+    const conflict = detection.conflictingProject;
+    rows.push([
+      'Conflicting project',
+      `${conflict.name ?? conflict.repositoryId} (ID ${conflict.id}, ${conflict.repositoryId})`,
+    ]);
+  }
+  rows.push(['Action', ACTION_DESCRIPTIONS[detection.action]]);
+
+  const width = Math.max(...rows.map(([label]) => label.length));
+  for (const [label, value] of rows) {
+    log(`${chalk.bold(`${label}:`.padEnd(width + 1))} ${value}`);
+  }
+}
+
+/**
+ * Creates a project from a local repository, a Git URL, or a plain directory. Shows the detected
+ * values first and asks for confirmation unless `--yes` is given.
+ */
+export async function handleProjectCreateCommand(
+  pathArg: string | undefined,
+  options: ProjectCreateOptions,
+  command: any
+): Promise<void> {
+  const source = projectSourceFromOptions(pathArg, options);
+  const db = getDatabase();
+
+  const detection = await detectProjectSource(db, source);
+  logDetection(detection);
+  if (detection.action === 'refuse') {
+    for (const problem of detection.problems) {
+      log(chalk.red(`- ${problem}`));
+    }
+    throw new Error('Cannot create the project.');
+  }
+
+  const name = validateProjectName(db, options.name, detection);
+  const confirmed =
+    options.yes === true
+      ? true
+      : await promptConfirm({
+          message: `Create the project "${name}" (${ACTION_DESCRIPTIONS[detection.action]})?`,
+          default: true,
+        });
+  if (!confirmed) {
+    log('Cancelled.');
+    return;
+  }
+
+  const rootCommand = getRootCommand(command);
+  const globalOpts = typeof rootCommand?.opts === 'function' ? rootCommand.opts() : {};
+  const config = await loadEffectiveConfig(globalOpts.config);
+  const result = await createProject(db, config, {
+    ...source,
+    name: options.name,
+    description: options.description,
+  });
+
+  const verb = { create: 'Created', adopt: 'Adopted', convert: 'Converted' }[result.action];
+  log(
+    chalk.green(`${verb} project ${result.project.id}: ${getProjectDisplayName(result.project)}`)
+  );
+  log(`  Repository ID:     ${result.project.repository_id}`);
+  log(`  Kind:              ${result.project.kind}`);
+  log(`  Primary workspace: ${result.primaryWorkspacePath}`);
 }
