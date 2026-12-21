@@ -259,12 +259,13 @@ non-batch prompts qualified a pass that would never run.
 - **Cleared** when a substantive task is added to the plan, through
   `clearStructuralReviewMarkerForTaskAdd()`
   (`src/tim/plans/review_follow_up_title.ts`). Both task-adding entry points call
-  it — `tim add-task` (`src/tim/commands/add-task.ts`) and the MCP add-task tool
+  it — `tim follow-up add` and its hidden alias `tim add-task`
+  (`src/tim/commands/follow_up.ts`) and the MCP add-task tool
   (`src/tim/tools/manage_plan_task.ts`) — so the two cannot diverge. A plan whose
   marker is already unset is left untouched, queueing no redundant write.
 - **Preserved** when the added task is review follow-up work rather than new
-  scope, on either of two signals: the explicit `--review-follow-up` flag
-  (CLI) / `reviewFollowUp` parameter (MCP tool), which is the primary signal; or
+  scope, on either of two signals: the explicit `--review` flag
+  (CLI; `--review-follow-up` on the `tim add-task` alias) / `reviewFollowUp` parameter (MCP tool), which is the primary signal; or
   a title starting with a known follow-up prefix, which is the fallback.
   `isReviewFollowUpTaskTitle()` owns the prefix list —
   `Address Review Feedback:` and `Address review:` — and lives next to the

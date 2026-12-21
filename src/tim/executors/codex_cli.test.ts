@@ -725,7 +725,8 @@ describe('CodexCliExecutor - orchestrator routing contract', () => {
 
     const prompt = executeCodexStepMock.mock.calls[0][0] as string;
     expect(prompt).toContain('Batch Task Processing Mode');
-    expect(prompt).toContain('tim set-task-done 51');
+    expect(prompt).toContain('tim follow-up done 51');
+    expect(prompt).not.toContain('set-task-done');
   });
 
   test('jj guidance included when getUsingJj returns true', async () => {

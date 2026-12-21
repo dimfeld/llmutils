@@ -469,12 +469,60 @@ describe('handleShowCommand', () => {
 
     expect(stripped).toContain('Plan Summary');
     expect(stripped).toContain('Condensed Plan');
-    expect(stripped).toContain('Tasks:');
-    expect(stripped).toContain('✓  1. Task Title 1');
-    expect(stripped).toContain('○  2. Task Title 2');
+    expect(stripped).toContain('Follow-up items:');
+    expect(stripped).not.toContain('Tasks:');
+    expect(stripped).toContain('✓ Task Title 1');
+    expect(stripped).toContain('○ Task Title 2');
+    expect(stripped).not.toMatch(/\d+\. Task Title/);
     expect(stripped).not.toContain('Goal:');
     expect(stripped).not.toContain('Details:');
     expect(stripped).not.toContain('Hidden description');
+  });
+
+  test('full output lists follow-up items without index labels', async () => {
+    addDbPlan({
+      id: 3,
+      title: 'Full Plan',
+      goal: 'Goal',
+      status: 'in_progress',
+      tasks: [
+        { title: 'Finished item', description: 'Finished description', done: true },
+        { title: 'Open item', description: 'Open description', done: false },
+      ],
+    } as any);
+
+    await handleShowCommand(3, {}, { parent: { opts: () => ({}) } });
+
+    const stripped = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(stripped).toContain('Follow-up items:');
+    expect(stripped).not.toContain('Tasks:');
+    expect(stripped).toContain('✓ Finished item');
+    expect(stripped).toContain('○ Open item');
+    expect(stripped).toContain('Open description');
+    expect(stripped).not.toMatch(/Task \d+:/);
+  });
+
+  test('epic output shows the parent-only note without a tasks heading', async () => {
+    addDbPlan({
+      id: 4,
+      title: 'Epic Plan',
+      goal: 'Goal',
+      status: 'in_progress',
+      epic: true,
+      tasks: [],
+    } as any);
+
+    await handleShowCommand(4, {}, { parent: { opts: () => ({}) } });
+    let stripped = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(stripped).toContain('This is a parent-only plan');
+    expect(stripped).not.toContain('Tasks:');
+    expect(stripped).not.toContain('Follow-up items:');
+
+    logSpy.mockClear();
+    await handleShowCommand(4, { short: true } as any, { parent: { opts: () => ({}) } });
+    stripped = stripAnsi(logSpy.mock.calls.map((call) => call[0]).join('\n'));
+    expect(stripped).toContain('This is a parent-only plan');
+    expect(stripped).not.toContain('Tasks:');
   });
 
   test('shows error when plan file not found', async () => {

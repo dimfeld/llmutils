@@ -611,24 +611,6 @@ program
   });
 
 program
-  .command('set-task-done <planId>')
-  .description('Mark a specific task as done by title or index.')
-  .option('--title <title>', 'Task title to mark as done')
-  .option('--index <index>', 'Task index to mark as done (1-based)', (value: string) => {
-    const n = Number(value);
-    if (Number.isNaN(n) || !Number.isInteger(n) || n < 1) {
-      throw new Error(`Task index must be a positive integer (1-based), saw ${value}`);
-    }
-    return n - 1; // Convert to 0-based for internal use
-  })
-  .option('--commit', 'Commit changes to jj/git')
-  .action(async (planIdArg, options, command) => {
-    const { handleSetTaskDoneCommand } = await import('./commands/set-task-done.js');
-    const planId = parsePlanIdFromCliArg(planIdArg);
-    await handleSetTaskDoneCommand(planId, options, command).catch(handleCommandError);
-  });
-
-program
   .command('cleanup')
   .description('Run routine tim cleanup tasks')
   .option('--dry-run', 'Report artifact cleanup without mutating artifacts')
@@ -1668,23 +1650,94 @@ program
     await handleValidateCommand(options, command).catch(handleCommandError);
   });
 
-program
-  .command('add-task <planId>')
-  .description('Add a task to an existing plan')
-  .option('--title <title>', 'Task title')
-  .option('--description <desc>', 'Task description')
-  .option('--editor', 'Open editor for description')
-  .option('--files <files...>', 'Related files')
-  .option('--docs <docs...>', 'Documentation paths')
-  .option('--interactive', 'Prompt for all fields interactively')
-  .option(
-    '--review-follow-up',
-    'Mark this task as review follow-up work and preserve the structural-review marker'
-  )
-  .action(async (planIdArg, options, command) => {
-    const { handleAddTaskCommand } = await import('./commands/add-task.js');
+const followUpCommand = program
+  .command('follow-up')
+  .description("Add, complete, and remove a plan's follow-up items");
+
+followUpCommand
+  .command('add <planId> <title>')
+  .description('Add an open follow-up item to a plan')
+  .option('--description <desc>', 'Follow-up item description')
+  .option('--review', 'Mark this item as review follow-up work; keeps the structural-review marker')
+  .action(async (planIdArg, title, options) => {
+    const { handleFollowUpAddCommand } = await import('./commands/follow_up.js');
     const planId = parsePlanIdFromCliArg(planIdArg);
-    await handleAddTaskCommand(planId, options, command).catch(handleCommandError);
+    await handleFollowUpAddCommand(
+      planId,
+      title,
+      { description: options.description, review: options.review },
+      program.opts()
+    ).catch(handleCommandError);
+  });
+
+followUpCommand
+  .command('done <planId>')
+  .description('Mark a follow-up item done by title (exact match or unique prefix)')
+  .option('--title <title>', 'Title of the follow-up item to mark done (required)')
+  .option('--commit', 'Commit changes to jj/git')
+  .action(async (planIdArg, options) => {
+    const { handleFollowUpDoneCommand } = await import('./commands/follow_up.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleFollowUpDoneCommand(planId, options, program.opts()).catch(handleCommandError);
+  });
+
+followUpCommand
+  .command('remove <planId>')
+  .description('Remove a follow-up item by title (case-insensitive partial match)')
+  .option('--title <title>', 'Title of the follow-up item to remove (required)')
+  .action(async (planIdArg, options) => {
+    const { handleFollowUpRemoveCommand } = await import('./commands/follow_up.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleFollowUpRemoveCommand(planId, options, program.opts()).catch(handleCommandError);
+  });
+
+// Hidden aliases for older prompts and running sessions. They call the same handlers.
+program
+  .command('add-task <planId>', { hidden: true })
+  .description('Alias of `tim follow-up add`')
+  .option('--title <title>', 'Follow-up item title')
+  .option('--description <desc>', 'Follow-up item description')
+  .option('--review-follow-up', 'Mark this item as review follow-up work')
+  .action(async (planIdArg, options) => {
+    const { handleFollowUpAddCommand } = await import('./commands/follow_up.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleFollowUpAddCommand(
+      planId,
+      options.title,
+      { description: options.description, review: options.reviewFollowUp },
+      program.opts()
+    ).catch(handleCommandError);
+  });
+
+program
+  .command('set-task-done <planId>', { hidden: true })
+  .description('Alias of `tim follow-up done`')
+  .option('--title <title>', 'Title of the follow-up item to mark done')
+  .option('--commit', 'Commit changes to jj/git')
+  .action(async (planIdArg, options) => {
+    const { handleFollowUpDoneCommand } = await import('./commands/follow_up.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleFollowUpDoneCommand(planId, options, program.opts()).catch(handleCommandError);
+  });
+
+program
+  .command('remove-task <planId>', { hidden: true })
+  .description('Alias of `tim follow-up remove`')
+  .option('--title <title>', 'Title of the follow-up item to remove')
+  .action(async (planIdArg, options) => {
+    const { handleFollowUpRemoveCommand } = await import('./commands/follow_up.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleFollowUpRemoveCommand(planId, options, program.opts()).catch(handleCommandError);
+  });
+
+program
+  .command('mark-complete <planId>')
+  .description("Mark the plan's work complete (refuses while follow-up items are open)")
+  .option('--commit', 'Commit changes to jj/git')
+  .action(async (planIdArg, options, command) => {
+    const { handleMarkCompleteCommand } = await import('./commands/mark_complete.js');
+    const planId = parsePlanIdFromCliArg(planIdArg);
+    await handleMarkCompleteCommand(planId, options, command).catch(handleCommandError);
   });
 
 program
@@ -1695,24 +1748,6 @@ program
     const { handleRemoveCommand } = await import('./commands/remove.js');
     const planIds = planIdArgs.map((planIdArg: string) => parsePlanIdFromCliArg(planIdArg));
     await handleRemoveCommand(planIds, options, command).catch(handleCommandError);
-  });
-
-program
-  .command('remove-task <planId>')
-  .description('Remove a task from a plan')
-  .option('--index <index>', 'Task index (1-based)', (val: string) => {
-    const n = parseInt(val, 10);
-    if (Number.isNaN(n) || n < 1) {
-      throw new Error(`Task index must be a positive integer (1-based), saw ${val}`);
-    }
-    return n - 1; // Convert to 0-based for internal use
-  })
-  .option('--title <title>', 'Find task by title (partial match)')
-  .option('--interactive', 'Select task interactively')
-  .action(async (planIdArg, options, command) => {
-    const { handleRemoveTaskCommand } = await import('./commands/remove-task.js');
-    const planId = parsePlanIdFromCliArg(planIdArg);
-    await handleRemoveTaskCommand(planId, options, command).catch(handleCommandError);
   });
 
 program

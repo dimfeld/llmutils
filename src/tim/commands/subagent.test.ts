@@ -136,6 +136,8 @@ describe('allowed tools in getDefaultAllowedTools', () => {
 
     expect(tools).toContain('Bash(tim add:*)');
     expect(tools).toContain('Bash(tim review:*)');
+    expect(tools).toContain('Bash(tim follow-up:*)');
+    expect(tools).toContain('Bash(tim mark-complete:*)');
     expect(tools).toContain('Bash(tim set-task-done:*)');
     expect(tools).toContain('Bash(tim subagent:*)');
   });

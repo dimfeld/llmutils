@@ -1305,7 +1305,7 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
     }
   );
 
-  it('instructs passing --review-follow-up when filing follow-up tasks, in every wrapper and mode', () => {
+  it('instructs passing --review when filing follow-up items, in every wrapper and mode', () => {
     const outputs = [
       wrapWithOrchestration('Context', '123', { batchMode: false }),
       wrapWithOrchestration('Context', '123', { batchMode: true, planFilePath: '/plan.md' }),
@@ -1316,9 +1316,12 @@ describe('orchestrator_prompt structuralReviewCompleted branch (plan 398)', () =
     for (const out of outputs) {
       expect(out).toContain('Be careful where you file follow-up work');
       expect(out).toContain(
-        'always pass `--review-follow-up` so the task is marked as review cleanup and the completed-structural-review marker is not cleared'
+        'always pass `--review` so the item is marked as review cleanup and the completed-structural-review marker is not cleared'
       );
-      expect(out).toContain('tim add-task');
+      expect(out).toContain('tim follow-up add <planId> "<title>" --description "..." --review');
+      expect(out).not.toContain('add-task');
+      expect(out).not.toContain('set-task-done');
+      expect(out).not.toContain('--review-follow-up');
     }
   });
 });

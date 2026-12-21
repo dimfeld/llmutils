@@ -189,24 +189,30 @@ echo '{"plan": 123, "action": "add", "title": "Task", "description": "Details"}'
 echo '{}' | tim tools list-ready-plans --json
 ```
 
-### tim add-task
+### tim follow-up
 
-Add a task to a plan.
-
-```bash
-tim add-task 123 --title "Task title" --description "Details"
-tim add-task 123 --title "Task" --description "..." --files src/file.ts
-```
-
-### tim remove-task
-
-Remove a task from a plan.
+Add, complete, and remove a plan's follow-up items. Select an item by its title.
 
 ```bash
-tim remove-task 123 --title "Task title"
-tim remove-task 123 --index 2          # By index (1-based)
-tim remove-task 123 --interactive      # Select interactively
+tim follow-up add 123 "Item title"                                   # Description is optional
+tim follow-up add 123 "Item title" --description "Details"
+tim follow-up add 123 "Address Review Feedback: null check" --review # Review cleanup; keeps the structural-review marker
+tim follow-up done 123 --title "Item title"     # Exact title, or a unique start of the title
+tim follow-up remove 123 --title "Item title"   # Case-insensitive part of the title
 ```
+
+Marking the last open item done also completes the plan. `tim add-task`, `tim set-task-done`, and `tim remove-task` are hidden aliases for older prompts.
+
+### tim mark-complete
+
+Mark the plan's work complete.
+
+```bash
+tim mark-complete 123
+tim mark-complete 123 --commit
+```
+
+The command refuses while the plan has open follow-up items. Otherwise it sets the configured completion status (`needs_review` by default), updates the changed files, and runs the parent cascade.
 
 ### tim set
 

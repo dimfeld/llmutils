@@ -64,21 +64,30 @@ tim sync
 
 You can also use `tim edit 123` which materializes, opens in `$EDITOR`, syncs on close, and cleans up.
 
-## Marking Tasks Done
+## Marking Follow-up Items Done
 
-Use `tim set-task-done` to mark individual tasks as complete:
+Use `tim follow-up done` to mark a follow-up item done. Give the exact title or a unique start of the title:
 
 ```bash
-tim set-task-done 123 --title "Implement feature"
-tim set-task-done 123 --index 2              # By index (1-based)
+tim follow-up done 123 --title "Implement feature"
 ```
 
-## Marking Plans Done
+When you mark the last open item done, tim also completes the plan.
 
-When all tasks are complete, mark the entire plan as done:
+## Marking Plans Complete
+
+When the work in the plan is done, use `tim mark-complete`:
 
 ```bash
-tim set 123 --status done       # Mark plan complete
+tim mark-complete 123
+```
+
+The command refuses while the plan has open follow-up items. Mark them done or remove them (`tim follow-up remove 123 --title "..."`) first. The command sets the configured completion status (`needs_review` by default), updates the changed files, and runs the parent cascade.
+
+For manual status changes, use `tim set`:
+
+```bash
+tim set 123 --status done       # Set the status directly
 ```
 
 You can also use `tim set` to change plan status and other metadata:

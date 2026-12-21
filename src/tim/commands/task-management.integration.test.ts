@@ -9,10 +9,13 @@ import { resolvePlan } from '../plan_display.js';
 import { getPlanDetail } from '../../lib/server/db_queries.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { handleAddCommand } from './add.js';
-import { handleAddTaskCommand } from './add-task.js';
-import { handleRemoveTaskCommand } from './remove-task.js';
+import {
+  handleFollowUpAddCommand,
+  handleFollowUpDoneCommand,
+  handleFollowUpRemoveCommand,
+} from './follow_up.js';
+import { handleMarkCompleteCommand } from './mark_complete.js';
 import { handleSetCommand } from './set.js';
-import { handleSetTaskDoneCommand } from './set-task-done.js';
 import { handleShowCommand } from './show.js';
 import { persistReviewIssueDisposition } from './review.js';
 import { createPlanFromWeb, updatePlanMetadataFromWeb } from '../../lib/server/plan_metadata.js';
@@ -130,7 +133,7 @@ describe('task management integration workflows', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  test('add-task followed by show displays the new task', async () => {
+  test('follow-up add followed by show displays the new item', async () => {
     const plan: PlanSchema = {
       id: 101,
       title: 'Integration Plan',
@@ -140,14 +143,11 @@ describe('task management integration workflows', () => {
     };
     await writePlanFile(planFile, plan);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       101,
-      {
-        title: 'Add logging',
-        description: 'Add structured logging to API handlers',
-        files: ['src/api.ts'],
-      },
-      command
+      'Add logging',
+      { description: 'Add structured logging to API handlers' },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(101, tempDir);
@@ -158,11 +158,13 @@ describe('task management integration workflows', () => {
     const showOutput = logSpy.mock.calls
       .map((call) => call.map((value) => String(value)).join(' '))
       .join('\n');
-    expect(showOutput).toContain('Add logging');
+    expect(showOutput).toContain('Follow-up items:');
+    expect(showOutput).not.toContain('Tasks:');
+    expect(showOutput).toContain('○ Add logging');
     expect(showOutput).toContain('Add structured logging to API handlers');
   });
 
-  test('remove-task followed by show removes the middle task and warns about index shifts', async () => {
+  test('follow-up remove by title removes the middle item', async () => {
     const plan: PlanSchema = {
       id: 202,
       title: 'Removal Plan',
@@ -199,18 +201,9 @@ describe('task management integration workflows', () => {
 
     logSpy.mockClear();
     warnSpy.mockClear();
-    await handleRemoveTaskCommand(
-      202,
-      {
-        index: 1,
-      },
-      command
-    );
+    await handleFollowUpRemoveCommand(202, { title: 'Task Two' }, command.parent.opts());
 
-    const removalWarning = warnSpy.mock.calls
-      .map((call) => call.map((value) => String(value)).join(' '))
-      .join('\n');
-    expect(removalWarning).toContain('shifted');
+    expect(warnSpy).not.toHaveBeenCalled();
 
     const { plan: updated } = await resolvePlanByNumericId(202, tempDir);
     expect(updated.tasks).toHaveLength(2);
@@ -226,7 +219,7 @@ describe('task management integration workflows', () => {
     expect(showOutput).not.toContain('Task Two');
   });
 
-  test('add and remove round-trip restores the original tasks', async () => {
+  test('add and remove round-trip restores the original follow-up items', async () => {
     const plan: PlanSchema = {
       id: 303,
       title: 'Round Trip Plan',
@@ -247,23 +240,14 @@ describe('task management integration workflows', () => {
 
     const originalTasks = JSON.parse(JSON.stringify(plan.tasks));
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       303,
-      {
-        title: 'Temporary Task',
-        description: 'Will be removed shortly',
-      },
-      command
+      'Temporary Task',
+      { description: 'Will be removed shortly' },
+      command.parent.opts()
     );
 
-    await handleRemoveTaskCommand(
-      303,
-      {
-        title: 'Temporary',
-        yes: true,
-      },
-      command
-    );
+    await handleFollowUpRemoveCommand(303, { title: 'Temporary' }, command.parent.opts());
 
     const updated = await readPlanFile(planFile);
     expect(
@@ -279,6 +263,47 @@ describe('task management integration workflows', () => {
         done: task.done,
       }))
     );
+  });
+
+  test('mark-complete refuses while an item is open, and follow-up done completes the plan', async () => {
+    await writePlanFile(planFile, {
+      id: 404,
+      title: 'Completion Plan',
+      goal: 'Verify completion',
+      status: 'in_progress',
+      tasks: [
+        { title: 'Finished item', description: '', done: true },
+        { title: 'Open item', description: '', done: false },
+      ],
+    });
+
+    await expect(handleMarkCompleteCommand(404, {}, command)).rejects.toThrow(
+      /Plan 404 has 1 open follow-up item:\n {2}- "Open item"/
+    );
+    let { plan } = await resolvePlanByNumericId(404, tempDir);
+    expect(plan.status).toBe('in_progress');
+    expect(plan.tasks.map((task) => task.done)).toEqual([true, false]);
+
+    await handleFollowUpDoneCommand(404, { title: 'Open item' }, command.parent.opts());
+    ({ plan } = await resolvePlanByNumericId(404, tempDir));
+    expect(plan.status).toBe('needs_review');
+  });
+
+  test('mark-complete sets the completion status on a taskless plan in the DB', async () => {
+    await writePlanFile(planFile, {
+      id: 405,
+      title: 'Taskless Plan',
+      goal: 'Verify mark-complete',
+      status: 'in_progress',
+      tasks: [],
+    });
+
+    await handleMarkCompleteCommand(405, {}, command);
+
+    const row = getDatabase().prepare('SELECT status FROM plan WHERE plan_id = 405').get() as {
+      status: string;
+    };
+    expect(row.status).toBe('needs_review');
   });
 
   test('MCP add and remove tools update the plan end-to-end', async () => {
@@ -434,7 +459,7 @@ describe('task management integration workflows', () => {
     );
     await expectPlan({ done: [false, true] });
 
-    await handleSetTaskDoneCommand(2, { title: 'First' }, command);
+    await handleFollowUpDoneCommand(2, { title: 'First' }, command.parent.opts());
     await expectPlan({ status: 'needs_review', done: [true, true] });
 
     await handleSetCommand(2, { status: 'done', noDependsOn: [5], noTag: ['web'] }, globalOpts);
@@ -453,13 +478,11 @@ describe('task management integration workflows', () => {
       };
       await writePlanFile(planFile, plan);
 
-      await handleAddTaskCommand(
+      await handleFollowUpAddCommand(
         505,
-        {
-          title: 'Mixed Task',
-          description: 'Added via CLI command',
-        },
-        command
+        'Mixed Task',
+        { description: 'Added via CLI command' },
+        command.parent.opts()
       );
 
       const { plan: afterAdd } = await resolvePlanByNumericId(505, tempDir);
@@ -568,69 +591,63 @@ describe('structuralReviewAt reset on task add', () => {
     return written.uuid!;
   }
 
-  test('CLI add-task with an ordinary title clears structuralReviewAt in the DB', async () => {
+  test('CLI follow-up add with an ordinary title clears structuralReviewAt in the DB', async () => {
     await seedPlanWithStructuralReviewAt(601);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       601,
-      { title: 'Add new feature Y', description: 'Substantive new work' },
-      command
+      'Add new feature Y',
+      { description: 'Substantive new work' },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(601, tempDir);
     expect(updated.structuralReviewAt).toBeUndefined();
   });
 
-  test('CLI add-task with --review-follow-up preserves structuralReviewAt', async () => {
+  test('CLI follow-up add with --review preserves structuralReviewAt', async () => {
     await seedPlanWithStructuralReviewAt(602);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       602,
-      {
-        title: 'Add new feature Y',
-        description: 'Substantive new work',
-        reviewFollowUp: true,
-      },
-      command
+      'Add new feature Y',
+      { description: 'Substantive new work', review: true },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(602, tempDir);
     expect(updated.structuralReviewAt).toBe(STRUCTURAL_REVIEW_AT);
   });
 
-  test('CLI add-task with an "Address Review Feedback:" title preserves structuralReviewAt without the flag', async () => {
+  test('CLI follow-up add with an "Address Review Feedback:" title preserves structuralReviewAt without the flag', async () => {
     await seedPlanWithStructuralReviewAt(603);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       603,
-      {
-        title: 'Address Review Feedback: fix the null check',
-        description: 'Follow-up fix',
-      },
-      command
+      'Address Review Feedback: fix the null check',
+      { description: 'Follow-up fix' },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(603, tempDir);
     expect(updated.structuralReviewAt).toBe(STRUCTURAL_REVIEW_AT);
   });
 
-  test('CLI add-task with an "Address review:" title preserves structuralReviewAt without the flag', async () => {
+  test('CLI follow-up add with an "Address review:" title preserves structuralReviewAt without the flag', async () => {
     await seedPlanWithStructuralReviewAt(604);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       604,
-      {
-        title: 'Address review: src/foo.ts:12',
-        description: 'Follow-up from PR thread',
-      },
-      command
+      'Address review: src/foo.ts:12',
+      { description: 'Follow-up from PR thread' },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(604, tempDir);
     expect(updated.structuralReviewAt).toBe(STRUCTURAL_REVIEW_AT);
   });
 
-  test('CLI add-task does not queue a redundant plan.set_scalar write when structuralReviewAt is already null', async () => {
+  test('CLI follow-up add does not queue a redundant plan.set_scalar write when structuralReviewAt is already null', async () => {
     const plan: PlanSchema = {
       id: 605,
       title: 'Already Null Plan',
@@ -644,10 +661,11 @@ describe('structuralReviewAt reset on task add', () => {
     const planUuid = seeded.uuid!;
     expect(countStructuralReviewAtSetScalarOps(planUuid)).toBe(0);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       605,
-      { title: 'Add new feature Y', description: 'Substantive new work' },
-      command
+      'Add new feature Y',
+      { description: 'Substantive new work' },
+      command.parent.opts()
     );
 
     const { plan: updated } = await resolvePlanByNumericId(605, tempDir);

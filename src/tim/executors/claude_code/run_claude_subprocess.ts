@@ -114,7 +114,12 @@ export function getDefaultAllowedTools(): string[] {
     'Bash(tim add:*)',
     'Bash(tim set:*)',
     'Bash(tim review:*)',
+    'Bash(tim follow-up:*)',
+    'Bash(tim mark-complete:*)',
+    // Hidden aliases of the follow-up commands, for sessions that use older prompts.
+    'Bash(tim add-task:*)',
     'Bash(tim set-task-done:*)',
+    'Bash(tim remove-task:*)',
     'Bash(tim subagent:*)',
     'Bash(tim tools update-plan-tasks:*)',
   ];

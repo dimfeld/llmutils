@@ -12,7 +12,7 @@ Plans are markdown files with metadata (title, goal, priority, status, dependenc
 
 - If you need to create a new plan, see `references/adding-plans.md`
 - If you need to attach reference or proof artifacts to a plan, use `tim artifact add` — see `references/cli-commands.md#artifact-commands`
-- If you need to view plans and mark tasks done, see `references/viewing-and-completing.md`
+- If you need to view plans, mark follow-up items done, or mark plans complete, see `references/viewing-and-completing.md`
 - For docs on `tim tools` commands, or when you are generating details for a plan and need to add/edit tasks: `references/generating-plans.md`
 - If you need to inspect or manage stored review-guide issues for a plan, PR, or branch, see the review-guide commands in `references/cli-commands.md`
 - Full CLI Reference to answer user questions about tim: `references/cli-commands.md`

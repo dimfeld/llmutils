@@ -190,20 +190,18 @@ async function displayPlanInfo(
     }
 
     if (plan.epic) {
-      output.push('\n' + chalk.bold('Tasks:'));
+      output.push(
+        '\n' + chalk.gray('This is a parent-only plan that serves as an epic for other plans.')
+      );
+    }
+    if (plan.tasks && plan.tasks.length > 0) {
+      output.push('\n' + chalk.bold('Follow-up items:'));
       output.push('─'.repeat(60));
-      output.push(chalk.gray('This is a parent-only plan that serves as an epic for other plans.'));
-    } else if (plan.tasks && plan.tasks.length > 0) {
-      output.push('\n' + chalk.bold('Tasks:'));
-      output.push('─'.repeat(60));
-      plan.tasks.forEach((task, i) => {
-        const taskComplete = task.done;
-        const taskIcon = taskComplete ? '✓' : '○';
-        const taskColor = taskComplete ? chalk.green : chalk.white;
-        const title = task.title || '(untitled task)';
-        const index = (i + 1).toString().padStart(2, ' ');
-        output.push(`  ${taskIcon} ${taskColor(index + '. ' + title)}`);
-      });
+      for (const task of plan.tasks) {
+        const taskIcon = task.done ? '✓' : '○';
+        const taskColor = task.done ? chalk.green : chalk.white;
+        output.push(`  ${taskIcon} ${taskColor(task.title || '(untitled item)')}`);
+      }
     }
 
     if (options.watch) {
@@ -408,23 +406,23 @@ async function displayPlanInfo(
       }
     }
 
-    // Display tasks with completion status
+    // Display follow-up items with completion status
     if (plan.epic) {
-      log('\n' + chalk.bold('Tasks:'));
-      log('─'.repeat(60));
-      log(chalk.gray('This is a parent-only plan that serves as an epic for other plans.'));
-    } else if (plan.tasks && plan.tasks.length > 0) {
-      log('\n' + chalk.bold('Tasks:'));
+      log('\n' + chalk.gray('This is a parent-only plan that serves as an epic for other plans.'));
+    }
+    if (plan.tasks && plan.tasks.length > 0) {
+      log('\n' + chalk.bold('Follow-up items:'));
       log('─'.repeat(60));
 
-      plan.tasks.forEach((task, taskIdx) => {
-        const taskComplete = task.done;
-        const taskIcon = taskComplete ? '✓' : '○';
-        const taskColor = taskComplete ? chalk.green : chalk.white;
+      for (const task of plan.tasks) {
+        const taskIcon = task.done ? '✓' : '○';
+        const taskColor = task.done ? chalk.green : chalk.white;
 
-        log(`\n${taskIcon} ${chalk.bold(`Task ${taskIdx + 1}:`)} ${taskColor(task.title)}`);
-        log(`  ${chalk.rgb(200, 200, 200)(task.description)}`);
-      });
+        log(`\n${taskIcon} ${taskColor(task.title)}`);
+        if (task.description) {
+          log(`  ${chalk.rgb(200, 200, 200)(task.description)}`);
+        }
+      }
     }
 
     // Display review issues if present

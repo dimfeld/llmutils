@@ -32,7 +32,8 @@ test('wrapWithOrchestration integrates batch mode properly', () => {
   expect(batchResult).toContain('Task Selection Guidelines');
   expect(batchResult).toContain('Related functionality');
   expect(batchResult).toContain('Shared files');
-  expect(batchResult).toContain('tim set-task-done');
+  expect(batchResult).toContain('tim follow-up done');
+  expect(batchResult).not.toContain('set-task-done');
   expect(batchResult).not.toContain('done: true');
   expect(batchResult).toContain(`tim subagent implementer`);
   expect(batchResult).toContain('Test context content for implementation');
@@ -82,7 +83,8 @@ test('wrapWithOrchestration includes batch mode workflow instructions', () => {
   expect(result).toContain('4. **Update the plan file**');
   expect(result).toContain('5. Mark the tasks done.');
   expect(result).toContain('## Plan File Updates');
-  expect(result).toContain('tim set-task-done');
+  expect(result).toContain('tim follow-up done 165 --title "do it"');
+  expect(result).not.toContain('set-task-done');
   expect(result).toContain('Only mark tasks done after they have been successfully implemented');
 
   // Check for batch mode guidelines

@@ -821,7 +821,7 @@ Recurrence judgment belongs to the orchestrator rather than `tim review`: it com
 
 When an [advisor subagent](#advisor-subagent) is configured, a full-plan `tim review` that reports at least one blocking finding consults it to turn the findings into a remediation plan before anything is fixed, so a fix lands at the root cause instead of literally at the reported line. The plan is attached to the review result: an `Advisor Remediation Plan` section in markdown and terminal output, and a `remediationPlan` field in JSON output, so it reaches `--output-file` and the saved review history along with the findings. A failed consultation is a warning, not a failed review. Use `--remediation-plan` to force the consultation even when nothing blocking was found, and `--no-remediation-plan` (or `review.remediationPlan: false` in config) to turn it off. Task-scoped reviews and planless reviews never generate one; the orchestrator is told to consult the advisor itself for those rounds.
 
-A successful plan-backed `--structural-only` review records the time on the plan as `structuralReviewAt`, so the "run it once" rule survives across separate orchestrator processes and workspaces. When the marker is set, batch mode omits the structural pass and post-structural validation review from the orchestrator prompt and skips the simplify pass. The completion review still runs in either marker state, but only blocking (`critical`/`major`) findings become tasks; non-blocking (`minor`/`info`) findings are saved as review issues for human triage instead of re-entering the batch loop. That split applies to the interactive "append as plan tasks" action; a non-interactive completion review appends nothing and saves every finding. Adding a substantive task clears the marker; see `tim add-task --review-follow-up` below and `docs/review-iteration-policy.md` for the full lifecycle.
+A successful plan-backed `--structural-only` review records the time on the plan as `structuralReviewAt`, so the "run it once" rule survives across separate orchestrator processes and workspaces. When the marker is set, batch mode omits the structural pass and post-structural validation review from the orchestrator prompt and skips the simplify pass. The completion review still runs in either marker state, but only blocking (`critical`/`major`) findings become tasks; non-blocking (`minor`/`info`) findings are saved as review issues for human triage instead of re-entering the batch loop. That split applies to the interactive "append as plan tasks" action; a non-interactive completion review appends nothing and saves every finding. Adding a substantive follow-up item clears the marker; see `tim follow-up add --review` below and `docs/review-iteration-policy.md` for the full lifecycle.
 
 `tim autoreview [planId]` launches an interactive, terminal-attached agent session like `tim chat`, seeded with an orchestrator prompt that drives a review -> ask -> fix -> commit -> full re-review loop. With a plan ID, it runs one structural-only review after all ordinary findings have been fixed or skipped. Without a plan, use `--current`, `--branch <branch>`, or `--pr <pr-url-or-number>` to review the current worktree, a branch, or a PR, with `--base <base>` available for planless diffs. Plan-backed, branch, and PR targets run in managed workspaces by default, while `--current` stays in place unless you pass `--workspace`, `--auto-workspace`, or `--new-workspace`. Use `-x/--executor`, `-m/--model`, and `--effort` to choose the agent settings, with `autoreview.executor`, `autoreview.model`, and `autoreview.effort` as config defaults. Use `--non-interactive` or `--no-terminal-input` to adjust terminal interaction, `--headless-adapter` to force the headless session wrapper when tunnel forwarding is active, and `--dry-run` to print the generated orchestrator prompt without launching the agent. During the session, the agent remembers issues you skip and does not re-raise them, commits each round of selected fixes with the repository VCS, and stops when you are done or no un-skipped issues remain.
 
@@ -1146,7 +1146,7 @@ tim shell --pr 456                     # Or for a PR head branch
 
 **Web terminal view.** Opening a PTY session in the web UI renders a live `@wterm/dom` interactive terminal instead of the structured message list. The text input box is hidden — all input goes through the focused terminal. Output streams in real-time with full color and cursor-movement support. Resizing the browser window sends a resize event to the shell. When the shell exits, the session transitions to offline/ended. To use the terminal in a browser on a different machine, see [WebSocket server access](#websocket-server-access). See `docs/web-interface.md` ("PTY Sessions") for the relay protocol and `Terminal.svelte` details.
 
-Update metadata and tasks:
+Update metadata and follow-up items:
 
 ```bash
 tim set 123 --status in_progress
@@ -1158,18 +1158,35 @@ tim set 123 --no-base-plan                           # Clear stacking pointer
 tim set 123 --planned                                # Mark the plan planned (no generation necessary)
 tim set 123 --no-planned                             # Clear the planned mark
 tim add "Title" --details "..." --planned --status queued  # Create a planned plan and queue it
-tim add-task 123 --title "Add tests" --description "Cover the new validation path"
-tim add-task 123 --review-follow-up --title "Address Review Feedback: null check"  # Keeps structuralReviewAt
-tim set-task-done 123 --title "Add tests"
-tim remove-task 123
+tim follow-up add 123 "Add tests" --description "Cover the new validation path"
+tim follow-up add 123 "Address Review Feedback: null check" --review  # Keeps structuralReviewAt
+tim follow-up done 123 --title "Add tests"     # Exact title, or a unique start of the title
+tim follow-up remove 123 --title "Add tests"   # Case-insensitive part of the title
+tim mark-complete 123                          # Mark the plan's work complete
 ```
 
-Adding a task clears the plan's `structuralReviewAt` marker, which records that the
-standalone structural review pass already ran for the plan at its completed state.
-Pass `--review-follow-up` to keep the marker when the new task is review cleanup
-rather than new scope. A title starting with `Address Review Feedback:` or
-`Address review:` is recognized as follow-up work even without the flag. The MCP
-add-task tool takes the same signal through its `reviewFollowUp` parameter.
+Follow-up items are discrete items of work on a plan, for example review findings
+or items that a user adds by hand. `--description` is optional. You select an item
+by its title. Item indexes are not used.
+
+`tim mark-complete` refuses while the plan has open follow-up items. Mark each open
+item done or remove it first. When no item is open, the command sets the configured
+completion status (`planAutocompleteStatus`, `needs_review` by default), updates the
+plan's changed files, and runs the parent cascade. If the plan already has a complete
+status, the command makes no change. When you mark the last open item done with
+`tim follow-up done`, tim also completes the plan in the same way.
+
+Adding a follow-up item clears the plan's `structuralReviewAt` marker. This marker
+records that the standalone structural review pass already ran for the plan at its
+completed state. Pass `--review` to keep the marker when the new item is review
+cleanup and not new scope. tim also keeps the marker when the title starts with
+`Address Review Feedback:` or `Address review:`. The MCP add-task tool takes the
+same signal through its `reviewFollowUp` parameter.
+
+The old commands `tim add-task`, `tim set-task-done`, and `tim remove-task` are
+hidden aliases of the `tim follow-up` commands. They stay available for older
+prompts and running sessions. They select items by `--title` only, and
+`tim add-task` takes `--review-follow-up` in place of `--review`.
 
 Complete and finalize:
 

@@ -6,9 +6,8 @@ import yaml from 'yaml';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile } from './plans.js';
 import type { PlanSchema } from './planSchema.js';
 import { handleAddCommand } from './commands/add.js';
-import { handleAddTaskCommand } from './commands/add-task.js';
+import { handleFollowUpAddCommand, handleFollowUpRemoveCommand } from './commands/follow_up.js';
 import { markStepDone } from './plans/mark_done.js';
-import { handleRemoveTaskCommand } from './commands/remove-task.js';
 
 // Handlers that rely on mocked modules are imported dynamically in beforeEach
 let handleListCommand: any;
@@ -187,7 +186,7 @@ describe('tim CLI integration tests (internal handlers)', () => {
     expect(updatedPlan.tasks[0].done).toBe(true);
   });
 
-  test('tim add-task appends a new task to an existing plan', async () => {
+  test('tim follow-up add appends a new follow-up item to an existing plan', async () => {
     const command = { parent: { opts: () => ({ config: configPath }) } } as any;
 
     await handleAddCommand(['Integration', 'AddTask', 'Plan'], {}, command);
@@ -196,13 +195,11 @@ describe('tim CLI integration tests (internal handlers)', () => {
     expect(initialPlan.tasks ?? []).toHaveLength(0);
 
     mockLog.mockClear();
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       1,
-      {
-        title: 'Integration Task',
-        description: 'Created via add-task integration test',
-      },
-      command
+      'Integration Task',
+      { description: 'Created via add-task integration test' },
+      { config: configPath }
     );
 
     const updatedPlan = (await resolvePlanByNumericId(1, tempDir)).plan;
@@ -214,7 +211,8 @@ describe('tim CLI integration tests (internal handlers)', () => {
     expect(typeof updatedPlan.updatedAt).toBe('string');
 
     const logOutput = mockLog.mock.calls.flat().join('\n');
-    expect(logOutput).toContain('Added task "Integration Task"');
+    expect(logOutput).toContain('Added follow-up item "Integration Task" to plan 1');
+    expect(logOutput).not.toContain('index');
   });
 
   test('tim list --status filters by status', async () => {
@@ -260,37 +258,27 @@ describe('tim CLI integration tests (internal handlers)', () => {
     expect(calls).not.toContain('In Progress Plan');
   });
 
-  test('tim remove-task deletes the selected task and reports shifts', async () => {
+  test('tim follow-up remove deletes the item selected by title', async () => {
     const command = { parent: { opts: () => ({ config: configPath }) } } as any;
 
     await handleAddCommand(['Integration', 'Task', 'Removal'], {}, command);
 
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       1,
-      {
-        title: 'First Task',
-        description: 'Initial task to remove later',
-      },
-      command
+      'First Task',
+      { description: 'Initial task to remove later' },
+      { config: configPath }
     );
-    await handleAddTaskCommand(
+    await handleFollowUpAddCommand(
       1,
-      {
-        title: 'Second Task',
-        description: 'Task that should remain',
-      },
-      command
+      'Second Task',
+      { description: 'Task that should remain' },
+      { config: configPath }
     );
     const preRemovalPlan = (await resolvePlanByNumericId(1, tempDir)).plan;
     expect(preRemovalPlan.tasks).toHaveLength(2);
     mockLog.mockClear();
-    await handleRemoveTaskCommand(
-      1,
-      {
-        index: 0,
-      },
-      command
-    );
+    await handleFollowUpRemoveCommand(1, { title: 'First Task' }, { config: configPath });
 
     const updatedPlan = (await resolvePlanByNumericId(1, tempDir)).plan;
     expect(updatedPlan.tasks).toHaveLength(1);
@@ -298,8 +286,8 @@ describe('tim CLI integration tests (internal handlers)', () => {
     expect(typeof updatedPlan.updatedAt).toBe('string');
 
     const logOutput = mockLog.mock.calls.flat().join('\n');
-    expect(logOutput).toContain('Removed task "First Task"');
-    expect(logOutput).toContain('previously at index 1');
+    expect(logOutput).toContain('Removed follow-up item "First Task" from plan 1');
+    expect(logOutput).not.toContain('index');
   });
 
   test('tim show --next finds next ready plan', async () => {

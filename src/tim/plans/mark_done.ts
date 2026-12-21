@@ -20,7 +20,7 @@ import { type PendingTaskResult, findPendingTask, findNextActionableItem } from 
 import { resolveWritablePath } from './resolve_writable_path.js';
 import { getCompletionStatus, isWorkComplete, isWorkCompleteStatus } from './plan_state_utils.js';
 
-type MarkDoneResult = {
+export type MarkDoneResult = {
   planComplete: boolean;
   message: string;
   status?: PlanSchema['status'];
@@ -175,7 +175,7 @@ export async function markTaskDone(
 
 export async function setTaskDone(
   planId: number,
-  options: { taskIdentifier: string | number; commit?: boolean },
+  options: { title: string; commit?: boolean },
   baseDir?: string,
   config?: TimConfig,
   configPath?: string
@@ -192,42 +192,7 @@ export async function setTaskDone(
     const planData = target.plan;
     const outputPath = await resolveWritablePathForPlan(context, planData.id, repoRoot);
 
-    let taskIndex = -1;
-    let task: PlanSchema['tasks'][0] | undefined;
-
-    if (typeof options.taskIdentifier === 'string') {
-      taskIndex = planData.tasks.findIndex(
-        (candidate) => candidate.title === options.taskIdentifier
-      );
-      if (taskIndex === -1) {
-        const prefixMatches: { index: number; title: string }[] = [];
-        for (let i = 0; i < planData.tasks.length; i++) {
-          if (planData.tasks[i].title.startsWith(options.taskIdentifier)) {
-            prefixMatches.push({ index: i, title: planData.tasks[i].title });
-          }
-        }
-
-        if (prefixMatches.length === 1) {
-          taskIndex = prefixMatches[0].index;
-        } else if (prefixMatches.length > 1) {
-          const matchList = prefixMatches.map((match) => `  - "${match.title}"`).join('\n');
-          throw new Error(
-            `Multiple tasks match prefix "${options.taskIdentifier}":\n${matchList}\nPlease provide a more specific title.`
-          );
-        } else {
-          throw new Error(`Task with title "${options.taskIdentifier}" not found in plan`);
-        }
-      }
-      task = planData.tasks[taskIndex];
-    } else {
-      if (options.taskIdentifier < 0 || options.taskIdentifier > planData.tasks.length - 1) {
-        throw new Error(
-          `Invalid task index: ${options.taskIdentifier}. Plan has ${planData.tasks.length} tasks (use 0-${planData.tasks.length - 1})`
-        );
-      }
-      taskIndex = options.taskIdentifier;
-      task = planData.tasks[taskIndex];
-    }
+    const task = planData.tasks[findFollowUpItemIndexByTitle(planData.tasks, options.title)];
 
     if (task.done) {
       if (shouldFinalizeCompletedPlan(planData)) {
@@ -248,13 +213,13 @@ export async function setTaskDone(
 
       return {
         planComplete: false,
-        message: `Task "${task.title}" is already marked as done.`,
+        message: `Follow-up item "${task.title}" is already marked as done.`,
         status: planData.status,
       };
     }
 
     task.done = true;
-    log(chalk.bold(`Marked task "${task.title}" as done\n`));
+    log(chalk.bold(`Marked follow-up item "${task.title}" as done\n`));
 
     const message = await finalizeTaskMutation(planData, outputPath, repoRoot, options, config, [
       task.title,
@@ -265,6 +230,83 @@ export async function setTaskDone(
       message,
       status: planData.status,
     };
+  });
+}
+
+/**
+ * Find a follow-up item by title. An exact match wins. Otherwise a unique prefix match is used.
+ * Throws when no item matches or when several items match the prefix.
+ */
+function findFollowUpItemIndexByTitle(tasks: PlanSchema['tasks'], title: string): number {
+  const exactIndex = tasks.findIndex((candidate) => candidate.title === title);
+  if (exactIndex !== -1) {
+    return exactIndex;
+  }
+
+  const prefixMatches: { index: number; title: string }[] = [];
+  for (let i = 0; i < tasks.length; i++) {
+    if (tasks[i].title.startsWith(title)) {
+      prefixMatches.push({ index: i, title: tasks[i].title });
+    }
+  }
+
+  if (prefixMatches.length === 1) {
+    return prefixMatches[0].index;
+  }
+  if (prefixMatches.length > 1) {
+    const matchList = prefixMatches.map((match) => `  - "${match.title}"`).join('\n');
+    throw new Error(
+      `Multiple follow-up items match prefix "${title}":\n${matchList}\nPlease provide a more specific title.`
+    );
+  }
+  throw new Error(`Follow-up item with title "${title}" not found in plan`);
+}
+
+export async function markPlanComplete(
+  planId: number,
+  options: { commit?: boolean } = {},
+  baseDir?: string,
+  config?: TimConfig,
+  configPath?: string
+): Promise<MarkDoneResult> {
+  const repoRoot = await resolveRepoRoot(configPath, (await getGitRoot(baseDir)) || baseDir);
+  const initialPlan = await resolvePlanByNumericId(planId, repoRoot);
+  const resolvedPlanUuid = initialPlan.plan.uuid;
+
+  return withPlanAutoSync(initialPlan.plan.id, repoRoot, async () => {
+    const context = await resolveProjectContext(repoRoot);
+    const target = resolvedPlanUuid
+      ? await resolvePlanByUuid(resolvedPlanUuid, repoRoot, { context })
+      : await resolvePlanByNumericId(planId, repoRoot, { context });
+    const planData = target.plan;
+
+    const openItems = (planData.tasks ?? []).filter((task) => task.done !== true);
+    if (openItems.length > 0) {
+      const itemList = openItems.map((task) => `  - "${task.title}"`).join('\n');
+      throw new Error(
+        `Plan ${planData.id} has ${openItems.length} open follow-up item${openItems.length === 1 ? '' : 's'}:\n${itemList}\n` +
+          'Mark them done with `tim follow-up done` or remove them with `tim follow-up remove` first.'
+      );
+    }
+
+    if (isWorkComplete(planData)) {
+      const message = `Plan ${planData.id} is already complete (status: ${planData.status}).`;
+      log(message);
+      return { planComplete: true, message, status: planData.status };
+    }
+
+    const outputPath = await resolveWritablePathForPlan(context, planData.id, repoRoot);
+    const status = getCompletionStatus(config ?? {});
+    const title = planData.title ? ` "${planData.title}"` : '';
+    const message = await completePlanWork(
+      planData,
+      outputPath,
+      repoRoot,
+      options,
+      config,
+      `Plan ${planData.id}${title} marked ${status}`
+    );
+    return { planComplete: true, message, status: planData.status };
   });
 }
 
@@ -282,8 +324,27 @@ async function finalizeTaskMutation(
   config: TimConfig | undefined,
   output: string[]
 ): Promise<string> {
-  planData.updatedAt = new Date().toISOString();
+  const message = output.join('\n');
+  const planComplete = planData.tasks.length > 0 && !findNextActionableItem(planData);
+  if (planComplete) {
+    return completePlanWork(planData, outputPath, repoRoot, options, config, message);
+  }
 
+  planData.updatedAt = new Date().toISOString();
+  await refreshChangedFiles(planData, repoRoot);
+  await writePlanFile(outputPath, planData, { cwdForIdentity: repoRoot });
+
+  log(boldMarkdownHeaders(message));
+  if (options.commit) {
+    log('');
+    await commitAll(message, repoRoot);
+  }
+
+  return message;
+}
+
+/** Update `changedFiles` from the branch diff. Warns on failure and keeps the old list when empty. */
+async function refreshChangedFiles(planData: PlanSchema, repoRoot: string): Promise<void> {
   try {
     const gitOptions: GetChangedFilesOptions = {
       baseBranch: planData.baseBranch,
@@ -295,23 +356,33 @@ async function finalizeTaskMutation(
   } catch (err) {
     warn(`Failed to get changed files: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
 
-  const stillPending = findNextActionableItem(planData);
-  const planComplete = planData.tasks.length > 0 && !stillPending;
-  if (planComplete) {
-    planData.status = getCompletionStatus(config ?? {});
-  }
+/**
+ * Set the plan's completion status, refresh changed files, write the plan, optionally commit,
+ * and run the parent cascade. Shared by "last follow-up item done" and `tim mark-complete`.
+ */
+async function completePlanWork(
+  planData: PlanSchema,
+  outputPath: string | null,
+  repoRoot: string,
+  options: { commit?: boolean },
+  config: TimConfig | undefined,
+  message: string
+): Promise<string> {
+  planData.updatedAt = new Date().toISOString();
+  await refreshChangedFiles(planData, repoRoot);
+  planData.status = getCompletionStatus(config ?? {});
 
   await writePlanFile(outputPath, planData, { cwdForIdentity: repoRoot });
 
-  const message = output.join('\n');
   log(boldMarkdownHeaders(message));
   if (options.commit) {
     log('');
     await commitAll(message, repoRoot);
   }
 
-  if (planComplete && planData.parent && config) {
+  if (planData.parent && config) {
     try {
       const parentPlan = await checkAndMarkParentDone(planData.parent, config, repoRoot);
       if (parentPlan && isWorkCompleteStatus(parentPlan.status) && options.commit) {

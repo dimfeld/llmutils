@@ -93,7 +93,7 @@ export function progressSectionGuidance(
 
 ${planLocation}
 
-If you edit the plan file instead of using \`tim add-task\`, run \`tim sync\` to save the changes to the plan database.
+If you edit the plan file instead of using \`tim follow-up add\`, run \`tim sync\` to save the changes to the plan database.
 
 After each successful iteration (and again at the end of the run), update the plan file's \`## Current Progress\` section:
 - Create the section at the end of the file if it does not exist (keep it outside any generated delimiters).
@@ -168,7 +168,7 @@ Do not attempt to complete all tasks in a single batch. Focus on a reasonable su
 
 The plan file is at: ${options.planFilePath || 'PLAN_FILE_PATH_NOT_PROVIDED'}
 
-Mark each completed task done with \`tim set-task-done\` as described under "Marking Tasks Done".
+Mark each completed task done with \`tim follow-up done\` as described under "Marking Tasks Done".
 
 Only mark tasks done after they have been successfully implemented, tested, and reviewed. Do not mark tasks as done if:
 - Implementation failed or is incomplete
@@ -685,8 +685,8 @@ An agent's 'FAILED:' report is not automatically a terminal failure. Evaluate it
 using the Failure Protocol, fix recoverable problems, and continue the workflow.
 Do not mark tasks done while a genuine failure remains unresolved.
 
-When updating tasks after successful implementation, testing, and review, use the shell command 'tim set-task-done ${planId} --title "<taskTitle>"'.
-To set Task 2 done for plan 165, use 'tim set-task-done 165 --title "do it"'. To set multiple tasks done, run the command multiple times for each task.
+When updating tasks after successful implementation, testing, and review, use the shell command 'tim follow-up done ${planId} --title "<taskTitle>"'.
+To set Task 2 done for plan 165, use 'tim follow-up done 165 --title "do it"'. To set multiple tasks done, run the command multiple times for each task.
 
 After marking tasks done, commit your changes with a descriptive message about what tasks were completed. Do not include attribution comments in the commit message.
 
@@ -827,7 +827,7 @@ You are the orchestrator for plan ${planId}. ${batchGuidance}
 - Before marking tasks done, review the changed code yourself against the assigned task requirements. Check for logic errors, regressions, missing required behavior, and tests that do not exercise that behavior. Read the actual diff and relevant surrounding code; the implementer's summary and passing tests alone are not a review.
 - Keep this review focused on correctness for the intended use. Preserve existing protections and check for security or data-loss defects that affect that use. Do not request speculative production hardening, unrelated refactoring, or style-only changes.
 - Send concrete defects to the implementer with the affected code, required behavior, and a way to verify the fix. After fixes, inspect the affected code and use the implementer's reported check results. Ask the implementer to run any relevant checks it has not reported. Verify the reported defects without starting another general review or a repeated review-fix cycle. Report any unresolved defects and leave the affected tasks incomplete.
-- Update the plan progress and mark completed tasks done with \`tim set-task-done ${planId} --title "<taskTitle>"\`. Commit the completed work with a descriptive message.
+- Update the plan progress and mark completed tasks done with \`tim follow-up done ${planId} --title "<taskTitle>"\`. Commit the completed work with a descriptive message.
 - Do not start tester, TDD test, or reviewer subagents. The implementer owns both code and tests; you own the light correctness review. Do not run the formal review command, a structural review, or the production review iteration policy.
 ${BRANCH_SETUP_GUIDANCE}${buildJjGuidance(options)}
 

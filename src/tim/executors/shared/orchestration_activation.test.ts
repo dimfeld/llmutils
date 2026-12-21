@@ -129,7 +129,8 @@ describe('collaborative orchestration activation matrix', () => {
       expect(output).not.toContain('Scope every review-fix subagent run');
       expect(output).not.toContain('a subagent `--task-index`');
       expect(output).toContain('## Failure Protocol');
-      expect(output).toContain('tim set-task-done 421 --title "<taskTitle>"');
+      expect(output).toContain('tim follow-up done 421 --title "<taskTitle>"');
+      expect(output).not.toContain('set-task-done');
       expect(output).toContain('After marking tasks done, commit your changes');
       expect(output).toContain('## Plan Documentation During Implementation');
       expect(output).toContain('## Progress Updates (Plan File)');

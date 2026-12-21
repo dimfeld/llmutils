@@ -18,8 +18,8 @@ export function isReviewFollowUpTaskTitle(title: string): boolean {
 /**
  * Clears the structural-review marker when a substantive task is added to a plan.
  *
- * Shared by every task-adding entry point (the `tim add-task` command and the MCP
- * add-task tool) so the definition of "review follow-up" cannot diverge between
+ * Shared by every task-adding entry point (the `tim follow-up add --review` command,
+ * its `tim add-task` alias, and the MCP add-task tool) so the definition of "review follow-up" cannot diverge between
  * them. The marker is preserved when the caller passes the explicit
  * `reviewFollowUp` signal or when the title carries a known follow-up prefix.
  * Plans whose marker is already unset are left untouched, so no redundant

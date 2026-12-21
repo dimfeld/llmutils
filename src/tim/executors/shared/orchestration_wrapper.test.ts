@@ -30,7 +30,9 @@ describe('wrapForExecutionMode', () => {
             agentMessagingEnabled,
           });
           expect(output).toContain('implementer');
-          expect(output).toContain('tim set-task-done plan-1');
+          expect(output).toContain('tim follow-up done plan-1');
+          expect(output).not.toContain('set-task-done');
+          expect(output).not.toContain('add-task');
           expect(output).toContain('review the changed code yourself');
           expect(output).toContain('logic errors, regressions, missing required behavior');
           expect(output).toContain('Read the actual diff and relevant surrounding code');

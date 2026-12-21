@@ -679,11 +679,11 @@ export function getReviewerPrompt(
     planId && includeTaskCompletionInstructions
       ? `\n## Marking Tasks as Done
 
-IMPORTANT: When you provide a verdict of ACCEPTABLE, you MUST mark the completed tasks as done using the tim set-task-done command. Use the task titles from the plan to identify which tasks to mark complete.
+IMPORTANT: When you provide a verdict of ACCEPTABLE, you MUST mark the completed tasks as done using the tim follow-up done command. Use the task titles from the plan to identify which tasks to mark complete.
 
 For example:
 \`\`\`bash
-tim set-task-done ${planId} --title "Task Title Here"
+tim follow-up done ${planId} --title "Task Title Here"
 \`\`\`
 
 Do this for each task that was successfully implemented and reviewed before providing your ACCEPTABLE verdict.\n`
