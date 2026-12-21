@@ -97,7 +97,9 @@ describe('lib/server/shepherd_bot', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
     now = new Date();
     activeSessionUrls = new Set();
     githubMergeable = new Map();

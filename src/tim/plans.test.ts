@@ -24,6 +24,8 @@ import type { PlanSchema } from './planSchema.js';
 import { materializePlan } from './plan_materialize.js';
 import { getDatabase } from './db/database.js';
 import { getPlanByUuid } from './db/plan.js';
+import { getOrCreateProject, getProject } from './db/project.js';
+import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { loadConfig } from './configLoader.js';
 import type { TimConfig } from './configSchema.js';
 
@@ -280,6 +282,31 @@ describe('plans', () => {
     await expect(resolvePlanByNumericId(0, repoDir)).rejects.toThrow('Invalid numeric plan ID');
     await expect(resolvePlanByNumericId(-5, repoDir)).rejects.toThrow('Invalid numeric plan ID');
     await expect(resolvePlanByNumericId(1.5, repoDir)).rejects.toThrow('Invalid numeric plan ID');
+  });
+
+  test('writePlanToDb promotes a discovered project to created', async () => {
+    const identity = await getRepositoryIdentity({ cwd: repoDir });
+    const project = getOrCreateProject(getDatabase(), identity.repositoryId, {
+      origin: 'discovered',
+    });
+    getDatabase()
+      .prepare("UPDATE project SET origin = 'discovered', name = NULL WHERE id = ?")
+      .run(project.id);
+
+    await writePlanToDb(
+      {
+        id: 81,
+        uuid: '81818181-8181-4181-8181-818181818181',
+        title: 'Promoting plan',
+        goal: 'g',
+        tasks: [],
+      },
+      { cwdForIdentity: repoDir }
+    );
+
+    const promoted = getProject(getDatabase(), identity.repositoryId);
+    expect(promoted?.origin).toBe('created');
+    expect(promoted?.name).toBe('acme/plans-tests');
   });
 
   test('writePlanToDb stores details without a trailing newline', async () => {

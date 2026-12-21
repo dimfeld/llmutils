@@ -46,6 +46,7 @@ describe('/api/artifacts/[artifactUuid] GET', () => {
       nodeId: 'download-route-node',
     };
     const project = getOrCreateProject(currentDb, 'repo-artifact-download', {
+      origin: 'created',
       uuid: PROJECT_UUID,
       remoteUrl: 'https://example.com/repo.git',
       lastGitRoot: '/tmp/repo',

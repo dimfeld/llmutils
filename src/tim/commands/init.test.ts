@@ -358,7 +358,7 @@ describe('tim init command', () => {
 
   test('keeps an existing workspace id when marking it primary', async () => {
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'existing');
+    const project = getOrCreateProject(db, 'existing', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       taskId: 'existing-workspace',

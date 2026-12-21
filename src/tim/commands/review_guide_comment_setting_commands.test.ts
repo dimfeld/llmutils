@@ -56,7 +56,7 @@ describe('review-guide-comment enable/disable', () => {
 
   beforeEach(() => {
     mocks.db = openDatabase(':memory:');
-    projectId = getOrCreateProject(mocks.db, 'github.com__acme__repo').id;
+    projectId = getOrCreateProject(mocks.db, 'github.com__acme__repo', { origin: 'created' }).id;
   });
 
   afterEach(() => {

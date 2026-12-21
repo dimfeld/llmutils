@@ -46,6 +46,7 @@ describe('plan metadata remote commands', () => {
 
     currentDb = openDatabase(':memory:');
     projectId = getOrCreateProject(currentDb, 'repo-plan-metadata-remote', {
+      origin: 'created',
       lastGitRoot: projectRoot,
     }).id;
     seedPlan(parentUuid, 10, 'Parent plan');

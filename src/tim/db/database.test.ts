@@ -439,7 +439,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(96);
+    expect(version?.version).toBe(97);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -589,7 +589,7 @@ describe('tim db/database', () => {
   test('v54 preserves plan data and accepts needs_attention', () => {
     const db = openDatabase(':memory:');
     try {
-      const project = getOrCreateProject(db, 'needs-attention-migration');
+      const project = getOrCreateProject(db, 'needs-attention-migration', { origin: 'created' });
       const input = {
         uuid: '22222222-2222-4222-8222-222222222222',
         planId: 1,
@@ -617,7 +617,7 @@ describe('tim db/database', () => {
   test('v55 preserves plan data and accepts review_deferred', () => {
     const db = openDatabase(':memory:');
     try {
-      const project = getOrCreateProject(db, 'review-deferred-migration');
+      const project = getOrCreateProject(db, 'review-deferred-migration', { origin: 'created' });
       const input = {
         uuid: '22222222-2222-4222-8222-222222222222',
         planId: 1,
@@ -648,6 +648,7 @@ describe('tim db/database', () => {
 
     try {
       const project = getOrCreateProject(db, 'repo-reviewed-status', {
+        origin: 'created',
         uuid: '11111111-1111-4111-8111-111111111111',
       });
 
@@ -702,6 +703,7 @@ describe('tim db/database', () => {
 
     try {
       const project = getOrCreateProject(db, 'repo-reviewed-v41-preserve', {
+        origin: 'created',
         uuid: '11111111-1111-4111-8111-111111111111',
       });
       db.prepare(
@@ -743,7 +745,7 @@ describe('tim db/database', () => {
         revision: 7,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 96 }
+        { version: 97 }
       );
       expect(
         db
@@ -816,7 +818,7 @@ describe('tim db/database', () => {
     const db = new Database(':memory:');
     try {
       runMigrations(db);
-      const project = getOrCreateProject(db, 'draft-preparation-migration');
+      const project = getOrCreateProject(db, 'draft-preparation-migration', { origin: 'created' });
       const prStatusId = Number(
         db
           .prepare(
@@ -878,7 +880,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(96);
+    expect(version?.version).toBe(97);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1010,7 +1012,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(96);
+      expect(schemaVersion?.version).toBe(97);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1161,7 +1163,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(96);
+      expect(schemaVersion?.version).toBe(97);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1482,7 +1484,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(96);
+      ).toBe(97);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1615,6 +1617,7 @@ describe('tim db/database', () => {
     try {
       runMigrations(db);
       const project = getOrCreateProject(db, 'repo-v35-artifacts', {
+        origin: 'created',
         uuid: '11111111-1111-4111-8111-111111111111',
       });
       upsertPlanInTransaction(db, project.id, {
@@ -1719,7 +1722,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
       const tables = db
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
@@ -1732,6 +1735,106 @@ describe('tim db/database', () => {
       }
       expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally {
+      db.close(false);
+    }
+  });
+
+  test('runMigrations v97 adds project metadata and backfills origin and name', () => {
+    const db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
+    const previousUser = process.env.USER;
+    process.env.USER = 'alice';
+    try {
+      // Make the database look like version 96.
+      db.exec(`
+        DROP INDEX idx_project_name;
+        ALTER TABLE project DROP COLUMN name;
+        ALTER TABLE project DROP COLUMN description;
+        ALTER TABLE project DROP COLUMN kind;
+        ALTER TABLE project DROP COLUMN origin;
+        ALTER TABLE project DROP COLUMN archived_at;
+        INSERT INTO project (id, uuid, repository_id) VALUES
+          (1, 'p1', 'github.com__alice__with-plan'),
+          (2, 'p2', 'github.com__acme__primary-only'),
+          (3, 'p3', 'setting-only'),
+          (4, 'p4', 'Downloads'),
+          (5, 'p5', 'gitlab.com__alice__with-plan'),
+          (6, 'p6', 'github.com__acme__standard-workspace-only');
+        INSERT INTO plan (uuid, project_id, plan_id, title) VALUES
+          ('plan-1', 1, 1, 'Plan'),
+          ('plan-5', 5, 1, 'Plan');
+        INSERT INTO workspace (project_id, workspace_path, workspace_type) VALUES
+          (2, '/tmp/primary', 1),
+          (6, '/tmp/standard', 0);
+        INSERT INTO project_setting (project_id, setting, value) VALUES (3, 'color', '"red"');
+        UPDATE schema_version SET version = 96;
+      `);
+
+      runMigrations(db);
+
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
+      expect(
+        db
+          .query('SELECT id, name, description, kind, origin, archived_at FROM project ORDER BY id')
+          .all()
+      ).toEqual([
+        {
+          id: 1,
+          name: 'with-plan',
+          description: null,
+          kind: 'repository',
+          origin: 'created',
+          archived_at: null,
+        },
+        {
+          id: 2,
+          name: 'acme/primary-only',
+          description: null,
+          kind: 'repository',
+          origin: 'created',
+          archived_at: null,
+        },
+        {
+          id: 3,
+          name: 'setting-only',
+          description: null,
+          kind: 'repository',
+          origin: 'created',
+          archived_at: null,
+        },
+        {
+          id: 4,
+          name: null,
+          description: null,
+          kind: 'repository',
+          origin: 'discovered',
+          archived_at: null,
+        },
+        {
+          id: 5,
+          name: 'with-plan 2',
+          description: null,
+          kind: 'repository',
+          origin: 'created',
+          archived_at: null,
+        },
+        {
+          id: 6,
+          name: null,
+          description: null,
+          kind: 'repository',
+          origin: 'discovered',
+          archived_at: null,
+        },
+      ]);
+      expect(() => db.prepare('UPDATE project SET name = ? WHERE id = 4').run('WITH-PLAN')).toThrow(
+        /UNIQUE/
+      );
+    } finally {
+      if (previousUser === undefined) {
+        delete process.env.USER;
+      } else {
+        process.env.USER = previousUser;
+      }
       db.close(false);
     }
   });
@@ -1767,7 +1870,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
       expect(projectColumns()).toEqual(columns);
       expect(schemaObjects()).toEqual(objects);
       expect(db.query('SELECT uuid, highest_plan_id FROM project').all()).toEqual([
@@ -1818,7 +1921,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
       expect(schemaNames()).toEqual([]);
       expect(db.query('SELECT uuid FROM plan').all()).toEqual([{ uuid: 'plan-1' }]);
     } finally {
@@ -1839,7 +1942,11 @@ describe('tim db/database', () => {
         keptTables.map((table) => db.query(`SELECT * FROM ${table}`).all());
 
       try {
-        getOrCreateProject(db, 'repo-1', { uuid: projectUuid, highestPlanId: 3 });
+        getOrCreateProject(db, 'repo-1', {
+          origin: 'created',
+          uuid: projectUuid,
+          highestPlanId: 3,
+        });
         for (const [index, uuid] of [deletedUuid, planUuid].entries()) {
           const input = { projectUuid, planUuid: uuid, numericPlanId: index + 1, title: 'Plan' };
           applyOperation(db, await createPlanOperation(input, options));
@@ -1888,7 +1995,7 @@ describe('tim db/database', () => {
 
         runMigrations(db);
 
-        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
         expect(readKeptTables()).toEqual(kept);
         const common = {
           project_uuid: projectUuid,
@@ -1980,7 +2087,7 @@ describe('tim db/database', () => {
         const db = openDatabase(dbPath);
         try {
           expect(readPlanTables(db)).toEqual(before);
-          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
           expect(
             db.query("SELECT name FROM sqlite_master WHERE name LIKE '%canonical%'").all()
           ).toEqual([]);
@@ -2115,7 +2222,7 @@ describe('tim db/database', () => {
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 96 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 97 }]);
     } finally {
       db.close(false);
     }
@@ -2487,7 +2594,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(96);
+      ).toBe(97);
 
       expect(
         db.query('SELECT operation_uuid, operation_type FROM sync_operation ORDER BY rowid').all()

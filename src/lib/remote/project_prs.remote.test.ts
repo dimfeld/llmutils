@@ -88,7 +88,9 @@ describe('project_prs remote functions', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
     currentConfig = {};
     currentWebhookServerUrl = null;
 
@@ -592,7 +594,9 @@ describe('project_prs remote functions', () => {
   });
 
   test('getProjectPrs aggregates all project PRs when projectId is all', async () => {
-    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other-repo').id;
+    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other-repo', {
+      origin: 'created',
+    }).id;
     upsertPrStatus(currentDb, {
       prUrl: 'https://github.com/example/repo/pull/17',
       owner: 'example',
@@ -982,7 +986,9 @@ describe('project_prs remote functions', () => {
   });
 
   test('refreshProjectPrs falls back to refreshing all projects when projectId is all', async () => {
-    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other-repo').id;
+    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other-repo', {
+      origin: 'created',
+    }).id;
     const { refreshProjectPrs } = await import('./project_prs.remote.js');
 
     const result = await invokeCommand(refreshProjectPrs, { projectId: 'all' });

@@ -35,8 +35,8 @@ describe('tim db/plan', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-plan-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'repo-plan-1').id;
-    otherProjectId = getOrCreateProject(db, 'repo-plan-2').id;
+    projectId = getOrCreateProject(db, 'repo-plan-1', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-plan-2', { origin: 'created' }).id;
   });
 
   afterEach(async () => {
@@ -932,7 +932,7 @@ describe('tim db/plan', () => {
   });
 
   test('getOrCreateProject assigns a UUID on creation', () => {
-    const project = getOrCreateProject(db, 'repo-uuid-check');
+    const project = getOrCreateProject(db, 'repo-uuid-check', { origin: 'created' });
     expect(project.uuid).not.toBeNull();
     expect(project.uuid).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

@@ -18,8 +18,8 @@ import {
   startScheduledTaskManually,
 } from '$lib/server/scheduled_tasks.js';
 import { getSessionManager } from '$lib/server/session_context.js';
-import { projectDisplayName } from '$lib/stores/project.svelte.js';
-import { getProjectById } from '$tim/db/project.js';
+import { getProjectDisplayName } from '$common/project_display.js';
+import { getProjectById, getProjectNameUsername } from '$tim/db/project.js';
 import {
   countUndecidedScheduledTaskProposals,
   getActiveScheduledTaskRun,
@@ -438,7 +438,7 @@ export const getScheduledTaskProposals = query(
         group = {
           runId: run.id,
           projectId: run.project_id,
-          projectName: projectDisplayName(project.repository_id, process.env.USER),
+          projectName: getProjectDisplayName(project, getProjectNameUsername()),
           scheduledTaskName: getScheduledTask(db, run.scheduled_task_id)!.name,
           startedAt: run.started_at,
           summary: run.summary,

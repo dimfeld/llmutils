@@ -443,6 +443,7 @@ export class ClaudeCodeExecutor implements Executor {
         const identity = await getRepositoryIdentity({ cwd: this.sharedOptions.baseDir });
         const db = getDatabase();
         const project = getOrCreateProject(db, identity.repositoryId, {
+          origin: 'discovered',
           remoteUrl: identity.remoteUrl,
         });
         addPermission(db, project.id, 'allow', newRule);
@@ -463,6 +464,7 @@ export class ClaudeCodeExecutor implements Executor {
       const identity = await getRepositoryIdentity({ cwd: this.sharedOptions.baseDir });
       const db = getDatabase();
       const project = getOrCreateProject(db, identity.repositoryId, {
+        origin: 'discovered',
         remoteUrl: identity.remoteUrl,
       });
       const permissions = getPermissions(db, project.id);

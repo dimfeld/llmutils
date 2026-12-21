@@ -33,7 +33,7 @@ describe('correct remote functions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(currentDb, {
       projectId,
       workspacePath: '/work/repo',
@@ -99,7 +99,9 @@ describe('correct remote functions', () => {
   test('gives a report only for its own project', async () => {
     const runId = addReport();
     expect(await invokeQuery(getCorrectReport, { projectId, runId })).toBe('# The report');
-    const other = getOrCreateProject(currentDb, 'github.com__owner__other').id;
+    const other = getOrCreateProject(currentDb, 'github.com__owner__other', {
+      origin: 'created',
+    }).id;
     await expect(invokeQuery(getCorrectReport, { projectId: other, runId })).rejects.toMatchObject({
       status: 404,
     });

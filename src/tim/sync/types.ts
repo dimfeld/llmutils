@@ -366,6 +366,12 @@ export const SyncProjectUpsertPayloadSchema = z.object({
   remoteUrl: z.string().nullable().optional(),
   remoteLabel: z.string().nullable().optional(),
   highestPlanId: z.number().int().nonnegative().optional(),
+  // Project metadata. An absent field keeps the current value; null clears it.
+  name: z.string().trim().min(1).nullable().optional(),
+  description: z.string().nullable().optional(),
+  kind: z.enum(['repository', 'directory']).optional(),
+  origin: z.enum(['created', 'discovered']).optional(),
+  archivedAt: z.string().nullable().optional(),
 });
 export type SyncProjectUpsertPayload = z.infer<typeof SyncProjectUpsertPayloadSchema>;
 

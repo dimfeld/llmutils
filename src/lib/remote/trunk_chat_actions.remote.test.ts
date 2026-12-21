@@ -31,7 +31,9 @@ describe('getTrunkChatOptions', () => {
   });
 
   test('is available only with a primary workspace', async () => {
-    const projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
+    const projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', {
+      origin: 'created',
+    }).id;
     expect(await invokeQuery(getTrunkChatOptions, { projectId })).toEqual({
       available: false,
       chatExecutorOptions: [],

@@ -35,7 +35,9 @@ describe('tim db/pr_review_request_notifications', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-pr-notif-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
 
-    getOrCreateProject(db, constructGitHubRepositoryId('octocat', 'hello-world'));
+    getOrCreateProject(db, constructGitHubRepositoryId('octocat', 'hello-world'), {
+      origin: 'created',
+    });
 
     const pr1 = upsertPrStatus(db, {
       prUrl: 'https://github.com/octocat/hello-world/pull/1',

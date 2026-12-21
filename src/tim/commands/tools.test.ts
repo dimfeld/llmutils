@@ -222,6 +222,7 @@ describe('tim tools CLI handlers', () => {
     const repository = await getRepositoryIdentity({ cwd: tempDir });
     const db = getDatabase();
     const project = getOrCreateProject(db, repository.repositoryId, {
+      origin: 'created',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     });

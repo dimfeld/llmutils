@@ -82,6 +82,7 @@ describe('/api/plans/[planUuid]/artifacts/archive GET', () => {
       nodeId: 'archive-route-node',
     };
     const project = getOrCreateProject(currentDb, 'repo-artifact-archive', {
+      origin: 'created',
       uuid: PROJECT_UUID,
       remoteUrl: 'https://example.com/repo.git',
       lastGitRoot: '/tmp/repo',

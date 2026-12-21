@@ -625,6 +625,25 @@ The `proof_manual_check` table (migration v87) stores the gaps that the user che
 
 Helpers are in `src/tim/db/proof_manual_check.ts`: `upsertProofManualCheck()`, `deleteProofManualCheck()`, and `listProofManualChecks()`. The validity rules are in [Proof Generation](proof-generation.md#manual-checks).
 
+### Project Metadata
+
+Migration 97 adds these `project` columns. There are no SQL `CHECK` constraints; the write functions check the values.
+
+- `name`: The display name. It is unique without regard to case (`idx_project_name` on `name COLLATE NOCASE`). NULL is allowed, and more than one project can have NULL.
+- `description`: Optional text.
+- `kind`: `repository` or `directory`.
+- `origin`: `created` (the user wants this project) or `discovered` (tim made the row as a side effect of a command).
+- `archived_at`: When the project was archived, or NULL.
+
+Rules:
+
+- The migration sets `origin = 'created'` for each project that has a plan, a primary workspace (`workspace_type = 1`), or a `project_setting` row, and `discovered` for all others. Each `created` project gets the name that the web interface showed before. Discovered projects keep `name = NULL`.
+- `getOrCreateProject(db, repositoryId, { origin })` needs an origin; there is no default. A new row gets that origin, and `kind` is `repository` when no kind is given. `origin: 'created'` changes a `discovered` row to `created`. A `discovered` origin never changes a `created` row back. A new or promoted `created` row with no name gets the derived name.
+- Plan writes (`writeValidatedPlanToDb`, `reserveNextPlanId`), `tim init`, and `tim workspace register` pass `created`. Other callers pass `discovered`.
+- The derived name comes from `deriveProjectNameFromRepositoryId()` in `src/common/project_display.ts`: `owner/repo`, or only `repo` when the owner is the OS user (`getProjectNameUsername()`: `$USER`, else `os.userInfo().username`). An ID with no `__` is used as it is. Use `getProjectDisplayName(project)` to show a project name: it gives the stored name, or the derived name when there is none.
+- When a name is taken, `pickUniqueProjectName()` adds ` 2`, ` 3`, and so on. The migration and the promotion both use it.
+- Metadata writes go through the `project.upsert` operation (`writeProjectUpdate()` in `src/tim/sync/write_router.ts`). For `name`, `description`, `kind`, `origin`, and `archivedAt`, an absent field keeps the current value and `null` clears it (`kind` and `origin` cannot be cleared). A new row from an upsert without these fields is `discovered` and `repository`. A name that another project uses is refused with `SyncWriteRejectedError` before any write. Project snapshots carry the metadata, so a snapshot merge keeps it.
+
 ### Project Settings
 
 Per-project key-value settings stored in the database (migration v16). Used by the web UI for project-level configuration that doesn't belong in YAML config files.
@@ -680,7 +699,7 @@ Daily digest Slack message coordinates are stored in SQLite (migration v45) so s
 
 `src/lib/server/db_queries.ts` provides enriched read-only queries for the SvelteKit web interface, layered on top of the CRUD functions in `src/tim/db/plan.ts`:
 
-- **`getProjectsWithMetadata(db)`**: Lists projects with plan counts by status using a single aggregate SQL query (avoids N+1). Includes `featured` boolean from `project_setting` (defaults to `true`). Includes all projects regardless of plan count
+- **`getProjectsWithMetadata(db)`**: Lists projects with plan counts by status using a single aggregate SQL query (avoids N+1). Includes `featured` boolean from `project_setting` (defaults to `true`), the [project metadata](#project-metadata), and `displayName`. Includes all projects regardless of plan count, origin, or archive state; the sidebar filter is in the web layer
 - **`getPlansForProject(db, projectId?)`**: Returns enriched plan objects with tasks, tags, dependency UUIDs, computed display status, task completion counts, `pullRequests`/`issues` (parsed from JSON string columns), and `prSummaryStatus` (`'passing' | 'failing' | 'pending' | 'none'`). The `prSummaryStatus` is computed by canonicalizing each plan's `pull_request` URLs and matching them directly against `pr_status.pr_url` — not via `plan_pr` junctions — so cached status is shown even before junction links are populated. Neutral/cancelled/skipped check states map to `'passing'`; plans with PRs but no check data at all get `'none'`. When `projectId` is omitted, queries all projects with unfiltered SQL.
 - **`getPlanDetail(db, planUuid)`**: Single plan with full dependency details (titles, statuses, resolved flag), parent info, `activeWorkspaces`, and `prStatuses: PrStatusDetail[]` (full PR data with nested check runs, reviews, labels). PR statuses are loaded by canonicalizing the plan's `pull_request` URLs and querying `pr_status` directly, falling back to `plan_pr` join only when URLs aren't available. Uses targeted single-plan queries (not full project bundle) and loads transitive dependency plans for accurate display status computation. `activeWorkspaces` comes from `getActiveWorkspacesForPlan()` (see [Plans and workspaces](#plans-and-workspaces)).
 

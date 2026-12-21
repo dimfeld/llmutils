@@ -55,7 +55,7 @@ describe('collectTimPlanItems', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   test('returns only pending, non-epic, non-temp plans whose dependencies are complete', () => {
@@ -122,7 +122,7 @@ describe('collectTriageItems', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   const allSources: TriageBotSetting = {

@@ -68,10 +68,12 @@ describe('lib/server/plans_browser', () => {
     db = openDatabase(dbPath);
 
     projectId = getOrCreateProject(db, 'repo-plans-browser-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-plans-browser-1.git',
       lastGitRoot: '/tmp/repo-plans-browser-1',
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-plans-browser-2', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-plans-browser-2.git',
       lastGitRoot: '/tmp/repo-plans-browser-2',
     }).id;
@@ -384,7 +386,9 @@ describe('lib/server/plans_browser', () => {
   });
 
   test('chat loaders use the global config for a project without a git root', async () => {
-    const noRootProjectId = getOrCreateProject(db, 'repo-plans-browser-no-root').id;
+    const noRootProjectId = getOrCreateProject(db, 'repo-plans-browser-no-root', {
+      origin: 'created',
+    }).id;
 
     await expect(loadChatExecutorOptionsForProject(db, noRootProjectId)).resolves.toEqual([
       { executor: 'claude-code', model: 'global-chat-model' },

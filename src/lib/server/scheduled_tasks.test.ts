@@ -51,8 +51,8 @@ describe('scheduled tasks server', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
-    otherProjectId = getOrCreateProject(db, 'github.com__owner__other').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
     recordWorkspace(db, {
       projectId: otherProjectId,

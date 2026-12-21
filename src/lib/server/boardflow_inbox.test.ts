@@ -154,7 +154,7 @@ describe('Boardflow inbox server', () => {
     inboxGate = undefined;
     threadMessages = [];
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
   });
 
@@ -831,7 +831,7 @@ describe('getBoardflowPullRequestDetails', () => {
     expect(getBoardflowPullRequestDetails(db, pr, 'me').href).toBeNull();
 
     // Boardflow sends the repository in lowercase.
-    const prProjectId = getOrCreateProject(db, 'github.com__Acme__App').id;
+    const prProjectId = getOrCreateProject(db, 'github.com__Acme__App', { origin: 'created' }).id;
     expect(getBoardflowPullRequestDetails(db, pr, 'me').href).toBeNull();
 
     upsertPrStatus(db, {

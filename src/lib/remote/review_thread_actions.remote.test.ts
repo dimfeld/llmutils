@@ -259,7 +259,9 @@ describe('convertThreadToTask', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentManager = new SessionManager(currentDb);
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'repo-review-thread-actions').id;
+    projectId = getOrCreateProject(currentDb, 'repo-review-thread-actions', {
+      origin: 'created',
+    }).id;
     createPullRequestReviewCommentReplyMock.mockReset();
     resolveReviewThreadMock.mockReset();
     spawnChatForPrProcessMock.mockReset();
@@ -859,7 +861,9 @@ describe('resolveThread', () => {
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'repo-review-thread-resolve').id;
+    projectId = getOrCreateProject(currentDb, 'repo-review-thread-resolve', {
+      origin: 'created',
+    }).id;
     createPullRequestReviewCommentReplyMock.mockReset();
     resolveReviewThreadMock.mockReset();
   });
@@ -1046,7 +1050,7 @@ describe('replyToThread', () => {
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'repo-review-thread-reply').id;
+    projectId = getOrCreateProject(currentDb, 'repo-review-thread-reply', { origin: 'created' }).id;
     createPullRequestReviewCommentReplyMock.mockReset();
     resolveReviewThreadMock.mockReset();
   });
@@ -1345,7 +1349,9 @@ describe('startFixThreads', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentManager = new SessionManager(currentDb);
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'repo-review-thread-start-fix').id;
+    projectId = getOrCreateProject(currentDb, 'repo-review-thread-start-fix', {
+      origin: 'created',
+    }).id;
     createPullRequestReviewCommentReplyMock.mockReset();
     resolveReviewThreadMock.mockReset();
     spawnPrFixForPrProcessMock.mockReset();
@@ -1539,7 +1545,7 @@ describe('startFixPrThreads', () => {
     currentManager = new SessionManager(currentDb);
     currentConfig = defaultConfig();
     // Use repository_id with owner/repo format
-    getOrCreateProject(currentDb, REPO_ID);
+    getOrCreateProject(currentDb, REPO_ID, { origin: 'created' });
     spawnChatForPrProcessMock.mockReset();
     spawnAutoreviewForPrProcessMock.mockReset();
     spawnPrFixForPrProcessMock.mockReset();
@@ -1558,7 +1564,7 @@ describe('startFixPrThreads', () => {
   });
 
   function getProjectId(): number {
-    return getOrCreateProject(currentDb, REPO_ID).id;
+    return getOrCreateProject(currentDb, REPO_ID, { origin: 'created' }).id;
   }
 
   test('spawns spawnPrFixForPrProcess with canonical PR URL when unresolved threads exist without a linked plan', async () => {
@@ -2145,7 +2151,9 @@ describe('startFixPrThreads', () => {
 
   test('rejects when projectId does not match the PR owner/repo', async () => {
     // Create a project for a different owner/repo
-    const otherProject = getOrCreateProject(currentDb, 'github.com__other__other-repo');
+    const otherProject = getOrCreateProject(currentDb, 'github.com__other__other-repo', {
+      origin: 'created',
+    });
     seedPrStatusWithUnresolvedThread(currentDb, 42);
 
     await expect(
@@ -2172,7 +2180,9 @@ describe('startFixPrThreads', () => {
 
   test('plan-backed startFixThreads still works correctly alongside PR-target launch', async () => {
     // Verify plan-backed path is not broken by the PR additions
-    const planProjectId = getOrCreateProject(currentDb, 'github.com__plan__repo').id;
+    const planProjectId = getOrCreateProject(currentDb, 'github.com__plan__repo', {
+      origin: 'created',
+    }).id;
     const { prStatusId } = seedPlanWithThread({
       projectId: planProjectId,
       planUuid: 'plan-alongside-pr',
@@ -2311,7 +2321,7 @@ describe('ci-fix launch commands', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentManager = new SessionManager(currentDb);
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', { origin: 'created' }).id;
     spawnCiFixForPrProcessMock.mockReset();
     spawnCiFixProcessMock.mockReset();
   });
@@ -2462,7 +2472,9 @@ describe('ci-fix launch commands', () => {
 
   test('startPrCiFix rejects a project that does not own the PR repository', async () => {
     seedCiPr();
-    const otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo').id;
+    const otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo', {
+      origin: 'created',
+    }).id;
 
     await expect(
       invokeCommand(startPrCiFix, { projectId: otherProjectId, prNumber: 42 })
@@ -2645,7 +2657,7 @@ describe('startPrRebase', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentManager = new SessionManager(currentDb);
     currentConfig = defaultConfig();
-    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', { origin: 'created' }).id;
     spawnPrRebaseForPrProcessMock.mockReset();
   });
 

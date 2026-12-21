@@ -160,7 +160,7 @@ describe('chat launch service', () => {
   }
 
   function addRunnerProject(repositoryId: string, workspacePath: string): void {
-    const project = getOrCreateProject(runnerDb, repositoryId);
+    const project = getOrCreateProject(runnerDb, repositoryId, { origin: 'created' });
     recordWorkspace(runnerDb, {
       projectId: project.id,
       taskId: 'primary',
@@ -231,7 +231,7 @@ describe('chat launch service', () => {
     beforeEach(() => startServer());
 
     test('a project chat runs in the primary workspace with the trunk chat argv', async () => {
-      const project = getOrCreateProject(db, 'github.com/acme/app');
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       recordWorkspace(db, {
         projectId: project.id,
         taskId: 'primary',
@@ -265,7 +265,7 @@ describe('chat launch service', () => {
     });
 
     test('a project without a primary workspace is refused', async () => {
-      const project = getOrCreateProject(db, 'github.com/acme/app');
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       await expect(
         launchChat({ executor: 'claude', projectId: project.id }, deps())
       ).rejects.toThrow('Project has no primary workspace');
@@ -311,7 +311,7 @@ describe('chat launch service', () => {
     test('a project chat starts on the host in its primary workspace', async () => {
       startServer();
       addHost('laptop', 'Laptop');
-      const serverProject = getOrCreateProject(db, 'github.com/acme/app');
+      const serverProject = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       addRunnerProject('github.com/acme/app', tempDir);
       const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
       await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
@@ -373,7 +373,7 @@ describe('chat launch service', () => {
     test('a project that is not on the host fails with the host error', async () => {
       startServer();
       addHost('laptop', 'Laptop');
-      const serverProject = getOrCreateProject(db, 'github.com/acme/app');
+      const serverProject = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
       await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
 

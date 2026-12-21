@@ -53,10 +53,12 @@ describe('lib/server/db_queries', () => {
     db = openDatabase(dbPath);
 
     projectId = getOrCreateProject(db, 'repo-web-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-web-1.git',
       lastGitRoot: '/tmp/repo-web-1',
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-web-2', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-web-2.git',
       lastGitRoot: '/tmp/repo-web-2',
     }).id;
@@ -470,6 +472,7 @@ describe('lib/server/db_queries', () => {
 
   test('getProjectsWithMetadata includes projects with zero plans', () => {
     const emptyProjectId = getOrCreateProject(db, 'repo-web-empty', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-web-empty.git',
       lastGitRoot: '/tmp/repo-web-empty',
     }).id;
@@ -485,6 +488,35 @@ describe('lib/server/db_queries', () => {
     expect(emptyProject).toBeDefined();
     expect(emptyProject!.planCount).toBe(0);
     expect(emptyProject!.activePlanCount).toBe(0);
+  });
+
+  test('getProjectsWithMetadata returns project metadata and the display name, sorted by it', () => {
+    const named = getOrCreateProject(db, 'github.com__acme__zeta', { origin: 'created' });
+    db.prepare(
+      "UPDATE project SET name = 'aardvark notes', description = 'd', archived_at = '2026-01-01' WHERE id = ?"
+    ).run(named.id);
+    const discovered = getOrCreateProject(db, 'github.com__acme__Beta', { origin: 'discovered' });
+
+    const projects = getProjectsWithMetadata(db);
+    expect(projects.find((project) => project.id === named.id)).toMatchObject({
+      name: 'aardvark notes',
+      description: 'd',
+      kind: 'repository',
+      origin: 'created',
+      archivedAt: '2026-01-01',
+      displayName: 'aardvark notes',
+    });
+    expect(projects.find((project) => project.id === discovered.id)).toMatchObject({
+      name: null,
+      origin: 'discovered',
+      archivedAt: null,
+      displayName: 'acme/Beta',
+    });
+    const names = projects.map((project) => project.displayName);
+    expect(names).toEqual(
+      [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    );
+    expect(names[0]).toBe('aardvark notes');
   });
 
   test('getProjectsWithMetadata defaults featured to true when no setting exists', () => {

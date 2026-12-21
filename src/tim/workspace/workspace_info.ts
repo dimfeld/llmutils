@@ -162,7 +162,7 @@ export function patchWorkspaceInfo(
     patchInput.branch = patch.branch === '' ? null : patch.branch;
   }
   if (patch.repositoryId !== undefined && patch.repositoryId !== '') {
-    getOrCreateProject(db, patch.repositoryId);
+    getOrCreateProject(db, patch.repositoryId, { origin: 'discovered' });
     patchInput.repositoryId = patch.repositoryId;
   }
   if (patch.workspaceType !== undefined) {

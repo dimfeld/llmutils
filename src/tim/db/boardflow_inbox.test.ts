@@ -49,7 +49,7 @@ describe('Boardflow inbox DB', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   test('groups items by thread and skips events of the user', () => {

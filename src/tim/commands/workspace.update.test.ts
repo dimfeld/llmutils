@@ -77,7 +77,9 @@ interface WorkspaceInfo {
 async function writeTrackingData(data: Record<string, WorkspaceInfo>) {
   const db = getDatabase();
   for (const workspace of Object.values(data)) {
-    const project = getOrCreateProject(db, workspace.repositoryId ?? 'example-repo');
+    const project = getOrCreateProject(db, workspace.repositoryId ?? 'example-repo', {
+      origin: 'created',
+    });
     const row = recordWorkspace(db, {
       projectId: project.id,
       taskId: workspace.taskId,

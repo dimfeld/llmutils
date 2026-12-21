@@ -57,7 +57,7 @@ describe('getReviewerPredicateForPr', () => {
   });
 
   test('reads the snapshot, requests, and reviews for a project PR', () => {
-    const project = getOrCreateProject(db, 'github.com__example__repo');
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/42',
       owner: 'example',
@@ -92,7 +92,7 @@ describe('getReviewerPredicateForPr', () => {
   });
 
   test('returns null when the project PR is not cached', () => {
-    const project = getOrCreateProject(db, 'github.com__example__repo');
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
 
     expect(getReviewerPredicateForPr(db, project.id, 404, 'reviewer')).toBeNull();
   });

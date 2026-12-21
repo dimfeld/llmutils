@@ -1148,7 +1148,9 @@ describe('handleAutoreviewCommand', () => {
     let realDb: ReturnType<typeof openDatabase> | undefined;
     try {
       realDb = openDatabase(join(tempDir, DATABASE_FILENAME));
-      const projectId = getOrCreateProject(realDb, 'github.com__planorg__planrepo').id;
+      const projectId = getOrCreateProject(realDb, 'github.com__planorg__planrepo', {
+        origin: 'created',
+      }).id;
       nonSyncedUpsertPlan(realDb, projectId, {
         uuid: 'plan-uuid-376',
         planId: 376,

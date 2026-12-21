@@ -113,6 +113,7 @@ describe('snapshots', () => {
     const targetDb = createDb();
     seedPlan(sourceDb);
     const localProject = getOrCreateProject(targetDb, 'github.com__example__repo', {
+      origin: 'created',
       uuid: '99999999-9999-4999-8999-999999999999',
       remoteUrl: 'https://github.com/example/repo.git',
       lastGitRoot: '/local/repo',
@@ -248,6 +249,7 @@ describe('snapshots', () => {
       const targetDb = createDb();
       seedPlan(sourceDb);
       getOrCreateProject(targetDb, 'github.com__example__repo', {
+        origin: 'created',
         uuid: PROJECT_UUID,
         highestPlanId: 10,
       });
@@ -653,6 +655,7 @@ function createDb(): Database {
 
 function seedPlan(db: Database, overrides: Partial<UpsertPlanInput> = {}): void {
   const project = getOrCreateProject(db, 'github.com__example__repo', {
+    origin: 'created',
     uuid: PROJECT_UUID,
     highestPlanId: 10,
   });

@@ -36,7 +36,8 @@ import {
   type PlanTagRow,
   type PlanTaskRow,
 } from '$tim/db/plan.js';
-import { listProjects, type Project } from '$tim/db/project.js';
+import { getProjectNameUsername, listProjects, type Project } from '$tim/db/project.js';
+import { getProjectDisplayName } from '$common/project_display.js';
 import { planRowToSchemaInput } from '$tim/plans_db.js';
 import {
   resolveEffectivePlanBaseDisplay,
@@ -78,13 +79,16 @@ export interface ProjectPlanStatusCounts {
 }
 
 /**
- * When a project shows in the sidebar. `auto` shows it only when it has at least one plan.
+ * When a project shows in the sidebar. `auto` shows it only when it is a `created` project.
  * `show` and `hide` are stored in the `sidebarVisibility` project setting; `auto` is the
- * absence of that setting.
+ * absence of that setting. An archived project never shows.
  */
 export type ProjectSidebarVisibility = 'auto' | 'show' | 'hide';
 
 export interface ProjectWithMetadata extends Project {
+  /** The stored name, or the name derived from the repository ID. */
+  displayName: string;
+  archivedAt: string | null;
   planCount: number;
   activePlanCount: number;
   statusCounts: ProjectPlanStatusCounts;
@@ -935,7 +939,8 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
     map.set(row.setting, row.value);
   }
 
-  return projects.map((project) => {
+  const username = getProjectNameUsername();
+  const result = projects.map((project): ProjectWithMetadata => {
     const counts = countsByProject.get(project.id);
     const settings = settingsByProject.get(project.id);
 
@@ -963,6 +968,8 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
 
     return {
       ...project,
+      displayName: getProjectDisplayName(project, username),
+      archivedAt: project.archived_at,
       planCount: counts?.total ?? 0,
       activePlanCount:
         statusCounts.pending +
@@ -981,6 +988,9 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
       color: colorRaw != null ? (JSON.parse(colorRaw) as string) : undefined,
     };
   });
+  return result.sort((a, b) =>
+    a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' })
+  );
 }
 
 export function getPlansForProject(

@@ -27,6 +27,7 @@ describe('workspace_info', () => {
 
   test('prefers the primary workspace path over last_git_root', () => {
     const projectId = getOrCreateProject(db, 'repo-workspace-info-primary', {
+      origin: 'created',
       lastGitRoot: '/tmp/last-git-root',
     }).id;
 
@@ -41,6 +42,7 @@ describe('workspace_info', () => {
 
   test('falls back to last_git_root when no primary workspace exists', () => {
     const projectId = getOrCreateProject(db, 'repo-workspace-info-fallback', {
+      origin: 'created',
       lastGitRoot: '/tmp/last-git-root-fallback',
     }).id;
 

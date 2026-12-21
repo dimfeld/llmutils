@@ -40,7 +40,9 @@ describe('listEpicsReadyForProof', () => {
       proofGeneration: { instructions: 'Check it' },
     } as Awaited<ReturnType<typeof loadEffectiveConfig>>);
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
     repo = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-epic-proof-queue-'));
     recordWorkspace(db, {
       projectId,

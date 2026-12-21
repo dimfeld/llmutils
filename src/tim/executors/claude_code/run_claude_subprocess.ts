@@ -293,6 +293,7 @@ async function loadSharedPermissions(): Promise<string[]> {
     const identity = await getRepositoryIdentity();
     const db = getDatabase();
     const project = getOrCreateProject(db, identity.repositoryId, {
+      origin: 'discovered',
       remoteUrl: identity.remoteUrl,
     });
     return getPermissions(db, project.id).allow;

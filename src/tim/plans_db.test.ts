@@ -240,7 +240,7 @@ describe('tim plans_db', () => {
 
   test('planRowToSchemaInput resolves parent UUID from DB when map is not provided', () => {
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'plans-db-parent-resolution');
+    const project = getOrCreateProject(db, 'plans-db-parent-resolution', { origin: 'created' });
 
     nonSyncedUpsertPlan(db, project.id, {
       uuid: '44444444-4444-4444-8444-444444444444',
@@ -259,7 +259,7 @@ describe('tim plans_db', () => {
 
   test('planRowToSchemaInput resolves basePlan UUID from DB when map is not provided', () => {
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'plans-db-base-plan-resolution');
+    const project = getOrCreateProject(db, 'plans-db-base-plan-resolution', { origin: 'created' });
 
     nonSyncedUpsertPlan(db, project.id, {
       uuid: '66666666-6666-4666-8666-666666666666',
@@ -300,7 +300,7 @@ describe('tim plans_db', () => {
   test('nonSyncedUpsertPlan and loadPlansFromDb round-trip materialization fields', () => {
     const db = getDatabase();
     const repositoryId = 'plans-db-roundtrip-repo';
-    const project = getOrCreateProject(db, repositoryId);
+    const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
     const searchDir = path.join(tempDir, 'tasks');
 
     nonSyncedUpsertPlan(db, project.id, {
@@ -465,7 +465,7 @@ describe('tim plans_db', () => {
 
     const repository = await getRepositoryIdentity();
     const db = getDatabase();
-    const project = getOrCreateProject(db, repository.repositoryId);
+    const project = getOrCreateProject(db, repository.repositoryId, { origin: 'created' });
     const row = db
       .prepare(
         `
@@ -516,7 +516,7 @@ describe('tim plans_db', () => {
   test('planRowToSchemaInput resolves dependency UUIDs via map and DB fallback', () => {
     const db = getDatabase();
     const repositoryId = 'plans-db-dependency-resolution';
-    const project = getOrCreateProject(db, repositoryId);
+    const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
 
     nonSyncedUpsertPlan(db, project.id, {
       uuid: '12121212-1212-4212-8212-121212121212',

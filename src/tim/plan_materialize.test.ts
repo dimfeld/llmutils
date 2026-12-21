@@ -96,6 +96,7 @@ describe('tim plan_materialize', () => {
     const repository = await getRepositoryIdentity({ cwd: repoDir });
     const db = getDatabase();
     const project = getOrCreateProject(db, repository.repositoryId, {
+      origin: 'created',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     });

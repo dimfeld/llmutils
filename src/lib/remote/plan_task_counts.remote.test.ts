@@ -27,7 +27,9 @@ describe('plan_task_counts remote function', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    const project = getOrCreateProject(currentDb, 'repo-plan-task-counts-remote');
+    const project = getOrCreateProject(currentDb, 'repo-plan-task-counts-remote', {
+      origin: 'created',
+    });
 
     nonSyncedUpsertPlan(currentDb, project.id, {
       uuid: 'plan-with-tasks',

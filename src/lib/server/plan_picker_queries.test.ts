@@ -13,8 +13,8 @@ describe('searchPlanPickerOptions', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'repo-picker').id;
-    otherProjectId = getOrCreateProject(db, 'repo-picker-other').id;
+    projectId = getOrCreateProject(db, 'repo-picker', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-picker-other', { origin: 'created' }).id;
 
     seedPlan({ uuid: 'plan-current', planId: 10, title: 'Current web metadata plan' });
     seedPlan({ uuid: 'plan-alpha', planId: 11, title: 'Alpha relationship target' });

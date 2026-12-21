@@ -87,7 +87,7 @@ describe('updateProofResultInPr', () => {
       rest: { pulls: { get, update } },
     } as unknown as ReturnType<typeof getOctokit>);
     const db = getDatabase();
-    projectId = getOrCreateProject(db, 'proof-pr-body').id;
+    projectId = getOrCreateProject(db, 'proof-pr-body', { origin: 'created' }).id;
     nonSyncedUpsertPlan(db, projectId, { uuid: PLAN.uuid, planId: 1, title: 'Plan' });
   });
 

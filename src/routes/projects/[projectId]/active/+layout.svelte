@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { getActionablePrs, getEpicsReadyForProof } from '$lib/remote/dashboard.remote.js';
   import type { SessionDisconnectEvent } from '$lib/types/session.js';
@@ -35,7 +34,7 @@
     if (!showProject) return {};
     const map: Record<number, string> = {};
     for (const project of data.projects) {
-      map[project.id] = projectDisplayName(project.repository_id, data.currentUsername);
+      map[project.id] = project.displayName;
     }
     return map;
   });

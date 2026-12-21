@@ -68,6 +68,7 @@ beforeEach(() => {
   db = new Database(':memory:');
   runMigrations(db);
   project = getOrCreateProject(db, 'github.com__example__repo', {
+    origin: 'created',
     uuid: PROJECT_UUID,
     highestPlanId: 10,
   });

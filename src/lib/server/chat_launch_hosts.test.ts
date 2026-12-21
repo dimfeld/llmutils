@@ -18,7 +18,7 @@ import { listChatLaunchHosts, PROJECT_NOT_ON_HOST } from './chat_launch_hosts.js
 const REPO = 'github.com__acme__app';
 
 function addPrimaryWorkspace(db: Database, repositoryId: string, workspacePath: string): number {
-  const project = getOrCreateProject(db, repositoryId);
+  const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
   recordWorkspace(db, {
     projectId: project.id,
     taskId: 'primary',
@@ -99,7 +99,7 @@ describe('listChatLaunchHosts', () => {
   });
 
   test('the server cannot start a project chat without a primary workspace', () => {
-    const projectId = getOrCreateProject(db, REPO).id;
+    const projectId = getOrCreateProject(db, REPO, { origin: 'created' }).id;
     const [server] = listChatLaunchHosts(db, () => false, projectId);
     expect(server).toMatchObject({
       available: true,

@@ -25,7 +25,7 @@ describe('WorkspaceLock', () => {
     resetShutdownState();
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'workspace-lock-db-test-repo');
+    const project = getOrCreateProject(db, 'workspace-lock-db-test-repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       workspacePath,

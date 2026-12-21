@@ -88,7 +88,7 @@ describe('runAutomaticPrReview', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__acme__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__acme__repo', { origin: 'created' }).id;
     mocks.workflowIssues = [];
     mocks.workflowOptions = [];
     mocks.compareCommits.mockReset().mockResolvedValue({ data: DIFF });

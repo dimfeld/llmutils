@@ -21,8 +21,10 @@ describe('plan picker remote query', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'repo-plan-picker-remote').id;
-    otherProjectId = getOrCreateProject(currentDb, 'repo-plan-picker-remote-other').id;
+    projectId = getOrCreateProject(currentDb, 'repo-plan-picker-remote', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(currentDb, 'repo-plan-picker-remote-other', {
+      origin: 'created',
+    }).id;
     nonSyncedUpsertPlan(currentDb, projectId, {
       uuid: 'plan-picker-remote',
       planId: 42,

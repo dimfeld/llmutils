@@ -83,7 +83,9 @@ describe('pr_shepherd remote functions', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
     refreshPrStatus.mockReset();
     setPullRequestDraftState.mockReset();
     shepherdPrsRefresh.mockReset();

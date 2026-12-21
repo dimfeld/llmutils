@@ -77,7 +77,7 @@ describe('cleanupWorkspaces', () => {
     }
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, REPO_ID);
+    const project = getOrCreateProject(db, REPO_ID, { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       workspacePath,

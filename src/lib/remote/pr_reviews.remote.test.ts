@@ -32,7 +32,9 @@ describe('pr_reviews remote functions', () => {
   });
 
   test('toggleReviewIssueResolved rejects notes and leaves resolved unchanged', async () => {
-    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`).id;
+    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`, {
+      origin: 'created',
+    }).id;
     const review = createReview(currentDb, {
       projectId,
       prUrl: 'https://github.com/example/repo/pull/201',

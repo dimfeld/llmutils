@@ -5,7 +5,6 @@
     getContrastTextColor,
     getProjectAbbreviation,
     getProjectColor,
-    projectDisplayName,
     PROJECT_COLOR_PALETTE,
   } from '$lib/stores/project.svelte.js';
   import { Switch } from '$lib/components/ui/switch/index.js';
@@ -21,9 +20,7 @@
 
   let { data }: { data: PageData } = $props();
 
-  let displayName = $derived(
-    projectDisplayName(data.currentProject?.repository_id ?? null, data.currentUsername)
-  );
+  let displayName = $derived(data.currentProject?.displayName ?? 'Unknown');
   let autoAbbreviation = $derived(getProjectAbbreviation(displayName));
   let autoColor = $derived(getProjectColor(displayName));
 

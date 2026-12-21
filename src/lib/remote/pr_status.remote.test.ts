@@ -93,7 +93,9 @@ describe('pr_status remote functions', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    const project = getOrCreateProject(currentDb, 'repo-plan-pr-status-route');
+    const project = getOrCreateProject(currentDb, 'repo-plan-pr-status-route', {
+      origin: 'created',
+    });
     currentProjectId = project.id;
 
     nonSyncedUpsertPlan(currentDb, project.id, {
@@ -500,13 +502,17 @@ describe('pr_status remote functions', () => {
   });
 
   test('getPrStatus returns cached PR status matched directly from plan URLs when plan_pr is missing', async () => {
-    nonSyncedUpsertPlan(currentDb, getOrCreateProject(currentDb, 'repo-plan-pr-status-route').id, {
-      uuid: 'plan-with-cached-pr-no-junction',
-      planId: 4,
-      title: 'Plan with cached PR but no junction',
-      filename: '4.plan.md',
-      pullRequest: ['https://github.com/example/repo/pulls/1?tab=checks'],
-    });
+    nonSyncedUpsertPlan(
+      currentDb,
+      getOrCreateProject(currentDb, 'repo-plan-pr-status-route', { origin: 'created' }).id,
+      {
+        uuid: 'plan-with-cached-pr-no-junction',
+        planId: 4,
+        title: 'Plan with cached PR but no junction',
+        filename: '4.plan.md',
+        pullRequest: ['https://github.com/example/repo/pulls/1?tab=checks'],
+      }
+    );
 
     const { getPrStatus } = await import('./pr_status.remote.js');
     const payload = await invokeQuery(getPrStatus, {
@@ -1063,16 +1069,20 @@ describe('pr_status remote functions', () => {
       labels: [],
     });
 
-    nonSyncedUpsertPlan(currentDb, getOrCreateProject(currentDb, 'repo-plan-pr-status-route').id, {
-      uuid: 'plan-with-mixed-pr-values',
-      planId: 5,
-      title: 'Plan with mixed PR values',
-      filename: '5.plan.md',
-      pullRequest: [
-        'https://github.com/example/repo/pulls/1?tab=checks',
-        'https://github.com/example/repo/issues/5',
-      ],
-    });
+    nonSyncedUpsertPlan(
+      currentDb,
+      getOrCreateProject(currentDb, 'repo-plan-pr-status-route', { origin: 'created' }).id,
+      {
+        uuid: 'plan-with-mixed-pr-values',
+        planId: 5,
+        title: 'Plan with mixed PR values',
+        filename: '5.plan.md',
+        pullRequest: [
+          'https://github.com/example/repo/pulls/1?tab=checks',
+          'https://github.com/example/repo/issues/5',
+        ],
+      }
+    );
 
     const { refreshPrStatus } = await import('./pr_status.remote.js');
     const result = await invokeCommand(refreshPrStatus, {

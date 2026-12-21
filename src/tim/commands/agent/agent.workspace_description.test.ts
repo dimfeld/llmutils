@@ -181,7 +181,7 @@ describe('Agent workspace description auto-update', () => {
     await writePlanFile(planFile, planContent, { cwdForIdentity: workspaceDir });
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com/example/repo');
+    const project = getOrCreateProject(db, 'github.com/example/repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       taskId: 'task-123',

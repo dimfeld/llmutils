@@ -87,7 +87,9 @@ describe('hosts remote functions', () => {
   });
 
   test('lists hosts with state and matched projects, without token hashes', async () => {
-    const serverProject = getOrCreateProject(currentDb, 'github.com__owner__shared');
+    const serverProject = getOrCreateProject(currentDb, 'github.com__owner__shared', {
+      origin: 'created',
+    });
     const laptop = createRunnerHost(currentDb, { name: 'Laptop', hostId: 'laptop' });
     const old = createRunnerHost(currentDb, { name: 'Old', hostId: 'old', ephemeral: true });
     createRunnerHost(currentDb, { name: 'New', hostId: 'new' });

@@ -9,7 +9,7 @@ describe('activity page CI fix jobs', () => {
       props: {
         data: {
           currentUsername: 'owner',
-          projects: [{ id: 7, repository_id: 'owner__repo' }],
+          projects: [{ id: 7, repository_id: 'owner__repo', displayName: 'repo' }],
           activity: [
             {
               id: 1,

@@ -29,19 +29,23 @@ export function projectUrl(projectId: number | string, tab: string): string {
 }
 
 /**
- * Whether a project shows in the sidebar. `show` and `hide` are manual choices from the
- * `sidebarVisibility` project setting; `auto` shows projects that have at least one plan.
+ * Whether a project shows in the sidebar. An archived project never shows. `show` and `hide` are
+ * manual choices from the `sidebarVisibility` project setting; `auto` shows projects that the user
+ * created and hides projects that tim only discovered.
  */
 export function isProjectShownInSidebar(
-  project: Pick<ProjectWithMetadata, 'sidebarVisibility' | 'planCount'>
+  project: Pick<ProjectWithMetadata, 'sidebarVisibility' | 'origin' | 'archivedAt'>
 ): boolean {
+  if (project.archivedAt) {
+    return false;
+  }
   switch (project.sidebarVisibility) {
     case 'show':
       return true;
     case 'hide':
       return false;
     default:
-      return project.planCount > 0;
+      return project.origin === 'created';
   }
 }
 
@@ -55,16 +59,6 @@ export function getSidebarOrderedProjects(projects: ProjectWithMetadata[]): Proj
   const featured = shown.filter((p) => p.featured);
   const unfeatured = shown.filter((p) => !p.featured);
   return [...featured, ...unfeatured];
-}
-
-export function projectAvatarName(repositoryId: string | null): string {
-  if (!repositoryId) return 'Unknown';
-
-  const parts = repositoryId.split('__').filter(Boolean);
-  if (parts.length === 0) return 'Unknown';
-
-  const nameParts = parts.slice(-2);
-  return nameParts.join('/');
 }
 
 /** Predefined palette of visually distinct colors for project avatars. */
@@ -126,16 +120,4 @@ export function getContrastTextColor(hexColor: string): string {
   const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 
   return luminance > 0.179 ? 'black' : 'white';
-}
-
-export function projectDisplayName(
-  repositoryId: string | null,
-  currentUsername?: string | null
-): string {
-  const nameParts = projectAvatarName(repositoryId).split('/').filter(Boolean);
-  if (nameParts.length === 2 && currentUsername && nameParts[0] === currentUsername) {
-    return nameParts[1];
-  }
-
-  return nameParts.join('/');
 }

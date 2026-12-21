@@ -51,6 +51,7 @@ describe('validate command', () => {
     const db = getDatabase();
     const repository = await getRepositoryIdentity({ cwd: tempDir });
     const project = getOrCreateProject(db, repository.repositoryId, {
+      origin: 'created',
       lastGitRoot: tempDir,
     });
 

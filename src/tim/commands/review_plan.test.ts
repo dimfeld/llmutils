@@ -165,6 +165,7 @@ async function seedPlan(repoDir: string, options: { baseCommit?: string } = {}):
   const db = getDatabase();
   const repository = await getRepositoryIdentity({ cwd: repoDir });
   const project = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'created',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   });

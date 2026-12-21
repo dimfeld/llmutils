@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { deleteProjectSetting, setProjectSetting } from '../db/project_settings.js';
-import type { Project } from '../db/project.js';
+import { isProjectKind, isProjectOrigin, type Project } from '../db/project.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import type { ApplyOperationOptions, BaseRevisions, ProjectRow } from './apply_types.js';
 import { applyArtifactOperationToDb } from './artifact_operations.js';
@@ -42,6 +42,7 @@ export function applyOperationInTransaction(
       remoteUrl: op.remoteUrl ?? null,
       remoteLabel: op.remoteLabel ?? null,
       highestPlanId: op.highestPlanId ?? 0,
+      ...pickProjectMetadata(op),
     });
     return undefined;
   }
@@ -164,6 +165,60 @@ function isDeleted(db: Database, entityType: 'plan' | 'task', uuid: string): boo
   );
 }
 
+/**
+ * Project metadata fields of an upsert. For each field, absent keeps the current value and
+ * `null` clears it (`kind` and `origin` cannot be cleared).
+ */
+export interface ProjectMetadataInput {
+  name?: string | null;
+  description?: string | null;
+  kind?: string;
+  origin?: string;
+  archivedAt?: string | null;
+}
+
+const PROJECT_METADATA_COLUMNS = {
+  name: 'name',
+  description: 'description',
+  kind: 'kind',
+  origin: 'origin',
+  archivedAt: 'archived_at',
+} as const satisfies Record<keyof ProjectMetadataInput, string>;
+
+/** Copies only the metadata fields that are present, so that absent stays absent. */
+export function pickProjectMetadata(source: ProjectMetadataInput): ProjectMetadataInput {
+  const picked: ProjectMetadataInput = {};
+  for (const key of Object.keys(PROJECT_METADATA_COLUMNS) as Array<keyof ProjectMetadataInput>) {
+    if (source[key] !== undefined) {
+      (picked as Record<string, unknown>)[key] = source[key];
+    }
+  }
+  return picked;
+}
+
+function validateProjectMetadata(
+  db: Database,
+  input: ProjectMetadataInput,
+  existingProjectId: number | null
+): void {
+  if (input.kind !== undefined && !isProjectKind(input.kind)) {
+    throw new SyncWriteRejectedError(`Invalid project kind: ${String(input.kind)}`);
+  }
+  if (input.origin !== undefined && !isProjectOrigin(input.origin)) {
+    throw new SyncWriteRejectedError(`Invalid project origin: ${String(input.origin)}`);
+  }
+  if (input.name) {
+    const other = db
+      .prepare('SELECT repository_id FROM project WHERE name = ? COLLATE NOCASE AND id IS NOT ?')
+      .get(input.name, existingProjectId) as { repository_id: string } | null;
+    if (other) {
+      throw new SyncWriteRejectedError(
+        `The project name "${input.name}" is in use by project ${other.repository_id}`
+      );
+    }
+  }
+}
+
 export function upsertSyncedProject(
   db: Database,
   input: {
@@ -172,7 +227,7 @@ export function upsertSyncedProject(
     remoteUrl: string | null;
     remoteLabel: string | null;
     highestPlanId: number;
-  }
+  } & ProjectMetadataInput
 ): Project {
   const byUuid = db
     .prepare('SELECT * FROM project WHERE uuid = ?')
@@ -186,6 +241,8 @@ export function upsertSyncedProject(
     );
   }
   const existing = byUuid ?? byRepository;
+  validateProjectMetadata(db, input, existing?.id ?? null);
+
   if (!existing) {
     db.prepare(
       `
@@ -198,13 +255,42 @@ export function upsertSyncedProject(
           external_tasks_dir,
           remote_label,
           highest_plan_id,
+          name,
+          description,
+          kind,
+          origin,
+          archived_at,
           created_at,
           updated_at
         )
-        VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+        VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
       `
-    ).run(input.uuid, input.repositoryId, input.remoteUrl, input.remoteLabel, input.highestPlanId);
+    ).run(
+      input.uuid,
+      input.repositoryId,
+      input.remoteUrl,
+      input.remoteLabel,
+      input.highestPlanId,
+      input.name ?? null,
+      input.description ?? null,
+      input.kind ?? 'repository',
+      input.origin ?? 'discovered',
+      input.archivedAt ?? null
+    );
   } else {
+    const metadataAssignments: string[] = [];
+    const metadataValues: Array<string | null> = [];
+    for (const [key, column] of Object.entries(PROJECT_METADATA_COLUMNS) as Array<
+      [keyof ProjectMetadataInput, string]
+    >) {
+      const value = input[key];
+      // kind and origin always have a value, so null does not clear them.
+      if (value === undefined || (value === null && (key === 'kind' || key === 'origin'))) {
+        continue;
+      }
+      metadataAssignments.push(`${column} = ?`);
+      metadataValues.push(value);
+    }
     db.prepare(
       `
         UPDATE project
@@ -213,6 +299,7 @@ export function upsertSyncedProject(
             remote_url = ?,
             remote_label = ?,
             highest_plan_id = max(highest_plan_id, ?),
+            ${metadataAssignments.map((assignment) => `${assignment},`).join('\n            ')}
             updated_at = ${SQL_NOW_ISO_UTC}
         WHERE id = ?
       `
@@ -222,6 +309,7 @@ export function upsertSyncedProject(
       input.remoteUrl,
       input.remoteLabel,
       input.highestPlanId,
+      ...metadataValues,
       existing.id
     );
   }

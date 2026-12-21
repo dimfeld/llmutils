@@ -48,7 +48,7 @@ describe('setupWorkspace', () => {
     workspaceType?: WorkspaceType
   ): Promise<void> {
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com/test/repo');
+    const project = getOrCreateProject(db, 'github.com/test/repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       workspacePath,

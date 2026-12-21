@@ -52,7 +52,7 @@ describe('resolveBoardflowInboxSettings', () => {
 describe('resolveBoardflowInboxProjectId', () => {
   test('accepts a project ID or a repository ID', () => {
     const db = openDatabase(':memory:');
-    const project = getOrCreateProject(db, 'github.com__owner__repo');
+    const project = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' });
     expect(resolveBoardflowInboxProjectId(db, project.id)).toBe(project.id);
     expect(resolveBoardflowInboxProjectId(db, String(project.id))).toBe(project.id);
     expect(resolveBoardflowInboxProjectId(db, 'github.com__owner__repo')).toBe(project.id);

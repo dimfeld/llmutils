@@ -60,7 +60,7 @@ describe('common/github/webhook_ingest', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-webhook-ingest-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
 
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     nonSyncedUpsertPlan(db, projectId, {
       uuid: PLAN_1_UUID,
       planId: 1,
@@ -587,7 +587,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents moves linked needs_review plans to reviewed when a draft PR becomes ready', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/70',
       owner: 'example',
@@ -656,7 +656,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents advances an epic parent to reviewed and then done as its child PR moves forward', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/90',
       owner: 'example',
@@ -725,7 +725,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents keeps a plan in needs_review until all linked PRs are ready', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const firstPr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/77',
       owner: 'example',
@@ -777,7 +777,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents ignores closed linked PRs when all remaining PRs are ready', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const closedPr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/79',
       owner: 'example',
@@ -830,7 +830,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents ignores closed draft linked PRs when all open PRs have review requests', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const closedDraftPr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/81',
       owner: 'example',
@@ -896,7 +896,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents leaves draft/ready linked plan statuses unchanged when plan status updates are disabled', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/76',
       owner: 'example',
@@ -938,7 +938,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents moves explicitly linked needs_review plans to reviewed without a plan_pr row', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/74',
       owner: 'example',
@@ -979,7 +979,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents moves linked needs_review plans to reviewed when ready event is applied after cache already says non-draft', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/75',
       owner: 'example',
@@ -1020,7 +1020,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents keeps a plan in needs_review when a PR becomes ready without a review request', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/90',
       owner: 'example',
@@ -1061,7 +1061,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents moves linked needs_review plans to reviewed when a review is requested on a ready PR', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/91',
       owner: 'example',
@@ -1105,7 +1105,9 @@ describe('common/github/webhook_ingest', () => {
   test.each(['Copilot', 'review-helper[bot]'])(
     'ingestWebhookEvents keeps a plan in needs_review when only bot reviewer %s is requested',
     async (botReviewer) => {
-      const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+      const projectId = getOrCreateProject(db, 'github.com__example__repo', {
+        origin: 'created',
+      }).id;
       const pr = upsertPrStatus(db, {
         prUrl: 'https://github.com/example/repo/pull/95',
         owner: 'example',
@@ -1166,7 +1168,7 @@ describe('common/github/webhook_ingest', () => {
   );
 
   test('ingestWebhookEvents keeps a plan in needs_review when a review is requested on a draft PR', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/92',
       owner: 'example',
@@ -1208,7 +1210,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents keeps a plan in needs_review until every open linked PR has a review request', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const firstPr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/93',
       owner: 'example',
@@ -1279,7 +1281,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents moves linked reviewed plans back to needs_review when a PR becomes draft', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatus(db, {
       prUrl: 'https://github.com/example/repo/pull/71',
       owner: 'example',
@@ -1342,7 +1344,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents leaves reviewed plans unchanged for stale converted_to_draft events', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatusMetadata(db, {
       prUrl: 'https://github.com/example/repo/pull/72',
       owner: 'example',
@@ -1392,7 +1394,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents leaves needs_review plans unchanged for stale ready_for_review events', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const pr = upsertPrStatusMetadata(db, {
       prUrl: 'https://github.com/example/repo/pull/73',
       owner: 'example',
@@ -1442,20 +1444,24 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents marks a linked needs_review plan done when the PR is merged and the plan is fully finished', async () => {
-    nonSyncedUpsertPlan(db, getOrCreateProject(db, 'github.com__example__repo').id, {
-      uuid: PLAN_1_UUID,
-      planId: 1,
-      title: 'Plan 1',
-      branch: 'feature/webhook',
-      filename: '1.plan.md',
-      status: 'needs_review',
-      sourceDocsUpdatedAt: '2026-03-30T09:30:00.000Z',
-      sourceLessonsAppliedAt: '2026-03-30T09:45:00.000Z',
-      tasks: [
-        { title: 'Task 1', description: 'Done', done: true },
-        { title: 'Task 2', description: 'Done', done: true },
-      ],
-    });
+    nonSyncedUpsertPlan(
+      db,
+      getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id,
+      {
+        uuid: PLAN_1_UUID,
+        planId: 1,
+        title: 'Plan 1',
+        branch: 'feature/webhook',
+        filename: '1.plan.md',
+        status: 'needs_review',
+        sourceDocsUpdatedAt: '2026-03-30T09:30:00.000Z',
+        sourceLessonsAppliedAt: '2026-03-30T09:45:00.000Z',
+        tasks: [
+          { title: 'Task 1', description: 'Done', done: true },
+          { title: 'Task 2', description: 'Done', done: true },
+        ],
+      }
+    );
 
     mocks.fetchWebhookEvents.mockResolvedValueOnce([
       {
@@ -1502,18 +1508,22 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents leaves merged linked plans unchanged when plan status updates are disabled', async () => {
-    nonSyncedUpsertPlan(db, getOrCreateProject(db, 'github.com__example__repo').id, {
-      uuid: 'plan-merged-disabled',
-      planId: 4,
-      title: 'Plan merged disabled',
-      branch: 'feature/webhook-merged-disabled',
-      filename: '4.plan.md',
-      status: 'needs_review',
-      tasks: [
-        { title: 'Task 1', description: 'Done', done: true },
-        { title: 'Task 2', description: 'Done', done: true },
-      ],
-    });
+    nonSyncedUpsertPlan(
+      db,
+      getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id,
+      {
+        uuid: 'plan-merged-disabled',
+        planId: 4,
+        title: 'Plan merged disabled',
+        branch: 'feature/webhook-merged-disabled',
+        filename: '4.plan.md',
+        status: 'needs_review',
+        tasks: [
+          { title: 'Task 1', description: 'Done', done: true },
+          { title: 'Task 2', description: 'Done', done: true },
+        ],
+      }
+    );
 
     enqueuePullRequestEvent({
       id: 18,
@@ -1539,18 +1549,22 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents marks a linked needs_review plan done when the PR is merged even without docs/lessons timestamps', async () => {
-    nonSyncedUpsertPlan(db, getOrCreateProject(db, 'github.com__example__repo').id, {
-      uuid: PLAN_2_UUID,
-      planId: 2,
-      title: 'Plan 2',
-      branch: 'feature/webhook-no-timestamps',
-      filename: '2.plan.md',
-      status: 'needs_review',
-      tasks: [
-        { title: 'Task 1', description: 'Done', done: true },
-        { title: 'Task 2', description: 'Done', done: true },
-      ],
-    });
+    nonSyncedUpsertPlan(
+      db,
+      getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id,
+      {
+        uuid: PLAN_2_UUID,
+        planId: 2,
+        title: 'Plan 2',
+        branch: 'feature/webhook-no-timestamps',
+        filename: '2.plan.md',
+        status: 'needs_review',
+        tasks: [
+          { title: 'Task 1', description: 'Done', done: true },
+          { title: 'Task 2', description: 'Done', done: true },
+        ],
+      }
+    );
 
     mocks.fetchWebhookEvents.mockResolvedValueOnce([
       {
@@ -1594,18 +1608,22 @@ describe('common/github/webhook_ingest', () => {
   test.each(['reviewed', 'review_deferred'] as const)(
     'ingestWebhookEvents completes a finished %s plan when its PR merges',
     async (status): Promise<void> => {
-      nonSyncedUpsertPlan(db, getOrCreateProject(db, 'github.com__example__repo').id, {
-        uuid: REVIEWED_PLAN_UUID,
-        planId: 3,
-        title: 'Plan 3',
-        branch: 'feature/webhook-reviewed',
-        filename: '3.plan.md',
-        status,
-        tasks: [
-          { title: 'Task 1', description: 'Done', done: true },
-          { title: 'Task 2', description: 'Done', done: true },
-        ],
-      });
+      nonSyncedUpsertPlan(
+        db,
+        getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id,
+        {
+          uuid: REVIEWED_PLAN_UUID,
+          planId: 3,
+          title: 'Plan 3',
+          branch: 'feature/webhook-reviewed',
+          filename: '3.plan.md',
+          status,
+          tasks: [
+            { title: 'Task 1', description: 'Done', done: true },
+            { title: 'Task 2', description: 'Done', done: true },
+          ],
+        }
+      );
 
       enqueuePullRequestEvent({
         id: 17,
@@ -1632,7 +1650,7 @@ describe('common/github/webhook_ingest', () => {
   );
 
   test('ingestWebhookEvents completes the merged plan through a plan operation', async () => {
-    const project = getOrCreateProject(db, 'github.com__example__repo');
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     const planInput = {
       uuid: PERSISTENT_REVIEWED_PLAN_UUID,
       planId: 4,

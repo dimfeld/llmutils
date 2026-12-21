@@ -107,6 +107,7 @@ export async function writeRepositoryStorageMetadata(
   const project =
     existing ??
     getOrCreateProject(db, repositoryName, {
+      origin: 'discovered',
       remoteLabel: update.remoteLabel ?? null,
       lastGitRoot: update.lastGitRoot ?? null,
       externalConfigPath: update.externalConfigPath ?? null,

@@ -65,7 +65,9 @@ describe('tim scheduled-task', () => {
     process.env.XDG_CONFIG_HOME = tempDir;
     process.env.TIM_NO_SERVER = '1';
     delete process.env.TIM_NOTIFY_SUPPRESS;
-    projectId = getOrCreateProject(getDatabase(), 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(getDatabase(), 'github.com__owner__repo', {
+      origin: 'created',
+    }).id;
     project = String(projectId);
     vi.mocked(promptConfirm).mockReset();
   });
@@ -199,7 +201,9 @@ describe('tim scheduled-task', () => {
     test('set needs a setting and a scheduled task of the selected project', async () => {
       await capture(() => handleScheduledTaskAddCommand({ project, ...required }));
       await expect(handleScheduledTaskSetCommand('1', { project })).rejects.toThrow('at least one');
-      const other = String(getOrCreateProject(getDatabase(), 'github.com__owner__other').id);
+      const other = String(
+        getOrCreateProject(getDatabase(), 'github.com__owner__other', { origin: 'created' }).id
+      );
       await expect(
         handleScheduledTaskSetCommand('1', { project: other, name: 'x' })
       ).rejects.toThrow(`Scheduled task 1 not found in project ${other}`);

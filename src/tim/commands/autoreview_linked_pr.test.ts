@@ -57,7 +57,7 @@ describe('resolveAutoreviewLinkedPr', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'autoreview-linked-pr-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, REPOSITORY_ID).id;
+    projectId = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' }).id;
     vi.resetAllMocks();
   });
 
@@ -416,7 +416,7 @@ describe('resolveAutoreviewLinkedPr', () => {
       });
 
       // Create a project with this non-parseable repositoryId
-      getOrCreateProject(db, 'notgithub__owner__repo');
+      getOrCreateProject(db, 'notgithub__owner__repo', { origin: 'created' });
 
       const result = await resolveAutoreviewLinkedPr(
         makeCurrentTarget('feature-branch'),

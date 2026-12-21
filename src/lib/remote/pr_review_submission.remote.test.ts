@@ -1121,7 +1121,9 @@ describe('pr_review_submission remote functions', () => {
 
   test('submitReviewToGitHub infers the PR for a plan-only review with one linked PR', async () => {
     const prUrl = 'https://github.com/example/repo/pull/20522';
-    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`).id;
+    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`, {
+      origin: 'created',
+    }).id;
     const planUuid = `plan-${crypto.randomUUID()}`;
     nonSyncedUpsertPlan(currentDb, projectId, {
       uuid: planUuid,
@@ -1673,7 +1675,9 @@ describe('pr_review_submission remote functions', () => {
     prUrl: string,
     overrides: { reviewedSha?: string | null; baseBranch?: string | null } = {}
   ) {
-    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`).id;
+    const projectId = getOrCreateProject(currentDb, `repo-${crypto.randomUUID()}`, {
+      origin: 'created',
+    }).id;
     const reviewedSha = 'reviewedSha' in overrides ? overrides.reviewedSha : 'seed-reviewed-sha';
     const baseBranch = 'baseBranch' in overrides ? overrides.baseBranch : 'main';
     return createReview(currentDb, {

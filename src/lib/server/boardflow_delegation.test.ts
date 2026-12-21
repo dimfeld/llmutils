@@ -100,7 +100,7 @@ describe('Boardflow delegation actions', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
     spawned = [];
     imports = [];
@@ -274,7 +274,9 @@ describe('Boardflow delegation actions', () => {
     let boardflowProjectId: number;
 
     beforeEach(() => {
-      boardflowProjectId = getOrCreateProject(db, 'github.com__owner__boardflow').id;
+      boardflowProjectId = getOrCreateProject(db, 'github.com__owner__boardflow', {
+        origin: 'created',
+      }).id;
       recordWorkspace(db, {
         projectId: boardflowProjectId,
         workspacePath: '/work/boardflow',
@@ -445,7 +447,7 @@ describe('kb_integration.queued events', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });

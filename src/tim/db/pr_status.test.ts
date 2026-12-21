@@ -47,8 +47,8 @@ describe('tim db/pr_status', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-pr-status-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'repo-pr-status-1').id;
-    otherProjectId = getOrCreateProject(db, 'repo-pr-status-2').id;
+    projectId = getOrCreateProject(db, 'repo-pr-status-1', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-pr-status-2', { origin: 'created' }).id;
 
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'plan-1',
@@ -1493,9 +1493,9 @@ describe('tim db/pr_status', () => {
   });
 
   test('getKnownRepoFullNames returns parsed GitHub repository names from project rows', () => {
-    getOrCreateProject(db, 'github.com__example__repo');
-    getOrCreateProject(db, 'github.com__example__other-repo');
-    getOrCreateProject(db, 'gitlab.com__example__ignored-repo');
+    getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
+    getOrCreateProject(db, 'github.com__example__other-repo', { origin: 'created' });
+    getOrCreateProject(db, 'gitlab.com__example__ignored-repo', { origin: 'created' });
 
     expect([...getKnownRepoFullNames(db)].toSorted()).toEqual([
       'example/other-repo',
@@ -1504,10 +1504,10 @@ describe('tim db/pr_status', () => {
   });
 
   test('getKnownRepoFullNames ignores malformed and non-github repository ids', () => {
-    getOrCreateProject(db, '');
-    getOrCreateProject(db, 'github.com__example__repo');
-    getOrCreateProject(db, 'github.com__missing-repo-segment');
-    getOrCreateProject(db, 'gitlab.com__example__repo');
+    getOrCreateProject(db, '', { origin: 'created' });
+    getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
+    getOrCreateProject(db, 'github.com__missing-repo-segment', { origin: 'created' });
+    getOrCreateProject(db, 'gitlab.com__example__repo', { origin: 'created' });
 
     expect([...getKnownRepoFullNames(db)]).toEqual(['example/repo']);
   });
@@ -1642,7 +1642,8 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers matches owner and repo case-insensitively', () => {
     const githubProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('ExampleOwner', 'ExampleRepo')
+      constructGitHubRepositoryId('ExampleOwner', 'ExampleRepo'),
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/exampleowner/examplerepo/pull/305',
@@ -1663,11 +1664,13 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers does not match a PR to the wrong project', () => {
     const firstProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('first-owner', 'first-repo')
+      constructGitHubRepositoryId('first-owner', 'first-repo'),
+      { origin: 'created' }
     );
     const secondProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('second-owner', 'second-repo')
+      constructGitHubRepositoryId('second-owner', 'second-repo'),
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/first-owner/first-repo/pull/306',
@@ -1705,7 +1708,8 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers skips non-GitHub repository IDs', () => {
     const nonGithubProject = getOrCreateProject(
       db,
-      'gitlab.com__non-github-owner__non-github-repo'
+      'gitlab.com__non-github-owner__non-github-repo',
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/non-github-owner/non-github-repo/pull/308',
@@ -1726,7 +1730,8 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers deduplicates repeated inputs', () => {
     const githubProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('duplicate-owner', 'duplicate-repo')
+      constructGitHubRepositoryId('duplicate-owner', 'duplicate-repo'),
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/duplicate-owner/duplicate-repo/pull/309',
@@ -1751,7 +1756,8 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers deduplicates duplicate database matches', () => {
     const githubProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('duplicate-result-owner', 'duplicate-result-repo')
+      constructGitHubRepositoryId('duplicate-result-owner', 'duplicate-result-repo'),
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/duplicate-result-owner/duplicate-result-repo/pull/310',
@@ -1782,7 +1788,8 @@ describe('tim db/pr_status', () => {
   test('listExistingPrStatusProjectNumbers batches large inputs', () => {
     const githubProject = getOrCreateProject(
       db,
-      constructGitHubRepositoryId('large-lookup-owner', 'large-lookup-repo')
+      constructGitHubRepositoryId('large-lookup-owner', 'large-lookup-repo'),
+      { origin: 'created' }
     );
     upsertPrStatus(db, {
       prUrl: 'https://github.com/large-lookup-owner/large-lookup-repo/pull/1310',

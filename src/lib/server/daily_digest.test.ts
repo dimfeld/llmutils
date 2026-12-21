@@ -222,7 +222,9 @@ describe('lib/server/daily_digest', () => {
       omitChannel?: boolean;
     } = {}
   ): number {
-    const project = getOrCreateProject(db, constructGitHubRepositoryId(owner, repo));
+    const project = getOrCreateProject(db, constructGitHubRepositoryId(owner, repo), {
+      origin: 'created',
+    });
     setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
       enabled: options.enabled ?? true,
       dailyDigest: options.dailyDigest ?? true,
@@ -237,7 +239,7 @@ describe('lib/server/daily_digest', () => {
     channel?: string;
     dailyDigest?: boolean;
   }): void {
-    const project = getOrCreateProject(db, 'not-a-github-repository-id');
+    const project = getOrCreateProject(db, 'not-a-github-repository-id', { origin: 'created' });
     setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
       enabled: true,
       dailyDigest: options.dailyDigest ?? true,

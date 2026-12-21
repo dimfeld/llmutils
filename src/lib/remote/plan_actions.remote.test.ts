@@ -129,10 +129,12 @@ describe('plan remote actions', () => {
     loadEffectiveConfigMock.mockReset();
 
     projectId = getOrCreateProject(currentDb, 'repo-plan-actions', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-plan-actions.git',
       lastGitRoot: '/tmp/repo-plan-actions',
     }).id;
     secondProjectId = getOrCreateProject(currentDb, 'repo-plan-actions-2', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-plan-actions-2.git',
       lastGitRoot: '/tmp/repo-plan-actions-2',
     }).id;

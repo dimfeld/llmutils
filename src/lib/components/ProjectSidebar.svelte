@@ -8,7 +8,6 @@
     getProjectAbbreviation,
     getProjectColor,
     getSidebarOrderedProjects,
-    projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
   import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
@@ -16,11 +15,9 @@
   let {
     projects,
     selectedProjectId,
-    currentUsername,
   }: {
     projects: ProjectWithMetadata[];
     selectedProjectId: string;
-    currentUsername: string;
   } = $props();
 
   let pathParts = $derived(page.url.pathname.split('/'));
@@ -34,7 +31,7 @@
   let featuredProjects = $derived(orderedProjects.filter((p) => p.featured));
   let unfeaturedProjects = $derived(orderedProjects.filter((p) => !p.featured));
   function getDisplayName(project: ProjectWithMetadata): string {
-    return projectDisplayName(project.repository_id, currentUsername);
+    return project.displayName;
   }
 
   function getAbbrev(project: ProjectWithMetadata): string {

@@ -44,7 +44,9 @@ describe('PR decision remote functions', () => {
   beforeEach(() => {
     spawnPrDecideProcess.mockClear();
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
     recordWorkspace(currentDb, {
       projectId,
       taskId: 'primary',
@@ -135,7 +137,9 @@ describe('PR decision remote functions', () => {
       [3, 1],
     ]);
 
-    const otherProject = getOrCreateProject(currentDb, 'github.com__other__repo').id;
+    const otherProject = getOrCreateProject(currentDb, 'github.com__other__repo', {
+      origin: 'created',
+    }).id;
     expect(await queryStacks(String(otherProject))).toEqual([]);
   });
 

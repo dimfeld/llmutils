@@ -162,6 +162,7 @@ describe('handleReadyCommand', () => {
 
     const db = getDatabase();
     const project = getOrCreateProject(db, repositoryId, {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo.git',
       lastGitRoot: repoDir,
     });
@@ -204,6 +205,7 @@ describe('handleReadyCommand', () => {
   ): void {
     const db = getDatabase();
     const project = getOrCreateProject(db, repositoryId, {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo.git',
     });
     const workspace = recordWorkspace(db, {

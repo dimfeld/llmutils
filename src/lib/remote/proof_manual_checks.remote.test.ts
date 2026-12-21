@@ -108,7 +108,9 @@ beforeEach(async () => {
   const checked = await commitFile('src/app.ts', 'app\n');
 
   currentDb = openDatabase(':memory:');
-  projectId = getOrCreateProject(currentDb, 'github.com__example__manual').id;
+  projectId = getOrCreateProject(currentDb, 'github.com__example__manual', {
+    origin: 'created',
+  }).id;
   recordWorkspace(currentDb, { projectId, workspacePath: repo, workspaceType: 'primary' });
   nonSyncedUpsertPlan(currentDb, projectId, {
     uuid: PLAN_UUID,

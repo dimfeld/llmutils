@@ -8,6 +8,7 @@ import { DATABASE_FILENAME, openDatabase } from './database.js';
 import {
   getOrCreateProject,
   getProject,
+  getProjectById,
   listProjects,
   reserveNextPlanId,
   updateProject,
@@ -29,6 +30,7 @@ describe('tim db/project', () => {
 
   test('getOrCreateProject creates and returns project', () => {
     const project = getOrCreateProject(db, 'repo-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-1.git',
       lastGitRoot: '/tmp/repo-1',
       externalConfigPath: '/tmp/repo-1/.rmfilter/config/tim.yml',
@@ -46,8 +48,8 @@ describe('tim db/project', () => {
   });
 
   test('getOrCreateProject returns existing project when already present', () => {
-    const first = getOrCreateProject(db, 'repo-1', { highestPlanId: 4 });
-    const second = getOrCreateProject(db, 'repo-1', { highestPlanId: 999 });
+    const first = getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 4 });
+    const second = getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 999 });
 
     expect(second.id).toBe(first.id);
     expect(second.highest_plan_id).toBe(4);
@@ -58,7 +60,7 @@ describe('tim db/project', () => {
   });
 
   test('getProject returns an existing project by repository id', () => {
-    const created = getOrCreateProject(db, 'repo-lookup');
+    const created = getOrCreateProject(db, 'repo-lookup', { origin: 'created' });
     const fetched = getProject(db, 'repo-lookup');
 
     expect(fetched?.id).toBe(created.id);
@@ -67,6 +69,7 @@ describe('tim db/project', () => {
 
   test('updateProject updates only provided fields and refreshes timestamp', () => {
     const created = getOrCreateProject(db, 'repo-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/old.git',
       remoteLabel: 'old-label',
     });
@@ -86,7 +89,7 @@ describe('tim db/project', () => {
   });
 
   test('updateProject returns current row when no fields provided', () => {
-    const created = getOrCreateProject(db, 'repo-1');
+    const created = getOrCreateProject(db, 'repo-1', { origin: 'created' });
     const updated = updateProject(db, created.id, {});
 
     expect(updated?.id).toBe(created.id);
@@ -94,7 +97,7 @@ describe('tim db/project', () => {
   });
 
   test('reserveNextPlanId uses current highest when local max is lower', () => {
-    getOrCreateProject(db, 'repo-1', { highestPlanId: 5 });
+    getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 5 });
 
     const reserved = reserveNextPlanId(db, 'repo-1', 3, 2);
     expect(reserved).toEqual({ startId: 6, endId: 7 });
@@ -104,7 +107,7 @@ describe('tim db/project', () => {
   });
 
   test('reserveNextPlanId uses local max when it is higher than current', () => {
-    getOrCreateProject(db, 'repo-1', { highestPlanId: 5 });
+    getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 5 });
 
     const reserved = reserveNextPlanId(db, 'repo-1', 10, 3);
     expect(reserved).toEqual({ startId: 11, endId: 13 });
@@ -114,7 +117,7 @@ describe('tim db/project', () => {
   });
 
   test('reserveNextPlanId returns contiguous ranges across repeated reservations', () => {
-    getOrCreateProject(db, 'repo-1', { highestPlanId: 1 });
+    getOrCreateProject(db, 'repo-1', { origin: 'created', highestPlanId: 1 });
 
     const first = reserveNextPlanId(db, 'repo-1', 1, 2);
     const second = reserveNextPlanId(db, 'repo-1', 1, 2);
@@ -128,7 +131,7 @@ describe('tim db/project', () => {
     const db2 = openDatabase(dbPath);
 
     try {
-      getOrCreateProject(db, 'concurrent-test');
+      getOrCreateProject(db, 'concurrent-test', { origin: 'created' });
 
       const result1 = reserveNextPlanId(db, 'concurrent-test', 0, 5);
       const result2 = reserveNextPlanId(db2, 'concurrent-test', 0, 3);
@@ -163,9 +166,9 @@ describe('tim db/project', () => {
   });
 
   test('listProjects returns projects ordered by repository_id', () => {
-    getOrCreateProject(db, 'repo-c');
-    getOrCreateProject(db, 'repo-a');
-    getOrCreateProject(db, 'repo-b');
+    getOrCreateProject(db, 'repo-c', { origin: 'created' });
+    getOrCreateProject(db, 'repo-a', { origin: 'created' });
+    getOrCreateProject(db, 'repo-b', { origin: 'created' });
 
     const projects = listProjects(db);
     expect(projects.map((project) => project.repository_id)).toEqual([
@@ -173,5 +176,93 @@ describe('tim db/project', () => {
       'repo-b',
       'repo-c',
     ]);
+  });
+
+  describe('origin', () => {
+    let previousUser: string | undefined;
+    beforeEach(() => {
+      previousUser = process.env.USER;
+      process.env.USER = 'alice';
+    });
+    afterEach(() => {
+      if (previousUser === undefined) {
+        delete process.env.USER;
+      } else {
+        process.env.USER = previousUser;
+      }
+    });
+
+    test('a new row gets the given origin and kind', () => {
+      const discovered = getOrCreateProject(db, 'github.com__acme__one', { origin: 'discovered' });
+      expect(discovered.origin).toBe('discovered');
+      expect(discovered.kind).toBe('repository');
+      expect(discovered.name).toBeNull();
+
+      const created = getOrCreateProject(db, 'github.com__alice__two', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      expect(created.origin).toBe('created');
+      expect(created.kind).toBe('directory');
+      expect(created.name).toBe('two');
+    });
+
+    test('created promotes a discovered row and names it', () => {
+      const discovered = getOrCreateProject(db, 'github.com__acme__one', { origin: 'discovered' });
+      db.prepare("UPDATE project SET updated_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").run(
+        discovered.id
+      );
+
+      const promoted = getOrCreateProject(db, 'github.com__acme__one', { origin: 'created' });
+      expect(promoted.id).toBe(discovered.id);
+      expect(promoted.origin).toBe('created');
+      expect(promoted.name).toBe('acme/one');
+      expect(promoted.updated_at).not.toBe('2000-01-01T00:00:00.000Z');
+    });
+
+    test('discovered does not demote a created row', () => {
+      getOrCreateProject(db, 'github.com__acme__one', { origin: 'created' });
+      const again = getOrCreateProject(db, 'github.com__acme__one', { origin: 'discovered' });
+      expect(again.origin).toBe('created');
+      expect(again.name).toBe('acme/one');
+    });
+
+    test('promotion adds a suffix when the derived name is taken', () => {
+      const first = getOrCreateProject(db, 'github.com__acme__one', { origin: 'created' });
+      getOrCreateProject(db, 'gitlab.com__ACME__one', { origin: 'discovered' });
+      getOrCreateProject(db, 'example.com__acme__one', { origin: 'created' });
+      const promoted = getOrCreateProject(db, 'gitlab.com__ACME__one', { origin: 'created' });
+
+      expect(getProjectById(db, first.id)?.name).toBe('acme/one');
+      expect(getProject(db, 'example.com__acme__one')?.name).toBe('acme/one 2');
+      expect(promoted.name).toBe('ACME/one 3');
+    });
+
+    test('reserveNextPlanId promotes a discovered project', () => {
+      getOrCreateProject(db, 'github.com__acme__one', { origin: 'discovered' });
+      reserveNextPlanId(db, 'github.com__acme__one', 0);
+      expect(getProject(db, 'github.com__acme__one')?.origin).toBe('created');
+    });
+
+    test('invalid origin or kind throws', () => {
+      expect(() =>
+        getOrCreateProject(db, 'repo-x', { origin: 'bogus' as unknown as 'created' })
+      ).toThrow(/Invalid project origin/);
+      expect(() =>
+        getOrCreateProject(db, 'repo-x', {
+          origin: 'created',
+          kind: 'bogus' as unknown as 'directory',
+        })
+      ).toThrow(/Invalid project kind/);
+      expect(getProject(db, 'repo-x')).toBeNull();
+    });
+
+    test('the unique index refuses a name that differs only in case', () => {
+      getOrCreateProject(db, 'repo-a', { origin: 'created' });
+      const other = getOrCreateProject(db, 'repo-b', { origin: 'created' });
+      expect(() =>
+        db.prepare('UPDATE project SET name = ? WHERE id = ?').run('REPO-A', other.id)
+      ).toThrow(/UNIQUE/);
+    });
   });
 });

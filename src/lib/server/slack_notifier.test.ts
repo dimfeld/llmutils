@@ -110,7 +110,7 @@ describe('lib/server/slack_notifier', () => {
     channel = '#reviews'
   ): { projectId: number; prStatusId: number } {
     const repositoryId = constructGitHubRepositoryId(owner, repo);
-    const project = getOrCreateProject(db, repositoryId);
+    const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
     setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
       enabled: true,
       workspace: workspaceName,
@@ -319,7 +319,7 @@ describe('lib/server/slack_notifier', () => {
 
     test('repo not enabled: no send, rows stay pending', async () => {
       const repositoryId = constructGitHubRepositoryId('octocat', 'disabled-repo');
-      getOrCreateProject(db, repositoryId);
+      getOrCreateProject(db, repositoryId, { origin: 'created' });
       const pr = upsertPrStatus(db, {
         prUrl: 'https://github.com/octocat/disabled-repo/pull/1',
         owner: 'octocat',
@@ -342,7 +342,7 @@ describe('lib/server/slack_notifier', () => {
 
     test('repo explicitly disabled: no send', async () => {
       const repositoryId = constructGitHubRepositoryId('octocat', 'hello-world');
-      const project = getOrCreateProject(db, repositoryId);
+      const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: false,
         workspace: 'work',
@@ -480,7 +480,7 @@ describe('lib/server/slack_notifier', () => {
 
     test('message payload includes PR title, author, url, and channel', async () => {
       const repositoryId = constructGitHubRepositoryId('acme', 'core');
-      const project = getOrCreateProject(db, repositoryId);
+      const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         workspace: 'work',

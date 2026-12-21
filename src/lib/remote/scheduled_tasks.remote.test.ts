@@ -60,8 +60,10 @@ describe('scheduled task remote functions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
-    otherProjectId = getOrCreateProject(currentDb, 'github.com__owner__other').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(currentDb, 'github.com__owner__other', {
+      origin: 'created',
+    }).id;
     recordWorkspace(currentDb, {
       projectId,
       workspacePath: '/work/repo',

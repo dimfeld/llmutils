@@ -1534,6 +1534,7 @@ export async function createWorkspace(
 
   const db = getDatabase();
   const project = getOrCreateProject(db, repositoryId ?? `workspace:${targetClonePath}`, {
+    origin: 'discovered',
     remoteUrl: repositoryRemoteUrl,
     lastGitRoot: targetClonePath,
   });

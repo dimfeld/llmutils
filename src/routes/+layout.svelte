@@ -64,7 +64,7 @@
   });
 
   $effect(() => {
-    sessionManager.setProjects(data.projects, data.currentUsername);
+    sessionManager.setProjects(data.projects);
   });
 
   let showSessionsAttentionDot = $derived.by(() => {
@@ -248,11 +248,7 @@
         class="px-1 text-lg font-semibold tracking-tight text-foreground max-md:hidden"
         title="Home">tim</a
       >
-      <MobileProjectSwitcher
-        projects={data.projects}
-        selectedProjectId={projectId}
-        currentUsername={data.currentUsername}
-      />
+      <MobileProjectSwitcher projects={data.projects} selectedProjectId={projectId} />
       <div class="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto max-md:hidden">
         <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
       </div>

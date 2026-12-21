@@ -84,7 +84,10 @@ describe('pr_diff remote functions', () => {
   }
 
   function storeProject(gitRoot: string): void {
-    getOrCreateProject(currentDb, 'github.com__example__repo', { lastGitRoot: gitRoot });
+    getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+      lastGitRoot: gitRoot,
+    });
   }
 
   const longFile = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
@@ -252,7 +255,9 @@ describe('pr_diff remote functions', () => {
 
     expect(getReviewsByPrUrl(currentDb, PR_URL)).toEqual([]);
     expect(getLatestReviewByPrUrl(currentDb, PR_URL, { status: 'complete' })).toBeNull();
-    const project = getOrCreateProject(currentDb, 'github.com__example__repo');
+    const project = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    });
     expect(getReviewsForProject(currentDb, project.id)).toEqual([]);
     expect(getReviewsForProject(currentDb, project.id, { latestPerPr: true })).toEqual([]);
   });

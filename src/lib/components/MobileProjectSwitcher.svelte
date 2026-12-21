@@ -9,7 +9,6 @@
     getProjectAbbreviation,
     getProjectColor,
     getSidebarOrderedProjects,
-    projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
   import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
@@ -17,11 +16,9 @@
   let {
     projects,
     selectedProjectId,
-    currentUsername,
   }: {
     projects: ProjectWithMetadata[];
     selectedProjectId: string;
-    currentUsername: string;
   } = $props();
 
   interface Entry {
@@ -36,7 +33,7 @@
   let currentTab = $derived(page.url.pathname.split('/')[3] ?? 'sessions');
 
   function projectEntry(project: ProjectWithMetadata): Entry {
-    const name = projectDisplayName(project.repository_id, currentUsername);
+    const name = project.displayName;
     return {
       id: String(project.id),
       name,

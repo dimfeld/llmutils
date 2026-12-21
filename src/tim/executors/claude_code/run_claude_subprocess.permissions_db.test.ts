@@ -153,7 +153,7 @@ describe('runClaudeSubprocess shared permissions DB integration', () => {
     const sharedTool = 'Bash(custom-shared-command:*)';
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, repositoryId);
+    const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
     addPermission(db, project.id, 'allow', sharedTool);
 
     let spawnedArgs: string[] | null = null;

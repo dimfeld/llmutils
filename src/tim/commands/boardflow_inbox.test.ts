@@ -110,7 +110,7 @@ describe('handleBoardflowInboxPrepareCommand', () => {
     vi.stubEnv('BOARD_URL', `http://localhost:${server.port}`);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     syncBoardflowInboxItems(db, projectId, [makeInboxItem('in_1')], { complete: true });
     threadId = (db.prepare('SELECT id FROM boardflow_inbox_thread').get() as { id: number }).id;
   });

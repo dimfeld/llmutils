@@ -46,6 +46,7 @@ async function writeTestPlan(planPath: string, plan: any) {
   const repository = await getRepositoryIdentity({ cwd: repoRootForTest });
   const db = getDatabase();
   const project = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'created',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   });

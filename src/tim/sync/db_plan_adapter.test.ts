@@ -41,7 +41,11 @@ let db: Database;
 
 beforeEach(async () => {
   db = openDatabase(':memory:');
-  const project = getOrCreateProject(db, 'repo', { uuid: PROJECT_UUID, highestPlanId: 3 });
+  const project = getOrCreateProject(db, 'repo', {
+    origin: 'created',
+    uuid: PROJECT_UUID,
+    highestPlanId: 3,
+  });
   upsertPlanInTransaction(db, project.id, { uuid: OTHER_UUID, planId: 2, title: 'Other' });
   upsertPlanInTransaction(db, project.id, { uuid: THIRD_UUID, planId: 3, title: 'Third' });
   // The plan refers to the plan OTHER_UUID in each possible way, and each column has a value.

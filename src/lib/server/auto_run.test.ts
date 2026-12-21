@@ -134,7 +134,10 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
     const config = await loadGlobalConfigForNotifications();
     const repoDir = path.join(tempDir, 'repo');
     await fs.mkdir(repoDir);
-    const project = getOrCreateProject(db, 'auto-run-repo', { lastGitRoot: repoDir });
+    const project = getOrCreateProject(db, 'auto-run-repo', {
+      origin: 'created',
+      lastGitRoot: repoDir,
+    });
     const planUuid = crypto.randomUUID();
     await writePlanCreate(db, config, {
       projectUuid: project.uuid,

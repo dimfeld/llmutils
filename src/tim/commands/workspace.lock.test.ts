@@ -52,7 +52,7 @@ function seedWorkspace(
   workspaceType?: 'standard' | 'primary' | 'auto'
 ): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId);
+  const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
   recordWorkspace(db, {
     projectId: project.id,
     workspacePath,

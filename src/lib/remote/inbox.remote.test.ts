@@ -68,8 +68,12 @@ describe('inbox remote functions', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
-    otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
+    otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo', {
+      origin: 'created',
+    }).id;
     nextPrNumber = 1;
     refreshedScopes.length = 0;
     setSessionManager(null);

@@ -2072,6 +2072,7 @@ export async function handleWorkspaceRegisterCommand(
 
   const db = getDatabase();
   const project = getOrCreateProject(db, identity.repositoryId, {
+    origin: 'created',
     remoteUrl: identity.remoteUrl ?? undefined,
   });
   await writeProjectUpsert(db, config, {

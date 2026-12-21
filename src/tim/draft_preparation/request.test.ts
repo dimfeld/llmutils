@@ -53,7 +53,7 @@ describe('requestDraftPreparation', () => {
   beforeEach(() => {
     db = openDatabase(':memory:');
     mocks.db = db;
-    projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     setProjectSetting(db, projectId, DRAFT_PREPARATION_SETTING_KEY, { enabled: true });
     github = new Map();
     mocks.warn.mockReset();

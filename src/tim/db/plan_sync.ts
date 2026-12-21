@@ -130,6 +130,7 @@ async function resolvePlanSyncContext(options: PlanSyncOptions = {}): Promise<Pl
 
     const db = getDatabase();
     const project = getOrCreateProject(db, repository.repositoryId, {
+      origin: 'discovered',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     });

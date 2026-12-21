@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { debugLog } from '../../logging.js';
+import { deriveProjectNameFromRepositoryId } from '../../common/project_display.js';
+import { getProjectNameUsername, pickUniqueProjectName } from './project.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import { isForeignKeyConstraintError, logForeignKeyCheck } from './sqlite_debug.js';
 
@@ -2551,7 +2553,68 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 97,
+    // Project metadata: name, description, kind, origin, and archive time. Values are checked in
+    // the write path (a CHECK would need a table rebuild). The unique name index is made after the
+    // backfill gives each name.
+    up: `SELECT 1;`,
+    afterUp: addProjectMetadataColumns,
+  },
 ];
+
+/**
+ * Adds the project metadata columns. A project with a plan, a primary workspace, or a setting is
+ * `created` and gets the name that the web interface showed for it. All others are `discovered`.
+ */
+function addProjectMetadataColumns(db: Database): void {
+  if (!tableExists(db, 'project')) {
+    return;
+  }
+  const columns = tableColumns(db, 'project');
+  for (const column of ['name', 'description', 'kind', 'origin', 'archived_at']) {
+    if (!columns.has(column)) {
+      db.exec(`ALTER TABLE project ADD COLUMN ${column} TEXT`);
+    }
+  }
+
+  db.exec(`UPDATE project SET kind = 'repository' WHERE kind IS NULL`);
+
+  const createdConditions: string[] = [];
+  if (tableExists(db, 'plan')) {
+    createdConditions.push('EXISTS (SELECT 1 FROM plan WHERE plan.project_id = project.id)');
+  }
+  if (tableExists(db, 'workspace') && tableColumns(db, 'workspace').has('workspace_type')) {
+    createdConditions.push(
+      'EXISTS (SELECT 1 FROM workspace WHERE workspace.project_id = project.id AND workspace.workspace_type = 1)'
+    );
+  }
+  if (tableExists(db, 'project_setting')) {
+    createdConditions.push(
+      'EXISTS (SELECT 1 FROM project_setting WHERE project_setting.project_id = project.id)'
+    );
+  }
+  const isCreated = createdConditions.length > 0 ? createdConditions.join(' OR ') : '0';
+  db.exec(`
+    UPDATE project
+    SET origin = CASE WHEN ${isCreated} THEN 'created' ELSE 'discovered' END
+    WHERE origin IS NULL
+  `);
+
+  const username = getProjectNameUsername();
+  const unnamed = db
+    .prepare(
+      `SELECT id, repository_id FROM project WHERE origin = 'created' AND name IS NULL ORDER BY id`
+    )
+    .all() as Array<{ id: number; repository_id: string }>;
+  const setName = db.prepare('UPDATE project SET name = ? WHERE id = ?');
+  for (const project of unnamed) {
+    const baseName = deriveProjectNameFromRepositoryId(project.repository_id, username);
+    setName.run(pickUniqueProjectName(db, baseName, project.id), project.id);
+  }
+
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_project_name ON project(name COLLATE NOCASE)');
+}
 
 /** Rebuild `inbox_item`, so that only the given kinds can have no PR URL. */
 function rebuildInboxItemTable(db: Database, kindsWithoutPr: readonly string[]): void {

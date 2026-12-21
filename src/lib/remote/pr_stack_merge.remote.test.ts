@@ -108,7 +108,9 @@ describe('pr_stack_merge remote functions', () => {
     vi.clearAllMocks();
     process.env.GITHUB_TOKEN = 'token';
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
     for (const prNumber of [1, 2]) {
       upsertPrStatus(currentDb, {
         prUrl: `https://github.com/example/repo/pull/${prNumber}`,

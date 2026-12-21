@@ -321,7 +321,7 @@ describe('tim db/json_import', () => {
     });
 
     const db = openDatabase(dbPath);
-    const existingProject = getOrCreateProject(db, 'repo-meta-keep');
+    const existingProject = getOrCreateProject(db, 'repo-meta-keep', { origin: 'created' });
     updateProject(db, existingProject.id, {
       lastGitRoot: '/existing/root',
       externalConfigPath: '/existing/config/tim.yml',

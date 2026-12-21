@@ -467,6 +467,7 @@ describe('resolveBranchPrefix', () => {
   beforeEach(() => {
     db = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     projectId = getOrCreateProject(db, 'test-repo-branch-prefix', {
+      origin: 'created',
       remoteUrl: 'https://example.com/test-repo.git',
       lastGitRoot: '/tmp/test-repo',
     }).id;

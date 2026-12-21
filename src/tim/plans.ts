@@ -148,6 +148,7 @@ async function getRowsForLookup(options?: ExistingPlanLookupOptions) {
     cwd: options?.cwdForIdentity ?? process.cwd(),
   });
   const projectId = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'discovered',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   }).id;
@@ -268,6 +269,7 @@ export async function resolvePlanByNumericId(
   const projectId =
     projectContext?.projectId ??
     getOrCreateProject(db, repository.repositoryId, {
+      origin: 'discovered',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     }).id;
@@ -287,6 +289,7 @@ export async function resolvePlanByBranch(
   const db = getDatabase();
   const repository = await getRepositoryIdentity({ cwd: repoRoot });
   const projectId = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'discovered',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   }).id;
@@ -330,6 +333,7 @@ export async function resolvePlanByUuid(
   const projectId =
     projectContext?.projectId ??
     getOrCreateProject(db, repository.repositoryId, {
+      origin: 'discovered',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     }).id;
@@ -1185,6 +1189,7 @@ async function writeValidatedPlanToDb(
   const projectId =
     projectContext?.projectId ??
     getOrCreateProject(db, repository.repositoryId, {
+      origin: 'created',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: repository.gitRoot,
     }).id;

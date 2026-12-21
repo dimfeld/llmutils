@@ -92,6 +92,7 @@ export class WorkspaceLock {
     }
 
     const project = getOrCreateProject(db, repositoryId, {
+      origin: 'discovered',
       remoteUrl,
       lastGitRoot: gitRoot,
     });

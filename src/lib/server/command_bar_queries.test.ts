@@ -23,8 +23,8 @@ describe('command_bar_queries', () => {
 
   beforeEach(() => {
     db = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    projectId = getOrCreateProject(db, 'github.com__example__repo').id;
-    otherProjectId = getOrCreateProject(db, 'github.com__other__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'github.com__other__repo', { origin: 'created' }).id;
 
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'plan-active',

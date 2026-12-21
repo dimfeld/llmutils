@@ -483,6 +483,36 @@ export async function writeProjectUpsert(
   return routeSyncOperation(db, config, (options) => upsertProjectOperation(input, options));
 }
 
+/** Project metadata fields that `writeProjectUpdate` can change. */
+export type ProjectUpdateFields = Pick<
+  SyncProjectUpsertPayload,
+  'name' | 'description' | 'kind' | 'origin' | 'archivedAt'
+>;
+
+/**
+ * Changes only the given metadata fields of a project. The other fields keep their current
+ * values. A `null` field clears it.
+ */
+export async function writeProjectUpdate(
+  db: Database,
+  config: TimConfig,
+  projectUuid: string,
+  fields: ProjectUpdateFields
+): Promise<SyncWriteResult> {
+  const project = getProjectByUuid(db, projectUuid);
+  if (!project) {
+    throw new Error(`Project ${projectUuid} not found`);
+  }
+  return writeProjectUpsert(db, config, {
+    projectUuid,
+    repositoryId: project.repository_id,
+    remoteUrl: project.remote_url,
+    remoteLabel: project.remote_label,
+    highestPlanId: project.highest_plan_id,
+    ...fields,
+  });
+}
+
 export async function writePlanPromoteTask(
   db: Database,
   config: TimConfig,

@@ -37,7 +37,7 @@ describe('triage bot server', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
     spawned = [];
   });
@@ -64,7 +64,7 @@ describe('triage bot server', () => {
   });
 
   test('fails without a primary workspace', async () => {
-    const other = getOrCreateProject(db, 'github.com__owner__other').id;
+    const other = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
     await expect(startTriageBotRunForProject(db, other, 'manual', spawn)).rejects.toThrow(
       /primary workspace/
     );
@@ -78,7 +78,9 @@ describe('triage bot server', () => {
       refreshIntervalHours: 2,
     });
     // A project without an interval is never started automatically.
-    const manualOnly = getOrCreateProject(db, 'github.com__owner__manual').id;
+    const manualOnly = getOrCreateProject(db, 'github.com__owner__manual', {
+      origin: 'created',
+    }).id;
     recordWorkspace(db, {
       projectId: manualOnly,
       workspacePath: '/work/manual',

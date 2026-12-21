@@ -18,14 +18,6 @@ vi.mock('$app/paths', () => ({
 }));
 
 vi.mock('$lib/stores/project.svelte.js', () => ({
-  projectDisplayName: (repoId: string, username?: string) => {
-    // Mimic real behavior: strip owner prefix when it matches username
-    const parts = repoId.split('/');
-    if (parts.length === 2 && username && parts[0] === username) {
-      return parts[1];
-    }
-    return repoId;
-  },
   projectUrl: (id: string | number, slug: string) => `/projects/${id}/${slug}`,
   getProjectAbbreviation: (name: string) => name.slice(0, 2).toUpperCase(),
   getProjectColor: (name: string) => {
@@ -65,7 +57,15 @@ function makeProject(overrides: Partial<ProjectWithMetadata> = {}): ProjectWithM
       deferred: 0,
     },
     featured: true,
+    name: null,
+    description: null,
+    kind: 'repository',
+    origin: 'created',
+    archived_at: null,
+    archivedAt: null,
+    sidebarVisibility: 'auto',
     ...overrides,
+    displayName: overrides.displayName ?? overrides.repository_id ?? 'test-repo',
   };
 }
 
@@ -86,7 +86,6 @@ describe('ProjectSidebar', () => {
           }),
         ],
         selectedProjectId: '1',
-        currentUsername: 'alice',
       },
     });
 
@@ -111,7 +110,6 @@ describe('ProjectSidebar', () => {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
         selectedProjectId: '1',
-        currentUsername: 'alice',
       },
     });
 
@@ -126,7 +124,6 @@ describe('ProjectSidebar', () => {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
         selectedProjectId: '1',
-        currentUsername: 'alice',
       },
     });
 
@@ -139,7 +136,6 @@ describe('ProjectSidebar', () => {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
         selectedProjectId: '1',
-        currentUsername: 'alice',
       },
     }).body;
     expect(onProject).toMatch(
@@ -151,7 +147,6 @@ describe('ProjectSidebar', () => {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
         selectedProjectId: 'all',
-        currentUsername: 'alice',
       },
     }).body;
     expect(onHostsPage).not.toMatch(/aria-label="Show and hide projects" aria-current="page"/);
@@ -161,25 +156,28 @@ describe('ProjectSidebar', () => {
       props: {
         projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
         selectedProjectId: 'all',
-        currentUsername: 'alice',
       },
     }).body;
     expect(onManagePage).toMatch(/aria-label="Show and hide projects" aria-current="page"/);
   });
 
-  test('collapsed avatar uses display name (owner-stripped) for self-owned repos', () => {
+  test('collapsed avatar uses the stored display name', () => {
     pageState.url = new URL('http://localhost/projects/1/sessions');
     const { body } = render(ProjectSidebar, {
       props: {
-        projects: [makeProject({ id: 1, repository_id: 'alice/llmutils', featured: true })],
+        projects: [
+          makeProject({
+            id: 1,
+            repository_id: 'github.com__alice__llmutils',
+            displayName: 'llmutils',
+            featured: true,
+          }),
+        ],
         selectedProjectId: '1',
-        currentUsername: 'alice',
       },
     });
 
-    // projectDisplayName('alice/llmutils', 'alice') returns 'llmutils'
-    // getProjectAbbreviation('llmutils') returns 'LL' (first two chars)
-    // NOT 'AL' which would result from projectAvatarName('alice/llmutils')
+    // getProjectAbbreviation('llmutils') returns 'LL', not 'AL' from the repository ID.
     expect(body).toContain('>LL<');
     expect(body).not.toContain('>AL<');
     // Color should be based on 'llmutils' display name, not 'alice/llmutils'

@@ -106,6 +106,7 @@ async function resolveCurrentRepositoryInstallation(installations: AppInstallati
 
   const db = getDatabase();
   const project = getOrCreateProject(db, repoIdentity.repositoryId, {
+    origin: 'discovered',
     remoteUrl: repoIdentity.remoteUrl,
     lastGitRoot: repoIdentity.gitRoot,
   });

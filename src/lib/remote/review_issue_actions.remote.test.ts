@@ -45,7 +45,9 @@ describe('review issue remote actions', () => {
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = { nodeId: '00000000-0000-4000-8000-000000000001' };
-    projectId = getOrCreateProject(currentDb, 'repo-review-issue-actions').id;
+    projectId = getOrCreateProject(currentDb, 'repo-review-issue-actions', {
+      origin: 'created',
+    }).id;
     ensurePlanCompatibilityColumns();
   });
 

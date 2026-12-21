@@ -1,4 +1,3 @@
-import { projectDisplayName } from '$lib/stores/project.svelte.js';
 import { base } from '$app/paths';
 import {
   dismissInactiveSessions,
@@ -247,14 +246,10 @@ export class SessionManager {
     this.currentProjectId = id;
   }
 
-  setProjects(
-    projects: Array<{ id: number; repository_id: string | null }>,
-    currentUsername?: string | null
-  ): void {
+  setProjects(projects: Array<{ id: number; displayName: string }>): void {
     this.projectsById.clear();
     for (const p of projects) {
-      const name = projectDisplayName(p.repository_id, currentUsername);
-      this.projectsById.set(p.id, { id: p.id, name });
+      this.projectsById.set(p.id, { id: p.id, name: p.displayName });
     }
   }
 

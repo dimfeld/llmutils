@@ -76,7 +76,9 @@ describe('projects/[projectId]/prs/+layout.svelte', () => {
         data: {
           projectId: 'all',
           currentUsername: 'dimfeld',
-          projects: [{ id: 1, repository_id: 'github.com__example__repo' }],
+          projects: [
+            { id: 1, repository_id: 'github.com__example__repo', displayName: 'example/repo' },
+          ],
         },
       },
     });

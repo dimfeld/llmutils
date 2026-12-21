@@ -2,7 +2,6 @@
   import { page } from '$app/state';
   import PlansList from '$lib/components/PlansList.svelte';
   import CollapsibleItemSidebar from '$lib/components/CollapsibleItemSidebar.svelte';
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import type { Snippet } from 'svelte';
   import type { LayoutData } from './$types';
 
@@ -19,7 +18,7 @@
     if (!showProject) return {};
     const map: Record<number, string> = {};
     for (const project of data.projects) {
-      map[project.id] = projectDisplayName(project.repository_id, data.currentUsername);
+      map[project.id] = project.displayName;
     }
     return map;
   });

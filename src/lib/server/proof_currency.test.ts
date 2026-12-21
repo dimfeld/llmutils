@@ -114,7 +114,7 @@ beforeEach(async () => {
   await git('config', 'user.name', 'Test');
   await git('config', 'commit.gpgsign', 'false');
   db = openDatabase(':memory:');
-  projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+  projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
   recordWorkspace(db, { projectId, workspacePath: repo, workspaceType: 'primary' });
   nonSyncedUpsertPlan(db, projectId, {
     uuid: PLAN_UUID,

@@ -8,92 +8,53 @@ import {
   getContrastTextColor,
   getProjectColor,
   PROJECT_COLOR_PALETTE,
-  projectAvatarName,
-  projectDisplayName,
 } from './project.svelte.js';
 
 describe('sidebar visibility', () => {
   function project(
     id: number,
-    planCount: number,
+    origin: ProjectWithMetadata['origin'],
     sidebarVisibility: ProjectWithMetadata['sidebarVisibility'],
-    featured = true
+    options: { featured?: boolean; archivedAt?: string | null; planCount?: number } = {}
   ): ProjectWithMetadata {
-    return { id, planCount, sidebarVisibility, featured } as ProjectWithMetadata;
+    return {
+      id,
+      origin,
+      sidebarVisibility,
+      featured: options.featured ?? true,
+      archivedAt: options.archivedAt ?? null,
+      planCount: options.planCount ?? 0,
+    } as ProjectWithMetadata;
   }
 
-  test('auto shows only projects with plans; show and hide override the plan count', () => {
-    expect(isProjectShownInSidebar(project(1, 2, 'auto'))).toBe(true);
-    expect(isProjectShownInSidebar(project(1, 0, 'auto'))).toBe(false);
-    expect(isProjectShownInSidebar(project(1, 0, 'show'))).toBe(true);
-    expect(isProjectShownInSidebar(project(1, 5, 'hide'))).toBe(false);
+  test('auto shows created projects and hides discovered ones, independent of plans', () => {
+    expect(isProjectShownInSidebar(project(1, 'created', 'auto'))).toBe(true);
+    expect(isProjectShownInSidebar(project(1, 'discovered', 'auto', { planCount: 3 }))).toBe(false);
+  });
+
+  test('show and hide override the origin', () => {
+    expect(isProjectShownInSidebar(project(1, 'discovered', 'show'))).toBe(true);
+    expect(isProjectShownInSidebar(project(1, 'created', 'hide', { planCount: 5 }))).toBe(false);
+  });
+
+  test('an archived project is hidden even with show', () => {
+    expect(
+      isProjectShownInSidebar(
+        project(1, 'created', 'show', { archivedAt: '2026-01-01T00:00:00.000Z', planCount: 2 })
+      )
+    ).toBe(false);
   });
 
   test('orders shown projects featured first and drops hidden ones', () => {
     const projects = [
-      project(1, 3, 'auto', false),
-      project(2, 0, 'auto'),
-      project(3, 0, 'show'),
-      project(4, 4, 'hide'),
-      project(5, 1, 'auto'),
+      project(1, 'created', 'auto', { featured: false }),
+      project(2, 'discovered', 'auto'),
+      project(3, 'discovered', 'show'),
+      project(4, 'created', 'hide'),
+      project(5, 'created', 'auto'),
+      project(6, 'created', 'show', { archivedAt: '2026-01-01T00:00:00.000Z' }),
     ];
     expect(getSidebarOrderedProjects(projects).map((p) => p.id)).toEqual([3, 5, 1]);
-  });
-});
-
-describe('projectDisplayName', () => {
-  test('uses the last two repository_id segments', () => {
-    expect(projectDisplayName('github.com__deviceflow__code', 'dimfeld')).toBe('deviceflow/code');
-  });
-
-  test('drops the first segment when it matches the current username', () => {
-    expect(projectDisplayName('github.com__dimfeld__llmutils', 'dimfeld')).toBe('llmutils');
-  });
-
-  test('keeps both segments when the username does not match', () => {
-    expect(projectDisplayName('github.com__dimfeld__llmutils', 'other-user')).toBe(
-      'dimfeld/llmutils'
-    );
-  });
-
-  test('falls back to the single trailing segment when only one segment is available', () => {
-    expect(projectDisplayName('external-tasks', 'dimfeld')).toBe('external-tasks');
-  });
-
-  test('returns Unknown when repository_id is missing', () => {
-    expect(projectDisplayName(null, 'dimfeld')).toBe('Unknown');
-  });
-});
-
-describe('projectAvatarName', () => {
-  test('preserves owner and repo from repository_id', () => {
-    expect(projectAvatarName('github.com__dimfeld__llmutils')).toBe('dimfeld/llmutils');
-  });
-
-  test('falls back to the trailing segment for single-part identifiers', () => {
-    expect(projectAvatarName('external-tasks')).toBe('external-tasks');
-  });
-
-  test('returns Unknown when repository_id is missing', () => {
-    expect(projectAvatarName(null)).toBe('Unknown');
-  });
-
-  test('display name produces different abbreviation than avatar name for self-owned repos', () => {
-    const repositoryId = 'github.com__dimfeld__llmutils';
-    const avatarName = projectAvatarName(repositoryId);
-    const selfOwnedDisplay = projectDisplayName(repositoryId, 'dimfeld');
-    const otherUserDisplay = projectDisplayName(repositoryId, 'other-user');
-
-    expect(avatarName).toBe('dimfeld/llmutils');
-    expect(selfOwnedDisplay).toBe('llmutils');
-    expect(otherUserDisplay).toBe('dimfeld/llmutils');
-
-    // Self-owned repo: abbreviation derived from display name (llmutils → LL), not avatar name (dimfeld/llmutils → DL)
-    expect(getProjectAbbreviation(selfOwnedDisplay)).toBe('LL');
-    // Other user's repo: abbreviation derived from display name which includes owner
-    expect(getProjectAbbreviation(otherUserDisplay)).toBe('DL');
-    // Color for same display name is stable
-    expect(getProjectColor(otherUserDisplay)).toBe(getProjectColor('dimfeld/llmutils'));
   });
 });
 

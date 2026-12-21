@@ -58,7 +58,7 @@ describe('correct DB', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   afterEach(() => {
@@ -80,7 +80,9 @@ describe('correct DB', () => {
     const since = new Date('2026-11-01T00:00:00Z');
     const runId = startCorrectRun(db, { projectId, reason: 'manual', since })!;
     expect(startCorrectRun(db, { projectId, reason: 'manual', since })).toBeNull();
-    const otherProjectId = getOrCreateProject(db, 'github.com__owner__other').id;
+    const otherProjectId = getOrCreateProject(db, 'github.com__owner__other', {
+      origin: 'created',
+    }).id;
     expect(
       startCorrectRun(db, { projectId: otherProjectId, reason: 'manual', since })
     ).not.toBeNull();

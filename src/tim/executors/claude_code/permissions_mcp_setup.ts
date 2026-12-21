@@ -363,6 +363,7 @@ export async function addPermissionToFile(
       const identity = await getRepositoryIdentity({ cwd: workingDirectory });
       const db = getDatabase();
       const project = getOrCreateProject(db, identity.repositoryId, {
+        origin: 'discovered',
         remoteUrl: identity.remoteUrl,
       });
       addPermission(db, project.id, 'allow', newRule);

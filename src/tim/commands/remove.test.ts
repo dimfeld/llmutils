@@ -224,7 +224,7 @@ describe('tim remove command', () => {
   test('removes a SQLite plan when no local file exists', async () => {
     const repository = await getRepositoryIdentity({ cwd: tempDir });
     const db = getDatabase();
-    const project = getOrCreateProject(db, repository.repositoryId);
+    const project = getOrCreateProject(db, repository.repositoryId, { origin: 'created' });
     nonSyncedUpsertPlan(db, project.id, {
       uuid: '99999999-9999-4999-8999-999999999999',
       planId: 999,

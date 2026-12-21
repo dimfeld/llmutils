@@ -95,7 +95,7 @@ describe('common/github/project_pr_service', () => {
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-project-pr-service-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
 
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'plan-1',

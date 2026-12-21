@@ -27,6 +27,7 @@ export async function handleCleanupTempCommand(options: any, command: any) {
   const gitRoot = pathContext.gitRoot ?? repository.gitRoot;
   const db = getDatabase();
   const project = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'discovered',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   });

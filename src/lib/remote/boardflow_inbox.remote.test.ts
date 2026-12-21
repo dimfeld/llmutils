@@ -34,7 +34,7 @@ describe('startBoardflowInboxChat', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentDb = openDatabase(':memory:');
-    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   afterEach(() => {
@@ -74,7 +74,9 @@ describe('startBoardflowInboxChat', () => {
   });
 
   test('rejects a thread of a different project, and a project without a workspace', async () => {
-    const otherThreadId = addThread(getOrCreateProject(currentDb, 'github.com__owner__other').id);
+    const otherThreadId = addThread(
+      getOrCreateProject(currentDb, 'github.com__owner__other', { origin: 'created' }).id
+    );
     await expect(
       invokeCommand(startBoardflowInboxChat, { threadId: otherThreadId, executor: 'claude-code' })
     ).rejects.toMatchObject({ status: 404 });

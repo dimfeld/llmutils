@@ -114,6 +114,7 @@ export class RepositoryConfigResolver {
       const db = getDatabase();
       const remoteLabel = remoteUrl ? describeRemoteForLogging(remoteUrl) : null;
       const project = getOrCreateProject(db, repositoryName, {
+        origin: 'discovered',
         remoteUrl,
         remoteLabel,
         lastGitRoot: gitRoot,

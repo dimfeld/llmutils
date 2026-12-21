@@ -93,9 +93,12 @@ describe('scheduled task proposal remote functions', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-proposals-test-'));
     currentDb = openDatabase(':memory:');
     projectId = getOrCreateProject(currentDb, 'github.com__owner__repo', {
+      origin: 'created',
       lastGitRoot: tempDir,
     }).id;
-    otherProjectId = getOrCreateProject(currentDb, 'github.com__owner__other').id;
+    otherProjectId = getOrCreateProject(currentDb, 'github.com__owner__other', {
+      origin: 'created',
+    }).id;
     recordWorkspace(currentDb, {
       projectId,
       workspacePath: tempDir,

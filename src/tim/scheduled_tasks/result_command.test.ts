@@ -46,7 +46,7 @@ describe('result command', () => {
     primaryDir = path.join(tempDir, 'primary');
     await fs.mkdir(primaryDir);
     db = getDatabase();
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: primaryDir, workspaceType: 'primary' });
   });
 

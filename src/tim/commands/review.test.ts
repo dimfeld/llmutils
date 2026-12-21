@@ -8798,7 +8798,7 @@ describe('proof result in plan reviews', () => {
     const run = insertProofRun(db, {
       runId: 'run-1',
       planUuid: PLAN_UUID,
-      projectId: getOrCreateProject(db, 'proof-review').id,
+      projectId: getOrCreateProject(db, 'proof-review', { origin: 'created' }).id,
       overall: 'failed',
       result: {
         scenarios: [

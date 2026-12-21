@@ -29,8 +29,8 @@ describe('tim db/inbox_item', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'repo-inbox-1').id;
-    otherProjectId = getOrCreateProject(db, 'repo-inbox-2').id;
+    projectId = getOrCreateProject(db, 'repo-inbox-1', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-inbox-2', { origin: 'created' }).id;
   });
 
   afterEach(() => {

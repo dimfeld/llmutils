@@ -120,6 +120,7 @@ async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
 
   const db = getDatabase();
   const project = getOrCreateProject(db, identity.repositoryId, {
+    origin: 'created',
     remoteUrl: identity.remoteUrl,
   });
   await writeProjectUpsert(db, await loadEffectiveConfig(), {

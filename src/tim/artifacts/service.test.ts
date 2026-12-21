@@ -51,6 +51,7 @@ describe('artifact service', () => {
 
     const repository = await getRepositoryIdentity({ cwd: tempDir });
     const project = getOrCreateProject(db, repository.repositoryId, {
+      origin: 'created',
       remoteUrl: repository.remoteUrl,
       lastGitRoot: tempDir,
     });

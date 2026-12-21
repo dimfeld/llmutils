@@ -276,7 +276,7 @@ describe('registered workspace environment context detection', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-env-context-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'github.com/test/repo').id;
+    projectId = getOrCreateProject(db, 'github.com/test/repo', { origin: 'created' }).id;
   });
 
   afterEach(async () => {

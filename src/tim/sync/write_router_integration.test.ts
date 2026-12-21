@@ -330,6 +330,7 @@ describe('write_router integration: parent cascade writes one operation', () => 
     runMigrations(db);
 
     const project = getOrCreateProject(db, 'github.com__test__cascade', {
+      origin: 'created',
       uuid: PROJECT_UUID,
     });
     projectId = project.id;
@@ -453,6 +454,7 @@ describe('write_router integration: plan.remove_task index shifting', () => {
     runMigrations(db);
 
     const project = getOrCreateProject(db, 'github.com__test__remove-task-shift', {
+      origin: 'created',
       uuid: PROJECT_UUID,
     });
 

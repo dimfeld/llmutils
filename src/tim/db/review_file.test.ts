@@ -34,7 +34,7 @@ describe('tim db/review_file', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'repo-review-file').id;
+    projectId = getOrCreateProject(db, 'repo-review-file', { origin: 'created' }).id;
   });
 
   afterEach(() => {

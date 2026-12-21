@@ -7,7 +7,6 @@
     getProjectAbbreviation,
     getProjectColor,
     isProjectShownInSidebar,
-    projectDisplayName,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
@@ -15,11 +14,9 @@
 
   let {
     projects,
-    currentUsername,
     revisions,
   }: {
     projects: ProjectWithMetadata[];
-    currentUsername: string;
     /** `sidebarVisibility` setting revision by project ID; a missing entry means revision 0. */
     revisions: Record<string, number>;
   } = $props();
@@ -28,11 +25,13 @@
   let errorMessage: string | null = $state(null);
 
   function displayName(project: ProjectWithMetadata): string {
-    return projectDisplayName(project.repository_id, currentUsername);
+    return project.displayName;
   }
 
   let sortedProjects = $derived(
-    [...projects].sort((a, b) => displayName(a).localeCompare(displayName(b)))
+    [...projects].sort((a, b) =>
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' })
+    )
   );
 
   async function setVisibility(

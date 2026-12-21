@@ -9,7 +9,6 @@
     getProjectPrs,
     refreshProjectPrs,
   } from '$lib/remote/project_prs.remote.js';
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
   import type { LayoutProps } from './$types';
@@ -37,7 +36,7 @@
 
     const map: Record<number, string> = {};
     for (const project of data.projects) {
-      map[project.id] = projectDisplayName(project.repository_id, data.currentUsername);
+      map[project.id] = project.displayName;
     }
     return map;
   });

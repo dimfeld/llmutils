@@ -182,7 +182,7 @@ describe('createProposals', () => {
 
   beforeEach(async () => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-propose-'));
     await $`git init`.cwd(workspace).quiet();
   });

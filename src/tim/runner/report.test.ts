@@ -20,10 +20,11 @@ describe('buildRunnerReport', () => {
 
   test('reports projects and workspaces with lock and disabled state', () => {
     const shared = getOrCreateProject(db, 'github.com__owner__shared', {
+      origin: 'created',
       remoteUrl: 'git@github.com:owner/shared.git',
       lastGitRoot: '/src/shared',
     });
-    getOrCreateProject(db, 'local__notes');
+    getOrCreateProject(db, 'local__notes', { origin: 'created' });
 
     const primary = recordWorkspace(db, {
       projectId: shared.id,

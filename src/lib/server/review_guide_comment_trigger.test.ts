@@ -45,7 +45,9 @@ describe('review_guide_comment_trigger', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo')).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo'), {
+      origin: 'created',
+    }).id;
     recordWorkspace(db, { projectId, workspacePath: WORKSPACE, workspaceType: 'primary' });
     setSetting({ enabled: true, postReview: true });
     vi.mocked(loadEffectiveConfig).mockResolvedValue({
@@ -177,10 +179,13 @@ describe('review_guide_comment_trigger', () => {
     });
 
     test('does not spawn for an unknown project or one without settings or a workspace', async () => {
-      getOrCreateProject(db, constructGitHubRepositoryId('example', 'no-workspace'));
+      getOrCreateProject(db, constructGitHubRepositoryId('example', 'no-workspace'), {
+        origin: 'created',
+      });
       const noSettingId = getOrCreateProject(
         db,
-        constructGitHubRepositoryId('example', 'no-setting')
+        constructGitHubRepositoryId('example', 'no-setting'),
+        { origin: 'created' }
       ).id;
       recordWorkspace(db, {
         projectId: noSettingId,

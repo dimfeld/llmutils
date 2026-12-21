@@ -116,7 +116,9 @@ describe('handleReviewGuideDiffviewCommand', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-review-guide-diffview-test-'));
     db = openDatabase(path.join(tempDir, 'db.sqlite'));
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo')).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo'), {
+      origin: 'created',
+    }).id;
 
     dbMocks.getDatabase.mockReturnValue(db);
     gitMocks.getCurrentBranchName.mockResolvedValue(BRANCH);

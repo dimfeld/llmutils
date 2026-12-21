@@ -36,7 +36,9 @@ describe('lib/server/pr_shepherd', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(OWNER, REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(OWNER, REPO), {
+      origin: 'created',
+    }).id;
     resolveUsername.mockClear();
   });
 

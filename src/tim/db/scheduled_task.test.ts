@@ -67,8 +67,8 @@ describe('scheduled task DB', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__example__repo').id;
-    otherProjectId = getOrCreateProject(db, 'github.com__other__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'github.com__other__repo', { origin: 'created' }).id;
   });
 
   afterEach(() => {

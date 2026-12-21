@@ -40,7 +40,7 @@ describe('plan_detail remote function', () => {
   beforeEach(() => {
     planUuid = crypto.randomUUID();
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    const project = getOrCreateProject(currentDb, 'repo-plan-detail-remote');
+    const project = getOrCreateProject(currentDb, 'repo-plan-detail-remote', { origin: 'created' });
     projectId = project.id;
 
     nonSyncedUpsertPlan(currentDb, project.id, {

@@ -62,6 +62,7 @@ describe('projects/[projectId]/active/plan/[planUuid]/+page.server', () => {
     ]);
 
     projectId = getOrCreateProject(db, 'active-proof-route-repo', {
+      origin: 'created',
       remoteUrl: 'https://example.com/active-proof-route-repo.git',
       lastGitRoot: '/tmp/active-proof-route-repo',
     }).id;

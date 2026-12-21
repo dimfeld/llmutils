@@ -30,8 +30,8 @@ describe('pr_event_utils', () => {
   });
 
   test('getProjectIdsForPrUrls resolves matching project ids from canonical PR URLs', () => {
-    const projectA = getOrCreateProject(db, 'github.com__example__repo');
-    const projectB = getOrCreateProject(db, 'github.com__example__other');
+    const projectA = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
+    const projectB = getOrCreateProject(db, 'github.com__example__other', { origin: 'created' });
 
     expect(
       getProjectIdsForPrUrls(db, [
@@ -43,7 +43,7 @@ describe('pr_event_utils', () => {
   });
 
   test('getProjectIdsForPrUrls ignores invalid or unmapped URLs', () => {
-    getOrCreateProject(db, 'github.com__example__repo');
+    getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
 
     expect(
       getProjectIdsForPrUrls(db, [
@@ -56,7 +56,7 @@ describe('pr_event_utils', () => {
   });
 
   test('getProjectIdsForPrUrls returns only mapped project ids from mixed URL sets', () => {
-    const project = getOrCreateProject(db, 'github.com__example__repo');
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
 
     expect(
       getProjectIdsForPrUrls(db, [
@@ -69,7 +69,7 @@ describe('pr_event_utils', () => {
   });
 
   test('emitPrUpdatesForIngestResult emits resolved project ids for updated PRs', () => {
-    const project = getOrCreateProject(db, 'github.com__example__repo');
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     const sessionManager = {
       emitPrUpdate: vi.fn(),
       hasPrUpdateListeners: () => true,
@@ -111,7 +111,7 @@ describe('pr_event_utils', () => {
   });
 
   test('emitPrUpdatesForIngestResult skips DB lookup when no listeners', () => {
-    getOrCreateProject(db, 'github.com__example__repo');
+    getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     const sessionManager = {
       emitPrUpdate: vi.fn(),
       hasPrUpdateListeners: () => false,

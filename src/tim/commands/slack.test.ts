@@ -128,7 +128,7 @@ describe('tim slack CLI handlers', () => {
     vi.mocked(loadEffectiveConfig).mockResolvedValue(configWithWorkspace as any);
 
     // Seed a project row so resolveCurrentProject succeeds
-    getOrCreateProject(getDatabase(), REPOSITORY_ID);
+    getOrCreateProject(getDatabase(), REPOSITORY_ID, { origin: 'created' });
   });
 
   afterEach(async () => {
@@ -158,7 +158,7 @@ describe('tim slack CLI handlers', () => {
       );
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       const setting = getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY) as Record<
         string,
         unknown
@@ -200,7 +200,7 @@ describe('tim slack CLI handlers', () => {
       await handleSlackDisableCommand({}, fakeCommand);
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       const setting = getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY) as Record<
         string,
         unknown
@@ -216,7 +216,7 @@ describe('tim slack CLI handlers', () => {
       await handleSlackDisableCommand({}, fakeCommand);
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       const setting = getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY) as Record<
         string,
         unknown
@@ -236,7 +236,7 @@ describe('tim slack CLI handlers', () => {
       await handleSlackDigestEnableCommand({}, fakeCommand);
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       const setting = getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY) as Record<
         string,
         unknown
@@ -254,13 +254,13 @@ describe('tim slack CLI handlers', () => {
       );
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       expect(getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY)).toBeNull();
     });
 
     test('throws when Slack setting is enabled but missing workspace or channel', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
 
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
@@ -303,7 +303,7 @@ describe('tim slack CLI handlers', () => {
       await handleSlackDigestDisableCommand({}, fakeCommand);
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       const setting = getProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY) as Record<
         string,
         unknown
@@ -331,7 +331,7 @@ describe('tim slack CLI handlers', () => {
       delete process.env.TIM_SLACK_DIGEST_TEST_UNSET_TOKEN;
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -502,7 +502,7 @@ describe('tim slack CLI handlers', () => {
       delete process.env.TIM_SLACK_DIGEST_TEST_UNSET_TOKEN;
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -574,7 +574,7 @@ describe('tim slack CLI handlers', () => {
       delete process.env.TIM_SLACK_DIGEST_TEST_UNSET_TOKEN;
 
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -663,7 +663,7 @@ describe('tim slack CLI handlers', () => {
 
     test('non-dry run posts computed digests through the injected sender', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -715,7 +715,7 @@ describe('tim slack CLI handlers', () => {
   describe('handleSlackDigestUpdateCommand', () => {
     test('refreshes open PRs even when the cached digest is empty', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -757,7 +757,7 @@ describe('tim slack CLI handlers', () => {
 
     test('refreshes the dry-run preview without updating Slack', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -830,7 +830,7 @@ describe('tim slack CLI handlers', () => {
 
     test('refreshes cached PRs before updating when requested', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -896,7 +896,7 @@ describe('tim slack CLI handlers', () => {
 
     test('does not update Slack when a requested PR refresh fails', async () => {
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -942,7 +942,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -997,7 +997,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1023,7 +1023,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1058,7 +1058,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1106,7 +1106,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1156,7 +1156,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1233,7 +1233,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,
@@ -1321,7 +1321,7 @@ describe('tim slack CLI handlers', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-01-02T12:00:00.000Z'));
       const db = getDatabase();
-      const project = getOrCreateProject(db, REPOSITORY_ID);
+      const project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created' });
       setProjectSetting(db, project.id, SLACK_PROJECT_SETTING_KEY, {
         enabled: true,
         dailyDigest: true,

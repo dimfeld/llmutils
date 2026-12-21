@@ -119,6 +119,7 @@ describe('storage manager', () => {
   test('collectExternalStorageDirectories excludes projects without external storage paths', async () => {
     const db = getDatabase();
     getOrCreateProject(db, 'workspace-only-repo', {
+      origin: 'created',
       lastGitRoot: '/tmp/project-root',
       externalConfigPath: null,
       externalTasksDir: null,
@@ -143,6 +144,7 @@ describe('storage manager', () => {
   test('collectExternalStorageDirectories skips projects whose repository directory is missing', async () => {
     const db = getDatabase();
     getOrCreateProject(db, 'missing-repo', {
+      origin: 'created',
       externalConfigPath: '/tmp/missing-repo/.rmfilter/config/tim.yml',
       externalTasksDir: '/tmp/missing-repo/tasks',
     });

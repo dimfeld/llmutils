@@ -30,8 +30,8 @@ describe('tim db/job', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-job-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'repo-job-1').id;
-    otherProjectId = getOrCreateProject(db, 'repo-job-2').id;
+    projectId = getOrCreateProject(db, 'repo-job-1', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-job-2', { origin: 'created' }).id;
   });
 
   afterEach(async () => {

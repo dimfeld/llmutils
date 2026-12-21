@@ -130,7 +130,7 @@ describe('tim/launch/launch_request', () => {
 
   describe('resolveLaunchCwd', () => {
     test('a project target resolves to the primary workspace', () => {
-      const project = getOrCreateProject(db, 'github.com/acme/app');
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       recordWorkspace(db, {
         projectId: project.id,
         taskId: 'primary',
@@ -155,7 +155,7 @@ describe('tim/launch/launch_request', () => {
     });
 
     test('a project without a primary workspace is refused', () => {
-      getOrCreateProject(db, 'github.com/acme/app');
+      getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       expect(() =>
         resolveLaunchCwd(
           chatSpec({ target: { type: 'project', repositoryId: 'github.com/acme/app' } }),

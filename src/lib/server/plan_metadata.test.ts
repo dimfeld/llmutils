@@ -50,9 +50,11 @@ describe('plan metadata validation helpers', () => {
 
     db = openDatabase(':memory:');
     projectId = getOrCreateProject(db, 'repo-plan-metadata', {
+      origin: 'created',
       lastGitRoot: projectRoot,
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-plan-metadata-other', {
+      origin: 'created',
       lastGitRoot: otherProjectRoot,
     }).id;
 
@@ -290,9 +292,11 @@ describe('createPlanFromWeb', () => {
 
     db = openDatabase(':memory:');
     projectId = getOrCreateProject(db, 'repo-plan-metadata-create', {
+      origin: 'created',
       lastGitRoot: projectRoot,
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-plan-metadata-create-other', {
+      origin: 'created',
       lastGitRoot: otherProjectRoot,
     }).id;
 
@@ -562,9 +566,11 @@ describe('updatePlanMetadataFromWeb', () => {
 
     db = openDatabase(':memory:');
     projectId = getOrCreateProject(db, 'repo-plan-metadata-update', {
+      origin: 'created',
       lastGitRoot: projectRoot,
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-plan-metadata-update-other', {
+      origin: 'created',
       lastGitRoot: otherProjectRoot,
     }).id;
 

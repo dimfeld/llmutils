@@ -57,7 +57,7 @@ describe('tim correct decisions', () => {
     await fs.writeFile(globalOpts.config, 'correct:\n  authors: [dimfeld]\n');
     repoDir = await createRepo('repo');
     db = getDatabase();
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: repoDir, workspaceType: 'primary' });
   });
 
@@ -397,7 +397,7 @@ describe('tim correct decisions', () => {
 
     test('never creates the plan in a different project', async () => {
       const otherDir = await createRepo('other');
-      const otherId = getOrCreateProject(db, 'github.com__owner__other').id;
+      const otherId = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
       process.chdir(otherDir);
       const classId = addClass();
 

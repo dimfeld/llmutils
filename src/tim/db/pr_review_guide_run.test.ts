@@ -32,7 +32,7 @@ describe('pr_review_guide_run', () => {
   });
 
   function addSubmission(body: string, errorMessage: string | null): void {
-    const projectId = getOrCreateProject(db, 'github.com__acme__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__acme__repo', { origin: 'created' }).id;
     const review = createReview(db, { projectId, prUrl: PR_URL, branch: 'feature' });
     createPrReviewSubmission(db, { reviewId: review.id, event: 'COMMENT', body, errorMessage });
   }

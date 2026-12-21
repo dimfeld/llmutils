@@ -12,7 +12,7 @@ describe('prepareTriageBotPrompt', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
   });
 
   test('returns no prompt when no items exist', async () => {

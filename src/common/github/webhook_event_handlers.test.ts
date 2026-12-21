@@ -37,7 +37,7 @@ describe('common/github/webhook_event_handlers', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-webhook-handlers-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
 
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'plan-1',
       planId: 1,
@@ -224,7 +224,7 @@ describe('common/github/webhook_event_handlers', () => {
       },
     });
 
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'plan-2',
       planId: 2,
@@ -1222,13 +1222,17 @@ describe('common/github/webhook_event_handlers', () => {
   });
 
   test('handlePullRequestEvent ignores stale pull_request metadata updates and preserves newer checks', () => {
-    nonSyncedUpsertPlan(db, getOrCreateProject(db, 'github.com__example__repo').id, {
-      uuid: 'plan-stale-branch',
-      planId: 99,
-      title: 'Stale branch plan',
-      branch: 'feature/stale',
-      filename: '99.plan.md',
-    });
+    nonSyncedUpsertPlan(
+      db,
+      getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id,
+      {
+        uuid: 'plan-stale-branch',
+        planId: 99,
+        title: 'Stale branch plan',
+        branch: 'feature/stale',
+        filename: '99.plan.md',
+      }
+    );
 
     upsertPrStatusMetadata(db, {
       prUrl: 'https://github.com/example/repo/pull/46',

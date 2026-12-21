@@ -29,10 +29,12 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
     db = openDatabase(':memory:');
     testContext.db = db;
     projectId = getOrCreateProject(db, 'edit-route-repo', {
+      origin: 'created',
       remoteUrl: 'https://example.com/edit-route-repo.git',
       lastGitRoot: '/tmp/edit-route-repo',
     }).id;
     otherProjectId = getOrCreateProject(db, 'edit-route-other-repo', {
+      origin: 'created',
       remoteUrl: 'https://example.com/edit-route-other-repo.git',
       lastGitRoot: '/tmp/edit-route-other-repo',
     }).id;

@@ -39,7 +39,9 @@ describe('/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/data.json GET'
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = {};
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(() => {
@@ -152,7 +154,9 @@ describe('/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/data.json GET'
   });
 
   test('returns 404 when the route project does not match the review', async () => {
-    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other').id;
+    const otherProjectId = getOrCreateProject(currentDb, 'github.com__example__other', {
+      origin: 'created',
+    }).id;
     const review = createReview(currentDb, {
       projectId,
       prUrl: 'https://github.com/example/repo/pull/2780',

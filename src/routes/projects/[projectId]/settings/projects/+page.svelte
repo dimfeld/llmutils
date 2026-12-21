@@ -5,8 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<ProjectVisibilityManager
-  projects={data.projects}
-  currentUsername={data.currentUsername}
-  revisions={data.sidebarVisibilityRevisions}
-/>
+<ProjectVisibilityManager projects={data.projects} revisions={data.sidebarVisibilityRevisions} />

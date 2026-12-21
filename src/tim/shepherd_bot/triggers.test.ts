@@ -39,7 +39,9 @@ describe('shepherd bot triggers', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(() => {

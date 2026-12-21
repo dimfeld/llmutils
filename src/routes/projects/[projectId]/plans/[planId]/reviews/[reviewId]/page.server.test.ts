@@ -33,6 +33,7 @@ describe('projects/[projectId]/plans/[planId]/reviews/[reviewId]/+page.server', 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     projectId = getOrCreateProject(currentDb, 'repo-plan-review-viewer', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-plan-review-viewer.git',
       lastGitRoot: '/tmp/repo-plan-review-viewer',
     }).id;
@@ -239,6 +240,7 @@ describe('projects/[projectId]/plans/[planId]/reviews/[reviewId]/+page.server', 
 
   test('returns 404 when plan belongs to a different project', async () => {
     const otherProjectId = getOrCreateProject(currentDb, 'other-project', {
+      origin: 'created',
       remoteUrl: 'https://example.com/other-project.git',
       lastGitRoot: '/tmp/other-project',
     }).id;

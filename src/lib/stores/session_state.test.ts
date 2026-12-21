@@ -183,7 +183,7 @@ describe('SessionManager.sessionGroups', () => {
       })
     );
 
-    manager.setProjects([{ id: 42, repository_id: 'example/repo' }]);
+    manager.setProjects([{ id: 42, displayName: 'example/repo' }]);
 
     expect(manager.sessionGroups).toHaveLength(1);
     expect(manager.sessionGroups[0]).toMatchObject({

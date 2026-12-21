@@ -8,7 +8,6 @@
   import StackMergeDialog from '$lib/components/StackMergeDialog.svelte';
   import { removePrStackFromShepherdBot } from '$lib/remote/pr_shepherd.remote.js';
   import { getShepherdPrs, refreshProjectPrs } from '$lib/remote/project_prs.remote.js';
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { isPrFixSessionChange } from '$lib/utils/pr_fix_events.js';
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
@@ -36,7 +35,7 @@
     if (!isAllProjects) return {} as Record<number, string>;
     const map: Record<number, string> = {};
     for (const project of data.projects) {
-      map[project.id] = projectDisplayName(project.repository_id, data.currentUsername);
+      map[project.id] = project.displayName;
     }
     return map;
   });

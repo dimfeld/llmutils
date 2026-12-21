@@ -29,7 +29,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting stores and getProjectSetting returns parsed JSON value', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(db, project.id, 'featured', true);
 
@@ -37,7 +37,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('getProjectSettings returns all settings for a project', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(db, project.id, 'featured', false);
     setProjectSetting(db, project.id, 'displayName', 'Main Project');
@@ -49,7 +49,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting overwrites an existing setting', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(db, project.id, 'featured', true);
     setProjectSetting(db, project.id, 'featured', false);
@@ -58,7 +58,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting writes revision and update metadata', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(db, project.id, 'featured', true, { updatedByNode: 'node-a' });
     const inserted = getProjectSettingWithMetadata(db, project.id, 'featured');
@@ -80,7 +80,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting does not bump revision for identical value and node', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(
       db,
@@ -108,7 +108,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting bumps revision when only updated node changes', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     setProjectSetting(db, project.id, 'featured', true, { updatedByNode: 'node-a' });
     setProjectSetting(db, project.id, 'featured', true, { updatedByNode: 'node-b' });
@@ -121,7 +121,7 @@ describe('tim db/project_settings', () => {
   });
 
   test('deleteProjectSetting removes an existing setting and returns true', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
     setProjectSetting(db, project.id, 'featured', true);
 
     expect(deleteProjectSetting(db, project.id, 'featured')).toBe(true);
@@ -129,20 +129,20 @@ describe('tim db/project_settings', () => {
   });
 
   test('deleteProjectSetting returns false when the setting does not exist', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     expect(deleteProjectSetting(db, project.id, 'missing')).toBe(false);
   });
 
   test('getProjectSetting returns null for a nonexistent setting', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
 
     expect(getProjectSetting(db, project.id, 'featured')).toBeNull();
   });
 
   test('settings are isolated between projects', () => {
-    const firstProject = getOrCreateProject(db, 'repo-1');
-    const secondProject = getOrCreateProject(db, 'repo-2');
+    const firstProject = getOrCreateProject(db, 'repo-1', { origin: 'created' });
+    const secondProject = getOrCreateProject(db, 'repo-2', { origin: 'created' });
 
     setProjectSetting(db, firstProject.id, 'featured', false);
     setProjectSetting(db, secondProject.id, 'featured', true);
@@ -152,12 +152,12 @@ describe('tim db/project_settings', () => {
   });
 
   test('setProjectSetting throws on undefined value', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
     expect(() => setProjectSetting(db, project.id, 'featured', undefined)).toThrow();
   });
 
   test('project setting rows are deleted when the parent project is deleted', () => {
-    const project = getOrCreateProject(db, 'repo-1');
+    const project = getOrCreateProject(db, 'repo-1', { origin: 'created' });
     setProjectSetting(db, project.id, 'featured', false);
 
     db.prepare('DELETE FROM project WHERE id = ?').run(project.id);

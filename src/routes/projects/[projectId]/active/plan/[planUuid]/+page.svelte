@@ -2,7 +2,6 @@
   import { page } from '$app/state';
   import PlanDetail from '$lib/components/PlanDetail.svelte';
   import { getPlanDetail } from '$lib/remote/plan_detail.remote.js';
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -14,7 +13,7 @@
   let projectName = $derived.by(() => {
     if (!result || projectId !== 'all') return undefined;
     const project = data.projects.find((p) => p.id === result.plan.projectId);
-    return project ? projectDisplayName(project.repository_id, data.currentUsername) : undefined;
+    return project?.displayName;
   });
 </script>
 

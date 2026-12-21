@@ -118,6 +118,7 @@ describe('session integration', () => {
     expect.hasAssertions();
 
     const project = getOrCreateProject(db, 'repo-1', {
+      origin: 'created',
       remoteUrl: 'git@github.com:tim/test.git',
     });
     const { events, unsubscribe } = recordEvents(manager);
@@ -421,6 +422,7 @@ describe('session integration', () => {
     expect.hasAssertions();
 
     const project = getOrCreateProject(db, 'repo-notify', {
+      origin: 'created',
       remoteUrl: 'git@github.com:tim/notify.git',
     });
     const { events, unsubscribe } = recordEvents(manager);

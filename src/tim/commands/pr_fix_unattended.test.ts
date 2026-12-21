@@ -97,7 +97,9 @@ describe('tim pr fix --unattended', () => {
     );
     db = openDatabase(':memory:');
     mocks.db.current = db;
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(() => {

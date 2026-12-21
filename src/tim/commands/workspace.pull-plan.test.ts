@@ -322,7 +322,7 @@ describe('workspace pull plan', () => {
     await fs.mkdir(workspacePath, { recursive: true });
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'workspace-pull-plan-repo');
+    const project = getOrCreateProject(db, 'workspace-pull-plan-repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       workspacePath,
@@ -391,7 +391,7 @@ describe('workspace pull plan', () => {
     await fs.mkdir(workspacePath, { recursive: true });
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'workspace-pull-plan-repo');
+    const project = getOrCreateProject(db, 'workspace-pull-plan-repo', { origin: 'created' });
     recordWorkspace(db, {
       projectId: project.id,
       workspacePath,

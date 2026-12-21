@@ -60,6 +60,7 @@ describe('artifact remote actions', () => {
     currentConfig = { nodeId: '00000000-0000-4000-8000-000000000001' };
 
     const project = getOrCreateProject(currentDb, 'repo-artifact-remote', {
+      origin: 'created',
       uuid: PROJECT_UUID,
       remoteUrl: 'https://example.com/repo.git',
       lastGitRoot: tempDir,

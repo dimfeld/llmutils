@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { projectDisplayName } from '$lib/stores/project.svelte.js';
   import { formatRelativeTime } from '$lib/utils/time.js';
   import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
   import type { PageProps } from './$types';
@@ -10,7 +9,7 @@
   let projectNamesById = $derived.by(() => {
     const map: Record<number, string> = {};
     for (const project of data.projects) {
-      map[project.id] = projectDisplayName(project.repository_id, data.currentUsername);
+      map[project.id] = project.displayName;
     }
     return map;
   });

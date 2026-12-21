@@ -33,7 +33,7 @@ describe('WorkspaceAutoSelector', () => {
     workspaceType?: 'standard' | 'primary' | 'auto'
   ) {
     const db = getDatabase();
-    const project = getOrCreateProject(db, repositoryId);
+    const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
     const row = recordWorkspace(db, {
       projectId: project.id,
       workspacePath,

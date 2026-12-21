@@ -185,6 +185,7 @@ export async function resolveProjectContextForRepo(
   const repoRoot = await getGitRoot(cwd);
   const repository = await getRepositoryIdentity({ cwd: repoRoot });
   const project = getOrCreateProject(db, repository.repositoryId, {
+    origin: 'discovered',
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   });

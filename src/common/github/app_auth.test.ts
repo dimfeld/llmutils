@@ -186,7 +186,7 @@ describe('common/github/app_auth', () => {
     expect(findInstallationForOwner('exampleorg')).toBe(77);
 
     const db = getDatabase();
-    const project = getOrCreateProject(db, 'github.com__ExampleOrg__repo');
+    const project = getOrCreateProject(db, 'github.com__ExampleOrg__repo', { origin: 'created' });
     mapProjectToInstallation(project.id, 77, db);
     expect(readCachedInstallationToken(77)).toBeNull();
   });

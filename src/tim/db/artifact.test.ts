@@ -25,7 +25,7 @@ describe('tim db/artifact', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-artifact-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    const project = getOrCreateProject(db, 'repo-artifact');
+    const project = getOrCreateProject(db, 'repo-artifact', { origin: 'created' });
     projectUuid = project.uuid;
     nonSyncedUpsertPlan(db, project.id, {
       uuid: 'plan-artifact',

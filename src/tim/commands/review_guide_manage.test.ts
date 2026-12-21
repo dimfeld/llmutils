@@ -23,7 +23,9 @@ describe('review guide issue management', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-review-guide-manage-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo')).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId('example', 'repo'), {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(async () => {

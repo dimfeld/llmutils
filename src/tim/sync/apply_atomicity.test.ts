@@ -37,7 +37,11 @@ let db: Database;
 beforeEach(async () => {
   db = new Database(':memory:');
   runMigrations(db);
-  getOrCreateProject(db, 'github.com__example__repo', { uuid: PROJECT_UUID, highestPlanId: 1 });
+  getOrCreateProject(db, 'github.com__example__repo', {
+    origin: 'created',
+    uuid: PROJECT_UUID,
+    highestPlanId: 1,
+  });
   applyOperation(db, await createPlan(PLAN_UUID, 1));
 });
 

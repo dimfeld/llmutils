@@ -33,7 +33,9 @@ describe('applyShepherdBotOutput', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shepherd-bot-test-'));
     process.env.XDG_DATA_HOME = tempDir;
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(async () => {

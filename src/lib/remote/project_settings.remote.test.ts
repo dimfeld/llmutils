@@ -34,6 +34,7 @@ describe('project settings remote actions', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     currentConfig = {} as TimConfig;
     projectId = getOrCreateProject(currentDb, 'repo-project-settings-remote', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-project-settings-remote.git',
       lastGitRoot: '/tmp/repo-project-settings-remote',
     }).id;

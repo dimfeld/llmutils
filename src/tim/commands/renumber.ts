@@ -220,7 +220,7 @@ function applyRenumberDbState(
   dbFilenames: Map<string, string>
 ): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId);
+  const project = getOrCreateProject(db, repositoryId, { origin: 'discovered' });
   const planEntries = Array.from(
     plans,
     ([filePath, plan]) => [filePath, plan as PlanSchema] as const
@@ -327,7 +327,7 @@ function snapshotOriginalDbState(
 
 function restoreOriginalDbState(repositoryId: string, snapshots: readonly UpsertPlanInput[]): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, repositoryId);
+  const project = getOrCreateProject(db, repositoryId, { origin: 'discovered' });
   const restoreTransaction = db.transaction(() => {
     for (const snapshot of snapshots) {
       // Direct SQL: the rollback for the renumber maintenance transaction restores

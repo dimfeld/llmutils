@@ -81,7 +81,7 @@ describe('environment options', () => {
     beforeEach(async () => {
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-env-options-test-'));
       db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-      projectId = getOrCreateProject(db, 'github.com/test/repo').id;
+      projectId = getOrCreateProject(db, 'github.com/test/repo', { origin: 'created' }).id;
       vi.mocked(getDatabase).mockReturnValue(db);
     });
 

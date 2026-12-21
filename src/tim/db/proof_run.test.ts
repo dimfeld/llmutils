@@ -17,7 +17,7 @@ let projectId: number;
 
 beforeEach(() => {
   db = openDatabase(':memory:');
-  projectId = getOrCreateProject(db, 'proof-run-test').id;
+  projectId = getOrCreateProject(db, 'proof-run-test', { origin: 'created' }).id;
 });
 
 afterEach(() => {

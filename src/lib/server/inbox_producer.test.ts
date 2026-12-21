@@ -44,7 +44,9 @@ describe('lib/server/inbox_producer', () => {
   beforeEach(() => {
     resetInboxPruneThrottle();
     db = openDatabase(':memory:');
-    const project = getOrCreateProject(db, constructGitHubRepositoryId(OWNER, REPO));
+    const project = getOrCreateProject(db, constructGitHubRepositoryId(OWNER, REPO), {
+      origin: 'created',
+    });
     projectId = project.id;
     recordWorkspace(db, {
       projectId,

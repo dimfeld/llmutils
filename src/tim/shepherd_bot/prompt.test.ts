@@ -96,7 +96,9 @@ describe('shepherd bot prompt', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO)).id;
+    projectId = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+      origin: 'created',
+    }).id;
   });
 
   afterEach(() => {
@@ -412,7 +414,7 @@ describe('shepherd bot prompt', () => {
   });
 
   test('throws for a project that is not a GitHub repository', () => {
-    const other = getOrCreateProject(db, 'local-repo').id;
+    const other = getOrCreateProject(db, 'local-repo', { origin: 'created' }).id;
     expect(() => loadShepherdBotContext(db, other, [])).toThrow(/not a GitHub repository/);
   });
 });

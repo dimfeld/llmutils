@@ -17,8 +17,8 @@ describe('listShepherdBotHistory', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
-    otherProjectId = getOrCreateProject(db, 'github.com__owner__other').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
   });
 
   function setRunStart(runId: number, iso: string): void {

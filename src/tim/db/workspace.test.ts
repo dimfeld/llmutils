@@ -29,8 +29,8 @@ describe('tim db/workspace', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-workspace-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    projectId = getOrCreateProject(db, 'repo-1').id;
-    otherProjectId = getOrCreateProject(db, 'repo-2').id;
+    projectId = getOrCreateProject(db, 'repo-1', { origin: 'created' }).id;
+    otherProjectId = getOrCreateProject(db, 'repo-2', { origin: 'created' }).id;
   });
 
   afterEach(async () => {

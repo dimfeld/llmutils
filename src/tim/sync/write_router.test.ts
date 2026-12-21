@@ -18,8 +18,11 @@ import {
   writePlanSetStatus,
   writeProjectDelete,
   writeProjectSettingSet,
+  writeProjectUpdate,
   writeProjectUpsert,
 } from './write_router.js';
+import { loadSnapshot, mergeSnapshot } from './snapshots.js';
+import { projectKey } from './entity_keys.js';
 
 const PROJECT_UUID = '11111111-1111-4111-8111-111111111111';
 const PLAN_UUID = '22222222-2222-4222-8222-222222222222';
@@ -32,6 +35,7 @@ beforeEach(() => {
   db = new Database(':memory:');
   runMigrations(db);
   project = getOrCreateProject(db, 'github.com__example__repo', {
+    origin: 'created',
     uuid: PROJECT_UUID,
     highestPlanId: 10,
   });
@@ -131,6 +135,112 @@ describe('sync write router', () => {
       ]);
     }
   );
+
+  describe('project metadata', () => {
+    const config: TimConfig = { nodeId: NODE_ID };
+    const metadata = (uuid = PROJECT_UUID) =>
+      db
+        .prepare(
+          'SELECT name, description, kind, origin, archived_at, remote_url, highest_plan_id FROM project WHERE uuid = ?'
+        )
+        .get(uuid);
+
+    test('a partial update keeps the other fields, and null clears a field', async () => {
+      db.prepare(
+        "UPDATE project SET remote_url = 'https://example.com/repo.git' WHERE uuid = ?"
+      ).run(PROJECT_UUID);
+      await writeProjectUpdate(db, config, PROJECT_UUID, {
+        name: 'Notes',
+        description: 'My notes',
+      });
+      await writeProjectUpdate(db, config, PROJECT_UUID, {
+        archivedAt: '2026-01-01T00:00:00.000Z',
+      });
+      expect(metadata()).toEqual({
+        name: 'Notes',
+        description: 'My notes',
+        kind: 'repository',
+        origin: 'created',
+        archived_at: '2026-01-01T00:00:00.000Z',
+        remote_url: 'https://example.com/repo.git',
+        highest_plan_id: 10,
+      });
+
+      await writeProjectUpdate(db, config, PROJECT_UUID, { description: null });
+      expect(metadata()).toMatchObject({
+        name: 'Notes',
+        description: null,
+        archived_at: '2026-01-01T00:00:00.000Z',
+      });
+
+      await writeProjectUpdate(db, config, PROJECT_UUID, { archivedAt: null });
+      expect(metadata()).toMatchObject({ name: 'Notes', archived_at: null });
+    });
+
+    test('an upsert without metadata fields keeps them', async () => {
+      await writeProjectUpdate(db, config, PROJECT_UUID, { name: 'Notes', kind: 'directory' });
+      await writeProjectUpsert(db, config, {
+        projectUuid: PROJECT_UUID,
+        repositoryId: project.repository_id,
+        remoteUrl: null,
+        remoteLabel: 'label',
+        highestPlanId: 10,
+      });
+      expect(metadata()).toMatchObject({ name: 'Notes', kind: 'directory', origin: 'created' });
+    });
+
+    test('a new project from an upsert is discovered and a repository by default', async () => {
+      const uuid = '44444444-4444-4444-8444-444444444444';
+      await writeProjectUpsert(db, config, { projectUuid: uuid, repositoryId: 'new-repo' });
+      expect(metadata(uuid)).toMatchObject({
+        name: null,
+        kind: 'repository',
+        origin: 'discovered',
+      });
+    });
+
+    test('a name that another project uses is refused and nothing changes', async () => {
+      await writeProjectUpdate(db, config, PROJECT_UUID, { name: 'Notes' });
+      const other = getOrCreateProject(db, 'other-repo', { origin: 'discovered' });
+      const operationCount = syncOperationRows().length;
+
+      await expect(
+        writeProjectUpdate(db, config, other.uuid, { name: 'notes', description: 'x' })
+      ).rejects.toThrow(/name "notes" is in use/);
+      expect(metadata(other.uuid)).toMatchObject({ name: null, description: null });
+      expect(syncOperationRows()).toHaveLength(operationCount);
+
+      // The project can keep its own name with a different case.
+      await writeProjectUpdate(db, config, PROJECT_UUID, { name: 'NOTES' });
+      expect(metadata()).toMatchObject({ name: 'NOTES' });
+    });
+
+    test('an invalid kind or origin is refused', async () => {
+      await expect(
+        writeProjectUpdate(db, config, PROJECT_UUID, { kind: 'bogus' as 'directory' })
+      ).rejects.toBeInstanceOf(SyncWriteRejectedError);
+      await expect(
+        writeProjectUpdate(db, config, PROJECT_UUID, { origin: 'bogus' as 'created' })
+      ).rejects.toBeInstanceOf(SyncWriteRejectedError);
+      expect(metadata()).toMatchObject({ kind: 'repository', origin: 'created' });
+    });
+
+    test('a project snapshot keeps the metadata', async () => {
+      await writeProjectUpdate(db, config, PROJECT_UUID, {
+        name: 'Notes',
+        description: 'd',
+        archivedAt: '2026-01-01T00:00:00.000Z',
+      });
+      const snapshot = loadSnapshot(db, projectKey(PROJECT_UUID));
+      expect(snapshot).not.toBeNull();
+      mergeSnapshot(db, snapshot!);
+      expect(metadata()).toMatchObject({
+        name: 'Notes',
+        description: 'd',
+        archived_at: '2026-01-01T00:00:00.000Z',
+      });
+    });
+  });
 
   test('writes a project upsert and a project delete', async () => {
     const config: TimConfig = { nodeId: NODE_ID };

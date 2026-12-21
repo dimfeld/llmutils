@@ -80,6 +80,11 @@ export interface ProjectSnapshot {
     remoteUrl: string | null;
     remoteLabel: string | null;
     highestPlanId: number;
+    name?: string | null;
+    description?: string | null;
+    kind?: 'repository' | 'directory';
+    origin?: 'created' | 'discovered';
+    archivedAt?: string | null;
   };
 }
 
@@ -144,6 +149,11 @@ const ProjectSnapshotSchema = z.object({
     remoteUrl: z.string().nullable(),
     remoteLabel: z.string().nullable(),
     highestPlanId: z.number().int().nonnegative(),
+    name: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    kind: z.enum(['repository', 'directory']).optional(),
+    origin: z.enum(['created', 'discovered']).optional(),
+    archivedAt: z.string().nullable().optional(),
   }),
 }) satisfies z.ZodType<ProjectSnapshot>;
 
@@ -581,6 +591,11 @@ function loadProjectSnapshot(db: Database, projectUuid: string): EntitySnapshot 
         remoteUrl: project.remote_url,
         remoteLabel: project.remote_label,
         highestPlanId: project.highest_plan_id,
+        name: project.name,
+        description: project.description,
+        kind: project.kind ?? undefined,
+        origin: project.origin ?? undefined,
+        archivedAt: project.archived_at,
       },
     };
   }

@@ -24,7 +24,7 @@ describe('tim db/workspace_lock', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-workspace-lock-db-test-'));
     db = openDatabase(path.join(tempDir, DATABASE_FILENAME));
-    const projectId = getOrCreateProject(db, 'repo-1').id;
+    const projectId = getOrCreateProject(db, 'repo-1', { origin: 'created' }).id;
     workspaceId = recordWorkspace(db, {
       projectId,
       taskId: 'task-1',
@@ -156,7 +156,7 @@ describe('tim db/workspace_lock', () => {
 
   test('cleanStaleLocks removes pid locks with dead pids', () => {
     const workspace2Id = recordWorkspace(db, {
-      projectId: getOrCreateProject(db, 'repo-1').id,
+      projectId: getOrCreateProject(db, 'repo-1', { origin: 'created' }).id,
       taskId: 'task-2',
       workspacePath: '/tmp/workspace-2',
     }).id;
@@ -182,7 +182,7 @@ describe('tim db/workspace_lock', () => {
 
   test('cleanStaleLocks removes pid locks older than 24 hours', () => {
     const workspace2Id = recordWorkspace(db, {
-      projectId: getOrCreateProject(db, 'repo-1').id,
+      projectId: getOrCreateProject(db, 'repo-1', { origin: 'created' }).id,
       taskId: 'task-2',
       workspacePath: '/tmp/workspace-2',
     }).id;
@@ -278,7 +278,7 @@ describe('tim db/workspace_lock', () => {
     let projectId: number;
 
     beforeEach(() => {
-      projectId = getOrCreateProject(db, 'repo-1').id;
+      projectId = getOrCreateProject(db, 'repo-1', { origin: 'created' }).id;
     });
 
     function addWorkspace(workspacePath: string, planId: string | null): number {

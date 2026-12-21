@@ -604,6 +604,7 @@ describe('lib/server/session_manager', () => {
 
   test('tracks session lifecycle, emits events, and resolves project ids from git remote', () => {
     const project = getOrCreateProject(db, 'repo-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-1.git',
       lastGitRoot: '/tmp/repo-1',
     });
@@ -924,10 +925,12 @@ describe('lib/server/session_manager', () => {
 
   test('replaces session metadata and regroups when session_info is re-sent on the same connection', () => {
     const originalProject = getOrCreateProject(db, 'repo-1', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-1.git',
       lastGitRoot: '/tmp/repo-1',
     });
     const updatedProject = getOrCreateProject(db, 'repo-2', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-2.git',
       lastGitRoot: '/tmp/repo-2',
     });
@@ -1221,6 +1224,7 @@ describe('lib/server/session_manager', () => {
 
   test('creates and updates notification-only sessions', () => {
     const project = getOrCreateProject(db, 'repo-2', {
+      origin: 'created',
       remoteUrl: 'https://example.com/repo-2.git',
     });
     const onNew = vi.fn();
@@ -1330,6 +1334,7 @@ describe('lib/server/session_manager', () => {
 
   test('normalizes equivalent git remotes for project id and group matching', () => {
     const project = getOrCreateProject(db, 'repo-3', {
+      origin: 'created',
       remoteUrl: 'git@github.com:tim/notify.git',
       lastGitRoot: '/tmp/repo-3',
     });

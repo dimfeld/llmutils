@@ -54,7 +54,7 @@ describe('tim correct run', () => {
     await fs.writeFile(configPath, 'githubUsername: dimfeld\n');
 
     const db = getDatabase();
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     const createdAt = new Date().toISOString();
     for (const [prNumber, author] of [
       [1, 'dimfeld'],
@@ -444,7 +444,9 @@ describe('tim correct run', () => {
 
     test('does not show the results of a different project', async () => {
       await analyze();
-      const project = String(getOrCreateProject(getDatabase(), 'github.com__owner__other').id);
+      const project = String(
+        getOrCreateProject(getDatabase(), 'github.com__owner__other', { origin: 'created' }).id
+      );
       const global = { config: configPath };
       await expect(handleCorrectShowCommand('1', { project }, global)).rejects.toThrow('not found');
       await expect(handleCorrectReportCommand('1', { project })).rejects.toThrow('Run 1 not found');

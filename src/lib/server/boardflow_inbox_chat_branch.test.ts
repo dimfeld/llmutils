@@ -110,7 +110,7 @@ describe('findInboxChatPullRequest', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__Owner__Repo').id;
+    projectId = getOrCreateProject(db, 'github.com__Owner__Repo', { origin: 'created' }).id;
     pullRequests = [];
     refreshed = [];
   });

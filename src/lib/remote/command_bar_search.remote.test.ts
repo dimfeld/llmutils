@@ -30,8 +30,12 @@ describe('command_bar_search remote function', () => {
 
   beforeEach(() => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
-    projectId = getOrCreateProject(currentDb, 'github.com__example__repo').id;
-    otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo').id;
+    projectId = getOrCreateProject(currentDb, 'github.com__example__repo', {
+      origin: 'created',
+    }).id;
+    otherProjectId = getOrCreateProject(currentDb, 'github.com__other__repo', {
+      origin: 'created',
+    }).id;
 
     nonSyncedUpsertPlan(currentDb, projectId, {
       uuid: 'plan-command-bar',

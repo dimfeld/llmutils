@@ -99,7 +99,7 @@ function recordWorkspaceForRepo(input: {
   workspaceType?: 'standard' | 'primary' | 'auto';
 }): void {
   const db = getDatabase();
-  const project = getOrCreateProject(db, input.repositoryId);
+  const project = getOrCreateProject(db, input.repositoryId, { origin: 'created' });
   const row = recordWorkspace(db, {
     projectId: project.id,
     taskId: input.taskId,

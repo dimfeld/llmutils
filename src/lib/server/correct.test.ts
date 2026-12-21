@@ -42,7 +42,7 @@ describe('correct server', () => {
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    projectId = getOrCreateProject(db, 'github.com__owner__repo').id;
+    projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
     recordWorkspace(db, { projectId, workspacePath: '/work/repo', workspaceType: 'primary' });
     spawned = [];
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -75,7 +75,7 @@ describe('correct server', () => {
     });
 
     test('fails without a primary workspace, and creates no run', async () => {
-      const other = getOrCreateProject(db, 'github.com__owner__other').id;
+      const other = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
       await expect(startCorrectRunForProject(db, other, manual, spawn)).rejects.toThrow(
         'primary workspace'
       );
@@ -222,7 +222,7 @@ describe('correct server', () => {
       await runner.tick();
       setProjectSetting(db, projectId, 'correct', { refreshIntervalDays: 'often' });
       await runner.tick();
-      const other = getOrCreateProject(db, 'github.com__owner__other').id;
+      const other = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id;
       setProjectSetting(db, other, 'correct', { refreshIntervalDays: 7 });
       await runner.tick();
       expect(spawned).toEqual([]);
