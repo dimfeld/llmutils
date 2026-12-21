@@ -189,7 +189,7 @@ tim scheduled-task disable 3
 - **Inbox.** A run makes an inbox item and runs the `notifications` command when there is something to report, or when the run fails.
 - **Result command.** A shell command can receive the result as JSON, immediately or after you select a button.
 - **Custom data.** Add a JSON Schema to get structured data in the result.
-- **Hosts.** The agent runs on the host of the [project host policy](docs/runner.md#project-locations-and-host-policy): the server, or a connected runner host. The server keeps the results. When the runner host is offline, the scheduled task stays due and runs after the host connects. Result commands do not run for runs on a runner host yet.
+- **Hosts.** The agent runs on the host of the [project host policy](docs/runner.md#project-locations-and-host-policy): the server, or a connected runner host. The server keeps the results. When the runner host is offline, the scheduled task stays due and runs after the host connects. The result command runs on the same host as the agent.
 - **Limits.** Scheduled runs start only while the web server is active. The agent gets the instruction not to push or change external systems, but tim does not prevent this.
 
 See [`docs/scheduled-tasks.md`](docs/scheduled-tasks.md) for all the rules.

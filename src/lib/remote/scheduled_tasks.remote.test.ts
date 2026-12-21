@@ -263,7 +263,7 @@ describe('scheduled task remote functions', () => {
     expect(spawnScheduledTaskRunProcess).not.toHaveBeenCalled();
   });
 
-  test('refuses the result command of a run on a runner host (AS-8)', async () => {
+  test('refuses the result command of a run whose runner host is offline', async () => {
     setRunnerHostPolicy(currentDb, projectId);
     const started = startScheduledTaskRun(currentDb, {
       scheduledTaskId: add().id,
@@ -273,16 +273,15 @@ describe('scheduled task remote functions', () => {
     if (started.status !== 'started') throw new Error('A run is active');
     const target = { projectId, runId: started.run.id };
     completeRun(target.runId);
-    const message = 'Result commands of runs on a runner host are not supported yet.';
     const before = getScheduledTaskRun(currentDb, target.runId);
     await expect(invokeCommand(runScheduledTaskResultCommand, target)).rejects.toMatchObject({
       status: 409,
-      body: { message },
+      body: { message: 'Host Laptop is offline.' },
     });
     expect(getScheduledTaskRun(currentDb, target.runId)).toEqual(before);
     expect(await invokeQuery(getScheduledTaskRunDetail, target)).toMatchObject({
       hostName: 'Laptop',
-      resultCommand: { state: 'not_started', unavailableReason: message },
+      resultCommand: { state: 'not_started' },
     });
   });
 
@@ -311,7 +310,6 @@ describe('scheduled task remote functions', () => {
       resultCommand: expect.objectContaining({
         command: 'cat',
         state: 'not_started',
-        unavailableReason: null,
       }),
       data: { count: 2 },
       proposals: [expect.objectContaining({ type: 'chat', state: 'pending' })],

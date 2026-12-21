@@ -1,6 +1,5 @@
 import type { Database } from 'bun:sqlite';
 
-import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
 import {
   completeScheduledTaskRun,
   failScheduledTaskRun,
@@ -10,36 +9,35 @@ import {
   type ScheduledTaskRunRow,
 } from '$tim/db/scheduled_task.js';
 import { retryOnSqliteBusy } from '$tim/db/sqlite_retry.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { ScheduledTaskResultMessage } from '$tim/runner/protocol.js';
 import {
   parseScheduledTaskOutput,
   type ScheduledTaskOutputResult,
 } from '$tim/scheduled_tasks/output.js';
-import {
-  buildErrorNotice,
-  buildResultNotice,
-  notifyUser,
-} from '$tim/scheduled_tasks/run_notice.js';
+import { buildErrorNotice, buildResultNotice } from '$tim/scheduled_tasks/run_notice.js';
 
+import type { RemoteResultCommandClient } from './remote_result_command.js';
 import type {
   RunnerHub,
   RunnerScheduledTaskHandler,
   RunnerScheduledTaskMessage,
 } from './runner_hub.js';
+import { notifyForRemoteRun, runResultCommandOnHost } from './scheduled_task_remote_command.js';
 
 interface StoredEnd {
   /** Undefined when the settings of the run do not want an inbox item. */
   notice?: ScheduledTaskInboxItemInput;
   /** Undefined for a valid result. */
   error?: string;
+  /** The reserved row of an automatic result command that must start now. */
+  commandRun?: ScheduledTaskRunRow;
 }
 
 /** Stores what runner hosts report about their scheduled task runs. */
 export class RemoteScheduledTaskRuns implements RunnerScheduledTaskHandler {
   constructor(
     private readonly db: Database,
-    private readonly hub: Pick<RunnerHub, 'sendToHost'>,
+    private readonly remote: { hub: RunnerHub; resultCommandClient: RemoteResultCommandClient },
     private readonly options: { onInboxChange?: (projectId: number) => void } = {}
   ) {}
 
@@ -56,11 +54,29 @@ export class RemoteScheduledTaskRuns implements RunnerScheduledTaskHandler {
     // When this throws, there is no ack, so the host sends the result again after a reconnect.
     const end = run && (await this.storeResult(run, message));
     // The host keeps a result until this answer, so also confirm a result that nobody wants.
-    this.hub.sendToHost(hostId, { type: 'scheduled_task_result_ack', runId: message.runId });
+    this.remote.hub.sendToHost(hostId, { type: 'scheduled_task_result_ack', runId: message.runId });
     if (run && end) {
       this.options.onInboxChange?.(run.project_id);
-      if (end.notice) await this.notify(run, end.notice, end.error);
+      await this.finishEnd(run, end);
     }
+  }
+
+  /** Run the automatic result command, and send at most one notification, as for a server run. */
+  private async finishEnd(
+    run: ScheduledTaskRunRow,
+    { notice, error, commandRun }: StoredEnd
+  ): Promise<void> {
+    if (commandRun) {
+      const commandNotice = await runResultCommandOnHost(this.db, this.remote, commandRun);
+      this.options.onInboxChange?.(run.project_id);
+      if (commandNotice) {
+        // This replaced the inbox item of the result.
+        const { summary, title } = commandNotice;
+        await notifyForRemoteRun(this.db, run, commandNotice, summary ?? title);
+        return;
+      }
+    }
+    if (notice) await notifyForRemoteRun(this.db, run, notice, error);
   }
 
   private getActiveRun(hostId: string, runId: number): ScheduledTaskRunRow | null {
@@ -77,11 +93,21 @@ export class RemoteScheduledTaskRuns implements RunnerScheduledTaskHandler {
     const label = `end scheduled task run ${run.id}`;
     if (result.ok) {
       const notice = buildResultNotice(this.db, run, result.output);
+      const hasCommand = run.result_command !== null && run.result_command_mode === 'automatic';
+      // The command runs on the host, but this process waits for its end and stores it.
+      const commandPid = hasCommand ? process.pid : undefined;
       const isStored = await retryOnSqliteBusy(
-        () => completeScheduledTaskRun(this.db, run.id, { ...result.output, inboxItem: notice }),
+        () =>
+          completeScheduledTaskRun(this.db, run.id, {
+            ...result.output,
+            inboxItem: notice,
+            commandPid,
+          }),
         { label }
       );
-      return isStored ? { notice } : null;
+      if (!isStored) return null;
+      const commandRun = hasCommand ? getScheduledTaskRun(this.db, run.id)! : undefined;
+      return { notice, commandRun };
     }
     const error = result.errors.join('\n');
     const notice = buildErrorNotice(this.db, run, error);
@@ -90,19 +116,6 @@ export class RemoteScheduledTaskRuns implements RunnerScheduledTaskHandler {
       { label }
     );
     return isStored ? { notice, error } : null;
-  }
-
-  private async notify(
-    run: ScheduledTaskRunRow,
-    notice: ScheduledTaskInboxItemInput,
-    errorMessage: string | undefined
-  ): Promise<void> {
-    // The project is possibly only on the runner host.
-    const cwd = getPrimaryWorkspacePath(this.db, run.project_id) ?? undefined;
-    const config = cwd
-      ? await loadEffectiveConfig(undefined, { cwd, quiet: true })
-      : await loadGlobalConfigForNotifications();
-    await notifyUser(config, notice, { errorMessage, cwd });
   }
 }
 

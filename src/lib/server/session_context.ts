@@ -14,6 +14,7 @@ import type { OperationLogPruner } from '$tim/sync/retention.js';
 import type { RunnerHub } from './runner_hub.js';
 import type { RemoteSessionRelay } from './remote_sessions.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
+import type { RemoteResultCommandClient } from './remote_result_command.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -49,6 +50,7 @@ interface SessionContextState {
   runnerHub: RunnerHub | null;
   remoteSessionRelay: RemoteSessionRelay | null;
   remoteLaunchClient: RemoteLaunchClient | null;
+  remoteResultCommandClient: RemoteResultCommandClient | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -79,6 +81,7 @@ function getState(): SessionContextState {
     runnerHub: null,
     remoteSessionRelay: null,
     remoteLaunchClient: null,
+    remoteResultCommandClient: null,
     initPromise: null,
   };
 
@@ -244,6 +247,15 @@ export function getRemoteLaunchClient(): RemoteLaunchClient | null {
 
 export function setRemoteLaunchClient(client: RemoteLaunchClient | null): void {
   getState().remoteLaunchClient = client;
+}
+
+/** Sends result commands of scheduled tasks to runner hosts. Set together with the hub. */
+export function getRemoteResultCommandClient(): RemoteResultCommandClient | null {
+  return getState().remoteResultCommandClient ?? null;
+}
+
+export function setRemoteResultCommandClient(client: RemoteResultCommandClient | null): void {
+  getState().remoteResultCommandClient = client;
 }
 
 export function getSessionInitPromise(): Promise<SessionManager> | null {

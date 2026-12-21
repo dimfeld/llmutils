@@ -15,6 +15,7 @@ import {
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
+import { RunnerResultCommandHandler } from '../runner/result_command_handler.js';
 import {
   RunnerScheduledTaskRuns,
   type RunnerScheduledTaskRunsOptions,
@@ -126,6 +127,9 @@ export async function handleRunnerCommand(
     db,
     send: (message) => client?.sendRelayMessage(message) ?? false,
   });
+  const resultCommandHandler = new RunnerResultCommandHandler({
+    send: (message) => client?.sendRelayMessage(message) ?? false,
+  });
 
   client = new RunnerClient({
     serverUrl: runner.serverUrl,
@@ -143,6 +147,11 @@ export async function handleRunnerCommand(
       scheduledTaskRuns.resendPending();
     },
     onScheduledTaskResultAck: (message) => scheduledTaskRuns.handleAck(message.runId),
+    onScheduledTaskResultCommand: (message) => {
+      resultCommandHandler.handleResultCommand(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a result command request: ${String(err)}\n`);
+      });
+    },
     onSessionCommand: (message) => relay.handleSessionCommand(message),
     onImageRequest: (message) => {
       relay.handleImageRequest(message).catch((err: unknown) => {
@@ -177,6 +186,7 @@ export async function handleRunnerCommand(
     runnerClient.stop();
     relay.stop();
     scheduledTaskRuns.stopWatching();
+    resultCommandHandler.stop();
   });
 
   try {
@@ -189,6 +199,7 @@ export async function handleRunnerCommand(
     return result;
   } finally {
     scheduledTaskRuns.stopWatching();
+    resultCommandHandler.stop();
     relay.stop();
     unregister();
   }

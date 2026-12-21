@@ -28,6 +28,7 @@ import {
   type LaunchResultMessage,
   type RunnerErrorCode,
   type ScheduledTaskHeartbeatMessage,
+  type ScheduledTaskResultCommandDoneMessage,
   type ScheduledTaskResultMessage,
   type ServerToRunnerMessage,
   type SessionClosedMessage,
@@ -95,6 +96,18 @@ export interface RunnerScheduledTaskHandler {
   handleScheduledTaskMessage(hostId: string, message: RunnerScheduledTaskMessage): Promise<void>;
 }
 
+/** Receives the ends of result commands, and the host events that pending commands need. */
+export interface RunnerResultCommandHandler {
+  /** An answer from the current, ready connection of a host. */
+  handleResultCommandDone(hostId: string, message: ScheduledTaskResultCommandDoneMessage): void;
+  /** A connection of the host became ready (after `hello` and `welcome`). */
+  handleHostReady(hostId: string): void;
+  /** The current connection of a host closed. Not called for a connection that was replaced. */
+  handleHostDisconnected(hostId: string): void;
+  /** The host was revoked or removed. */
+  handleHostRemoved(hostId: string): void;
+}
+
 /** The result of the token check, before the WebSocket upgrade. */
 export type RunnerAuthResult =
   | { status: 'valid'; hostId: string }
@@ -154,6 +167,7 @@ export class RunnerHub {
   private sessionHandler: RunnerSessionHandler | null = null;
   private launchHandler: RunnerLaunchResponseHandler | null = null;
   private scheduledTaskHandler: RunnerScheduledTaskHandler | null = null;
+  private resultCommandHandler: RunnerResultCommandHandler | null = null;
 
   constructor(
     private readonly db: Database,
@@ -209,6 +223,10 @@ export class RunnerHub {
 
   setScheduledTaskHandler(handler: RunnerScheduledTaskHandler | null): void {
     this.scheduledTaskHandler = handler;
+  }
+
+  setResultCommandHandler(handler: RunnerResultCommandHandler | null): void {
+    this.resultCommandHandler = handler;
   }
 
   /**
@@ -379,6 +397,12 @@ export class RunnerHub {
             console.warn(`[runner_hub] Could not handle "${message.type}"`, err);
           });
         return;
+      case 'scheduled_task_result_command_done':
+        if (this.connections.get(connection.hostId) !== connection) {
+          return;
+        }
+        this.resultCommandHandler?.handleResultCommandDone(connection.hostId, message);
+        return;
     }
   }
 
@@ -389,16 +413,11 @@ export class RunnerHub {
     if (this.connections.get(connection.hostId) === connection) {
       this.connections.delete(connection.hostId);
       this.notify(connection.hostId);
-      try {
-        this.sessionHandler?.handleHostDisconnected(connection.hostId);
-      } catch (err) {
-        console.warn('[runner_hub] Session handler failed for a host disconnect', err);
-      }
-      try {
-        this.launchHandler?.handleHostDisconnected(connection.hostId);
-      } catch (err) {
-        console.warn('[runner_hub] Launch handler failed for a host disconnect', err);
-      }
+      this.callHandlers(
+        'a host disconnect',
+        [this.sessionHandler, this.launchHandler, this.resultCommandHandler],
+        (handler) => handler.handleHostDisconnected(connection.hostId)
+      );
     }
   }
 
@@ -542,11 +561,9 @@ export class RunnerHub {
     });
     console.log(`[runner_hub] Host ${connection.hostId} connected`);
     this.notify(connection.hostId);
-    try {
-      this.launchHandler?.handleHostReady(connection.hostId);
-    } catch (err) {
-      console.warn('[runner_hub] Launch handler failed for a ready host', err);
-    }
+    this.callHandlers('a ready host', [this.launchHandler, this.resultCommandHandler], (handler) =>
+      handler.handleHostReady(connection.hostId)
+    );
   }
 
   private refuseRevoked(socket: RunnerSocket, hostId: string): void {
@@ -599,15 +616,26 @@ export class RunnerHub {
   }
 
   private notifyHostRemoved(hostId: string): void {
-    try {
-      this.sessionHandler?.handleHostRemoved(hostId);
-    } catch (err) {
-      console.warn('[runner_hub] Session handler failed for a removed host', err);
-    }
-    try {
-      this.launchHandler?.handleHostRemoved(hostId);
-    } catch (err) {
-      console.warn('[runner_hub] Launch handler failed for a removed host', err);
+    this.callHandlers(
+      'a removed host',
+      [this.sessionHandler, this.launchHandler, this.resultCommandHandler],
+      (handler) => handler.handleHostRemoved(hostId)
+    );
+  }
+
+  /** Report a host event. An error in one handler does not stop the others. */
+  private callHandlers<T>(
+    event: string,
+    handlers: ReadonlyArray<T | null>,
+    call: (handler: T) => void
+  ): void {
+    for (const handler of handlers) {
+      if (!handler) continue;
+      try {
+        call(handler);
+      } catch (err) {
+        console.warn(`[runner_hub] A handler failed for ${event}`, err);
+      }
     }
   }
 

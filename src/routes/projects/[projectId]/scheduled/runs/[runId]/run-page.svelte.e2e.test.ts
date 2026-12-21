@@ -71,7 +71,6 @@ const COMMAND: ScheduledTaskResultCommandView = {
   exitCode: null,
   output: null,
   error: null,
-  unavailableReason: null,
 };
 const ACTIVE = run({ status: 'running', finishedAt: null, summary: null });
 
@@ -292,16 +291,17 @@ describe('Scheduled task run page', () => {
     await expect.element(page.getByRole('alert')).toHaveTextContent(error);
   });
 
-  test('shows the runner host, and a note in place of the button of its command', async () => {
-    const unavailableReason = 'Not supported yet.';
-    const resultCommand = { ...COMMAND, mode: 'automatic', unavailableReason } as const;
-    query.set(run({ hostName: 'Laptop', resultCommand }));
+  test('starts the command of a run on a runner host, and shows why the host refused it', async () => {
+    query.set(run({ hostName: 'Laptop', resultCommand: COMMAND }));
+    vi.mocked(runScheduledTaskResultCommand).mockReset();
+    vi.mocked(runScheduledTaskResultCommand).mockRejectedValue({
+      status: 409,
+      body: { message: 'Host Laptop is offline.' },
+    });
     renderPage();
     await expect.element(page.getByText('Host: Laptop')).toBeVisible();
-    const command = page.getByRole('region', { name: 'Result command' });
-    await expect.element(command).toHaveTextContent('Not supported yet.');
-    expect(command.element().textContent).not.toContain('starts automatically');
-    expect(command.getByRole('button').elements()).toEqual([]);
+    await page.getByRole('button', { name: 'Run command' }).click();
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Host Laptop is offline.');
   });
 
   test('shows that a run does not exist, and that a run could not load', async () => {

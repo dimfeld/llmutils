@@ -193,7 +193,7 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 ### Protocol messages
 
-The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup), and those for scheduled tasks are in [Scheduled task runs](#scheduled-task-runs). The protocol version stays 1.
+The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup), and those for scheduled tasks are in [Scheduled task runs](#scheduled-task-runs) and [Result commands](#result-commands). The protocol version stays 1.
 
 | Message            | Direction        | Content                                                                                                                                          |
 | ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -356,6 +356,21 @@ The runner keeps the state of each run in `runner/scheduled-task-runs/<runId>/` 
 - **Process IDs.** The operating system can use an ID again. Thus the runner sends heartbeats for a process, and stops it, only when the time of the `pid` file is less than 3 minutes old. The server never stores the process ID of a runner host.
 - **Delivery.** The runner sends each result without an ack again after each `welcome`. The server stores a result only for a `running` run of the same host. It confirms all other results and ignores them. When the server cannot store a result, it sends no ack.
 - **A launch without an answer.** When the host does not answer the launch in 60 seconds, the server fails the run. When the run did start on the host, its result is then confirmed and ignored.
+
+### Result commands
+
+After the server stores the result of a scheduled task run, it can start the [result command](scheduled-tasks.md#result-commands-on-a-runner-host) of the run on the same host.
+
+| Message                              | Direction        | Content                                                                                                              |
+| ------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `scheduled_task_result_command`      | server to runner | `requestId`, `runId`, `command`, `input` (the text for stdin), `path` (the location of the project), and `taskName`. |
+| `scheduled_task_result_command_done` | runner to server | `requestId`, `runId`, `exitCode` (or null), `output` (the last 20,000 characters), and `error` (or null).            |
+
+- **Execution.** The runner runs the command with `sh -c` in `path`. It uses the tim config and the project environment on the host, and does not use the scheduled task tables. The runner has the same 10-minute limit as the server. A command that cannot start, for example because the directory does not exist, also gives a `scheduled_task_result_command_done` message with an `error`.
+- **Offline host.** The server does not send the message. A manual start is refused and changes nothing. An automatic command fails with "The host was offline".
+- **Disconnect.** When the host disconnects, or when a new connection of the same host replaces the old one, the server fails the command. The same occurs when you revoke or remove the host. The command continues on the host while the runner is active. The server ignores a later answer. The server and the runner send each message only one time.
+- **Runner stop.** When the runner stops, it sends SIGTERM to the active result commands and their children. This is different from the agent of a run, which continues.
+- **No answer.** The server waits up to 11 minutes and 5 seconds. A runner with an older tim version ignores the message, so the command fails only after this time.
 
 ### Directory listing
 
@@ -617,7 +632,8 @@ sudo loginctl enable-linger "$USER"
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
 - Scheduled task runs: `src/tim/runner/scheduled_task_runs.ts` and `scheduled_task_run_files.ts` (runner), `handleScheduledTaskAgentRunCommand()` in `src/tim/commands/scheduled_task_run.ts` (the process of the run), `src/lib/server/scheduled_task_remote_runs.ts` (server)
+- Result commands: `src/tim/runner/result_command_handler.ts` (runner), `src/lib/server/scheduled_task_remote_command.ts` and `remote_result_command.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
-- Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
+- Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

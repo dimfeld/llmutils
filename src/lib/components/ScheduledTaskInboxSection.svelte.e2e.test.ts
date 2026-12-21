@@ -388,7 +388,6 @@ describe('ScheduledTaskInboxSection', () => {
       exitCode: null,
       output: null,
       error: null,
-      unavailableReason: null,
     };
     query.set([
       group([CHAT], { resultCommand }),

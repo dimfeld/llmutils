@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { RunnerHub } from '../../lib/server/runner_hub.js';
 import { SessionManager } from '../../lib/server/session_manager.js';
+import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { startWebSocketServer, type WebSocketServerHandle } from '../../lib/server/ws_server.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, openDatabase } from '../db/database.js';
 import { createRunnerHost, getHost } from '../db/host.js';
+import { isProcessAlive } from '../db/workspace_lock.js';
 import { handleRunnerCommand } from '../commands/runner.js';
 import {
   RunnerClient,
@@ -248,6 +250,50 @@ describe('tim runner command', () => {
       /Missing: runner\.serverUrl \(or TIM_RUNNER_SERVER_URL\), runner\.hostId, runner\.token[\s\S]*tim runner configure/
     );
     expect(created).toBe(false);
+  });
+
+  test('runs result commands, and stops them with the runner', async () => {
+    const db = openDatabase(':memory:');
+    const server = new RunnerTestServer(db);
+    const token = server.addHost('laptop');
+    await fs.mkdir(path.join(tempDir, 'tim'), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, 'tim', 'config.yml'),
+      JSON.stringify({ runner: { serverUrl: server.url, hostId: 'laptop', token } })
+    );
+    let client: RunnerClient | undefined;
+    const running = handleRunnerCommand({}, { onClient: (created) => (client = created) });
+    const send = (
+      command: string
+    ): ReturnType<typeof server.resultCommandClient.sendResultCommand> =>
+      server.resultCommandClient.sendResultCommand('laptop', {
+        runId: 7,
+        command,
+        input: 'the input',
+        path: tempDir,
+        taskName: 'Daily',
+      });
+    try {
+      await waitUntil(() => server.hub.isOnline('laptop'));
+      expect(await send('cat')).toEqual({
+        ok: true,
+        outcome: { exitCode: 0, output: 'the input', error: null },
+      });
+
+      const stopped = send('echo $$ > shell.pid; sleep 60');
+      const pidPath = path.join(tempDir, 'shell.pid');
+      await expect.poll(() => fs.readFile(pidPath, 'utf8').catch(() => '')).toMatch(/\d+\n/);
+      client!.stop();
+      expect(await running).toEqual({ kind: 'stopped' });
+      expect(await stopped).toMatchObject({ ok: false });
+      const shell = Number(await fs.readFile(pidPath, 'utf8'));
+      await expect.poll(() => isProcessAlive(shell)).toBe(false);
+    } finally {
+      client?.stop();
+      await running;
+      server.stop();
+      db.close(false);
+    }
   });
 
   test('runs the client with the configured values and returns a fatal result', async () => {

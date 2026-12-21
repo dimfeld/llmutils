@@ -260,6 +260,20 @@ export const scheduledTaskResultMessageSchema = z.object({
   reportedFailure: z.boolean().optional(),
 });
 
+/** The answer to a `scheduled_task_result_command`. The runner sends it only one time. */
+export const scheduledTaskResultCommandDoneMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('scheduled_task_result_command_done'),
+  requestId: z.string().min(1),
+  runId: scheduledTaskRunIdSchema,
+  /** Null when the command did not start, or when it has no usual end. */
+  exitCode: z.number().int().nullable(),
+  /** The end of stdout and stderr together. */
+  output: z.string(),
+  /** Why the command has no usual end, such as a time limit. */
+  error: z.string().nullable(),
+});
+
 // Server → runner
 
 export const welcomeMessageSchema = z.object({
@@ -351,6 +365,24 @@ export const scheduledTaskResultAckMessageSchema = z.object({
   runId: scheduledTaskRunIdSchema,
 });
 
+/**
+ * Asks the runner to run the result command of a scheduled task run. The message has all the data,
+ * because the runner has no scheduled task rows.
+ */
+export const scheduledTaskResultCommandMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('scheduled_task_result_command'),
+  requestId: z.string().min(1),
+  runId: scheduledTaskRunIdSchema,
+  /** The shell command. */
+  command: z.string().min(1),
+  /** The text for stdin. */
+  input: z.string(),
+  /** The location of the project on the host. */
+  path: z.string().min(1),
+  taskName: z.string(),
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -366,6 +398,7 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   cloneResultMessageSchema,
   scheduledTaskHeartbeatMessageSchema,
   scheduledTaskResultMessageSchema,
+  scheduledTaskResultCommandDoneMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -380,6 +413,7 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   inspectDirectoryMessageSchema,
   cloneRepositoryMessageSchema,
   scheduledTaskResultAckMessageSchema,
+  scheduledTaskResultCommandMessageSchema,
 ]);
 
 /**
@@ -426,6 +460,12 @@ export type CloneRepositoryMessage = z.infer<typeof cloneRepositoryMessageSchema
 export type ScheduledTaskHeartbeatMessage = z.infer<typeof scheduledTaskHeartbeatMessageSchema>;
 export type ScheduledTaskResultMessage = z.infer<typeof scheduledTaskResultMessageSchema>;
 export type ScheduledTaskResultAckMessage = z.infer<typeof scheduledTaskResultAckMessageSchema>;
+export type ScheduledTaskResultCommandMessage = z.infer<
+  typeof scheduledTaskResultCommandMessageSchema
+>;
+export type ScheduledTaskResultCommandDoneMessage = z.infer<
+  typeof scheduledTaskResultCommandDoneMessageSchema
+>;
 
 export type RunnerToServerMessage = z.infer<typeof runnerToServerMessageSchema>;
 export type ServerToRunnerMessage = z.infer<typeof serverToRunnerMessageSchema>;

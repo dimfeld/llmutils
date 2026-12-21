@@ -2,10 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
 import { getHost, listHosts, type HostRow } from '$tim/db/host.js';
-import {
-  getProjectHostLocation,
-  type ProjectHostLocationRow,
-} from '$tim/db/project_host_location.js';
+import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById, type Project, type ProjectKind } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
@@ -81,8 +78,17 @@ function hostDisplayName(host: HostRow | null, hostId: string): string {
   return host?.name ?? hostId;
 }
 
-function getReadyLocation(location: ProjectHostLocationRow | null): string | null {
-  return location?.state === 'ready' ? location.path : null;
+/** The path of the project on a runner host. Throws when the project is not ready there. */
+export function requireRunnerLocationPath(db: Database, project: Project, host: HostRow): string {
+  const location = getProjectHostLocation(db, project.id, host.host_id);
+  if (location?.state !== 'ready') {
+    throw new LaunchHostError(
+      `Project ${projectDisplayName(project)} is not on host ${host.name}.`,
+      'project_not_on_host',
+      true
+    );
+  }
+  return location.path;
 }
 
 export interface SelectLaunchHostOptions {
@@ -150,15 +156,7 @@ export function selectLaunchHost(
     return { host: resolved.host, kind: 'server', path: workspacePath, projectKind };
   }
 
-  const location = getProjectHostLocation(db, project.id, resolved.host.host_id);
-  const locationPath = getReadyLocation(location);
-  if (!locationPath) {
-    throw new LaunchHostError(
-      `Project ${projectDisplayName(project)} is not on host ${resolved.host.name}.`,
-      'project_not_on_host',
-      true
-    );
-  }
+  const locationPath = requireRunnerLocationPath(db, project, resolved.host);
   return { host: resolved.host, kind: 'runner', path: locationPath, projectKind };
 }
 

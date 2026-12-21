@@ -100,7 +100,7 @@ When the host policy names a [runner host](runner.md), the agent runs on that ho
 - **A lost connection** does not stop the agent. The host keeps the result until the server confirms it. But when the server gets no heartbeat for 3 minutes, the run becomes `interrupted`, and the server ignores a later result.
 - **Run now** shows an error when the host cannot start the run, for example "Host Laptop is offline." Then no run is created.
 - **The CLI.** `tim scheduled-task run` refuses such a project, because only the web server has the connection to the host. Use **Run now** in the web interface.
-- **Result commands** do not run for these runs yet. See [Result command](#result-command).
+- **The result command** runs on the host too. See [Result commands on a runner host](#result-commands-on-a-runner-host).
 
 See [runner.md](runner.md#scheduled-task-runs) for the messages and the files on the host.
 
@@ -204,7 +204,7 @@ Each run has at most one inbox item (kind `scheduled_task_result`). It links to 
 
 For the same reasons, the process of the run also runs the `notifications` command of the config, with the event `scheduled_task_result`. It sends at most one notification. When an automatic result command fails, its failure replaces the notification of the result. A manual command sends its own notification when it fails. When the process cannot start, or when the run or the command is interrupted, there is an inbox item but no notification.
 
-For a run on a runner host, the web server sends the notification, not the host. It uses the config of the primary workspace on the server. When the project has no primary workspace there, it uses only the global config of the server.
+For a run on a runner host, the web server sends the notification of the run and of its result command, not the host. It uses the config of the primary workspace on the server. When the project has no primary workspace there, it uses only the global config of the server.
 
 The **Inbox** page shows the undecided proposals in their own section above the items, grouped by run. Reading or dismissing the inbox item does not change the proposals. After you decide on the last proposal of a run, its inbox item is marked as read, unless the result command failed. The number on the bell counts unread inbox items, and not proposals.
 
@@ -212,25 +212,35 @@ The **Inbox** page shows the undecided proposals in their own section above the 
 
 The result command connects a scheduled task to other systems. tim runs it with `sh -c` after a run completes.
 
-A run on a runner host cannot run its result command yet. An automatic command stays `not_started`, and the run page shows a note in place of the button.
-
 - **Input.** It gets one line of JSON on stdin, with the fields of the result file: `summary`, `nothingToReport`, `proposals`, and, if it exists, `data`. The proposals have the text of the agent, not your edits.
-- **Directory.** It runs in the primary workspace of the project, not in the workspace of the agent.
-- **Environment.** It gets the [project environment](project-environment.md), `TIM_SCHEDULED_TASK_NAME`, and `TIM_SCHEDULED_TASK_RUN_ID`.
+- **Directory.** It runs in the primary workspace of the project, not in the workspace of the agent. For a run on a runner host, it runs in the location of the project on that host.
+- **Environment.** It gets the [project environment](project-environment.md) of the machine where it runs, `TIM_SCHEDULED_TASK_NAME`, and `TIM_SCHEDULED_TASK_RUN_ID`.
 - **Time limit.** After 10 minutes, tim sends SIGTERM to the command and its children, and SIGKILL 5 seconds later.
 - **Output.** tim stores the last 20,000 characters of stdout and stderr together. The run page shows them.
 - **Failure.** An exit code that is not 0 is a failure. The run stays `completed`, and its proposals stay available. tim makes or updates the inbox item.
 
 Example: `jq -r .summary >> ~/reports/flaky.md`
 
-| Mode        | Start                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------- |
-| `automatic` | In the process of the run, immediately after the result is stored.                          |
-| `manual`    | When you select the button in the inbox or on the run page. The web server process runs it. |
+| Mode        | Start                                                       | Run on the server       | Run on a runner host                 |
+| ----------- | ----------------------------------------------------------- | ----------------------- | ------------------------------------ |
+| `automatic` | Immediately after the result is stored.                     | The process of the run. | The web server sends it to the host. |
+| `manual`    | When you select the button in the inbox or on the run page. | The web server process. | The web server sends it to the host. |
 
 The state is `not_started`, `running`, `succeeded`, or `failed`. Only one execution of the command of a run is active at a time. You can run the command again in both modes after it ends. After a success, the page asks for a confirmation first, because tim does not know if the command is safe to repeat. The inbox shows the button for an automatic command only after a failure.
 
 The command is the one that the scheduled task had when the run started. When the tim process of the command stops, the command is stopped too, and its state is `failed`.
+
+### Result commands on a runner host
+
+The result command of a run always runs on the host that ran the agent, in the current location of the project there. A later change of the host policy has no effect on it, and it never runs on the server. The input, the time limit, and the output limit are the same as on the server.
+
+- **Offline host.** A manual start is refused, for example with "Host Laptop is offline." Nothing changes, so you can try again later. An automatic command becomes `failed` with "The host was offline". You can start it again when the host is connected.
+- **No location.** When the project is not on the host any more, a manual start is refused, and an automatic command becomes `failed`.
+- **Lost connection.** When the host disconnects during the command, the command becomes `failed` with "The host disconnected while the result command ran". The server ignores a later answer, and it does not send the command again. The command can continue on the host, so check its effects before you run it again.
+- **Restart of the web server.** The command becomes `failed`, but it is not stopped. As for a lost connection, it can continue on the host.
+- **Old tim version on the host.** The runner ignores the message, so the command becomes `failed` only after about 11 minutes. Update tim on the host and restart the runner.
+
+See [runner.md](runner.md#result-commands) for the messages.
 
 ## Storage and retention
 
@@ -238,7 +248,7 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 
 ## Limits
 
-- **One server.** A scheduled task is only on the server where you created it. Its agent runs on that server or on the runner host of the host policy.
+- **One server.** A scheduled task is only on the server where you created it. Its agent and its result command run on that server or on the runner host of the [host policy](runner.md#project-locations-and-host-policy).
 - **Active web server.** Scheduled runs start only while the web server is active.
 - **Instructions, not technical blocks.** See [Run](#run).
 - **Background children.** A result command that leaves a child process that keeps its output open counts as `running` until this child ends or the time limit passes. tim does not stop a process that left the process group, for example with `setsid`.
@@ -253,7 +263,8 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 - `src/tim/commands/scheduled_task.ts`, `scheduled_task_run.ts`: the CLI and the run
 - `src/lib/server/scheduled_tasks.ts`: the runner in the web server
 - `src/lib/server/scheduled_task_remote_runs.ts`: the heartbeats and the results from runner hosts
-- `src/tim/runner/scheduled_task_runs.ts`: the runs on a runner host
+- `src/lib/server/scheduled_task_remote_command.ts`, `remote_result_command.ts`: the result commands of runs on runner hosts
+- `src/tim/runner/scheduled_task_runs.ts`, `result_command_handler.ts`: the runs and the result commands on a runner host
 - `src/lib/server/scheduled_task_proposals.ts`: edit, apply, and dismiss
 - `src/lib/remote/scheduled_tasks.remote.ts`: the functions for the browser
 - `src/lib/components/ScheduledTask*.svelte`, `src/routes/projects/[projectId]/scheduled/`: the tab, the run page, and the inbox section

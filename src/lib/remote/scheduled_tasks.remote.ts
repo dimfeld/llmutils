@@ -4,6 +4,7 @@ import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
 import { getServerContext } from '$lib/server/init.js';
+import { LaunchHostError } from '$lib/server/launch_host.js';
 import {
   applyProposal,
   dismissProposal,
@@ -14,8 +15,6 @@ import {
   ProposalNotPendingError,
 } from '$lib/server/scheduled_task_proposals.js';
 import {
-  REMOTE_RESULT_COMMAND_ERROR,
-  RemoteResultCommandError,
   startResultCommandManually,
   startScheduledTaskManually,
 } from '$lib/server/scheduled_tasks.js';
@@ -149,8 +148,6 @@ export interface ScheduledTaskResultCommandView {
   output: string | null;
   /** Why the command has no usual end, such as a time limit. */
   error: string | null;
-  /** Why the command cannot start for this run, or null when it can. */
-  unavailableReason: string | null;
 }
 
 export interface ScheduledTaskRunDetail extends ScheduledTaskRunSummary {
@@ -260,7 +257,6 @@ function toResultCommandView(run: ScheduledTaskRunRow): ScheduledTaskResultComma
       exitCode: run.command_exit_code,
       output: run.command_output,
       error: run.command_error,
-      unavailableReason: run.host_id === null ? null : REMOTE_RESULT_COMMAND_ERROR,
     }
   );
 }
@@ -555,7 +551,7 @@ export const runScheduledTaskResultCommand = command(
     try {
       started = startResultCommandManually(db, runId);
     } catch (err) {
-      if (err instanceof RemoteResultCommandError) error(409, err.message);
+      if (err instanceof LaunchHostError) error(409, err.message);
       throw err;
     }
     if (!started) {

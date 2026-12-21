@@ -15,20 +15,30 @@ import { listRecentInboxItems } from '$tim/db/inbox_item.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import {
+  completeScheduledTaskRun,
   getScheduledTask,
+  getResultCommandState,
   getScheduledTaskRun,
   listScheduledTaskRunProposals,
   listScheduledTaskRuns,
+  startScheduledTaskResultCommand,
+  type ScheduledTaskRunRow,
 } from '$tim/db/scheduled_task.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { RunnerLaunchHandler } from '$tim/runner/launch_handler.js';
-import type { ServerToRunnerMessage } from '$tim/runner/protocol.js';
+import type {
+  ScheduledTaskResultCommandDoneMessage,
+  ScheduledTaskResultCommandMessage,
+  ServerToRunnerMessage,
+} from '$tim/runner/protocol.js';
+import { RunnerResultCommandHandler } from '$tim/runner/result_command_handler.js';
 import { RunnerScheduledTaskRuns } from '$tim/runner/scheduled_task_runs.js';
 import { addScheduledTask, type ScheduledTaskSettings } from '$tim/scheduled_tasks/service.js';
 
 import { RemoteScheduledTaskRuns } from './scheduled_task_remote_runs.js';
 import {
   ScheduledTaskRunner,
+  startResultCommandManually,
   startScheduledTaskManually,
   type ScheduledTaskRemote,
   type ScheduledTaskSpawn,
@@ -44,6 +54,7 @@ describe('scheduled task runs on a runner host', () => {
   let tempDir: string;
   let db: Database;
   let server: RunnerTestServer;
+  let runs: RemoteScheduledTaskRuns;
   let remote: ScheduledTaskRemote;
   let projectId: number;
   let now: Date;
@@ -66,11 +77,15 @@ describe('scheduled task runs on a runner host', () => {
     db = openDatabase(':memory:');
     server = new RunnerTestServer(db);
     server.hub.setScheduledTaskHandler(
-      new RemoteScheduledTaskRuns(db, server.hub, {
+      (runs = new RemoteScheduledTaskRuns(db, server, {
         onInboxChange: (id) => inboxChanges.push(id),
-      })
+      }))
     );
-    remote = { hub: server.hub, remoteLaunchClient: server.client };
+    remote = {
+      hub: server.hub,
+      remoteLaunchClient: server.client,
+      resultCommandClient: server.resultCommandClient,
+    };
     server.addHost(TEST_RUNNER_HOST_ID, 'Laptop');
     server.addHost('desk', 'Desk');
     // The server does not have this project.
@@ -151,7 +166,7 @@ describe('scheduled task runs on a runner host', () => {
     fs.readFile(path.join(tempDir, 'notices'), 'utf8').catch(() => '');
 
   test('sends a due run to the host, and stores its result (AS-1)', async () => {
-    const id = create({ resultCommand: 'cat', resultCommandMode: 'automatic' });
+    const id = create({ resultCommand: 'cat', resultCommandMode: 'manual' });
     const laptop = await connect();
     await createRunner().tick();
 
@@ -393,5 +408,288 @@ describe('scheduled task runs on a runner host', () => {
     expect(listScheduledTaskRunProposals(db, runId)).toHaveLength(1);
     expect(inboxTitles()).toHaveLength(1);
     await expect.poll(() => fs.readdir(stateDir)).toEqual([]);
+  });
+
+  describe('result commands', () => {
+    const DISCONNECTED = 'The host disconnected while the result command ran';
+
+    const getRun = (runId: number): ScheduledTaskRunRow => getScheduledTaskRun(db, runId)!;
+    const getState = (runId: number): string | null => getResultCommandState(getRun(runId));
+    const getCommand = (runner: TestRunner): ScheduledTaskResultCommandMessage | undefined =>
+      runner.messages.findLast((message) => message.type === 'scheduled_task_result_command');
+
+    /** Complete a run whose command is `automatic` or `manual`. */
+    async function completeRun(
+      laptop: TestRunner,
+      resultCommandMode: 'automatic' | 'manual',
+      resultCommand = 'cat'
+    ): Promise<number> {
+      const runId = await startRun(create({ resultCommand, resultCommandMode }));
+      await sendResult(laptop, runId, { ok: true, output: OUTPUT });
+      return runId;
+    }
+
+    async function waitForCommand(runner: TestRunner): Promise<ScheduledTaskResultCommandMessage> {
+      await waitUntil(() => getCommand(runner) !== undefined);
+      return getCommand(runner)!;
+    }
+
+    function answer(
+      runner: TestRunner,
+      { requestId, runId }: ScheduledTaskResultCommandMessage,
+      fields: Partial<ScheduledTaskResultCommandDoneMessage> = {}
+    ): void {
+      runner.send({
+        type: 'scheduled_task_result_command_done',
+        requestId,
+        runId,
+        exitCode: 0,
+        output: 'ok\n',
+        error: null,
+        ...fields,
+      });
+    }
+
+    /** The titles of all notifications until now. */
+    const noticeTitles = async (): Promise<string[]> =>
+      [...(await notices()).matchAll(/"message":"tim scheduled task: ([^"]*)"/g)].map(
+        ([, title]) => title
+      );
+
+    /** A laptop that runs the commands with the real handler of `tim runner`. */
+    function connectWithHandler(): Promise<TestRunner> {
+      return server.connect(TEST_RUNNER_HOST_ID, (message, runner) => {
+        if (message.type === 'launch_request') {
+          runner.send({ type: 'launch_result', requestId: message.requestId, ok: true });
+        }
+        if (message.type === 'scheduled_task_result_command') {
+          void new RunnerResultCommandHandler({ send: runner.send }).handleResultCommand(message);
+        }
+      });
+    }
+
+    /** Put the project in a directory with its own tim config. */
+    async function useProjectDir(): Promise<string> {
+      const projectDir = path.join(tempDir, 'notes');
+      await fs.mkdir(path.join(projectDir, '.tim', 'config'), { recursive: true });
+      Bun.spawnSync(['git', 'init', '-q'], { cwd: projectDir });
+      await fs.writeFile(
+        path.join(projectDir, '.tim', 'config', 'tim.yml'),
+        JSON.stringify({ environment: { TEAM: 'blue' } })
+      );
+      setProjectHostLocation(db, {
+        projectId,
+        hostId: TEST_RUNNER_HOST_ID,
+        path: projectDir,
+        state: 'ready',
+      });
+      return projectDir;
+    }
+
+    test('an automatic command runs on the host after the result', async () => {
+      const projectDir = await useProjectDir();
+      const laptop = await connectWithHandler();
+      const runId = await completeRun(
+        laptop,
+        'automatic',
+        'cat > out; echo "$TIM_SCHEDULED_TASK_NAME/$TIM_SCHEDULED_TASK_RUN_ID/$TEAM" >> out; echo written'
+      );
+      await expect.poll(() => getState(runId)).toBe('succeeded');
+      expect(getRun(runId)).toMatchObject({
+        status: 'completed',
+        command_exit_code: 0,
+        command_output: 'written\n',
+        command_error: null,
+      });
+      const [input, values] = (await fs.readFile(path.join(projectDir, 'out'), 'utf8')).split('\n');
+      expect(JSON.parse(input)).toEqual({
+        summary: 'Two problems',
+        nothingToReport: false,
+        proposals: OUTPUT.proposals,
+      });
+      expect(values).toBe(`Daily/${runId}/blue`);
+      await expect.poll(noticeTitles, { timeout: 5_000 }).toEqual(['Daily: 1 proposal']);
+      expect(inboxTitles()).toEqual(['Daily: 1 proposal']);
+      expect(inboxChanges).toEqual([projectId, projectId]);
+    });
+
+    test('a failed command replaces the inbox item and the notification of the result', async () => {
+      await useProjectDir();
+      const laptop = await connectWithHandler();
+      const runId = await completeRun(laptop, 'automatic', 'echo "No access" >&2; exit 2');
+      await expect.poll(() => getState(runId)).toBe('failed');
+      expect(getRun(runId)).toMatchObject({
+        status: 'completed',
+        command_exit_code: 2,
+        command_output: 'No access\n',
+      });
+      expect(listScheduledTaskRunProposals(db, runId)).toMatchObject([{ state: 'pending' }]);
+      expect(listRecentInboxItems(db, { projectId })).toMatchObject([
+        {
+          pr_title: 'Daily: the result command failed',
+          summary: 'Exit code 2: No access',
+          read_at: null,
+        },
+      ]);
+      await expect
+        .poll(noticeTitles, { timeout: 5_000 })
+        .toEqual(['Daily: the result command failed']);
+    });
+
+    test('confirms the result, and handles other messages, while the command runs', async () => {
+      const laptop = await connect();
+      const runId = await completeRun(laptop, 'automatic');
+      const message = await waitForCommand(laptop);
+      expect(message).toMatchObject({ runId, command: 'cat', path: tempDir, taskName: 'Daily' });
+      expect(JSON.parse(message.input)).toMatchObject({ summary: 'Two problems' });
+      expect(getState(runId)).toBe('running');
+      expect(inboxChanges).toEqual([projectId]);
+      expect(await noticeTitles()).toEqual([]);
+
+      const second = await startRun(create());
+      await sendResult(laptop, second, { ok: true, output: OUTPUT });
+      expect(getRun(second).status).toBe('completed');
+      expect(getState(runId)).toBe('running');
+
+      answer(laptop, message);
+      await expect.poll(() => getState(runId)).toBe('succeeded');
+    });
+
+    test('an automatic command fails when the host is offline', async () => {
+      const laptop = await connect();
+      const runId = await startRun(
+        create({ resultCommand: 'cat', resultCommandMode: 'automatic' })
+      );
+      await laptop.close();
+      await runs.handleScheduledTaskMessage(TEST_RUNNER_HOST_ID, {
+        type: 'scheduled_task_result',
+        runId,
+        ok: true,
+        output: OUTPUT,
+      });
+      expect(getRun(runId)).toMatchObject({
+        status: 'completed',
+        command_exit_code: null,
+        command_error: 'The host was offline',
+      });
+      expect(inboxTitles()).toEqual(['Daily: the result command failed']);
+      expect(await noticeTitles()).toEqual(['Daily: the result command failed']);
+
+      // The user can start it later.
+      const again = await connect();
+      const started = startResultCommandManually(db, runId, remote)!;
+      answer(again, await waitForCommand(again));
+      await started.ended;
+      expect(getState(runId)).toBe('succeeded');
+    });
+
+    test('an automatic command fails when the project is not on the host any more', async () => {
+      const laptop = await connect();
+      const runId = await startRun(
+        create({ resultCommand: 'cat', resultCommandMode: 'automatic' })
+      );
+      db.run('DELETE FROM project_host_location');
+      await sendResult(laptop, runId, { ok: true, output: OUTPUT });
+      await expect.poll(() => getState(runId)).toBe('failed');
+      expect(getRun(runId).command_error).toBe('Project local/notes is not on host Laptop.');
+      expect(getCommand(laptop)).toBeUndefined();
+    });
+
+    test('a manual command runs on the host of the run, whatever the policy is', async () => {
+      const laptop = await connect();
+      const runId = await completeRun(laptop, 'manual');
+      expect(getState(runId)).toBe('not_started');
+      expect(getCommand(laptop)).toBeUndefined();
+      clearHostPolicy(db, projectId);
+
+      const first = startResultCommandManually(db, runId, remote)!;
+      expect(getState(runId)).toBe('running');
+      expect(startResultCommandManually(db, runId, remote)).toBeNull();
+      answer(laptop, await waitForCommand(laptop));
+      await first.ended;
+      expect(getRun(runId)).toMatchObject({ command_exit_code: 0, command_output: 'ok\n' });
+      await expect.poll(noticeTitles, { timeout: 5_000 }).toEqual(['Daily: 1 proposal']);
+
+      const second = startResultCommandManually(db, runId, remote)!;
+      await waitUntil(() => received(laptop, 'scheduled_task_result_command') === 2);
+      answer(laptop, getCommand(laptop)!, { exitCode: 3 });
+      await second.ended;
+      expect(getState(runId)).toBe('failed');
+      expect(await noticeTitles()).toEqual([
+        'Daily: 1 proposal',
+        'Daily: the result command failed',
+      ]);
+    });
+
+    test('a refused manual start changes nothing (AS-4, AS-8)', async () => {
+      const laptop = await connect();
+      const runId = await completeRun(laptop, 'manual');
+      const before = getRun(runId);
+      await laptop.close();
+      expect(() => startResultCommandManually(db, runId, remote)).toThrow(
+        'Host Laptop is offline.'
+      );
+      const again = await connect();
+      db.run('DELETE FROM project_host_location');
+      expect(() => startResultCommandManually(db, runId, remote)).toThrow(
+        'Project local/notes is not on host Laptop.'
+      );
+      expect(getRun(runId)).toEqual(before);
+      expect(getCommand(again)).toBeUndefined();
+    });
+
+    test('a disconnect fails the command, and a late answer changes nothing (AS-6)', async () => {
+      const first = await connect();
+      const runId = await completeRun(first, 'automatic');
+      const message = await waitForCommand(first);
+      await first.close();
+      await expect.poll(() => getState(runId)).toBe('failed');
+      const failed = getRun(runId);
+      expect(failed).toMatchObject({ command_exit_code: null, command_error: DISCONNECTED });
+      expect(inboxTitles()).toEqual(['Daily: the result command failed']);
+
+      const second = await connect();
+      answer(second, message);
+      second.send({ type: 'ping', sentAt: 1 });
+      await waitUntil(() => received(second, 'pong') === 1);
+      expect(getRun(runId)).toEqual(failed);
+      expect(getCommand(second)).toBeUndefined();
+    });
+
+    test('a command from before a restart of the server is lost', async () => {
+      const laptop = await connect();
+      const runId = await completeRun(laptop, 'manual');
+      startScheduledTaskResultCommand(db, runId, 11);
+      now = new Date();
+      await new ScheduledTaskRunner(db, {
+        spawn,
+        remote,
+        now: () => now,
+        isProcessAlive: () => false,
+      }).tick();
+      expect(getState(runId)).toBe('failed');
+      expect(getRun(runId).command_error).toContain('stopped before the command ended');
+      expect(inboxTitles()).toEqual(['Daily: the result command failed']);
+    });
+
+    test('the command of a server run stays on the server (AS-9)', async () => {
+      const laptop = await connect();
+      clearHostPolicy(db, projectId);
+      const projectDir = await useProjectDir();
+      recordWorkspace(db, { projectId, workspacePath: projectDir, workspaceType: 'primary' });
+      const runId = await startRun(create({ resultCommand: 'pwd', resultCommandMode: 'manual' }));
+      completeScheduledTaskRun(db, runId, {
+        summary: 'Done',
+        nothingToReport: false,
+        proposals: [],
+      });
+      await startResultCommandManually(db, runId, remote)!.ended;
+      expect(getRun(runId)).toMatchObject({
+        host_id: null,
+        command_exit_code: 0,
+        command_output: `${projectDir}\n`,
+      });
+      expect(getCommand(laptop)).toBeUndefined();
+    });
   });
 });

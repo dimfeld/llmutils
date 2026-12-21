@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '$lib/server/remote_launch.js';
+import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
 import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
 import { SessionManager } from '$lib/server/session_manager.js';
@@ -35,10 +36,11 @@ export interface TestRunner {
   close: () => Promise<void>;
 }
 
-/** A real hub, launch client, and WebSocket server on port 0. The server host is `server-node`. */
+/** A real hub, launch client, result command client, and WebSocket server on port 0. The server host is `server-node`. */
 export class RunnerTestServer {
   readonly hub: RunnerHub;
   readonly client: RemoteLaunchClient;
+  readonly resultCommandClient: RemoteResultCommandClient;
   /** The host of each change that the runner HTTP API made. */
   readonly apiHostUpdates: string[] = [];
   private readonly manager: SessionManager;
@@ -48,7 +50,7 @@ export class RunnerTestServer {
 
   constructor(
     private readonly db: Database,
-    options: RemoteLaunchClientOptions = {}
+    options: RemoteLaunchClientOptions & { resultCommandTimeoutMs?: number } = {}
   ) {
     this.manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
     this.hub = new RunnerHub(db, {
@@ -56,6 +58,10 @@ export class RunnerTestServer {
     });
     this.client = new RemoteLaunchClient(this.hub, options);
     this.hub.setLaunchHandler(this.client);
+    this.resultCommandClient = new RemoteResultCommandClient(this.hub, {
+      timeoutMs: options.resultCommandTimeoutMs,
+    });
+    this.hub.setResultCommandHandler(this.resultCommandClient);
     this.hub.start();
     const previousPort = process.env.TIM_WS_PORT;
     process.env.TIM_WS_PORT = '0';

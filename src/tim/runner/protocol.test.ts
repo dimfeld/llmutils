@@ -308,6 +308,44 @@ describe('runner protocol', () => {
     }
   });
 
+  test('parses the result command messages of scheduled tasks', () => {
+    const command = {
+      type: 'scheduled_task_result_command',
+      requestId: 'r1',
+      runId: 5,
+      command: 'cat',
+      input: '{}\n',
+      path: '/home/me/notes',
+      taskName: 'Daily',
+    };
+    expect(parseServerToRunnerMessage(JSON.stringify(command))).toEqual({
+      kind: 'message',
+      message: command,
+    });
+    const done = {
+      type: 'scheduled_task_result_command_done',
+      requestId: 'r1',
+      runId: 5,
+      exitCode: 0,
+      output: 'ok',
+      error: null,
+    };
+    for (const message of [done, { ...done, exitCode: null, output: '', error: 'Too long' }]) {
+      expect(parseRunnerToServerMessage(JSON.stringify(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+    for (const change of [{ requestId: undefined }, { path: undefined }, { command: '' }]) {
+      const message = JSON.stringify({ ...command, ...change });
+      expect(parseServerToRunnerMessage(message).kind).toBe('invalid');
+    }
+    for (const change of [{ requestId: '' }, { exitCode: undefined }, { runId: 0 }]) {
+      const message = JSON.stringify({ ...done, ...change });
+      expect(parseRunnerToServerMessage(message).kind).toBe('invalid');
+    }
+  });
+
   test('relay messages are unknown in the wrong direction', () => {
     expect(parseServerToRunnerMessage('{"type":"session_frame"}')).toEqual({
       kind: 'unknown',

@@ -48,6 +48,7 @@ import {
   setSessionDiscoveryClient,
   setRemoteSessionRelay,
   setRemoteLaunchClient,
+  setRemoteResultCommandClient,
   setDailyDigestScheduler,
   setAutoRunScheduler,
   setPrShepherdMonitor,
@@ -71,6 +72,7 @@ import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
 import { RemoteLaunchClient } from '$lib/server/remote_launch.js';
+import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
 import { isWebhookPollingEnabled, startWebhookPoller } from '$lib/server/webhook_poller.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
 import { startOperationLogPruner } from '$tim/sync/retention.js';
@@ -302,21 +304,28 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
   hub.setSessionHandler(relay);
   const launchClient = new RemoteLaunchClient(hub);
   hub.setLaunchHandler(launchClient);
+  const resultCommandClient = new RemoteResultCommandClient(hub);
+  hub.setResultCommandHandler(resultCommandClient);
   hub.setScheduledTaskHandler(
-    new RemoteScheduledTaskRuns(db, hub, {
-      onInboxChange: (projectId) => {
-        try {
-          getSessionManager().emitInboxUpdate([projectId]);
-        } catch {
-          // The session manager may not be initialized yet.
-        }
-      },
-    })
+    new RemoteScheduledTaskRuns(
+      db,
+      { hub, resultCommandClient },
+      {
+        onInboxChange: (projectId) => {
+          try {
+            getSessionManager().emitInboxUpdate([projectId]);
+          } catch {
+            // The session manager may not be initialized yet.
+          }
+        },
+      }
+    )
   );
   hub.start();
   setRunnerHub(hub);
   setRemoteSessionRelay(relay);
   setRemoteLaunchClient(launchClient);
+  setRemoteResultCommandClient(resultCommandClient);
   return true;
 }
 
@@ -570,6 +579,7 @@ export const init: ServerInit = async () => {
       setRunnerHub(null);
       setRemoteSessionRelay(null);
       setRemoteLaunchClient(null);
+      setRemoteResultCommandClient(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

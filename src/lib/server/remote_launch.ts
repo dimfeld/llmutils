@@ -2,22 +2,19 @@ import type { LaunchSpec } from '$tim/launch/launch_request.js';
 import type { ListDirectoriesResult } from '$tim/launch/list_directories.js';
 import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 import type {
-  CloneRepositoryMessage,
   CloneResultMessage,
   DirectoryInfoMessage,
   DirectoryListMessage,
-  InspectDirectoryMessage,
   LaunchResultMessage,
-  ListDirectoriesMessage,
 } from '$tim/runner/protocol.js';
 
+import { HOST_REMOVED_ERROR, HostRequests } from './host_requests.js';
 import type { RunnerHub, RunnerLaunchMessage, RunnerLaunchResponseHandler } from './runner_hub.js';
 
 const DEFAULT_LAUNCH_TIMEOUT_MS = 60_000;
 const DEFAULT_DIRECTORY_LIST_TIMEOUT_MS = 5_000;
 const DEFAULT_DIRECTORY_INFO_TIMEOUT_MS = 10_000;
 const DEFAULT_CLONE_TIMEOUT_MS = 10 * 60_000;
-const HOST_REMOVED_ERROR = 'The host was removed or its token was revoked.';
 
 export const LAUNCH_TIMEOUT_ERROR =
   'The host did not answer the launch request. The chat may have started on the host.';
@@ -42,33 +39,9 @@ export type RemoteDirectoryInfoResult =
 
 export type RemoteCloneResult = { ok: true; path: string } | { ok: false; error: string };
 
-type RequestMessage = ListDirectoriesMessage | InspectDirectoryMessage | CloneRepositoryMessage;
-type AnswerMessage = DirectoryListMessage | DirectoryInfoMessage | CloneResultMessage;
-
-/** The answer of the host, or the reason why there is none. */
-type RequestOutcome<T extends AnswerMessage> =
-  | { answered: true; message: T }
-  | { answered: false; error: string };
-
 /** The runner starts only one process for each ID. */
 function getLaunchRequestId(spec: LaunchSpec): string {
   return spec.kind === 'chat' ? spec.chatId : `scheduled-task-run-${spec.runId}`;
-}
-
-/** A request that is sent only one time. It fails when the connection closes. */
-interface PendingRequest {
-  hostId: string;
-  answerType: AnswerMessage['type'];
-  disconnectError: string;
-  timer: ReturnType<typeof setTimeout>;
-  resolve: (outcome: RequestOutcome<AnswerMessage>) => void;
-}
-
-interface RequestOptions<T extends AnswerMessage> {
-  answerType: T['type'];
-  timeoutMs: number;
-  timeoutError: string;
-  disconnectError: string;
 }
 
 export interface RemoteLaunchClientOptions {
@@ -91,7 +64,7 @@ export interface RemoteLaunchClientOptions {
  */
 export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
   private readonly pendingLaunches = new Map<string, PendingLaunch>();
-  private readonly pendingRequests = new Map<string, PendingRequest>();
+  private readonly requests: HostRequests;
   private readonly launchTimeoutMs: number;
   private readonly directoryListTimeoutMs: number;
   private readonly directoryInfoTimeoutMs: number;
@@ -101,6 +74,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     private readonly hub: RunnerHub,
     options: RemoteLaunchClientOptions = {}
   ) {
+    this.requests = new HostRequests(hub);
     this.launchTimeoutMs = options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS;
     this.directoryListTimeoutMs =
       options.directoryListTimeoutMs ?? DEFAULT_DIRECTORY_LIST_TIMEOUT_MS;
@@ -138,7 +112,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
 
   /** Asks a runner host for the subdirectories that match a partial path. */
   async requestDirectoryList(hostId: string, path: string): Promise<ListDirectoriesResult> {
-    const outcome = await this.sendRequest<DirectoryListMessage>(
+    const outcome = await this.requests.send<DirectoryListMessage>(
       hostId,
       { type: 'list_directories', requestId: crypto.randomUUID(), path },
       {
@@ -160,7 +134,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     hostId: string,
     request: { path: string; create?: boolean }
   ): Promise<RemoteDirectoryInfoResult> {
-    const outcome = await this.sendRequest<DirectoryInfoMessage>(
+    const outcome = await this.requests.send<DirectoryInfoMessage>(
       hostId,
       {
         type: 'inspect_directory',
@@ -199,7 +173,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     hostId: string,
     request: { url: string; targetPath?: string }
   ): Promise<RemoteCloneResult> {
-    const outcome = await this.sendRequest<CloneResultMessage>(
+    const outcome = await this.requests.send<CloneResultMessage>(
       hostId,
       {
         type: 'clone_repository',
@@ -230,7 +204,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
       case 'directory_list':
       case 'directory_info':
       case 'clone_result':
-        this.handleAnswer(hostId, message);
+        this.requests.handleAnswer(hostId, message);
         return;
     }
   }
@@ -238,7 +212,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
   handleHostReady(hostId: string): void {
     // These requests were sent on an older connection, so no answer can arrive. When a new
     // connection replaces an old one, the hub does not call `handleHostDisconnected()`.
-    this.failRequests(hostId);
+    this.requests.failAll(hostId);
     for (const [requestId, pending] of this.pendingLaunches) {
       if (pending.hostId === hostId) {
         this.sendLaunch(requestId, hostId, pending.spec);
@@ -248,7 +222,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
 
   handleHostDisconnected(hostId: string): void {
     // Launches stay pending and are sent again when the host is ready again.
-    this.failRequests(hostId);
+    this.requests.failAll(hostId);
   }
 
   handleHostRemoved(hostId: string): void {
@@ -259,7 +233,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
         pending.resolve({ ok: false, error: HOST_REMOVED_ERROR });
       }
     }
-    this.failRequests(hostId, HOST_REMOVED_ERROR);
+    this.requests.failAll(hostId, HOST_REMOVED_ERROR);
   }
 
   private sendLaunch(requestId: string, hostId: string, spec: LaunchSpec): void {
@@ -284,58 +258,6 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
           `The host could not start the ${pending.spec.kind === 'chat' ? 'chat' : 'run'}.`,
         ...cwd,
       });
-    }
-  }
-
-  private sendRequest<T extends AnswerMessage>(
-    hostId: string,
-    request: RequestMessage,
-    options: RequestOptions<T>
-  ): Promise<RequestOutcome<T>> {
-    const { requestId } = request;
-    return new Promise((resolve) => {
-      const timer = setTimeout(
-        () => this.settleRequest(requestId, { answered: false, error: options.timeoutError }),
-        options.timeoutMs
-      );
-      this.pendingRequests.set(requestId, {
-        hostId,
-        answerType: options.answerType,
-        disconnectError: options.disconnectError,
-        timer,
-        // `handleAnswer()` checks the type of the answer.
-        resolve: resolve as PendingRequest['resolve'],
-      });
-      if (!this.hub.sendToHost(hostId, request)) {
-        this.settleRequest(requestId, { answered: false, error: 'The host is not connected.' });
-      }
-    });
-  }
-
-  private handleAnswer(hostId: string, message: AnswerMessage): void {
-    const pending = this.pendingRequests.get(message.requestId);
-    if (pending?.hostId === hostId && pending.answerType === message.type) {
-      this.settleRequest(message.requestId, { answered: true, message });
-    }
-  }
-
-  private settleRequest(requestId: string, outcome: RequestOutcome<AnswerMessage>): void {
-    const pending = this.pendingRequests.get(requestId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.pendingRequests.delete(requestId);
-    pending.resolve(outcome);
-  }
-
-  /** Fails the pending requests of a host. The default error is the disconnect error of each. */
-  private failRequests(hostId: string, error?: string): void {
-    for (const [requestId, pending] of this.pendingRequests) {
-      if (pending.hostId === hostId) {
-        this.settleRequest(requestId, {
-          answered: false,
-          error: error ?? pending.disconnectError,
-        });
-      }
     }
   }
 }

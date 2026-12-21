@@ -22,9 +22,11 @@ import {
 import { recordWorkspace } from '../db/workspace.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
 import {
+  executeResultCommand,
   RESULT_COMMAND_OUTPUT_LIMIT,
   runResultCommand,
   runResultCommandManually,
+  type ResultCommandInput,
   type ResultCommandOptions,
 } from './result_command.js';
 import { addScheduledTask, changeScheduledTask } from './service.js';
@@ -204,6 +206,74 @@ describe('result command', () => {
       status: 'error',
       message: 'tim scheduled task: Find work: the result command failed',
       errorMessage: 'Exit code 4',
+    });
+  });
+
+  describe('without the scheduled task tables', () => {
+    const execute = (
+      command: string,
+      input: Partial<ResultCommandInput> = {},
+      options?: ResultCommandOptions
+    ): ReturnType<typeof executeResultCommand> =>
+      executeResultCommand(
+        {
+          command,
+          cwd: primaryDir,
+          input: 'the input\n',
+          taskName: 'Daily',
+          runId: 7,
+          config: { environment: { TEAM: 'blue' } } as unknown as TimConfig,
+          ...input,
+        },
+        options
+      );
+
+    test('gives the input, the environment, and the exit code', async () => {
+      const command =
+        'cat; pwd; echo "$TIM_SCHEDULED_TASK_NAME/$TIM_SCHEDULED_TASK_RUN_ID/$TEAM"; exit 3';
+      expect(await execute(command).ended).toEqual({
+        exitCode: 3,
+        output: `the input\n${primaryDir}\nDaily/7/blue\n`,
+        error: null,
+      });
+    });
+
+    test('keeps only the end of a long output', async () => {
+      const { ended } = execute(
+        `head -c ${RESULT_COMMAND_OUTPUT_LIMIT * 2} /dev/zero | tr '\\0' a; echo END`
+      );
+      const { output } = await ended;
+      expect(output).toHaveLength(RESULT_COMMAND_OUTPUT_LIMIT);
+      expect(output.endsWith('aEND\n')).toBe(true);
+    });
+
+    test('stops at the time limit, and gives a missing directory as an error', async () => {
+      const limits = { timeLimitMs: 200, killDelayMs: 200 };
+      expect(await execute('echo begin; sleep 60', {}, limits).ended).toEqual({
+        exitCode: null,
+        output: 'begin\n',
+        error: 'The command did not end in 0.2 seconds, so tim stopped it',
+      });
+      expect(await execute('true', { cwd: path.join(tempDir, 'missing') }).ended).toEqual({
+        exitCode: null,
+        output: '',
+        error: expect.stringContaining('The command could not start: '),
+      });
+    });
+
+    test('the caller can stop the command, also before it starts', async () => {
+      const active = execute('echo begin; sleep 60; echo end');
+      await expect.poll(() => active.output).toBe('begin\n');
+      active.kill('SIGTERM');
+      const { exitCode, output } = await active.ended;
+      expect(exitCode).not.toBe(0);
+      expect(output).toBe('begin\n');
+
+      // This command loads its config first.
+      const waiting = execute('touch started', { config: undefined });
+      waiting.kill('SIGTERM');
+      expect((await waiting.ended).error).toContain('stopped before the command started');
+      await expect(fs.stat(path.join(primaryDir, 'started'))).rejects.toThrow('ENOENT');
     });
   });
 

@@ -23,9 +23,8 @@ import { getProjectById } from '$tim/db/project.js';
 import { isProcessAlive } from '$tim/db/workspace_lock.js';
 import { buildScheduledTaskAgentInput } from '$tim/scheduled_tasks/agent_input.js';
 import {
-  RESULT_COMMAND_KILL_DELAY_MS,
+  MAX_COMMAND_DURATION_MS,
   RESULT_COMMAND_LOST_ERROR,
-  RESULT_COMMAND_TIME_LIMIT_MS,
   runResultCommandManually,
 } from '$tim/scheduled_tasks/result_command.js';
 import {
@@ -49,15 +48,20 @@ import {
 } from './periodic_runner.js';
 import { spawnScheduledTaskRunProcess, type SpawnTargetProcessResult } from './plan_actions.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
-import type { RunnerHub } from './runner_hub.js';
-import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
+import {
+  resolveRunCommandTarget,
+  runResultCommandOnHostManually,
+  type ResultCommandRemote,
+} from './scheduled_task_remote_command.js';
+import {
+  getRemoteLaunchClient,
+  getRemoteResultCommandClient,
+  getRunnerHub,
+} from './session_context.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RUN_DURATION_MS = 2 * 60 * 60 * 1000;
 const MAX_APPLY_DURATION_MS = 5 * 60 * 1000;
-/** After this time, the process that ran the result command is gone, also when its ID is in use. */
-const MAX_COMMAND_DURATION_MS =
-  RESULT_COMMAND_TIME_LIMIT_MS + RESULT_COMMAND_KILL_DELAY_MS + 60_000;
 const RUN_RETENTION_MS = 90 * DAY_MS;
 
 export type ScheduledTaskSpawn = (
@@ -73,9 +77,7 @@ export type StartScheduledTaskResult =
   /** The host of the policy cannot start the run now. `message` is for the user. */
   | { status: 'host_unavailable'; code: LaunchHostErrorCode; message: string };
 
-/** The connection to the runner hosts. Null before the server created it. */
-export interface ScheduledTaskRemote {
-  hub: RunnerHub | null;
+export interface ScheduledTaskRemote extends ResultCommandRemote {
   remoteLaunchClient: RemoteLaunchClient | null;
 }
 
@@ -86,7 +88,11 @@ interface StartRunDependencies {
 }
 
 function getCurrentRemote(): ScheduledTaskRemote {
-  return { hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() };
+  return {
+    hub: getRunnerHub(),
+    remoteLaunchClient: getRemoteLaunchClient(),
+    resultCommandClient: getRemoteResultCommandClient(),
+  };
 }
 
 function selectRunHost(
@@ -190,31 +196,30 @@ export async function startScheduledTaskManually(
   return startRun(db, scheduledTask, { reason: 'manual' }, { spawn, remote });
 }
 
-export const REMOTE_RESULT_COMMAND_ERROR =
-  'Result commands of runs on a runner host are not supported yet.';
-
-export class RemoteResultCommandError extends Error {
-  constructor() {
-    super(REMOTE_RESULT_COMMAND_ERROR);
-    this.name = 'RemoteResultCommandError';
-  }
-}
-
 /**
- * Start the result command of a completed run for the user, also when it ran before. The command
- * runs in this process. Returns null when it cannot start now, because it is running or because the
- * run has no result or no command. `ended` resolves after its result is stored. Throws
- * `RemoteResultCommandError` for a run on a runner host.
+ * Start the result command of a completed run for the user, also when it ran before. The command of
+ * a run on a runner host runs on that host, and all others run in this process. Returns null when it
+ * cannot start now, because it is running or because the run has no result or no command. `ended`
+ * resolves after its result is stored. Throws `LaunchHostError`, and changes nothing, when the host
+ * of the run cannot run the command.
  */
 export function startResultCommandManually(
   db: Database,
-  runId: number
+  runId: number,
+  remote: ResultCommandRemote = getCurrentRemote()
 ): { ended: Promise<void> } | null {
-  if (getScheduledTaskRun(db, runId)?.host_id) {
-    throw new RemoteResultCommandError();
+  const currentRun = getScheduledTaskRun(db, runId);
+  const isRemote = currentRun !== null && currentRun.host_id !== null;
+  if (isRemote) {
+    resolveRunCommandTarget(db, remote.hub, currentRun);
   }
   const run = startScheduledTaskResultCommand(db, runId, process.pid);
-  return run && { ended: runResultCommandManually(db, run) };
+  if (!run) return null;
+  return {
+    ended: isRemote
+      ? runResultCommandOnHostManually(db, remote, run)
+      : runResultCommandManually(db, run),
+  };
 }
 
 export interface ScheduledTaskRunnerOptions extends PeriodicRunnerOptions {
