@@ -62,6 +62,7 @@ import {
 } from './epic_tips.js';
 import { mergeProofResults } from './merge_results.js';
 import { loadWorkspaceProofDisplay } from './display.js';
+import { getOpenFollowUpItems } from '../plans/plan_checklist.js';
 import { getProofDisplayResult, getProofOverallResult } from './outcome.js';
 import {
   buildProofPrompt,
@@ -620,7 +621,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     artifactsDir,
     goal: plan.goal ?? '',
     details: planDetails,
-    tasks: plan.tasks ?? [],
+    openFollowUpItems: getOpenFollowUpItems(plan),
     scenarios: planScenarios,
     earlierAddedScenarios: (earlierRun?.result.scenarios ?? []).filter(
       (scenario) => scenario.source === 'added'

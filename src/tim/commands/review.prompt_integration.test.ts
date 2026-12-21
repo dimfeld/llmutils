@@ -8,8 +8,6 @@ import {
   buildReviewPrompt,
   formatPreviousReviewContext,
   formatReviewIssueForPrompt,
-  getResolvedTaskIndexesForScope,
-  resolveReviewTaskScope,
 } from './review.js';
 import { REVIEW_SEVERITY_GUIDANCE, REVIEW_DUPLICATION_GUIDANCE } from '../review_severity.js';
 
@@ -269,24 +267,6 @@ describe('buildReviewPrompt previously dispositioned findings', () => {
     expect(prompt).toContain('Rejection reason: Not applicable here');
   });
 
-  test('still appears when the review is scoped via resolveReviewTaskScope (--task-index)', () => {
-    const planWithRejectionAndTasks: PlanSchema = {
-      ...minimalPlan,
-      tasks: [
-        { title: 'Task One', done: false },
-        { title: 'Task Two', done: false },
-      ],
-      reviewIssues: [{ ...sampleIssues[0], rejected: true, rejectedReason: 'Already addressed' }],
-    };
-
-    const scope = resolveReviewTaskScope(planWithRejectionAndTasks, { taskIndex: ['1'] });
-    expect(scope.isScoped).toBe(true);
-
-    const prompt = buildReviewPrompt(scope.planData, minimalDiff);
-    expect(prompt).toContain('# Previously Dispositioned Findings');
-    expect(prompt).toContain('Rejection reason: Already addressed');
-  });
-
   test('coexists with --input/--input-file additional context', () => {
     const planWithRejection: PlanSchema = {
       ...minimalPlan,
@@ -358,13 +338,7 @@ describe('formatPreviousReviewContext', () => {
     expect(context).toContain('fixed or intentionally ignored');
   });
 
-  test('includes scope note when provided', () => {
-    const context = formatPreviousReviewContext('abc123', sampleIssues, 'Tasks 1, 3');
-    expect(context).toContain('Tasks 1, 3');
-    expect(context).toContain('same scoped tasks');
-  });
-
-  test('says full plan when no scope note', () => {
+  test('says the prior review covered the full plan', () => {
     const context = formatPreviousReviewContext('abc123', sampleIssues);
     expect(context).toContain('full plan');
   });
@@ -376,39 +350,9 @@ describe('formatPreviousReviewContext', () => {
   });
 });
 
-describe('getResolvedTaskIndexesForScope', () => {
-  test('returns undefined when not scoped', () => {
-    const result = getResolvedTaskIndexesForScope(minimalPlan, false);
-    expect(result).toBeUndefined();
-  });
-
-  test('extracts originalIndex from scoped tasks', () => {
-    const scopedPlan: PlanSchema = {
-      ...minimalPlan,
-      tasks: [
-        { title: 'Task Two', done: false, originalIndex: 2 } as any,
-        { title: 'Task Five', done: false, originalIndex: 5 } as any,
-      ],
-    };
-    const result = getResolvedTaskIndexesForScope(scopedPlan, true);
-    expect(result).toEqual([2, 5]);
-  });
-
-  test('returns undefined when scoped but tasks have no originalIndex', () => {
-    const result = getResolvedTaskIndexesForScope(minimalPlan, true);
-    expect(result).toBeUndefined();
-  });
-
-  test('returns undefined when scoped but tasks array is empty', () => {
-    const emptyPlan: PlanSchema = { ...minimalPlan, tasks: [] };
-    const result = getResolvedTaskIndexesForScope(emptyPlan, true);
-    expect(result).toBeUndefined();
-  });
-});
-
 describe('buildReviewPrompt with additionalContext (previous review cache)', () => {
   test('includes previous review context when additionalContext is provided', () => {
-    const previousContext = formatPreviousReviewContext('abc123def', sampleIssues, 'Tasks 1, 2');
+    const previousContext = formatPreviousReviewContext('abc123def', sampleIssues);
 
     const prompt = buildReviewPrompt(
       minimalPlan,
@@ -417,7 +361,6 @@ describe('buildReviewPrompt with additionalContext (previous review cache)', () 
       false,
       [],
       [],
-      undefined,
       undefined,
       previousContext
     );
@@ -465,7 +408,6 @@ describe('buildReviewPrompt with additionalContext (previous review cache)', () 
       [],
       [],
       undefined,
-      undefined,
       previousContext
     );
 
@@ -488,9 +430,7 @@ describe('buildReviewPrompt with additionalContext (previous review cache)', () 
       [],
       [],
       undefined, // customInstructions
-      undefined, // taskScopeNote
       previousContext, // additionalContext
-      undefined, // remainingTasks
       'The fixer applied changes to resolve the issues.' // previousReviewResponse
     );
 
@@ -502,25 +442,5 @@ describe('buildReviewPrompt with additionalContext (previous review cache)', () 
     const additionalIdx = prompt.indexOf('Previous Review Results');
     const fixerIdx = prompt.indexOf('# Previous Fixer Response');
     expect(additionalIdx).toBeLessThan(fixerIdx);
-  });
-
-  test('previous review context coexists with task scope note', () => {
-    const previousContext = formatPreviousReviewContext('sha-scoped', sampleIssues, 'Tasks 1, 3');
-
-    const prompt = buildReviewPrompt(
-      minimalPlan,
-      minimalDiff,
-      false,
-      false,
-      [],
-      [],
-      undefined,
-      'Reviewing tasks 1, 3 only',
-      previousContext
-    );
-
-    expect(prompt).toContain('Review Scope:** Reviewing tasks 1, 3 only');
-    expect(prompt).toContain('Previous Review Results');
-    expect(prompt).toContain('same scoped tasks: Tasks 1, 3');
   });
 });

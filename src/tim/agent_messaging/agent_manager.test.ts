@@ -2669,7 +2669,7 @@ describe('provider-neutral launch contracts and test fakes', () => {
         });
         expect(prepared.plan.id).toBe(planId);
         expect(prepared.config.resolvedConfigPath).toBe(configPath);
-        expect(prepared.prompt).toContain('Open follow-up items in this plan:');
+        expect(prepared.prompt).toContain('Open follow-up items:');
         expect(prepared.prompt).toContain('- Prepare the open item');
         expect(prepared.prompt).toContain('This item is still open.');
         expect(prepared.prompt).toContain(initialMessage);

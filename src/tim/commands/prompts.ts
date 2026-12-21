@@ -23,8 +23,6 @@ type PromptCommandOptions = {
   latest?: boolean;
   allowMultiplePlans?: boolean;
   // Review-specific options
-  taskIndex?: string | string[];
-  taskTitle?: string | string[];
   instructions?: string;
   instructionsFile?: string;
   focus?: string;
@@ -55,8 +53,6 @@ type PromptDefinition = {
       plan?: string;
       allowMultiplePlans?: unknown;
       // Review-specific options
-      taskIndex?: string | string[];
-      taskTitle?: string | string[];
       instructions?: string;
       instructionsFile?: string;
       focus?: string;
@@ -112,8 +108,6 @@ const PROMPT_DEFINITIONS: PromptDefinition[] = [
       return await buildReviewPromptFromOptions(
         reviewPlanId,
         {
-          taskIndex: args.taskIndex,
-          taskTitle: args.taskTitle,
           instructions: args.instructions,
           instructionsFile: args.instructionsFile,
           focus: args.focus,
@@ -234,8 +228,6 @@ export async function buildPromptText(
     plan?: string;
     allowMultiplePlans?: boolean;
     // Review-specific options
-    taskIndex?: string | string[];
-    taskTitle?: string | string[];
     instructions?: string;
     instructionsFile?: string;
     focus?: string;
@@ -262,8 +254,6 @@ export async function buildPromptText(
     {
       plan,
       allowMultiplePlans,
-      taskIndex: args.taskIndex,
-      taskTitle: args.taskTitle,
       instructions: args.instructions,
       instructionsFile: args.instructionsFile,
       focus: args.focus,
@@ -351,8 +341,6 @@ export async function handlePromptsCommand(
     {
       plan,
       allowMultiplePlans: options.allowMultiplePlans ?? true,
-      taskIndex: options.taskIndex,
-      taskTitle: options.taskTitle,
       instructions: options.instructions,
       instructionsFile: options.instructionsFile,
       focus: options.focus,

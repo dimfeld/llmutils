@@ -30,11 +30,6 @@ import { sendNotification } from '../notifications.js';
 import { planSchema, type PlanSchema } from '../planSchema.js';
 import { isBlockingSeverity, REVIEW_SEVERITY_LEVELS } from '../review_severity.js';
 import {
-  normalizeTaskFilterInput,
-  resolveTaskIndexes,
-  type IndexedPlanTask,
-} from '../plans/task_scope.js';
-import {
   PR_REVIEW_THREAD_TITLE_PREFIX,
   REVIEW_FEEDBACK_TITLE_PREFIX,
 } from '../plans/review_follow_up_title.js';
@@ -91,6 +86,11 @@ import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { loadProofReviewContext } from '../proof/review_context.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
+import {
+  formatPlanChecklistForPrompt,
+  getAcceptanceChecklist,
+  getOpenFollowUpItems,
+} from '../plans/plan_checklist.js';
 import {
   buildStandaloneSimplificationReviewPrompt,
   type PlanReviewMetadata,
@@ -1046,8 +1046,6 @@ export interface ReviewCommandOptions {
   createCleanupPlan?: boolean;
   cleanupPriority?: CleanupPlanOptions['priority'];
   cleanupAssign?: string;
-  taskIndex?: string | string[];
-  taskTitle?: string | string[];
   instructions?: string;
   instructionsFile?: string;
   input?: string;
@@ -1086,8 +1084,6 @@ const PLANLESS_REVIEW_REJECTED_OPTIONS: Array<{
     rejectWhen: (options) => options.saveIssues === true,
   },
   { key: 'issues', flag: '--issues', rejectWhen: (options) => options.issues === true },
-  { key: 'taskIndex', flag: '--task-index', rejectWhen: (options) => options.taskIndex != null },
-  { key: 'taskTitle', flag: '--task-title', rejectWhen: (options) => options.taskTitle != null },
   {
     key: 'createCleanupPlan',
     flag: '--create-cleanup-plan',
@@ -1135,14 +1131,8 @@ function validateStructuralReviewOptions(options: ReviewCommandOptions): void {
   if (options.structuralOnly && options.includeStructural) {
     throw new Error('--structural-only and --include-structural are mutually exclusive.');
   }
-  if (options.includeStructural && (options.taskIndex != null || options.taskTitle != null)) {
-    throw new Error('--include-structural requires a full-plan review without task scope.');
-  }
   if (!options.structuralOnly) {
     return;
-  }
-  if (options.taskIndex != null || options.taskTitle != null) {
-    throw new Error('--structural-only requires a full-plan review without task scope.');
   }
   if (options.since != null) {
     throw new Error('--structural-only cannot be combined with --since.');
@@ -1899,7 +1889,6 @@ async function handleReviewIssueActions(params: {
   reviewResult: ReviewResult;
   reviewExecutorName: ReviewExecutorName | null;
   planData: PlanSchema;
-  scopedPlanData: PlanSchema;
   diffResult: DiffResult;
   planRefForWrite: number;
   planFileForWrite: string;
@@ -1907,8 +1896,6 @@ async function handleReviewIssueActions(params: {
   options: ReviewCommandOptions;
   isInteractiveEnv: boolean;
   isPrintMode: boolean;
-  taskScopeNote?: string;
-  isScoped: boolean;
   sharedExecutorOptions: ExecutorCommonOptions;
   config: TimConfig;
   globalOpts: any;
@@ -1919,7 +1906,6 @@ async function handleReviewIssueActions(params: {
     reviewResult,
     reviewExecutorName,
     planData,
-    scopedPlanData,
     diffResult,
     planRefForWrite,
     planFileForWrite,
@@ -1927,8 +1913,6 @@ async function handleReviewIssueActions(params: {
     options,
     isInteractiveEnv,
     isPrintMode,
-    taskScopeNote,
-    isScoped,
     sharedExecutorOptions,
     config,
     globalOpts,
@@ -2111,13 +2095,9 @@ async function handleReviewIssueActions(params: {
       message: 'Creating cleanup plan',
     });
 
-    const cleanupScopeNote =
-      isScoped && taskScopeNote ? taskScopeNote.replace('review', 'cleanup plan') : undefined;
     const cleanupOptions: CleanupPlanOptions = {
       priority: options.cleanupPriority || 'medium',
       assign: options.cleanupAssign,
-      scopeNote: cleanupScopeNote,
-      scopedPlan: isScoped ? scopedPlanData : undefined,
     };
 
     const cleanupResult = await createCleanupPlan(
@@ -2147,12 +2127,7 @@ async function handleReviewIssueActions(params: {
       message: 'Executing autofix',
     });
 
-    const autofixPrompt = buildAutofixPrompt(
-      scopedPlanData,
-      reviewResult,
-      diffResult,
-      selectedIssues
-    );
+    const autofixPrompt = buildAutofixPrompt(planData, reviewResult, diffResult, selectedIssues);
     const executorName = autofixExecutorName ?? reviewExecutorName;
     if (!executorName) {
       throw new Error('No executor available for autofix.');
@@ -2592,7 +2567,6 @@ export async function handleReviewCommand(
             planFilePath: '',
             baseBranch: planlessContext.baseBranch,
             changedFiles: planlessContext.diffResult.changedFiles,
-            isTaskScoped: false,
           };
 
           const runReviewCall = () =>
@@ -2789,16 +2763,6 @@ export async function handleReviewCommand(
         });
       };
 
-      const {
-        planData: scopedPlanData,
-        taskScopeNote,
-        isScoped,
-        remainingTasks,
-      } = resolveReviewTaskScope(planData, {
-        taskIndex: options.taskIndex,
-        taskTitle: options.taskTitle,
-      });
-      const resolvedTaskIndexes = getResolvedTaskIndexesForScope(scopedPlanData, isScoped);
       if (!options.issues && (context.noChangesDetected || !diffResult.hasChanges)) {
         reviewLog(chalk.yellow(formatNoReviewChangesMessage(options, diffResult.baseBranch)));
         skipNotification = true;
@@ -2844,7 +2808,7 @@ export async function handleReviewCommand(
         const executablePlanFile = await getExecutablePlanFile();
         notifyPlanFile = executablePlanFile;
         const savedReviewResult = createReviewResultFromSavedIssues(
-          scopedPlanData,
+          planData,
           diffResult,
           openSavedIssues
         );
@@ -2855,7 +2819,6 @@ export async function handleReviewCommand(
             options.executor ?? config.defaultExecutor
           ),
           planData,
-          scopedPlanData,
           diffResult,
           planRefForWrite: contextPlanId,
           planFileForWrite: contextPlanFile,
@@ -2863,8 +2826,6 @@ export async function handleReviewCommand(
           options,
           isInteractiveEnv,
           isPrintMode,
-          taskScopeNote,
-          isScoped,
           sharedExecutorOptions,
           config,
           globalOpts,
@@ -2885,25 +2846,17 @@ export async function handleReviewCommand(
         : undefined;
       const reviewResultsContext = options.structuralOnly
         ? undefined
-        : await loadReviewResultsContext(
-            gitRoot,
-            config,
-            planData,
-            resolvedTaskIndexes,
-            taskScopeNote
-          );
+        : await loadReviewResultsContext(gitRoot, config, planData);
       const buildPrompt: ReviewPromptBuilder = ({ includeDiff, useSubagents }) =>
         buildReviewPrompt(
-          scopedPlanData,
+          planData,
           diffResult,
           includeDiff,
           useSubagents,
           parentChain,
           completedChildren,
           customInstructions,
-          taskScopeNote,
           reviewResultsContext,
-          remainingTasks,
           previousReviewResponse
         );
       const reviewUsesJj = await getUsingJj(gitRoot);
@@ -2975,7 +2928,6 @@ export async function handleReviewCommand(
           planFilePath: executablePlanFile,
           baseBranch: diffResult.baseBranch,
           changedFiles: diffResult.changedFiles,
-          isTaskScoped: isScoped,
         };
 
         const runReviewCall = () =>
@@ -3014,7 +2966,6 @@ export async function handleReviewCommand(
           shouldGenerateRemediationPlan({
             config,
             cliOverride: options.remediationPlan,
-            isFullScopeReview: !isScoped,
             issues: reviewResult.issues,
           })
         ) {
@@ -3078,14 +3029,14 @@ export async function handleReviewCommand(
           const cacheKey = getPlanCacheKey(planData);
           if (cacheKey !== 'unknown') {
             if (hasIssues) {
-              await writeBatchReviewCache(gitRoot, cacheKey, resolvedTaskIndexes, {
+              await writeBatchReviewCache(gitRoot, cacheKey, {
                 gitSha: currentCommitHash,
                 issues: reviewResult.issues,
                 timestamp: new Date().toISOString(),
                 planId: cacheKey,
               });
             } else {
-              await deleteBatchReviewCache(gitRoot, cacheKey, resolvedTaskIndexes);
+              await deleteBatchReviewCache(gitRoot, cacheKey);
             }
           }
         } catch (cacheErr) {
@@ -3123,7 +3074,6 @@ export async function handleReviewCommand(
             reviewResult,
             reviewExecutorName,
             planData,
-            scopedPlanData,
             diffResult,
             planRefForWrite: contextPlanId,
             planFileForWrite: contextPlanFile,
@@ -3131,8 +3081,6 @@ export async function handleReviewCommand(
             options,
             isInteractiveEnv,
             isPrintMode,
-            taskScopeNote,
-            isScoped,
             sharedExecutorOptions,
             config,
             globalOpts,
@@ -3273,116 +3221,6 @@ export function validateFocusAreas(focusAreas: string[]): string[] {
   return sanitizedAreas;
 }
 
-type ReviewTaskFilterOptions = {
-  taskIndex?: string | string[];
-  taskTitle?: string | string[];
-};
-
-type RemainingTask = { index: number; title: string };
-
-type ReviewTaskScope = {
-  planData: PlanSchema;
-  taskScopeNote?: string;
-  isScoped: boolean;
-  remainingTasks: RemainingTask[];
-};
-
-export function resolveReviewTaskScope(
-  planData: PlanSchema,
-  options: ReviewTaskFilterOptions
-): ReviewTaskScope {
-  const taskIndexResolution = resolveTaskIndexes(planData, options.taskIndex);
-  const taskTitles = normalizeTaskFilterInput(options.taskTitle);
-
-  if (
-    taskIndexResolution.selectedTasks.length === 0 &&
-    taskIndexResolution.completedTasks.length === 0 &&
-    taskTitles.length === 0 &&
-    taskIndexResolution.invalidTokens.length === 0 &&
-    taskIndexResolution.unknownIndexes.length === 0
-  ) {
-    return { planData, isScoped: false, remainingTasks: [] };
-  }
-
-  const matchedTasks = new Map<number, IndexedPlanTask>();
-  for (const indexedTask of [
-    ...taskIndexResolution.selectedTasks,
-    ...taskIndexResolution.completedTasks,
-  ]) {
-    matchedTasks.set(indexedTask.index, indexedTask);
-  }
-
-  const tasks = taskIndexResolution.indexedTasks;
-  const taskTitleMap = tasks.map((indexedTask) => ({
-    ...indexedTask,
-    title: indexedTask.task.title.trim().toLowerCase(),
-  }));
-  const unknownTitles: string[] = [];
-
-  for (const title of taskTitles) {
-    const normalizedTitle = title.trim().toLowerCase();
-    if (!normalizedTitle) {
-      continue;
-    }
-
-    const matches = taskTitleMap.filter((task) => task.title === normalizedTitle);
-
-    if (matches.length === 0) {
-      unknownTitles.push(title);
-      continue;
-    }
-
-    for (const match of matches) {
-      matchedTasks.set(match.index, match);
-    }
-  }
-
-  const uniqueUnknownIndexes = taskIndexResolution.unknownIndexes;
-  const uniqueInvalidTokens = taskIndexResolution.invalidTokens;
-  const uniqueUnknownTitles = Array.from(new Set(unknownTitles));
-
-  if (
-    uniqueInvalidTokens.length > 0 ||
-    uniqueUnknownIndexes.length > 0 ||
-    uniqueUnknownTitles.length > 0
-  ) {
-    const parts: string[] = [];
-    if (uniqueInvalidTokens.length > 0) {
-      parts.push(`Invalid task indexes: ${uniqueInvalidTokens.join(', ')}`);
-    }
-    if (uniqueUnknownIndexes.length > 0) {
-      parts.push(`Unknown task indexes: ${uniqueUnknownIndexes.join(', ')}`);
-    }
-    if (uniqueUnknownTitles.length > 0) {
-      parts.push(`Unknown task titles: ${uniqueUnknownTitles.join(', ')}`);
-    }
-    throw new Error(parts.join('; '));
-  }
-
-  // Preserve original 1-based indexes when filtering tasks
-  const filteredTasks: PlanTaskWithIndex[] = [...matchedTasks.values()]
-    .sort((first, second) => first.index - second.index)
-    .map(({ index, task }) => ({ ...task, originalIndex: index }));
-  const totalTasks = tasks.length;
-  const taskScopeNote = `This review is limited to the tasks listed below (${filteredTasks.length} of ${totalTasks}). Other plan tasks are out of scope.`;
-
-  // Compute remaining unfinished tasks outside the review scope
-  const matchedIndexes = new Set(matchedTasks.keys());
-  const remainingTasks: RemainingTask[] = tasks
-    .filter(({ index, task }) => !matchedIndexes.has(index) && !task.done)
-    .map(({ index, task }) => ({ index, title: task.title }));
-
-  return {
-    planData: {
-      ...planData,
-      tasks: filteredTasks,
-    },
-    taskScopeNote,
-    isScoped: true,
-    remainingTasks,
-  };
-}
-
 /**
  * Prompts the user to select which issues to address from the review results
  * (issues can be either fixed immediately or included in a cleanup plan)
@@ -3463,27 +3301,6 @@ async function selectIssuesToFix(
     .filter((issue): issue is ReviewIssue => issue != null);
 }
 
-type PlanTask = PlanSchema['tasks'][number];
-
-/** A task with its original 1-based index preserved when filtering */
-type PlanTaskWithIndex = PlanTask & { originalIndex?: number };
-
-export function getResolvedTaskIndexesForScope(
-  scopedPlanData: PlanSchema,
-  isScoped: boolean
-): number[] | undefined {
-  if (!isScoped) {
-    return undefined;
-  }
-
-  const resolvedTaskIndexes =
-    scopedPlanData.tasks
-      ?.map((task) => (task as PlanTaskWithIndex).originalIndex)
-      .filter((taskIndex): taskIndex is number => taskIndex != null) ?? [];
-
-  return resolvedTaskIndexes.length > 0 ? resolvedTaskIndexes : undefined;
-}
-
 export function formatReviewIssueForPrompt(issue: ReviewIssue, index: number): string {
   const location = issue.file
     ? issue.line
@@ -3528,14 +3345,7 @@ export function buildPreviouslyRejectedFindingsSection(
   ];
 }
 
-export function formatPreviousReviewContext(
-  gitSha: string,
-  issues: ReviewIssue[],
-  taskScopeNote?: string
-): string {
-  const scopeLine = taskScopeNote
-    ? `This prior review covered the same scoped tasks: ${taskScopeNote}`
-    : `This prior review covered the full plan.`;
+export function formatPreviousReviewContext(gitSha: string, issues: ReviewIssue[]): string {
   const issueLines = issues.map((issue, index) => formatReviewIssueForPrompt(issue, index + 1));
 
   return [
@@ -3543,7 +3353,7 @@ export function formatPreviousReviewContext(
     ``,
     `This was the result of the previous review round.`,
     `Previous review Git SHA: ${gitSha}`,
-    scopeLine,
+    `This prior review covered the full plan.`,
     `Use that SHA to judge what changed since the prior review before raising new concerns.`,
     ``,
     `Prior issues:`,
@@ -3583,11 +3393,8 @@ function buildPlanReviewMetadata(options: {
     title: options.planData.title ?? 'Untitled Plan',
     goal: options.planData.goal ?? null,
     details: options.planData.details ?? null,
-    tasks:
-      options.planData.tasks?.map((task) => ({
-        title: task.title,
-        status: task.done ? 'done' : null,
-      })) ?? [],
+    acceptanceScenarios: getAcceptanceChecklist(options.planData),
+    openFollowUpItems: getOpenFollowUpItems(options.planData).map(({ title }) => ({ title })),
     parentChain: options.parentChain
       .filter((plan) => typeof plan.id === 'number')
       .map((plan) => ({
@@ -3608,15 +3415,13 @@ function buildPlanReviewMetadata(options: {
 
 async function loadPreviousReviewContext(
   gitRoot: string,
-  planData: PlanSchema,
-  resolvedTaskIndexes: number[] | undefined,
-  taskScopeNote?: string
+  planData: PlanSchema
 ): Promise<string | undefined> {
   const cacheKey = getPlanCacheKey(planData);
   if (cacheKey === 'unknown') return undefined;
-  const cache = await readBatchReviewCache(gitRoot, cacheKey, resolvedTaskIndexes);
+  const cache = await readBatchReviewCache(gitRoot, cacheKey);
   if (!cache) return undefined;
-  return formatPreviousReviewContext(cache.gitSha, cache.issues, taskScopeNote);
+  return formatPreviousReviewContext(cache.gitSha, cache.issues);
 }
 
 /**
@@ -3626,18 +3431,11 @@ async function loadPreviousReviewContext(
 async function loadReviewResultsContext(
   gitRoot: string,
   config: TimConfig,
-  planData: PlanSchema,
-  resolvedTaskIndexes: number[] | undefined,
-  taskScopeNote?: string
+  planData: PlanSchema
 ): Promise<string | undefined> {
   let previousReviewContext: string | undefined;
   try {
-    previousReviewContext = await loadPreviousReviewContext(
-      gitRoot,
-      planData,
-      resolvedTaskIndexes,
-      taskScopeNote
-    );
+    previousReviewContext = await loadPreviousReviewContext(gitRoot, planData);
   } catch (err) {
     warn(`Warning: Could not read batch review cache: ${err as Error}`);
   }
@@ -3647,6 +3445,8 @@ async function loadReviewResultsContext(
   ].filter(Boolean);
   return contexts.length > 0 ? contexts.join('\n\n') : undefined;
 }
+
+type PlanTask = PlanSchema['tasks'][number];
 
 export function buildTaskTitleFromIssue(issue: ReviewIssue): string {
   // Normalize whitespace and get content as a single string
@@ -3864,8 +3664,6 @@ async function materializedPlanFileExists(
 export async function buildReviewPromptFromOptions(
   planId: number,
   options: {
-    taskIndex?: string | string[];
-    taskTitle?: string | string[];
     instructions?: string;
     instructionsFile?: string;
     input?: string;
@@ -3979,38 +3777,18 @@ export async function buildReviewPromptFromOptions(
 
   customInstructions = appendQualityGuidance(customInstructions, config.quality);
 
-  // Resolve task scope
-  const {
-    planData: scopedPlanData,
-    taskScopeNote,
-    isScoped,
-    remainingTasks,
-  } = resolveReviewTaskScope(planData, {
-    taskIndex: options.taskIndex,
-    taskTitle: options.taskTitle,
-  });
-
-  const resolvedTaskIndexes = getResolvedTaskIndexesForScope(scopedPlanData, isScoped);
-  const reviewResultsContext = await loadReviewResultsContext(
-    gitRoot,
-    config,
-    planData,
-    resolvedTaskIndexes,
-    taskScopeNote
-  );
+  const reviewResultsContext = await loadReviewResultsContext(gitRoot, config, planData);
 
   // Build and return the prompt
   return buildReviewPrompt(
-    scopedPlanData,
+    planData,
     diffResult,
     false, // includeDiff - not needed for prompt viewing
     false, // useSubagents - not needed for prompt viewing
     parentChain,
     completedChildren,
     customInstructions,
-    taskScopeNote,
     reviewResultsContext,
-    remainingTasks,
     previousReviewResponse
   );
 }
@@ -4023,9 +3801,7 @@ export function buildReviewPrompt(
   parentChain: PlanSchema[] = [],
   completedChildren: PlanSchema[] = [],
   customInstructions?: string,
-  taskScopeNote?: string,
   additionalContext?: string,
-  remainingTasks?: RemainingTask[],
   previousReviewResponse?: string
 ): string {
   // Build parent plan context section if available
@@ -4103,36 +3879,7 @@ export function buildReviewPrompt(
     planContext.push(`**Details:**`, planData.details, ``);
   }
 
-  if (taskScopeNote) {
-    planContext.push(`**Review Scope:** ${taskScopeNote}`, ``);
-  }
-
-  if (remainingTasks && remainingTasks.length > 0) {
-    planContext.push(`**Remaining Unfinished Tasks:**`);
-    for (const task of remainingTasks) {
-      planContext.push(`- ${task.index}. ${task.title}`);
-    }
-    planContext.push(
-      ``,
-      `*Note: The tasks listed above are not yet implemented. Do not flag issues that are clearly expected to be addressed by these remaining tasks.*`,
-      ``
-    );
-  }
-
-  const hasSpecificTasks = planData.tasks?.length;
-  if (hasSpecificTasks) {
-    planContext.push(`**Tasks:**`);
-    planData.tasks.forEach((task, index) => {
-      const status = task.done ? '✓' : '○';
-      // Use originalIndex if present (for filtered/scoped tasks), otherwise use array index
-      const displayIndex = (task as PlanTaskWithIndex).originalIndex ?? index + 1;
-      planContext.push(`${status} ${displayIndex}. **${task.title}**`);
-      if (task.description) {
-        planContext.push(`   ${task.description}`);
-      }
-      planContext.push(``);
-    });
-  }
+  planContext.push(...formatPlanChecklistForPrompt(planData));
 
   // Build changed files section
   const changedFilesSection = [
@@ -4151,8 +3898,6 @@ export function buildReviewPrompt(
     changedFilesSection.push(``, `**Full Diff:**`, ``, '```diff', diffResult.diffContent, '```');
   }
 
-  const planScope = hasSpecificTasks ? ' of the specified tasks' : '';
-
   // Combine everything into the final prompt
   const contextContent = [
     ...parentContext,
@@ -4167,7 +3912,7 @@ export function buildReviewPrompt(
       ? [
           `# Previous Fixer Response`,
           ``,
-          `We just ran a round of fixing in response to a previous review. The final output from the fixing work is below. Please conduct a general review${planScope}, taking this fixer output into account:`,
+          `We just ran a round of fixing in response to a previous review. The final output from the fixing work is below. Please conduct a general review, taking this fixer output into account:`,
           ``,
           previousReviewResponse.trim(),
           ``,
@@ -4177,9 +3922,9 @@ export function buildReviewPrompt(
     `# Review Instructions`,
     ``,
     `Please review the code changes above in the context of the plan requirements. Focus on:`,
-    `1. **Compliance with Plan Requirements:** Do the changes fulfill the goals and tasks outlined in the plan?`,
+    `1. **Compliance with Plan Requirements:** Do the changes fulfill the goal, the acceptance criteria and acceptance scenarios, and the open follow-up items of the plan?`,
     `2. **Code Quality:** Look for bugs, logic errors, security issues, and performance problems`,
-    `3. **Implementation Completeness:** Are all required features implemented according to the plan?`,
+    `3. **Implementation Completeness:** Are all acceptance scenarios satisfied and all open follow-up items addressed?`,
     `4. **Error Handling:** Are edge cases and error conditions properly handled?`,
     `5. **Testing:** Are the changes adequately tested?`,
     ``,
@@ -4261,18 +4006,7 @@ export function buildAutofixPrompt(
     prompt.push(`**Details:**`, planData.details, ``);
   }
 
-  if (planData.tasks && planData.tasks.length > 0) {
-    prompt.push(`**Tasks:**`);
-    planData.tasks.forEach((task, index) => {
-      // Use originalIndex if present (for filtered/scoped tasks), otherwise use array index
-      const displayIndex = (task as PlanTaskWithIndex).originalIndex ?? index + 1;
-      prompt.push(`${displayIndex}. **${task.title}**`);
-      if (task.description) {
-        prompt.push(`   ${task.description}`);
-      }
-      prompt.push(``);
-    });
-  }
+  prompt.push(...formatPlanChecklistForPrompt(planData), ``);
 
   prompt.push(
     `## Review Findings`,
@@ -4329,7 +4063,7 @@ export function buildAutofixPrompt(
     ``,
     `## Instructions`,
     ``,
-    `Fix the issues listed above with targeted changes. The code must still fulfill the plan's goals and tasks, and existing functionality must be preserved. Update tests where a fix changes tested behavior.`
+    `Fix the issues listed above with targeted changes. The code must still fulfill the plan's goal, acceptance criteria and acceptance scenarios, and open follow-up items. Preserve existing functionality. Update tests where a fix changes tested behavior.`
   );
 
   return prompt.join('\n');

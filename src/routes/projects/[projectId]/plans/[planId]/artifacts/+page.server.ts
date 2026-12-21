@@ -71,10 +71,8 @@ export const load: PageServerLoad = async ({ params }) => {
     proofConfigured: await loadProofConfiguredForProject(db, planDetail.projectId),
     proofEligibility: {
       status: planDetail.status,
-      taskCounts: planDetail.taskCounts,
-      tasks: planDetail.tasks.map((task) => ({ done: task.done })),
       epic: planDetail.epic,
-      children: planDetail.children.map(({ status, doneTaskCount }) => ({ status, doneTaskCount })),
+      children: planDetail.children.map(({ status }) => ({ status })),
     },
     plan: {
       uuid: result.planDetail.uuid,

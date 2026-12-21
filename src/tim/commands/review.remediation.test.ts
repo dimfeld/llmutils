@@ -250,13 +250,6 @@ describe('tim review advisor remediation planning', () => {
     );
   });
 
-  test('skips the consultation for a task-scoped review', async () => {
-    await runReviewCommand({ taskIndex: '1' });
-
-    expect(vi.mocked(codexRunnerModule.executeCodexStep)).not.toHaveBeenCalled();
-    expect(formattedResults[0].remediationPlan).toBeUndefined();
-  });
-
   test('skips the consultation when no advisor is configured', async () => {
     advisorConfig = { paths: { tasks: tasksDir } };
 

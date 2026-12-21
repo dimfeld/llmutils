@@ -12,7 +12,6 @@ import {
   reopenParentForAppendedReviewTasks,
   sanitizeBranchName,
   validateFocusAreas,
-  resolveReviewTaskScope,
   clearSavedReviewIssues,
   listSavedReviewIssues,
   resolveSavedReviewIssues,
@@ -2808,17 +2807,25 @@ describe('buildReviewPrompt', () => {
       id: 42,
       title: 'Test Feature Implementation',
       goal: 'Implement a new test feature for the application',
-      details: 'This feature should handle user authentication and data validation',
+      details: `This feature should handle user authentication and data validation.
+
+## Acceptance Scenarios
+
+### AS-1: User signs in
+The user gets a session.
+
+### AS-2: Invalid input is refused
+The request fails validation.`,
       tasks: [
         {
-          title: 'Add authentication',
+          title: 'Add authentication follow-up',
           description: 'Implement user login/logout functionality',
           done: false,
         },
         {
-          title: 'Add data validation',
-          description: 'Validate user input',
-          done: false,
+          title: 'Finished follow-up',
+          description: 'Do not show this item.',
+          done: true,
         },
       ],
     };
@@ -2858,11 +2865,18 @@ index 1234567..abcdefg 100644
     expect(prompt).toContain('Details:**');
     expect(prompt).toContain('This feature should handle user authentication');
 
-    // Verify tasks are included
-    expect(prompt).toContain('Tasks:**');
-    expect(prompt).toContain('1. **Add authentication**');
+    // Verify the scenarios and open follow-up items are included.
+    expect(prompt).toContain('**Acceptance Scenarios:**');
+    expect(prompt).toContain('- AS-1: User signs in');
+    expect(prompt).toContain('- AS-2: Invalid input is refused');
+    expect(prompt).toContain('**Open Follow-up Items:**');
+    expect(prompt).toContain('- Add authentication follow-up');
     expect(prompt).toContain('Implement user login/logout functionality');
-    expect(prompt).toContain('2. **Add data validation**');
+    expect(prompt).not.toContain('Finished follow-up');
+    expect(prompt).not.toContain('**Tasks:**');
+    expect(prompt).not.toContain('✓');
+    expect(prompt).not.toContain('○');
+    expect(prompt).not.toContain('Review Scope');
 
     // Verify diff content is included
     expect(prompt).toContain('Diff Base SHA:** (unavailable)');
@@ -2876,8 +2890,36 @@ index 1234567..abcdefg 100644
     // Verify review instructions are included
     expect(prompt).toContain('Review Instructions');
     expect(prompt).toContain('Compliance with Plan Requirements');
+    expect(prompt).toContain(
+      'Do the changes fulfill the goal, the acceptance criteria and acceptance scenarios, and the open follow-up items of the plan?'
+    );
+    expect(prompt).toContain(
+      'Are all acceptance scenarios satisfied and all open follow-up items addressed?'
+    );
     expect(prompt).toContain('Code Quality');
     expect(prompt).toContain('REVIEWER AGENT');
+  });
+
+  test('omits empty acceptance scenario and follow-up item sections', () => {
+    const prompt = buildReviewPrompt(
+      {
+        id: 42,
+        title: 'No checklist',
+        goal: 'Keep the prompt useful',
+        details: 'Details',
+        tasks: [],
+      },
+      {
+        hasChanges: true,
+        changedFiles: ['src/example.ts'],
+        baseBranch: 'main',
+        diffContent: '',
+      }
+    );
+
+    expect(prompt).toContain('Keep the prompt useful');
+    expect(prompt).not.toContain('**Acceptance Scenarios:**');
+    expect(prompt).not.toContain('**Open Follow-up Items:**');
   });
 
   test('includes previous review response when provided', async () => {
@@ -2913,49 +2955,11 @@ index 1234567..abcdefg 100644
       [],
       undefined,
       undefined,
-      undefined,
-      undefined,
       'Resolved the missing edge cases in the last review.'
     );
 
     expect(prompt).toContain('Previous Review Response');
     expect(prompt).toContain('Resolved the missing edge cases in the last review.');
-  });
-
-  test('includes review scope note when provided', async () => {
-    const planData: PlanSchema = {
-      id: 7,
-      title: 'Scoped Review Plan',
-      goal: 'Check scope note',
-      tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-    };
-
-    const diffResult = {
-      hasChanges: true,
-      changedFiles: ['src/file.ts'],
-      baseBranch: 'main',
-      diffContent: 'diff --git',
-    };
-
-    vi.mocked(agentPromptsModule.getReviewerPrompt).mockImplementation(
-      (contextContent: string) =>
-        ({
-          prompt: contextContent,
-        }) as any
-    );
-
-    const prompt = buildReviewPrompt(
-      planData,
-      diffResult,
-      false,
-      false,
-      [],
-      [],
-      undefined,
-      'Scoped to selected tasks.'
-    );
-
-    expect(prompt).toContain('**Review Scope:** Scoped to selected tasks.');
   });
 
   test('passes useSubagents flag to reviewer prompt', async () => {
@@ -3050,44 +3054,11 @@ index 1234567..abcdefg 100644
     expect(prompt).toContain('Title:** Plan Without Details');
     expect(prompt).toContain('Goal:** Test goal');
     expect(prompt).not.toContain('Details:**');
-    expect(prompt).toContain('1. **Task 1**');
+    expect(prompt).toContain('**Open Follow-up Items:**');
+    expect(prompt).toContain('- Task 1');
     expect(prompt).toContain('Description 1');
     expect(prompt).toContain('Diff Base SHA:** (unavailable)');
     expect(prompt).toContain('Diff Base Branch (context only):** master');
-  });
-
-  test('uses originalIndex for task numbering when tasks have originalIndex', async () => {
-    // Tasks with originalIndex simulate filtered/scoped tasks
-    const planData: PlanSchema = {
-      id: 10,
-      title: 'Scoped Review Plan',
-      goal: 'Test original index display',
-      tasks: [
-        { title: 'Task Two', description: 'Second task', done: false, originalIndex: 2 } as any,
-        { title: 'Task Five', description: 'Fifth task', done: true, originalIndex: 5 } as any,
-      ],
-    };
-
-    const diffResult: DiffResult = {
-      diffContent: 'test diff',
-      changedFiles: ['file1.ts'],
-      baseBranch: 'main',
-    };
-
-    vi.mocked(agentPromptsModule.getReviewerPrompt).mockImplementation(
-      (contextContent: string) =>
-        ({
-          prompt: contextContent,
-        }) as any
-    );
-
-    const prompt = buildReviewPrompt(planData, diffResult, false, false, [], []);
-
-    // Should use original indexes (2 and 5), not array indexes (1 and 2)
-    expect(prompt).toContain('2. **Task Two**');
-    expect(prompt).toContain('5. **Task Five**');
-    expect(prompt).not.toContain('1. **Task Two**');
-    expect(prompt).not.toContain('2. **Task Five**');
   });
 
   test('adds no-checks guidance when invoked from autoreview', () => {
@@ -5007,265 +4978,6 @@ describe('Security fixes', () => {
       expect(() => validateFocusAreas(42 as any)).toThrow('Focus areas must be an array');
     });
   });
-
-  describe('Review task scoping', () => {
-    test('returns original plan when no filters are provided', () => {
-      const planData: PlanSchema = {
-        id: 1,
-        title: 'Scoped Plan',
-        goal: 'Test scoping',
-        tasks: [
-          { title: 'Task One', description: 'First task', done: false },
-          { title: 'Task Two', description: 'Second task', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, {});
-
-      expect(result.planData).toBe(planData);
-      expect(result.taskScopeNote).toBeUndefined();
-      expect(result.isScoped).toBe(false);
-      expect(result.remainingTasks).toEqual([]);
-    });
-
-    test('filters tasks by index and preserves order', () => {
-      const planData: PlanSchema = {
-        id: 2,
-        title: 'Index Filter Plan',
-        goal: 'Test index filters',
-        tasks: [
-          { title: 'Task One', description: 'First task', done: false },
-          { title: 'Task Two', description: 'Second task', done: false },
-          { title: 'Task Three', description: 'Third task', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['1', '3'] }); // 1-based indices
-
-      expect(result.planData.tasks?.map((task) => task.title)).toEqual(['Task One', 'Task Three']);
-      expect(result.taskScopeNote).toContain('(2 of 3)');
-      expect(result.isScoped).toBe(true);
-      // Task Two (index 2) is unfinished and outside the scope
-      expect(result.remainingTasks).toEqual([{ index: 2, title: 'Task Two' }]);
-    });
-
-    test('preserves original task indexes when filtering', () => {
-      const planData: PlanSchema = {
-        id: 2,
-        title: 'Original Index Plan',
-        goal: 'Test original index preservation',
-        tasks: [
-          { title: 'Task One', description: 'First task', done: false },
-          { title: 'Task Two', description: 'Second task', done: false },
-          { title: 'Task Three', description: 'Third task', done: false },
-          { title: 'Task Four', description: 'Fourth task', done: false },
-          { title: 'Task Five', description: 'Fifth task', done: false },
-        ],
-      };
-
-      // Select tasks 2 and 4 (1-based)
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['2', '4'] });
-
-      expect(result.planData.tasks?.map((task) => task.title)).toEqual(['Task Two', 'Task Four']);
-      // Verify original 1-based indexes are preserved
-      expect(result.planData.tasks?.map((task: any) => task.originalIndex)).toEqual([2, 4]);
-      expect(result.isScoped).toBe(true);
-    });
-
-    test('permits selecting a completed task while preserving its plan index', () => {
-      const planData: PlanSchema = {
-        id: 10,
-        title: 'Completed Scope Plan',
-        goal: 'Test completed task selection',
-        tasks: [
-          { title: 'Pending One', description: 'First task', done: false },
-          { title: 'Done Task', description: 'Completed task', done: true },
-          { title: 'Pending Three', description: 'Third task', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['2'] });
-
-      expect(result.planData.tasks?.map((task: any) => task.title)).toEqual(['Done Task']);
-      expect(result.planData.tasks?.map((task: any) => task.originalIndex)).toEqual([2]);
-      expect(result.remainingTasks).toEqual([
-        { index: 1, title: 'Pending One' },
-        { index: 3, title: 'Pending Three' },
-      ]);
-    });
-
-    test('filters tasks by title case-insensitively and includes duplicates', () => {
-      const planData: PlanSchema = {
-        id: 3,
-        title: 'Title Filter Plan',
-        goal: 'Test title filters',
-        tasks: [
-          { title: 'Build', description: 'First', done: false },
-          { title: 'Test', description: 'Second', done: false },
-          { title: 'build', description: 'Third', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskTitle: ['BUILD'] });
-
-      expect(result.planData.tasks?.map((task) => task.title)).toEqual(['Build', 'build']);
-      expect(result.isScoped).toBe(true);
-    });
-
-    test('supports comma-separated task filters and unions matches', () => {
-      const planData: PlanSchema = {
-        id: 5,
-        title: 'Comma Filter Plan',
-        goal: 'Test comma filters',
-        tasks: [
-          { title: 'Alpha', description: 'First', done: false },
-          { title: 'Beta', description: 'Second', done: false },
-          { title: 'Gamma', description: 'Third', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, {
-        taskIndex: ['1,3'], // 1-based indices
-        taskTitle: ['Beta'],
-      });
-
-      expect(result.planData.tasks?.map((task) => task.title)).toEqual(['Alpha', 'Beta', 'Gamma']);
-      expect(result.isScoped).toBe(true);
-    });
-
-    test('rejects non-integer task index filters', () => {
-      const planData: PlanSchema = {
-        id: 6,
-        title: 'Invalid Index Plan',
-        goal: 'Test invalid indexes',
-        tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-      };
-
-      expect(() => resolveReviewTaskScope(planData, { taskIndex: ['1.5'] })).toThrow(
-        'Invalid task indexes: 1.5'
-      );
-    });
-
-    test('reports unknown task indexes and titles', () => {
-      const planData: PlanSchema = {
-        id: 4,
-        title: 'Error Plan',
-        goal: 'Test unknown filters',
-        tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-      };
-
-      expect(() =>
-        resolveReviewTaskScope(planData, { taskIndex: ['5'], taskTitle: ['Missing Task'] })
-      ).toThrow('Unknown task indexes: 5; Unknown task titles: Missing Task');
-    });
-
-    test('reports an unknown index alone as scoped (not a silent unscoped pass-through)', () => {
-      const planData: PlanSchema = {
-        id: 11,
-        title: 'Unknown Index Only Plan',
-        goal: 'Test unknown index boundary',
-        tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-      };
-
-      expect(() => resolveReviewTaskScope(planData, { taskIndex: ['5'] })).toThrow(
-        'Unknown task indexes: 5'
-      );
-    });
-
-    test('reports unknown task indexes in input order, not sorted', () => {
-      // Pins the review resolver's ordering policy: input order, unlike the
-      // subagent resolver which sorts ascending for its error text.
-      const planData: PlanSchema = {
-        id: 12,
-        title: 'Unknown Index Order Plan',
-        goal: 'Test unknown index ordering',
-        tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-      };
-
-      expect(() => resolveReviewTaskScope(planData, { taskIndex: ['9', '5'] })).toThrow(
-        'Unknown task indexes: 9, 5'
-      );
-    });
-
-    test('dedupes repeated and comma-mixed indexes and returns them in ascending plan order', () => {
-      const planData: PlanSchema = {
-        id: 13,
-        title: 'Dedup Order Plan',
-        goal: 'Test dedup and ordering',
-        tasks: [
-          { title: 'Task One', description: '', done: false },
-          { title: 'Task Two', description: '', done: false },
-          { title: 'Task Three', description: '', done: false },
-          { title: 'Task Four', description: '', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['4,1', '3', '1'] });
-
-      expect(result.planData.tasks?.map((task) => task.title)).toEqual([
-        'Task One',
-        'Task Three',
-        'Task Four',
-      ]);
-      expect(result.planData.tasks?.map((task: any) => task.originalIndex)).toEqual([1, 3, 4]);
-    });
-
-    test('reports negative indexes as invalid alongside missing titles', () => {
-      const planData: PlanSchema = {
-        id: 7,
-        title: 'Negative Index Plan',
-        goal: 'Test negative indexes',
-        tasks: [{ title: 'Task One', description: 'Only task', done: false }],
-      };
-
-      // -1 is treated as invalid (not a valid 1-based index)
-      expect(() =>
-        resolveReviewTaskScope(planData, { taskIndex: ['-1'], taskTitle: ['Missing Task'] })
-      ).toThrow('Invalid task indexes: -1; Unknown task titles: Missing Task');
-    });
-
-    test('remainingTasks excludes done tasks outside scope', () => {
-      const planData: PlanSchema = {
-        id: 8,
-        title: 'Remaining Tasks Plan',
-        goal: 'Test remaining tasks',
-        tasks: [
-          { title: 'Scoped Task', description: 'In scope', done: false },
-          { title: 'Done Task', description: 'Already done', done: true },
-          { title: 'Pending Task', description: 'Still pending', done: false },
-          { title: 'Another Pending', description: 'Also pending', done: false },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['1'] });
-
-      expect(result.isScoped).toBe(true);
-      expect(result.planData.tasks?.map((t) => t.title)).toEqual(['Scoped Task']);
-      // Done Task (index 2) should be excluded, Pending Task (3) and Another Pending (4) included
-      expect(result.remainingTasks).toEqual([
-        { index: 3, title: 'Pending Task' },
-        { index: 4, title: 'Another Pending' },
-      ]);
-    });
-
-    test('remainingTasks is empty when all non-scoped tasks are done', () => {
-      const planData: PlanSchema = {
-        id: 9,
-        title: 'All Done Plan',
-        goal: 'Test no remaining tasks',
-        tasks: [
-          { title: 'Scoped Task', description: 'In scope', done: false },
-          { title: 'Done One', description: 'Finished', done: true },
-          { title: 'Done Two', description: 'Also finished', done: true },
-        ],
-      };
-
-      const result = resolveReviewTaskScope(planData, { taskIndex: ['1'] });
-
-      expect(result.isScoped).toBe(true);
-      expect(result.remainingTasks).toEqual([]);
-    });
-  });
 });
 
 describe('Custom review instructions', () => {
@@ -5323,68 +5035,6 @@ describe('Custom review instructions', () => {
       buildReviewPrompt(planData, diffResult, true, false, [], [], 'custom instructions')
     ).not.toThrow();
     expect(() => buildReviewPrompt(planData, diffResult, true, false, [], [])).not.toThrow();
-  });
-
-  test('buildReviewPrompt includes remaining tasks section when provided', () => {
-    const planData = {
-      id: 1,
-      title: 'Test',
-      goal: 'Test goal',
-      tasks: [{ title: 'Scoped Task', description: 'In scope', done: false }],
-    };
-    const diffResult = {
-      hasChanges: true,
-      changedFiles: ['test.ts'],
-      baseBranch: 'main',
-      diffContent: 'diff',
-    };
-    const remainingTasks = [
-      { index: 2, title: 'Pending Task' },
-      { index: 4, title: 'Another Pending' },
-    ];
-
-    const prompt = buildReviewPrompt(
-      planData,
-      diffResult,
-      false,
-      false,
-      [],
-      [],
-      undefined,
-      'Scoped to 1 of 4 tasks',
-      undefined,
-      remainingTasks
-    );
-
-    expect(prompt).toContain('Remaining Unfinished Tasks');
-    expect(prompt).toContain('2. Pending Task');
-    expect(prompt).toContain('4. Another Pending');
-    expect(prompt).toContain('not yet implemented');
-  });
-
-  test('buildReviewPrompt omits remaining tasks section when empty', () => {
-    const planData = { id: 1, title: 'Test', goal: 'Test goal', tasks: [] };
-    const diffResult = {
-      hasChanges: true,
-      changedFiles: ['test.ts'],
-      baseBranch: 'main',
-      diffContent: 'diff',
-    };
-
-    const prompt = buildReviewPrompt(
-      planData,
-      diffResult,
-      false,
-      false,
-      [],
-      [],
-      undefined,
-      undefined,
-      undefined,
-      []
-    );
-
-    expect(prompt).not.toContain('Remaining Unfinished Tasks');
   });
 
   test('validates function signatures work correctly after security fixes', () => {
@@ -7195,15 +6845,25 @@ describe('Autofix functionality', () => {
       id: 42,
       title: 'Test Plan',
       goal: 'Test autofix prompt building',
-      details: 'This plan tests the autofix prompt structure',
+      details: `This plan tests the autofix prompt structure.
+
+## Acceptance Scenarios
+
+### AS-1: Fix an issue
+The issue is fixed.
+
+### AS-2: Keep behavior
+Existing behavior remains.`,
       tasks: [
         {
           title: 'Fix security issues',
           description: 'Address security vulnerabilities',
+          done: false,
         },
         {
-          title: 'Improve performance',
-          description: 'Optimize slow queries',
+          title: 'Finished performance follow-up',
+          description: 'Already complete.',
+          done: true,
         },
       ],
     };
@@ -7277,12 +6937,16 @@ describe('Autofix functionality', () => {
     expect(autofixPrompt).toContain('**Details:**');
     expect(autofixPrompt).toContain('This plan tests the autofix prompt structure');
 
-    // Verify tasks are included
-    expect(autofixPrompt).toContain('**Tasks:**');
-    expect(autofixPrompt).toContain('1. **Fix security issues**');
+    // Verify the scenarios and open follow-up items are included.
+    expect(autofixPrompt).toContain('- AS-1: Fix an issue');
+    expect(autofixPrompt).toContain('- AS-2: Keep behavior');
+    expect(autofixPrompt).toContain('**Open Follow-up Items:**');
+    expect(autofixPrompt).toContain('- Fix security issues');
     expect(autofixPrompt).toContain('Address security vulnerabilities');
-    expect(autofixPrompt).toContain('2. **Improve performance**');
-    expect(autofixPrompt).toContain('Optimize slow queries');
+    expect(autofixPrompt).not.toContain('Finished performance follow-up');
+    expect(autofixPrompt).not.toContain('**Tasks:**');
+    expect(autofixPrompt).not.toContain('✓');
+    expect(autofixPrompt).not.toContain('○');
 
     // Verify issues are included
     expect(autofixPrompt).toContain('## Review Findings');
@@ -7296,7 +6960,9 @@ describe('Autofix functionality', () => {
     // Verify instructions are included
     expect(autofixPrompt).toContain('## Instructions');
     expect(autofixPrompt).toContain('Fix the issues listed above with targeted changes');
-    expect(autofixPrompt).toContain("still fulfill the plan's goals and tasks");
+    expect(autofixPrompt).toContain(
+      "The code must still fulfill the plan's goal, acceptance criteria and acceptance scenarios, and open follow-up items."
+    );
   });
 
   test('buildAutofixPrompt excludes note severity annotations', () => {
@@ -8816,7 +8482,7 @@ describe('proof result in plan reviews', () => {
   }
 
   async function storePreviousReview(): Promise<void> {
-    await writeBatchReviewCache(testDir, 1, undefined, {
+    await writeBatchReviewCache(testDir, 1, {
       gitSha: 'abc123',
       issues: [{ severity: 'major', category: 'bug', content: 'Earlier finding' }] as ReviewIssue[],
       timestamp: new Date().toISOString(),
@@ -8867,6 +8533,7 @@ describe('proof result in plan reviews', () => {
       storeProofResult();
       const prompt = await buildPrompt();
       expect(prompt.indexOf('Earlier finding')).toBeGreaterThan(0);
+      expect(prompt).toContain('This prior review covered the full plan.');
       expect(prompt.indexOf(PROOF_HEADING)).toBeGreaterThan(prompt.indexOf('Earlier finding'));
     });
 

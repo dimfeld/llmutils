@@ -59,9 +59,9 @@ line between them.
 and no provider launch. Its order is behavior, not style:
 
 1. Load the effective config and resolve the repository root and plan.
-2. Build the task context with `buildSubagentTaskContext()`. Invalid,
-   out-of-range, and already-complete `--task-index` values throw here, **before**
-   plan materialization, reference artifacts, or any provider work.
+2. Build the task context with `buildSubagentTaskContext()`. It lists the open
+   follow-up items from the plan, without index numbers. When there are none,
+   it tells the subagent to work from the plan details and its instructions.
 3. Materialize the plan, resolve the git root from the plan file, and detect jj.
 4. Resolve the executor and model.
 5. Materialize reference artifacts.

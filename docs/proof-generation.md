@@ -27,6 +27,10 @@ The scenarios come from the plan:
 
 The executor also adds its own scenarios for risks that it sees in the diff. It must write all scenarios to `results.json` before it runs anything, with each check as `not_attempted`. Thus, the expected results are recorded first, and an interrupted run leaves correct gaps.
 
+The proof prompt uses the acceptance scenarios as its checklist. It lists open
+follow-up items as context only. The executor does not need to make a separate
+check for each follow-up item.
+
 ## Check states
 
 | State          | Meaning                                                | Necessary information                                     |
@@ -170,7 +174,7 @@ The Active Work page lists the epics that are ready for this run. See [Epics Rea
 `buildEpicProofScope()` in `src/tim/proof/epic_scope.ts` finds the plans:
 
 - It reads all plans below the epic, through all levels. A nested epic with children is only a container: its plans count, and not the nested epic itself.
-- A plan is in the product when its status is `needs_review`, `review_deferred`, `reviewed`, or `done`, or when it has a completed task. Cancelled and deferred plans are never in the product. The prompt lists the plans that tim left out, and says that their absence is not a failure.
+- A plan is in the product only when its status is `needs_review`, `review_deferred`, `reviewed`, or `done`. A completed follow-up item does not count. Cancelled and deferred plans are never in the product. The prompt lists the plans that tim left out, and says that their absence is not a failure.
 - The order comes from `dependencies` and `basePlan`. A dependency also applies through a plan that tim left out. A dependency on a nested epic is a dependency on its plans.
 - A **tip** is a plan in the product that no other plan in the product depends on. One chain of plans has one tip. A cycle is an error.
 
@@ -314,7 +318,7 @@ There are three ways to trigger the phase:
   The command prints the overall result and the counts. It exits with an error when an executor failed, or when a required command failed after a fix. A **Failed** result is a completed run, so the exit code is 0.
 
 - **PR artifact upload.** `tim pr upload-artifacts <planId>` uploads the plan's current non-deleted artifacts to the configured media host, uploads a rendered `index.html` full report, and posts or updates a PR comment with the report markdown and full-report links. It does not run proof generation; run `tim proof` first when you want fresh generated proof artifacts.
-- **Web UI.** Plans whose project has `proofGeneration.instructions` configured show a **Generate Proof** action on the plan detail page when the plan has at least one completed task or status in `needs_review`/`reviewed`/`done`. Clicking it detaches a `tim proof` process whose output streams back through the normal session-discovery infrastructure. A separate **Upload artifacts to PR** action on the same page detaches a `tim pr upload-artifacts` process; it is shown only when the project has a configured media host, the plan has at least one non-deleted artifact, and the plan has a linked PR. See [Web Interface](web-interface.md#upload-artifacts-to-pr-action) for the gating details.
+- **Web UI.** Plans whose project has `proofGeneration.instructions` configured show a **Generate Proof** action on the plan detail page when the plan status is `needs_review`, `review_deferred`, `reviewed`, or `done`. Clicking it detaches a `tim proof` process whose output streams back through the normal session-discovery infrastructure. A separate **Upload artifacts to PR** action on the same page detaches a `tim pr upload-artifacts` process; it is shown only when the project has a configured media host, the plan has at least one non-deleted artifact, and the plan has a linked PR. See [Web Interface](web-interface.md#upload-artifacts-to-pr-action) for the gating details.
 - **Results in the web UI.** The plan page and the PR page show a result label with the counts and the run time. The label links to the proof page, which shows the scenarios (failures first), the fix history, and the errors. When the stored result has failures without a not-a-defect reason, the proof page shows a **Fix failures** button that starts `tim proof <planId> --fix --only-failed`. See [Web Interface](web-interface.md#proof-results).
 
 If you run `tim proof` against a project that does not have `proofGeneration` configured, the command exits non-zero with a message pointing at this README. `tim agent` treats the missing config as a clean skip rather than an error.

@@ -1,8 +1,6 @@
 import * as path from 'node:path';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { resolvePlanByNumericId } from '../plans.js';
-import { getAllIncompleteTasks } from '../plans/find_next.js';
-import { resolveSubagentTaskScope } from '../plans/task_scope.js';
 import { buildExecutionPromptWithoutSteps } from '../prompt_builder.js';
 import {
   getAdvisorPrompt,
@@ -117,38 +115,16 @@ const minimalExecutor: Pick<Executor, 'filePathPrefix' | 'todoDirections' | 'exe
 /**
  * Builds the task-context section for a one-shot subagent prompt.
  *
- * With no task-index filter, the open follow-up items of the plan are listed
- * by title, because the subagent works on the whole plan. With a filter, only
- * the named tasks are listed (numbered with their plan-absolute 1-based index)
- * and the intro states that other plan work is out of scope.
- *
- * Throws when a supplied index is invalid, out of range, or already done.
+ * Lists the open follow-up items for the subagent to address with the plan.
  */
-export function buildSubagentTaskContext(
-  planData: PlanSchema,
-  taskIndex: string | string[] | undefined
-): string {
-  if (taskIndex !== undefined) {
-    const taskScope = resolveSubagentTaskScope(planData, { taskIndex });
-    const taskDescriptions = taskScope.tasks
-      .map(({ index, task }) => {
-        let description = `Task ${index}: ${task.title}`;
-        if (task.description) {
-          description += `\nDescription: ${task.description}`;
-        }
-        return description;
-      })
-      .join('\n\n');
-    return `${taskScope.scopeNote}\n\n${taskDescriptions}`;
-  }
-
-  const openItems = getAllIncompleteTasks(planData);
+export function buildSubagentTaskContext(planData: PlanSchema): string {
+  const openItems = planData.tasks?.filter((task) => !task.done) ?? [];
   if (openItems.length === 0) {
-    return 'No open follow-up items. Work on the plan as described above and on the instructions below.';
+    return 'Work from the plan details and the instructions below.';
   }
 
   const itemList = openItems
-    .map(({ task }) => {
+    .map((task) => {
       const description = task.description?.trim();
       if (!description) {
         return `- ${task.title}`;
@@ -160,7 +136,7 @@ export function buildSubagentTaskContext(
       return `- ${task.title}\n${indented}`;
     })
     .join('\n');
-  return `Open follow-up items in this plan:\n\n${itemList}`;
+  return `Open follow-up items:\n\n${itemList}`;
 }
 
 /**
@@ -180,9 +156,7 @@ export async function prepareSubagentExecution(
     (await resolveRepoRoot(request.configPath, (await getGitRoot()) || process.cwd()));
   const { plan: planData, planPath } = await resolvePlanByNumericId(request.planId, repoRoot);
 
-  // Validate task scope before materialization, reference-artifact work, or
-  // provider selection so invalid requests fail without those side effects.
-  const taskContext = buildSubagentTaskContext(planData, request.taskIndex);
+  const taskContext = buildSubagentTaskContext(planData);
   const planFilePath = planPath ?? (await materializePlan(planData.id, repoRoot));
   const gitRoot = await getGitRoot(path.dirname(planFilePath));
   const useJj = await getUsingJj(gitRoot);

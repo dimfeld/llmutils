@@ -55,14 +55,12 @@ export function shouldGenerateRemediationPlan(params: {
   config: TimConfig | undefined;
   /** `--remediation-plan` / `--no-remediation-plan`, when either was passed. */
   cliOverride?: boolean;
-  /** False for task-scoped reviews; remediation planning is a full-scope activity. */
-  isFullScopeReview: boolean;
   issues: readonly ReviewIssue[];
 }): boolean {
   if (params.cliOverride === false) {
     return false;
   }
-  if (!params.isFullScopeReview || params.issues.length === 0) {
+  if (params.issues.length === 0) {
     return false;
   }
   if (!resolveAdvisorConfiguration(params.config)) {

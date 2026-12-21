@@ -9,12 +9,7 @@ import {
   resolveCommit,
   type PatchMap,
 } from '../../common/patch_identity.js';
-import {
-  getPlanByUuid,
-  getPlanDependenciesByProject,
-  getPlansByProject,
-  getPlanTasksByProject,
-} from '../db/plan.js';
+import { getPlanByUuid, getPlanDependenciesByProject, getPlansByProject } from '../db/plan.js';
 import type { PlanSchema } from '../planSchema.js';
 import { planRowToSchemaInput } from '../plans_db.js';
 import type { StackedBranch } from '../shepherd_bot/stack.js';
@@ -41,7 +36,6 @@ export interface ProofTipCommit {
 export function loadProofScopePlans(db: Database, projectId: number): PlanSchema[] {
   const rows = getPlansByProject(db, projectId);
   const uuidToPlanId = new Map(rows.map((row) => [row.uuid, row.plan_id]));
-  const tasks = Map.groupBy(getPlanTasksByProject(db, projectId), (task) => task.plan_uuid);
   const dependencies = Map.groupBy(
     getPlanDependenciesByProject(db, projectId),
     (dependency) => dependency.plan_uuid
@@ -49,11 +43,7 @@ export function loadProofScopePlans(db: Database, projectId: number): PlanSchema
   return rows.map((row) =>
     planRowToSchemaInput(
       row,
-      (tasks.get(row.uuid) ?? []).map(({ title, description, done }) => ({
-        title,
-        description,
-        done: done === 1,
-      })),
+      [],
       (dependencies.get(row.uuid) ?? []).map((dependency) => dependency.depends_on_uuid),
       [],
       uuidToPlanId

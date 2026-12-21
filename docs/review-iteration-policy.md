@@ -281,17 +281,17 @@ forgotten flag on real follow-up work clears the marker and merely re-runs one.
 
 ## Review scope tiers
 
-Ordinary reviews follow a three-tier scope rule instead of always re-reviewing
-the full declared scope:
+Reviews check the plan goal, details, acceptance criteria, acceptance scenarios,
+and open follow-up items. They follow a three-tier scope rule:
 
-1. **First review** — full plan scope, no `--since`.
+1. **First review** — review the whole plan, with no `--since`.
 2. **Intermediate fix-verification reviews** — diff-scoped. Immediately _before_
    applying fixes, the orchestrator records the current commit
    (`git rev-parse HEAD`, or `jj log --no-graph -r @- -T commit_id` in a
    Jujutsu workspace). After the fixes it reruns the review with
-   `--since <that commit>` and the same full-plan scope, and enumerates the
-   findings being re-checked in `--input` or `--input-file`.
-3. **Closing review** — full plan scope again, no `--since`, whenever the
+   `--since <that commit>` and includes the findings being re-checked in
+   `--input` or `--input-file`.
+3. **Closing review** — review the whole plan again, with no `--since`, whenever the
    loop is about to stop (no new blocking findings, or the four-review bound).
 
 The closing full-scope review is the last review inside the four-review budget,
@@ -312,18 +312,15 @@ always runs at full scope.
 
 ## Review-fix delegation scope
 
-Formal review invocation context and fix-agent delegation scope are separate
-responsibilities. The orchestrator prompts run the one-shot formal reviewer with
-the full plan scope and the `--since`, `--input`, `--input-file`, and
-`--structural-only` options. The mode changes how an accepted finding is assigned
-to an implementer, tester, or `tdd-tests` agent.
+Formal review checks the whole plan. The `--since` option limits the diff for an
+intermediate fix-verification review. The `--input` and `--input-file` options
+give the reviewer context about the findings to check.
 
 When `experimental.agentMessaging` is absent or `false`, the orchestrator uses
-the `tim subagent` path. It passes the findings being fixed and their file scope
-through `--input` or `--input-file`, and the subagent must not touch code outside
-those findings. Only fix rounds are scoped to findings. The first
-implementation, TDD-test, and testing runs cover the part of the plan that the
-orchestrator assigned.
+the `tim subagent` path. It passes the accepted findings and their file scope
+through `--input` or `--input-file`. The subagent must not change code outside
+those findings. The first implementation, TDD-test, and testing runs cover the
+part of the plan that the orchestrator assigned.
 
 When `experimental.agentMessaging` is `true`, the orchestrator assigns the fix
 through `StartTimAgent` or `SendTimAgentMessage`, not through subagent CLI flags. Each
@@ -344,26 +341,6 @@ owning work was finished in an earlier iteration, describe the finding and its
 exact file scope in the message. The first implementation, TDD-test, and
 testing assignments use their normal plan and file scope and are not review-fix
 assignments.
-
-### Where the index resolution lives
-
-`src/tim/plans/task_scope.ts` is the one place that turns a raw `--task-index`
-option into tasks. Both the review command and the subagent commands call it, so
-the numbering stays identical between them. Do not add a second parser.
-
-- `normalizeTaskFilterInput()` splits the repeatable / comma-separated Commander
-  value into tokens.
-- `resolveTaskIndexes()` is the entry point. It returns the selected incomplete
-  tasks and the selected completed tasks in separate buckets, plus the remaining
-  tasks, all with plan-absolute 1-based indexes. The token parser is
-  module-private, so no caller can parse indexes without also applying these
-  rules.
-- `resolveSubagentTaskScope()` adds the subagent policy on top: completed
-  selections become an error listing the valid incomplete indexes.
-
-Keeping the completed-task decision in the callers is deliberate. The review
-command accepts completed tasks (you often review finished work); the subagent
-command rejects them (a fix round must not reopen settled work).
 
 ## Termination
 
@@ -407,9 +384,8 @@ before any fix is delegated.
 
 Two halves, so the work is never done twice:
 
-- **`tim review` does it automatically.** A plan-backed review whose scope is the
-  whole plan (no `--task-index`/`--task-title`) and which reported at least one
-  blocking finding consults the advisor with those findings and attaches the
+- **`tim review` does it automatically.** A plan-backed review that reported at
+  least one blocking finding consults the advisor with those findings and attaches the
   answer to the review result as `remediationPlan`. It reaches every output sink:
   the `Advisor Remediation Plan` section in markdown and terminal output, the
   `remediationPlan` field in JSON output and in the `review_result` structured
@@ -425,8 +401,8 @@ Two halves, so the work is never done twice:
   They tell the orchestrator to drive fixes from the `Advisor Remediation Plan`
   section when the review output carries one, and to run
   `tim subagent advisor <planId> --input-file <output.json>` itself for the rounds
-  that section does not cover — reviews it performed itself, and task-scoped
-  reviews. The plan is advice: the orchestrator still rejects what it can show is
+  that section does not cover — reviews it performed itself. The plan is advice:
+  the orchestrator still rejects what it can show is
   wrong and follows the rejected-findings ledger rules for recording dispositions.
 
 ## Review command and delegation modes
@@ -437,10 +413,10 @@ flag is absent or `false`, prompts use the equivalent `tim subagent reviewer`
 alias. Both commands share the same handler, options, and review policy.
 
 The flag also selects the review-fix delegation mechanism: disabled prompts use
-the `tim subagent` flags described above, while enabled prompts use scoped
-`StartTimAgent` or `SendTimAgentMessage` assignments. This delegation difference is
-separate from the formal review command and does not remove any supported
-formal-review input or scope option.
+the `tim subagent` command, while enabled prompts use `StartTimAgent` or
+`SendTimAgentMessage` assignments. Fix findings and file scope travel in the
+subagent's `--input` or `--input-file` value, or in the collaborative agent
+assignment. The reviewer still checks the whole plan.
 
 Review-phase ownership is identical in both modes:
 

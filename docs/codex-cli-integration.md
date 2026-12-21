@@ -253,13 +253,12 @@ executor-selection guidance, `useJj` guidance, progress-section guidance, the
 failure protocol, and the whole-plan completion guidance (`tim follow-up done`
 and `tim mark-complete`).
 
-All three wrappers also teach the review-fix scope rule, in the spelling that
-matches the mode. With `experimental.agentMessaging` absent or `false`, a
-fix-round implementer / tester / `tdd-tests` run gets the findings and their
-file scope in `--input` or `--input-file`. With the flag `true`, the same scope
-travels in the `StartTimAgent` or `SendTimAgentMessage` assignment. In both
-modes the first run for a part of the plan is not a fix round and carries no
-fix scope. See
+All three wrappers also teach the review-fix scope rule. With
+`experimental.agentMessaging` absent or `false`, a fix-round implementer,
+tester, or `tdd-tests` run gets the findings and their file scope in `--input`
+or `--input-file`. With the flag `true`, the same scope travels in the
+`StartTimAgent` or `SendTimAgentMessage` assignment. In both modes the first
+run for a part of the plan is not a fix round and carries no fix scope. See
 `docs/review-iteration-policy.md`.
 
 > **Gotcha — wording ≠ runtime config.** When "generalizing wording" in this

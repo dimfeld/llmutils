@@ -36,10 +36,11 @@ const PLAN_METADATA: PlanReviewMetadata = {
   title: 'Plan-only review guides',
   goal: 'Generate review guides without a GitHub PR.',
   details: 'Reuse the PR review-guide pipeline for plan-only work.',
-  tasks: [
-    { title: 'Parameterize prompts', status: 'done' },
-    { title: 'Extract workflow', status: 'in_progress' },
+  acceptanceScenarios: [
+    { id: 'AS-1', title: 'Create review guides' },
+    { id: 'AS-2', title: 'Review plan-only work' },
   ],
+  openFollowUpItems: [{ title: 'Extract workflow' }],
   parentChain: [{ planId: 347, title: 'Support plan review guides' }],
   completedChildren: [{ planId: 346, title: 'Review storage groundwork' }],
   baseBranch: 'main',
@@ -386,7 +387,10 @@ describe('review_pr_prompt', () => {
     expect(prompt).toContain('Plan ID: #348');
     expect(prompt).toContain('Plan UUID: plan-uuid-348');
     expect(prompt).toContain('Goal: Generate review guides without a GitHub PR.');
-    expect(prompt).toContain('Parameterize prompts [done]');
+    expect(prompt).toContain('AS-1: Create review guides');
+    expect(prompt).toContain('AS-2: Review plan-only work');
+    expect(prompt).toContain('- Open Follow-up Items:\n  - Extract workflow');
+    expect(prompt).not.toContain('Parameterize prompts');
     expect(prompt).toContain('#347: Support plan review guides');
     expect(prompt).toContain('#346: Review storage groundwork');
     expect(prompt).toContain('plan implementation diff');
@@ -442,12 +446,31 @@ describe('review_pr_prompt', () => {
 
     expect(prompt).toContain('standalone plan implementation code review');
     expect(prompt).toContain('## Plan Metadata');
-    expect(prompt).toContain('Use the plan/task context');
+    expect(prompt).toContain(
+      'Use the plan context only to judge whether changed code correctly implements the requested plan.'
+    );
+    expect(prompt).toContain(
+      'Evaluate the implementation against the plan goal, details, acceptance scenarios, open follow-up items, parent context, and completed child plans.'
+    );
     expect(prompt).toContain('Plan-only review guides');
     expect(prompt).toContain("git diff 'base-sha-plan-348' HEAD");
     expect(prompt).not.toContain('origin/');
     expect(prompt).not.toContain('@origin');
     expect(prompt).not.toContain('Do not include plan/task context; this is PR-only review.');
+  });
+
+  test('plan metadata shows none when no scenarios or follow-up items exist', () => {
+    const prompt = buildStandaloneReviewIssuesPrompt({
+      metadata: {
+        ...PLAN_METADATA,
+        acceptanceScenarios: [],
+        openFollowUpItems: [],
+      },
+      useJj: false,
+    });
+
+    expect(prompt).toContain('- Acceptance Scenarios:\n  - (none)');
+    expect(prompt).toContain('- Open Follow-up Items:\n  - (none)');
   });
 
   test('buildStandaloneReviewIssuesPrompt uses local jj revset for plan metadata', () => {

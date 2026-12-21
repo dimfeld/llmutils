@@ -52,7 +52,6 @@ describe('Codex CLI review mode', () => {
       '/tmp/repo-review',
       {},
       undefined,
-      undefined,
       undefined
     );
     expect(result?.content).toBe('REVIEW OUTPUT');
@@ -163,6 +162,50 @@ describe('Codex CLI executeCodexReviewWithSchema', () => {
     );
 
     expect(capturedConfig).toEqual(testConfig);
+  });
+
+  test('uses fullReview reasoning and ignores the removed scopedReview option', async () => {
+    let capturedOptions: any;
+
+    vi.doMock('../../logging.ts', () => ({
+      log: vi.fn(() => {}),
+      warn: vi.fn(() => {}),
+    }));
+    vi.doMock('../../common/git.ts', () => ({
+      getGitRoot: vi.fn(async () => '/tmp/repo-review'),
+    }));
+    vi.doMock('./failure_detection.ts', () => ({
+      parseFailedReport: vi.fn(() => ({ failed: false })),
+    }));
+    vi.doMock('./codex_cli/codex_runner.ts', () => ({
+      executeCodexStep: vi.fn(async (_prompt: string, _cwd: string, _config: any, options: any) => {
+        capturedOptions = options;
+        return JSON.stringify({ issues: [], recommendations: [], actionItems: [] });
+      }),
+    }));
+
+    const { executeReviewMode } = await import('./codex_cli/review_mode.js');
+    await executeReviewMode(
+      'REVIEW PROMPT CONTENT',
+      {
+        planId: 'review-plan',
+        planTitle: 'Review Plan',
+        planFilePath: '/tmp/repo-review/plan.yml',
+        executionMode: 'review',
+        captureOutput: 'result',
+      },
+      '/tmp/repo-review',
+      undefined,
+      {
+        executors: {
+          'codex-cli': {
+            reasoning: { fullReview: 'xhigh', scopedReview: 'low' },
+          },
+        },
+      } as any
+    );
+
+    expect(capturedOptions.reasoningLevel).toBe('xhigh');
   });
 
   test('throws error when executeCodexStep returns empty output', async () => {

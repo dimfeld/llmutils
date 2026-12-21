@@ -489,8 +489,7 @@ export class ClaudeCodeExecutor implements Executor {
       agentEnvironmentIdentity: this.sharedOptions.agentEnvironmentIdentity,
       claudeCodeOptions: {
         ...this.options,
-        reasoningEffort:
-          this.options.reasoningEffort ?? (planInfo.isTaskScoped ? 'medium' : 'high'),
+        reasoningEffort: this.options.reasoningEffort ?? 'high',
         extraAllowedTools: this.sharedOptions.extraAllowedTools,
       },
       noninteractive: this.sharedOptions.noninteractive ?? false,

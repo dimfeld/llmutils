@@ -73,7 +73,8 @@ export interface PlanReviewMetadata {
   title: string;
   goal: string | null;
   details: string | null;
-  tasks: Array<{ title: string; status?: string | null }>;
+  acceptanceScenarios: Array<{ id: string; title: string }>;
+  openFollowUpItems: Array<{ title: string }>;
   parentChain: Array<{ planId: number; title: string }>;
   completedChildren: Array<{ planId: number; title: string }>;
   siblingPlans?: RelatedPlanMetadata[];
@@ -200,12 +201,14 @@ function formatSiblingPlans(
 }
 
 function formatPlanMetadata(metadata: PlanReviewMetadata): string {
-  const tasks =
-    metadata.tasks.length > 0
-      ? metadata.tasks
-          .map((task) => `  - ${task.title}${task.status ? ` [${task.status}]` : ''}`)
-          .join('\n')
-      : '  - (none listed)';
+  const acceptanceScenarios =
+    metadata.acceptanceScenarios.length > 0
+      ? metadata.acceptanceScenarios.map(({ id, title }) => `  - ${id}: ${title}`).join('\n')
+      : '  - (none)';
+  const openFollowUpItems =
+    metadata.openFollowUpItems.length > 0
+      ? metadata.openFollowUpItems.map(({ title }) => `  - ${title}`).join('\n')
+      : '  - (none)';
   const parentChain =
     metadata.parentChain.length > 0
       ? metadata.parentChain.map((plan) => `  - #${plan.planId}: ${plan.title}`).join('\n')
@@ -228,8 +231,10 @@ function formatPlanMetadata(metadata: PlanReviewMetadata): string {
     `- Base Branch: ${metadata.baseBranch}`,
     `- Base SHA: ${metadata.baseSha ?? '(unresolved)'}`,
     `- Head Ref: ${metadata.headRef}`,
-    '- Tasks:',
-    tasks,
+    '- Acceptance Scenarios:',
+    acceptanceScenarios,
+    '- Open Follow-up Items:',
+    openFollowUpItems,
     '- Parent Chain:',
     parentChain,
     '- Completed Children:',
@@ -563,13 +568,13 @@ export function buildStandaloneReviewIssuesPrompt(
   const scopeGuidance =
     metadata.kind === 'pr'
       ? `${buildPrReviewScopeGuidance()}\n`
-      : 'Evaluate the implementation against the plan goal, details, task list, parent context, and completed child plans. Focus only on defects or meaningful review issues in the changed code.\n';
+      : 'Evaluate the implementation against the plan goal, details, acceptance scenarios, open follow-up items, parent context, and completed child plans. Focus only on defects or meaningful review issues in the changed code.\n';
   const planContextInstruction =
     metadata.kind === 'pr'
       ? (metadata.linkedPlans ?? []).length > 0
         ? '- Keep findings scoped to the PR diff. Use linked plan context only to judge whether code that appears unused is planned for later sibling work.'
         : '- Do not include plan/task context; this is PR-only review.'
-      : '- Use the plan/task context only to judge whether changed code correctly implements the requested plan.';
+      : '- Use the plan context only to judge whether changed code correctly implements the requested plan.';
 
   return `${buildReviewerPromptIntro(false)}You are performing a standalone ${metadata.kind === 'pr' ? 'PR' : 'plan implementation'} code review.
 ${scopeGuidance}

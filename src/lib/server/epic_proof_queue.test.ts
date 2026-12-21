@@ -62,7 +62,13 @@ describe('listEpicsReadyForProof', () => {
   function addPlan(
     id: number,
     status: UpsertPlanInput['status'],
-    options: { parent?: number; epic?: boolean; branch?: string; prs?: number[] } = {}
+    options: {
+      parent?: number;
+      epic?: boolean;
+      branch?: string;
+      prs?: number[];
+      tasks?: UpsertPlanInput['tasks'];
+    } = {}
   ): void {
     nonSyncedUpsertPlan(db, projectId, {
       uuid: uuid(id),
@@ -73,6 +79,7 @@ describe('listEpicsReadyForProof', () => {
       parentUuid: options.parent ? uuid(options.parent) : null,
       branch: options.branch ?? null,
       pullRequest: (options.prs ?? []).map(fixturePrUrl),
+      tasks: options.tasks,
     });
   }
 
@@ -118,6 +125,16 @@ describe('listEpicsReadyForProof', () => {
     addEpic();
     addPlan(1, 'reviewed', { parent: EPIC });
     addPlan(2, status, { parent: EPIC });
+    expect(await list()).toEqual([]);
+  });
+
+  test('does not list an epic when an in-progress child has done follow-up items', async () => {
+    addEpic();
+    addPlan(1, 'reviewed', { parent: EPIC });
+    addPlan(2, 'in_progress', {
+      parent: EPIC,
+      tasks: [{ title: 'Done follow-up', description: '', done: true }],
+    });
     expect(await list()).toEqual([]);
   });
 

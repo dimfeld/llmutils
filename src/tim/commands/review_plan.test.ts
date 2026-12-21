@@ -556,9 +556,17 @@ describe('buildPlanMetadata', () => {
         uuid: '22222222-2222-4222-8222-222222222222',
         title: 'Test Plan',
         goal: 'Test goal',
-        details: 'Test details',
+        details: `Test details
+
+## Acceptance Scenarios
+
+### AS-1: Review a plan
+The plan review shows scenario metadata.`,
         status: 'in_progress',
-        tasks: [{ title: 'Task 1', done: false, description: '' }],
+        tasks: [
+          { title: 'Open follow-up', done: false, description: 'Address this finding.' },
+          { title: 'Done follow-up', done: true, description: '' },
+        ],
         dependencies: [],
         issue: [],
       },
@@ -614,6 +622,8 @@ describe('buildPlanMetadata', () => {
 
     expect(result.parentChain).toEqual([{ planId: 99, title: 'Valid Parent' }]);
     expect(result.completedChildren).toEqual([]);
+    expect(result.acceptanceScenarios).toEqual([{ id: 'AS-1', title: 'Review a plan' }]);
+    expect(result.openFollowUpItems).toEqual([{ title: 'Open follow-up' }]);
     expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('non-numeric id'));
     expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('parent plan'));
     expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('completed child plan'));

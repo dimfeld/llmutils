@@ -3,11 +3,9 @@ import type { ProofSummary } from '$tim/proof/summary.js';
 
 export interface ProofEligiblePlan {
   status: string;
-  tasks?: ReadonlyArray<{ done: boolean }>;
-  taskCounts?: { done: number; total: number };
   epic?: boolean;
   /** The direct child plans. They are necessary only for an epic. */
-  children?: ReadonlyArray<{ status: string; doneTaskCount: number }>;
+  children?: ReadonlyArray<{ status: string }>;
 }
 
 export interface ProofEligibleConfig {
@@ -23,14 +21,9 @@ export function isProofConfigured(projectConfig: ProofEligibleConfig | null | un
 
 export function isPlanProofReady(plan: ProofEligiblePlan | null | undefined): boolean {
   if (!plan) return false;
-  if (plan.status === 'needs_review' || plan.status === 'reviewed' || plan.status === 'done')
-    return true;
-  if (plan.tasks?.some((task) => task.done)) return true;
-  if (plan.taskCounts && plan.taskCounts.done > 0) return true;
+  if (isChildPlanImplemented(plan.status)) return true;
   if (plan.epic) {
-    return (plan.children ?? []).some((child) =>
-      isChildPlanImplemented(child.status, child.doneTaskCount > 0)
-    );
+    return (plan.children ?? []).some((child) => isChildPlanImplemented(child.status));
   }
   return false;
 }

@@ -75,14 +75,18 @@ describe('buildEpicProofScope', () => {
     ]);
   });
 
-  test('a started plan with a done task is included, but a deferred plan is not', () => {
+  test('only work-complete statuses are included', () => {
     const tasks = [{ title: 'T', description: '', done: true }];
     const scope = build(
       makePlan(1, { status: 'in_progress', tasks }),
-      makePlan(2, { status: 'deferred', tasks })
+      makePlan(2, { status: 'deferred', tasks }),
+      makePlan(3, { status: 'review_deferred' })
     );
-    expect(ids(scope.plans)).toEqual([1]);
-    expect(scope.leftOut[0]).toMatchObject({ plan: { id: 2 }, reason: 'deferred' });
+    expect(ids(scope.plans)).toEqual([3]);
+    expect(scope.leftOut.map(({ plan, reason }) => [plan.id, reason])).toEqual([
+      [1, 'not implemented'],
+      [2, 'deferred'],
+    ]);
   });
 
   test('a nested epic is a container, and its dependencies apply to its plans', () => {

@@ -12,6 +12,7 @@ import { parsePlanIdFromCliArg, resolvePlanByNumericId } from '../plans.js';
 import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { getSignalExitCode, isShuttingDown, setDeferSignalExit } from '../shutdown_state.js';
 import { gatherPlanContext, type PlanContext } from '../utils/context_gathering.js';
+import { getAcceptanceChecklist, getOpenFollowUpItems } from '../plans/plan_checklist.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import type { PlanReviewMetadata, RelatedPlanMetadata } from './review_pr_prompt.js';
 import {
@@ -87,10 +88,8 @@ export function buildPlanMetadata(
     title: planData.title ?? `(plan ${planId})`,
     goal: planData.goal ?? null,
     details: planData.details ?? null,
-    tasks: planData.tasks.map((task) => ({
-      title: task.title,
-      status: task.done ? 'done' : 'pending',
-    })),
+    acceptanceScenarios: getAcceptanceChecklist(planData),
+    openFollowUpItems: getOpenFollowUpItems(planData).map(({ title }) => ({ title })),
     parentChain: mapRelatedPlans(context.parentChain, 'parent plan'),
     completedChildren: mapRelatedPlans(context.completedChildren, 'completed child plan'),
     siblingPlans: context.siblingPlans.flatMap((plan): RelatedPlanMetadata[] => {

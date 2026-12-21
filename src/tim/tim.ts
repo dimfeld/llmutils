@@ -267,14 +267,6 @@ program
     '--no-allow-multiple-plans',
     'Disable allowing the prompt to recommend creating multiple plans (default is enabled)'
   )
-  .option(
-    '--task-index <indexes...>',
-    'Review specific task indexes (1-based). For review prompt only.'
-  )
-  .option(
-    '--task-title <titles...>',
-    'Review specific task titles (exact match). For review prompt only.'
-  )
   .option('--instructions <text>', 'Inline custom instructions. For review prompt only.')
   .option('--instructions-file <path>', 'File with custom instructions. For review prompt only.')
   .option('--focus <areas>', 'Comma-separated focus areas. For review prompt only.')
@@ -770,14 +762,6 @@ function addReviewCommandOptions(command: Command): Command {
     )
     .option('--dry-run', 'Generate and print the review prompt but do not execute it', false)
     .option('-p, --print', 'Output JSON review results without interactive prompts')
-    .option(
-      '--task-index <indexes...>',
-      'Review only specific task indexes (1-based). Repeatable or comma-separated.'
-    )
-    .option(
-      '--task-title <titles...>',
-      'Review only specific task titles (exact match, case-insensitive). Repeatable or comma-separated.'
-    )
     .option(
       '--instructions <text>',
       'Inline custom instructions for the review. Overrides config file instructions.'
@@ -3051,10 +3035,6 @@ for (const agentType of ['implementer', 'tester', 'tdd-tests', 'advisor'] as con
       'Read additional instructions from file (use "-" to read from stdin)'
     )
     .option('--output-file <path>', 'Write the final subagent message to a file')
-    .option(
-      '--task-index <indexes...>',
-      'Limit the task context to these plan-absolute 1-based task indexes (repeatable or comma-separated)'
-    )
     .action(async (planIdArg: string, options: any, command: any) => {
       const { handleSubagentCommand } = await import('./commands/subagent.js');
       const planId = parsePlanIdFromCliArg(planIdArg);

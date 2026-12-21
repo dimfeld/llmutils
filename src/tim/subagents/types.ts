@@ -43,7 +43,6 @@ export interface SubagentPreparationRequest {
   executor?: string;
   model?: string;
   difficulty?: 'low' | 'high';
-  taskIndex?: string | string[];
   configPath?: string;
   inputPolicy: SubagentInputPolicy;
   repositoryRoot?: string;

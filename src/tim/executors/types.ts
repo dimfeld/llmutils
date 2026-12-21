@@ -145,8 +145,6 @@ export interface ExecutePlanInfo {
    * Use it for prompts with untrusted text. Only bare mode of the Codex executor supports it.
    */
   readOnly?: boolean;
-  /** When true, this review is scoped to specific tasks (not the full plan) */
-  isTaskScoped?: boolean;
   /**
    * When true, the Claude Code executor may automatically send a single
    * "continue" follow-up if the first orchestrator turn finishes quickly

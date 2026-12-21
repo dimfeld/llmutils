@@ -330,32 +330,6 @@ describe('review notifications', () => {
     expect(prompt).toContain('Notify Plan');
   });
 
-  test('omits structural review prompt builder for task-scoped reviews', async () => {
-    gatherPlanContextSpy.mockResolvedValueOnce({
-      resolvedPlanFile: planFile,
-      planData: {
-        ...basePlan,
-        tasks: [{ title: 'Scoped task', description: 'Only this task' }],
-      },
-      repoRoot: tempDir,
-      gitRoot: tempDir,
-      parentChain: [],
-      completedChildren: [],
-      diffResult: { ...baseDiff },
-      noChangesDetected: false,
-    } as any);
-    const { handleReviewCommand } = await import('./review.js');
-
-    await handleReviewCommand(
-      123,
-      { noSave: true, noAutofix: true, taskIndex: ['1'] },
-      mockCommand
-    );
-
-    const runOptions = runReviewSpy.mock.calls[0]?.[0];
-    expect(runOptions.buildStructuralPrompt).toBeUndefined();
-  });
-
   test('emits review_done when config load fails', async () => {
     loadEffectiveConfigSpy.mockRejectedValueOnce(new Error('config boom'));
 

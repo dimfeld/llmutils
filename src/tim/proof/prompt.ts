@@ -42,7 +42,7 @@ export interface BuildProofPromptOptions {
   artifactsDir: string;
   goal: string;
   details: string;
-  tasks: Array<{ title: string; done?: boolean }>;
+  openFollowUpItems: Array<{ title: string; description?: string }>;
   scenarios: PlanScenario[];
   /** Scenarios that an earlier proof agent added. */
   earlierAddedScenarios: Array<{ id: string; title: string; expected?: string }>;
@@ -103,13 +103,6 @@ export const proofResultsExample: AgentProofResultsInput = {
     },
   ],
 };
-
-function formatTasks(tasks: Array<{ title: string; done?: boolean }>): string {
-  if (tasks.length === 0) {
-    return '(none)';
-  }
-  return tasks.map((task) => `- [${task.done ? 'x' : ' '}] ${task.title}`).join('\n');
-}
 
 function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -215,7 +208,7 @@ function buildScenarioSection(options: BuildProofPromptOptions): string {
   const parts: string[] = [];
   if (options.scenarios.length === 0) {
     parts.push(
-      'The plan defines no scenarios. Make your own scenarios from the goal, the tasks, and the changed files, and mark each one as `added`.'
+      'The plan defines no scenarios. Make your own scenarios from the goal, the plan details, and the changed files, and mark each one as `added`.'
     );
   } else {
     parts.push(
@@ -262,9 +255,28 @@ Your shell commands run inside a sandbox. Browsers such as Chrome cannot start t
     : '';
   const baseCommit = options.baseCommit ?? 'the merge base with the base branch';
 
+  const openFollowUpItemsSection =
+    options.openFollowUpItems.length > 0
+      ? `### Open follow-up items
+The following items are not done yet. Use them as context; they are not scenarios and do not need their own checks.
+${options.openFollowUpItems
+  .map(
+    ({ title, description }) =>
+      `- ${title}${
+        description
+          ? `\n${description
+              .split(/\r?\n/)
+              .map((line) => `  ${line}`)
+              .join('\n')}`
+          : ''
+      }`
+  )
+  .join('\n')}`
+      : '';
+
   return `# Proof Generation Task
 
-A plan in this repository was implemented. Find out if the result works. Run the product in named scenarios, and record what occurs in each one. Try to find failures. Do not only collect evidence that the plan is complete. The progress notes and the completed tasks in the plan are claims from the agents that did the work, and not facts.
+A plan in this repository was implemented. Find out if the result works. Run the product in named scenarios, and record what occurs in each one. Try to find failures. Do not only collect evidence that the plan is complete. The progress notes in the plan are claims from the agents that did the work, and not facts.
 
 tim reads your results, calculates the overall result, and writes the report. Other developers use the evidence to understand how the new features work.
 
@@ -319,8 +331,7 @@ ${buildScenarioSection(options)}
 ${options.goal}
 ### Details
 ${options.details}
-### Tasks
-${formatTasks(options.tasks)}
+${openFollowUpItemsSection}
 
 ${buildChangedFilesSection(options)}
 

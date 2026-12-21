@@ -300,9 +300,11 @@ describe('runProofGeneration', () => {
     const prompt = getPrompt();
     expect(prompt).toContain(PLAN_GOAL);
     expect(prompt).toContain(PLAN_DETAILS);
-    for (const task of PLAN_TASKS) {
-      expect(prompt).toContain(task.title);
-    }
+    expect(prompt).toContain('- RB-1: Dashboard widget renders');
+    expect(prompt).not.toContain('Create widget component');
+    expect(prompt).not.toContain('Wire up data source');
+    expect(prompt).not.toContain('### Tasks');
+    expect(prompt).not.toMatch(/- \[[ x]\]/);
     for (const file of CHANGED_FILES) {
       expect(prompt).toContain(file);
     }
@@ -323,16 +325,54 @@ describe('runProofGeneration', () => {
     );
   });
 
-  test('prompt marks tasks with done/not-done state', async () => {
+  test('prompt does not add a checklist for done follow-up items', async () => {
     const { executor, getPrompt } = makeFakeExecutor();
     vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
 
     await runProofGeneration(makeOptions());
 
     const prompt = getPrompt();
-    // Both tasks are done
-    expect(prompt).toContain('[x] Create widget component');
-    expect(prompt).toContain('[x] Wire up data source');
+    expect(prompt).not.toContain('### Tasks');
+    expect(prompt).not.toContain('### Open follow-up items');
+    expect(prompt).not.toMatch(/- \[[ x]\]/);
+  });
+
+  test('runner passes open follow-up items as context and leaves out done items', async () => {
+    await writePlanToDb(
+      {
+        id: 1,
+        uuid: PLAN_UUID,
+        title: 'Proof test plan',
+        goal: PLAN_GOAL,
+        details: PLAN_DETAILS,
+        status: 'needs_review',
+        tasks: [
+          { title: 'Open proof follow-up', description: 'Check the empty state.', done: false },
+          { title: 'Done proof follow-up', description: '', done: true },
+        ],
+        dependencies: [],
+        issue: [],
+        docs: [],
+        tags: [],
+        epic: false,
+        temp: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      { cwdForIdentity: tempDir, skipUpdatedAt: true }
+    );
+    const { executor, getPrompt } = makeFakeExecutor();
+    vi.mocked(buildExecutorAndLog).mockReturnValue(executor);
+
+    await runProofGeneration(makeOptions());
+
+    const prompt = getPrompt();
+    expect(prompt).toContain('### Open follow-up items');
+    expect(prompt).toContain('- Open proof follow-up');
+    expect(prompt).toContain('  Check the empty state.');
+    expect(prompt).not.toContain('Done proof follow-up');
+    expect(prompt).not.toContain('### Tasks');
+    expect(prompt).not.toMatch(/- \[[ x]\]/);
   });
 
   test('prompt notes when no changed files are available', async () => {

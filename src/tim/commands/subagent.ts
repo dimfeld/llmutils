@@ -22,7 +22,6 @@ interface SubagentOptions {
   difficulty?: 'low' | 'high';
   input?: string;
   inputFile?: string | string[];
-  taskIndex?: string | string[];
   outputFile?: string;
 }
 
@@ -55,7 +54,6 @@ export async function handleSubagentCommand(
       inputFile: options.inputFile,
       fallbackToStdin: true,
     },
-    taskIndex: options.taskIndex,
     configPath: globalCliOptions.config,
   };
   const prepared = await prepareSubagentExecution(preparationRequest);

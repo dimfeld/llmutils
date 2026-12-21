@@ -1037,10 +1037,8 @@
     isPlanEligibleForProofWithConfigured(
       {
         status: plan.status,
-        taskCounts: plan.taskCounts,
-        tasks: plan.tasks,
         epic: plan.epic,
-        children: plan.children,
+        children: plan.children.map(({ status }) => ({ status })),
       },
       proofConfigured
     )

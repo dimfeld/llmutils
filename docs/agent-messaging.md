@@ -240,18 +240,16 @@ form because that review writes no reviewer output file.
 
 ### Review-fix assignments
 
-Formal review invocation context and collaborative fix-agent delegation are
-separate. The one-shot formal review keeps its supported `--task-index`,
-`--since`, `--input`, `--input-file`, and `--structural-only` options. In an
-enabled session, assign an accepted review fix through `StartTimAgent` or
-`SendTimAgentMessage` with the owning task, exact files, accepted findings,
-constraints, verification steps, and the canonical agent name. Do not replace
-that message context with `--task-index`, `--input`, or `--input-file` flags.
+Formal review checks the whole plan. The one-shot review accepts `--since`,
+`--input`, `--input-file`, and `--structural-only`. In an enabled session,
+assign an accepted review fix through `StartTimAgent` or `SendTimAgentMessage`
+with the plan area, exact files, accepted findings, constraints, and verification
+steps. Put the same scope in the `--input` or `--input-file` value for a
+subagent fix.
 
-Disabled sessions use the legacy `tim subagent` fix path, where the owning task
-is passed with `--task-index` and the findings are passed with `--input` or
-`--input-file`. The complete scope rules, including completed-task handling,
-are in [Review-fix delegation scope](review-iteration-policy.md#review-fix-delegation-scope).
+Sessions without agent messaging use the `tim subagent` fix path. Pass the
+accepted findings and their exact file scope with `--input` or `--input-file`.
+See [Review-fix delegation scope](review-iteration-policy.md#review-fix-delegation-scope).
 
 ### Process labels
 

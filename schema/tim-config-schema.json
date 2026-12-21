@@ -2081,17 +2081,6 @@
                     "max"
                   ]
                 },
-                "scopedReview": {
-                  "description": "Reasoning level for task-scoped reviews (default: medium)",
-                  "type": "string",
-                  "enum": [
-                    "low",
-                    "medium",
-                    "high",
-                    "xhigh",
-                    "max"
-                  ]
-                },
                 "fullReview": {
                   "description": "Reasoning level for full plan reviews (default: high)",
                   "type": "string",

@@ -31,32 +31,16 @@ describe('isProofConfigured', () => {
 });
 
 describe('isPlanProofReady', () => {
-  test('returns false when plan has no completed work', () => {
-    expect(
-      isPlanProofReady({
-        status: 'pending',
-        taskCounts: { done: 0, total: 3 },
-        tasks: [{ done: false }],
-      })
-    ).toBe(false);
+  test('returns false when plan status is not work-complete', () => {
+    expect(isPlanProofReady({ status: 'pending' })).toBe(false);
+    expect(isPlanProofReady({ status: 'in_progress' })).toBe(false);
   });
 
-  test('returns true when status or completed tasks indicate proof readiness', () => {
-    expect(isPlanProofReady({ status: 'needs_review', taskCounts: { done: 0, total: 0 } })).toBe(
-      true
-    );
+  test('returns true for each work-complete status', () => {
+    expect(isPlanProofReady({ status: 'needs_review' })).toBe(true);
+    expect(isPlanProofReady({ status: 'review_deferred' })).toBe(true);
     expect(isPlanProofReady({ status: 'reviewed' })).toBe(true);
     expect(isPlanProofReady({ status: 'done' })).toBe(true);
-    expect(
-      isPlanProofReady({
-        status: 'in_progress',
-        tasks: [{ done: false }, { done: true }],
-        taskCounts: { done: 1, total: 2 },
-      })
-    ).toBe(true);
-    expect(isPlanProofReady({ status: 'in_progress', taskCounts: { done: 2, total: 5 } })).toBe(
-      true
-    );
   });
 
   test('returns false when plan is null or undefined', () => {
@@ -64,16 +48,25 @@ describe('isPlanProofReady', () => {
     expect(isPlanProofReady(undefined)).toBe(false);
   });
 
-  test('an epic is ready when a child plan has work that proof can check', () => {
-    const isReady = (status: string, doneTaskCount = 0, epic = true): boolean =>
-      isPlanProofReady({ status: 'pending', epic, children: [{ status, doneTaskCount }] });
-
-    expect(isReady('needs_review')).toBe(true);
-    expect(isReady('done')).toBe(true);
-    expect(isReady('in_progress', 1)).toBe(true);
-    expect(isReady('in_progress')).toBe(false);
-    expect(isReady('cancelled', 1)).toBe(false);
-    expect(isReady('done', 1, false)).toBe(false);
+  test('an epic is ready when a child has a work-complete status', () => {
+    expect(
+      isPlanProofReady({ status: 'pending', epic: true, children: [{ status: 'needs_review' }] })
+    ).toBe(true);
+    expect(
+      isPlanProofReady({
+        status: 'pending',
+        epic: true,
+        children: [{ status: 'in_progress' }, { status: 'review_deferred' }],
+      })
+    ).toBe(true);
+    expect(
+      isPlanProofReady({
+        status: 'pending',
+        epic: true,
+        children: [{ status: 'in_progress' }, { status: 'cancelled' }],
+      })
+    ).toBe(false);
+    expect(isPlanProofReady({ status: 'done', epic: false })).toBe(true);
     expect(isPlanProofReady({ status: 'pending', epic: true })).toBe(false);
   });
 });
@@ -91,56 +84,28 @@ describe('isPlanEligibleForProof', () => {
   const configured = { proofGeneration: { instructions: 'capture screenshots' } };
 
   test('returns false when no proofGeneration config', () => {
-    expect(
-      isPlanEligibleForProof({ status: 'done', taskCounts: { done: 1, total: 1 } }, undefined)
-    ).toBe(false);
-    expect(
-      isPlanEligibleForProof({ status: 'needs_review', taskCounts: { done: 0, total: 0 } }, {})
-    ).toBe(false);
+    expect(isPlanEligibleForProof({ status: 'done' }, undefined)).toBe(false);
+    expect(isPlanEligibleForProof({ status: 'needs_review' }, {})).toBe(false);
   });
 
   test('returns false when configured but plan has no completed work', () => {
-    expect(
-      isPlanEligibleForProof(
-        { status: 'pending', taskCounts: { done: 0, total: 3 }, tasks: [{ done: false }] },
-        configured
-      )
-    ).toBe(false);
+    expect(isPlanEligibleForProof({ status: 'pending' }, configured)).toBe(false);
   });
 
   test('returns true when configured and status is needs_review', () => {
-    expect(
-      isPlanEligibleForProof(
-        { status: 'needs_review', taskCounts: { done: 0, total: 0 } },
-        configured
-      )
-    ).toBe(true);
+    expect(isPlanEligibleForProof({ status: 'needs_review' }, configured)).toBe(true);
   });
 
   test('returns true when configured and status is done', () => {
     expect(isPlanEligibleForProof({ status: 'done' }, configured)).toBe(true);
   });
 
-  test('returns true when configured, status is in_progress, and at least one task is done', () => {
-    expect(
-      isPlanEligibleForProof(
-        {
-          status: 'in_progress',
-          tasks: [{ done: false }, { done: true }],
-          taskCounts: { done: 1, total: 2 },
-        },
-        configured
-      )
-    ).toBe(true);
+  test('returns true when configured and status is review_deferred', () => {
+    expect(isPlanEligibleForProof({ status: 'review_deferred' }, configured)).toBe(true);
   });
 
-  test('returns true when configured and taskCounts.done > 0 without task list', () => {
-    expect(
-      isPlanEligibleForProof(
-        { status: 'in_progress', taskCounts: { done: 2, total: 5 } },
-        configured
-      )
-    ).toBe(true);
+  test('returns false for an in-progress plan even when it has done follow-up items', () => {
+    expect(isPlanEligibleForProof({ status: 'in_progress' }, configured)).toBe(false);
   });
 
   test('returns false when configured but instructions is empty string', () => {

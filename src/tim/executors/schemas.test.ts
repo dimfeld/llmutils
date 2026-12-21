@@ -245,7 +245,6 @@ describe('codexCliOptionsSchema', () => {
       expect(result.data.reasoning).toEqual({
         default: 'medium',
         generate: 'high',
-        scopedReview: 'low',
         fullReview: 'xhigh',
       });
     }

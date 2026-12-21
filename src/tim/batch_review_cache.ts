@@ -9,15 +9,6 @@ export interface BatchReviewCache {
   issues: ReviewIssue[];
   timestamp: string;
   planId: string | number;
-  taskScope: string;
-}
-
-export function normalizeTaskIndexes(taskIndexes?: readonly number[]): number[] {
-  if (!taskIndexes || taskIndexes.length === 0) {
-    return [];
-  }
-
-  return [...new Set(taskIndexes)].toSorted((a, b) => a - b);
 }
 
 function isValidIssue(issue: unknown): issue is ReviewIssue {
@@ -30,21 +21,12 @@ function isValidIssue(issue: unknown): issue is ReviewIssue {
   );
 }
 
-export function getCacheFilename(
-  planId: string | number,
-  resolvedTaskIndexes?: readonly number[]
-): string {
-  const normalizedIndexes = normalizeTaskIndexes(resolvedTaskIndexes);
-  const taskScope = normalizedIndexes.length > 0 ? normalizedIndexes.join('_') : 'all';
-  return `review-${planId}-${taskScope}.json`;
+export function getCacheFilename(planId: string | number): string {
+  return `review-${planId}.json`;
 }
 
-function getCachePath(
-  repoRoot: string,
-  planId: string | number,
-  resolvedTaskIndexes?: readonly number[]
-): string {
-  return path.join(repoRoot, TMP_DIR, getCacheFilename(planId, resolvedTaskIndexes));
+function getCachePath(repoRoot: string, planId: string | number): string {
+  return path.join(repoRoot, TMP_DIR, getCacheFilename(planId));
 }
 
 export async function ensureTmpDir(repoRoot: string): Promise<string> {
@@ -71,10 +53,9 @@ export async function clearTmpDir(repoRoot: string): Promise<void> {
 
 export async function readBatchReviewCache(
   repoRoot: string,
-  planId: string | number,
-  resolvedTaskIndexes?: readonly number[]
+  planId: string | number
 ): Promise<BatchReviewCache | null> {
-  const cachePath = getCachePath(repoRoot, planId, resolvedTaskIndexes);
+  const cachePath = getCachePath(repoRoot, planId);
 
   let raw: string;
   try {
@@ -106,24 +87,19 @@ export async function readBatchReviewCache(
 export async function writeBatchReviewCache(
   repoRoot: string,
   planId: string | number,
-  resolvedTaskIndexes: readonly number[] | undefined,
-  data: Omit<BatchReviewCache, 'taskScope'>
+  data: BatchReviewCache
 ): Promise<void> {
   await ensureTmpDir(repoRoot);
-  const normalizedIndexes = normalizeTaskIndexes(resolvedTaskIndexes);
-  const taskScope = normalizedIndexes.length > 0 ? normalizedIndexes.join('_') : 'all';
-  const cacheData: BatchReviewCache = { ...data, taskScope };
-  const filename = `review-${planId}-${taskScope}.json`;
+  const filename = getCacheFilename(planId);
   const cachePath = path.join(repoRoot, TMP_DIR, filename);
-  await writeFile(cachePath, `${JSON.stringify(cacheData, null, 2)}\n`, 'utf8');
+  await writeFile(cachePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
 }
 
 export async function deleteBatchReviewCache(
   repoRoot: string,
-  planId: string | number,
-  resolvedTaskIndexes?: readonly number[]
+  planId: string | number
 ): Promise<void> {
-  const cachePath = getCachePath(repoRoot, planId, resolvedTaskIndexes);
+  const cachePath = getCachePath(repoRoot, planId);
 
   try {
     await unlink(cachePath);

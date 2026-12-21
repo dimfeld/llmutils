@@ -26,8 +26,6 @@ export interface CleanupPlanOptions {
   issue?: string[];
   doc?: string[];
   tag?: string[];
-  scopeNote?: string;
-  scopedPlan?: PlanSchema;
 }
 
 export interface CleanupPlanResult {
@@ -65,12 +63,7 @@ export async function createCleanupPlan(
   if (!referencedPlan) {
     throw new Error(`Plan with ID ${referencedPlanId} not found`);
   }
-  if (options.scopedPlan?.id && options.scopedPlan.id !== referencedPlanId) {
-    throw new Error(
-      `Scoped plan ID ${options.scopedPlan.id} does not match referenced plan ID ${referencedPlanId}`
-    );
-  }
-  const planContext = options.scopedPlan ?? referencedPlan;
+  const planContext = referencedPlan;
 
   // Generate plan title
   const planTitle = options.title || `${planContext.title} - Cleanup`;
@@ -84,12 +77,7 @@ export async function createCleanupPlan(
     uuid: crypto.randomUUID(),
     title: planTitle,
     goal: buildCleanupGoal(planContext, actionableIssues),
-    details: buildCleanupDetails(
-      planContext,
-      actionableIssues,
-      options.scopeNote,
-      options.scopedPlan?.tasks
-    ),
+    details: buildCleanupDetails(planContext, actionableIssues),
     status: options.status || 'pending',
     priority: options.priority || 'medium',
     dependencies: undefined,
@@ -174,28 +162,11 @@ function buildCleanupGoal(referencedPlan: PlanSchema, reviewIssues: ReviewIssue[
 /**
  * Builds detailed description for the cleanup plan based on the issues
  */
-function buildCleanupDetails(
-  referencedPlan: PlanSchema,
-  reviewIssues: ReviewIssue[],
-  scopeNote?: string,
-  scopedTasks?: PlanSchema['tasks']
-): string {
+function buildCleanupDetails(referencedPlan: PlanSchema, reviewIssues: ReviewIssue[]): string {
   const details = [
     `This cleanup plan addresses issues identified during code review of plan ${referencedPlan.id}: "${referencedPlan.title}"`,
     '',
   ];
-
-  if (scopeNote) {
-    details.push(scopeNote, '');
-    if (scopedTasks && scopedTasks.length > 0) {
-      details.push('Scoped tasks:', '');
-      scopedTasks.forEach((task, index) => {
-        const description = task.description ? ` - ${task.description}` : '';
-        details.push(`${index + 1}. ${task.title}${description}`);
-      });
-      details.push('');
-    }
-  }
 
   details.push('Issues to address:', '');
 

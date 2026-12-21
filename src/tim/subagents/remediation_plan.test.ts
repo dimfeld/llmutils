@@ -54,7 +54,6 @@ describe('shouldGenerateRemediationPlan', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
-        isFullScopeReview: true,
         issues: [issue()],
       })
     ).toBe(true);
@@ -64,7 +63,6 @@ describe('shouldGenerateRemediationPlan', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: {} as TimConfig,
-        isFullScopeReview: true,
         issues: [issue()],
       })
     ).toBe(false);
@@ -73,25 +71,15 @@ describe('shouldGenerateRemediationPlan', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: { subagents: { advisor: { executor: 'claude-code' } } } as TimConfig,
-        isFullScopeReview: true,
         issues: [issue()],
       })
     ).toBe(false);
   });
 
-  test('does not run for a task-scoped review or a review with no findings', () => {
+  test('does not run for a review with no findings', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
-        isFullScopeReview: false,
-        issues: [issue()],
-      })
-    ).toBe(false);
-
-    expect(
-      shouldGenerateRemediationPlan({
-        config: configWithAdvisor(),
-        isFullScopeReview: true,
         issues: [],
       })
     ).toBe(false);
@@ -103,7 +91,6 @@ describe('shouldGenerateRemediationPlan', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
-        isFullScopeReview: true,
         issues: minorOnly,
       })
     ).toBe(false);
@@ -112,7 +99,6 @@ describe('shouldGenerateRemediationPlan', () => {
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
         cliOverride: true,
-        isFullScopeReview: true,
         issues: minorOnly,
       })
     ).toBe(true);
@@ -120,7 +106,6 @@ describe('shouldGenerateRemediationPlan', () => {
     expect(
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
-        isFullScopeReview: true,
         issues: [issue({ severity: 'critical' })],
       })
     ).toBe(true);
@@ -129,16 +114,13 @@ describe('shouldGenerateRemediationPlan', () => {
   test('honors the config toggle and lets --no-remediation-plan win over everything', () => {
     const config = configWithAdvisor({ review: { remediationPlan: false } } as Partial<TimConfig>);
 
-    expect(
-      shouldGenerateRemediationPlan({ config, isFullScopeReview: true, issues: [issue()] })
-    ).toBe(false);
+    expect(shouldGenerateRemediationPlan({ config, issues: [issue()] })).toBe(false);
 
     // An explicit flag overrides the config opt-out.
     expect(
       shouldGenerateRemediationPlan({
         config,
         cliOverride: true,
-        isFullScopeReview: true,
         issues: [issue()],
       })
     ).toBe(true);
@@ -147,7 +129,6 @@ describe('shouldGenerateRemediationPlan', () => {
       shouldGenerateRemediationPlan({
         config: configWithAdvisor(),
         cliOverride: false,
-        isFullScopeReview: true,
         issues: [issue()],
       })
     ).toBe(false);

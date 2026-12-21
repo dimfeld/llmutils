@@ -354,18 +354,6 @@ describe('reusable subagent service', () => {
     }
   });
 
-  test('rejects invalid task scope through the real plan resolver', async () => {
-    plan.tasks[0] = { ...plan.tasks[0], done: true };
-    await writePlanFile(planPath, plan, {
-      cwdForIdentity: repositoryRoot,
-      config: { paths: { tasks: tasksDirectory } },
-    });
-
-    await expect(prepare({ taskIndex: '1' })).rejects.toThrow('Already completed task indexes: 1');
-    expect(providerMocks.executeCodexStep).not.toHaveBeenCalled();
-    expect(providerMocks.runClaudeSubprocess).not.toHaveBeenCalled();
-  });
-
   test('returns a provider-neutral Codex completion handle', async () => {
     const prepared = await prepare({ model: 'gpt-6.2-sol:high' });
     const handle = launchPreparedSubagent(prepared);

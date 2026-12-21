@@ -17,7 +17,6 @@ export interface ExecuteReviewModeOptions {
     prompt: string,
     cwd: string,
     config: TimConfig,
-    isTaskScoped?: boolean,
     model?: string,
     timEnvironment?: TimWorkspaceCommandEnvironmentOptions,
     reasoningLevel?: CodexReasoningLevel
@@ -43,19 +42,11 @@ export async function executeReviewMode(
   const executor = options?.reviewExecutor ?? executeCodexReviewWithSchema;
   const reviewerOutput =
     options?.reasoningLevel === undefined
-      ? await executor(
-          contextContent,
-          gitRoot,
-          timConfig,
-          planInfo.isTaskScoped,
-          model,
-          options?.timEnvironment
-        )
+      ? await executor(contextContent, gitRoot, timConfig, model, options?.timEnvironment)
       : await executor(
           contextContent,
           gitRoot,
           timConfig,
-          planInfo.isTaskScoped,
           model,
           options.timEnvironment,
           options.reasoningLevel
@@ -95,7 +86,6 @@ async function executeCodexReviewWithSchema(
   prompt: string,
   cwd: string,
   timConfig: TimConfig,
-  isTaskScoped?: boolean,
   model?: string,
   timEnvironment?: TimWorkspaceCommandEnvironmentOptions,
   reasoningLevel?: CodexReasoningLevel
@@ -104,13 +94,10 @@ async function executeCodexReviewWithSchema(
   // Codex requires this or else it throws an error
   jsonSchema.additionalProperties = false;
 
-  // Get reasoning level from config, with defaults: medium for scoped, high for full
+  // Get reasoning level from config, defaulting to high.
   const codexOptions = timConfig.executors?.[CodexCliExecutorName];
   const resolvedReasoningLevel: CodexReasoningLevel =
-    reasoningLevel ??
-    (isTaskScoped
-      ? (codexOptions?.reasoning?.scopedReview ?? 'medium')
-      : (codexOptions?.reasoning?.fullReview ?? 'high'));
+    reasoningLevel ?? codexOptions?.reasoning?.fullReview ?? 'high';
 
   return await executeCodexStep(prompt, cwd, timConfig, {
     model,

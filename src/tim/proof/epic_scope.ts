@@ -19,12 +19,9 @@ export interface EpicProofScope {
 
 const IMPLEMENTED_STATUSES = new Set(['needs_review', 'review_deferred', 'reviewed', 'done']);
 
-/** True when a child plan of an epic has work that proof can check. */
-export function isChildPlanImplemented(status: string, hasDoneTask: boolean): boolean {
-  if (status === 'cancelled' || status === 'deferred') {
-    return false;
-  }
-  return IMPLEMENTED_STATUSES.has(status) || hasDoneTask;
+/** True when a child plan of an epic has a work-complete status. */
+export function isChildPlanImplemented(status: string): boolean {
+  return IMPLEMENTED_STATUSES.has(status);
 }
 
 function leftOutReason(plan: PlanSchema): string {
@@ -138,8 +135,7 @@ export function buildEpicProofScope(
   };
   workIds.forEach(visit);
 
-  const isIncluded = (plan: PlanSchema): boolean =>
-    isChildPlanImplemented(plan.status, plan.tasks?.some((task) => task.done) ?? false);
+  const isIncluded = (plan: PlanSchema): boolean => isChildPlanImplemented(plan.status);
   const included = ordered.filter(isIncluded);
   if (included.length === 0) {
     return null;

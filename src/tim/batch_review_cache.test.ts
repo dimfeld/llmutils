@@ -51,16 +51,10 @@ describe('batch_review_cache', () => {
     }
   });
 
-  test('builds cache filenames for full-plan and scoped reviews', () => {
-    expect(getCacheFilename(42)).toBe('review-42-all.json');
-    expect(getCacheFilename('312')).toBe('review-312-all.json');
-    expect(getCacheFilename(42, [5, 1, 3, 3])).toBe('review-42-1_3_5.json');
-    // Empty array treated as 'all'
-    expect(getCacheFilename(42, [])).toBe('review-42-all.json');
-    // Single task index
-    expect(getCacheFilename(10, [7])).toBe('review-10-7.json');
-    // Duplicates in different orders produce the same filename
-    expect(getCacheFilename(1, [3, 1, 2, 3, 1])).toBe(getCacheFilename(1, [2, 3, 1]));
+  test('builds cache filenames by plan ID', () => {
+    expect(getCacheFilename(42)).toBe('review-42.json');
+    expect(getCacheFilename('312')).toBe('review-312.json');
+    expect(getCacheFilename(10)).toBe('review-10.json');
   });
 
   test('writes and reads batch review cache data', async () => {
@@ -71,36 +65,33 @@ describe('batch_review_cache', () => {
       planId: 42,
     };
 
-    await writeBatchReviewCache(tempDir, 42, [3, 1, 5, 3], input);
+    await writeBatchReviewCache(tempDir, 42, input);
 
-    const expected = { ...input, taskScope: '1_3_5' };
-    const result = await readBatchReviewCache(tempDir, 42, [1, 3, 5]);
+    const expected = input;
+    const result = await readBatchReviewCache(tempDir, 42);
     expect(result).toEqual(expected);
 
-    const savedContent = await fs.readFile(
-      path.join(tempDir, TMP_DIR, 'review-42-1_3_5.json'),
-      'utf8'
-    );
+    const savedContent = await fs.readFile(path.join(tempDir, TMP_DIR, 'review-42.json'), 'utf8');
     expect(JSON.parse(savedContent)).toEqual(expected);
   });
 
   test('returns null when the cache file does not exist', async () => {
     await ensureTmpDir(tempDir);
-    await expect(readBatchReviewCache(tempDir, 77, [2])).resolves.toBeNull();
+    await expect(readBatchReviewCache(tempDir, 77)).resolves.toBeNull();
   });
 
   test('deletes an existing cache file and ignores missing files', async () => {
-    await writeBatchReviewCache(tempDir, 42, [2], {
+    await writeBatchReviewCache(tempDir, 42, {
       gitSha: 'abc123',
       issues,
       timestamp: '2026-04-04T12:00:00.000Z',
       planId: 42,
     });
 
-    await deleteBatchReviewCache(tempDir, 42, [2]);
-    await expect(readBatchReviewCache(tempDir, 42, [2])).resolves.toBeNull();
+    await deleteBatchReviewCache(tempDir, 42);
+    await expect(readBatchReviewCache(tempDir, 42)).resolves.toBeNull();
 
-    await expect(deleteBatchReviewCache(tempDir, 42, [2])).resolves.toBeUndefined();
+    await expect(deleteBatchReviewCache(tempDir, 42)).resolves.toBeUndefined();
   });
 
   test('clearTmpDir empties the tmp directory without removing it', async () => {
@@ -116,7 +107,7 @@ describe('batch_review_cache', () => {
     expect(stat.isDirectory()).toBe(true);
   });
 
-  test('task-title resolved indexes use the same cache filename as task-index input', async () => {
+  test('uses one cache entry for every review of a plan', async () => {
     const input = {
       gitSha: 'def456',
       issues,
@@ -124,11 +115,11 @@ describe('batch_review_cache', () => {
       planId: 312,
     };
 
-    await writeBatchReviewCache(tempDir, 312, [4, 2], input);
+    await writeBatchReviewCache(tempDir, 312, input);
 
-    const expected = { ...input, taskScope: '2_4' };
-    await expect(readBatchReviewCache(tempDir, 312, [2, 4])).resolves.toEqual(expected);
-    expect(getCacheFilename(312, [4, 2])).toBe(getCacheFilename(312, [2, 4]));
+    const expected = input;
+    await expect(readBatchReviewCache(tempDir, 312)).resolves.toEqual(expected);
+    expect(getCacheFilename(312)).toBe('review-312.json');
   });
 
   test('round-trips cache data with all optional ReviewIssue fields', async () => {
@@ -163,9 +154,9 @@ describe('batch_review_cache', () => {
       planId: '99' as string | number,
     };
 
-    await writeBatchReviewCache(tempDir, '99', undefined, input);
+    await writeBatchReviewCache(tempDir, '99', input);
     const result = await readBatchReviewCache(tempDir, '99');
-    expect(result).toEqual({ ...input, taskScope: 'all' });
+    expect(result).toEqual(input);
   });
 
   test('overwrites existing cache on subsequent writes', async () => {
@@ -182,23 +173,23 @@ describe('batch_review_cache', () => {
       planId: 5 as string | number,
     };
 
-    await writeBatchReviewCache(tempDir, 5, undefined, first);
-    await writeBatchReviewCache(tempDir, 5, undefined, second);
+    await writeBatchReviewCache(tempDir, 5, first);
+    await writeBatchReviewCache(tempDir, 5, second);
 
     const result = await readBatchReviewCache(tempDir, 5);
-    expect(result).toEqual({ ...second, taskScope: 'all' });
+    expect(result).toEqual(second);
   });
 
   test('returns null for malformed JSON cache file', async () => {
     const tmpDir = await ensureTmpDir(tempDir);
-    await fs.writeFile(path.join(tmpDir, 'review-99-all.json'), 'not valid json{{{', 'utf8');
+    await fs.writeFile(path.join(tmpDir, 'review-99.json'), 'not valid json{{{', 'utf8');
     await expect(readBatchReviewCache(tempDir, 99)).resolves.toBeNull();
   });
 
   test('returns null for cache file with missing required fields', async () => {
     const tmpDir = await ensureTmpDir(tempDir);
     await fs.writeFile(
-      path.join(tmpDir, 'review-99-all.json'),
+      path.join(tmpDir, 'review-99.json'),
       JSON.stringify({ gitSha: 'abc', planId: 99 }),
       'utf8'
     );
@@ -208,8 +199,8 @@ describe('batch_review_cache', () => {
   test('returns null for cache file with invalid issue entries', async () => {
     const tmpDir = await ensureTmpDir(tempDir);
     await fs.writeFile(
-      path.join(tmpDir, 'review-99-all.json'),
-      JSON.stringify({ gitSha: 'abc', issues: [{}], planId: 99, taskScope: 'all', timestamp: 'x' }),
+      path.join(tmpDir, 'review-99.json'),
+      JSON.stringify({ gitSha: 'abc', issues: [{}], planId: 99, timestamp: 'x' }),
       'utf8'
     );
     await expect(readBatchReviewCache(tempDir, 99)).resolves.toBeNull();

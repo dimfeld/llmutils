@@ -83,9 +83,6 @@ export const codexCliOptionsSchema = z.object({
       generate: codexReasoningLevelSchema
         .optional()
         .describe('Reasoning level for generate steps (default: high)'),
-      scopedReview: codexReasoningLevelSchema
-        .optional()
-        .describe('Reasoning level for task-scoped reviews (default: medium)'),
       fullReview: codexReasoningLevelSchema
         .optional()
         .describe('Reasoning level for full plan reviews (default: high)'),
