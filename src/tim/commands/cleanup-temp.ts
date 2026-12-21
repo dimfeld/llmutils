@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import { log, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getProject } from '../db/project.js';
 import { getLegacyAwareSearchDir, resolvePlanPathContext } from '../path_resolver.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadPlansFromDb } from '../plans_db.js';
@@ -26,11 +26,11 @@ export async function handleCleanupTempCommand(options: any, command: any) {
   const configBaseDir = pathContext.configBaseDir ?? repository.gitRoot;
   const gitRoot = pathContext.gitRoot ?? repository.gitRoot;
   const db = getDatabase();
-  const project = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'discovered',
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: repository.gitRoot,
-  });
+  const project = getProject(db, repository.repositoryId);
+  if (!project) {
+    log(chalk.gray('No temporary plan files found.'));
+    return;
+  }
   const projectUuid = getProjectUuidForId(db, project.id);
 
   const { plans: allPlans } = loadPlansFromDb(

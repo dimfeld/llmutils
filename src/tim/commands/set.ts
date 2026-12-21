@@ -6,6 +6,7 @@ import { getPlanByPlanId, type PlanRow } from '../db/plan.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
+  requireExistingProjectContext,
   resolveProjectContext,
   syncMaterializedPlan,
   withPlanAutoSync,
@@ -73,7 +74,7 @@ export async function handleSetCommand(
   const resolvedPlanUuid = initialPlan.plan.uuid;
 
   await withPlanAutoSync(initialPlan.plan.id, repoRoot, async () => {
-    let context = await resolveProjectContext(repoRoot);
+    let context = requireExistingProjectContext(await resolveProjectContext(repoRoot));
     const target = resolvedPlanUuid
       ? await resolvePlanByUuid(resolvedPlanUuid, repoRoot, { context })
       : await resolvePlanByNumericId(planId, repoRoot, { context });
@@ -139,7 +140,7 @@ export async function handleSetCommand(
           await syncIfMaterialized(currentParentId, repoRoot);
         }
 
-        context = await resolveProjectContext(repoRoot);
+        context = requireExistingProjectContext(await resolveProjectContext(repoRoot));
         if (wouldCreateParentCycle(context, options.parent, currentPlanId)) {
           throw new Error(`Setting parent ${options.parent} would create a circular dependency`);
         }

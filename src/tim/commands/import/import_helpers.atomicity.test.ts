@@ -16,7 +16,7 @@ import {
 } from '../../db/plan.js';
 import { clearPlanSyncContext } from '../../db/plan_sync.js';
 import type { PlanSchema } from '../../planSchema.js';
-import { resolveProjectContext } from '../../plan_materialize.js';
+import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
 import { failOperationAtIndex } from '../../sync/failing_write.test-helpers.js';
 import {
   reserveImportedPlanStartId,
@@ -206,7 +206,7 @@ describe('writeImportedPlansToDbTransactionally with existing rows', () => {
 
   /** Seeds an old plan row that has an empty UUID, with child rows. */
   async function seedLegacyPlan(): Promise<number> {
-    const { projectId } = await resolveProjectContext(tempDir);
+    const { projectId } = await resolveOrCreateProjectContext(tempDir);
     const db = getDatabase();
     db.prepare(
       `INSERT INTO plan (uuid, project_id, plan_id, title, status, revision, created_at, updated_at)
@@ -305,7 +305,7 @@ describe('writeImportedPlansToDbTransactionally with existing rows', () => {
   });
 
   test('an import reports the database IDs when other plans took the reserved IDs', async () => {
-    const { projectId } = await resolveProjectContext(tempDir);
+    const { projectId } = await resolveOrCreateProjectContext(tempDir);
     const startId = await reserveImportedPlanStartId(tempDir, 2);
     const [parentId, childId] = [startId, startId + 1];
     const db = getDatabase();

@@ -200,7 +200,8 @@ async function runAgentMultiCommand(
   const context = await resolveProjectContext(repoRoot);
   const db = getDatabase();
 
-  const allPlans = getAgentMultiPlansForProject(db, context.projectId);
+  const allPlans =
+    context.projectId === null ? [] : getAgentMultiPlansForProject(db, context.projectId);
 
   const allPlansById = new Map(allPlans.map((plan) => [plan.planId, plan]));
   const selectedPlans = planIds.map((planId) => {
@@ -211,7 +212,10 @@ async function runAgentMultiCommand(
     return plan;
   });
 
-  const epicRow = options.epic ? getPlanByPlanId(db, context.projectId, options.epic) : null;
+  const epicRow =
+    options.epic && context.projectId !== null
+      ? getPlanByPlanId(db, context.projectId, options.epic)
+      : null;
   if (options.epic && !epicRow) {
     throw new Error(`Epic plan ${options.epic} not found.`);
   }

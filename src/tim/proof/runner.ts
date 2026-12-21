@@ -37,7 +37,11 @@ import {
 import { buildAllowedToolsOptions } from '../executors/allowed_tools.js';
 import { CodexCliExecutorName } from '../executors/schemas.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
-import { ensureMaterializeDir, resolveProjectContext } from '../plan_materialize.js';
+import {
+  ensureMaterializeDir,
+  requireExistingProjectContext,
+  resolveProjectContext,
+} from '../plan_materialize.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { resolveEffectivePlanBaseWithSource } from '../plans/base_plan_resolution.js';
@@ -564,7 +568,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   const instructions = rawInstructions;
 
   const db = getDatabase();
-  const context = await resolveProjectContext(options.gitRoot);
+  const context = requireExistingProjectContext(await resolveProjectContext(options.gitRoot));
   const { plan, planPath } = await resolvePlanByUuid(options.planUuid, options.gitRoot, {
     context,
   });

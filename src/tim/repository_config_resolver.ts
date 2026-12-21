@@ -11,7 +11,7 @@ import {
 import { debugLog } from '../logging.js';
 import { describeRemoteForLogging, getExternalStorageBaseDir } from './external_storage_utils.js';
 import { getDatabase } from './db/database.js';
-import { getOrCreateProject, updateProject } from './db/project.js';
+import { getProject, updateProject } from './db/project.js';
 
 export interface RepositoryConfigResolution {
   configPath: string | null;
@@ -113,22 +113,18 @@ export class RepositoryConfigResolver {
     try {
       const db = getDatabase();
       const remoteLabel = remoteUrl ? describeRemoteForLogging(remoteUrl) : null;
-      const project = getOrCreateProject(db, repositoryName, {
-        origin: 'discovered',
-        remoteUrl,
-        remoteLabel,
-        lastGitRoot: gitRoot,
-        externalConfigPath,
-        externalTasksDir,
-      });
+      // Config loading only reads. A project row is created by commands that write
+      // project data, so here we only refresh an existing row.
+      const project = getProject(db, repositoryName);
       const shouldUpdateProject =
-        project.remote_url !== (remoteUrl ?? null) ||
-        project.remote_label !== (remoteLabel ?? null) ||
-        project.last_git_root !== gitRoot ||
-        project.external_config_path !== externalConfigPath ||
-        project.external_tasks_dir !== externalTasksDir;
+        project !== null &&
+        (project.remote_url !== (remoteUrl ?? null) ||
+          project.remote_label !== (remoteLabel ?? null) ||
+          project.last_git_root !== gitRoot ||
+          project.external_config_path !== externalConfigPath ||
+          project.external_tasks_dir !== externalTasksDir);
 
-      if (shouldUpdateProject) {
+      if (project && shouldUpdateProject) {
         updateProject(db, project.id, {
           remoteUrl,
           remoteLabel,

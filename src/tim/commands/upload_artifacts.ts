@@ -580,7 +580,7 @@ export async function handleUploadArtifactsCommand(
         planUuid,
         plan,
         config,
-        projectId: context.projectId,
+        projectId: context.projectId ?? undefined,
         mediaHost,
         artifacts,
         targetPrs,

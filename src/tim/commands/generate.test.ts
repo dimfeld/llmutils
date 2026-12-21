@@ -39,14 +39,6 @@ vi.mock('../plan_materialize.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../db/plan_sync.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../db/plan_sync.js')>();
-  return {
-    ...actual,
-    syncPlanToDb: vi.fn(),
-  };
-});
-
 vi.mock('./prompts.js', () => ({
   buildPromptText: vi.fn(),
   findMostRecentlyUpdatedPlan: vi.fn(async () => null),

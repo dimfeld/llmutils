@@ -8,6 +8,7 @@ import { getPlanByPlanId, type PlanRow } from '../db/plan.js';
 import {
   getMaterializedPlanPath,
   getShadowPlanPath,
+  requireExistingProjectContext,
   resolveProjectContext,
   syncMaterializedPlan,
 } from '../plan_materialize.js';
@@ -44,12 +45,12 @@ export async function handleRemoveCommand(
   const repoRoot = await resolveRepoRoot(globalOpts.config, process.cwd());
   const repository = await getRepositoryIdentity({ cwd: repoRoot });
 
-  let context = await resolveProjectContext(repoRoot, repository);
-  await syncMaterializedPlans(repoRoot, context.rows);
-  context = await resolveProjectContext(repoRoot, repository);
+  await syncMaterializedPlans(repoRoot, (await resolveProjectContext(repoRoot, repository)).rows);
   const targetResolutions = await Promise.all(
     planIds.map((planId) => resolvePlanByNumericId(planId, repoRoot))
   );
+  // The targets exist, so the project exists.
+  const context = requireExistingProjectContext(await resolveProjectContext(repoRoot, repository));
 
   const targetIds = new Set<number>(targetResolutions.map((target) => target.plan.id));
   const targetUuids = new Set<string>(

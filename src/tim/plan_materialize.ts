@@ -20,9 +20,9 @@ import {
   getPlanTasksByUuid,
   type PlanRow,
 } from './db/plan.js';
-import { getOrCreateProject } from './db/project.js';
+import { getOrCreateProject, getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
-import { generatePlanFileContent, readPlanFile } from './plans.js';
+import { generatePlanFileContent, PlanNotFoundError, readPlanFile } from './plans.js';
 import {
   normalizeContainerToEpic,
   phaseSchema,
@@ -62,13 +62,17 @@ export function parsePlanId(planId: string): number {
 
 export type ProjectContext = {
   repository: RepositoryIdentity;
-  projectId: number;
+  /** null when no project exists for the repository yet. Readers treat this as "no plans". */
+  projectId: number | null;
   rows: PlanRow[];
   planIdToUuid: Map<number, string>;
   uuidToPlanId: Map<string, number>;
   duplicatePlanIds: Set<number>;
   maxNumericId: number;
 };
+
+/** A project context for a project that is known to exist. */
+export type ExistingProjectContext = ProjectContext & { projectId: number };
 
 type MaterializePlanOptions = {
   context?: ProjectContext;
@@ -195,30 +199,75 @@ function buildPlanMaps(rows: PlanRow[]): {
   return { planIdToUuid, uuidToPlanId, duplicatePlanIds };
 }
 
-export async function resolveProjectContext(
-  repoRoot: string,
-  repository?: RepositoryIdentity
-): Promise<ProjectContext> {
-  const resolvedRepository = repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
-  const db = getDatabase();
-  const project = getOrCreateProject(db, resolvedRepository.repositoryId, {
-    origin: 'discovered',
-    remoteUrl: resolvedRepository.remoteUrl,
-    lastGitRoot: resolvedRepository.gitRoot,
-  });
-  const rows = getPlansByProject(db, project.id);
+function buildProjectContext(
+  repository: RepositoryIdentity,
+  projectId: number | null,
+  rows: PlanRow[]
+): ProjectContext {
   const { planIdToUuid, uuidToPlanId, duplicatePlanIds } = buildPlanMaps(rows);
   const maxNumericId = rows.reduce((maxId, row) => Math.max(maxId, row.plan_id), 0);
 
   return {
-    repository: resolvedRepository,
-    projectId: project.id,
+    repository,
+    projectId,
     rows,
     planIdToUuid,
     uuidToPlanId,
     duplicatePlanIds,
     maxNumericId,
   };
+}
+
+/**
+ * Loads the plans of the project for a repository. This only reads: when no project exists
+ * yet, it returns an empty context with `projectId: null`.
+ */
+export async function resolveProjectContext(
+  repoRoot: string,
+  repository?: RepositoryIdentity
+): Promise<ProjectContext> {
+  const resolvedRepository = repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
+  const db = getDatabase();
+  const project = getProject(db, resolvedRepository.repositoryId);
+  if (!project) {
+    return buildProjectContext(resolvedRepository, null, []);
+  }
+  return buildProjectContext(resolvedRepository, project.id, getPlansByProject(db, project.id));
+}
+
+/**
+ * Narrows a read context to an existing project. Use it in flows that change an existing
+ * plan: without a project there is no plan to change.
+ */
+export function requireExistingProjectContext(context: ProjectContext): ExistingProjectContext {
+  if (context.projectId === null) {
+    throw new PlanNotFoundError(
+      `No plans found: no tim project exists for ${context.repository.repositoryId}`
+    );
+  }
+  return context as ExistingProjectContext;
+}
+
+/**
+ * Loads the project context for a flow that creates plans. Creates the project when it does
+ * not exist, and promotes a discovered project, because the project now has plans.
+ */
+export async function resolveOrCreateProjectContext(
+  repoRoot: string,
+  repository?: RepositoryIdentity
+): Promise<ExistingProjectContext> {
+  const resolvedRepository = repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
+  const db = getDatabase();
+  const project = getOrCreateProject(db, resolvedRepository.repositoryId, {
+    origin: 'created',
+    remoteUrl: resolvedRepository.remoteUrl,
+    lastGitRoot: resolvedRepository.gitRoot,
+  });
+  return buildProjectContext(
+    resolvedRepository,
+    project.id,
+    getPlansByProject(db, project.id)
+  ) as ExistingProjectContext;
 }
 
 async function materializePlanRow(
@@ -592,7 +641,7 @@ async function routeMaterializedPlanChanges(
   changedFields: Set<EditablePlanField>,
   source: { planId: number; filePath: string; shadowPath: string }
 ): Promise<{ wroteTaskUuids: boolean }> {
-  const projectUuid = getProjectUuidForId(db, context.projectId);
+  const projectUuid = getProjectUuidForId(db, planRow.project_id);
   const planUuid = planRow.uuid;
   const batch = await beginSyncBatch(db, config, {
     reason: 'materialize_sync',
@@ -1094,7 +1143,10 @@ export async function materializePlan(
   await ensureMaterializeDir(repoRoot);
 
   const resolvedContext = options.context ?? (await resolveProjectContext(repoRoot));
-  const row = getPlanByPlanId(getDatabase(), resolvedContext.projectId, planId);
+  const row =
+    resolvedContext.projectId === null
+      ? null
+      : getPlanByPlanId(getDatabase(), resolvedContext.projectId, planId);
   if (!row) {
     throw new Error(`Plan ${planId} was not found in the database for ${repoRoot}`);
   }
@@ -1122,7 +1174,7 @@ export async function materializeRelatedPlans(
 
   const db = getDatabase();
   const context = existingContext ?? (await resolveProjectContext(repoRoot));
-  const row = getPlanByPlanId(db, context.projectId, planId);
+  const row = context.projectId === null ? null : getPlanByPlanId(db, context.projectId, planId);
   if (!row) {
     throw new Error(`Plan ${planId} was not found in the database for ${repoRoot}`);
   }
@@ -1233,7 +1285,10 @@ export async function syncMaterializedPlan(
   // Validate against DB before readPlanFile() to avoid its UUID auto-generation side effect
   const resolvedContext = options.context ?? (await resolveProjectContext(repoRoot));
   const fileUuid = await readMaterializedFileUuid(filePath);
-  const pathPlanRow = getPlanByPlanId(getDatabase(), resolvedContext.projectId, planId);
+  const pathPlanRow =
+    resolvedContext.projectId === null
+      ? null
+      : getPlanByPlanId(getDatabase(), resolvedContext.projectId, planId);
   if (pathPlanRow && pathPlanRow.uuid !== fileUuid) {
     throw new Error(
       `Materialized plan at ${filePath} contains UUID ${fileUuid}, expected ${pathPlanRow.uuid}`

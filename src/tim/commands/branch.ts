@@ -62,9 +62,13 @@ export function normalizeBranchPrefix(prefix: string | undefined): string {
 export function resolveBranchPrefix(options: {
   config: TimConfig;
   db: Database;
-  projectId: number;
+  /** null when the repository has no project yet; then only the config prefix applies. */
+  projectId: number | null;
 }): string {
-  const settingValue = getProjectSetting(options.db, options.projectId, 'branchPrefix');
+  const settingValue =
+    options.projectId === null
+      ? null
+      : getProjectSetting(options.db, options.projectId, 'branchPrefix');
   const normalizedSetting =
     typeof settingValue === 'string' ? normalizeBranchPrefix(settingValue) : '';
   const resolvedPrefix =

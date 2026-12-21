@@ -12,8 +12,9 @@ import {
   type PlanRow,
 } from './db/plan.js';
 import { getDatabase } from './db/database.js';
+import type { Database } from 'bun:sqlite';
 import { toPlanUpsertInput } from './db/plan_sync.js';
-import { getOrCreateProject } from './db/project.js';
+import { getOrCreateProject, getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
 import { normalizePlanDetails } from './plan_details.js';
 import { resolveProjectContext } from './plan_materialize.js';
@@ -147,13 +148,8 @@ async function getRowsForLookup(options?: ExistingPlanLookupOptions) {
   const repository = await getRepositoryIdentity({
     cwd: options?.cwdForIdentity ?? process.cwd(),
   });
-  const projectId = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'discovered',
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: repository.gitRoot,
-  }).id;
-
-  return getPlansByProject(db, projectId);
+  const project = getProject(db, repository.repositoryId);
+  return project ? getPlansByProject(db, project.id) : [];
 }
 
 export function parsePlanIdentifier(planArg: string | number): { planId?: number; uuid?: string } {
@@ -252,6 +248,19 @@ async function loadPlanSnapshot(
   };
 }
 
+/** Finds the project of a repository without creating it. Returns null when none exists. */
+async function resolveExistingProjectId(
+  db: Database,
+  repoRoot: string,
+  context?: ProjectContext
+): Promise<number | null> {
+  if (context?.projectId != null) {
+    return context.projectId;
+  }
+  const repository = context?.repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
+  return getProject(db, repository.repositoryId)?.id ?? null;
+}
+
 export async function resolvePlanByNumericId(
   planId: number,
   repoRoot: string,
@@ -265,14 +274,10 @@ export async function resolvePlanByNumericId(
 
   const db = getDatabase();
   const projectContext = options?.context;
-  const repository = projectContext?.repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
-  const projectId =
-    projectContext?.projectId ??
-    getOrCreateProject(db, repository.repositoryId, {
-      origin: 'discovered',
-      remoteUrl: repository.remoteUrl,
-      lastGitRoot: repository.gitRoot,
-    }).id;
+  const projectId = await resolveExistingProjectId(db, repoRoot, projectContext);
+  if (projectId === null) {
+    throw new PlanNotFoundError(`No plan found in the database for identifier: ${planId}`);
+  }
 
   return loadPlanSnapshot({ type: 'planId', planId }, projectId, projectContext, repoRoot, planId);
 }
@@ -287,17 +292,13 @@ export async function resolvePlanByBranch(
   }
 
   const db = getDatabase();
-  const repository = await getRepositoryIdentity({ cwd: repoRoot });
-  const projectId = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'discovered',
-    remoteUrl: repository.remoteUrl,
-    lastGitRoot: repository.gitRoot,
-  }).id;
-  const matchingRows = getPlansByProject(db, projectId).filter(
-    (row) => row.branch === normalizedBranch
-  );
+  const projectId = await resolveExistingProjectId(db, repoRoot);
+  const matchingRows =
+    projectId === null
+      ? []
+      : getPlansByProject(db, projectId).filter((row) => row.branch === normalizedBranch);
 
-  if (matchingRows.length === 0) {
+  if (projectId === null || matchingRows.length === 0) {
     throw new PlanNotFoundError(
       `No plan found with branch "${normalizedBranch}" in the current project`
     );
@@ -329,14 +330,10 @@ export async function resolvePlanByUuid(
 
   const db = getDatabase();
   const projectContext = options?.context;
-  const repository = projectContext?.repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
-  const projectId =
-    projectContext?.projectId ??
-    getOrCreateProject(db, repository.repositoryId, {
-      origin: 'discovered',
-      remoteUrl: repository.remoteUrl,
-      lastGitRoot: repository.gitRoot,
-    }).id;
+  const projectId = await resolveExistingProjectId(db, repoRoot, projectContext);
+  if (projectId === null) {
+    throw new PlanNotFoundError(`No plan found in the database for identifier: ${trimmedUuid}`);
+  }
 
   return loadPlanSnapshot(
     { type: 'uuid', uuid: trimmedUuid },

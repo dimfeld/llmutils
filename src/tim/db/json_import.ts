@@ -243,6 +243,7 @@ export function markImportCompleted(db: Database): void {
 export function importFromJsonFiles(db: Database, configRoot: string): void {
   const { repositories, workspacesByPath } = collectRepositoryData(configRoot);
 
+  // Projects from the legacy JSON files were in real use, so they count as created.
   const importInTransaction = db.transaction((): void => {
     const projectIds = new Map<string, number>();
 
@@ -254,7 +255,7 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
 
       const repositoryData = repositories.get(repositoryId);
       const project = getOrCreateProject(db, repositoryId, {
-        origin: 'discovered',
+        origin: 'created',
         remoteUrl: repositoryData?.assignments?.repositoryRemoteUrl ?? null,
         lastGitRoot: repositoryData?.metadata?.lastGitRoot ?? null,
         externalConfigPath: repositoryData?.metadata?.externalConfigPath ?? null,
@@ -286,7 +287,7 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
       const projectId =
         projectIds.get(repositoryId) ??
         getOrCreateProject(db, repositoryId, {
-          origin: 'discovered',
+          origin: 'created',
           remoteUrl: repositoryData.assignments?.repositoryRemoteUrl ?? null,
           lastGitRoot: repositoryData.metadata?.lastGitRoot ?? null,
           externalConfigPath: repositoryData.metadata?.externalConfigPath ?? null,

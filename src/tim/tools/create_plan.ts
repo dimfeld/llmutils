@@ -2,6 +2,7 @@ import type { PlanSchema } from '../planSchema.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
+  resolveOrCreateProjectContext,
   resolveProjectContext,
   syncMaterializedPlan,
 } from '../plan_materialize.js';
@@ -42,7 +43,7 @@ export async function createPlanTool(
     throw new Error('Plan title cannot be empty when there is no goal or details.');
   }
 
-  const projectContext = await resolveProjectContext(context.gitRoot);
+  const projectContext = await resolveOrCreateProjectContext(context.gitRoot);
   const db = getDatabase();
   const { startId: nextId } = reserveNextPlanId(
     db,

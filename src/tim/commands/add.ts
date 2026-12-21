@@ -12,6 +12,7 @@ import { getDatabase } from '../db/database.js';
 import {
   getMaterializedPlanPath,
   materializePlan,
+  resolveOrCreateProjectContext,
   resolveProjectContext,
   syncMaterializedPlan,
 } from '../plan_materialize.js';
@@ -74,7 +75,7 @@ export async function handleAddCommand(
   const globalOpts = command.parent.opts();
   const config = (await loadEffectiveConfig(globalOpts.config)) ?? getDefaultConfig();
   const repoRoot = await resolveRepoRoot(globalOpts.config, (await getGitRoot()) || process.cwd());
-  const projectContext = await resolveProjectContext(repoRoot);
+  const projectContext = await resolveOrCreateProjectContext(repoRoot);
   const db = getDatabase();
 
   let planTitle = title.join(' ').trim();

@@ -36,6 +36,7 @@ vi.mock('../../plan_materialize.js', async (importOriginal) => {
   return {
     ...actual,
     resolveProjectContext: vi.fn(),
+    resolveOrCreateProjectContext: vi.fn(),
   };
 });
 
@@ -108,7 +109,7 @@ import {
 } from '../../plans.js';
 import { beginSyncBatch } from '../../sync/write_router.js';
 import { loadPlansFromDb } from '../../plans_db.js';
-import { resolveProjectContext } from '../../plan_materialize.js';
+import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
 import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
 import { getDatabase } from '../../db/database.js';
 import { nonSyncedUpsertPlan } from '../../db/plan.js';
@@ -273,19 +274,21 @@ describe('Hierarchical Linear Import', () => {
       },
     }));
 
-    vi.mocked(resolveProjectContext).mockResolvedValue({
+    const projectContext = {
       projectId: 1,
       maxNumericId: 5,
       rows: [],
       planIdToUuid: new Map(),
       uuidToPlanId: new Map(),
-      duplicatePlanIds: new Set(),
+      duplicatePlanIds: new Set<number>(),
       repository: {
         repositoryId: `test-repo-${gitRootDir}`,
         remoteUrl: null,
         gitRoot: gitRootDir,
       },
-    });
+    };
+    vi.mocked(resolveProjectContext).mockResolvedValue(projectContext);
+    vi.mocked(resolveOrCreateProjectContext).mockResolvedValue(projectContext);
 
     vi.mocked(loadPlansFromDb).mockReturnValue(mockPlansResult);
 

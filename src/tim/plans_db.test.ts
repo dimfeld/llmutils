@@ -5,7 +5,8 @@ import * as path from 'node:path';
 
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
 import { nonSyncedUpsertPlan, type PlanRow } from './db/plan.js';
-import { syncPlanToDb, clearPlanSyncContext } from './db/plan_sync.js';
+import { clearPlanSyncContext } from './db/plan_sync.js';
+import { writePlanFile } from './plans.js';
 import { getOrCreateProject } from './db/project.js';
 import { getDefaultConfig, type TimConfig } from './configSchema.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
@@ -421,7 +422,7 @@ describe('tim plans_db', () => {
     });
   });
 
-  test('syncPlanToDb persists new materialization columns through the file sync path', async () => {
+  test('writePlanFile persists new materialization columns through the plan write path', async () => {
     const tasksDir = path.join(tempDir, 'tasks');
     await fs.mkdir(tasksDir, { recursive: true });
     const config = buildTestConfig(tasksDir);
@@ -430,7 +431,19 @@ describe('tim plans_db', () => {
     const parentUuid = '55555555-5555-4555-8555-555555555555';
     const planUuid = '44444444-4444-4444-8444-444444444444';
 
-    await syncPlanToDb(
+    for (const [id, uuid] of [
+      [55, parentUuid],
+      [66, dependencyUuid],
+    ] as const) {
+      await writePlanFile(
+        null,
+        { id, uuid, title: `Plan ${id}`, tasks: [] },
+        { config, cwdForIdentity: tempDir }
+      );
+    }
+
+    await writePlanFile(
+      null,
       {
         id: 44,
         uuid: planUuid,
@@ -445,7 +458,7 @@ describe('tim plans_db', () => {
           {
             severity: 'major',
             category: 'round-trip',
-            content: 'Ensure new DB columns are written from syncPlanToDb',
+            content: 'Ensure new DB columns are written from the plan write path',
             file: 'src/tim/db/plan_sync.ts',
             line: 152,
           },
@@ -454,13 +467,7 @@ describe('tim plans_db', () => {
         dependencies: [66],
         tasks: [],
       },
-      {
-        config,
-        idToUuid: new Map([
-          [55, parentUuid],
-          [66, dependencyUuid],
-        ]),
-      }
+      { config, cwdForIdentity: tempDir }
     );
 
     const repository = await getRepositoryIdentity();
@@ -495,7 +502,7 @@ describe('tim plans_db', () => {
         {
           severity: 'major',
           category: 'round-trip',
-          content: 'Ensure new DB columns are written from syncPlanToDb',
+          content: 'Ensure new DB columns are written from the plan write path',
           file: 'src/tim/db/plan_sync.ts',
           line: 152,
         },

@@ -292,10 +292,6 @@ vi.mock('../workspace/workspace_roundtrip.js', () => ({
   runPostExecutionWorkspaceSync: vi.fn(async () => {}),
 }));
 
-vi.mock('../db/plan_sync.js', () => ({
-  syncPlanToDb: vi.fn(async (..._args: unknown[]) => {}),
-}));
-
 vi.mock('../utils/pr_context_gathering.js', () => ({
   gatherPrContext: vi.fn(async (..._args: unknown[]) => ({})),
 }));
@@ -369,7 +365,6 @@ import {
   runWithHeadlessAdapterIfEnabled as mockRunWithHeadlessAdapterIfEnabledFn,
   updateHeadlessSessionInfo as mockUpdateHeadlessSessionInfoFn,
 } from '../headless.js';
-import { syncPlanToDb as mockSyncPlanToDbFn } from '../db/plan_sync.js';
 import { timAgent as mockTimAgentFn } from './agent/agent.js';
 import { gatherPrContext as mockGatherPrContextFn } from '../utils/pr_context_gathering.js';
 import {
@@ -419,7 +414,6 @@ const mockGetLoggerAdapter = vi.mocked(mockGetLoggerAdapterFn);
 const mockWatchPlanFile = vi.mocked(mockWatchPlanFileFn);
 const mockRunWithHeadlessAdapterIfEnabled = vi.mocked(mockRunWithHeadlessAdapterIfEnabledFn);
 const mockUpdateHeadlessSessionInfo = vi.mocked(mockUpdateHeadlessSessionInfoFn);
-const mockSyncPlanToDb = vi.mocked(mockSyncPlanToDbFn);
 const mockTimAgent = vi.mocked(mockTimAgentFn);
 const mockBuildExecutorAndLog = vi.mocked(mockBuildExecutorAndLogFn);
 const mockDefaultModelForExecutor = vi.mocked(mockDefaultModelForExecutorFn);
@@ -573,7 +567,6 @@ describe('tim/commands/pr', () => {
     lifecycleMocks.ctor.mockClear();
     lifecycleMocks.startup.mockClear();
     lifecycleMocks.shutdown.mockClear();
-    mockSyncPlanToDb.mockClear();
     mockTimAgent.mockClear();
     mockLog.mockImplementation((...args: unknown[]) => {
       logs.push(args.join(' '));
@@ -699,7 +692,6 @@ describe('tim/commands/pr', () => {
     mockWritePlanFile.mockImplementation(async (_planPath: string, plan: unknown) => {
       currentPersistedPlan = plan as AnyObject;
     });
-    mockSyncPlanToDb.mockImplementation(async () => {});
     mockTimAgent.mockImplementation(async () => {});
     mockGatherPrContext.mockReset();
     mockGatherPrContext.mockResolvedValue({
@@ -1186,7 +1178,6 @@ describe('tim/commands/pr', () => {
       },
       { cwdForIdentity: '/tmp' }
     );
-    // writePlanFile handles syncPlanToDb internally
     expect(logs.some((line) => line.includes('Linked'))).toBe(true);
   });
 

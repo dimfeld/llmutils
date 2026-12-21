@@ -193,10 +193,21 @@ function linkedSummary(target: ResolvedReviewGuideTarget): string {
 
 export async function resolveReviewGuideTarget(
   db: Database,
-  projectId: number,
+  projectId: number | null,
   targetArg: string,
   cwd: string
 ): Promise<ResolvedReviewGuideTarget> {
+  if (/^https?:\/\//.test(targetArg)) {
+    const prUrl = await resolvePrUrl({ db, prUrlOrNumber: targetArg, cwd });
+    return buildPrTarget(db, prUrl);
+  }
+
+  if (projectId === null) {
+    throw new Error(
+      `No stored review guide found for "${targetArg}": the current repository has no tim project.`
+    );
+  }
+
   const planId = tryParsePlanId(targetArg);
   if (planId !== null) {
     const plan = getPlanByPlanId(db, projectId, planId);
@@ -204,11 +215,6 @@ export async function resolveReviewGuideTarget(
       throw new Error(`Plan ${planId} was not found in the current project.`);
     }
     return buildPlanTarget(db, projectId, plan);
-  }
-
-  if (/^https?:\/\//.test(targetArg)) {
-    const prUrl = await resolvePrUrl({ db, prUrlOrNumber: targetArg, cwd });
-    return buildPrTarget(db, prUrl);
   }
 
   const branchPlans = findPlansByBranch(db, projectId, targetArg);

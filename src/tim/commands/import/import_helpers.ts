@@ -3,7 +3,7 @@ import { getDatabase } from '../../db/database.js';
 import { getPlanByUuid, type PlanRow } from '../../db/plan.js';
 import { reserveNextPlanId } from '../../db/project.js';
 import { ensureReferences } from '../../utils/references.js';
-import { resolveProjectContext } from '../../plan_materialize.js';
+import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
 import { needArrayOrUndefined } from '../../../common/cli.js';
 import type { PlanSchema } from '../../planSchema.js';
 import type { LinkedIssueRef } from '../../../common/issue_tracker/types.js';
@@ -35,7 +35,7 @@ export async function writeImportedPlansToDbTransactionally(
     return [];
   }
 
-  const context = await resolveProjectContext(repoRoot);
+  const context = await resolveOrCreateProjectContext(repoRoot);
   const db = getDatabase();
   const idToUuid = new Map(context.planIdToUuid);
   const preparedWrites = pendingWrites.map((entry) => {

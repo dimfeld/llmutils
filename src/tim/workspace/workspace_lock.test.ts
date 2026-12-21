@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProject, listProjects } from '../db/project.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
 import { recordWorkspace } from '../db/workspace.js';
 import { resetShutdownState, setDeferSignalExit } from '../shutdown_state.js';
@@ -71,6 +71,20 @@ describe('WorkspaceLock', () => {
     expect(released).toBe(true);
     expect(await WorkspaceLock.getLockInfo(workspacePath)).toBeNull();
     expect(await WorkspaceLock.isLocked(workspacePath)).toBe(false);
+  });
+
+  test('acquireLock in an unknown directory creates a discovered project', async () => {
+    const unknownDir = path.join(tempDir, 'unknown-dir');
+    await fs.mkdir(unknownDir);
+
+    await WorkspaceLock.acquireLock(unknownDir, 'tim chat', { type: 'pid' });
+    await WorkspaceLock.releaseLock(unknownDir);
+
+    const project = listProjects(getDatabase()).find(
+      (candidate) => candidate.repository_id !== 'workspace-lock-db-test-repo'
+    );
+    expect(project?.repository_id).toBe('unknown-dir');
+    expect(project?.origin).toBe('discovered');
   });
 
   test('acquireLock fails when a persistent lock already exists', async () => {

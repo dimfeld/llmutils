@@ -89,10 +89,6 @@ vi.mock('../plans.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../db/plan_sync.js', () => ({
-  syncPlanToDb: vi.fn(async () => {}),
-}));
-
 import { handleGenerateCommand } from './generate.js';
 import { handleAgentCommand } from './agent/agent.js';
 import { log as logFn } from '../../logging.js';

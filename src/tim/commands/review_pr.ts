@@ -346,7 +346,9 @@ export async function handleReviewGuideCommand(
         });
         updateReviewGuideSessionInfo(db, prContext);
 
-        const { projectId, repoRoot } = await resolveProjectContextForRepo(db, baseDir);
+        const { projectId, repoRoot } = await resolveProjectContextForRepo(db, baseDir, {
+          create: { origin: 'discovered' },
+        });
         const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
         const parsedRepositoryId = parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId);
         if (!parsedRepositoryId) {
@@ -480,7 +482,9 @@ export async function handleMaterializeCommand(
     prUrlOrNumber: prArg,
     cwd: process.cwd(),
   });
-  const { repoRoot, projectId } = await resolveProjectContextForRepo(db, process.cwd());
+  const { repoRoot, projectId } = await resolveProjectContextForRepo(db, process.cwd(), {
+    create: { origin: 'discovered' },
+  });
   const review = getLatestReviewByPrUrl(db, canonicalPrUrl, { projectId, status: 'complete' });
   if (!review) {
     throw new Error(

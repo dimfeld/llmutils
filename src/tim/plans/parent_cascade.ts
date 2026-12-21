@@ -197,7 +197,8 @@ export async function checkAndMarkParentDone(
   const result = await withPlanAutoSync(parentId, repoRoot, async () => {
     const context = await resolveProjectContext(repoRoot);
     const db = getDatabase();
-    const parentRow = getPlanByPlanId(db, context.projectId, parentId);
+    const parentRow =
+      context.projectId === null ? null : getPlanByPlanId(db, context.projectId, parentId);
 
     if (!parentRow) {
       warn(`Parent plan with ID ${parentId} not found`);
@@ -205,7 +206,7 @@ export async function checkAndMarkParentDone(
     }
 
     const parentPlan = planRowForTransaction(parentRow, context.uuidToPlanId);
-    const childRows = getPlansByParentUuid(db, context.projectId, parentRow.uuid);
+    const childRows = getPlansByParentUuid(db, parentRow.project_id, parentRow.uuid);
     const targetStatus = getParentCascadeStatus(
       parentPlan,
       childRows.map((row) => row.status),
@@ -257,7 +258,8 @@ export async function markParentInProgress(
   const result = await withPlanAutoSync(parentId, repoRoot, async () => {
     const context = await resolveProjectContext(repoRoot);
     const db = getDatabase();
-    const parentRow = getPlanByPlanId(db, context.projectId, parentId);
+    const parentRow =
+      context.projectId === null ? null : getPlanByPlanId(db, context.projectId, parentId);
 
     if (!parentRow) {
       warn(`Parent plan with ID ${parentId} not found`);

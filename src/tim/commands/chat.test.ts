@@ -52,10 +52,6 @@ vi.mock('../plans.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../db/plan_sync.js', () => ({
-  syncPlanToDb: vi.fn(),
-}));
-
 vi.mock('../db/database.js', () => ({
   getDatabase: vi.fn(),
 }));

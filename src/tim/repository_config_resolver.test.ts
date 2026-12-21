@@ -14,7 +14,9 @@ import {
   describeRemoteForLogging,
   readRepositoryStorageMetadata,
 } from './external_storage_utils.js';
-import { closeDatabaseForTesting } from './db/database.js';
+import { closeDatabaseForTesting, getDatabase } from './db/database.js';
+import { getOrCreateProject, getProject, listProjects } from './db/project.js';
+import { clearConfigCache, loadEffectiveConfig } from './configLoader.js';
 
 vi.mock('../common/git.js', () => ({
   getGitRoot: vi.fn(),
@@ -43,6 +45,7 @@ describe('RepositoryConfigResolver', () => {
     } else {
       process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
     }
+    clearConfigCache();
     vi.clearAllMocks();
     await fs.rm(gitRoot, { recursive: true, force: true });
     await fs.rm(fakeHomeDir, { recursive: true, force: true });
@@ -104,11 +107,44 @@ describe('RepositoryConfigResolver', () => {
     const tasksDirStats = await fs.stat(path.join(expectedRepositoryDir, 'tasks'));
     expect(tasksDirStats.isDirectory()).toBe(true);
 
-    const metadata = await readRepositoryStorageMetadata(expectedRepositoryDir);
-    expect(metadata?.repositoryName).toBe(repositoryName);
-    expect(metadata?.remoteLabel).toBeUndefined();
-    expect(metadata?.externalConfigPath).toBe(path.join(expectedConfigDir, 'tim.yml'));
-    expect(metadata?.externalTasksDir).toBe(path.join(expectedRepositoryDir, 'tasks'));
+    // Resolving config only reads; it must not create a project row.
+    expect(listProjects(getDatabase())).toEqual([]);
+  });
+
+  test('loadEffectiveConfig with no project resolves external storage without creating a project', async () => {
+    const config = await loadEffectiveConfig(undefined, { cwd: gitRoot });
+
+    const repositoryName = fallbackRepositoryNameFromGitRoot(gitRoot);
+    const expectedRepositoryDir = path.join(
+      fakeHomeDir,
+      '.config',
+      'tim',
+      'repositories',
+      repositoryName
+    );
+    expect(config.isUsingExternalStorage).toBe(true);
+    expect(config.externalRepositoryConfigDir).toBe(expectedRepositoryDir);
+    expect(listProjects(getDatabase())).toEqual([]);
+  });
+
+  test('refreshes the stored git root of an existing project', async () => {
+    const repositoryName = fallbackRepositoryNameFromGitRoot(gitRoot);
+    const db = getDatabase();
+    const existing = getOrCreateProject(db, repositoryName, {
+      origin: 'created',
+      lastGitRoot: '/old/path/to/repo',
+    });
+
+    const resolver = await RepositoryConfigResolver.create();
+    const resolution = await resolver.resolve();
+
+    const projects = listProjects(db);
+    expect(projects).toHaveLength(1);
+    const refreshed = getProject(db, repositoryName);
+    expect(refreshed?.id).toBe(existing.id);
+    expect(refreshed?.last_git_root).toBe(gitRoot);
+    expect(refreshed?.external_config_path).toBe(resolution.externalConfigPath);
+    expect(refreshed?.external_tasks_dir).toBe(resolution.externalTasksDir);
   });
 
   test('derives repository metadata from remote origin when available', async () => {
@@ -142,6 +178,11 @@ describe('RepositoryConfigResolver', () => {
     expect(configDirStats.isDirectory()).toBe(true);
     const tasksDirStats = await fs.stat(path.join(expectedRepositoryDir, 'tasks'));
     expect(tasksDirStats.isDirectory()).toBe(true);
+    expect(listProjects(getDatabase())).toEqual([]);
+
+    // With an existing project, the resolver refreshes its metadata.
+    getOrCreateProject(getDatabase(), expectedRepositoryName, { origin: 'discovered' });
+    await resolver.resolve();
 
     const metadata = await readRepositoryStorageMetadata(expectedRepositoryDir);
     expect(metadata?.repositoryName).toBe(expectedRepositoryName);
@@ -153,6 +194,9 @@ describe('RepositoryConfigResolver', () => {
   });
 
   test('does not update project metadata when resolved values are unchanged', async () => {
+    getOrCreateProject(getDatabase(), fallbackRepositoryNameFromGitRoot(gitRoot), {
+      origin: 'discovered',
+    });
     const resolver = await RepositoryConfigResolver.create();
     const firstResolution = await resolver.resolve();
     const repositoryConfigDir = firstResolution.repositoryConfigDir;
@@ -177,6 +221,7 @@ describe('RepositoryConfigResolver', () => {
     const remote =
       'https://user:super-secret-token@github.example.com/Owner/Repo.git?token=abc#frag';
     await $`git remote add origin ${remote}`.cwd(gitRoot).quiet();
+    getOrCreateProject(getDatabase(), 'github.example.com__Owner__Repo', { origin: 'discovered' });
 
     const resolver = await RepositoryConfigResolver.create();
     const resolution = await resolver.resolve();

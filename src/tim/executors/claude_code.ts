@@ -26,7 +26,7 @@ import {
 } from './failure_detection.ts';
 import { getReviewOutputJsonSchemaString } from '../formatters/review_output_schema.ts';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
-import { addPermission, getPermissions } from '../db/permission.js';
+import { addPermission } from '../db/permission.js';
 import { getDatabase } from '../db/database.js';
 import { getOrCreateProject } from '../db/project.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -45,6 +45,7 @@ import type { EndSessionToolHandler } from './shared/end_session_tool.ts';
 import { showImage, type ShowImageToolHandler } from './shared/show_image_tool.ts';
 import { createOrderedClaudeCleanup } from './claude_code/claude_execution_cleanup.js';
 import { loadClaudeProjectPermissionSettings } from './claude_code/project_permission_settings.js';
+import { loadSharedPermissions } from './claude_code/shared_permissions.js';
 import {
   FAST_NOOP_ORCHESTRATOR_RETRY_MS,
   shouldRetryFastNoopOrchestratorTurn,
@@ -456,26 +457,6 @@ export class ClaudeCodeExecutor implements Executor {
   }
 
   /**
-   * Loads shared permissions from cross-worktree storage.
-   * Returns an array of permission strings to be added to allowedTools.
-   */
-  private async loadSharedPermissions(): Promise<string[]> {
-    try {
-      const identity = await getRepositoryIdentity({ cwd: this.sharedOptions.baseDir });
-      const db = getDatabase();
-      const project = getOrCreateProject(db, identity.repositoryId, {
-        origin: 'discovered',
-        remoteUrl: identity.remoteUrl,
-      });
-      const permissions = getPermissions(db, project.id);
-      return permissions.allow;
-    } catch (err) {
-      debugLog('Could not load shared permissions:', err);
-      return [];
-    }
-  }
-
-  /**
    * Executes a review-mode prompt using structured JSON output.
    * This bypasses the full orchestration workflow and uses Claude's JSON schema
    * output format for reliable parsing of review results.
@@ -489,7 +470,7 @@ export class ClaudeCodeExecutor implements Executor {
     log('Running Claude in review mode with JSON schema output...');
 
     // Parse allowedTools into efficient lookup structure for auto-approval
-    const sharedPermissions = await this.loadSharedPermissions();
+    const sharedPermissions = await loadSharedPermissions(this.sharedOptions.baseDir);
     const allowedTools = buildAllowedToolsList({
       includeDefaultTools: this.options.includeDefaultTools,
       configAllowedTools: this.options.allowedTools,
@@ -663,7 +644,7 @@ export class ClaudeCodeExecutor implements Executor {
     }
 
     // Load shared permissions from cross-worktree storage
-    const sharedPermissions = await this.loadSharedPermissions();
+    const sharedPermissions = await loadSharedPermissions(this.sharedOptions.baseDir);
 
     const baseAllowedTools = buildAllowedToolsList({
       includeDefaultTools: this.options.includeDefaultTools,

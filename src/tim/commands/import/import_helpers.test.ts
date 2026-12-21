@@ -13,11 +13,12 @@ vi.mock('../../db/project.js', () => ({
 
 vi.mock('../../plan_materialize.js', () => ({
   resolveProjectContext: vi.fn(),
+  resolveOrCreateProjectContext: vi.fn(),
 }));
 
 import { getDatabase } from '../../db/database.js';
 import { reserveNextPlanId } from '../../db/project.js';
-import { resolveProjectContext } from '../../plan_materialize.js';
+import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
 import {
   applyBlockingIssueDependencies,
   getImportedIssueUrlsFromPlans,
@@ -46,7 +47,7 @@ describe('import_helpers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getDatabase).mockReturnValue(mockDb);
-    vi.mocked(resolveProjectContext).mockResolvedValue({
+    const projectContext = {
       projectId: 10,
       maxNumericId: 5,
       planIdToUuid: new Map<number, string>([[1, 'uuid-1']]),
@@ -57,7 +58,9 @@ describe('import_helpers', () => {
         gitRoot: '/tmp/repo',
         remoteUrl: 'https://example.test/repo.git',
       },
-    } as never);
+    } as never;
+    vi.mocked(resolveProjectContext).mockResolvedValue(projectContext);
+    vi.mocked(resolveOrCreateProjectContext).mockResolvedValue(projectContext);
 
     vi.mocked(reserveNextPlanId).mockReturnValue({ startId: 50 } as never);
   });
@@ -67,6 +70,7 @@ describe('import_helpers', () => {
 
     expect(result).toEqual([]);
     expect(resolveProjectContext).not.toHaveBeenCalled();
+    expect(resolveOrCreateProjectContext).not.toHaveBeenCalled();
   });
 
   test('writeImportedPlansToDbTransactionally throws when an imported plan id is missing', async () => {

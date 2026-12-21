@@ -64,7 +64,7 @@ export async function handleReviewGuideDiffviewCommand(
 
 async function resolveCurrentBranchReviewGuideTarget(
   db: ReturnType<typeof getDatabase>,
-  projectId: number,
+  projectId: number | null,
   repoRoot: string
 ): ReturnType<typeof resolveReviewGuideTarget> {
   const branch = await getCurrentBranchName(repoRoot);

@@ -14,7 +14,7 @@ import {
   nonSyncedUpsertPlan,
 } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import { materializePlan, resolveProjectContext } from '$tim/plan_materialize.js';
+import { materializePlan, resolveOrCreateProjectContext } from '$tim/plan_materialize.js';
 import { readPlanFile, writePlanFile } from '$tim/plans.js';
 import { startTitleServer, TITLE_SERVER_API_KEYS, titleResponse } from '$tim/test_title_server.js';
 import { clearAllTimCaches } from '../../testing.js';
@@ -879,7 +879,7 @@ describe('plan metadata materialized file consistency', () => {
     await fs.writeFile(process.env.GIT_CONFIG_GLOBAL, '', 'utf8');
 
     db = getDatabase();
-    projectId = (await resolveProjectContext(projectRoot)).projectId;
+    projectId = (await resolveOrCreateProjectContext(projectRoot)).projectId;
   });
 
   afterEach(async () => {

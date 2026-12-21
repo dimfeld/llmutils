@@ -40,7 +40,7 @@ vi.mock('../db/database.js', () => ({
 }));
 
 vi.mock('../db/project.js', () => ({
-  getOrCreateProject: vi.fn(() => ({ id: 1, uuid: 'project-uuid' })),
+  getProject: vi.fn(() => ({ id: 1, uuid: 'project-uuid' })),
 }));
 
 vi.mock('../sync/write_router.js', () => ({

@@ -11,7 +11,6 @@ import {
   matchStorageDirectory,
   removeStorageDirectory,
 } from './storage_manager.js';
-import { writeRepositoryStorageMetadata } from '../external_storage_utils.js';
 import { closeDatabaseForTesting } from '../db/database.js';
 
 const STORAGE_BASE_SUBPATH = path.join('.config', 'tim', 'repositories');
@@ -35,8 +34,8 @@ async function createStorageRepository(
     await fs.writeFile(planPath, '---\ngoal: Example\n');
   }
 
-  await writeRepositoryStorageMetadata(baseDir, {
-    repositoryName: name,
+  getOrCreateProject(getDatabase(), name, {
+    origin: 'created',
     remoteLabel: options.remoteLabel ?? null,
     lastGitRoot: options.lastGitRoot ?? null,
     externalConfigPath: path.join(configDir, 'tim.yml'),
@@ -102,8 +101,8 @@ describe('storage manager', () => {
     await fs.writeFile(path.join(configDir, 'tim.yml'), 'defaultExecutor: direct-call\n');
     await fs.writeFile(path.join(customTasksDir, '1-example.plan.md'), '---\ngoal: Example\n');
 
-    await writeRepositoryStorageMetadata(baseDir, {
-      repositoryName,
+    getOrCreateProject(getDatabase(), repositoryName, {
+      origin: 'created',
       remoteLabel: null,
       lastGitRoot: null,
       externalConfigPath: path.join(configDir, 'tim.yml'),

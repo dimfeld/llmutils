@@ -1,40 +1,9 @@
-import * as path from 'node:path';
-import { warn } from '../../logging.js';
-import { getDatabase } from './database.js';
-import { deletePlan, getPlanByUuid, getPlansByProject, nonSyncedUpsertPlan } from './plan.js';
-import { getOrCreateProject } from './project.js';
-import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
-import { loadEffectiveConfig } from '../configLoader.js';
-import type { TimConfig } from '../configSchema.js';
 import { normalizePlanDetails } from '../plan_details.js';
 import { statusSchema, type PlanSchemaInput, type PlanSchema } from '../planSchema.js';
 
 type PlanReferences = {
   references?: Record<string, string>;
 };
-
-interface PlanSyncContext {
-  projectId: number;
-  repositoryId: string;
-}
-
-interface PlanSyncOptions {
-  config?: TimConfig;
-  idToUuid?: Map<number, string>;
-  baseDir?: string;
-  cwdForIdentity?: string;
-  force?: boolean;
-  throwOnError?: boolean;
-  /** When true, also preserve DB-authoritative baseBranch for existing plans.
-   *  baseCommit/baseChangeId are always preserved (machine-managed).
-   *  Used by direct-file sync paths where the file may contain stale
-   *  pre-rebase values. */
-  preserveBaseTracking?: boolean;
-}
-
-const cachedContextsByGitRoot = new Map<string, PlanSyncContext>();
-const contextPromisesByRequestKey = new Map<string, Promise<PlanSyncContext>>();
-const requestKeyToGitRoot = new Map<string, string>();
 
 const VALID_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent', 'maybe']);
 
@@ -66,108 +35,6 @@ function getPlanReferenceUuid(
   }
 
   return idToUuid?.get(planId);
-}
-
-function collectMissingReferenceIds(plan: PlanSchemaInput): number[] {
-  const planWithReferences = plan as PlanSchemaInput & PlanReferences;
-  const missing = new Set<number>();
-
-  if (typeof plan.parent === 'number' && !planWithReferences.references?.[String(plan.parent)]) {
-    missing.add(plan.parent);
-  }
-
-  for (const depId of plan.dependencies ?? []) {
-    if (!planWithReferences.references?.[String(depId)]) {
-      missing.add(depId);
-    }
-  }
-
-  if (
-    typeof plan.discoveredFrom === 'number' &&
-    !planWithReferences.references?.[String(plan.discoveredFrom)]
-  ) {
-    missing.add(plan.discoveredFrom);
-  }
-  if (
-    typeof plan.basePlan === 'number' &&
-    !planWithReferences.references?.[String(plan.basePlan)]
-  ) {
-    missing.add(plan.basePlan);
-  }
-
-  return [...missing];
-}
-
-async function resolvePlanSyncContext(options: PlanSyncOptions = {}): Promise<PlanSyncContext> {
-  const identityCwd = options.cwdForIdentity ?? process.cwd();
-  const contextCwd = options.cwdForIdentity ?? options.baseDir ?? process.cwd();
-  const requestKey = path.resolve(contextCwd);
-  const cachedGitRoot = requestKeyToGitRoot.get(requestKey);
-  if (cachedGitRoot) {
-    const cachedContext = cachedContextsByGitRoot.get(cachedGitRoot);
-    if (cachedContext) {
-      return cachedContext;
-    }
-  }
-  const pendingPromise = contextPromisesByRequestKey.get(requestKey);
-  if (pendingPromise) {
-    return pendingPromise;
-  }
-
-  const contextPromise = (async (): Promise<PlanSyncContext> => {
-    const repository = await getRepositoryIdentity({
-      cwd: identityCwd,
-    });
-    if (!options.config) {
-      await loadEffectiveConfig(undefined, { cwd: contextCwd });
-    }
-
-    const existingContext = cachedContextsByGitRoot.get(repository.gitRoot);
-    if (existingContext) {
-      requestKeyToGitRoot.set(requestKey, repository.gitRoot);
-      return existingContext;
-    }
-
-    const db = getDatabase();
-    const project = getOrCreateProject(db, repository.repositoryId, {
-      origin: 'discovered',
-      remoteUrl: repository.remoteUrl,
-      lastGitRoot: repository.gitRoot,
-    });
-
-    const context: PlanSyncContext = {
-      projectId: project.id,
-      repositoryId: repository.repositoryId,
-    };
-    cachedContextsByGitRoot.set(repository.gitRoot, context);
-    requestKeyToGitRoot.set(requestKey, repository.gitRoot);
-    return context;
-  })();
-  contextPromisesByRequestKey.set(requestKey, contextPromise);
-
-  try {
-    return await contextPromise;
-  } finally {
-    contextPromisesByRequestKey.delete(requestKey);
-  }
-}
-
-async function resolveIdToUuidMap(
-  plan: PlanSchemaInput,
-  context: PlanSyncContext,
-  providedMap?: Map<number, string>
-): Promise<Map<number, string> | undefined> {
-  if (providedMap) {
-    return providedMap;
-  }
-
-  const missingIds = collectMissingReferenceIds(plan);
-  if (missingIds.length === 0) {
-    return undefined;
-  }
-
-  const db = getDatabase();
-  return new Map(getPlansByProject(db, context.projectId).map((row) => [row.plan_id, row.uuid]));
 }
 
 export function toPlanUpsertInput(
@@ -280,79 +147,8 @@ export function toPlanUpsertInput(
   };
 }
 
-export function clearPlanSyncContext(): void {
-  cachedContextsByGitRoot.clear();
-  contextPromisesByRequestKey.clear();
-  requestKeyToGitRoot.clear();
-}
-
-export async function syncPlanToDb(
-  plan: PlanSchemaInput,
-  options: PlanSyncOptions = {}
-): Promise<void> {
-  if (!plan.uuid) {
-    throw new Error('Plan must have a UUID before syncing to DB');
-  }
-  if (typeof plan.id !== 'number') {
-    throw new Error('Plan must have a numeric ID before syncing to DB');
-  }
-
-  try {
-    const context = await resolvePlanSyncContext(options);
-    const idToUuid = await resolveIdToUuidMap(plan, context, options.idToUuid);
-    const db = getDatabase();
-    const upsertInput = toPlanUpsertInput(plan, idToUuid);
-    // baseCommit and baseChangeId are machine-managed tracking fields updated by
-    // workspace setup and rebase. Never import them from files so that stale file
-    // data cannot resurrect values that were cleared by rebase.
-    const existingPlan = getPlanByUuid(db, plan.uuid);
-    if (existingPlan) {
-      upsertInput.baseCommit = existingPlan.base_commit ?? null;
-      upsertInput.baseChangeId = existingPlan.base_change_id ?? null;
-      // baseBranch is user-editable and normally syncs from files. Only preserve
-      // DB state for stale direct-file sync paths where the file may contain
-      // pre-rebase values.
-      if (options.preserveBaseTracking) {
-        upsertInput.baseBranch = existingPlan.base_branch ?? null;
-      }
-    } else {
-      // For new plans, machine-managed tracking fields start as null.
-      upsertInput.baseCommit = null;
-      upsertInput.baseChangeId = null;
-    }
-    nonSyncedUpsertPlan(db, context.projectId, {
-      ...upsertInput,
-      forceOverwrite: options.force === true,
-    });
-  } catch (error) {
-    if (options.throwOnError) {
-      throw error;
-    }
-    const label = plan.id ?? plan.uuid;
-    warn(
-      `Failed to sync plan ${label} to SQLite: ${Error.isError(error) ? error.stack : String(error)}`
-    );
-  }
-}
-
-export async function removePlanFromDb(
-  planUuid: string | undefined,
-  options: Omit<PlanSyncOptions, 'idToUuid'> = {}
-): Promise<void> {
-  if (!planUuid) {
-    return;
-  }
-
-  try {
-    deletePlan(getDatabase(), planUuid);
-  } catch (error) {
-    if (options.throwOnError) {
-      throw error;
-    }
-    warn(
-      `Failed to remove plan ${planUuid} from SQLite: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-  }
-}
+/**
+ * Plan sync no longer keeps cached state. Tests still call this between cases, so it stays
+ * as a no-op.
+ */
+export function clearPlanSyncContext(): void {}

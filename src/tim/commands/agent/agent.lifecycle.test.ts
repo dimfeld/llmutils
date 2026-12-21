@@ -227,14 +227,6 @@ vi.mock('../../prompt_builder.js', () => ({
   buildExecutionPromptWithoutSteps: vi.fn(async () => 'test prompt'),
 }));
 
-vi.mock('../../db/plan_sync.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../db/plan_sync.js')>();
-  return {
-    ...actual,
-    syncPlanToDb: vi.fn(async () => {}),
-  };
-});
-
 vi.mock('../../plan_materialize.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../plan_materialize.js')>();
   return {

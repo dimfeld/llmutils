@@ -10,7 +10,7 @@ import { getDatabase } from '../db/database.js';
 import { reserveNextPlanId } from '../db/project.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
-import { resolveProjectContext } from '../plan_materialize.js';
+import { requireExistingProjectContext, resolveProjectContext } from '../plan_materialize.js';
 import {
   applyPlanWritePostCommitUpdates,
   parsePlanIdFromCliArg,
@@ -54,7 +54,8 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
   const config = (await loadEffectiveConfig(options.config)) ?? getDefaultConfig();
   const repoRoot = await resolveRepoRoot(options.config, process.cwd());
   const db = getDatabase();
-  let context = await resolveProjectContext(repoRoot);
+  // Promote needs existing plans, so it does not create a project.
+  let context = requireExistingProjectContext(await resolveProjectContext(repoRoot));
 
   for (const [rawPlanId, taskInfo] of tasksByPlan) {
     const planId = parsePlanIdFromCliArg(rawPlanId);
@@ -144,7 +145,7 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
     applyPlanWritePostCommitUpdates(db, postCommitUpdates);
 
     const createdPlanIds = newPlans.map((plan) => getCreatedPlanId(db, plan.uuid!));
-    context = await resolveProjectContext(repoRoot);
+    context = requireExistingProjectContext(await resolveProjectContext(repoRoot));
     const outputPath = await resolveWritablePath(originalRow, repoRoot);
     if (outputPath) {
       const refreshedOriginal = (

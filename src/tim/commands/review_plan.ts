@@ -157,7 +157,9 @@ export async function handlePlanReviewGuideCommand(
       command: 'review-guide',
       interactive: reviewInteractive,
       callback: async () => {
-        const { projectId, repoRoot } = await resolveProjectContextForRepo(db, baseDir);
+        const { projectId, repoRoot } = await resolveProjectContextForRepo(db, baseDir, {
+          create: { origin: 'discovered' },
+        });
         const planRow = getPlanByPlanId(db, projectId, planId);
         if (!planRow) {
           throw new Error(`Plan ${planId} was not found in the current project.`);

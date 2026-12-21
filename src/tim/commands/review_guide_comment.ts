@@ -674,7 +674,9 @@ async function runPrReviewGuideComment(
 
         // Validate that the current repository is the one the PR belongs to before checking out
         // its branch, mirroring `tim pr review-guide`.
-        const { repoRoot, projectId } = await resolveProjectContextForRepo(db, initialRepoRoot);
+        const { repoRoot, projectId } = await resolveProjectContextForRepo(db, initialRepoRoot, {
+          create: { origin: 'discovered' },
+        });
         const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
         const parsedRepositoryId = parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId);
         if (!parsedRepositoryId) {

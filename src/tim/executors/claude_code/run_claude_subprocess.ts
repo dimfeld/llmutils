@@ -35,14 +35,11 @@ import { createOrderedClaudeCleanup } from './claude_execution_cleanup.js';
 import { PersistentClaudeSessionRuntime } from './persistent_claude_session.js';
 import { safeEndStdin } from './streaming_input.js';
 import { loadClaudeProjectPermissionSettings } from './project_permission_settings.js';
+import { loadSharedPermissions } from './shared_permissions.js';
 import { isTunnelActive } from '../../../logging/tunnel_client.js';
 import { createExecutorTunnelServer, type TunnelServer } from '../../../logging/tunnel_server.js';
 import { createPromptRequestHandler } from '../../../logging/tunnel_prompt_handler.js';
 import { TIM_OUTPUT_SOCKET } from '../../../logging/tunnel_protocol.js';
-import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
-import { getDatabase } from '../../db/database.js';
-import { getPermissions } from '../../db/permission.js';
-import { getOrCreateProject } from '../../db/project.js';
 import type { AgentProviderLifecycleObserver } from '../../agent_messaging/agent_manager_types.js';
 import type {
   ClaudeAgentToolContext,
@@ -283,24 +280,6 @@ export interface RunClaudeSubprocessResult {
   exitCode: number;
   /** Whether killed by inactivity (from spawnWithStreamingIO) */
   killedByInactivity: boolean;
-}
-
-/**
- * Loads shared permissions from cross-worktree storage.
- */
-async function loadSharedPermissions(): Promise<string[]> {
-  try {
-    const identity = await getRepositoryIdentity();
-    const db = getDatabase();
-    const project = getOrCreateProject(db, identity.repositoryId, {
-      origin: 'discovered',
-      remoteUrl: identity.remoteUrl,
-    });
-    return getPermissions(db, project.id).allow;
-  } catch (err) {
-    debugLog('Could not load shared permissions:', err);
-    return [];
-  }
 }
 
 /**

@@ -10,7 +10,7 @@ import { parseLineRange } from '../../common/review_line_range.js';
 import { log, warn, error } from '../../logging.js';
 import type { TimConfig } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
-import { getOrCreateProject } from '../db/project.js';
+import { getOrCreateProject, getProject, type ProjectOrigin } from '../db/project.js';
 import {
   insertReviewIssues,
   type InsertReviewIssueInput,
@@ -178,18 +178,35 @@ export async function loadCustomReviewInstructions(
   }
 }
 
+/**
+ * Finds the project for a repository. Without `create`, this only reads and returns
+ * `projectId: null` when no project exists. Callers that store a review pass `create`.
+ */
 export async function resolveProjectContextForRepo(
   db: Database,
   cwd: string
-): Promise<{ repoRoot: string; projectId: number }> {
+): Promise<{ repoRoot: string; projectId: number | null }>;
+export async function resolveProjectContextForRepo(
+  db: Database,
+  cwd: string,
+  options: { create: { origin: ProjectOrigin } }
+): Promise<{ repoRoot: string; projectId: number }>;
+export async function resolveProjectContextForRepo(
+  db: Database,
+  cwd: string,
+  options?: { create?: { origin: ProjectOrigin } }
+): Promise<{ repoRoot: string; projectId: number | null }> {
   const repoRoot = await getGitRoot(cwd);
   const repository = await getRepositoryIdentity({ cwd: repoRoot });
+  if (!options?.create) {
+    return { repoRoot, projectId: getProject(db, repository.repositoryId)?.id ?? null };
+  }
+
   const project = getOrCreateProject(db, repository.repositoryId, {
-    origin: 'discovered',
+    origin: options.create.origin,
     remoteUrl: repository.remoteUrl,
     lastGitRoot: repository.gitRoot,
   });
-
   return { repoRoot, projectId: project.id };
 }
 

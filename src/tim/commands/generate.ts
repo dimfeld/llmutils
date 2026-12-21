@@ -283,7 +283,8 @@ export async function handleGenerateCommand(
         if (projectUsesIssueTracker(config, 'linear') && hasLinearIssueReferences(parsedPlan)) {
           let projectIdForIssueDocs: number | undefined;
           try {
-            projectIdForIssueDocs = (await resolveProjectContext(currentBaseDir)).projectId;
+            projectIdForIssueDocs =
+              (await resolveProjectContext(currentBaseDir)).projectId ?? undefined;
           } catch (err) {
             warn(`Unable to resolve project context for Linear documents: ${err as Error}`);
           }
