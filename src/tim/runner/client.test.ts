@@ -162,12 +162,15 @@ describe('RunnerClient against a real server', () => {
     expect(getHost(db, 'laptop')?.last_error).toContain('Incompatible protocol version');
   });
 
-  test('passes launch and directory listing requests to their callbacks', async () => {
+  test('passes launch, directory, and clone requests to their callbacks', async () => {
     const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
     const received: string[] = [];
     startClient(token, {
       onLaunchRequest: (message) => received.push(`launch:${message.requestId}`),
       onListDirectories: (message) => received.push(`list:${message.requestId}:${message.path}`),
+      onInspectDirectory: (message) =>
+        received.push(`inspect:${message.requestId}:${message.path}:${message.create}`),
+      onCloneRepository: (message) => received.push(`clone:${message.requestId}:${message.url}`),
     });
     await waitUntil(() => hub.isOnline('laptop'));
 
@@ -177,8 +180,20 @@ describe('RunnerClient against a real server', () => {
       launch: { kind: 'chat' },
     });
     hub.sendToHost('laptop', { type: 'list_directories', requestId: 'dir-1', path: '~/' });
-    await waitUntil(() => received.length === 2);
-    expect(received).toEqual(['launch:chat-1', 'list:dir-1:~/']);
+    hub.sendToHost('laptop', {
+      type: 'inspect_directory',
+      requestId: 'inspect-1',
+      path: '/a',
+      create: true,
+    });
+    hub.sendToHost('laptop', { type: 'clone_repository', requestId: 'clone-1', url: 'u' });
+    await waitUntil(() => received.length === 4);
+    expect(received).toEqual([
+      'launch:chat-1',
+      'list:dir-1:~/',
+      'inspect:inspect-1:/a:true',
+      'clone:clone-1:u',
+    ]);
   });
 
   test('a missing pong makes the client reconnect', async () => {

@@ -2,10 +2,8 @@ import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { getTimDataDir } from '../../common/config_paths.js';
 import { expandTilde } from '../../common/fs.js';
 import { deriveRepositoryName, parseGitRemoteUrl } from '../../common/git_url_parser.js';
-import { spawnAndLogOutput } from '../../common/process.js';
 import { deriveProjectNameFromRepositoryId } from '../../common/project_display.js';
 import {
   getRepositoryIdentity,
@@ -34,6 +32,12 @@ import {
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import { getWorkspaceByPath, recordWorkspace, WORKSPACE_TYPE_VALUES } from '../db/workspace.js';
 import { writeProjectUpdate, writeProjectUpsert } from '../sync/write_router.js';
+import {
+  cloneRepository,
+  defaultCloneTarget,
+  GitCloneError,
+  isNonEmptyDirectoryOrFile,
+} from './clone_repository.js';
 
 /** Where a new project comes from. */
 export type ProjectSourceInput =
@@ -155,26 +159,6 @@ function nearestExistingDirectory(dir: string): string {
     current = parent;
   }
   return current;
-}
-
-function isNonEmptyDirectoryOrFile(target: string): boolean {
-  if (!fs.existsSync(target)) {
-    return false;
-  }
-  if (!fs.statSync(target).isDirectory()) {
-    return true;
-  }
-  return fs.readdirSync(target).length > 0;
-}
-
-/** `<tim data dir>/projects/<name>`, or `<name>-2`, `<name>-3`, ... when that exists. */
-export function defaultCloneTarget(repositoryName: string): string {
-  const base = path.join(getTimDataDir(), 'projects', repositoryName);
-  let candidate = base;
-  for (let suffix = 2; fs.existsSync(candidate); suffix++) {
-    candidate = `${base}-${suffix}`;
-  }
-  return candidate;
 }
 
 interface DetectionDraft {
@@ -463,16 +447,6 @@ export function validateProjectName(
   return trimmed;
 }
 
-async function cloneRepository(url: string, target: string): Promise<void> {
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  const result = await spawnAndLogOutput(['git', 'clone', url, target], { quiet: true });
-  if (result.exitCode !== 0) {
-    throw new ProjectCreateRefusedError(
-      `git clone of ${url} failed: ${result.stderr.trim() || result.stdout.trim()}`
-    );
-  }
-}
-
 /**
  * Makes `workspacePath` the only primary workspace of the project. An existing row at the path is
  * changed to primary; other primary rows of the project become standard workspaces.
@@ -507,7 +481,12 @@ export async function createProject(
 
   let target = detection.targetDirectory;
   if (input.source === 'git-url') {
-    await cloneRepository(input.url.trim(), target);
+    try {
+      await cloneRepository(input.url.trim(), target);
+    } catch (err) {
+      if (err instanceof GitCloneError) throw new ProjectCreateRefusedError(err.message);
+      throw err;
+    }
     target = realpathWorkspacePath(target);
     const identity = await getRepositoryIdentity({ cwd: target, db });
     if (identity.repositoryId !== detection.repositoryId) {

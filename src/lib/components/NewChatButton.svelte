@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { getChatLaunchOptions } from '$lib/remote/chat_launch.remote.js';
+  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { shouldOpenTrunkChat } from '$lib/utils/keyboard_shortcuts.js';
   import SessionChatButton from './SessionChatButton.svelte';
 
@@ -11,6 +13,15 @@
   let optionsQuery = $derived(getChatLaunchOptions({ projectId: numericProjectId }));
   let options = $derived(optionsQuery.current);
   let chatButton = $state<SessionChatButton>();
+
+  const sessionManager = useSessionManager();
+
+  // A host or a project location changed. New launch data keeps what the user typed and selected.
+  onMount(() =>
+    sessionManager.onEvent((eventName) => {
+      if (eventName === 'host:updated') void optionsQuery.refresh();
+    })
+  );
 
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (!chatButton || !shouldOpenTrunkChat(event)) return;
@@ -34,6 +45,7 @@
         hosts: options.hosts,
         policy: options.policy,
         preselectedHostId: options.preselectedHostId,
+        project: options.project,
         hasProject: numericProjectId !== undefined,
       }}
       onopen={() => void optionsQuery.refresh()}

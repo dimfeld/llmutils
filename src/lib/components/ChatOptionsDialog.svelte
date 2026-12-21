@@ -4,12 +4,14 @@
   import { ClaudeCodeExecutorName } from '$tim/executors/schemas.js';
   import { chatExecutorLabel, chatOptionKey } from '$lib/utils/chat_executor_options.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
   import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
   import DirectoryInput from './DirectoryInput.svelte';
   import OptionRowButton from './OptionRowButton.svelte';
+  import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';
 
   /** Where a new chat runs. Only the new-chat dialog (with `launch`) gives a placement. */
   export interface ChatPlacement {
@@ -84,6 +86,16 @@
     return mode === 'project' ? host.projectAvailable : host.available;
   }
 
+  /** True for a runner host where a project setup runs. It is selectable, but no chat can start. */
+  function hostSettingUp(host: ChatLaunchHost): boolean {
+    return mode === 'project' && host.available && host.locationState === 'setting_up';
+  }
+
+  /** The user can also select a host to set up the project there. */
+  function hostSelectable(host: ChatLaunchHost): boolean {
+    return hostUsable(host) || (mode === 'project' && (host.setupAvailable || hostSettingUp(host)));
+  }
+
   function hostReason(host: ChatLaunchHost): string | undefined {
     return mode === 'project'
       ? (host.unavailableReason ?? host.projectUnavailableReason)
@@ -108,6 +120,25 @@
 
   let selectedHost = $derived(launch?.hosts.find((host) => host.hostId === selectedHostId) ?? null);
 
+  let selectedHostSettingUp = $derived(selectedHost !== null && hostSettingUp(selectedHost));
+  let canSetUpSelectedHost = $derived(
+    mode === 'project' && (selectedHost?.setupAvailable ?? false)
+  );
+  let selectedHostSetupError = $derived(
+    canSetUpSelectedHost ? selectedHost?.setupError : undefined
+  );
+
+  // The host of the setup dialog. It stays set after a close, so that a setup that still runs shows
+  // its state when the user opens the dialog again.
+  let setupHost = $state<{ hostId: string; name: string } | null>(null);
+  let setupOpen = $state(false);
+
+  function openSetup(): void {
+    if (!selectedHost?.hostId) return;
+    setupHost = { hostId: selectedHost.hostId, name: selectedHost.name };
+    setupOpen = true;
+  }
+
   // Why no chat can start on the selected host. The dialog never changes to a different host.
   let selectedHostProblem = $derived.by((): string | null => {
     if (!launch) return null;
@@ -115,7 +146,12 @@
       return selectedHostId ? `Host ${selectedHostId} does not exist.` : 'No host is available.';
     }
     if (hostUsable(selectedHost)) return null;
-    const reason = hostReason(selectedHost) ?? 'Not available';
+    if (selectedHostSettingUp) {
+      return `The project is being set up on host ${selectedHost.name}.`;
+    }
+    const reason = [hostReason(selectedHost) ?? 'Not available', selectedHostSetupError]
+      .filter(Boolean)
+      .join(': ');
     return `Host ${selectedHost.name} cannot be used: ${reason}`;
   });
 
@@ -203,6 +239,9 @@
   // Alt+number starts an option, also from a text field, so that the user can type a prompt and
   // start without leaving the keyboard. Outside a text field, the number alone is sufficient.
   function handleKeydown(event: KeyboardEvent): void {
+    // The setup dialog is not inside this dialog in the DOM, but keep this explicit: no chat starts
+    // behind it.
+    if (setupOpen) return;
     const shortcut = getOptionShortcutNumber(event);
     if (shortcut === null) return;
     const option = displayedOptions[shortcut - 1];
@@ -258,7 +297,7 @@
           {/if}
           {#each choices.hosts as host (host.hostId)}
             {@const reason = hostUsable(host) ? undefined : hostReason(host)}
-            <option value={hostValue(host.hostId)} disabled={!hostUsable(host)}>
+            <option value={hostValue(host.hostId)} disabled={!hostSelectable(host)}>
               {host.name}{host.kind === 'server' ? ' (server)' : ''}{reason ? ` — ${reason}` : ''}
             </option>
           {/each}
@@ -273,11 +312,20 @@
     {#if mode === 'directory'}
       <DirectoryInput hostId={selectedHostId} bind:value={directory} />
     {/if}
-    {#if selectedHostProblem ?? launchError}
-      <p role="alert" class="text-sm text-red-600 dark:text-red-400">
+    {#if selectedHostSettingUp}
+      <p role="status" class="text-sm text-muted-foreground">{selectedHostProblem}</p>
+    {:else if selectedHostProblem ?? launchError}
+      <p
+        role="alert"
+        class="max-h-32 overflow-y-auto text-sm break-words whitespace-pre-wrap text-red-600 dark:text-red-400"
+      >
         {selectedHostProblem ?? launchError}
       </p>
-      <!-- Plan 478 adds "Set up on this host" here, for `selectedHost.setupAvailable`. -->
+    {/if}
+    {#if canSetUpSelectedHost}
+      <Button type="button" variant="outline" size="sm" class="self-start" onclick={openSetup}>
+        Set up on this host
+      </Button>
     {/if}
   </div>
 {/snippet}
@@ -391,3 +439,19 @@
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<!--
+  A sibling of the chat dialog, so that its key events do not reach the shortcuts of the chat dialog.
+  The setup command refreshes the launch data, and the host then becomes usable.
+-->
+{#if launch?.project && setupHost}
+  {#key setupHost.hostId}
+    <ProjectHostSetupDialog
+      projectId={launch.project.projectId}
+      projectKind={launch.project.projectKind}
+      hasRemote={launch.project.hasRemote}
+      host={setupHost}
+      bind:open={setupOpen}
+    />
+  {/key}
+{/if}

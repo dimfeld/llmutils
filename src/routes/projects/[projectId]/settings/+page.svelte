@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { invalidateAll, afterNavigate } from '$app/navigation';
+  import { getProjectHosts } from '$lib/remote/project_hosts.remote.js';
   import { updateProjectSettings } from '$lib/remote/project_settings.remote.js';
   import {
     getContrastTextColor,
@@ -7,6 +9,7 @@
     getProjectColor,
     PROJECT_COLOR_PALETTE,
   } from '$lib/stores/project.svelte.js';
+  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { Switch } from '$lib/components/ui/switch/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
@@ -21,6 +24,21 @@
   import ProjectIdentitySettings from '$lib/components/ProjectIdentitySettings.svelte';
 
   let { data }: { data: PageData } = $props();
+
+  const sessionManager = useSessionManager();
+
+  let numericProjectId = $derived(Number(data.projectId));
+
+  // Not in the page data: a refresh of the hosts must not reset the unsaved settings.
+  let projectHosts = $derived(await getProjectHosts({ projectId: numericProjectId }));
+
+  onMount(() =>
+    sessionManager.onEvent((eventName) => {
+      if (eventName === 'host:updated') {
+        void getProjectHosts({ projectId: numericProjectId }).refresh();
+      }
+    })
+  );
 
   let displayName = $derived(data.currentProject?.displayName ?? 'Unknown');
   let autoAbbreviation = $derived(getProjectAbbreviation(displayName));
@@ -88,8 +106,6 @@
 
   let submitting = $state(false);
   let errorMessage: string | null = $state(null);
-
-  let numericProjectId = $derived(Number(data.projectId));
 
   afterNavigate(({ from, to }) => {
     if (from && to && from.url.pathname !== to.url.pathname) {
@@ -209,17 +225,11 @@
           origin: data.currentProject.origin,
           archivedAt: data.currentProject.archivedAt,
         }}
-        primaryWorkspacePath={data.primaryWorkspacePath}
+        primaryWorkspacePath={projectHosts.primaryWorkspacePath}
       />
     {/if}
 
-    <ProjectHostSettings
-      bind:mode={hostPolicyMode}
-      bind:hostId={hostPolicyHostId}
-      hosts={data.hosts}
-      locations={data.hostLocations}
-      primaryWorkspacePath={data.primaryWorkspacePath}
-    />
+    <ProjectHostSettings bind:mode={hostPolicyMode} bind:hostId={hostPolicyHostId} {projectHosts} />
 
     <div class="rounded-lg border border-border p-4">
       <div class="flex items-center justify-between">

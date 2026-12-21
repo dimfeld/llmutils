@@ -779,7 +779,7 @@ Migration v99 added `project_host_location`. It stores project paths on runner h
 
 **Table**:
 
-- `project_host_location`: Primary key `(project_id, host_id)`. Columns: `project_id` (FK to `project(id)` with `ON DELETE CASCADE`), `host_id` (FK to `host(host_id)` with `ON DELETE CASCADE`), `path`, `state` (`ready`, `setting_up`, or `failed`), optional `error`, `created_at`, and `updated_at`. The schema has no `CHECK`; the write helper validates `state`.
+- `project_host_location`: Primary key `(project_id, host_id)`. Columns: `project_id` (FK to `project(id)` with `ON DELETE CASCADE`), `host_id` (FK to `host(host_id)` with `ON DELETE CASCADE`), `path`, `state` (`ready`, `setting_up`, or `failed`), optional `error`, `created_at`, and `updated_at`. The schema has no `CHECK`; the write helper validates `state`. `path` is empty when a `setting_up` or `failed` location has no known path. A `ready` location always has an absolute path.
 - `deleteHost()` deletes the host's location rows explicitly before it deletes the host row. This also cleans them up when SQLite foreign keys are disabled on that connection.
 - The CRUD helpers are in `src/tim/db/project_host_location.ts`. They write with direct SQL. The table is server host data and is not part of the project sync operation engine.
 - `addLocationsFromReport()` adds a `ready` row for a reported primary workspace when its remote-based repository ID matches a server project and that host has no location row yet. It ignores `local__` IDs and never overwrites `ready`, `setting_up`, or `failed` rows.

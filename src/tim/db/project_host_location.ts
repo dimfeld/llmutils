@@ -12,6 +12,7 @@ export type ProjectHostLocationState = (typeof PROJECT_HOST_LOCATION_STATES)[num
 export interface ProjectHostLocationRow {
   project_id: number;
   host_id: string;
+  /** Empty when the path is not known yet (`setting_up` or `failed`). */
   path: string;
   state: ProjectHostLocationState;
   error: string | null;
@@ -65,7 +66,9 @@ export function setProjectHostLocation(
   if (!isProjectHostLocationState(input.state)) {
     throw new Error(`Invalid project host location state: ${String(input.state)}`);
   }
-  if (!path.isAbsolute(input.path)) {
+  // Only a location that is not ready can have no path yet: the host chooses the clone target.
+  const pathIsUnknown = input.path === '' && input.state !== 'ready';
+  if (!pathIsUnknown && !path.isAbsolute(input.path)) {
     throw new Error(`Project host location path must be absolute: ${input.path}`);
   }
 

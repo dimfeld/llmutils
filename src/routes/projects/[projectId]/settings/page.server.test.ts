@@ -5,11 +5,9 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
-import { createRunnerHost, ensureServerHost, revokeHost } from '$tim/db/host.js';
-import { setProjectHostLocation } from '$tim/db/project_host_location.js';
+import { createRunnerHost, ensureServerHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
-import { recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 
@@ -83,43 +81,15 @@ describe('projects/[projectId]/settings/+page.server', () => {
           updatedByNode: null,
         },
       },
-      primaryWorkspacePath: null,
       hostPolicy: { mode: 'any' },
-      hosts: [],
-      hostLocations: [],
       autoRunServerOnlyHostName: null,
     });
   });
 
-  test('loads the host policy, the hosts without tokens, and the runner locations', async () => {
-    ensureServerHost(currentDb, {
-      hostId: 'server-node',
-      name: 'main',
-      platform: 'linux',
-      version: 'test',
-    });
-    createRunnerHost(currentDb, { hostId: 'laptop', name: 'My laptop' });
-    createRunnerHost(currentDb, { hostId: 'old', name: 'Old desktop' });
-    revokeHost(currentDb, 'old');
-    setProjectHostLocation(currentDb, {
-      projectId,
-      hostId: 'laptop',
-      path: '/Users/me/app',
-      state: 'failed',
-      error: 'Clone failed',
-    });
+  test('loads the host policy', async () => {
     setProjectSetting(currentDb, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
-
     const result = await load({ params: { projectId: String(projectId) } } as never);
     expect(result).toMatchObject({ hostPolicy: { mode: 'required', hostId: 'laptop' } });
-    expect((result as { hosts: unknown }).hosts).toEqual([
-      { hostId: 'server-node', name: 'main', kind: 'server', revoked: false },
-      { hostId: 'laptop', name: 'My laptop', kind: 'runner', revoked: false },
-      { hostId: 'old', name: 'Old desktop', kind: 'runner', revoked: true },
-    ]);
-    expect((result as { hostLocations: unknown }).hostLocations).toEqual([
-      { hostId: 'laptop', path: '/Users/me/app', state: 'failed', error: 'Clone failed' },
-    ]);
   });
 
   test('gives the policy host that stops automatic execution on the server', async () => {
@@ -141,16 +111,5 @@ describe('projects/[projectId]/settings/+page.server', () => {
       const result = await load({ params: { projectId: String(projectId) } } as never);
       expect(result).toMatchObject({ autoRunServerOnlyHostName: name });
     }
-  });
-
-  test('loads the primary workspace path', async () => {
-    recordWorkspace(currentDb, {
-      projectId,
-      workspacePath: '/tmp/repo-project-settings-page',
-      workspaceType: 'primary',
-    });
-
-    const result = await load({ params: { projectId: String(projectId) } } as never);
-    expect(result).toMatchObject({ primaryWorkspacePath: '/tmp/repo-project-settings-page' });
   });
 });

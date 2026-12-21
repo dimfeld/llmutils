@@ -8,8 +8,11 @@ import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 
 import { listHostViews, type HostState } from './hosts.js';
+import { getProjectSetupInfo } from './project_hosts.js';
 
 export const PROJECT_NOT_ON_HOST = 'Project is not on this host';
+export const PROJECT_SETTING_UP = 'Setting up';
+export const PROJECT_SETUP_FAILED = 'Project setup failed';
 
 const UNAVAILABLE_REASONS: Record<Exclude<HostState, 'online'>, string> = {
   offline: 'Offline',
@@ -49,19 +52,12 @@ export function listChatLaunchHosts(
     } else if (requiredElsewhere) {
       const requiredHost = getHost(db, policy.hostId);
       projectUnavailableReason = `Project requires host ${requiredHost?.name ?? policy.hostId}`;
-    } else if (
-      available &&
-      !hasProject &&
-      view.kind === 'runner' &&
-      location?.state === 'setting_up'
-    ) {
-      projectUnavailableReason = `Project is being set up on this host${location.error ? `: ${location.error}` : ''}`;
-    } else if (available && !hasProject && view.kind === 'runner' && location?.state === 'failed') {
-      projectUnavailableReason = location.error
-        ? `Project setup failed: ${location.error}`
-        : 'Project setup failed on this host';
     } else if (!available) {
       projectUnavailableReason = UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>];
+    } else if (location?.state === 'setting_up') {
+      projectUnavailableReason = PROJECT_SETTING_UP;
+    } else if (location?.state === 'failed') {
+      projectUnavailableReason = PROJECT_SETUP_FAILED;
     } else if (!hasProject) {
       projectUnavailableReason = PROJECT_NOT_ON_HOST;
     }
@@ -76,7 +72,15 @@ export function listChatLaunchHosts(
         : {}),
       projectAvailable: available && hasProject && !requiredElsewhere,
       ...(projectUnavailableReason ? { projectUnavailableReason } : {}),
-      setupAvailable: Boolean(project && view.kind === 'runner' && available && !hasProject),
+      ...(location ? { locationState: location.state } : {}),
+      ...(location?.error ? { setupError: location.error } : {}),
+      setupAvailable: Boolean(
+        project &&
+        view.kind === 'runner' &&
+        available &&
+        !requiredElsewhere &&
+        (!location || location.state === 'failed')
+      ),
     };
   });
 
@@ -110,5 +114,6 @@ export function listChatLaunchHosts(
         ? policy.hostId
         : serverHostId
       : null,
+    project: project ? getProjectSetupInfo(project) : null,
   };
 }

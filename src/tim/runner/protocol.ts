@@ -200,6 +200,37 @@ export const directoryListMessageSchema = z.object({
   error: z.string().optional(),
 });
 
+/** The answer to an `inspect_directory` request. The envelope `requestId` is required here. */
+export const directoryInfoMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('directory_info'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  /** The resolved path of the directory. */
+  path: z.string().optional(),
+  exists: z.boolean().optional(),
+  isGitRepository: z.boolean().optional(),
+  /** Set only for a Git repository. It can be a parent of `path`. */
+  gitRoot: z.string().optional(),
+  /** Set only when the ID comes from the origin remote, so that the server can compare it. */
+  repositoryId: z.string().optional(),
+  remoteUrl: z.string().optional(),
+  /** True when the host created the directory for this request. */
+  created: z.boolean().optional(),
+  error: z.string().optional(),
+});
+
+/** The answer to a `clone_repository` request. The envelope `requestId` is required here. */
+export const cloneResultMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('clone_result'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  /** The resolved path of the clone. */
+  path: z.string().optional(),
+  error: z.string().optional(),
+});
+
 // Server → runner
 
 export const welcomeMessageSchema = z.object({
@@ -265,6 +296,25 @@ export const listDirectoriesMessageSchema = z.object({
   path: z.string(),
 });
 
+/** Asks the runner about a directory, for example before the server uses it for a project. */
+export const inspectDirectoryMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('inspect_directory'),
+  requestId: z.string().min(1),
+  path: z.string(),
+  /** Create the directory when it does not exist. */
+  create: z.boolean().optional(),
+});
+
+/** Asks the runner to clone a repository. Without `targetPath`, the runner chooses the target. */
+export const cloneRepositoryMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('clone_repository'),
+  requestId: z.string().min(1),
+  url: z.string(),
+  targetPath: z.string().optional(),
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -276,6 +326,8 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   imageResponseMessageSchema,
   launchResultMessageSchema,
   directoryListMessageSchema,
+  directoryInfoMessageSchema,
+  cloneResultMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -287,6 +339,8 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   imageRequestMessageSchema,
   launchRequestMessageSchema,
   listDirectoriesMessageSchema,
+  inspectDirectoryMessageSchema,
+  cloneRepositoryMessageSchema,
 ]);
 
 /**
@@ -325,6 +379,10 @@ export type LaunchResultMessage = z.infer<typeof launchResultMessageSchema>;
 export type DirectoryListMessage = z.infer<typeof directoryListMessageSchema>;
 export type LaunchRequestMessage = z.infer<typeof launchRequestMessageSchema>;
 export type ListDirectoriesMessage = z.infer<typeof listDirectoriesMessageSchema>;
+export type DirectoryInfoMessage = z.infer<typeof directoryInfoMessageSchema>;
+export type CloneResultMessage = z.infer<typeof cloneResultMessageSchema>;
+export type InspectDirectoryMessage = z.infer<typeof inspectDirectoryMessageSchema>;
+export type CloneRepositoryMessage = z.infer<typeof cloneRepositoryMessageSchema>;
 
 export type RunnerToServerMessage = z.infer<typeof runnerToServerMessageSchema>;
 export type ServerToRunnerMessage = z.infer<typeof serverToRunnerMessageSchema>;

@@ -7,7 +7,9 @@ import {
   RUNNER_CLOSE_CODES,
   RUNNER_PATH,
   RUNNER_PROTOCOL_VERSION,
+  type CloneRepositoryMessage,
   type ImageRequestMessage,
+  type InspectDirectoryMessage,
   type LaunchRequestMessage,
   type ListDirectoriesMessage,
   type RunnerErrorCode,
@@ -65,6 +67,8 @@ export interface RunnerClientOptions {
   onImageRequest?: (message: ImageRequestMessage) => void;
   onLaunchRequest?: (message: LaunchRequestMessage) => void;
   onListDirectories?: (message: ListDirectoriesMessage) => void;
+  onInspectDirectory?: (message: InspectDirectoryMessage) => void;
+  onCloneRepository?: (message: CloneRepositoryMessage) => void;
   /**
    * When the socket has more than this many bytes queued, `sendRelayMessage()` closes the
    * connection (close code `backpressure`) and the normal reconnect runs. Default 8 MB.
@@ -305,6 +309,12 @@ export class RunnerClient {
         return;
       case 'list_directories':
         this.callListener(() => this.options.onListDirectories?.(message));
+        return;
+      case 'inspect_directory':
+        this.callListener(() => this.options.onInspectDirectory?.(message));
+        return;
+      case 'clone_repository':
+        this.callListener(() => this.options.onCloneRepository?.(message));
         return;
       case 'pong':
         this.lastPongAt = this.now();

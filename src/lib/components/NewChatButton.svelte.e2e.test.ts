@@ -13,6 +13,11 @@ const sessions = {
   sessions: new SvelteMap<string, Partial<SessionData>>(),
   sessionsByPlanUuid: new SvelteMap(),
   sessionsByPrUrl: new SvelteMap(),
+  listeners: new Set<(eventName: string) => void>(),
+  onEvent(listener: (eventName: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  },
 };
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -25,6 +30,7 @@ vi.mock('$lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
+vi.mock('$lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
 vi.mock('$lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
@@ -43,6 +49,8 @@ function host(overrides: Partial<ChatLaunchHost> & { hostId: string }): ChatLaun
   };
 }
 
+/** Launch data that changes on a refresh, as the real query does. */
+const refreshedHosts = new SvelteMap<'hosts', ChatLaunchHost[]>();
 let hosts: ChatLaunchHost[];
 let policy: ChatLaunchHostOptions['policy'];
 const refresh = vi.fn(async () => {});
@@ -51,6 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessions.sessions.clear();
   localStorage.clear();
+  refreshedHosts.clear();
   hosts = [host({ hostId: 'server-node', name: 'server', kind: 'server' })];
   policy = { mode: 'any' };
   vi.mocked(startChatOnHost).mockResolvedValue({
@@ -63,7 +72,11 @@ beforeEach(() => {
       ({
         refresh,
         current: {
-          hosts,
+          hosts: refreshedHosts.get('hosts') ?? hosts,
+          project:
+            projectId === undefined
+              ? null
+              : { projectId, projectKind: 'repository', hasRemote: true },
           policy: projectId === undefined ? null : policy,
           preselectedHostId:
             projectId === undefined
@@ -125,6 +138,47 @@ describe('NewChatButton', () => {
     expect(startChatOnHost).toHaveBeenCalledWith(
       expect.objectContaining({ hostId: 'laptop', projectId: 7 })
     );
+  });
+
+  test('a host event refreshes the hosts and keeps the host and the typed text', async () => {
+    const missing = host({
+      hostId: 'laptop',
+      projectAvailable: false,
+      projectUnavailableReason: 'Project is not on this host',
+      setupAvailable: true,
+    });
+    hosts.push(missing);
+    const { unmount } = render(NewChatButton, { props: { projectId: '7' } });
+    await button.click();
+    const hostSelect = page.getByRole('combobox', { name: 'Host' });
+    await hostSelect.selectOptions('laptop');
+    await page.getByRole('textbox', { name: 'Chat title' }).fill('My title');
+    await page.getByRole('textbox', { name: 'Initial prompt' }).fill('My prompt');
+    const model = page.getByRole('button', { name: /^model-7/ });
+    await expect.element(model).toBeDisabled();
+
+    refresh.mockClear();
+    refresh.mockImplementationOnce(async () => {
+      refreshedHosts.set('hosts', [hosts[0], host({ hostId: 'laptop' })]);
+    });
+    for (const listener of sessions.listeners) listener('session:update');
+    expect(refresh).not.toHaveBeenCalled();
+    for (const listener of sessions.listeners) listener('host:updated');
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await expect.element(model).toBeEnabled();
+    await expect.element(hostSelect).toHaveValue('laptop');
+    await model.click();
+    expect(startChatOnHost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hostId: 'laptop',
+        projectId: 7,
+        title: 'My title',
+        initialPrompt: 'My prompt',
+      })
+    );
+    await unmount();
+    expect(sessions.listeners.size).toBe(0);
   });
 
   test('shows the error from the host when the start fails', async () => {

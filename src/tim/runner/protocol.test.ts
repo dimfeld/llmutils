@@ -194,6 +194,21 @@ describe('runner protocol', () => {
         entries: ['photos', 'projects'],
       },
       { type: 'directory_list', requestId: 'dir-2', ok: false, error: 'Not found' },
+      {
+        type: 'directory_info',
+        requestId: 'inspect-1',
+        ok: true,
+        path: '/home/me/app/src',
+        exists: true,
+        isGitRepository: true,
+        gitRoot: '/home/me/app',
+        repositoryId: 'github.com__acme__app',
+        remoteUrl: 'https://github.com/acme/app.git',
+        created: false,
+      },
+      { type: 'directory_info', requestId: 'inspect-2', ok: false, error: 'Not a directory' },
+      { type: 'clone_result', requestId: 'clone-1', ok: true, path: '/home/me/app' },
+      { type: 'clone_result', requestId: 'clone-2', ok: false, error: 'No access' },
     ];
     for (const message of runnerMessages) {
       expect(parseRunnerToServerMessage(encodeRunnerMessage(message))).toEqual({
@@ -209,6 +224,9 @@ describe('runner protocol', () => {
         launch: { kind: 'chat', target: { type: 'directory', path: '/tmp' } },
       },
       { type: 'list_directories', requestId: 'dir-1', path: '~/p' },
+      { type: 'inspect_directory', requestId: 'inspect-1', path: '~/notes', create: true },
+      { type: 'clone_repository', requestId: 'clone-1', url: 'git@github.com:acme/app.git' },
+      { type: 'clone_repository', requestId: 'clone-2', url: 'u', targetPath: '~/app' },
     ];
     for (const message of serverMessages) {
       expect(parseServerToRunnerMessage(encodeRunnerMessage(message))).toEqual({
@@ -228,12 +246,27 @@ describe('runner protocol', () => {
     });
   });
 
-  test('rejects launch and directory listing messages without a request ID', () => {
+  test('ignores extra fields in setup messages', () => {
+    const inspect = { type: 'inspect_directory', requestId: 'r1', path: '/a' };
+    expect(parseServerToRunnerMessage(JSON.stringify({ ...inspect, extra: 1 }))).toEqual({
+      kind: 'message',
+      message: inspect,
+    });
+    const result = { type: 'clone_result', requestId: 'r1', ok: true, path: '/a' };
+    expect(parseRunnerToServerMessage(JSON.stringify({ ...result, extra: 1 }))).toEqual({
+      kind: 'message',
+      message: result,
+    });
+  });
+
+  test('rejects launch, directory, and clone messages without a request ID', () => {
     for (const message of [
       { type: 'launch_result', ok: true },
       { type: 'launch_result', requestId: 'r1' },
       { type: 'directory_list', ok: true },
       { type: 'directory_list', requestId: 'r1', ok: true, entries: 'a' },
+      { type: 'directory_info', ok: true },
+      { type: 'clone_result', ok: true },
     ]) {
       expect(parseRunnerToServerMessage(JSON.stringify(message)).kind).toBe('invalid');
     }
@@ -242,6 +275,8 @@ describe('runner protocol', () => {
       { type: 'launch_request', requestId: '', launch: {} },
       { type: 'list_directories', path: '/' },
       { type: 'list_directories', requestId: 'r1' },
+      { type: 'inspect_directory', path: '/' },
+      { type: 'clone_repository', url: 'u' },
     ]) {
       expect(parseServerToRunnerMessage(JSON.stringify(message)).kind).toBe('invalid');
     }

@@ -3,6 +3,12 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import type { ReviewRow } from '$tim/db/review.js';
 
+// The view writes its position to the URL after a delay. Tests have no router, so the real function
+// throws when a test is still running at that time.
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  replaceState: vi.fn(),
+}));
 vi.mock('$lib/components/Diff.svelte', async () => {
   const mod = await import('./__mocks__/DiffStub.svelte');
   return { default: mod.default };

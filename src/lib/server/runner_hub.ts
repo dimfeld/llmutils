@@ -20,6 +20,8 @@ import {
   parseRunnerToServerMessage,
   RUNNER_CLOSE_CODES,
   RUNNER_PROTOCOL_VERSION,
+  type CloneResultMessage,
+  type DirectoryInfoMessage,
   type DirectoryListMessage,
   type HelloMessage,
   type ImageResponseMessage,
@@ -64,10 +66,14 @@ export interface RunnerSessionHandler {
   handleHostRemoved(hostId: string): void;
 }
 
-/** Runner answers to launch and directory listing requests. */
-export type RunnerLaunchMessage = LaunchResultMessage | DirectoryListMessage;
+/** Runner answers to launch, directory, and clone requests. */
+export type RunnerLaunchMessage =
+  | LaunchResultMessage
+  | DirectoryListMessage
+  | DirectoryInfoMessage
+  | CloneResultMessage;
 
-/** Receives the answers to launch requests, and the host events that pending requests need. */
+/** Receives the answers to these requests, and the host events that pending requests need. */
 export interface RunnerLaunchResponseHandler {
   /** An answer from the current, ready connection of a host. */
   handleLaunchMessage(hostId: string, message: RunnerLaunchMessage): void;
@@ -340,6 +346,8 @@ export class RunnerHub {
         return;
       case 'launch_result':
       case 'directory_list':
+      case 'directory_info':
+      case 'clone_result':
         if (this.connections.get(connection.hostId) !== connection) {
           return;
         }

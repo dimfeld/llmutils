@@ -1,46 +1,41 @@
-<script module lang="ts">
-  export interface ProjectSettingsHost {
-    hostId: string;
-    name: string;
-    kind: 'server' | 'runner';
-    revoked: boolean;
-  }
-
-  /** The location of the project on a runner host. */
-  export interface ProjectSettingsLocation {
-    hostId: string;
-    path: string;
-    state: ProjectHostLocationState;
-    error: string | null;
-  }
-</script>
-
 <script lang="ts">
+  import { Button } from '$lib/components/ui/button/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
+  import { removeProjectHostLocation } from '$lib/remote/project_hosts.remote.js';
+  import type { HostState } from '$lib/types/host.js';
+  import type { ProjectHosts, ProjectHostView } from '$lib/types/project_hosts.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import type { ProjectHostLocationState } from '$tim/db/project_host_location.js';
   import type { HostPolicy } from '$tim/projects/host_policy.js';
+  import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';
 
   let {
     mode = $bindable(),
     hostId = $bindable(),
-    hosts,
-    locations,
-    primaryWorkspacePath,
+    projectHosts,
   }: {
     /** The draft policy. The parent saves it. */
     mode: HostPolicy['mode'];
     /** The host of the draft policy. Empty when no host is chosen. */
     hostId: string;
-    hosts: ProjectSettingsHost[];
-    locations: ProjectSettingsLocation[];
-    /** The server location, or null when the project is not on the server. */
-    primaryWorkspacePath: string | null;
+    projectHosts: ProjectHosts;
   } = $props();
+
+  let hosts = $derived(projectHosts.hosts);
+  let primaryWorkspacePath = $derived(projectHosts.primaryWorkspacePath);
+  let runnerHosts = $derived(hosts.filter((host) => host.kind === 'runner'));
 
   const STATE_LABELS: Record<ProjectHostLocationState, string> = {
     ready: 'Ready',
     setting_up: 'Setting up',
     failed: 'Failed',
+  };
+
+  /** Why the project cannot be set up on a host now. */
+  const SETUP_BLOCKED_REASONS: Record<Exclude<HostState, 'online'>, string> = {
+    offline: 'The host is offline.',
+    never_connected: 'The host never connected.',
+    revoked: 'The token of the host was revoked.',
   };
 
   const selectClass =
@@ -54,14 +49,37 @@
     const hasLocation =
       policyHost.kind === 'server'
         ? primaryWorkspacePath !== null
-        : locations.some((location) => location.hostId === hostId && location.state === 'ready');
+        : policyHost.location?.state === 'ready';
     return hasLocation
       ? null
       : `Host ${policyHost.name} has no ready location of this project. Chats on this host will fail until the project is set up there.`;
   });
 
-  function hostName(id: string): string {
-    return hosts.find((host) => host.hostId === id)?.name ?? id;
+  // The host of the setup dialog. It stays set after a close, so that a setup that still runs shows
+  // its state when the user opens the dialog again.
+  let setupHost = $state<{ hostId: string; name: string } | null>(null);
+  let setupOpen = $state(false);
+  let removingHostId = $state<string | null>(null);
+  let removeError = $state<string | null>(null);
+
+  function openSetup(host: ProjectHostView): void {
+    removeError = null;
+    setupHost = { hostId: host.hostId, name: host.name };
+    setupOpen = true;
+  }
+
+  async function handleRemove(host: ProjectHostView): Promise<void> {
+    const question = `Remove the location of this project on "${host.name}"? The files on the host are not deleted.`;
+    if (!confirm(question)) return;
+    removingHostId = host.hostId;
+    removeError = null;
+    try {
+      await removeProjectHostLocation({ projectId: projectHosts.projectId, hostId: host.hostId });
+    } catch (err) {
+      removeError = extractRemoteErrorMessage(err);
+    } finally {
+      removingHostId = null;
+    }
   }
 </script>
 
@@ -91,7 +109,9 @@
         {/if}
         {#each hosts as host (host.hostId)}
           <option value={host.hostId}>
-            {host.name}{host.kind === 'server' ? ' (server)' : ''}{host.revoked ? ' (revoked)' : ''}
+            {host.name}{host.kind === 'server' ? ' (server)' : ''}{host.state === 'revoked'
+              ? ' (revoked)'
+              : ''}
           </option>
         {/each}
       </select>
@@ -113,16 +133,73 @@
           <span class="text-muted-foreground">No location on the server</span>
         {/if}
       </li>
-      {#each locations as location (location.hostId)}
-        <li>
-          <span class="font-medium text-foreground">{hostName(location.hostId)}:</span>
-          <span class="font-mono break-all text-muted-foreground">{location.path}</span>
-          <span class="text-muted-foreground">({STATE_LABELS[location.state]})</span>
-          {#if location.error}
-            <p class="break-words text-red-600 dark:text-red-400">{location.error}</p>
-          {/if}
+      {#each runnerHosts as host (host.hostId)}
+        {@const location = host.location}
+        <li class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <span class="font-medium text-foreground">{host.name}:</span>
+            {#if location}
+              {#if location.path}
+                <span class="font-mono break-all text-muted-foreground">{location.path}</span>
+                <span class="text-muted-foreground">({STATE_LABELS[location.state]})</span>
+              {:else}
+                <span class="text-muted-foreground">{STATE_LABELS[location.state]}</span>
+              {/if}
+              {#if location.error}
+                <p class="break-words whitespace-pre-wrap text-red-600 dark:text-red-400">
+                  {location.error}
+                </p>
+              {/if}
+            {:else}
+              <span class="text-muted-foreground">Not on this host</span>
+            {/if}
+          </div>
+          <div class="flex items-center gap-2">
+            {#if !location || location.state === 'failed'}
+              {#if host.state !== 'online'}
+                <span class="text-muted-foreground">{SETUP_BLOCKED_REASONS[host.state]}</span>
+              {/if}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={host.state !== 'online'}
+                aria-label={`Set up on ${host.name}`}
+                onclick={() => openSetup(host)}
+              >
+                Set up
+              </Button>
+            {/if}
+            {#if location}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={removingHostId === host.hostId}
+                aria-label={`Remove from ${host.name}`}
+                onclick={() => handleRemove(host)}
+              >
+                Remove
+              </Button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
+    {#if removeError}
+      <p role="alert" class="text-sm text-red-600 dark:text-red-400">{removeError}</p>
+    {/if}
   </div>
 </section>
+
+{#if setupHost}
+  {#key setupHost.hostId}
+    <ProjectHostSetupDialog
+      projectId={projectHosts.projectId}
+      projectKind={projectHosts.projectKind}
+      hasRemote={projectHosts.hasRemote}
+      host={setupHost}
+      bind:open={setupOpen}
+    />
+  {/key}
+{/if}

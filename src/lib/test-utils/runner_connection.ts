@@ -1,0 +1,123 @@
+import type { Database } from 'bun:sqlite';
+
+import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '$lib/server/remote_launch.js';
+import { RunnerHub } from '$lib/server/runner_hub.js';
+import { SessionManager } from '$lib/server/session_manager.js';
+import { startWebSocketServer } from '$lib/server/ws_server.js';
+import { createRunnerHost } from '$tim/db/host.js';
+import {
+  RUNNER_PATH,
+  RUNNER_PROTOCOL_VERSION,
+  type RunnerToServerMessage,
+  type ServerToRunnerMessage,
+} from '$tim/runner/protocol.js';
+
+const WebSocketWithHeaders = WebSocket as unknown as new (
+  url: string,
+  init: { headers: Record<string, string> }
+) => WebSocket;
+
+export async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+export interface TestRunner {
+  /** The server messages that this connection received. */
+  messages: ServerToRunnerMessage[];
+  /** Returns false when the connection is closed, like the real runner client. */
+  send: (message: RunnerToServerMessage) => boolean;
+  close: () => Promise<void>;
+}
+
+/** A real hub, launch client, and WebSocket server on port 0. The server host is `server-node`. */
+export class RunnerTestServer {
+  readonly hub: RunnerHub;
+  readonly client: RemoteLaunchClient;
+  private readonly manager: SessionManager;
+  private readonly server: ReturnType<typeof startWebSocketServer>;
+  private readonly hosts = new Map<string, { token: string; name: string }>();
+  private readonly sockets: WebSocket[] = [];
+
+  constructor(
+    private readonly db: Database,
+    options: RemoteLaunchClientOptions = {}
+  ) {
+    this.manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    this.hub = new RunnerHub(db, {
+      serverHost: { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' },
+    });
+    this.client = new RemoteLaunchClient(this.hub, options);
+    this.hub.setLaunchHandler(this.client);
+    this.hub.start();
+    const previousPort = process.env.TIM_WS_PORT;
+    process.env.TIM_WS_PORT = '0';
+    try {
+      this.server = startWebSocketServer(
+        this.manager,
+        { headless: {} },
+        { getRunnerHub: () => this.hub }
+      );
+    } finally {
+      if (previousPort === undefined) delete process.env.TIM_WS_PORT;
+      else process.env.TIM_WS_PORT = previousPort;
+    }
+  }
+
+  addHost(hostId: string, name: string = hostId): void {
+    this.hosts.set(hostId, { token: createRunnerHost(this.db, { name, hostId }).token, name });
+  }
+
+  /** Connects a runner host and waits for `welcome`. */
+  async connect(
+    hostId: string,
+    onMessage?: (message: ServerToRunnerMessage, runner: TestRunner) => void
+  ): Promise<TestRunner> {
+    const ws = new WebSocketWithHeaders(`ws://127.0.0.1:${this.server.port}${RUNNER_PATH}`, {
+      headers: { Authorization: `Bearer ${this.hosts.get(hostId)?.token}` },
+    });
+    this.sockets.push(ws);
+    const closed = new Promise<void>((resolve) => {
+      ws.addEventListener('close', () => resolve());
+    });
+    const runner: TestRunner = {
+      messages: [],
+      send: (message) => {
+        if (ws.readyState !== WebSocket.OPEN) return false;
+        ws.send(JSON.stringify(message));
+        return true;
+      },
+      close: async () => {
+        ws.close();
+        await closed;
+        await waitUntil(() => !this.hub.isOnline(hostId));
+      },
+    };
+    ws.addEventListener('message', (event: MessageEvent) => {
+      const message = JSON.parse(String(event.data)) as ServerToRunnerMessage;
+      runner.messages.push(message);
+      onMessage?.(message, runner);
+    });
+    await new Promise<void>((resolve) => ws.addEventListener('open', () => resolve()));
+    runner.send({
+      type: 'hello',
+      protocolVersion: RUNNER_PROTOCOL_VERSION,
+      hostId,
+      name: this.hosts.get(hostId)?.name ?? hostId,
+      platform: 'darwin',
+      version: 'v1',
+    });
+    await waitUntil(() => runner.messages.some((message) => message.type === 'welcome'));
+    return runner;
+  }
+
+  stop(): void {
+    for (const ws of this.sockets) ws.close();
+    this.hub.stop();
+    this.server.stop();
+    this.manager.stop();
+  }
+}

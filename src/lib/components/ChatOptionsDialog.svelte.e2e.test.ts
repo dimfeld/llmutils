@@ -3,12 +3,15 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
+import { setUpProjectOnHost } from '$lib/remote/project_hosts.remote.js';
 import ChatOptionsDialog, { type ChatLaunchChoices } from './ChatOptionsDialog.svelte';
 
 vi.mock('$lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
+
+vi.mock('$lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
 
 const hosts: ChatLaunchHost[] = [
   {
@@ -58,6 +61,7 @@ function launch(
     hosts: launchHosts,
     policy,
     preselectedHostId: policy && policy.mode !== 'any' ? policy.hostId : 'server-node',
+    project: { projectId: 7, projectKind: 'repository', hasRemote: true },
     hasProject: true,
   };
 }
@@ -276,5 +280,120 @@ describe('ChatOptionsDialog host selector', () => {
     expect(page.getByRole('button', { name: 'A directory' }).elements()).toHaveLength(0);
     await page.getByRole('button', { name: /^opus/ }).click();
     expect(onselect).toHaveBeenCalledWith(options[0], undefined, undefined, undefined);
+  });
+});
+
+describe('ChatOptionsDialog project setup', () => {
+  const missingDesktop: ChatLaunchHost = { ...hosts[2], setupAvailable: true };
+  const settingUpDesktop: ChatLaunchHost = {
+    ...hosts[2],
+    projectUnavailableReason: 'Setting up',
+    locationState: 'setting_up',
+  };
+  const setUpButton = page.getByRole('button', { name: 'Set up on this host' });
+  const setupDialog = page.getByRole('dialog', { name: 'Set up on desktop' });
+
+  test('offers the setup only for a selected host that can take it', async () => {
+    renderDialog({ launch: launch(undefined, [hosts[0], hosts[1], missingDesktop]) });
+    await expect.element(hostSelect).toHaveValue('server-node');
+    expect(setUpButton.elements()).toHaveLength(0);
+    await expect.element(option(/laptop — Offline/)).toBeDisabled();
+
+    await hostSelect.selectOptions('desktop');
+    await expect.element(alert).toHaveTextContent('Project is not on this host');
+    await expect.element(setUpButton).toBeVisible();
+    await expect.element(modelButton).toBeDisabled();
+
+    // A directory chat does not need the project.
+    await page.getByRole('button', { name: 'A directory' }).click();
+    await hostSelect.selectOptions('desktop');
+    expect(setUpButton.elements()).toHaveLength(0);
+    await expect.element(modelButton).toBeEnabled();
+  });
+
+  test('shows no setup for an offline default host', async () => {
+    renderDialog({ launch: launch({ mode: 'default', hostId: 'laptop' }) });
+    await expect.element(alert).toHaveTextContent('Offline');
+    expect(setUpButton.elements()).toHaveLength(0);
+  });
+
+  test('a host that is being set up can be selected, but it starts nothing', async () => {
+    const onselect = renderDialog({ launch: launch(undefined, [hosts[0], settingUpDesktop]) });
+    await expect.element(option(/desktop — Setting up/)).toBeEnabled();
+    await hostSelect.selectOptions('desktop');
+    await expect
+      .element(page.getByRole('status'))
+      .toHaveTextContent('The project is being set up on host desktop.');
+    expect(setUpButton.elements()).toHaveLength(0);
+    await expect.element(modelButton).toBeDisabled();
+    pressAlt1();
+    expect(onselect).not.toHaveBeenCalled();
+  });
+
+  test('a failed setup shows its error, and the user can try again', async () => {
+    const failed: ChatLaunchHost = {
+      ...missingDesktop,
+      projectUnavailableReason: 'Project setup failed',
+      locationState: 'failed',
+      setupError: 'No access',
+    };
+    renderDialog({ launch: launch({ mode: 'required', hostId: 'desktop' }, [hosts[0], failed]) });
+    // The long error is not in the option.
+    await expect.element(option(/desktop — Project setup failed$/)).toBeInTheDocument();
+    await expect
+      .element(alert)
+      .toHaveTextContent('Host desktop cannot be used: Project setup failed: No access');
+    await expect.element(setUpButton).toBeVisible();
+  });
+
+  test('sets up the host, keeps the typed text, and can then start a chat there', async () => {
+    vi.mocked(setUpProjectOnHost).mockResolvedValue({
+      location: { hostId: 'desktop', path: '/home/me/app', state: 'ready', error: null },
+    });
+    const onselect = vi.fn();
+    const props = { options, onOpenChange: vi.fn(), onselect, open: true };
+    // The server is usable, so only the dialogs can stop a shortcut.
+    const { rerender } = render(ChatOptionsDialog, {
+      props: { ...props, launch: launch(undefined, [hosts[0], missingDesktop]) },
+    });
+    await page.getByRole('textbox', { name: 'Initial prompt' }).fill('Fix the bug');
+    await hostSelect.selectOptions('desktop');
+    await setUpButton.click();
+    await expect.element(setupDialog).toBeVisible();
+
+    // The host becomes usable while the setup dialog is open. The shortcut must not start a chat.
+    await setupDialog.getByRole('button', { name: 'Set up' }).click();
+    await expect.element(setupDialog.getByText('/home/me/app')).toBeVisible();
+    expect(setUpProjectOnHost).toHaveBeenCalledWith({
+      projectId: 7,
+      hostId: 'desktop',
+      method: 'clone',
+      path: undefined,
+    });
+    await rerender({
+      launch: launch(undefined, [
+        hosts[0],
+        { ...hosts[2], projectAvailable: true, projectUnavailableReason: undefined },
+      ]),
+    });
+    setupDialog.element().dispatchEvent(
+      new KeyboardEvent('keydown', {
+        code: 'Digit1',
+        key: '1',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    expect(onselect).not.toHaveBeenCalled();
+
+    await setupDialog.getByRole('button', { name: 'Close' }).first().click();
+    await expect.element(setupDialog).not.toBeInTheDocument();
+    await expect.element(hostSelect).toHaveValue('desktop');
+    expect(alert.elements()).toHaveLength(0);
+    await modelButton.click();
+    expect(onselect).toHaveBeenCalledWith(options[0], 'Fix the bug', undefined, {
+      hostId: 'desktop',
+    });
   });
 });

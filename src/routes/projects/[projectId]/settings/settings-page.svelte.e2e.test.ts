@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
+import { SvelteMap } from 'svelte/reactivity';
 
 import { invalidateAll } from '$app/navigation';
 import { updateProjectSettings } from '$lib/remote/project_settings.remote.js';
+import { getProjectHosts } from '$lib/remote/project_hosts.remote.js';
+import type { ProjectHosts } from '$lib/types/project_hosts.js';
 import SettingsPage from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({
@@ -23,6 +26,51 @@ vi.mock('$lib/remote/projects.remote.js', () => ({
   getProjectDeleteSummary: vi.fn(),
 }));
 
+vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+  listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
+  getRecentDirectories: vi.fn(async () => []),
+}));
+vi.mock('$lib/remote/project_hosts.remote.js', () => ({
+  getProjectHosts: vi.fn(),
+  removeProjectHostLocation: vi.fn(),
+  setUpProjectOnHost: vi.fn(),
+}));
+
+const listeners = new Set<(eventName: string) => void>();
+vi.mock('$lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({
+    onEvent: (listener: (eventName: string) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  }),
+}));
+
+/** The query data. A change of the map updates the page, as a refresh of the real query does. */
+const queryData = new SvelteMap<'hosts', ProjectHosts>();
+const refresh = vi.fn(async () => {});
+
+function projectHosts(laptopPath: string | null): ProjectHosts {
+  return {
+    projectId: 7,
+    projectKind: 'repository',
+    hasRemote: true,
+    primaryWorkspacePath: '/srv/app',
+    hosts: [
+      { hostId: 'server-node', name: 'main', kind: 'server', state: 'online', location: null },
+      {
+        hostId: 'laptop',
+        name: 'laptop',
+        kind: 'runner',
+        state: 'online',
+        location: laptopPath
+          ? { hostId: 'laptop', path: laptopPath, state: 'ready', error: null }
+          : null,
+      },
+    ],
+  };
+}
+
 type HostPolicyData = { mode: 'any' } | { mode: 'default' | 'required'; hostId: string };
 
 function renderPage(
@@ -35,13 +83,7 @@ function renderPage(
         projectId: '7',
         settings: {},
         settingMetadata: hostPolicy.mode === 'any' ? {} : { hostPolicy: { revision: 3 } },
-        primaryWorkspacePath: '/srv/app',
         hostPolicy,
-        hosts: [
-          { hostId: 'server-node', name: 'main', kind: 'server', revoked: false },
-          { hostId: 'laptop', name: 'laptop', kind: 'runner', revoked: false },
-        ],
-        hostLocations: [],
         autoRunServerOnlyHostName,
       } as never,
     } as never,
@@ -54,6 +96,35 @@ const save = page.getByRole('button', { name: 'Save Settings' });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queryData.set('hosts', projectHosts(null));
+  vi.mocked(getProjectHosts).mockImplementation(
+    () =>
+      Object.assign(Promise.resolve(queryData.get('hosts')), { refresh }) as unknown as ReturnType<
+        typeof getProjectHosts
+      >
+  );
+});
+
+describe('project settings page locations', () => {
+  test('a host event refreshes the locations and keeps the unsaved settings', async () => {
+    renderPage({ mode: 'any' });
+    await page.getByLabelText('Branch Prefix').fill('di/');
+    await modeSelect.selectOptions('default');
+    await hostSelect.selectOptions('laptop');
+    await expect.element(page.getByText('Not on this host')).toBeVisible();
+
+    refresh.mockImplementationOnce(async () => {
+      queryData.set('hosts', projectHosts('/Users/me/app'));
+    });
+    for (const listener of listeners) listener('host:updated');
+    await expect.element(page.getByText('/Users/me/app')).toBeVisible();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(invalidateAll).not.toHaveBeenCalled();
+
+    await expect.element(page.getByLabelText('Branch Prefix')).toHaveValue('di/');
+    await expect.element(modeSelect).toHaveValue('default');
+    await expect.element(hostSelect).toHaveValue('laptop');
+  });
 });
 
 describe('project settings page host policy', () => {

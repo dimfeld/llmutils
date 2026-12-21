@@ -73,6 +73,23 @@ describe('project host locations', () => {
     ).toThrow('server location');
   });
 
+  test('accepts an empty path only when the location is not ready', () => {
+    const project = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' });
+    createRunnerHost(db, { hostId: 'laptop', name: 'Laptop' });
+    const input = { projectId: project.id, hostId: 'laptop', path: '' };
+
+    expect(setProjectHostLocation(db, { ...input, state: 'setting_up' }).path).toBe('');
+    expect(
+      setProjectHostLocation(db, { ...input, state: 'failed', error: 'Clone failed' })
+    ).toMatchObject({ path: '', state: 'failed', error: 'Clone failed' });
+    expect(() => setProjectHostLocation(db, { ...input, state: 'ready' })).toThrow(
+      'must be absolute'
+    );
+    expect(() =>
+      setProjectHostLocation(db, { ...input, path: 'relative', state: 'setting_up' })
+    ).toThrow('must be absolute');
+  });
+
   test('project and host deletion remove their location rows', () => {
     const project = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' });
     const project2 = getOrCreateProject(db, 'github.com__owner__repo2', { origin: 'created' });

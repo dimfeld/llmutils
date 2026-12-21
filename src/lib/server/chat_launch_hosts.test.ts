@@ -15,7 +15,12 @@ import { setProjectSetting } from '$tim/db/project_settings.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { buildRunnerReport } from '$tim/runner/report.js';
 
-import { listChatLaunchHosts, PROJECT_NOT_ON_HOST } from './chat_launch_hosts.js';
+import {
+  listChatLaunchHosts,
+  PROJECT_NOT_ON_HOST,
+  PROJECT_SETTING_UP,
+  PROJECT_SETUP_FAILED,
+} from './chat_launch_hosts.js';
 
 const REPO = 'github.com__acme__app';
 
@@ -177,8 +182,38 @@ describe('listChatLaunchHosts', () => {
     expect(options.hosts.find((host) => host.hostId === 'desktop')).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: 'Project requires host laptop',
+      setupAvailable: false,
     });
     expect(options.hosts.find((host) => host.hostId === 'laptop')?.projectAvailable).toBe(true);
+  });
+
+  test('gives the project data for a setup, and no setup on the server or an offline host', () => {
+    const repository = getOrCreateProject(db, REPO, {
+      origin: 'created',
+      remoteUrl: 'https://github.com/acme/app.git',
+    }).id;
+    const directory = getOrCreateProject(db, 'local__notes', {
+      origin: 'created',
+      kind: 'directory',
+    }).id;
+    addRunner(db, 'laptop', { connected: true });
+    addRunner(db, 'desktop', { connected: true });
+
+    const options = listChatLaunchHosts(db, (hostId) => hostId === 'laptop', repository);
+    expect(options.project).toEqual({
+      projectId: repository,
+      projectKind: 'repository',
+      hasRemote: true,
+    });
+    expect(
+      Object.fromEntries(options.hosts.map((host) => [host.hostId, host.setupAvailable]))
+    ).toEqual({ 'server-node': false, laptop: true, desktop: false });
+    expect(listChatLaunchHosts(db, () => true, directory).project).toEqual({
+      projectId: directory,
+      projectKind: 'directory',
+      hasRemote: false,
+    });
+    expect(listChatLaunchHosts(db, () => true).project).toBeNull();
   });
 
   test('reports setup state and keeps a removed policy host as the preselection', () => {
@@ -194,8 +229,9 @@ describe('listChatLaunchHosts', () => {
     const settingUp = listChatLaunchHosts(db, () => true, projectId);
     expect(settingUp.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
       projectAvailable: false,
-      projectUnavailableReason: 'Project is being set up on this host',
-      setupAvailable: true,
+      projectUnavailableReason: PROJECT_SETTING_UP,
+      locationState: 'setting_up',
+      setupAvailable: false,
     });
     setProjectHostLocation(db, {
       projectId,
@@ -208,7 +244,9 @@ describe('listChatLaunchHosts', () => {
     expect(options.preselectedHostId).toBe('removed-host');
     expect(options.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
       projectAvailable: false,
-      projectUnavailableReason: 'Project setup failed: repository mismatch',
+      projectUnavailableReason: PROJECT_SETUP_FAILED,
+      locationState: 'failed',
+      setupError: 'repository mismatch',
       setupAvailable: true,
     });
   });

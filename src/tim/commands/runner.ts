@@ -15,6 +15,7 @@ import {
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
+import { RunnerSetupHandler } from '../runner/setup_handler.js';
 import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
 
 export interface RunnerConfigureOptions {
@@ -110,6 +111,10 @@ export async function handleRunnerCommand(
     send: (message) => client?.sendRelayMessage(message) ?? false,
     ...commandOptions.launchOptions,
   });
+  const setupHandler = new RunnerSetupHandler({
+    db,
+    send: (message) => client?.sendRelayMessage(message) ?? false,
+  });
 
   client = new RunnerClient({
     serverUrl: runner.serverUrl,
@@ -137,6 +142,16 @@ export async function handleRunnerCommand(
     onListDirectories: (message) => {
       launchHandler.handleListDirectories(message).catch((err: unknown) => {
         writeStderr(`[runner] Failed to answer a directory listing request: ${String(err)}\n`);
+      });
+    },
+    onInspectDirectory: (message) => {
+      setupHandler.handleInspectDirectory(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a directory check request: ${String(err)}\n`);
+      });
+    },
+    onCloneRepository: (message) => {
+      setupHandler.handleCloneRepository(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a clone request: ${String(err)}\n`);
       });
     },
     ...commandOptions.clientOptions,

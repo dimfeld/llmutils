@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)).
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)).
 
 ## Overview
 
@@ -193,7 +193,7 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 ### Protocol messages
 
-The relay and the launch operation add these messages. The protocol version stays 1.
+The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup). The protocol version stays 1.
 
 | Message            | Direction        | Content                                                                                                                                          |
 | ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -255,7 +255,7 @@ An image that a remote session shows is in the image cache of the remote machine
 
 The server can start a chat on a connected runner host. The web interface uses this for the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
 
-- A **project chat** in the primary workspace of a project. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
+- A **project chat** in the location of the project on the selected host. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
 Only project chats from the **New Chat** dialog and from the Triage tab can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). All other launches start only on the server. Most of them refuse or skip a project whose policy names a different host (see [Server-only launches](#server-only-launches)).
@@ -268,7 +268,7 @@ The `hostPolicy` project setting controls where the chats of a project run (see 
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
 - `required`: launches always use the policy host. The server refuses a request for another host.
 
-Set the policy in the **Hosts** section of the project settings page, or with `tim project host-policy` on the server machine. The New Chat dialog preselects the policy host (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Both the settings page and `tim project show` list the locations. They cannot change them.
+Set the policy in the **Hosts** section of the project settings page, or with `tim project host-policy` on the server machine. The New Chat dialog preselects the policy host (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Both the settings page and `tim project show` list the locations. The settings page can also set up and remove locations on runner hosts (see [Project setup](#project-setup)).
 
 A write of the policy checks only that the host is registered. It accepts a host that is offline, revoked, or without a location. The launch then fails until you correct the problem. The CLI finds a host by its ID first, then by its exact name. When two hosts have the same name, use the host ID.
 
@@ -337,6 +337,41 @@ The directory field of the New Chat dialog has autocomplete. For a runner host, 
 - There is no root limit. Only the authenticated server can send the request.
 
 The server waits up to 5 seconds and does not send the request again after a reconnect. On a timeout or an offline host, the web interface shows no suggestions.
+
+### Project setup
+
+The user can put a project on a connected runner host from the web interface: from the New Chat dialog, and from the **Hosts** section of the project settings page. There are two methods: clone the repository, or use a directory that is on the host. The server service is `src/lib/server/project_host_setup.ts`. The runner handler is `RunnerSetupHandler` (`src/tim/runner/setup_handler.ts`).
+
+| Message             | Direction        | Fields                                                                                                                     |
+| ------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `inspect_directory` | Server to runner | `requestId`, `path`, `create?`                                                                                             |
+| `directory_info`    | Runner to server | `requestId`, `ok`, `path?`, `exists?`, `isGitRepository?`, `gitRoot?`, `repositoryId?`, `remoteUrl?`, `created?`, `error?` |
+| `clone_repository`  | Server to runner | `requestId`, `url`, `targetPath?`                                                                                          |
+| `clone_result`      | Runner to server | `requestId`, `ok`, `path?`, `error?`                                                                                       |
+
+The messages do not contain a project. A path must be absolute or start with `~/`. The runner expands the `~`.
+
+**Directory check.** The runner reads the repository identity and never writes a project to its own DB. It sends `repositoryId` only when the ID comes from the origin remote, because other IDs are valid only on that machine. A missing directory gives `exists: false`. With `create`, the runner creates it. The server then applies these rules:
+
+- A repository project with a remote needs a checkout with the same repository ID. The server refuses a different repository and a checkout without a remote.
+- A `local__` repository project accepts each Git repository. The result says that the repository could not be compared.
+- For a repository project, the location is the Git root. For a directory project, the location is the directory itself, also when a parent directory is a Git repository.
+- Only a directory project can create the directory.
+- A refusal writes nothing and does not change an existing location.
+
+**Clone.** Only a repository project with a remote URL can use this method. The host uses its own Git credentials, and Git does not ask for a password. Without a target path, the runner uses `<tim data dir>/projects/<repository>` on the host, or the same path with `-2`, `-3`, and so on when that path exists. The runner refuses a target that is not empty.
+
+**Location states.** A clone writes `setting_up`, and then `ready` with the path from the host, or `failed` with the error. The path is empty while the server does not know it. A chat can start only in a `ready` location. The user can try again after a failure.
+
+**Timeouts.** The server waits up to 10 seconds for a directory check and up to 10 minutes for a clone. It sends each request only one time. When the host disconnects, or when a new connection of the same host replaces the old one, the request fails. A clone then becomes `failed` with "The host disconnected during the clone." The clone can still continue on the host. In that case, use the result as an existing directory, or choose a different target.
+
+A runner with an older tim version ignores the setup messages and sends no answer. The setup then fails only after the timeout, which is 10 minutes for a clone. Update tim on the host and restart the runner.
+
+**Limits.** The server refuses a setup on the server host and on a host that is offline, revoked, or not registered, before it sends a message. Only one setup of a project on a host can run at a time, and the user cannot remove the location during the setup. This check is in memory. Thus a `setting_up` location from before a server restart does not block a new clone. In the web interface, remove such a location, and then set up the project again.
+
+**Remove.** This deletes only the location on the server. The files on the host stay. If the DB of the runner has a primary workspace of the same project, a later runner report adds the location again.
+
+After each change of a location, the server sends a `host:updated` event, so that open pages refresh.
 
 ## Fatal errors
 
@@ -464,5 +499,6 @@ sudo loginctl enable-linger "$USER"
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
+- Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`
