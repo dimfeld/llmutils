@@ -112,6 +112,14 @@ describe('message_input helpers', () => {
     expect(isMessageSubmitKey(makeKeyEvent('Enter', { metaKey: true }))).toBe(true);
   });
 
+  test('on a touch keyboard, Shift+Enter adds a new line but Cmd/Ctrl+Enter still submits', () => {
+    const touch = { touchKeyboard: true };
+    expect(isMessageSubmitKey(makeKeyEvent('Enter', { shiftKey: true }), touch)).toBe(false);
+    expect(isMessageSubmitKey(makeKeyEvent('Enter'), touch)).toBe(false);
+    expect(isMessageSubmitKey(makeKeyEvent('Enter', { metaKey: true }), touch)).toBe(true);
+    expect(isMessageSubmitKey({ ...makeKeyEvent('Enter'), ctrlKey: true }, touch)).toBe(true);
+  });
+
   test('submits on Ctrl+Enter', () => {
     expect(isMessageSubmitKey({ ...makeKeyEvent('Enter'), ctrlKey: true })).toBe(true);
   });

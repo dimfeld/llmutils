@@ -7,10 +7,23 @@ interface SessionInputSender {
 type MessageInputKeyEvent = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey'> &
   Partial<Pick<KeyboardEvent, 'ctrlKey' | 'isComposing'>>;
 
-export function isMessageSubmitKey(event: MessageInputKeyEvent): boolean {
+export interface MessageSubmitKeyOptions {
+  /**
+   * Set on a touch screen. An on-screen keyboard often turns on Shift by itself
+   * (auto-capitalization), so there Shift+Enter must add a new line and not send.
+   */
+  touchKeyboard?: boolean;
+}
+
+export function isMessageSubmitKey(
+  event: MessageInputKeyEvent,
+  options: MessageSubmitKeyOptions = {}
+): boolean {
   // An input method uses Enter to accept its text.
   if (event.isComposing) return false;
-  return event.key === 'Enter' && (event.shiftKey || event.metaKey || event.ctrlKey === true);
+  if (event.key !== 'Enter') return false;
+  if (event.metaKey || event.ctrlKey === true) return true;
+  return event.shiftKey && !options.touchKeyboard;
 }
 
 export function getMessageDraft(uiState: UIStateStore, connectionId: string): string {

@@ -19,9 +19,13 @@
   let sendFailed = $state(false);
   let textareaEl: HTMLTextAreaElement;
 
+  function isTouchScreen(): boolean {
+    return window.matchMedia('(pointer: coarse)').matches;
+  }
+
   function autofocusOnMount(node: HTMLTextAreaElement): void {
     // On a touch screen the focus opens the keyboard, which hides most of the transcript.
-    if (window.matchMedia('(pointer: coarse)').matches) return;
+    if (isTouchScreen()) return;
     node.focus();
   }
 
@@ -45,7 +49,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (isMessageSubmitKey(e)) {
+    if (isMessageSubmitKey(e, { touchKeyboard: isTouchScreen() })) {
       e.preventDefault();
       void send();
     }
