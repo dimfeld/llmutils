@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-This version adds only the connection and the host registry. The Hosts page shows the state of each host and the projects and workspaces that it reports. Session relay and session launch on a remote host are separate work.
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). Session launch on a remote host is separate work.
 
 ## Overview
 
@@ -171,6 +171,82 @@ The page also shows the last error of a host, for example an incompatible protoc
 - **Reports**: the runner sends its projects and workspaces after `welcome`, when the server sends `request_report`, and every 5 minutes. Projects are matched to server projects by repository ID. A project without an origin remote has a repository ID that includes its local path, so it shows as "not on server".
 - **Protocol version**: the protocol has an integer version (now 1). It changes only for incompatible changes. Both sides ignore message types that they do not know.
 
+## Session relay
+
+The runner finds the tim sessions on its machine and relays them to the server. A session that you start by hand on the laptop (for example `tim chat` or `tim agent`) shows in the session list of the server within a few seconds.
+
+### Which sessions the runner finds
+
+The runner uses the same discovery as the web server uses for its own machine (`SessionDiscoveryClient`):
+
+- It reads the `<pid>.json` files in the session directory of its machine (`~/.cache/tim/sessions/`). It watches the directory and also checks it again every 30 seconds.
+- It connects only to loopback addresses. It skips sessions with a token.
+- It removes the files of processes that do not run.
+
+Discovery runs all the time while `tim runner` runs, also when the server link is down. While the link is down, the runner sends nothing and keeps nothing.
+
+### Connection IDs and groups
+
+- The server gives each relayed session the connection ID `<hostId>:<sessionId>`. A local session keeps its plain session ID. Host IDs cannot contain `:`. Thus equal session IDs or equal PIDs on two hosts never share a session, and a host cannot replace a server session.
+- Each session has `hostId` and `hostName`. Both are `null` for a session on the server machine.
+- A session with a Git remote is in the group of that remote, on all hosts. A remote session without a Git remote has the group key `|<hostId>|<path>`, so equal paths on two hosts make two groups. A local session without a Git remote keeps the key `|<path>`. HTTP notifications use this local key.
+
+### Protocol messages
+
+The relay adds these messages. The protocol version stays 1.
+
+| Message           | Direction        | Content                                                                                                                                          |
+| ----------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_open`    | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
+| `session_frame`   | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
+| `session_closed`  | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
+| `session_sync`    | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
+| `image_response`  | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
+| `session_command` | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
+| `image_request`   | server to runner | `requestId`, `imageId`.                                                                                                                          |
+
+The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, and `notification_subscribers_changed`. The runner ignores other commands and logs a warning.
+
+The server sends each command on the connection that the host has at that time. When the host has no connection, the send fails, and the control in the web interface reports the failure.
+
+### Host offline state
+
+When the runner connection of a host closes (the runner stops, the network drops, or the heartbeat times out), the active sessions of that host get the status **host offline** (`host_offline`):
+
+- The transcript stays visible. The session shows "Host offline" with an amber dot.
+- Prompts and the process tree are cleared. Message input, prompt answers, end, force end, and terminal input are not available. Requests to end an executor return `offline`.
+- The server does not send a "session ended" event or notification.
+- Retention does not prune or compact the session, and "dismiss" and "dismiss inactive sessions" do not remove it.
+- The session still counts as running for duplicate checks of plans and PRs, and for auto-run.
+
+There is no timeout. A host offline session changes only in these cases:
+
+- The runner connects again and sends `session_open` for the session: the session is active again.
+- The runner connects again and sends `session_sync` without the session: the session ended.
+- The host is revoked or removed: the session ended.
+
+A connection that a newer connection of the same host replaces (close code 4003) does not make the sessions host offline.
+
+### Replay on reconnect
+
+After each `welcome`, the runner sends `session_sync` with the sessions that it tracks. Then it closes and opens again its connection to each session (`reconnectAll()`). Each session then sends its full history (`replay_start`, the history, `replay_end`). The runner keeps the messages of each session until `replay_end`, then sends `session_open` and the messages. The server removes the earlier transcript and the PTY output cache on `session_open`. Thus the transcript has all output, also the output from the offline time, and no message shows two times.
+
+### Backpressure
+
+Before it sends a relay message, the runner checks `bufferedAmount` of its WebSocket. When more than 8 MB wait, the runner closes the connection with close code **4005** (`backpressure`) and connects again with the normal reconnect. The reconnect gives a full replay, so no data is lost and no buffer grows without limit. This close code is not fatal.
+
+On the server, commands to the runner are small. The server logs a warning when Bun reports backpressure (`send` returns `-1`), and does not queue commands.
+
+### Session images
+
+An image that a remote session shows is in the image cache of the remote machine. The session page adds the connection ID to the image URL (`/api/session-images/<imageId>?connectionId=...`). For a remote session, the server sends `image_request` to the runner. The runner reads the file with `resolveSessionImagePath()` and refuses image IDs that are not valid, missing files, and files larger than 10 MB. The server waits up to 15 seconds. When the host is offline, the request times out, or the image is missing, the server returns 404, and the page shows that the image is not available. Images of local sessions work as before.
+
+### Server features for remote sessions
+
+- The **Run Agent** button is hidden for remote sessions. It would start the plan on the server machine.
+- The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again on the server while it runs on another host.
+- The session list and the session detail show a host badge for remote sessions only.
+
 ## Fatal errors
 
 These errors stop the runner. The runner does not try again, prints a clear message, and exits with code **78**:
@@ -283,8 +359,12 @@ sudo loginctl enable-linger "$USER"
 
 ## Code
 
-- Protocol (messages, close codes, version): `src/tim/runner/protocol.ts`
-- Runner client: `src/tim/runner/client.ts` (`RUNNER_FATAL_EXIT_CODE`)
+- Protocol (messages, close codes, version, `RELAYED_SESSION_COMMAND_TYPES`): `src/tim/runner/protocol.ts`
+- Runner client: `src/tim/runner/client.ts` (`RUNNER_FATAL_EXIT_CODE`, `sendRelayMessage()`)
+- Runner session relay: `src/tim/runner/session_relay.ts`
+- Session discovery (shared by the server and the runner, with a sink interface): `src/tim/session_server/discovery.ts`. The server adapter to `SessionManager` is `src/lib/server/session_discovery.ts`.
+- Server session relay (`RemoteSessionRelay`, `remoteConnectionId()`, `requestImage()`): `src/lib/server/remote_sessions.ts`
+- Session status helpers for the web interface (`isSessionRunning()`, `isSessionDismissable()`): `src/lib/utils/session_status.ts`
 - Report: `src/tim/runner/report.ts`
 - Runner config and helpers: `src/tim/runner/config.ts`
 - Commands: `src/tim/commands/runner.ts`, `src/tim/commands/host.ts`

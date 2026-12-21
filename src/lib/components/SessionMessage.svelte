@@ -29,8 +29,11 @@
     showTimestamp = true,
     toolGroupExpanded = false,
     onToggleToolGroup,
+    connectionId,
   }: {
     message: DisplayMessage;
+    /** The session of the message. Used to fetch images of remote sessions. */
+    connectionId?: string;
     disableContentVisibility?: boolean;
     showTimestamp?: boolean;
     /** For a summary of hidden tool calls: true while its calls show below it. */
@@ -168,7 +171,7 @@
   {:else if message.body.type === 'structured' && message.body.message.type === 'execution_summary'}
     <ExecutionSummaryDisplay message={message.body.message} />
   {:else if message.body.type === 'structured' && message.body.message.type === 'show_image'}
-    <SessionImageDisplay message={message.body.message} />
+    <SessionImageDisplay message={message.body.message} {connectionId} />
   {:else if timAgentToolPresentation}
     <div class="mt-1 rounded-lg border border-border bg-muted/40 px-3 py-2">
       <div class="mb-1 text-xs font-semibold text-cyan-700 dark:text-cyan-300">

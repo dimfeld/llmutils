@@ -43,6 +43,8 @@ function createSession(overrides: Partial<SessionData> = {}): SessionData {
       ...overrides.sessionInfo,
     },
     status: overrides.status ?? 'active',
+    hostId: overrides.hostId ?? null,
+    hostName: overrides.hostName ?? null,
     projectId: overrides.projectId ?? null,
     planContent: overrides.planContent ?? null,
     planTasks: overrides.planTasks ?? [],
@@ -101,9 +103,56 @@ describe('getSessionGroupKey', () => {
   test('labels a workspace-only group by workspace path', () => {
     expect(getSessionGroupLabel('|/Users/dimfeld/Projects/example')).toBe('Projects/example');
   });
+
+  test('keeps path groups of two hosts apart and labels them with the host', () => {
+    expect(getSessionGroupKey(null, '|laptop|/src/app')).toBe('|laptop|/src/app');
+    expect(getSessionGroupKey(7, '|laptop|/src/app')).toBe('7|laptop|/src/app');
+    expect(getSessionGroupKey(7, '|/src/app')).toBe('7|/src/app');
+    expect(getSessionGroupLabel('|laptop|/src/app', undefined, 'My Laptop')).toBe(
+      'src/app (My Laptop)'
+    );
+    expect(getSessionGroupLabel('|laptop|/src/app')).toBe('src/app (laptop)');
+    expect(getSessionGroupLabel('|laptop|/src/app', 'proj', 'Laptop')).toBe(
+      'proj (src/app) (Laptop)'
+    );
+    // Git remote groups and local path groups have no host label.
+    expect(getSessionGroupLabel('github.com/a/repo|', undefined, 'Laptop')).toBe('repo');
+    expect(getSessionGroupLabel('|/src/app', undefined, 'Laptop')).toBe('src/app');
+  });
 });
 
 describe('SessionManager.sessionGroups', () => {
+  test('puts equal paths on two hosts in two groups, and one remote across hosts in one', () => {
+    const manager = new SessionManager();
+    const add = (connectionId: string, groupKey: string, hostId: string | null): void => {
+      manager.sessions.set(
+        connectionId,
+        createSession({
+          connectionId,
+          groupKey,
+          hostId,
+          hostName: hostId ? `${hostId} host` : null,
+          sessionInfo: { command: 'agent', interactive: true, workspacePath: '/src/app' },
+        })
+      );
+    };
+    add('local', '|/src/app', null);
+    add('laptop:s1', '|laptop|/src/app', 'laptop');
+    add('desktop:s1', '|desktop|/src/app', 'desktop');
+    add('laptop:s2', 'github.com/a/repo', 'laptop');
+    add('desktop:s2', 'github.com/a/repo', 'desktop');
+
+    const groups = manager.sessionGroups.map((group) => ({
+      label: group.label,
+      sessions: group.sessions.map((session) => session.connectionId).sort(),
+    }));
+    expect(groups).toHaveLength(4);
+    expect(groups).toContainEqual({ label: 'src/app', sessions: ['local'] });
+    expect(groups).toContainEqual({ label: 'src/app (laptop host)', sessions: ['laptop:s1'] });
+    expect(groups).toContainEqual({ label: 'src/app (desktop host)', sessions: ['desktop:s1'] });
+    expect(groups).toContainEqual({ label: 'repo', sessions: ['desktop:s2', 'laptop:s2'] });
+  });
+
   test('groups sessions from the same remote together across workspaces', () => {
     const manager = new SessionManager();
 

@@ -7,9 +7,11 @@ import {
   RUNNER_CLOSE_CODES,
   RUNNER_PATH,
   RUNNER_PROTOCOL_VERSION,
+  type ImageRequestMessage,
   type RunnerErrorCode,
   type RunnerReport,
   type RunnerToServerMessage,
+  type SessionCommandMessage,
 } from './protocol.js';
 
 /**
@@ -25,6 +27,8 @@ const DEFAULT_REPORT_INTERVAL_MS = 5 * 60 * 1000;
 const MISSED_PONG_LIMIT = 3;
 /** Close code that the runner uses when it drops a connection without pongs. */
 const CLIENT_HEARTBEAT_CLOSE_CODE = 4000;
+/** Default for `maxBufferedBytes`. */
+export const DEFAULT_RUNNER_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 
 export interface RunnerTimers {
   setTimeout: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -53,6 +57,15 @@ export interface RunnerClientOptions {
   reconnectMaxMs?: number;
   reportIntervalMs?: number;
   onStateChange?: (state: RunnerClientState) => void;
+  /** Called after each `welcome`, when `sendRelayMessage()` can send. */
+  onWelcome?: () => void;
+  onSessionCommand?: (message: SessionCommandMessage) => void;
+  onImageRequest?: (message: ImageRequestMessage) => void;
+  /**
+   * When the socket has more than this many bytes queued, `sendRelayMessage()` closes the
+   * connection (close code `backpressure`) and the normal reconnect runs. Default 8 MB.
+   */
+  maxBufferedBytes?: number;
   createWebSocket?: RunnerWebSocketFactory;
   timers?: RunnerTimers;
   now?: () => number;
@@ -151,6 +164,8 @@ export class RunnerClient {
   private readonly url: string;
 
   private socket: WebSocket | null = null;
+  /** True after `welcome` on the current socket. */
+  private ready = false;
   private attempt = 0;
   private stopped = false;
   private pendingError: { code: RunnerErrorCode; message: string } | null = null;
@@ -183,6 +198,32 @@ export class RunnerClient {
     }
     this.finish({ kind: 'stopped' });
     this.setState({ status: 'stopped' });
+  }
+
+  /**
+   * Sends a session relay message. Returns false, and sends nothing, when the connection is not
+   * ready. Nothing is buffered: after a reconnect the sessions replay their history.
+   */
+  sendRelayMessage(message: RunnerToServerMessage): boolean {
+    const socket = this.socket;
+    if (!this.ready || socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    const maxBufferedBytes = this.options.maxBufferedBytes ?? DEFAULT_RUNNER_MAX_BUFFERED_BYTES;
+    if (socket.bufferedAmount > maxBufferedBytes) {
+      console.warn(
+        `[runner] Closing the server connection: ${socket.bufferedAmount} bytes are waiting to be sent`
+      );
+      this.dropConnection(RUNNER_CLOSE_CODES.backpressure, 'Send buffer full');
+      return false;
+    }
+    try {
+      socket.send(encodeRunnerMessage(message));
+      return true;
+    } catch (err) {
+      console.warn('[runner] Failed to send a message', err);
+      return false;
+    }
   }
 
   private connect(): void {
@@ -241,11 +282,19 @@ export class RunnerClient {
     switch (message.type) {
       case 'welcome':
         this.attempt = 0;
+        this.ready = true;
         this.lastPongAt = this.now();
         this.startHeartbeat(message.heartbeatIntervalMs);
         this.startReports();
         this.setState({ status: 'connected', serverVersion: message.serverVersion });
         void this.sendReport();
+        this.callListener(() => this.options.onWelcome?.());
+        return;
+      case 'session_command':
+        this.callListener(() => this.options.onSessionCommand?.(message));
+        return;
+      case 'image_request':
+        this.callListener(() => this.options.onImageRequest?.(message));
         return;
       case 'pong':
         this.lastPongAt = this.now();
@@ -266,6 +315,7 @@ export class RunnerClient {
 
   private handleClose(code: number, reason: string): void {
     this.socket = null;
+    this.ready = false;
     this.clearConnectionTimers();
     if (this.stopped) {
       return;
@@ -313,17 +363,30 @@ export class RunnerClient {
     this.pingTimer = this.timers.setInterval(() => {
       if (this.now() - this.lastPongAt > intervalMs * MISSED_PONG_LIMIT) {
         // A sleeping laptop wakes with a dead connection. Do not wait for its close event.
-        const socket = this.socket;
-        this.handleClose(CLIENT_HEARTBEAT_CLOSE_CODE, 'No pong from the server');
-        try {
-          socket?.close(CLIENT_HEARTBEAT_CLOSE_CODE, 'No pong from the server');
-        } catch {
-          // The socket is dead already.
-        }
+        this.dropConnection(CLIENT_HEARTBEAT_CLOSE_CODE, 'No pong from the server');
         return;
       }
       this.send({ type: 'ping', sentAt: this.now() });
     }, intervalMs);
+  }
+
+  /** Closes the current socket and starts the reconnect now, without waiting for its close event. */
+  private dropConnection(code: number, reason: string): void {
+    const socket = this.socket;
+    this.handleClose(code, reason);
+    try {
+      socket?.close(code, reason);
+    } catch {
+      // The socket is dead already.
+    }
+  }
+
+  private callListener(listener: () => void): void {
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[runner] Message listener failed', err);
+    }
   }
 
   private startReports(): void {
@@ -364,6 +427,7 @@ export class RunnerClient {
 
   private finish(result: RunnerClientResult): void {
     this.stopped = true;
+    this.ready = false;
     this.clearConnectionTimers();
     if (this.reconnectTimer) {
       this.timers.clearTimeout(this.reconnectTimer);

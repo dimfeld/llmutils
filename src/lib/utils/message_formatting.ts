@@ -9,8 +9,13 @@ const MAX_CACHED_TIMESTAMPS = 20_000;
 const formattedTimestamps = new Map<string, string>();
 
 /** URL of an image that an agent showed with the `ShowImage` tool. */
-export function getSessionImageUrl(imageId: string): string {
-  return `/api/session-images/${encodeURIComponent(imageId)}`;
+/**
+ * The URL of a session image. The connection ID of the session lets the server fetch the image of
+ * a remote session from the runner of its host.
+ */
+export function getSessionImageUrl(imageId: string, connectionId?: string): string {
+  const url = `/api/session-images/${encodeURIComponent(imageId)}`;
+  return connectionId ? `${url}?connectionId=${encodeURIComponent(connectionId)}` : url;
 }
 
 /**

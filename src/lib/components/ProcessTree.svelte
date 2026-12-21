@@ -5,7 +5,11 @@
   import Loader from '@lucide/svelte/icons/loader-circle';
   import { toast } from 'svelte-sonner';
 
-  import type { SessionProcessNode, SessionExecutorTerminationResult } from '$lib/types/session.js';
+  import type {
+    SessionProcessNode,
+    SessionExecutorTerminationResult,
+    SessionStatus,
+  } from '$lib/types/session.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import {
     buildProcessTree,
@@ -24,7 +28,7 @@
   interface Props {
     processTree: SessionProcessNode[];
     connectionId: string;
-    sessionStatus: 'active' | 'offline' | 'notification';
+    sessionStatus: SessionStatus;
     loading?: boolean;
   }
 

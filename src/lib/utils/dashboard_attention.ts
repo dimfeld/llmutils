@@ -1,4 +1,5 @@
 import type { SessionData } from '$lib/types/session.js';
+import { isSessionRunning } from '$lib/utils/session_status.js';
 import type { EnrichedPlan } from '$lib/server/db_queries.js';
 
 export interface DashboardPlan {
@@ -150,7 +151,7 @@ const RUNNING_NOW_INCLUDED_NONINTERACTIVE_COMMANDS = new Set([
 const RUNNING_NOW_EXCLUDED_INTERACTIVE_COMMANDS = new Set(['review-guide', 'show']);
 
 function isRunningNowSession(session: SessionData): boolean {
-  if (session.status !== 'active') {
+  if (!isSessionRunning(session.status)) {
     return false;
   }
 
@@ -191,7 +192,7 @@ export function deriveAttentionItems(
 ): AttentionItems {
   const activePlanUuids = new Set<string>();
   for (const [planUuid, planSessions] of sessionsByPlanUuid.entries()) {
-    if (planSessions.some((session) => session.status === 'active')) {
+    if (planSessions.some((session) => isSessionRunning(session.status))) {
       activePlanUuids.add(planUuid);
     }
   }
@@ -342,7 +343,7 @@ const PRIORITY_ORDER: Record<string, number> = {
 function collectActivePlanUuids(sessions: Iterable<SessionData>): Set<string> {
   const activePlanUuids = new Set<string>();
   for (const session of sessions) {
-    if (session.status === 'active' && session.sessionInfo.planUuid) {
+    if (isSessionRunning(session.status) && session.sessionInfo.planUuid) {
       activePlanUuids.add(session.sessionInfo.planUuid);
     }
   }

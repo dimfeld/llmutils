@@ -12,6 +12,7 @@ import type { BoardflowKbRunner } from './boardflow_kb.js';
 import type { ScheduledTaskRunner } from './scheduled_tasks.js';
 import type { OperationLogPruner } from '$tim/sync/retention.js';
 import type { RunnerHub } from './runner_hub.js';
+import type { RemoteSessionRelay } from './remote_sessions.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -45,6 +46,7 @@ interface SessionContextState {
   scheduledTaskRunner: ScheduledTaskRunner | null;
   operationLogPruner: OperationLogPruner | null;
   runnerHub: RunnerHub | null;
+  remoteSessionRelay: RemoteSessionRelay | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -73,6 +75,7 @@ function getState(): SessionContextState {
     scheduledTaskRunner: null,
     operationLogPruner: null,
     runnerHub: null,
+    remoteSessionRelay: null,
     initPromise: null,
   };
 
@@ -220,6 +223,15 @@ export function getRunnerHub(): RunnerHub | null {
 
 export function setRunnerHub(hub: RunnerHub | null): void {
   getState().runnerHub = hub;
+}
+
+/** The relay of the sessions on runner hosts. Set together with the runner hub. */
+export function getRemoteSessionRelay(): RemoteSessionRelay | null {
+  return getState().remoteSessionRelay ?? null;
+}
+
+export function setRemoteSessionRelay(relay: RemoteSessionRelay | null): void {
+  getState().remoteSessionRelay = relay;
 }
 
 export function getSessionInitPromise(): Promise<SessionManager> | null {

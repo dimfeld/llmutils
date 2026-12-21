@@ -1,25 +1,35 @@
 interface ParsedSessionGroupKey {
   remote: string;
+  /** Set for a path group of a session on a remote host (`|<hostId>|<path>`). */
+  hostId: string | null;
   workspacePath: string;
 }
+
+/** A host ID followed by `|`. Host IDs never start with `/`, so a local path does not match. */
+const REMOTE_PATH_GROUP_PATTERN = /^([a-z0-9][a-z0-9._-]{0,63})\|(.*)$/s;
 
 function parseSessionGroupKey(groupKey: string): ParsedSessionGroupKey {
   const separatorIndex = groupKey.indexOf('|');
   if (separatorIndex === -1) {
     return {
       remote: groupKey,
+      hostId: null,
       workspacePath: '',
     };
   }
 
+  const remote = groupKey.slice(0, separatorIndex);
+  const rest = groupKey.slice(separatorIndex + 1);
+  const hostMatch = remote ? null : REMOTE_PATH_GROUP_PATTERN.exec(rest);
   return {
-    remote: groupKey.slice(0, separatorIndex),
-    workspacePath: groupKey.slice(separatorIndex + 1),
+    remote,
+    hostId: hostMatch?.[1] ?? null,
+    workspacePath: hostMatch ? hostMatch[2] : rest,
   };
 }
 
 export function getSessionGroupKey(projectId: number | null, groupKey: string): string {
-  const { remote, workspacePath } = parseSessionGroupKey(groupKey);
+  const { remote, hostId, workspacePath } = parseSessionGroupKey(groupKey);
   if (remote) {
     return remote;
   }
@@ -29,7 +39,8 @@ export function getSessionGroupKey(projectId: number | null, groupKey: string): 
   }
 
   const workingDirectory = workspacePath || '';
-  return `${projectId}|${workingDirectory}`;
+  // Equal paths on two hosts are two groups.
+  return hostId ? `${projectId}|${hostId}|${workingDirectory}` : `${projectId}|${workingDirectory}`;
 }
 
 function getWorkspacePathFromSessionGroupKey(groupKey: string): string {
@@ -65,7 +76,24 @@ function getRepositoryLabelFromSessionGroupKey(groupKey: string): string {
   return last.replace(/\.git$/, '');
 }
 
-export function getSessionGroupLabel(groupKey: string, projectName?: string): string {
+/**
+ * The label of a session group. A path group of a remote host gets the host name (or the host
+ * ID) in parentheses, so that equal paths on two hosts can be told apart.
+ */
+export function getSessionGroupLabel(
+  groupKey: string,
+  projectName?: string,
+  hostName?: string | null
+): string {
+  const label = getBaseSessionGroupLabel(groupKey, projectName);
+  const { remote, hostId } = parseSessionGroupKey(groupKey);
+  if (remote || !hostId) {
+    return label;
+  }
+  return `${label} (${hostName || hostId})`;
+}
+
+function getBaseSessionGroupLabel(groupKey: string, projectName?: string): string {
   const repositoryLabel = getRepositoryLabelFromSessionGroupKey(groupKey);
   const workspaceLabel = formatSessionWorkspaceLabel(groupKey);
 

@@ -4,6 +4,7 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { formatCompactRelativeTime, formatRelativeTime } from '$lib/utils/time.js';
   import { projectChatLabel } from '$lib/utils/session_window_title.js';
+  import { isSessionDismissable } from '$lib/utils/session_status.js';
 
   let {
     session,
@@ -31,7 +32,8 @@
   });
   let elapsedTime = $derived(formatCompactRelativeTime(session.connectedAt));
   let relativeTime = $derived(formatRelativeTime(lastUpdatedAt));
-  let canDismiss = $derived(session.status !== 'active');
+  let canDismiss = $derived(isSessionDismissable(session.status));
+  let hostLabel = $derived(session.hostId ? session.hostName || session.hostId : null);
   let needsAttention = $derived(sessionManager.hasSessionAttention(session));
   let planUuid = $derived(session.sessionInfo.planUuid);
   let liveTaskCounts = $derived.by(() => {
@@ -61,6 +63,8 @@
         return 'bg-green-400';
       case 'notification':
         return 'bg-blue-400';
+      case 'host_offline':
+        return 'bg-amber-400';
       case 'offline':
         return 'bg-gray-400';
     }
@@ -99,6 +103,13 @@
     <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
       {displayCommand}
     </span>
+    {#if hostLabel}
+      <span
+        class="max-w-24 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+        title="Host: {hostLabel}"
+        data-testid="session-host-badge">{hostLabel}</span
+      >
+    {/if}
     {#if needsAttention}
       <span
         class="h-2 w-2 shrink-0 rounded-full bg-blue-500"
@@ -131,6 +142,9 @@
   {/if}
   {#if workspaceLabel}
     <div class="mt-0.5 truncate pl-4 text-xs text-muted-foreground">{workspaceLabel}</div>
+  {/if}
+  {#if session.status === 'host_offline'}
+    <div class="mt-0.5 pl-4 text-xs text-amber-600 dark:text-amber-400">Host offline</div>
   {/if}
   {#if canDismiss}
     <div class="mt-1 flex justify-end">

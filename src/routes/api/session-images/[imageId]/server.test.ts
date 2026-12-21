@@ -4,14 +4,23 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { storeSessionImage } from '$common/session_images.js';
+import type { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
+import { setRemoteSessionRelay } from '$lib/server/session_context.js';
 import { GET } from './+server.js';
 
 type GetEvent = Parameters<typeof GET>[0];
 
-function callGet(imageId: string, init: RequestInit = {}): ReturnType<typeof GET> {
+function callGet(
+  imageId: string,
+  init: RequestInit = {},
+  connectionId?: string
+): ReturnType<typeof GET> {
+  const url = new URL(`http://localhost/api/session-images/${imageId}`);
+  if (connectionId) url.searchParams.set('connectionId', connectionId);
   return GET({
     params: { imageId },
-    request: new Request(`http://localhost/api/session-images/${imageId}`, init),
+    url,
+    request: new Request(url, init),
   } as unknown as GetEvent);
 }
 
@@ -30,6 +39,7 @@ describe('/api/session-images/[imageId] GET', () => {
   });
 
   afterEach(async () => {
+    setRemoteSessionRelay(null);
     if (previousXdgCacheHome === undefined) delete process.env.XDG_CACHE_HOME;
     else process.env.XDG_CACHE_HOME = previousXdgCacheHome;
     await fsp.rm(tempDir, { recursive: true, force: true });
@@ -68,5 +78,51 @@ describe('/api/session-images/[imageId] GET', () => {
     await fsp.symlink(secret, path.join(imageDir, imageId));
 
     await expectHttpError(callGet(imageId), 404);
+  });
+
+  describe('remote sessions', () => {
+    const imageId = '0f8fad5b-d9cb-469f-a165-70867728950e.png';
+    let requests: Array<{ connectionId: string; imageId: string }>;
+
+    beforeEach(() => {
+      requests = [];
+      // The relay itself is tested in remote_sessions.test.ts; here only its result matters.
+      setRemoteSessionRelay({
+        requestImage: async (connectionId: string, requestedId: string) => {
+          requests.push({ connectionId, imageId: requestedId });
+          return connectionId === 'laptop:online'
+            ? { mimeType: 'image/png', data: Buffer.from('remote-png') }
+            : null;
+        },
+      } as unknown as RemoteSessionRelay);
+    });
+
+    test('fetches the image of a remote session through the relay', async () => {
+      const response = await callGet(imageId, {}, 'laptop:online');
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('image/png');
+      expect(response.headers.get('content-security-policy')).toContain('sandbox');
+      expect(await response.text()).toBe('remote-png');
+      expect(requests).toEqual([{ connectionId: 'laptop:online', imageId }]);
+    });
+
+    test('returns 404 when the host is offline or the image is missing', async () => {
+      await expectHttpError(callGet(imageId, {}, 'laptop:offline'), 404);
+    });
+
+    test('returns 404 for a remote session when no relay exists', async () => {
+      setRemoteSessionRelay(null);
+      await expectHttpError(callGet(imageId, {}, 'laptop:online'), 404);
+    });
+
+    test('serves local images from the local cache, also with a local connection ID', async () => {
+      const source = path.join(tempDir, 'local.png');
+      await fsp.writeFile(source, 'local-png');
+      const stored = await storeSessionImage(source);
+
+      const response = await callGet(stored.imageId, {}, 'local-session-uuid');
+      expect(await response.text()).toBe('local-png');
+      expect(requests).toEqual([]);
+    });
   });
 });

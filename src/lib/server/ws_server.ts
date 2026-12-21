@@ -330,9 +330,7 @@ export function startWebSocketServer(
         if (ws.data.kind === 'runner') {
           ws.data.connection = ws.data.hub.handleOpen(
             {
-              send: (data) => {
-                ws.send(data);
-              },
+              send: (data) => ws.send(data),
               close: (code, reason) => ws.close(code, reason),
             },
             ws.data.auth

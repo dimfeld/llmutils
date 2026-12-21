@@ -5,6 +5,7 @@
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import type { Snippet } from 'svelte';
   import { isClearInactiveSessionsShortcut } from '$lib/utils/keyboard_shortcuts.js';
+  import { isSessionDismissable } from '$lib/utils/session_status.js';
 
   let { children }: { children: Snippet } = $props();
 
@@ -14,7 +15,7 @@
   let detailActive = $derived(page.route.id !== '/projects/[projectId]/sessions');
   let projectId = $derived(page.params.projectId);
   let hasInactiveSessions = $derived(
-    [...sessionManager.sessions.values()].some((s) => s.status !== 'active')
+    [...sessionManager.sessions.values()].some((s) => isSessionDismissable(s.status))
   );
 
   function handleWindowKeydown(event: KeyboardEvent): void {

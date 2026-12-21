@@ -47,7 +47,11 @@ import {
   type SessionRetentionConfigInput,
 } from './session_retention.js';
 
-export type SessionStatus = 'active' | 'offline' | 'notification';
+/**
+ * `offline` means the session ended. `host_offline` means the runner of the session's remote host
+ * disconnected while the session was active; the session may still run on the host.
+ */
+export type SessionStatus = 'active' | 'offline' | 'host_offline' | 'notification';
 export type MessageCategory = 'log' | 'error' | 'structured';
 export type MessageBodyType =
   | 'text'
@@ -141,6 +145,10 @@ export interface SessionData {
   sessionInfo: HeadlessSessionInfo;
   pty: boolean;
   status: SessionStatus;
+  /** The host that runs the session, or null for a session on the server machine. */
+  hostId: string | null;
+  /** The display name of `hostId`. Null for a session on the server machine. */
+  hostName: string | null;
   projectId: number | null;
   planContent: string | null;
   planTasks: SessionPlanTask[];
@@ -152,6 +160,12 @@ export interface SessionData {
   groupKey: string;
   connectedAt: string;
   disconnectedAt: string | null;
+}
+
+/** The remote host of a session that a runner relays. */
+export interface SessionHost {
+  hostId: string;
+  hostName: string | null;
 }
 
 export interface MessagePayload {
@@ -252,12 +266,24 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function sessionGroupKey(gitRemote?: string | null, workspacePath?: string | null): string {
+/**
+ * The group of a session: the normalized Git remote, or else the workspace path. Sessions without
+ * a remote on a remote host include the host ID, so that equal paths on two hosts do not share a
+ * group. Local sessions keep `|<path>`, which HTTP notifications also use.
+ */
+export function sessionGroupKey(
+  gitRemote?: string | null,
+  workspacePath?: string | null,
+  hostId?: string | null
+): string {
   const normalizedRemote = normalizeSessionRemote(gitRemote);
   if (normalizedRemote) {
     return normalizedRemote;
   }
 
+  if (hostId) {
+    return `|${hostId}|${workspacePath ?? ''}`;
+  }
   return `|${workspacePath ?? ''}`;
 }
 
@@ -444,6 +470,11 @@ export function formatTunnelMessage(
   }
 }
 
+/** Active sessions and sessions whose host is offline may still run. */
+function isRunningStatus(status: SessionStatus): boolean {
+  return status === 'active' || status === 'host_offline';
+}
+
 export class SessionManager {
   private readonly eventEmitter = new EventEmitter({ captureRejections: false });
   private readonly sessions = new SvelteMap<string, SessionData>();
@@ -506,14 +537,18 @@ export class SessionManager {
   handleWebSocketConnect(
     connectionId: string,
     sendToAgent: AgentSender,
-    startedAt?: string
+    startedAt?: string,
+    host?: SessionHost
   ): SessionData {
     const connectedAt = startedAt ?? new Date().toISOString();
+    const hostId = host?.hostId ?? null;
     const session: SessionData = {
       connectionId,
       sessionInfo: { command: 'unknown' },
       pty: false,
       status: 'active',
+      hostId,
+      hostName: host ? host.hostName : null,
       projectId: null,
       planContent: null,
       planTasks: [],
@@ -521,7 +556,7 @@ export class SessionManager {
       messages: [],
       activePrompts: [],
       isReplaying: false,
-      groupKey: sessionGroupKey(),
+      groupKey: sessionGroupKey(null, null, hostId),
       connectedAt,
       disconnectedAt: null,
     };
@@ -581,6 +616,40 @@ export class SessionManager {
     return this.cloneSession(session);
   }
 
+  /**
+   * The runner of the session's host disconnected. The session keeps its transcript and is not
+   * pruned or compacted, but it has no controls until the host connects again.
+   */
+  markHostOffline(connectionId: string): SessionData | null {
+    const session = this.sessions.get(connectionId);
+    if (!session || session.status !== 'active') {
+      return null;
+    }
+
+    this.senders.delete(connectionId);
+    this.resolvePendingExecutorTerminations(connectionId, 'offline');
+    session.status = 'host_offline';
+    session.isReplaying = false;
+    session.activePrompts = [];
+    session.processTree = [];
+
+    const internals = this.internals.get(connectionId);
+    if (internals) {
+      internals.deferredPromptEvents = [];
+    }
+
+    this.emit('session:update', { session: this.cloneSessionMetadata(session) });
+    return this.cloneSession(session);
+  }
+
+  /**
+   * Removes a session whatever its status, before a full replay of the same session is applied.
+   * Used by the remote session relay, where the old session can still be active or host offline.
+   */
+  replaceSession(connectionId: string): boolean {
+    return this.removeSession(connectionId);
+  }
+
   handleWebSocketMessage(connectionId: string, message: HeadlessMessage): void {
     const session = this.sessions.get(connectionId);
     if (!session) {
@@ -620,7 +689,11 @@ export class SessionManager {
           customTitle: message.customTitle,
         };
         session.pty = message.pty === true;
-        session.groupKey = sessionGroupKey(message.gitRemote, message.workspacePath);
+        session.groupKey = sessionGroupKey(
+          message.gitRemote,
+          message.workspacePath,
+          session.hostId
+        );
         session.projectId = this.resolveProjectId(message.gitRemote);
 
         this.syncSessionPlanIndex(session, previousPlanUuid);
@@ -768,6 +841,8 @@ export class SessionManager {
         sessionInfo,
         pty: false,
         status: 'notification',
+        hostId: null,
+        hostName: null,
         projectId: this.resolveProjectId(payload.gitRemote),
         planContent: null,
         planTasks: [],
@@ -1115,7 +1190,7 @@ export class SessionManager {
 
   dismissSession(connectionId: string): boolean {
     const session = this.sessions.get(connectionId);
-    if (!session || session.status === 'active') {
+    if (!session || session.status === 'active' || session.status === 'host_offline') {
       return false;
     }
 
@@ -1125,7 +1200,7 @@ export class SessionManager {
   dismissInactiveSessions(): number {
     let dismissed = 0;
     for (const [connectionId, session] of this.sessions) {
-      if (session.status !== 'active') {
+      if (session.status !== 'active' && session.status !== 'host_offline') {
         dismissed += this.removeSession(connectionId) ? 1 : 0;
       }
     }
@@ -1138,7 +1213,7 @@ export class SessionManager {
   ): { active: boolean; connectionId?: string } {
     for (const session of this.sessionsByPlanUuid.get(planUuid) ?? []) {
       if (
-        session.status === 'active' &&
+        isRunningStatus(session.status) &&
         session.sessionInfo.planUuid === planUuid &&
         (command == null ||
           (Array.isArray(command)
@@ -1152,13 +1227,29 @@ export class SessionManager {
     return { active: false };
   }
 
+  /**
+   * The plan and command of each session with a plan that may still run (active or host
+   * offline), on all hosts.
+   */
+  listRunningPlanSessions(): Array<{ planUuid: string; command: string }> {
+    const result: Array<{ planUuid: string; command: string }> = [];
+    for (const [planUuid, sessions] of this.sessionsByPlanUuid) {
+      for (const session of sessions) {
+        if (isRunningStatus(session.status) && session.sessionInfo.planUuid === planUuid) {
+          result.push({ planUuid, command: session.sessionInfo.command });
+        }
+      }
+    }
+    return result;
+  }
+
   hasActiveSessionForPr(
     canonicalPrUrl: string,
     command?: string | string[]
   ): { active: boolean; connectionId?: string } {
     for (const session of this.sessionsByPrUrl.get(canonicalPrUrl) ?? []) {
       if (
-        session.status === 'active' &&
+        isRunningStatus(session.status) &&
         session.sessionInfo.linkedPrUrl === canonicalPrUrl &&
         (command == null ||
           (Array.isArray(command)
@@ -1210,7 +1301,7 @@ export class SessionManager {
     const inactiveSessions: SessionData[] = [];
 
     for (const session of this.sessions.values()) {
-      if (session.status === 'active' || session.activePrompts.length > 0) {
+      if (isRunningStatus(session.status) || session.activePrompts.length > 0) {
         continue;
       }
 

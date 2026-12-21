@@ -24,6 +24,8 @@ function createSession(overrides: Partial<SessionData> = {}): SessionData {
       ...overrides.sessionInfo,
     },
     status: overrides.status ?? 'active',
+    hostId: overrides.hostId ?? null,
+    hostName: overrides.hostName ?? null,
     projectId: overrides.projectId ?? null,
     planContent: overrides.planContent ?? null,
     planTasks: overrides.planTasks ?? [],
@@ -263,5 +265,51 @@ describe('SessionRow', () => {
     expect(body).toContain('Fix CI failures');
     expect(body).toMatch(/>\s*Fix CI\s*<\/span>/);
     expect(body).not.toMatch(/>\s*ci-fix\s*<\/span>/);
+  });
+
+  test('shows a host badge only for remote sessions', async () => {
+    const remote = await render(SessionRow, {
+      props: {
+        session: createSession({
+          connectionId: 'laptop:s1',
+          hostId: 'laptop',
+          hostName: 'My Laptop',
+        }),
+        href: '/projects/1/sessions/laptop:s1',
+      },
+    });
+    expect(remote.body).toContain('data-testid="session-host-badge"');
+    expect(remote.body).toContain('My Laptop');
+
+    const noName = await render(SessionRow, {
+      props: {
+        session: createSession({ connectionId: 'laptop:s1', hostId: 'laptop' }),
+        href: '/projects/1/sessions/laptop:s1',
+      },
+    });
+    expect(noName.body).toContain('>laptop</span');
+
+    const local = await render(SessionRow, {
+      props: { session: createSession(), href: '/projects/1/sessions/conn-1' },
+    });
+    expect(local.body).not.toContain('session-host-badge');
+  });
+
+  test('shows the host offline state without a dismiss button', async () => {
+    const { body } = await render(SessionRow, {
+      props: {
+        session: createSession({ status: 'host_offline', hostId: 'laptop', hostName: 'Laptop' }),
+        href: '/projects/1/sessions/laptop:s1',
+      },
+    });
+    expect(body).toContain('Host offline');
+    expect(body).toContain('bg-amber-400');
+    expect(body).not.toContain('Dismiss');
+
+    const ended = await render(SessionRow, {
+      props: { session: createSession({ status: 'offline' }), href: '/projects/1/sessions/c' },
+    });
+    expect(ended.body).toContain('Dismiss');
+    expect(ended.body).not.toContain('Host offline');
   });
 });

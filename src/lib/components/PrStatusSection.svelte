@@ -50,6 +50,7 @@
   import PrCheckRunList from './PrCheckRunList.svelte';
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
+  import { isSessionRunning } from '$lib/utils/session_status.js';
 
   let {
     planUuid,
@@ -185,7 +186,7 @@
 
   let activeSessionIdForPlan = $derived.by(() => {
     for (const session of sessionManager.sessions.values()) {
-      if (session.status === 'active' && session.sessionInfo.planUuid === planUuid) {
+      if (isSessionRunning(session.status) && session.sessionInfo.planUuid === planUuid) {
         return session.connectionId;
       }
     }
@@ -195,7 +196,7 @@
   let ciFixActiveSessionIdForPlan = $derived.by(() => {
     for (const session of sessionManager.sessions.values()) {
       if (
-        session.status === 'active' &&
+        isSessionRunning(session.status) &&
         session.sessionInfo.planUuid === planUuid &&
         session.sessionInfo.command === 'ci-fix'
       ) {

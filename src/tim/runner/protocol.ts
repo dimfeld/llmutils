@@ -1,5 +1,7 @@
 import * as z from 'zod/v4';
 
+import type { HeadlessServerMessage } from '../../logging/headless_protocol.js';
+
 /**
  * The WebSocket protocol between `tim runner` (on a remote host) and the tim web server.
  *
@@ -30,6 +32,11 @@ export const RUNNER_CLOSE_CODES = {
   replaced: 4003,
   /** The server got no message from the runner within the heartbeat timeout. */
   heartbeatTimeout: 4004,
+  /**
+   * The runner closed the connection because its send buffer was too full. The runner
+   * reconnects, and the sessions replay their full history.
+   */
+  backpressure: 4005,
 } as const;
 
 export type RunnerCloseCode = (typeof RUNNER_CLOSE_CODES)[keyof typeof RUNNER_CLOSE_CODES];
@@ -118,6 +125,55 @@ export const reportMessageSchema = z.object({
   ...runnerReportSchema.shape,
 });
 
+/**
+ * A headless message (session → server) or headless server message (server → session) inside a
+ * relay message. The protocol only checks that it is an object with a string `type`; the receiver
+ * validates it fully (`parseHeadlessMessage` on the server, `RELAYED_SESSION_COMMAND_TYPES` on the
+ * runner).
+ */
+const relayedHeadlessMessageSchema = z.looseObject({ type: z.string() });
+
+/** A session on the runner host connected (or reconnected). Its full replay follows. */
+export const sessionOpenMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('session_open'),
+  sessionId: z.string().min(1),
+  startedAt: z.string().optional(),
+});
+
+/** One headless message from a session on the runner host. */
+export const sessionFrameMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('session_frame'),
+  sessionId: z.string().min(1),
+  frame: relayedHeadlessMessageSchema,
+});
+
+/** The runner's connection to a session closed (the session ended). */
+export const sessionClosedMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('session_closed'),
+  sessionId: z.string().min(1),
+});
+
+/** The full list of sessions that the runner tracks now. */
+export const sessionSyncMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('session_sync'),
+  sessionIds: z.array(z.string().min(1)),
+});
+
+/** The answer to an `image_request`. The envelope `requestId` is required here. */
+export const imageResponseMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('image_response'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  mimeType: z.string().optional(),
+  dataBase64: z.string().optional(),
+  error: z.string().optional(),
+});
+
 // Server → runner
 
 export const welcomeMessageSchema = z.object({
@@ -146,10 +202,31 @@ export const requestReportMessageSchema = z.object({
   type: z.literal('request_report'),
 });
 
+/** A headless server message for one session on the runner host. */
+export const sessionCommandMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('session_command'),
+  sessionId: z.string().min(1),
+  command: relayedHeadlessMessageSchema,
+});
+
+/** Asks the runner for a session image file. The envelope `requestId` is required here. */
+export const imageRequestMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('image_request'),
+  requestId: z.string().min(1),
+  imageId: z.string().min(1),
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
   reportMessageSchema,
+  sessionOpenMessageSchema,
+  sessionFrameMessageSchema,
+  sessionClosedMessageSchema,
+  sessionSyncMessageSchema,
+  imageResponseMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -157,6 +234,26 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   pongMessageSchema,
   errorMessageSchema,
   requestReportMessageSchema,
+  sessionCommandMessageSchema,
+  imageRequestMessageSchema,
+]);
+
+/**
+ * The headless server message types that the runner forwards to a session in a
+ * `session_command`. These are all the controls that `SessionManager` sends to a session.
+ */
+export const RELAYED_SESSION_COMMAND_TYPES: ReadonlySet<string> = new Set<
+  HeadlessServerMessage['type']
+>([
+  'prompt_response',
+  'user_input',
+  'pty_input',
+  'pty_resize',
+  'end_session',
+  'force_end_session',
+  'terminate_executor',
+  'set_session_title',
+  'notification_subscribers_changed',
 ]);
 
 export type HelloMessage = z.infer<typeof helloMessageSchema>;
@@ -166,6 +263,13 @@ export type WelcomeMessage = z.infer<typeof welcomeMessageSchema>;
 export type PongMessage = z.infer<typeof pongMessageSchema>;
 export type ErrorMessage = z.infer<typeof errorMessageSchema>;
 export type RequestReportMessage = z.infer<typeof requestReportMessageSchema>;
+export type SessionOpenMessage = z.infer<typeof sessionOpenMessageSchema>;
+export type SessionFrameMessage = z.infer<typeof sessionFrameMessageSchema>;
+export type SessionClosedMessage = z.infer<typeof sessionClosedMessageSchema>;
+export type SessionSyncMessage = z.infer<typeof sessionSyncMessageSchema>;
+export type ImageResponseMessage = z.infer<typeof imageResponseMessageSchema>;
+export type SessionCommandMessage = z.infer<typeof sessionCommandMessageSchema>;
+export type ImageRequestMessage = z.infer<typeof imageRequestMessageSchema>;
 
 export type RunnerToServerMessage = z.infer<typeof runnerToServerMessageSchema>;
 export type ServerToRunnerMessage = z.infer<typeof serverToRunnerMessageSchema>;
@@ -215,13 +319,12 @@ function parseWith<T extends { type: string }>(
   return { kind: 'message', message: result.data };
 }
 
-const RUNNER_TO_SERVER_TYPES: ReadonlySet<string> = new Set(['hello', 'ping', 'report']);
-const SERVER_TO_RUNNER_TYPES: ReadonlySet<string> = new Set([
-  'welcome',
-  'pong',
-  'error',
-  'request_report',
-]);
+const RUNNER_TO_SERVER_TYPES: ReadonlySet<string> = new Set(
+  runnerToServerMessageSchema.options.map((schema) => schema.shape.type.value)
+);
+const SERVER_TO_RUNNER_TYPES: ReadonlySet<string> = new Set(
+  serverToRunnerMessageSchema.options.map((schema) => schema.shape.type.value)
+);
 
 /** Parses a message that the server received from a runner. */
 export function parseRunnerToServerMessage(

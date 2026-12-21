@@ -235,6 +235,8 @@
     switch (session.status) {
       case 'active':
         return 'Active';
+      case 'host_offline':
+        return 'Host offline';
       case 'offline':
         return 'Offline';
       case 'notification':
@@ -248,10 +250,14 @@
         return 'bg-green-400';
       case 'notification':
         return 'bg-blue-400';
+      case 'host_offline':
+        return 'bg-amber-400';
       case 'offline':
         return 'bg-gray-400';
     }
   });
+
+  let hostLabel = $derived(session.hostId ? session.hostName || session.hostId : null);
 
   // PTY sessions render a live terminal that talks to the standalone Bun.serve
   // websocket on this port (surfaced by +layout.server.ts), instead of the
@@ -304,6 +310,9 @@
   let planAttentionState = $derived(planAttentionQuery?.current ?? null);
 
   let showRunAgent = $derived.by(() => {
+    // "Run Agent" starts the plan on the server machine, so it is not offered for a session
+    // that ran on another host.
+    if (session.hostId != null) return false;
     if (!planAttentionState || !taskCounts) return false;
     return (
       taskCounts.total > 0 &&
@@ -705,6 +714,11 @@
         {/if}
         <div class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <span class="shrink-0">{statusText}</span>
+          {#if hostLabel}
+            <span class="shrink-0" title="Host: {hostLabel}" data-testid="session-detail-host"
+              >on {hostLabel}</span
+            >
+          {/if}
           {#if displayPlan.title || displayPlan.id != null}
             {#snippet planText()}
               {#if displayPlan.id != null}
@@ -1063,6 +1077,7 @@
                   showTimestamp={timestampVisibility[index]}
                   toolGroupExpanded={expandedToolGroups.has(message.id)}
                   onToggleToolGroup={toggleToolGroup}
+                  connectionId={session.connectionId}
                 />
               {/each}
             {/if}

@@ -67,6 +67,7 @@
   import ChatOptionsDialog from './ChatOptionsDialog.svelte';
   import * as Collapsible from '$lib/components/ui/collapsible/index.js';
   import ActionButtonWithDropdown, { type ActionItem } from './ActionButtonWithDropdown.svelte';
+  import { isSessionRunning } from '$lib/utils/session_status.js';
 
   let {
     plan,
@@ -355,7 +356,7 @@
   // server-side duplicate prevention.
   let activeSession = $derived.by(() => {
     for (const session of sessionManager.sessions.values()) {
-      if (session.status === 'active' && session.sessionInfo.planUuid === plan.uuid) {
+      if (isSessionRunning(session.status) && session.sessionInfo.planUuid === plan.uuid) {
         return {
           connectionId: session.connectionId,
           command: session.sessionInfo.command,

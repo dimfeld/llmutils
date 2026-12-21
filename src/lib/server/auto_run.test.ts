@@ -11,6 +11,7 @@ import { getPlanByUuid } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { writePlanCreate, writeProjectSettingSet } from '$tim/sync/write_router.js';
 import { AutoRunScheduler, selectPlansForAvailableSlots, selectQueuedPlans } from './auto_run.js';
+import { SessionManager } from './session_manager.js';
 
 function plan(planId: number, overrides: Partial<AgentMultiPlan> = {}): AgentMultiPlan {
   return {
@@ -124,9 +125,11 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
   });
 
   test.each([
-    ['runs a queued plan of this node', 'didev', true],
-    ['does not run a queued plan of another node', 'other-node', false],
-  ])('%s', async (_name, runnerNodeId, runs) => {
+    ['runs a queued plan of this node', 'didev', true, null],
+    ['does not run a queued plan of another node', 'other-node', false, null],
+    ['does not run a plan that runs on a remote host', 'didev', false, 'active'],
+    ['does not run a plan whose remote host is offline', 'didev', false, 'host_offline'],
+  ] as const)('%s', async (_name, runnerNodeId, runs, remoteSessionState) => {
     const db = openDatabase(path.join(tempDir, 'tim.db'));
     const config = await loadGlobalConfigForNotifications();
     const repoDir = path.join(tempDir, 'repo');
@@ -150,7 +153,25 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
       'latest'
     );
 
-    const scheduler = new AutoRunScheduler(db, config);
+    const manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    if (remoteSessionState) {
+      // The same plan runs as an agent session on a remote host.
+      manager.handleWebSocketConnect('laptop:s1', () => {}, undefined, {
+        hostId: 'laptop',
+        hostName: 'Laptop',
+      });
+      manager.handleWebSocketMessage('laptop:s1', {
+        type: 'session_info',
+        sessionId: 's1',
+        command: 'agent',
+        planUuid,
+      });
+      if (remoteSessionState === 'host_offline') {
+        manager.markHostOffline('laptop:s1');
+      }
+    }
+
+    const scheduler = new AutoRunScheduler(db, config, () => manager);
     await scheduler.runOnce();
 
     if (runs) {
@@ -164,6 +185,7 @@ describe('AutoRunScheduler with the node ID of an old sync section', () => {
       await expect(fs.access(path.join(tempDir, 'launched'))).rejects.toThrow();
     }
     scheduler.stop();
+    manager.stop();
     db.close(false);
   });
 });

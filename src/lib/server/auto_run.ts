@@ -11,22 +11,14 @@ import { getProjectSetting } from '$tim/db/project_settings.js';
 import { isWorkCompleteStatus } from '$tim/plans/plan_state_utils.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
 import type { AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
-import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 import { writePlanSetStatus } from '$tim/sync/write_router.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 
-const RECONCILE_INTERVAL_MS = 30_000;
+import type { SessionManager } from './session_manager.js';
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
+const RECONCILE_INTERVAL_MS = 30_000;
 
 export function selectQueuedPlans(
   plans: AgentMultiPlan[],
@@ -79,9 +71,15 @@ export class AutoRunScheduler {
   private stopped = false;
   private readonly launching = new Set<string>();
 
+  /**
+   * @param getSessionManager Gives the session manager, or null before it exists. Running plans
+   *   are counted from its sessions on all hosts, so a plan that runs on a remote host is not
+   *   started again here.
+   */
   constructor(
     private readonly db: Database,
-    private readonly config: TimConfig
+    private readonly config: TimConfig,
+    private readonly getSessionManager: () => SessionManager | null
   ) {}
 
   start(): void {
@@ -104,13 +102,14 @@ export class AutoRunScheduler {
       const settings = this.db
         .prepare('SELECT project_id FROM project_setting WHERE setting = ?')
         .all(AUTO_RUN_SETTING_KEY) as Array<{ project_id: number }>;
-      const sessions = listSessionInfoFiles().filter(
-        (session) => session.planUuid && isProcessAlive(session.pid)
-      );
-      const activeSessionUuids = sessions.map((session) => session.planUuid!);
+      const sessionManager = this.getSessionManager();
+      // Without the session manager, running plans are not known. Do not start anything.
+      if (!sessionManager) return;
+      const sessions = sessionManager.listRunningPlanSessions();
+      const activeSessionUuids = sessions.map((session) => session.planUuid);
       const activeAgentSessionUuids = sessions
         .filter((session) => session.command === 'agent')
-        .map((session) => session.planUuid!);
+        .map((session) => session.planUuid);
       for (const { project_id: projectId } of settings) {
         const setting = parseAutoRunSetting(
           getProjectSetting(this.db, projectId, AUTO_RUN_SETTING_KEY)

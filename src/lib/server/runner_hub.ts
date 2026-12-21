@@ -20,8 +20,13 @@ import {
   RUNNER_CLOSE_CODES,
   RUNNER_PROTOCOL_VERSION,
   type HelloMessage,
+  type ImageResponseMessage,
   type RunnerErrorCode,
   type ServerToRunnerMessage,
+  type SessionClosedMessage,
+  type SessionFrameMessage,
+  type SessionOpenMessage,
+  type SessionSyncMessage,
 } from '$tim/runner/protocol.js';
 
 export const DEFAULT_RUNNER_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -33,8 +38,27 @@ const CLOSE_GOING_AWAY = 1001;
 
 /** The part of a WebSocket that the hub uses. The WebSocket server adapts its sockets to this. */
 export interface RunnerSocket {
-  send(data: string): void;
+  /** Returns the Bun send status when available: -1 for backpressure, 0 when dropped. */
+  send(data: string): number | void;
   close(code: number, reason: string): void;
+}
+
+/** Runner messages about relayed sessions. */
+export type RunnerSessionMessage =
+  | SessionOpenMessage
+  | SessionFrameMessage
+  | SessionClosedMessage
+  | SessionSyncMessage
+  | ImageResponseMessage;
+
+/** Receives the relayed session traffic of runner hosts. */
+export interface RunnerSessionHandler {
+  /** A session message from the current, ready connection of a host. */
+  handleSessionMessage(hostId: string, message: RunnerSessionMessage): void;
+  /** The current connection of a host closed. Not called for a connection that was replaced. */
+  handleHostDisconnected(hostId: string): void;
+  /** The host was revoked or removed. */
+  handleHostRemoved(hostId: string): void;
 }
 
 /** The result of the token check, before the WebSocket upgrade. */
@@ -93,6 +117,7 @@ export class RunnerHub {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private serverHostId: string | null = null;
+  private sessionHandler: RunnerSessionHandler | null = null;
 
   constructor(
     private readonly db: Database,
@@ -136,6 +161,26 @@ export class RunnerHub {
     for (const connection of Array.from(this.openConnections)) {
       this.closeConnection(connection, CLOSE_GOING_AWAY, 'Server shutting down');
     }
+  }
+
+  setSessionHandler(handler: RunnerSessionHandler | null): void {
+    this.sessionHandler = handler;
+  }
+
+  /**
+   * Sends a message on the current, ready connection of a host. Returns false when the host has
+   * no such connection or the socket dropped the message.
+   */
+  sendToHost(hostId: string, message: ServerToRunnerMessage): boolean {
+    const connection = this.connections.get(hostId);
+    if (!connection || connection.closed) {
+      return false;
+    }
+    const result = this.send(connection.socket, message);
+    if (result === -1) {
+      console.warn(`[runner_hub] Backpressure on the connection of host ${hostId}`);
+    }
+    return result !== false && result !== 0;
   }
 
   getServerHostId(): string | null {
@@ -231,6 +276,7 @@ export class RunnerHub {
             'unauthorized',
             'This host was removed from the server. Register it again.'
           );
+          this.notifyHostRemoved(connection.hostId);
           return;
         }
         if (host.revoked_at) {
@@ -241,6 +287,7 @@ export class RunnerHub {
             'revoked',
             revokedMessage()
           );
+          this.notifyHostRemoved(connection.hostId);
           return;
         }
         recordHostSeen(this.db, connection.hostId);
@@ -254,6 +301,16 @@ export class RunnerHub {
         });
         this.notify(connection.hostId);
         return;
+      case 'session_open':
+      case 'session_frame':
+      case 'session_closed':
+      case 'session_sync':
+      case 'image_response':
+        if (this.connections.get(connection.hostId) !== connection) {
+          return;
+        }
+        this.sessionHandler?.handleSessionMessage(connection.hostId, message);
+        return;
     }
   }
 
@@ -264,6 +321,11 @@ export class RunnerHub {
     if (this.connections.get(connection.hostId) === connection) {
       this.connections.delete(connection.hostId);
       this.notify(connection.hostId);
+      try {
+        this.sessionHandler?.handleHostDisconnected(connection.hostId);
+      } catch (err) {
+        console.warn('[runner_hub] Session handler failed for a host disconnect', err);
+      }
     }
   }
 
@@ -293,6 +355,7 @@ export class RunnerHub {
       }
     }
     this.notify(hostId);
+    this.notifyHostRemoved(hostId);
     return matching.length > 0;
   }
 
@@ -376,6 +439,7 @@ export class RunnerHub {
         'revoked',
         revokedMessage()
       );
+      this.notifyHostRemoved(connection.hostId);
       return;
     }
 
@@ -446,11 +510,21 @@ export class RunnerHub {
     }
   }
 
-  private send(socket: RunnerSocket, message: ServerToRunnerMessage): void {
+  /** Returns the socket's send status, or false when the send threw. */
+  private send(socket: RunnerSocket, message: ServerToRunnerMessage): number | void | false {
     try {
-      socket.send(encodeRunnerMessage(message));
+      return socket.send(encodeRunnerMessage(message));
     } catch (err) {
       console.warn('[runner_hub] Failed to send a message to a runner', err);
+      return false;
+    }
+  }
+
+  private notifyHostRemoved(hostId: string): void {
+    try {
+      this.sessionHandler?.handleHostRemoved(hostId);
+    } catch (err) {
+      console.warn('[runner_hub] Session handler failed for a removed host', err);
     }
   }
 

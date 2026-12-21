@@ -12,6 +12,7 @@
   import FilterChips from './FilterChips.svelte';
   import PlanRow from './PlanRow.svelte';
   import { planMatchesSearch } from './plans_list_filter.js';
+  import { isSessionRunning } from '$lib/utils/session_status.js';
 
   let {
     plans,
@@ -33,7 +34,7 @@
   let activePlanSessions = $derived.by(() => {
     const map = new Map<string, string>();
     for (const session of sessionManager.sessions.values()) {
-      if (session.status === 'active' && session.sessionInfo.planUuid) {
+      if (isSessionRunning(session.status) && session.sessionInfo.planUuid) {
         map.set(session.sessionInfo.planUuid, session.sessionInfo.command);
       }
     }

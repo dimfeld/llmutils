@@ -14,6 +14,7 @@ import {
 } from '../runner/client.js';
 import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
+import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
 
 export interface RunnerConfigureOptions {
   server: string;
@@ -79,6 +80,8 @@ export interface RunnerCommandOptions {
   clientOptions?: Partial<RunnerClientOptions>;
   /** Called with the client after it was created, so that tests can stop it. */
   onClient?: (client: RunnerClient) => void;
+  /** Only for tests: more session relay options. */
+  relayOptions?: Partial<Omit<SessionRelayOptions, 'send'>>;
 }
 
 /**
@@ -93,7 +96,14 @@ export async function handleRunnerCommand(
   const runner = requireRunnerConfig(resolveRunnerConfig(config));
   const db = getDatabase();
 
-  const client = new RunnerClient({
+  // The relay and the client refer to each other; the client exists before any message arrives.
+  let client: RunnerClient | null = null;
+  const relay = new SessionRelay({
+    send: (message) => client?.sendRelayMessage(message) ?? false,
+    ...commandOptions.relayOptions,
+  });
+
+  client = new RunnerClient({
     serverUrl: runner.serverUrl,
     token: runner.token,
     hostId: runner.hostId,
@@ -104,18 +114,31 @@ export async function handleRunnerCommand(
         writeStderr(`[runner] ${formatRunnerState(state)}\n`);
       }
     },
+    onWelcome: () => relay.handleWelcome(),
+    onSessionCommand: (message) => relay.handleSessionCommand(message),
+    onImageRequest: (message) => {
+      relay.handleImageRequest(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer an image request: ${String(err)}\n`);
+      });
+    },
     ...commandOptions.clientOptions,
   });
-  commandOptions.onClient?.(client);
-  const unregister = CleanupRegistry.getInstance().register(() => client.stop());
+  const runnerClient = client;
+  commandOptions.onClient?.(runnerClient);
+  const unregister = CleanupRegistry.getInstance().register(() => {
+    runnerClient.stop();
+    relay.stop();
+  });
 
   try {
-    const result = await client.run();
+    await relay.start();
+    const result = await runnerClient.run();
     if (result.kind === 'fatal') {
       error(result.message);
     }
     return result;
   } finally {
+    relay.stop();
     unregister();
   }
 }

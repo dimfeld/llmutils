@@ -16,7 +16,11 @@ export type {
   SessionProcessTerminationResult,
 } from '../../common/session_process.js';
 
-export type SessionStatus = 'active' | 'offline' | 'notification';
+/**
+ * `offline` means the session ended. `host_offline` means the runner of the session's remote host
+ * disconnected while the session was active; the session may still run on the host.
+ */
+export type SessionStatus = 'active' | 'offline' | 'host_offline' | 'notification';
 
 export type MessageCategory = 'log' | 'error' | 'structured';
 
@@ -200,6 +204,10 @@ export interface SessionData {
   sessionInfo: HeadlessSessionInfo;
   pty: boolean;
   status: SessionStatus;
+  /** The host that runs the session, or null for a session on the server machine. */
+  hostId: string | null;
+  /** The display name of `hostId`. Null for a session on the server machine. */
+  hostName: string | null;
   projectId: number | null;
   planContent: string | null;
   planTasks: SessionPlanTask[];

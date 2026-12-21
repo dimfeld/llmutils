@@ -83,6 +83,8 @@ function createSession(overrides: Partial<SessionData> = {}): SessionData {
       ...overrides.sessionInfo,
     },
     status: overrides.status ?? 'active',
+    hostId: overrides.hostId ?? null,
+    hostName: overrides.hostName ?? null,
     projectId: overrides.projectId ?? 3,
     planContent: overrides.planContent ?? null,
     planTasks: overrides.planTasks ?? [],
@@ -602,5 +604,51 @@ describe('SessionDetail', () => {
     expect(body).not.toContain('Waiting for plan content...');
     expect(body).toContain('aria-label="Show plan pane"');
     expect(body).toContain('No messages yet');
+  });
+
+  test('shows the host and the host offline state of a remote session, without controls', async () => {
+    const session = createSession({
+      connectionId: 'laptop:s1',
+      status: 'host_offline',
+      hostId: 'laptop',
+      hostName: 'My Laptop',
+    });
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('aria-label="Host offline"');
+    expect(body).toContain('data-testid="session-detail-host"');
+    expect(body).toContain('on My Laptop');
+    expect(body).not.toContain('End Session');
+    expect(body).not.toContain('aria-label="Send input to session"');
+  });
+
+  test('does not show a host for local sessions', async () => {
+    const { body } = await render(SessionDetail, { props: { session: createSession() } });
+    expect(body).not.toContain('session-detail-host');
+  });
+
+  test('does not render Run Agent for a remote session', async () => {
+    const session = createSession({
+      connectionId: 'laptop:s1',
+      status: 'offline',
+      hostId: 'laptop',
+      hostName: 'Laptop',
+      sessionInfo: { planId: 302, planUuid: 'plan-302' },
+    });
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'ready',
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
+    });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 1, total: 3 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).not.toContain('Run Agent');
   });
 });

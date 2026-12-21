@@ -25,6 +25,7 @@ describe('hooks.server init', () => {
       RunnerHub: class {
         start(): void {}
         stop(): void {}
+        setSessionHandler(): void {}
       },
     }));
     vi.doMock('$tim/sync/config.js', () => ({

@@ -28,6 +28,7 @@ import {
   type SessionStoreMutableState,
 } from './session_state_events.js';
 import { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
+import { isSessionRunning } from '$lib/utils/session_status.js';
 
 export { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
 
@@ -126,7 +127,7 @@ export class SessionManager {
     for (const [groupKey, { projectId, sessions }] of groupMap) {
       groups.push({
         groupKey,
-        label: this.groupLabel(groupKey, projectId),
+        label: this.groupLabel(groupKey, projectId, sessions[0]?.hostName ?? null),
         projectId,
         sessions: sessions.sort(compareSessionsForList),
       });
@@ -159,15 +160,15 @@ export class SessionManager {
     return false;
   });
 
-  private groupLabel(groupKey: string, projectId: number | null): string {
+  private groupLabel(groupKey: string, projectId: number | null, hostName: string | null): string {
     if (projectId != null) {
       const project = this.projectsById.get(projectId);
       if (project) {
-        return getSessionGroupLabel(groupKey, project.name);
+        return getSessionGroupLabel(groupKey, project.name, hostName);
       }
     }
 
-    return getSessionGroupLabel(groupKey);
+    return getSessionGroupLabel(groupKey, undefined, hostName);
   }
 
   onEvent(callback: SessionEventCallback): () => void {
@@ -218,7 +219,7 @@ export class SessionManager {
   ): { active: boolean; connectionId?: string } {
     for (const session of this.sessionsByPrUrl.get(canonicalPrUrl) ?? []) {
       if (
-        session.status === 'active' &&
+        isSessionRunning(session.status) &&
         session.sessionInfo.linkedPrUrl === canonicalPrUrl &&
         (command == null ||
           (Array.isArray(command)

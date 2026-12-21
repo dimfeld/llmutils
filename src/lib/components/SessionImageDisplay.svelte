@@ -5,12 +5,15 @@
 
   let {
     message,
+    connectionId,
   }: {
     message: Extract<StructuredMessagePayload, { type: 'show_image' }>;
+    /** The session that showed the image. */
+    connectionId?: string;
   } = $props();
 
   let failed = $state(false);
-  let imageUrl = $derived(getSessionImageUrl(message.imageId));
+  let imageUrl = $derived(getSessionImageUrl(message.imageId, connectionId));
   let fileName = $derived(message.sourcePath.split('/').at(-1) ?? message.sourcePath);
 </script>
 

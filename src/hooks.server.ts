@@ -44,6 +44,7 @@ import {
   getWebSocketServerHandle,
   getWebhookPoller,
   setSessionDiscoveryClient,
+  setRemoteSessionRelay,
   setDailyDigestScheduler,
   setAutoRunScheduler,
   setPrShepherdMonitor,
@@ -65,6 +66,7 @@ import {
 import { shouldStartSlackNotifier, startSlackNotifier } from '$lib/server/slack_notifier.js';
 import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
 import { SessionManager } from '$lib/server/session_manager.js';
+import { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
 import { isWebhookPollingEnabled, startWebhookPoller } from '$lib/server/webhook_poller.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
 import { startOperationLogPruner } from '$tim/sync/retention.js';
@@ -132,7 +134,14 @@ function registerCurrentShutdownHandlers(): void {
 
 function ensureAutoRunScheduler(db: Database, config: TimConfig): boolean {
   if (getAutoRunScheduler()) return false;
-  const scheduler = new AutoRunScheduler(db, config);
+  const scheduler = new AutoRunScheduler(db, config, () => {
+    try {
+      return getSessionManager();
+    } catch {
+      // The session manager may not be initialized yet.
+      return null;
+    }
+  });
   scheduler.start();
   setAutoRunScheduler(scheduler);
   return true;
@@ -278,8 +287,18 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
       }
     },
   });
+  const relay = new RemoteSessionRelay(hub, db, () => {
+    try {
+      return getSessionManager();
+    } catch {
+      // The session manager may not be initialized yet.
+      return null;
+    }
+  });
+  hub.setSessionHandler(relay);
   hub.start();
   setRunnerHub(hub);
+  setRemoteSessionRelay(relay);
   return true;
 }
 
@@ -517,6 +536,7 @@ export const init: ServerInit = async () => {
     if (createdResources.runnerHub) {
       getRunnerHub()?.stop();
       setRunnerHub(null);
+      setRemoteSessionRelay(null);
     }
     if (createdResources.discoveryClient) {
       const discoveryClient = getSessionDiscoveryClient();

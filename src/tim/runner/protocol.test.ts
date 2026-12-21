@@ -6,6 +6,7 @@ import {
   isFatalRunnerErrorCode,
   parseRunnerToServerMessage,
   parseServerToRunnerMessage,
+  RELAYED_SESSION_COMMAND_TYPES,
   RUNNER_CLOSE_CODES,
   RUNNER_PROTOCOL_VERSION,
   type RunnerToServerMessage,
@@ -102,6 +103,96 @@ describe('runner protocol', () => {
         })
       ).kind
     ).toBe('invalid');
+  });
+
+  test('parses session relay and image messages', () => {
+    const runnerMessages: RunnerToServerMessage[] = [
+      { type: 'session_open', sessionId: 's1', startedAt: '2026-01-01T00:00:00.000Z' },
+      { type: 'session_open', sessionId: 's2' },
+      {
+        type: 'session_frame',
+        sessionId: 's1',
+        frame: { type: 'output', seq: 1, message: { type: 'log', args: ['hi'] } },
+      },
+      { type: 'session_closed', sessionId: 's1' },
+      { type: 'session_sync', sessionIds: ['s1', 's2'] },
+      { type: 'session_sync', sessionIds: [] },
+      {
+        type: 'image_response',
+        requestId: 'img-1',
+        ok: true,
+        mimeType: 'image/png',
+        dataBase64: 'aGVsbG8=',
+      },
+      { type: 'image_response', requestId: 'img-2', ok: false, error: 'Image not found' },
+    ];
+    for (const message of runnerMessages) {
+      expect(parseRunnerToServerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+
+    const serverMessages: ServerToRunnerMessage[] = [
+      {
+        type: 'session_command',
+        sessionId: 's1',
+        command: { type: 'user_input', content: 'hello' },
+      },
+      { type: 'image_request', requestId: 'img-1', imageId: 'abc.png' },
+    ];
+    for (const message of serverMessages) {
+      expect(parseServerToRunnerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+  });
+
+  test('rejects invalid session relay and image messages', () => {
+    const invalidRunnerMessages = [
+      { type: 'session_open' },
+      { type: 'session_open', sessionId: '' },
+      { type: 'session_frame', sessionId: 's1' },
+      { type: 'session_frame', sessionId: 's1', frame: 'output' },
+      { type: 'session_frame', sessionId: 's1', frame: { seq: 1 } },
+      { type: 'session_closed' },
+      { type: 'session_sync', sessionIds: 's1' },
+      { type: 'image_response', ok: true },
+      { type: 'image_response', requestId: 'img-1' },
+    ];
+    for (const message of invalidRunnerMessages) {
+      expect(parseRunnerToServerMessage(JSON.stringify(message)).kind).toBe('invalid');
+    }
+
+    const invalidServerMessages = [
+      { type: 'session_command', sessionId: 's1' },
+      { type: 'session_command', sessionId: 's1', command: { type: 5 } },
+      { type: 'image_request', imageId: 'abc.png' },
+      { type: 'image_request', requestId: 'img-1' },
+    ];
+    for (const message of invalidServerMessages) {
+      expect(parseServerToRunnerMessage(JSON.stringify(message)).kind).toBe('invalid');
+    }
+  });
+
+  test('relay messages are unknown in the wrong direction', () => {
+    expect(parseServerToRunnerMessage('{"type":"session_frame"}')).toEqual({
+      kind: 'unknown',
+      type: 'session_frame',
+    });
+    expect(parseRunnerToServerMessage('{"type":"session_command"}')).toEqual({
+      kind: 'unknown',
+      type: 'session_command',
+    });
+  });
+
+  test('allows only the session commands that SessionManager sends', () => {
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('user_input')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('pty_input')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('force_end_session')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('output')).toBe(false);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('session_info')).toBe(false);
   });
 
   test('classifies fatal close and error codes', () => {
