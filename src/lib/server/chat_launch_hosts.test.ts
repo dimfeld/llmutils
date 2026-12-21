@@ -108,6 +108,36 @@ describe('listChatLaunchHosts', () => {
     });
   });
 
+  test('a directory project chat needs its directory as the primary workspace on the server', () => {
+    const withDirectory = getOrCreateProject(db, 'local__notes', {
+      origin: 'created',
+      kind: 'directory',
+    }).id;
+    recordWorkspace(db, {
+      projectId: withDirectory,
+      taskId: 'primary',
+      workspacePath: '/srv/notes',
+      workspaceType: 'primary',
+    });
+    const withoutDirectory = getOrCreateProject(db, 'local__other', {
+      origin: 'created',
+      kind: 'directory',
+    }).id;
+    addRunner(db, 'laptop', { connected: true });
+
+    const hosts = listChatLaunchHosts(db, () => true, withDirectory);
+    const byId = new Map(hosts.map((host) => [host.hostId, host]));
+    expect(byId.get('server-node')).toMatchObject({ projectAvailable: true });
+    // The runner did not report the project.
+    expect(byId.get('laptop')).toMatchObject({ projectAvailable: false });
+
+    const [server] = listChatLaunchHosts(db, () => true, withoutDirectory);
+    expect(server).toMatchObject({
+      projectAvailable: false,
+      projectUnavailableReason: PROJECT_NOT_ON_HOST,
+    });
+  });
+
   test('without a registered server host, the server is still offered', () => {
     const emptyDb = openDatabase(':memory:');
     expect(listChatLaunchHosts(emptyDb, () => false)).toEqual([

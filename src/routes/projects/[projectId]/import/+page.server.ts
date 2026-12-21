@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import { redirectIfDirectoryProject } from '$lib/server/directory_project.js';
 import { getServerContext } from '$lib/server/init.js';
 import { getImportBasePlanCandidates, getIssueTrackerStatus } from '$lib/server/issue_import.js';
 import type { PageServerLoad } from './$types';
@@ -27,6 +28,7 @@ export const load: PageServerLoad = async ({ parent, url }) => {
   // currentProject may be null when the parent layout resolved the project
   // via DB fallback. Look it up directly in that case.
   const { db } = await getServerContext();
+  redirectIfDirectoryProject(db, projectId);
 
   let trackerStatus;
   try {

@@ -49,6 +49,40 @@ describe('tim/launch/launch_request', () => {
   });
 
   describe('buildChatLaunchArgs', () => {
+    test('a directory project chat has no --trunk and no workspace flags', () => {
+      const args = buildProjectChatArgs({
+        chatId,
+        executor: 'claude',
+        prompt: 'Hello',
+        projectKind: 'directory',
+        // A directory project has no pull requests; the flags are ignored.
+        pullRequest: { number: 3, headBranch: 'feature' },
+      });
+      expect(args).toEqual([
+        'chat',
+        'Hello',
+        '--executor',
+        'claude',
+        '--project-chat-id',
+        chatId,
+        '--no-terminal-input',
+      ]);
+      expect(
+        buildChatLaunchArgs(
+          chatSpec({ target: { type: 'project', repositoryId: 'local__notes' } }),
+          'directory'
+        )
+      ).toEqual(args);
+    });
+
+    test('a repository project chat and a project with no kind have --trunk', () => {
+      for (const projectKind of ['repository', null, undefined] as const) {
+        expect(
+          buildProjectChatArgs({ chatId, executor: 'claude', prompt: 'Hello', projectKind })
+        ).toContain('--trunk');
+      }
+    });
+
     test('a project target builds the same argv as a trunk project chat', () => {
       const spec = chatSpec({
         target: { type: 'project', repositoryId: 'github.com/acme/app' },
@@ -194,6 +228,47 @@ describe('tim/launch/launch_request', () => {
   });
 
   describe('executeLaunch', () => {
+    test('a directory project chat runs in the project directory without --trunk', async () => {
+      const project = getOrCreateProject(db, 'local__notes', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+      const spec = chatSpec({ target: { type: 'project', repositoryId: 'local__notes' } });
+
+      const result = await executeLaunch(spec, db, { spawn });
+
+      expect(result).toEqual({ success: true, cwd: tempDir });
+      const options = spawn.mock.calls[0][0];
+      expect(options.cwd).toBe(tempDir);
+      expect(options.args).toEqual(buildChatLaunchArgs(spec, 'directory'));
+      expect(options.args).not.toContain('--trunk');
+      expect(options.args).toContain('--project-chat-id');
+    });
+
+    test('a repository project chat from a spec still runs as a trunk chat', async () => {
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+
+      await executeLaunch(
+        chatSpec({ target: { type: 'project', repositoryId: 'github.com/acme/app' } }),
+        db,
+        { spawn }
+      );
+
+      expect(spawn.mock.calls[0][0].args).toContain('--trunk');
+    });
+
     test('starts the chat in the resolved directory', async () => {
       spawn.mockResolvedValue({ success: true, earlyExit: true });
 

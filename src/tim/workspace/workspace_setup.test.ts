@@ -61,7 +61,9 @@ describe('setupWorkspace', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-setup-test-'));
     baseDir = path.join(tempDir, 'repo');
-    await fs.mkdir(baseDir, { recursive: true });
+    // A repository marker, so that the project of baseDir is a repository project and not a
+    // directory project, which refuses workspaces.
+    await fs.mkdir(path.join(baseDir, '.git'), { recursive: true });
 
     planFile = path.join(baseDir, 'task.plan.md');
     await fs.writeFile(planFile, '---\nid: 10\n---\n\nPlan details\n');

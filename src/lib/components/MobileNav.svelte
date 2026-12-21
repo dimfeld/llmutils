@@ -17,9 +17,11 @@
   import * as Sheet from '$lib/components/ui/sheet/index.js';
   import { projectUrl } from '$lib/stores/project.svelte.js';
   import { splitMobileTabs } from '$lib/utils/tab_navigation.js';
+  import type { ProjectKind } from '$tim/db/project.js';
 
   let {
     projectId,
+    projectKind = null,
     showSessionsAttentionDot = false,
     showInboxDot = false,
     themeLabel,
@@ -27,6 +29,7 @@
     onOpenInNewWindow,
   }: {
     projectId: string;
+    projectKind?: ProjectKind | null;
     showSessionsAttentionDot?: boolean;
     showInboxDot?: boolean;
     themeLabel: string;
@@ -49,7 +52,7 @@
   };
 
   let moreOpen = $state(false);
-  let tabs = $derived(splitMobileTabs(projectId));
+  let tabs = $derived(splitMobileTabs(projectId, projectKind));
   let currentSlug = $derived(page.url.pathname.split('/')[3]);
   let moreIsCurrent = $derived(tabs.more.some((tab) => tab.slug === currentSlug));
 

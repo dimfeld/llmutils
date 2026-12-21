@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import { redirectIfDirectoryProject } from '$lib/server/directory_project.js';
 import { getServerContext } from '$lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
@@ -13,6 +14,7 @@ export const load: PageServerLoad = async ({ params }) => {
   }
   const projectId = Number(params.projectId);
   const { db } = await getServerContext();
+  redirectIfDirectoryProject(db, params.projectId);
   return {
     projectId: params.projectId,
     chatExecutorOptions: await loadChatExecutorOptionsForProject(db, projectId),

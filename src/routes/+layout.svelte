@@ -53,6 +53,13 @@
     page.route.id === '/projects/new' ? 'all' : (page.params.projectId ?? data.lastProjectId)
   );
 
+  // The kind of the current project decides its tabs. The all-projects view has none.
+  let projectKind = $derived(
+    projectId === 'all'
+      ? null
+      : (data.projects.find((project) => String(project.id) === projectId)?.kind ?? null)
+  );
+
   // A session uses the full height of a small screen. Its header has a link back to the list.
   let fullScreenOnMobile = $derived(
     page.route.id === '/projects/[projectId]/sessions/[connectionId]'
@@ -118,7 +125,7 @@
         return !!input;
       },
       navigateTab(tabIndex: number) {
-        const slug = resolveTabSlugForIndex(projectId, tabIndex);
+        const slug = resolveTabSlugForIndex(projectId, tabIndex, projectKind);
         if (slug) {
           void goto(projectUrl(projectId, slug));
           return true;
@@ -130,17 +137,17 @@
         commandBarOpen = true;
       },
       navigateProject(projectIndex: number) {
-        // Mirror ProjectSidebar: only projects shown in the sidebar, featured first then unfeatured
-        // Settings tab isn't valid for other projects, fall back to sessions
+        // Mirror ProjectSidebar: only projects shown in the sidebar, featured first then unfeatured.
+        // A tab that the target project does not have falls back to sessions.
         const currentTab = page.url.pathname.split('/')[3] ?? 'sessions';
-        const tab = resolvePreservedTabForProjectSwitch(currentTab);
         // Ctrl+Shift+1 = all projects, Ctrl+Shift+2..9 = projects in sidebar order
         if (projectIndex === 1) {
-          void goto(projectUrl('all', tab));
+          void goto(projectUrl('all', resolvePreservedTabForProjectSwitch(currentTab)));
           return true;
         } else {
           const project = getSidebarOrderedProjects(data.projects)[projectIndex - 2];
           if (project) {
+            const tab = resolvePreservedTabForProjectSwitch(currentTab, project.kind);
             void goto(projectUrl(String(project.id), tab));
             return true;
           }
@@ -253,7 +260,7 @@
       >
       <MobileProjectSwitcher projects={data.projects} selectedProjectId={projectId} />
       <div class="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto max-md:hidden">
-        <TabNav {projectId} {showSessionsAttentionDot} {showInboxDot} />
+        <TabNav {projectId} {projectKind} {showSessionsAttentionDot} {showInboxDot} />
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-1">
         <NewChatButton {projectId} />
@@ -326,6 +333,7 @@
     {#if !fullScreenOnMobile}
       <MobileNav
         {projectId}
+        {projectKind}
         {showSessionsAttentionDot}
         {showInboxDot}
         {themeLabel}

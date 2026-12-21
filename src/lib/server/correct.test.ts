@@ -82,6 +82,24 @@ describe('correct server', () => {
       expect(getCorrectRun(db, 1)).toBeNull();
     });
 
+    test('refuses a directory project, and creates no run', async () => {
+      const directory = getOrCreateProject(db, 'local__notes', {
+        origin: 'created',
+        kind: 'directory',
+        name: 'Notes',
+      }).id;
+      recordWorkspace(db, {
+        projectId: directory,
+        workspacePath: '/work/notes',
+        workspaceType: 'primary',
+      });
+      await expect(startCorrectRunForProject(db, directory, manual, spawn)).rejects.toThrow(
+        'Project Notes is a directory project and has no Git repository'
+      );
+      expect(getCorrectRun(db, 1)).toBeNull();
+      expect(spawned).toEqual([]);
+    });
+
     test.each([
       ['an error result', async () => ({ success: false as const, error: 'no tim binary' })],
       [

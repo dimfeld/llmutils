@@ -12,7 +12,7 @@
     getSidebarOrderedProjects,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
-  import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
+  import { isProjectOnlyTab, tabForProjectKind } from '$lib/utils/tab_navigation.js';
 
   let {
     projects,
@@ -43,7 +43,7 @@
       name,
       abbreviation: project.abbreviation?.trim() || getProjectAbbreviation(name),
       color: project.color || getProjectColor(name),
-      href: projectUrl(project.id, currentTab),
+      href: projectUrl(project.id, tabForProjectKind(currentTab, project.kind)),
     };
   }
 

@@ -1,3 +1,5 @@
+import type { ProjectKind } from '$tim/db/project.js';
+
 export interface TabDescriptor {
   label: string;
   slug: string;
@@ -49,9 +51,41 @@ export const baseTabSlugs = BASE_TABS.map((t) => t.slug);
 export const projectTabSlugs = PROJECT_TABS.map((t) => t.slug);
 export const allProjectsTabSlugs = ALL_PROJECTS_TABS.map((t) => t.slug);
 
-/** The tabs of a project context: `all` or a numeric project ID. */
-export function tabsForProject(projectId: string): readonly TabDescriptor[] {
-  return projectId === 'all' ? ALL_PROJECTS_TABS : PROJECT_TABS;
+/**
+ * The tabs that need a Git repository. A `directory` project does not have them, and their route
+ * loads redirect to the Sessions tab of a `directory` project.
+ */
+export const GIT_ONLY_TAB_SLUGS: readonly string[] = ['shepherd', 'triage', 'prs', 'corrections'];
+
+/** The project pages that need a Git repository: the Git-only tabs and the Import Issue page. */
+export const GIT_ONLY_ROUTE_SLUGS: readonly string[] = [...GIT_ONLY_TAB_SLUGS, 'import'];
+
+const DIRECTORY_PROJECT_TABS: readonly TabDescriptor[] = PROJECT_TABS.filter(
+  (tab) => !GIT_ONLY_TAB_SLUGS.includes(tab.slug)
+);
+
+/**
+ * The tabs of a project context: `all` or a numeric project ID. `kind` is the kind of the
+ * project; an absent or null kind is a `repository` project.
+ */
+export function tabsForProject(
+  projectId: string,
+  kind?: ProjectKind | null
+): readonly TabDescriptor[] {
+  if (projectId === 'all') {
+    return ALL_PROJECTS_TABS;
+  }
+  return kind === 'directory' ? DIRECTORY_PROJECT_TABS : PROJECT_TABS;
+}
+
+/**
+ * The tab to open in a project of the given kind, when the user switches to it from the page
+ * `currentTab`. Returns `sessions` when that project does not have the page.
+ */
+export function tabForProjectKind(currentTab: string, kind?: ProjectKind | null): string {
+  return kind === 'directory' && GIT_ONLY_ROUTE_SLUGS.includes(currentTab)
+    ? 'sessions'
+    : currentTab;
 }
 
 /** True for a tab that the all-projects context does not have. */
@@ -63,28 +97,42 @@ export function isProjectOnlyTab(slug: string): boolean {
  * Resolves the tab slug that Ctrl+`tabIndex` should navigate to for the given project
  * context. Returns undefined when the index is out of range.
  */
-export function resolveTabSlugForIndex(projectId: string, tabIndex: number): string | undefined {
-  return tabsForProject(projectId)[tabIndex - 1]?.slug;
+export function resolveTabSlugForIndex(
+  projectId: string,
+  tabIndex: number,
+  kind?: ProjectKind | null
+): string | undefined {
+  return tabsForProject(projectId, kind)[tabIndex - 1]?.slug;
 }
 
 /**
  * Resolves which tab should remain active after a Ctrl+Shift+N project switch.
  * Falls back to 'sessions' when the current tab is not in every context (for example
  * Corrections). Settings is in every context: `/projects/all/settings` opens its Global
- * sub-tab, and the settings of a project open its Project sub-tab.
+ * sub-tab, and the settings of a project open its Project sub-tab. Also falls back to 'sessions'
+ * when the target project does not have the tab (`targetKind` is `directory` and the tab needs
+ * Git). For the all-projects target, omit `targetKind`.
  */
-export function resolvePreservedTabForProjectSwitch(currentTab: string): string {
-  return allProjectsTabSlugs.includes(currentTab) ? currentTab : 'sessions';
+export function resolvePreservedTabForProjectSwitch(
+  currentTab: string,
+  targetKind?: ProjectKind | null
+): string {
+  return allProjectsTabSlugs.includes(currentTab)
+    ? tabForProjectKind(currentTab, targetKind)
+    : 'sessions';
 }
 
 /** The tabs in the bottom bar of a small screen. The other tabs go in its More menu. */
 const MOBILE_PRIMARY_SLUGS: readonly string[] = ['sessions', 'active', 'inbox', 'plans'];
 
-export function splitMobileTabs(projectId: string): {
+export function splitMobileTabs(
+  projectId: string,
+  kind?: ProjectKind | null
+): {
   primary: TabDescriptor[];
   more: TabDescriptor[];
 } {
-  const tabs = tabsForProject(projectId);
+  const tabs = tabsForProject(projectId, kind);
   return {
     primary: tabs.filter((tab) => MOBILE_PRIMARY_SLUGS.includes(tab.slug)),
     more: tabs.filter((tab) => !MOBILE_PRIMARY_SLUGS.includes(tab.slug)),

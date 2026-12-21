@@ -21,6 +21,7 @@ import {
 } from '../commands/branch.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
+import { assertLocationSupportsGit } from '../projects/git_support.js';
 import type { PlanBaseTrackingUpdate } from '../db/plan.js';
 import { setPlanBaseTracking } from '../db/plan.js';
 import { updateHeadlessSessionInfo } from '../headless.js';
@@ -280,6 +281,9 @@ export async function setupWorkspace(
   config: TimConfig,
   commandLabel: string
 ): Promise<WorkspaceSetupResult> {
+  if (options.workspace || options.autoWorkspace) {
+    await assertLocationSupportsGit(currentBaseDir, 'a workspace');
+  }
   let baseDir = currentBaseDir;
   let planFile = currentPlanFile ?? '';
   let workspaceTaskId: string | undefined;
@@ -740,6 +744,8 @@ export async function setupTrunkWorkspace(
   commandLabel: string,
   options: { nonInteractive?: boolean } = {}
 ): Promise<string> {
+  // Check before any Git command runs.
+  await assertLocationSupportsGit(cwd, 'a trunk workspace');
   const trunk = await getRemoteTrunkBranch(cwd);
   const result = await setupWorkspace(
     {

@@ -70,6 +70,24 @@ function makeProject(overrides: Partial<ProjectWithMetadata> = {}): ProjectWithM
 }
 
 describe('ProjectSidebar', () => {
+  test('links a directory project to its sessions from a Git-only tab', () => {
+    pageState.url = new URL('http://localhost/projects/1/prs');
+
+    const { body } = render(ProjectSidebar, {
+      props: {
+        projects: [
+          makeProject({ id: 1, repository_id: 'repo-project' }),
+          makeProject({ id: 2, repository_id: 'local__notes', kind: 'directory' }),
+        ],
+        selectedProjectId: '1',
+      },
+    });
+
+    expect(body).toContain('href="/projects/1/prs"');
+    expect(body).toContain('href="/projects/2/sessions"');
+    expect(body).not.toContain('href="/projects/2/prs"');
+  });
+
   test('always renders the compact project rail with avatar links and a featured divider', () => {
     pageState.url = new URL('http://localhost/projects/1/sessions');
 

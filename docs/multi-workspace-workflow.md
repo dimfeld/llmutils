@@ -25,6 +25,7 @@ The `assignedTo` plan field (a user name, set with `tim set --assign <user>`) is
 ## Working with Multiple Clones
 
 - Each workspace must be its own git or jj checkout, so that tim can find the correct workspace path.
+- A `directory` project has no Git repository, so it cannot have workspaces. `createWorkspace` and `--workspace` / `--auto-workspace` refuse in a directory project (`assertProjectSupportsGit` in `src/tim/projects/git_support.ts`).
 - Set `TIM_USER` so that `--mine` and `--assign` use the same user name on all shells and machines. tim falls back to `USER`, `USERNAME`, or `LOGNAME`.
 
 ### Example Workflow

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   ALL_PROJECTS_TABS,
   BASE_TABS,
+  GIT_ONLY_TAB_SLUGS,
   PROJECT_TABS,
   allProjectsTabSlugs,
   baseTabSlugs,
@@ -10,7 +11,19 @@ import {
   resolvePreservedTabForProjectSwitch,
   resolveTabSlugForIndex,
   splitMobileTabs,
+  tabForProjectKind,
+  tabsForProject,
 } from './tab_navigation.js';
+
+const DIRECTORY_TAB_SLUGS = [
+  'sessions',
+  'active',
+  'inbox',
+  'plans',
+  'activity',
+  'settings',
+  'scheduled',
+];
 
 describe('tab_navigation', () => {
   test('BASE_TABS has Shepherd after Active Work, then Inbox and Plans', () => {
@@ -54,7 +67,54 @@ describe('tab_navigation', () => {
     expect(projectTabSlugs).toEqual(PROJECT_TABS.map((t) => t.slug));
   });
 
+  describe('tabsForProject', () => {
+    test('a repository project and a project with no kind have all project tabs', () => {
+      expect(tabsForProject('1', 'repository')).toEqual(PROJECT_TABS);
+      expect(tabsForProject('1', null)).toEqual(PROJECT_TABS);
+      expect(tabsForProject('1')).toEqual(PROJECT_TABS);
+    });
+
+    test('a directory project has no Git-only tabs, and keeps the order of the others', () => {
+      expect(GIT_ONLY_TAB_SLUGS).toEqual(['shepherd', 'triage', 'prs', 'corrections']);
+      expect(tabsForProject('1', 'directory').map((t) => t.slug)).toEqual(DIRECTORY_TAB_SLUGS);
+    });
+
+    test('the all-projects context ignores the kind', () => {
+      expect(tabsForProject('all', 'directory')).toEqual(ALL_PROJECTS_TABS);
+    });
+  });
+
+  describe('tabForProjectKind', () => {
+    test('keeps the tab for a repository project', () => {
+      expect(tabForProjectKind('prs', 'repository')).toBe('prs');
+      expect(tabForProjectKind('corrections', null)).toBe('corrections');
+    });
+
+    test('opens sessions instead of a Git-only page of a directory project', () => {
+      for (const slug of [...GIT_ONLY_TAB_SLUGS, 'import']) {
+        expect(tabForProjectKind(slug, 'directory')).toBe('sessions');
+      }
+      expect(tabForProjectKind('plans', 'directory')).toBe('plans');
+      expect(tabForProjectKind('scheduled', 'directory')).toBe('scheduled');
+    });
+  });
+
   describe('resolveTabSlugForIndex', () => {
+    test('Ctrl+N follows the tab order of a directory project', () => {
+      DIRECTORY_TAB_SLUGS.forEach((slug, index) => {
+        expect(resolveTabSlugForIndex('1', index + 1, 'directory')).toBe(slug);
+      });
+      expect(resolveTabSlugForIndex('1', 3, 'directory')).toBe('inbox');
+      expect(resolveTabSlugForIndex('1', DIRECTORY_TAB_SLUGS.length + 1, 'directory')).toBe(
+        undefined
+      );
+    });
+
+    test('Ctrl+N of a repository project does not change', () => {
+      expect(resolveTabSlugForIndex('1', 3, 'repository')).toBe('shepherd');
+      expect(resolveTabSlugForIndex('1', 4, 'repository')).toBe('triage');
+    });
+
     test('Ctrl+3 resolves to the Shepherd tab in every context', () => {
       expect(resolveTabSlugForIndex('1', 3)).toBe('shepherd');
       expect(resolveTabSlugForIndex('all', 3)).toBe('shepherd');
@@ -123,6 +183,13 @@ describe('tab_navigation', () => {
       }
     });
 
+    test('falls back to sessions from a Git-only tab when the target is a directory project', () => {
+      expect(resolvePreservedTabForProjectSwitch('prs', 'directory')).toBe('sessions');
+      expect(resolvePreservedTabForProjectSwitch('shepherd', 'directory')).toBe('sessions');
+      expect(resolvePreservedTabForProjectSwitch('prs', 'repository')).toBe('prs');
+      expect(resolvePreservedTabForProjectSwitch('inbox', 'directory')).toBe('inbox');
+    });
+
     test('falls back to sessions for an unrecognized tab', () => {
       expect(resolvePreservedTabForProjectSwitch('unknown')).toBe('sessions');
     });
@@ -130,6 +197,12 @@ describe('tab_navigation', () => {
 });
 
 describe('splitMobileTabs', () => {
+  test('a directory project has no Git-only tabs in the bar or in the More menu', () => {
+    const { primary, more } = splitMobileTabs('1', 'directory');
+    expect(primary.map((tab) => tab.slug)).toEqual(['sessions', 'active', 'inbox', 'plans']);
+    expect(more.map((tab) => tab.slug)).toEqual(['activity', 'settings', 'scheduled']);
+  });
+
   test.each([
     ['1', projectTabSlugs],
     ['all', allProjectsTabSlugs],

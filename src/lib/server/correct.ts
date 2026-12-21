@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
+import { assertProjectHasGitRepository } from './directory_project.js';
 
 import { CORRECT_REVIEW_TITLE, prepareCorrectReview } from '$tim/correct/review_prompt.js';
 import {
@@ -67,6 +68,7 @@ export async function startCorrectRunForProject(
   { reason, since }: StartCorrectRunForProjectInput,
   spawn: CorrectSpawn = spawnCorrectRunProcess
 ): Promise<StartCorrectRunResult> {
+  assertProjectHasGitRepository(db, projectId, 'a corrections run');
   if (getActiveCorrectRun(db, projectId)) {
     return { status: 'already_running' };
   }
@@ -104,6 +106,7 @@ export async function startCorrectReviewChat(
   selection: { executor: string; model?: string },
   startChat: typeof spawnProjectChatProcess = spawnProjectChatProcess
 ): Promise<StartCorrectReviewResult> {
+  assertProjectHasGitRepository(db, projectId, 'a corrections review chat');
   const cwd = getPrimaryWorkspacePath(db, projectId);
   if (!cwd) {
     throw new Error('The project does not have a primary workspace');

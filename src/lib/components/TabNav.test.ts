@@ -21,6 +21,18 @@ function dotCountForTab(body: string, slug: string): number {
 }
 
 describe('TabNav', () => {
+  test('a directory project has no Git-only tabs', () => {
+    const { body } = render(TabNav, { props: { projectId: '1', projectKind: 'directory' } });
+    for (const slug of ['prs', 'shepherd', 'triage', 'corrections']) {
+      expect(body).not.toContain(`href="/projects/1/${slug}"`);
+    }
+    expect(body).toContain('href="/projects/1/sessions"');
+    expect(body).toContain('href="/projects/1/scheduled"');
+
+    const repository = render(TabNav, { props: { projectId: '1', projectKind: 'repository' } });
+    expect(repository.body).toContain('href="/projects/1/prs"');
+  });
+
   test('shows a dot on the Inbox tab only when showInboxDot is set', () => {
     const withDot = render(TabNav, { props: { projectId: '1', showInboxDot: true } }).body;
     expect(dotCountForTab(withDot, 'inbox')).toBe(1);

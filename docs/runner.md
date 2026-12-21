@@ -255,7 +255,7 @@ An image that a remote session shows is in the image cache of the remote machine
 
 The server can start a chat on a connected runner host. The web interface uses this for the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
 
-- A **project chat** (trunk chat) in the primary workspace of a project. The server sends the repository ID of the project, because a server project ID has no meaning on the host. The runner finds the project in its local DB and uses its primary workspace.
+- A **project chat** in the primary workspace of a project. The server sends the repository ID of the project, because a server project ID has no meaning on the host. The runner finds the project in its local DB and uses its primary workspace. For a repository project this is a trunk chat (`--trunk`). For a `directory` project (the kind in the runner's local DB), the chat runs in the project directory without `--trunk` and without workspace flags. The spec has no kind field, so older specs still work.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
 Plan chats, PR chats, and plan commands always start on the server.

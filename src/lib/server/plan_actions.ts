@@ -11,6 +11,7 @@ import {
   type SpawnProcessResult,
   type SpawnTargetProcessResult,
 } from '$tim/launch/spawn_process.js';
+import type { ProjectKind } from '$tim/db/project.js';
 import { buildProjectChatArgs } from '$tim/launch/launch_request.js';
 
 export type {
@@ -71,6 +72,14 @@ export function buildPrChatPrompt(
 export function buildTrunkChatPrompt(initialPrompt?: string): string {
   return buildChatPrompt(
     'This chat is about the current project and runs in a workspace on the trunk branch. Use the repository context as needed for the user’s request.',
+    initialPrompt
+  );
+}
+
+/** The first message of a chat in the directory of a directory project, which has no Git repository. */
+export function buildProjectDirectoryChatPrompt(initialPrompt?: string): string {
+  return buildChatPrompt(
+    'This chat is about the current project and runs in the project directory. The project has no Git repository. Use the files in this directory as needed for the user’s request.',
     initialPrompt
   );
 }
@@ -251,6 +260,8 @@ export interface ProjectChatLaunch {
   title?: string;
   /** Run on the head branch of this pull request. Without it, the chat runs on trunk. */
   pullRequest?: { number: number; headBranch: string } | null;
+  /** A `directory` project chat runs in `cwd` with no trunk or workspace setup. */
+  projectKind?: ProjectKind | null;
 }
 
 /**

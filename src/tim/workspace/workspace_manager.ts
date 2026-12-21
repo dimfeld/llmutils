@@ -21,6 +21,7 @@ import { getDatabase } from '../db/database.js';
 import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { recordWorkspace, setWorkspaceIssues, type WorkspaceType } from '../db/workspace.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { assertLocationSupportsGit } from '../projects/git_support.js';
 import { buildDescriptionFromPlan } from '../display_utils.js';
 import { readPlanFile } from '../plans.js';
 import { findPrimaryWorkspaceForRepository } from './workspace_info.js';
@@ -1100,6 +1101,9 @@ export async function createWorkspace(
     baseBranchSource?: 'plan' | 'basePlan' | 'parent';
   }
 ): Promise<Workspace | null> {
+  // A directory project has no Git repository to clone. Check before any directory or DB work.
+  await assertLocationSupportsGit(mainRepoRoot, 'workspace creation');
+
   // Check if workspace creation is enabled in the config
   if (!config.workspaceCreation) {
     log('Workspace creation not enabled in config');

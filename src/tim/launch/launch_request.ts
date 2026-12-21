@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod/v4';
 
-import { getProject } from '../db/project.js';
+import { getProject, type ProjectKind } from '../db/project.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
 import { expandLeadingTilde } from './paths.js';
 import { spawnDetachedTimProcess, type SpawnDetachedTimProcess } from './spawn_process.js';
@@ -14,7 +14,11 @@ import { spawnDetachedTimProcess, type SpawnDetachedTimProcess } from './spawn_p
 export const CHAT_LAUNCH_EXECUTORS = ['claude', 'codex', 'claude-code', 'codex-cli'] as const;
 
 export const chatLaunchTargetSchema = z.discriminatedUnion('type', [
-  /** A trunk chat in the primary workspace of the project with this repository ID. */
+  /**
+   * A project chat in the primary workspace of the project with this repository ID: a trunk chat
+   * for a repository project, and a chat in the project directory for a directory project. The
+   * host finds the kind in its own database.
+   */
   z.object({ type: z.literal('project'), repositoryId: z.string().min(1) }),
   /** A chat in this directory, with no workspace setup. */
   z.object({ type: z.literal('directory'), path: z.string().min(1) }),
@@ -51,13 +55,24 @@ export interface ProjectChatArgsInput {
   title?: string;
   /** Run on the head branch of this pull request. Without it, the chat runs on trunk. */
   pullRequest?: { number: number; headBranch: string } | null;
+  /**
+   * The kind of the project. A `directory` project has no Git repository, so its chat runs in the
+   * current directory (the project directory) with no trunk or workspace setup. Absent or null is
+   * a repository project.
+   */
+  projectKind?: ProjectKind | null;
 }
 
-/** Build the `tim chat` argv for a project chat (trunk, or the branch of a pull request). */
+/**
+ * Build the `tim chat` argv for a project chat: trunk, the branch of a pull request, or the
+ * directory of a directory project.
+ */
 export function buildProjectChatArgs(input: ProjectChatArgsInput): string[] {
-  const { chatId, executor, model, prompt, title, pullRequest } = input;
+  const { chatId, executor, model, prompt, title, pullRequest, projectKind } = input;
   const args = ['chat', prompt, '--executor', executor];
-  if (pullRequest) {
+  if (projectKind === 'directory') {
+    // No workspace flags: the chat runs in its cwd.
+  } else if (pullRequest) {
     args.push(
       '--auto-workspace',
       '--branch',
@@ -75,10 +90,16 @@ export function buildProjectChatArgs(input: ProjectChatArgsInput): string[] {
   return args;
 }
 
-/** Build the `tim` argv for a launch spec. The argv comes only from known fields. */
-export function buildChatLaunchArgs(spec: ChatLaunchSpec): string[] {
+/**
+ * Build the `tim` argv for a launch spec. The argv comes only from known fields. `projectKind` is
+ * the kind of the project of a project target on this host.
+ */
+export function buildChatLaunchArgs(
+  spec: ChatLaunchSpec,
+  projectKind?: ProjectKind | null
+): string[] {
   if (spec.target.type === 'project') {
-    return buildProjectChatArgs(spec);
+    return buildProjectChatArgs({ ...spec, projectKind });
   }
   const args = ['chat', spec.prompt, '--executor', spec.executor, '--project-chat-id', spec.chatId];
   if (spec.model !== undefined) args.push('--model', spec.model);
@@ -95,8 +116,23 @@ export class LaunchError extends Error {
   }
 }
 
+export interface ResolvedLaunchTarget {
+  /** The directory where the launch runs. */
+  cwd: string;
+  /** The kind of the project on this host, for a project target. Null for a directory target. */
+  projectKind: ProjectKind | null;
+}
+
 /** Find the directory on this machine where the launch runs. Throws `LaunchError` when there is none. */
 export function resolveLaunchCwd(spec: ChatLaunchSpec, db: Database): string {
+  return resolveLaunchTarget(spec, db).cwd;
+}
+
+/**
+ * Find the directory on this machine where the launch runs, and the kind of its project. Throws
+ * `LaunchError` when there is none.
+ */
+export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): ResolvedLaunchTarget {
   const target = spec.target;
   if (target.type === 'project') {
     const project = getProject(db, target.repositoryId);
@@ -109,7 +145,7 @@ export function resolveLaunchCwd(spec: ChatLaunchSpec, db: Database): string {
         `Project ${target.repositoryId} has no primary workspace on this host.`
       );
     }
-    return workspacePath;
+    return { cwd: workspacePath, projectKind: project.kind };
   }
 
   const directory = expandLeadingTilde(target.path.trim());
@@ -128,7 +164,7 @@ export function resolveLaunchCwd(spec: ChatLaunchSpec, db: Database): string {
   if (!stat.isDirectory()) {
     throw new LaunchError(`The path is not a directory: ${directory}`);
   }
-  return path.resolve(directory);
+  return { cwd: path.resolve(directory), projectKind: null };
 }
 
 export interface ExecuteLaunchOptions {
@@ -168,15 +204,16 @@ export async function executeLaunch(
   }
   const spec = parsed.data;
 
-  let cwd: string;
+  let resolved: ResolvedLaunchTarget;
   try {
-    cwd = resolveLaunchCwd(spec, db);
+    resolved = resolveLaunchTarget(spec, db);
   } catch (err) {
     if (err instanceof LaunchError) {
       return { success: false, error: err.message };
     }
     throw err;
   }
+  const { cwd, projectKind } = resolved;
 
   const spawn = options.spawn ?? spawnDetachedTimProcess;
   const result = await spawn({
@@ -185,7 +222,7 @@ export async function executeLaunch(
         ? `project chat ${spec.chatId}`
         : `directory chat ${spec.chatId}`,
     planId: null,
-    args: buildChatLaunchArgs(spec),
+    args: buildChatLaunchArgs(spec, projectKind),
     cwd,
     logPrefix: options.logPrefix,
   });

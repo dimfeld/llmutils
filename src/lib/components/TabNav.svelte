@@ -2,14 +2,21 @@
   import { page } from '$app/state';
   import { projectUrl } from '$lib/stores/project.svelte.js';
   import { tabsForProject } from '$lib/utils/tab_navigation.js';
+  import type { ProjectKind } from '$tim/db/project.js';
 
   let {
     projectId,
+    projectKind = null,
     showSessionsAttentionDot = false,
     showInboxDot = false,
-  }: { projectId: string; showSessionsAttentionDot?: boolean; showInboxDot?: boolean } = $props();
+  }: {
+    projectId: string;
+    projectKind?: ProjectKind | null;
+    showSessionsAttentionDot?: boolean;
+    showInboxDot?: boolean;
+  } = $props();
 
-  let tabs = $derived(tabsForProject(projectId));
+  let tabs = $derived(tabsForProject(projectId, projectKind));
 
   let pathname = $derived(page.url.pathname);
 

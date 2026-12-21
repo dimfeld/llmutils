@@ -39,7 +39,7 @@
     return map;
   });
 
-  let actionablePrs = $derived(await getActionablePrs({ projectId }));
+  let actionablePrs = $derived(data.showPrs ? await getActionablePrs({ projectId }) : []);
 
   // The comparison of the stored results can need Git work, so the page does not wait for this query.
   let epicsQuery = $derived(getEpicsReadyForProof({ projectId }));
@@ -121,7 +121,7 @@
       }
       if (eventName !== 'pr:updated') return;
       if (!shouldRefreshProjectPrs(event, projectId)) return;
-      getActionablePrs({ projectId }).refresh();
+      if (data.showPrs) getActionablePrs({ projectId }).refresh();
       epicsQuery.refresh();
     });
   });

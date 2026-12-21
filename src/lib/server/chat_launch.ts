@@ -15,6 +15,7 @@ import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
 
 import {
   buildDirectoryChatPrompt,
+  buildProjectDirectoryChatPrompt,
   buildTrunkChatPrompt,
   spawnProjectChatProcess,
 } from './plan_actions.js';
@@ -26,7 +27,10 @@ export type ChatLaunchExecutor = (typeof CHAT_LAUNCH_EXECUTORS)[number];
 export interface LaunchChatRequest {
   /** The host to start the chat on. Null or omitted means the server host. */
   hostId?: string | null;
-  /** Start a trunk chat of this server project. Exactly one of `projectId` and `directory`. */
+  /**
+   * Start a chat of this server project: a trunk chat, or a chat in the project directory for a
+   * directory project. Exactly one of `projectId` and `directory`.
+   */
   projectId?: number;
   /** Start a chat without a project in this directory on the host. */
   directory?: string;
@@ -123,14 +127,22 @@ export async function launchChat(
     if (!project) {
       throw new ChatLaunchError(`Project ${request.projectId} does not exist.`, 400);
     }
-    const prompt = buildTrunkChatPrompt(request.initialPrompt);
+    // A directory project has no Git repository: its chat runs in the project directory, with no
+    // trunk setup. A runner host finds the kind in its own database.
+    const isDirectoryProject = project.kind === 'directory';
+    const prompt = isDirectoryProject
+      ? buildProjectDirectoryChatPrompt(request.initialPrompt)
+      : buildTrunkChatPrompt(request.initialPrompt);
 
     if (resolved.kind === 'server') {
       const cwd = getPrimaryWorkspacePath(deps.db, project.id);
       if (!cwd) {
         throw new ChatLaunchError('Project has no primary workspace', 400);
       }
-      const result = await spawnProjectChatProcess({ ...common, cwd, prompt }, deps.spawn);
+      const result = await spawnProjectChatProcess(
+        { ...common, cwd, prompt, projectKind: project.kind },
+        deps.spawn
+      );
       if (!result.success) {
         throw new ChatLaunchError(result.error, 500);
       }

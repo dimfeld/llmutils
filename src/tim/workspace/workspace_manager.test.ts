@@ -92,7 +92,9 @@ describe('createWorkspace', () => {
 
     // Create a mock main repo root within the temp directory
     mainRepoRoot = path.join(testTempDir, 'main-repo');
-    await fs.mkdir(mainRepoRoot, { recursive: true });
+    // A repository marker, so that the project of mainRepoRoot is a repository project and not a
+    // directory project, which refuses workspace creation.
+    await fs.mkdir(path.join(mainRepoRoot, '.git'), { recursive: true });
 
     // Reset all mocks
     vi.clearAllMocks();

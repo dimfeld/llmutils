@@ -272,6 +272,49 @@ describe('chat launch service', () => {
       expect(serverSpawn).not.toHaveBeenCalled();
     });
 
+    test('a directory project chat runs in the project directory without trunk setup', async () => {
+      const project = getOrCreateProject(db, 'local__notes', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+
+      const result = await launchChat(
+        { executor: 'claude', projectId: project.id, initialPrompt: 'Sort my notes' },
+        deps()
+      );
+      expect(serverSpawn).toHaveBeenCalledTimes(1);
+      const call = serverSpawn.mock.calls[0][0];
+      expect(call.cwd).toBe(tempDir);
+      expect(call.args).toEqual([
+        'chat',
+        expect.stringContaining('runs in the project directory'),
+        '--executor',
+        'claude',
+        '--project-chat-id',
+        result.chatId,
+        '--no-terminal-input',
+      ]);
+      expect(call.args[1]).not.toContain('trunk');
+      expect(call.args[1]).toContain('Sort my notes');
+    });
+
+    test('a directory project without a primary workspace is refused', async () => {
+      const project = getOrCreateProject(db, 'local__notes', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      await expect(
+        launchChat({ executor: 'claude', projectId: project.id }, deps())
+      ).rejects.toThrow('Project has no primary workspace');
+      expect(serverSpawn).not.toHaveBeenCalled();
+    });
+
     test('a directory chat runs in the directory and records it as recent', async () => {
       const result = await launchChat(
         { executor: 'claude', hostId: 'server-node', directory: tempDir },

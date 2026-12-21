@@ -563,5 +563,31 @@ describe('handleGlobalShortcuts', () => {
       expect(preservedTab).toBe('inbox');
       expect(event.preventDefault).toHaveBeenCalledOnce();
     });
+
+    test('Ctrl+3 reaches the Inbox tab of a directory project, which has no Shepherd tab', () => {
+      let resolvedSlug: string | undefined;
+      const event = makeKeyEvent('Digit3', { ctrlKey: true });
+      handleGlobalShortcuts(event, {
+        navigateTab(tabIndex) {
+          resolvedSlug = resolveTabSlugForIndex('1', tabIndex, 'directory');
+          return !!resolvedSlug;
+        },
+      });
+      expect(resolvedSlug).toBe('inbox');
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+    });
+
+    test('Ctrl+Shift+2 from the PRs tab to a directory project opens sessions', () => {
+      let preservedTab: string | undefined;
+      const event = makeKeyEvent('Digit2', { ctrlKey: true, shiftKey: true });
+      handleGlobalShortcuts(event, {
+        navigateProject() {
+          preservedTab = resolvePreservedTabForProjectSwitch('prs', 'directory');
+          return true;
+        },
+      });
+      expect(preservedTab).toBe('sessions');
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+    });
   });
 });

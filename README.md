@@ -219,7 +219,7 @@ To see the prompt that a run would use now, run `tim triage-bot prompt` in the r
 
 Session windows hide lifecycle command output and tool calls by default. Use the wrench button to open the message visibility pop-up and change either option. Tim agent tool calls and results always stay visible.
 
-Select **New Chat** in the top bar of any project page, or press **Alt+T** (**Option+T** on macOS), and keep the **This project** mode to start a chat in an auto workspace on the remote trunk branch, with no new branch. Use it to work without a plan, or for project tasks such as rebasing a plan without opening the plan first. Tim does not commit or push for a trunk chat when it ends. From the command line, use `tim chat --trunk`.
+Select **New Chat** in the top bar of any project page, or press **Alt+T** (**Option+T** on macOS), and keep the **This project** mode to start a chat in an auto workspace on the remote trunk branch, with no new branch. In a directory project, this chat runs in the project directory instead (see [Limits of directory projects](#limits-of-directory-projects)). Use it to work without a plan, or for project tasks such as rebasing a plan without opening the plan first. Tim does not commit or push for a trunk chat when it ends. From the command line, use `tim chat --trunk`.
 
 #### Chats on a host and in a directory
 
@@ -317,6 +317,16 @@ tim project relocate my-notes --path /new/location
 ```
 
 `tim project relocate` replaces the project's primary workspace path. It refuses a path that does not exist, a path that another project uses, a repository with a different remote for a project with a remote, and a Git repository for a directory project. It never creates a project. If a project without a remote moves to a repository that now has an origin remote, relocate also converts the project to the remote-based ID, as `tim project create` does. If a project with that ID exists too, relocate refuses and names both projects.
+
+#### Limits of directory projects
+
+A directory project has no Git repository. Thus it does not have these features:
+
+- The Pull Requests, Shepherd, Triage, and Corrections tabs, the Import Issue page, and the PR cards on Active Work. The web interface does not show them, and their URLs go to the Sessions tab of the project.
+- Isolated workspaces. `tim agent`, `tim generate`, `tim chat`, and other commands refuse `--workspace` and `--auto-workspace` in a directory project.
+- Trunk chats. `tim chat --trunk` refuses in a directory project.
+
+A chat that you start with **New Chat** in the **This project** mode runs in the project directory, with no branch or workspace setup. It shows in the Sessions tab of the project.
 
 ### Manage Projects
 

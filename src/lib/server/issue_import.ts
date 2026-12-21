@@ -4,6 +4,7 @@ import {
   type RmprOptions,
 } from '$common/comment_options.js';
 import type { Database } from 'bun:sqlite';
+import { isDirectoryProject } from './directory_project.js';
 import { getGitRepository } from '$common/git.js';
 import {
   getAvailableTrackers,
@@ -783,7 +784,10 @@ export async function getIssueTrackerStatus(
   db: Database,
   projectId: number
 ): Promise<IssueTrackerStatus> {
-  const gitRoot = getPreferredProjectGitRoot(db, projectId);
+  // Import Issue is a Git feature, so a directory project does not have it.
+  const gitRoot = isDirectoryProject(db, projectId)
+    ? null
+    : getPreferredProjectGitRoot(db, projectId);
   if (!gitRoot) {
     return {
       available: false,

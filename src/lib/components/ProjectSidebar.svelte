@@ -11,7 +11,7 @@
     getSidebarOrderedProjects,
     projectUrl,
   } from '$lib/stores/project.svelte.js';
-  import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
+  import { isProjectOnlyTab, tabForProjectKind } from '$lib/utils/tab_navigation.js';
 
   let {
     projects,
@@ -93,7 +93,7 @@
 
       {#each featuredProjects as project (project.id)}
         {@render avatarButton({
-          href: projectUrl(project.id, currentTab),
+          href: projectUrl(project.id, tabForProjectKind(currentTab, project.kind)),
           abbrev: getAbbrev(project),
           color: getColor(project),
           isSelected: selectedProjectId === String(project.id),
@@ -105,7 +105,7 @@
         <div class="my-1 w-6 border-t border-border"></div>
         {#each unfeaturedProjects as project (project.id)}
           {@render avatarButton({
-            href: projectUrl(project.id, currentTab),
+            href: projectUrl(project.id, tabForProjectKind(currentTab, project.kind)),
             abbrev: getAbbrev(project),
             color: getColor(project),
             isSelected: selectedProjectId === String(project.id),
