@@ -44,10 +44,6 @@ export function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResu
     return false;
   }
 
-  if (plan.tasks.length > 0 && plan.taskCounts.done >= plan.taskCounts.total) {
-    return false;
-  }
-
   return true;
 }
 

@@ -50,6 +50,7 @@ import {
   updateWebhookCursor,
 } from '../../tim/db/webhook_log.js';
 import { checkAndMarkParentDone } from '../../tim/plans/parent_cascade.js';
+import { hasOpenFollowUpItems } from '../../tim/plans/plan_state_utils.js';
 import { invertPlanIdToUuidMap, planRowToSchemaInput } from '../../tim/plans_db.js';
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { hasHumanReviewRequest } from './review_requests.js';
@@ -262,7 +263,7 @@ async function autoCompleteMergedLinkedPlans(
       getPlanTagsByUuid(db, planUuid).map((tag) => tag.tag),
       uuidToPlanId
     );
-    if (plan.tasks.length === 0 || !plan.tasks.every((task) => task.done)) {
+    if (hasOpenFollowUpItems(plan)) {
       continue;
     }
 

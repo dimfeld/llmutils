@@ -617,6 +617,32 @@ describe('handleGenerateCommand', () => {
     expect(setPlanStatusByIdSpy).not.toHaveBeenCalled();
   });
 
+  test('does not queue a generated plan whose work is complete', async () => {
+    const planPath = await createStubPlan(118, {
+      title: 'Review Plan',
+      status: 'needs_review',
+      planGeneratedAt: new Date().toISOString(),
+    });
+
+    await expect(
+      handleGenerateCommand(undefined, { plan: planPath, queue: true }, buildCommand())
+    ).rejects.toThrow(
+      'The generated plan cannot enter the automatic queue because its status is needs_review.'
+    );
+    expect(setPlanStatusByIdSpy).not.toHaveBeenCalled();
+  });
+
+  test('queues a planned plan whose legacy tasks are all done', async () => {
+    const planPath = await createStubPlan(117, {
+      title: 'All Done Plan',
+      tasks: [{ title: 'Done', description: 'done', done: true }],
+    });
+
+    await handleGenerateCommand(undefined, { plan: planPath, queue: true }, buildCommand());
+
+    expect(setPlanStatusByIdSpy).toHaveBeenCalledWith(117, 'queued', tempDir);
+  });
+
   test('queues only planned pending or in-progress children of a generated epic', async () => {
     const plannedAt = new Date().toISOString();
     const epicPath = await createStubPlan(120, { title: 'Epic', epic: true });

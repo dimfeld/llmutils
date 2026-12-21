@@ -309,20 +309,26 @@
   );
   let planAttentionState = $derived(planAttentionQuery?.current ?? null);
 
+  // Work-complete and terminal display statuses. Task done counts do not decide eligibility.
+  const RUN_AGENT_INELIGIBLE_STATUSES = new Set([
+    'needs_review',
+    'review_deferred',
+    'reviewed',
+    'done',
+    'cancelled',
+    'deferred',
+    'recently_done',
+  ]);
+
   let showRunAgent = $derived.by(() => {
     // "Run Agent" starts the plan on the server machine, so it is not offered for a session
     // that ran on another host.
     if (session.hostId != null) return false;
-    if (!planAttentionState || !taskCounts) return false;
+    if (!planAttentionState) return false;
     return (
       planAttentionState.runnable &&
-      (taskCounts.total === 0 || taskCounts.done < taskCounts.total) &&
-      planAttentionState.displayStatus !== 'needs_review' &&
-      planAttentionState.displayStatus !== 'review_deferred' &&
-      planAttentionState.displayStatus !== 'done' &&
-      planAttentionState.displayStatus !== 'cancelled' &&
-      planAttentionState.displayStatus !== 'deferred' &&
-      planAttentionState.displayStatus !== 'recently_done'
+      !planAttentionState.epic &&
+      !RUN_AGENT_INELIGIBLE_STATUSES.has(planAttentionState.displayStatus)
     );
   });
 

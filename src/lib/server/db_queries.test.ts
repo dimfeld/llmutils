@@ -2702,7 +2702,7 @@ describe('computeCanUpdateDocs', () => {
     ).toBe(false);
   });
 
-  test('returns false for taskless epics even when finish work would otherwise be needed', () => {
+  test('returns false for epics with no follow-up items even when finish work would otherwise be needed', () => {
     expect(
       computeCanUpdateDocs(
         makeFinishExecutorPlan({
@@ -2717,5 +2717,24 @@ describe('computeCanUpdateDocs', () => {
         }
       )
     ).toBe(false);
+  });
+
+  const doneItem = { id: 1, taskIndex: 0, title: 'Done', description: '', done: true };
+  const openItem = { id: 2, taskIndex: 1, title: 'Open', description: '', done: false };
+
+  test('returns false for epics whose follow-up items are all done', () => {
+    expect(
+      computeCanUpdateDocs(makeFinishExecutorPlan({ epic: true, tasks: [doneItem] }), {
+        updateDocsMode: 'after-completion',
+      })
+    ).toBe(false);
+  });
+
+  test('returns true for epics with an open follow-up item when finish work is needed', () => {
+    expect(
+      computeCanUpdateDocs(makeFinishExecutorPlan({ epic: true, tasks: [doneItem, openItem] }), {
+        updateDocsMode: 'after-completion',
+      })
+    ).toBe(true);
   });
 });

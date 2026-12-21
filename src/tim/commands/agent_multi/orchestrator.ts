@@ -30,11 +30,6 @@ export type SelectionValidationIssue =
       planId: number;
     }
   | {
-      type: 'no_remaining_tasks';
-      planUuid: string;
-      planId: number;
-    }
-  | {
       type: 'unfinished_external_dependency';
       planUuid: string;
       planId: number;
@@ -212,9 +207,6 @@ export function validateSelection(
     }
     if (!plan.planned && plan.simple !== true) {
       issues.push({ type: 'not_runnable', planUuid: plan.uuid, planId: plan.planId });
-    }
-    if (!hasIneligibleStatus && plan.taskCount > 0 && plan.taskCount <= plan.doneTaskCount) {
-      issues.push({ type: 'no_remaining_tasks', planUuid: plan.uuid, planId: plan.planId });
     }
     if (options.epicUuid && !planBelongsToEpic(plan, options.epicUuid)) {
       issues.push({
@@ -687,9 +679,7 @@ function formatValidationIssue(issue: SelectionValidationIssue): string {
     case 'ineligible_status':
       return `Plan ${issue.planId} is not eligible for agent-multi because status is ${issue.status}`;
     case 'not_runnable':
-      return `Plan ${issue.planId} is not eligible for agent-multi because it is not planned and not simple`;
-    case 'no_remaining_tasks':
-      return `Plan ${issue.planId} is not eligible for agent-multi because it has no remaining tasks`;
+      return `Plan ${issue.planId} is not eligible for agent-multi because it is not planned`;
     case 'unfinished_external_dependency':
       return `Plan ${issue.planId} depends on unfinished external plan ${
         issue.dependencyPlanId ?? issue.dependencyUuid

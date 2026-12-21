@@ -170,21 +170,18 @@ describe('finish command', () => {
     });
   });
 
-  test('isPlanReadyToFinish allows done and needs_review, and completed in_progress plans', () => {
+  test('isPlanReadyToFinish follows the status and open follow-up items, not task done flags', () => {
     expect(isPlanReadyToFinish({ status: 'done', tasks: [] } as any)).toBe(true);
     expect(isPlanReadyToFinish({ status: 'needs_review', tasks: [] } as any)).toBe(true);
-    expect(
-      isPlanReadyToFinish({
-        status: 'in_progress',
-        tasks: [{ done: true }],
-      } as any)
-    ).toBe(true);
-    expect(
-      isPlanReadyToFinish({
-        status: 'in_progress',
-        tasks: [{ done: false }],
-      } as any)
-    ).toBe(false);
+    expect(isPlanReadyToFinish({ status: 'needs_review', tasks: [{ done: true }] } as any)).toBe(
+      true
+    );
+    expect(isPlanReadyToFinish({ status: 'in_progress', tasks: [{ done: true }] } as any)).toBe(
+      false
+    );
+    expect(isPlanReadyToFinish({ status: 'needs_review', tasks: [{ done: false }] } as any)).toBe(
+      false
+    );
   });
 
   test('runs docs and lessons when both are still pending', async () => {
@@ -263,7 +260,7 @@ describe('finish command', () => {
     );
   });
 
-  test('taskless epics always take the direct finish path', async () => {
+  test('epics with no follow-up items always take the direct finish path', async () => {
     resolvePlanFromDbSpy.mockResolvedValue({
       plan: {
         ...basePlan,
@@ -289,6 +286,45 @@ describe('finish command', () => {
       }),
       { cwdForIdentity: '/repo' }
     );
+  });
+
+  test('epics with only done follow-up items take the direct finish path', async () => {
+    resolvePlanFromDbSpy.mockResolvedValue({
+      plan: {
+        ...basePlan,
+        status: 'in_progress',
+        epic: true,
+        tasks: [{ title: 'done item', description: 'done', done: true }],
+      },
+      planPath: '/repo/.tim/plans/314.plan.md',
+    } as any);
+
+    await handleFinishCommand('314', {}, buildCommand());
+
+    expect(runWithHeadlessAdapterIfEnabledSpy).not.toHaveBeenCalled();
+    expect(runUpdateDocsSpy).not.toHaveBeenCalled();
+    expect(writePlanFileSpy).toHaveBeenCalledWith(
+      '/repo/.tim/plans/314.plan.md',
+      expect.objectContaining({ status: 'in_progress', epic: true }),
+      { cwdForIdentity: '/repo' }
+    );
+  });
+
+  test('rejects epics with an open follow-up item', async () => {
+    resolvePlanFromDbSpy.mockResolvedValue({
+      plan: {
+        ...basePlan,
+        status: 'needs_review',
+        epic: true,
+        tasks: [{ title: 'open item', description: 'open', done: false }],
+      },
+      planPath: '/repo/.tim/plans/314.plan.md',
+    } as any);
+
+    await expect(handleFinishCommand('314', {}, buildCommand())).rejects.toThrow(
+      'Plan 314 has open follow-up items.'
+    );
+    expect(writePlanFileSpy).not.toHaveBeenCalled();
   });
 
   test('only runs missing steps and performs workspace round-trip when workspace execution is requested', async () => {
@@ -340,7 +376,7 @@ describe('finish command', () => {
     );
   });
 
-  test('rejects in_progress plans with incomplete tasks', async () => {
+  test('rejects in_progress plans with open follow-up items', async () => {
     resolvePlanFromDbSpy.mockResolvedValue({
       plan: {
         ...basePlan,
@@ -354,11 +390,11 @@ describe('finish command', () => {
     } as any);
 
     await expect(handleFinishCommand('314', {}, buildCommand())).rejects.toThrow(
-      'Plan 314 is not ready to finish.'
+      'Plan 314 has open follow-up items.'
     );
   });
 
-  test('accepts in_progress plans with all tasks complete', async () => {
+  test('rejects in_progress plans with all tasks done and points to tim mark-complete', async () => {
     resolvePlanFromDbSpy.mockResolvedValue({
       plan: {
         ...basePlan,
@@ -371,13 +407,29 @@ describe('finish command', () => {
       planPath: '/repo/.tim/plans/314.plan.md',
     } as any);
 
-    await handleFinishCommand('314', {}, buildCommand());
-
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({ status: 'in_progress' }),
-      { cwdForIdentity: '/repo' }
+    await expect(handleFinishCommand('314', {}, buildCommand())).rejects.toThrow(
+      'tim mark-complete 314'
     );
+    expect(writePlanFileSpy).not.toHaveBeenCalled();
+  });
+
+  test('rejects needs_review plans with an open follow-up item', async () => {
+    resolvePlanFromDbSpy.mockResolvedValue({
+      plan: {
+        ...basePlan,
+        status: 'needs_review',
+        tasks: [
+          { title: 'done1', description: 'd1', done: true },
+          { title: 'open', description: 'o', done: false },
+        ],
+      },
+      planPath: '/repo/.tim/plans/314.plan.md',
+    } as any);
+
+    await expect(handleFinishCommand('314', {}, buildCommand())).rejects.toThrow(
+      'Plan 314 has open follow-up items.'
+    );
+    expect(writePlanFileSpy).not.toHaveBeenCalled();
   });
 
   test('throws when no plan argument is provided', async () => {
@@ -687,11 +739,20 @@ describe('finish command', () => {
       expect(isPlanReadyToFinish({ status: 'in_progress', tasks: [] } as any)).toBe(false);
     });
 
-    test('accepts taskless epics regardless of status', () => {
+    test('accepts epics with no open follow-up items regardless of status', () => {
       expect(isPlanReadyToFinish({ status: 'pending', epic: true, tasks: [] } as any)).toBe(true);
       expect(isPlanReadyToFinish({ status: 'in_progress', epic: true, tasks: [] } as any)).toBe(
         true
       );
+      expect(
+        isPlanReadyToFinish({ status: 'in_progress', epic: true, tasks: [{ done: true }] } as any)
+      ).toBe(true);
+    });
+
+    test('rejects epics with an open follow-up item', () => {
+      expect(
+        isPlanReadyToFinish({ status: 'needs_review', epic: true, tasks: [{ done: false }] } as any)
+      ).toBe(false);
     });
   });
 });

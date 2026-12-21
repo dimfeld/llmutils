@@ -53,7 +53,7 @@ import { resolveProjectContext, withPlanAutoSync } from '../plan_materialize.js'
 import { collectIssueDocuments, hasLinearIssueReferences } from './generate_issue_docs.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../reference_artifacts.js';
-import { isPlanPlanned, isPlanRunnable } from '../plans/plan_state_utils.js';
+import { isPlanPlanned, isPlanRunnable, isWorkComplete } from '../plans/plan_state_utils.js';
 
 interface GenerateCommandOptions {
   plan?: number;
@@ -474,6 +474,10 @@ export async function handleGenerateCommand(
       }
     } else if (!isPlanRunnable(generatedPlan.plan)) {
       throw new Error('Only a generated plan that is planned can enter the automatic queue.');
+    } else if (isWorkComplete(generatedPlan.plan)) {
+      throw new Error(
+        `The generated plan cannot enter the automatic queue because its status is ${generatedPlan.plan.status}.`
+      );
     }
     const queuedPlanIds: number[] = [];
     for (const plan of plansToQueue) {

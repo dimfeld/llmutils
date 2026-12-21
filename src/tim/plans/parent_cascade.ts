@@ -12,8 +12,12 @@ import {
 import type { PlanSchema } from '../planSchema.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
 import { writePlanFile } from '../plans.js';
-import { findNextActionableItem } from './find_next.js';
-import { getCompletionStatus, isWorkCompleteStatus, type PlanStatus } from './plan_state_utils.js';
+import {
+  getCompletionStatus,
+  hasOpenFollowUpItems,
+  isWorkCompleteStatus,
+  type PlanStatus,
+} from './plan_state_utils.js';
 import { getProjectUuidForId, writePlanListAdd, writePlanSetStatus } from '../sync/write_router.js';
 
 type ParentCascadeOptions = {
@@ -60,7 +64,9 @@ function getParentCascadeStatus(
     !parentPlan.epic ||
     childStatuses.length === 0 ||
     !childStatuses.every((status) => isWorkCompleteStatus(status)) ||
-    findNextActionableItem(parentPlan) !== null
+    // The parent is blocked only by its own open follow-up items. Done items, or no items at
+    // all, do not block the cascade.
+    hasOpenFollowUpItems(parentPlan)
   ) {
     return undefined;
   }

@@ -145,6 +145,25 @@ describe('review issue remote actions', () => {
     expect(tasks[1]?.revision).toBe(1);
   });
 
+  test('convertReviewIssueToTask keeps the status of a cancelled plan', async () => {
+    seedPlan({
+      uuid: '00000000-0000-4000-8000-000000000257',
+      planId: 257,
+      status: 'cancelled',
+      reviewIssues: [makeIssue('critical', 'testing', 'Missing regression coverage')],
+    });
+
+    await invokeCommand(convertReviewIssueToTask, {
+      planUuid: '00000000-0000-4000-8000-000000000257',
+      issueIndex: 0,
+    });
+
+    expect(getPlanByUuid(currentDb, '00000000-0000-4000-8000-000000000257')?.status).toBe(
+      'cancelled'
+    );
+    expect(getPlanTasksByUuid(currentDb, '00000000-0000-4000-8000-000000000257')).toHaveLength(1);
+  });
+
   test('convertReviewIssueToTask removes only one duplicate review issue', async () => {
     const issue = makeIssue('major', 'bug', 'Duplicated issue', 'src/duplicate.ts', 7);
     seedPlan({

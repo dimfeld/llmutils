@@ -70,7 +70,7 @@ Use `--dry-run` to inspect the files before writing them.
 
 In the web interface, open a project's Settings page, enter a **Concurrent Plans** limit, and enable **Automatic Plan Execution**. The web server starts queued plans when their dependencies are complete. The setting applies only to that project.
 
-Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued plans that are planned or simple and have unfinished work. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
+Queue a plan after generation with `tim generate <id> --queue`, or queue an existing plan with `tim set <id> --status queued`. The scheduler starts queued non-epic plans that are runnable (planned or simple). Task done counts do not matter. Queuing refuses epics, plans in a work-complete status, and plans that are not planned or simple. It uses separate workspaces and counts live agent sessions against the project limit. The machine on which you save the enabled setting runs the queue. A run that exits without completing its plan moves the plan to `needs_attention`.
 
 Set `generate.queueWhenDone: true` in the project config to queue generated plans by default. You can still use `--queue` to queue a plan when this setting is off.
 
@@ -461,7 +461,7 @@ Run `tim boardflow-kb run-pending` to check the queue and start the agent from t
 Webhook ingestion updates the local PR cache by default and may also update linked plan statuses:
 linked plans move from `needs_review` to `reviewed` when a PR becomes ready or gets a review request,
 but only when all linked PRs are ready and every open linked PR has a requested human reviewer (bot reviewers such as `*[bot]` and `Copilot` do not count). Draft conversions move
-`reviewed` plans back to `needs_review`, and merged PRs can mark fully finished linked plans `done`.
+`reviewed` plans back to `needs_review`, and merged PRs mark linked `needs_review`, `review_deferred`, or `reviewed` plans `done` when they have no open follow-up items.
 Set this in the global config (`~/.config/tim/config.yml`) to keep webhook PR cache updates but disable
 those automatic plan status changes:
 
@@ -703,7 +703,7 @@ The main workflow is:
 
 6. **Finish**
 
-   Use **Finish** on a `needs_review` plan to run any configured documentation or lessons-learned finalization and then move the plan to `done`. Under the hood this launches `tim update-docs` when executor work is needed; if no executor work is needed, the web UI can mark it done immediately.
+   Use **Finish** on a `needs_review` plan with no open follow-up items to run any configured documentation or lessons-learned finalization and then move the plan to `done`. A plan with open follow-up items cannot be finished; adding a follow-up item to a completed plan moves it back to `in_progress`. An epic with no open follow-up items can be finished directly in any status. `tim finish` uses the same rules; run `tim mark-complete <id>` first when the plan is still `in_progress`. Under the hood this launches `tim update-docs` when executor work is needed; if no executor work is needed, the web UI can mark it done immediately.
 
 The **Active** tab is the fastest place to work once a project is set up. It surfaces plans waiting for input, completed agents that need review, actionable PRs, running sessions, and ready plans with inline **Run Agent** controls.
 
@@ -1176,7 +1176,9 @@ item done or remove it first. When no item is open, the command sets the configu
 completion status (`planAutocompleteStatus`, `needs_review` by default), updates the
 plan's changed files, and runs the parent cascade. If the plan already has a complete
 status, the command makes no change. When you mark the last open item done with
-`tim follow-up done`, tim also completes the plan in the same way.
+`tim follow-up done`, tim also completes the plan in the same way. Adding a follow-up
+item to a plan in `needs_review`, `review_deferred`, `reviewed`, or `done` moves it
+back to `in_progress`. Cancelled and deferred plans keep their status.
 
 Adding a follow-up item clears the plan's `structuralReviewAt` marker. This marker
 records that the standalone structural review pass already ran for the plan at its

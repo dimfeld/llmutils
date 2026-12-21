@@ -37,7 +37,7 @@ describe('run children eligibility helpers', () => {
     expect(isFinishedStatus('deferred')).toBe(false);
   });
 
-  test('isAgentEligibleChild accepts active children with incomplete tasks', () => {
+  test('isAgentEligibleChild accepts active runnable children', () => {
     expect(isAgentEligibleChild(child('active'))).toBe(true);
   });
 
@@ -48,8 +48,12 @@ describe('run children eligibility helpers', () => {
     }
   );
 
-  test('isAgentEligibleChild rejects children with no incomplete tasks', () => {
-    expect(isAgentEligibleChild(child('complete', { taskCount: 2, doneTaskCount: 2 }))).toBe(false);
+  test('isAgentEligibleChild accepts a planned child whose legacy tasks are all done', () => {
+    expect(
+      isAgentEligibleChild(
+        child('all-done', { status: 'in_progress', taskCount: 2, doneTaskCount: 2 })
+      )
+    ).toBe(true);
   });
 
   test('isAgentEligibleChild accepts runnable taskless children', () => {

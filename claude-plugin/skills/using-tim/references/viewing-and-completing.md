@@ -84,6 +84,8 @@ tim mark-complete 123
 
 The command refuses while the plan has open follow-up items. Mark them done or remove them (`tim follow-up remove 123 --title "..."`) first. The command sets the configured completion status (`needs_review` by default), updates the changed files, and runs the parent cascade.
 
+Adding a follow-up item (`tim follow-up add`) to a plan in `needs_review`, `review_deferred`, `reviewed`, or `done` moves it back to `in_progress`. Cancelled and deferred plans keep their status. `tim finish 123` accepts a `needs_review` or `done` plan with no open follow-up items, or an epic with no open follow-up items.
+
 For manual status changes, use `tim set`:
 
 ```bash

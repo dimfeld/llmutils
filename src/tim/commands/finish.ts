@@ -9,6 +9,7 @@ import { resolveRepoRoot } from '../plan_repo_root.js';
 import type { PlanSchema } from '../planSchema.js';
 import { writePlanFile } from '../plans.js';
 import { materializePlan } from '../plan_materialize.js';
+import { hasOpenFollowUpItems, isEpicWithoutOpenFollowUpItems } from '../plans/plan_state_utils.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runUpdateDocs } from './update-docs.js';
 import { runUpdateLessons } from './update-lessons.js';
@@ -41,10 +42,6 @@ export interface FinishCommandOptions {
   applyLessons?: boolean;
 }
 
-function isTasklessEpic(plan: Pick<PlanSchema, 'epic' | 'tasks'>): boolean {
-  return plan.epic === true && plan.tasks.length === 0;
-}
-
 export function getFinishRequirements(
   plan: Pick<PlanSchema, 'docsUpdatedAt' | 'lessonsAppliedAt'>,
   config: Pick<TimConfig, 'updateDocs'>,
@@ -62,18 +59,36 @@ export function getFinishRequirements(
   };
 }
 
-export function isPlanReadyToFinish(plan: Pick<PlanSchema, 'status' | 'tasks' | 'epic'>): boolean {
-  if (isTasklessEpic(plan)) {
-    return true;
+/**
+ * Returns why a plan cannot be finished, or null when it is ready.
+ * An epic with no open follow-up items is always ready. Other plans must be in needs_review or done
+ * and have no open follow-up items.
+ */
+export function getFinishBlockReason(
+  plan: Pick<PlanSchema, 'id' | 'status' | 'tasks' | 'epic'>
+): string | null {
+  if (isEpicWithoutOpenFollowUpItems(plan)) {
+    return null;
+  }
+
+  if (hasOpenFollowUpItems(plan)) {
+    return `Plan ${plan.id} has open follow-up items. Mark them done before you finish the plan.`;
   }
 
   if (plan.status === 'needs_review' || plan.status === 'done') {
-    return true;
+    return null;
   }
 
   return (
-    plan.status === 'in_progress' && plan.tasks.length > 0 && plan.tasks.every((task) => task.done)
+    `Plan ${plan.id} is not ready to finish. Expected status needs_review or done ` +
+    `(current status: ${plan.status ?? 'pending'}). Run \`tim mark-complete ${plan.id}\` to mark the work complete.`
   );
+}
+
+export function isPlanReadyToFinish(
+  plan: Pick<PlanSchema, 'id' | 'status' | 'tasks' | 'epic'>
+): boolean {
+  return getFinishBlockReason(plan) === null;
 }
 
 async function persistPlan(
@@ -100,15 +115,14 @@ export async function handleFinishCommand(
   const resolvedPlan = await resolvePlanByNumericId(planId, repoRoot);
   const plan = resolvedPlan.plan;
 
-  if (!isPlanReadyToFinish(plan)) {
-    throw new Error(
-      `Plan ${plan.id ?? planId} is not ready to finish. Expected status needs_review, done, or in_progress with all tasks complete.`
-    );
+  const blockReason = getFinishBlockReason(plan);
+  if (blockReason) {
+    throw new Error(blockReason);
   }
 
   const requirements = getFinishRequirements(plan, config, options);
   const initialPlanPath = resolvedPlan.planPath ?? null;
-  const directFinish = isTasklessEpic(plan) || !requirements.needsExecutor;
+  const directFinish = isEpicWithoutOpenFollowUpItems(plan) || !requirements.needsExecutor;
 
   if (directFinish) {
     await persistPlan(plan, initialPlanPath, repoRoot);

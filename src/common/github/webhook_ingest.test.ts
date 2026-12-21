@@ -1649,6 +1649,111 @@ describe('common/github/webhook_ingest', () => {
     }
   );
 
+  test('ingestWebhookEvents completes a merged plan with no follow-up items and cascades its epic parent', async () => {
+    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const epicUuid = '00000000-0000-4000-8000-0000000000a0';
+    const doneSiblingUuid = '00000000-0000-4000-8000-0000000000a1';
+    const childUuid = '00000000-0000-4000-8000-0000000000a2';
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: epicUuid,
+      planId: 100,
+      title: 'Epic',
+      filename: '100.plan.md',
+      status: 'in_progress',
+      epic: true,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: doneSiblingUuid,
+      planId: 101,
+      title: 'Done sibling',
+      filename: '101.plan.md',
+      status: 'done',
+      parentUuid: epicUuid,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: childUuid,
+      planId: 102,
+      title: 'Taskless child',
+      branch: 'feature/taskless-child',
+      filename: '102.plan.md',
+      status: 'needs_review',
+      parentUuid: epicUuid,
+    });
+
+    enqueuePullRequestEvent({
+      id: 100,
+      deliveryId: 'delivery-taskless-merged',
+      action: 'closed',
+      prNumber: 100,
+      title: 'Taskless PR',
+      state: 'closed',
+      draft: false,
+      mergedAt: '2026-03-30T12:00:00.000Z',
+      headRef: 'feature/taskless-child',
+      receivedAt: '2026-03-30T12:00:00.000Z',
+    });
+    mocks.fetchAndUpdatePrMergeableStatus.mockResolvedValue(undefined);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const result = await ingestWebhookEvents(db);
+    logSpy.mockRestore();
+
+    expect(result.errors).toEqual([]);
+    expect(getPlanByUuid(db, childUuid)?.status).toBe('done');
+    expect(getPlanByUuid(db, epicUuid)?.status).toBe('done');
+  });
+
+  test('ingestWebhookEvents does not complete a merged plan with an open follow-up item', async () => {
+    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const epicUuid = '00000000-0000-4000-8000-0000000000b0';
+    const childUuid = '00000000-0000-4000-8000-0000000000b1';
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: epicUuid,
+      planId: 110,
+      title: 'Epic',
+      filename: '110.plan.md',
+      status: 'in_progress',
+      epic: true,
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: childUuid,
+      planId: 111,
+      title: 'Child with open item',
+      branch: 'feature/open-item',
+      filename: '111.plan.md',
+      status: 'reviewed',
+      parentUuid: epicUuid,
+      tasks: [
+        { title: 'Done item', description: 'Done', done: true },
+        { title: 'Open item', description: 'Open', done: false },
+      ],
+    });
+
+    enqueuePullRequestEvent({
+      id: 110,
+      deliveryId: 'delivery-open-item-merged',
+      action: 'closed',
+      prNumber: 110,
+      title: 'Open item PR',
+      state: 'closed',
+      draft: false,
+      mergedAt: '2026-03-30T12:00:00.000Z',
+      headRef: 'feature/open-item',
+      receivedAt: '2026-03-30T12:00:00.000Z',
+    });
+    mocks.fetchAndUpdatePrMergeableStatus.mockResolvedValue(undefined);
+
+    const result = await ingestWebhookEvents(db);
+    const operations = db
+      .prepare("SELECT operation_type FROM sync_operation WHERE operation_type = 'plan.set_scalar'")
+      .all();
+
+    expect(result.errors).toEqual([]);
+    expect(getPlanByUuid(db, childUuid)?.status).toBe('reviewed');
+    expect(getPlanByUuid(db, epicUuid)?.status).toBe('in_progress');
+    expect(operations).toEqual([]);
+  });
+
   test('ingestWebhookEvents completes the merged plan through a plan operation', async () => {
     const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
     const planInput = {

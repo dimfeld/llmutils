@@ -29,7 +29,7 @@ function plan(planId: number, overrides: Partial<AgentMultiPlan> = {}): AgentMul
 }
 
 describe('automatic plan selection', () => {
-  test('selects queued plans with unfinished tasks and complete dependencies', () => {
+  test('selects queued runnable plans with complete dependencies', () => {
     const plans = [
       plan(1, { status: 'done' }),
       plan(2, { dependencies: ['1'] }),
@@ -62,7 +62,7 @@ describe('automatic plan selection', () => {
     ).toEqual([3, 4]);
   });
 
-  test('selects planned taskless plans and excludes taskless stubs and completed tasks', () => {
+  test('selects runnable plans regardless of task done counts and excludes stubs', () => {
     const plans = [
       plan(1, { taskCount: 0, planned: true }),
       plan(2, { taskCount: 0, planned: false }),
@@ -71,7 +71,7 @@ describe('automatic plan selection', () => {
     ];
 
     expect(selectQueuedPlans(plans, new Set(), new Set()).map(({ planId }) => planId)).toEqual([
-      1, 3,
+      1, 3, 4,
     ]);
   });
 

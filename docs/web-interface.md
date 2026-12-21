@@ -563,7 +563,7 @@ The management commands return `{ projectId, displayName, name, description, ori
 - **Abbreviation** (string, max 4 chars): Custom abbreviation for the project avatar in collapsed sidebar mode. Overrides the auto-generated abbreviation from `getProjectAbbreviation()`. Setting to empty string clears the override.
 - **Color** (enum from `PROJECT_COLOR_PALETTE`): Custom avatar background color for collapsed sidebar mode. Overrides the auto-generated color from `getProjectColor()`. Setting to empty string clears the override.
 - **Branch Prefix** (string, max 20 chars): Prefix for auto-generated branch names (e.g. `di/`). Overrides the config file `branchPrefix` value for this project. If the prefix doesn't end with `/`, `-`, or `_`, a `/` is automatically appended.
-- **Automatic Plan Execution** (`autoRun` object): Enables execution of queued plans for this project and stores a required positive `maxConcurrent` limit and the ID of the machine that runs the queue (`runnerNodeId`). This is the `nodeId` of the machine whose web server saved the enabled setting. If the `nodeId` of that machine changes, the queue stops without an error. Its web service starts plans that are planned or simple and have unfinished work, after their dependencies complete and counts the running plan sessions in the session manager (on all hosts, also host offline sessions) against the limit.
+- **Automatic Plan Execution** (`autoRun` object): Enables execution of queued plans for this project and stores a required positive `maxConcurrent` limit and the ID of the machine that runs the queue (`runnerNodeId`). This is the `nodeId` of the machine whose web server saved the enabled setting. If the `nodeId` of that machine changes, the queue stops without an error. Its web service starts queued non-epic plans that are runnable (planned or simple), after their dependencies complete. Task done counts do not matter. The service counts the running plan sessions in the session manager (on all hosts, also host offline sessions) against the limit.
 - **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The preparation runs on the machine that ran the agent. See `pr_draft_preparation` in [the database guide](database.md).
 
 ### Hosts Page
@@ -1139,7 +1139,8 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 
 - **Generate**: For plans that are not planned yet — spawns `tim generate` to flesh out the plan. It is the primary action for these plans
 - **Re-plan**: For planned plans — an item in the Actions menu that spawns `tim generate` again. The generate prompt then tells the planner to check the plan against the current code and update it
-- **Run Agent**: For runnable plans (planned or simple) with unfinished work — spawns `tim agent` to execute the plan
+- **Run Agent**: For runnable plans (planned or simple) whose status is not work-complete — spawns `tim agent` to execute the plan
+- **Finish**: For `needs_review` plans with no open follow-up items, and for epics with no open follow-up items in any status — sets the plan to `done`. A `done` plan with no open follow-up items can also run Update Docs from the Actions menu when docs or lessons are still pending
 - **Chat**: For any plan regardless of status — spawns `tim chat` with an executor selection dialog
 - **Rebase**: For plans with a branch — spawns `tim rebase` to update the branch onto the latest trunk
 - **Merge to Main**: For completed plans in trunk-based projects — spawns `tim merge` to squash the branch, push it as the new trunk, and set the plan to `done`
@@ -1148,12 +1149,13 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 
 - **Generate** (`isPlanEligibleForGenerate`): The status is not `done`, `needs_review`, `review_deferred`, `reviewed`, `cancelled`, or `deferred`. A plan with tasks or a planned plan is eligible (re-planning).
 - **Re-plan** (`PlanDetail.svelte`): The plan is planned, the status is eligible for Generate, and the Finish action is not shown.
-- **Agent** (`isPlanEligibleForAgent`): Plan is runnable (`EnrichedPlan.runnable`: planned or simple) and is not `done`, `needs_review`, `reviewed`, or `cancelled`. If the plan has tasks, at least one must be incomplete (not all done).
+- **Agent** (`isPlanEligibleForAgent`): Plan is runnable (`EnrichedPlan.runnable`: planned or simple) and its status is not work-complete (`done`, `needs_review`, `review_deferred`, `reviewed`, `cancelled`) or `deferred`. Task done counts do not matter: a planned `in_progress` plan whose tasks are all done can still run, and the agent marks it complete with `tim mark-complete`. Run Children, agent-multi, and the session page Run Agent button use the same rule.
+- **Finish** (`finishPlanQuick`, `startUpdateDocs`): The plan is in `needs_review` or `done` and has no open follow-up items, or it is an epic with no open follow-up items (any status). Open follow-up items block Finish.
 - **Action buttons** (`PlanDetail.svelte`): A planned plan shows Run Agent and no Generate. A plan that is not planned and not simple shows only Generate. A simple plan that is not planned shows Generate and Run Agent. A plan is planned when `planGeneratedAt` is set or it has tasks (`isPlanPlanned` in `src/tim/plans/plan_state_utils.ts`). Components get `planned` and `runnable` from the server and do not import the helpers.
 - **Chat** (`isPlanEligibleForChat`): Any existing plan is eligible, including plans in terminal statuses (done, cancelled, deferred).
 - **Rebase** (`isPlanEligibleForRebase`): Plan status must be `in_progress`, `needs_review`, `reviewed`, or `done` (states where a branch is expected to exist).
 - **Merge to Main** (`isPlanEligibleForMerge` in `src/lib/utils/merge_eligibility.ts`, used by the server and the client): The project has `developmentWorkflow: trunk-based`, the plan status is `needs_review`, `reviewed`, or `done`, and the plan is not an epic.
-- **Queue Plan**: When project automatic execution is enabled, pending non-epic plans with complete dependencies can be queued. A plan that is not runnable (not planned and not simple) prompts for confirmation and is marked simple when queued. A planned plan is queued without a change to `simple`.
+- **Queue Plan**: When project automatic execution is enabled, pending non-epic plans with complete dependencies can be queued. Task done counts do not matter. The metadata editor refuses to set `queued` for an epic, a plan in a work-complete status, or a plan that is not planned or simple. A plan that is not runnable (not planned and not simple) prompts for confirmation and is marked simple when queued. A planned plan is queued without a change to `simple`.
 
 ### Executor Selection Dialog
 
@@ -1175,8 +1177,9 @@ The dialog closes immediately when the user selects a choice. The page shows the
 
 - **Not planned, not simple (stub plan, non-terminal)**: Generate is the only launch button. Run Agent is not offered.
 - **Not planned, simple (non-terminal)**: Generate and Run Agent are both shown. The plan can run now, or you can plan it first.
-- **Planned, with unfinished work or no tasks (non-terminal)**: Run Agent is shown and Generate is not. The Actions menu has **Re-plan**.
-- **All tasks complete OR terminal status**: Standalone "Chat" button (violet themed)
+- **Planned (non-terminal, not work-complete)**: Run Agent is shown and Generate is not. The Actions menu has **Re-plan**.
+- **`needs_review` with no open follow-up items, or an epic with no open follow-up items**: Finish (or Update Docs when finish work is pending) is the primary action.
+- **Work-complete or terminal status**: Standalone "Chat" button (violet themed)
 
 **Duplicate prevention**: Both actions share command-agnostic duplicate detection — only one plan-scoped session (generate, agent, chat, review, or any other command publishing a `planUuid` in session info) can be active per plan at a time. All identity checks use the plan UUID (not numeric planId) for cross-project safety. Three layers of protection:
 

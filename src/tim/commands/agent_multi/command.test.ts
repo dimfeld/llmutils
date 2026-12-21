@@ -376,6 +376,39 @@ describe('agent-multi command', () => {
     expect(mocks.updateHeadlessSessionInfo).not.toHaveBeenCalled();
   });
 
+  test('accepts a planned plan whose legacy tasks are all done', async () => {
+    mocks.getAgentMultiPlansForProject.mockReturnValue([
+      makeAgentPlan({
+        uuid: 'root-101',
+        planId: 101,
+        parentUuid: undefined,
+        status: 'in_progress',
+        taskCount: 2,
+        doneTaskCount: 2,
+      }),
+    ]);
+
+    await handleAgentMultiCommand([101], { maxParallel: 1 }, {});
+
+    expect(mocks.runWithHeadlessAdapterIfEnabled).toHaveBeenCalled();
+  });
+
+  test('refuses an unplanned plan that is not simple', async () => {
+    mocks.getAgentMultiPlansForProject.mockReturnValue([
+      makeAgentPlan({
+        uuid: 'root-101',
+        planId: 101,
+        parentUuid: undefined,
+        taskCount: 0,
+        planned: false,
+      }),
+    ]);
+
+    await expect(handleAgentMultiCommand([101], { maxParallel: 1 }, {})).rejects.toThrow(
+      'Plan 101 is not eligible for agent-multi because it is not planned'
+    );
+  });
+
   test('keeps the orchestrator headless session non-interactive even without --non-interactive', async () => {
     mocks.getAgentMultiPlansForProject.mockReturnValue([makeAgentPlan({ uuid: 'child-101' })]);
 

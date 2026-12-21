@@ -119,10 +119,10 @@ describe('tim set command', () => {
     expect(updatedPlan.updatedAt).toBeDefined();
   });
 
-  test('queues only plans with unfinished tasks', async () => {
+  test('queues only runnable plans', async () => {
     await createTestPlan(11);
     await expect(handleSetCommand(11, { status: 'queued' }, globalOpts)).rejects.toThrow(
-      'planned or simple'
+      'Plan 11 cannot be queued: it is not planned or simple.'
     );
 
     await createTestPlan(12, {
@@ -144,18 +144,33 @@ describe('tim set command', () => {
     expect((await resolvePlanByNumericId(14, tempDir)).plan.status).toBe('queued');
   });
 
-  test('refuses to queue an unplanned stub or a plan with all tasks done', async () => {
+  test('refuses to queue an unplanned stub, an epic, or a work-complete plan', async () => {
     await createTestPlan(15);
     await expect(handleSetCommand(15, { status: 'queued' }, globalOpts)).rejects.toThrow(
-      'planned or simple'
+      'it is not planned or simple'
     );
 
+    await createTestPlan(18, { epic: true, planGeneratedAt: '2026-12-21T10:00:00.000Z' });
+    await expect(handleSetCommand(18, { status: 'queued' }, globalOpts)).rejects.toThrow(
+      'Plan 18 cannot be queued: it is an epic.'
+    );
+
+    await createTestPlan(19, {
+      status: 'needs_review',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    await expect(handleSetCommand(19, { status: 'queued' }, globalOpts)).rejects.toThrow(
+      'Plan 19 cannot be queued: its status is needs_review.'
+    );
+    expect((await resolvePlanByNumericId(19, tempDir)).plan.status).toBe('needs_review');
+  });
+
+  test('queues a planned plan whose legacy tasks are all done', async () => {
     await createTestPlan(16, {
       tasks: [{ title: 'Done', description: '', done: true }],
     });
-    await expect(handleSetCommand(16, { status: 'queued' }, globalOpts)).rejects.toThrow(
-      'planned or simple'
-    );
+    await handleSetCommand(16, { status: 'queued' }, globalOpts);
+    expect((await resolvePlanByNumericId(16, tempDir)).plan.status).toBe('queued');
   });
 
   test('planned flags are written through the plan write path and can be cleared', async () => {

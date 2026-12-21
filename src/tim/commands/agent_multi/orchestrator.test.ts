@@ -502,19 +502,12 @@ describe('agent-multi orchestrator', () => {
     }
   });
 
-  test('rejects plans with no remaining tasks', () => {
-    const plans = [createPlan(1, { taskCount: 2, doneTaskCount: 2 })];
+  test('accepts a planned plan whose legacy tasks are all done', () => {
+    const result = validateSelection([
+      createPlan(1, { status: 'in_progress', planned: true, taskCount: 2, doneTaskCount: 2 }),
+    ]);
 
-    const result = validateSelection(plans);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.issues).toContainEqual({
-        type: 'no_remaining_tasks',
-        planUuid: 'plan-1',
-        planId: 1,
-      });
-    }
+    expect(result.ok).toBe(true);
   });
 
   test('allows a taskless planned plan', () => {
@@ -538,6 +531,9 @@ describe('agent-multi orchestrator', () => {
         planUuid: 'plan-1',
         planId: 1,
       });
+      expect(result.message).toBe(
+        'Plan 1 is not eligible for agent-multi because it is not planned'
+      );
     }
   });
 
@@ -597,7 +593,7 @@ describe('agent-multi orchestrator', () => {
     expect(result.ok).toBe(true);
   });
 
-  test('does not duplicate no_remaining_tasks for status-ineligible plans', () => {
+  test('reports only the status issue for a work-complete plan with all tasks done', () => {
     const plans = [createPlan(1, { status: 'done', taskCount: 2, doneTaskCount: 2 })];
 
     const result = validateSelection(plans);

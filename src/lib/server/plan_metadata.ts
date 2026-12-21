@@ -11,7 +11,11 @@ import {
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { getProjectById, reserveNextPlanIdForProject, type Project } from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
-import { isPlanRowRunnable, isRunnableFromParts } from '$tim/plans/plan_state_utils.js';
+import {
+  isPlanRowRunnable,
+  isRunnableFromParts,
+  isWorkCompleteStatus,
+} from '$tim/plans/plan_state_utils.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import {
   getMaterializedPlanPath,
@@ -536,25 +540,20 @@ export async function updatePlanMetadataFromWeb(
     projectAlreadyValidated: true,
   });
   if (normalized.status === 'queued') {
-    const taskCounts = db
-      .prepare(
-        'SELECT COUNT(*) AS total, SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS unfinished FROM plan_task WHERE plan_uuid = ?'
-      )
-      .get(syncedPlan.uuid) as { total: number; unfinished: number | null };
+    if (syncedPlan.epic) {
+      fail('validation_failed', 'An epic cannot be queued', 'status');
+    }
+    if (isWorkCompleteStatus(syncedPlan.status)) {
+      fail('validation_failed', `A plan in status ${syncedPlan.status} cannot be queued`, 'status');
+    }
     if (
-      syncedPlan.epic ||
       !isRunnableFromParts(
         syncedPlan.plan_generated_at,
-        taskCounts.total,
+        countPlanTasks(db, syncedPlan.uuid),
         normalized.simple ?? syncedPlan.simple === 1
-      ) ||
-      (taskCounts.total > 0 && (taskCounts.unfinished ?? 0) === 0)
+      )
     ) {
-      fail(
-        'validation_failed',
-        'Only a plan that is planned or simple and has unfinished work can be queued',
-        'status'
-      );
+      fail('validation_failed', 'Only a plan that is planned or simple can be queued', 'status');
     }
   }
   const touchedParentPlanIds =
@@ -751,6 +750,13 @@ export async function updatePlanMetadataFromWeb(
   return { planUuid: syncedPlan.uuid };
 }
 
+function countPlanTasks(db: Database, planUuid: string): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS total FROM plan_task WHERE plan_uuid = ?')
+    .get(planUuid) as { total: number };
+  return row.total;
+}
+
 export async function queuePlanForAutoRun(
   db: Database,
   input: QueuePlanForAutoRunInput
@@ -765,16 +771,7 @@ export async function queuePlanForAutoRun(
     fail('validation_failed', 'Only pending non-epic plans can be queued', 'status');
   }
 
-  const taskCounts = db
-    .prepare(
-      'SELECT COUNT(*) AS total, SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS unfinished FROM plan_task WHERE plan_uuid = ?'
-    )
-    .get(plan.uuid) as { total: number; unfinished: number | null };
-  const hasUnfinishedTasks = (taskCounts.unfinished ?? 0) > 0;
-  if (taskCounts.total > 0 && !hasUnfinishedTasks) {
-    fail('validation_failed', 'This plan has no unfinished tasks', 'status');
-  }
-  const runnable = isPlanRowRunnable(plan, taskCounts.total);
+  const runnable = isPlanRowRunnable(plan, countPlanTasks(db, plan.uuid));
 
   return updatePlanMetadataFromWeb(db, {
     projectId: input.projectId,

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe('agent plan eligibility', () => {
-  test('requires a runnable plan while allowing planned and simple taskless plans', async () => {
+  test('uses runnable and status, not task done counts', async () => {
     const projectId = getOrCreateProject(db, 'plan-launch-eligibility').id;
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'launch-stub',
@@ -41,12 +41,22 @@ describe('agent plan eligibility', () => {
       uuid: 'launch-complete',
       planId: 4,
       title: 'All tasks done',
+      status: 'in_progress',
       tasks: [{ title: 'Complete', description: 'Already done', done: true }],
+    });
+
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'launch-needs-review',
+      planId: 5,
+      title: 'Needs review',
+      status: 'needs_review',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
     });
 
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-stub'))).toBe(false);
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-planned'))).toBe(true);
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-simple'))).toBe(true);
-    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-complete'))).toBe(false);
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-complete'))).toBe(true);
+    expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-needs-review'))).toBe(false);
   });
 });

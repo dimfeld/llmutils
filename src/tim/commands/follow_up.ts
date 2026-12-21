@@ -11,6 +11,7 @@ import { resolveRepoRoot } from '../plan_repo_root.js';
 import { resolvePlanByNumericId, resolvePlanByUuid, writePlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { setTaskDone } from '../plans/mark_done.js';
+import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
 import { resolveWritablePath } from '../plans/resolve_writable_path.js';
 import { clearStructuralReviewMarkerForTaskAdd } from '../plans/review_follow_up_title.js';
 import { findTaskByTitle } from '../utils/task_operations.js';
@@ -67,11 +68,20 @@ export async function handleFollowUpAddCommand(
       title: newItem.title,
       reviewFollowUp: options.review,
     });
+    // A new open item means the work is not complete. Reopen a completed plan, but keep
+    // cancelled and deferred plans as they are.
+    const reopened = isReopenableCompletedStatus(target.plan.status);
+    if (reopened) {
+      target.plan.status = 'in_progress';
+    }
     target.plan.updatedAt = new Date().toISOString();
 
     await writePlanFile(planPath, target.plan, { cwdForIdentity: repoRoot, context });
 
     log(chalk.green(`✓ Added follow-up item "${newItem.title}" to plan ${target.plan.id}`));
+    if (reopened) {
+      log(chalk.yellow(`Plan ${target.plan.id} reopened to in_progress.`));
+    }
   });
 }
 

@@ -162,6 +162,27 @@ export function isWorkCompleteStatus(status: string | null | undefined): boolean
   );
 }
 
+/** Any plan-like value with follow-up items (stored in the `tasks` array). */
+type FollowUpItemsSource = { tasks?: ReadonlyArray<{ done?: boolean }> };
+
+/**
+ * Returns whether the plan has at least one follow-up item that is not done.
+ * A plan with no items has no open follow-up items.
+ */
+export function hasOpenFollowUpItems(plan: FollowUpItemsSource): boolean {
+  return (plan.tasks ?? []).some((task) => task.done !== true);
+}
+
+/**
+ * Returns whether the plan is an epic with no open follow-up items of its own.
+ * Such an epic has no implementation work and can be finished directly.
+ */
+export function isEpicWithoutOpenFollowUpItems(
+  plan: FollowUpItemsSource & { epic?: boolean }
+): boolean {
+  return plan.epic === true && !hasOpenFollowUpItems(plan);
+}
+
 /**
  * Statuses representing auto-completed work that should be reopened to
  * 'in_progress' when new unfinished work (a new child dependency, or a newly

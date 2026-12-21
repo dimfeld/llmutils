@@ -52,6 +52,7 @@ import {
 } from '$tim/headless.js';
 import { createTaskFromReviewThread } from '$tim/commands/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
+import { isReopenableCompletedStatus } from '$tim/plans/plan_state_utils.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
 import {
   getLinkedPlansByPrUrl,
@@ -131,7 +132,7 @@ export const convertThreadToTask = command(
       plan,
       {
         ...currentPlan,
-        status: plan.status === 'in_progress' ? currentPlan.status : 'in_progress',
+        status: isReopenableCompletedStatus(plan.status) ? 'in_progress' : currentPlan.status,
         tasks: [
           ...(currentPlan.tasks ?? []),
           {

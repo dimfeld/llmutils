@@ -10,6 +10,7 @@ import {
 } from '$lib/server/plan_batch_write.js';
 import { createTaskFromIssue } from '$tim/commands/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
+import { isReopenableCompletedStatus } from '$tim/plans/plan_state_utils.js';
 import { getReviewById, getReviewIssues, type ReviewIssueRow } from '$tim/db/review.js';
 import { getLinkedPlansByPrUrl } from '$tim/db/pr_status.js';
 import type { PlanSchema } from '$tim/planSchema.js';
@@ -118,7 +119,7 @@ export const convertReviewIssueToTask = command(
     const currentPlan = loadPlanSchemaFromRow(db, plan);
     const nextPlan = {
       ...currentPlan,
-      status: plan.status === 'in_progress' ? currentPlan.status : 'in_progress',
+      status: isReopenableCompletedStatus(plan.status) ? 'in_progress' : currentPlan.status,
       reviewIssues: nextReviewIssues.length > 0 ? nextReviewIssues : undefined,
       tasks: [
         ...(currentPlan.tasks ?? []),
@@ -169,7 +170,7 @@ export const convertAllReviewIssuesToTasks = command(planUuidSchema, async ({ pl
   const currentPlan = loadPlanSchemaFromRow(db, plan);
   const nextPlan = {
     ...currentPlan,
-    status: plan.status === 'in_progress' ? currentPlan.status : 'in_progress',
+    status: isReopenableCompletedStatus(plan.status) ? 'in_progress' : currentPlan.status,
     reviewIssues: remainingIssues.length > 0 ? remainingIssues : undefined,
     tasks: [
       ...(currentPlan.tasks ?? []),
@@ -288,7 +289,7 @@ export const addReviewIssueToPlanTask = command(
       plan,
       {
         ...currentPlan,
-        status: plan.status === 'in_progress' ? currentPlan.status : 'in_progress',
+        status: isReopenableCompletedStatus(plan.status) ? 'in_progress' : currentPlan.status,
         tasks: [
           ...(currentPlan.tasks ?? []),
           {

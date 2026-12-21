@@ -111,19 +111,14 @@
   ]);
 
   let isIneligible = $derived(INELIGIBLE_STATUSES.has(plan.displayStatus));
-  let hasTasks = $derived(plan.tasks.length > 0);
-  let isTasklessEpic = $derived(plan.epic && !hasTasks);
-  let hasIncompleteTasks = $derived(plan.taskCounts.done < plan.taskCounts.total);
+  // Follow-up items are stored as tasks. Done items, or no items, do not block completion.
+  let hasOpenFollowUps = $derived(plan.taskCounts.done < plan.taskCounts.total);
+  let isEpicWithoutOpenFollowUps = $derived(plan.epic && !hasOpenFollowUps);
   let tasksOpen = $derived(plan.taskCounts.done < plan.taskCounts.total);
   let isBlocked = $derived(plan.displayStatus === 'blocked');
   let isSimplePlan = $derived(plan.simple === true);
   let isPending = $derived(plan.displayStatus === 'pending');
-  let canQueuePlan = $derived(
-    autoRunEnabled &&
-      !plan.epic &&
-      plan.status === 'pending' &&
-      (plan.taskCounts.total === 0 || plan.taskCounts.done < plan.taskCounts.total)
-  );
+  let canQueuePlan = $derived(autoRunEnabled && !plan.epic && plan.status === 'pending');
 
   function isVisiblePrStatus(status: Pick<PrStatusRow, 'state' | 'merged_at'>): boolean {
     return status.state !== 'closed' || status.merged_at !== null;
@@ -146,23 +141,24 @@
   );
 
   let actionConfig = $derived.by(() => {
-    // needs_review plans and taskless epics: show "Finish" as primary button
+    // needs_review plans and epics with no open follow-up items: show "Finish" as primary button.
+    // A plan with open follow-up items cannot be finished.
     // If finish executor work is needed (docs or lessons not yet applied), show "Update Docs" instead
-    let showFinish = plan.displayStatus === 'needs_review' || isTasklessEpic;
-    let showUpdateDocs =
-      plan.displayStatus === 'needs_review' && plan.canUpdateDocs && !isTasklessEpic;
+    let isFinishableReview = plan.displayStatus === 'needs_review' && !hasOpenFollowUps;
+    let showFinish = isFinishableReview || isEpicWithoutOpenFollowUps;
+    let showUpdateDocs = isFinishableReview && plan.canUpdateDocs && !isEpicWithoutOpenFollowUps;
 
-    // Plans with incomplete tasks: show single "Run Agent" button
-    let showAgentOnly =
-      plan.planned &&
-      (plan.taskCounts.total === 0 || hasIncompleteTasks) &&
-      !isIneligible &&
-      !showFinish;
+    // Planned plans that are not work-complete: show single "Run Agent" button
+    let showAgentOnly = plan.planned && !isIneligible && !showFinish;
     let showGenerate = !plan.planned && !isIneligible && !showFinish;
 
     // done plans with pending doc updates: show "Update Docs" in dropdown
     // Use raw status (not displayStatus) since recently-done plans render as 'recently_done'
-    let showUpdateDocsInDropdown = !isTasklessEpic && plan.status === 'done' && plan.canUpdateDocs;
+    let showUpdateDocsInDropdown =
+      !isEpicWithoutOpenFollowUps &&
+      !hasOpenFollowUps &&
+      plan.status === 'done' &&
+      plan.canUpdateDocs;
 
     const chatItem: ActionItem = {
       label: 'Chat',
@@ -1087,7 +1083,11 @@
     errorMessage = null;
     successMessage = null;
     try {
-      if (!(plan.status === 'needs_review' || plan.status === 'done') || isTasklessEpic) {
+      if (
+        !(plan.status === 'needs_review' || plan.status === 'done') ||
+        hasOpenFollowUps ||
+        isEpicWithoutOpenFollowUps
+      ) {
         throw new Error('Plan is not eligible for doc updates');
       }
       const result = await startUpdateDocs({ planUuid: actionPlanUuid });

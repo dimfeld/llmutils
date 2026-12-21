@@ -57,11 +57,7 @@ export function isFinishedStatus(status: string): boolean {
 }
 
 export function isAgentEligibleChild(child: RunChildrenPlanChild): boolean {
-  return (
-    !INELIGIBLE_STATUSES.has(child.status) &&
-    (child.planned || child.simple) &&
-    (child.taskCount === 0 || child.doneTaskCount < child.taskCount)
-  );
+  return !INELIGIBLE_STATUSES.has(child.status) && (child.planned || child.simple);
 }
 
 export function buildSelectionGraph<T extends RunChildrenPlanChild>(

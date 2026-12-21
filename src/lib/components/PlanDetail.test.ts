@@ -575,7 +575,7 @@ describe('PlanDetail', () => {
     expect(body.match(/PR (draft|ready|merged)/g)).toHaveLength(3);
   });
 
-  test('shows Finish for a taskless epic outside needs_review', () => {
+  test('shows Finish for an epic with no follow-up items outside needs_review', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
         plan: makePlanDetail({
@@ -592,6 +592,115 @@ describe('PlanDetail', () => {
 
     expect(body).toContain('Finish');
     expect(body).not.toContain('<div data-testid="action-config"><button>Generate</button>');
+  });
+
+  test('shows Finish for an epic whose follow-up items are all done', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'in_progress',
+          displayStatus: 'in_progress',
+          epic: true,
+          tasks: [{ id: 1, taskIndex: 0, title: 'Done item', description: '', done: true }],
+          taskCounts: { done: 1, total: 1 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Finish');
+  });
+
+  test('does not show Finish for an epic with an open follow-up item', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'in_progress',
+          displayStatus: 'in_progress',
+          epic: true,
+          tasks: [
+            { id: 1, taskIndex: 0, title: 'Done item', description: '', done: true },
+            { id: 2, taskIndex: 1, title: 'Open item', description: '', done: false },
+          ],
+          taskCounts: { done: 1, total: 2 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).not.toContain('Finish');
+  });
+
+  test('does not show Finish or Update Docs for a needs_review plan with an open follow-up item', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'needs_review',
+          displayStatus: 'needs_review',
+          canUpdateDocs: true,
+          tasks: [{ id: 2, taskIndex: 1, title: 'Open item', description: '', done: false }],
+          taskCounts: { done: 0, total: 1 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).not.toContain('Finish');
+    expect(getButtonLabels(body)).not.toContain('Update Docs');
+  });
+
+  test('shows Run Agent for an in_progress planned plan whose legacy tasks are all done', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'in_progress',
+          displayStatus: 'in_progress',
+          tasks: [{ id: 1, taskIndex: 0, title: 'Done item', description: '', done: true }],
+          taskCounts: { done: 1, total: 1 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Run Agent');
+  });
+
+  test('offers Queue Plan for pending planned plans regardless of task done counts', () => {
+    const taskless = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'pending',
+          displayStatus: 'ready',
+          planGeneratedAt: '2026-12-21T10:00:00.000Z',
+          tasks: [],
+          taskCounts: { done: 0, total: 0 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+        autoRunEnabled: true,
+      },
+    });
+    const allDone = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({
+          status: 'pending',
+          displayStatus: 'ready',
+          tasks: [{ id: 1, taskIndex: 0, title: 'Done item', description: '', done: true }],
+          taskCounts: { done: 1, total: 1 },
+          prStatuses: [],
+        }),
+        projectId: '123',
+        autoRunEnabled: true,
+      },
+    });
+
+    expect(getButtonLabels(taskless.body)).toContain('Queue Plan');
+    expect(getButtonLabels(taskless.body)).toContain('Run Agent');
+    expect(getButtonLabels(allDone.body)).toContain('Queue Plan');
   });
 
   test('does not show Update Docs when needs_review but finish work already done', () => {

@@ -7,6 +7,7 @@ import { closeDatabaseForTesting } from '../db/database.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { resolvePlanByNumericId, writePlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
+import { isPlanReadyToFinish } from './finish.js';
 import {
   handleFollowUpAddCommand,
   handleFollowUpDoneCommand,
@@ -105,6 +106,31 @@ describe('follow-up command handlers', () => {
       expect(logOutput()).toContain('Added follow-up item "Add tests" to plan 100');
       expect(logOutput()).not.toContain('index');
     });
+
+    test('reopens a needs_review plan, which then cannot be finished', async () => {
+      await seedPlan([{ title: 'Done', description: '', done: true }], { status: 'needs_review' });
+      expect(isPlanReadyToFinish(await readPlan())).toBe(true);
+
+      await handleFollowUpAddCommand(100, 'Fix review finding', { review: true }, globalOpts);
+
+      const plan = await readPlan();
+      expect(plan.status).toBe('in_progress');
+      expect(isPlanReadyToFinish(plan)).toBe(false);
+      expect(logOutput()).toContain('Plan 100 reopened to in_progress.');
+    });
+
+    test.each(['cancelled', 'deferred'] as const)(
+      'keeps the status of a %s plan',
+      async (status) => {
+        await seedPlan([], { status });
+
+        await handleFollowUpAddCommand(100, 'Late item', {}, globalOpts);
+
+        const plan = await readPlan();
+        expect(plan.tasks).toHaveLength(1);
+        expect(plan.status).toBe(status);
+      }
+    );
 
     test('adds an item with a description', async () => {
       await seedPlan([{ title: 'Existing', description: 'old', done: false }]);

@@ -403,7 +403,7 @@ describe('Parent Plan Completion', () => {
     expect(grandparent.changedFiles).toContain('file1.ts');
   });
 
-  test('does not mark parent as done if parent has unfinished tasks even when all children are complete', async () => {
+  test('does not mark parent as done if parent has an open follow-up item even when all children are complete', async () => {
     const parentPlan: PlanSchema = {
       id: 1,
       title: 'Parent Plan',
@@ -449,6 +449,50 @@ describe('Parent Plan Completion', () => {
     // Parent should still be in_progress because it has an unfinished task
     const parent = await readDbPlan(1);
     expect(parent.status).toBe('in_progress');
+  });
+
+  test('marks an epic parent complete when its own follow-up items are all done', async () => {
+    const parentPlan: PlanSchema = {
+      id: 1,
+      title: 'Parent Plan',
+      goal: 'Parent goal',
+      details: 'Parent details',
+      status: 'in_progress',
+      tasks: [
+        {
+          title: 'Parent Item',
+          description: 'Done follow-up item on the parent',
+          files: [],
+          done: true,
+        },
+      ],
+      epic: true,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeDbBackedPlan(path.join(tasksDir, '1.yaml'), parentPlan);
+
+    const childPlan: PlanSchemaInput = {
+      id: 2,
+      title: 'Child Plan',
+      goal: 'Child goal',
+      details: 'Child details',
+      status: 'in_progress',
+      parent: 1,
+      tasks: [
+        {
+          title: 'Child Task',
+          description: 'Task description',
+          files: [],
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+    await writeDbBackedPlan(path.join(tasksDir, '2.yaml'), childPlan);
+
+    await setTaskDone(2, { title: 'Child Task', commit: false }, tempDir, config);
+
+    const parent = await readDbPlan(1);
+    expect(parent.status).toBe('needs_review');
   });
 
   test('does not mark parent as done if some children are incomplete', async () => {

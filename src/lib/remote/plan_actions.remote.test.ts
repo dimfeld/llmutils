@@ -489,18 +489,38 @@ describe('plan remote actions', () => {
       expect(spawnAgentProcessMock).not.toHaveBeenCalled();
     });
 
-    test('rejects plans where all tasks are done', async () => {
+    test('starts an in_progress plan whose legacy tasks are all done', async () => {
       seedPlan({
         uuid: 'agent-plan-all-done',
         planId: 2004,
+        status: 'in_progress',
         tasks: [
           { title: 'Task 1', description: 'Done already', done: true },
           { title: 'Task 2', description: 'Also done', done: true },
         ],
       });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      spawnAgentProcessMock.mockResolvedValue({ success: true, planId: 2004 });
+
+      await expect(invokeCommand(startAgent, { planUuid: 'agent-plan-all-done' })).resolves.toEqual(
+        { status: 'started', planId: 2004 }
+      );
+    });
+
+    test('rejects a planned needs_review plan', async () => {
+      seedPlan({
+        uuid: 'agent-plan-needs-review',
+        planId: 2014,
+        status: 'needs_review',
+        planGeneratedAt: '2026-12-21T10:00:00.000Z',
+      });
 
       await expect(
-        invokeCommand(startAgent, { planUuid: 'agent-plan-all-done' })
+        invokeCommand(startAgent, { planUuid: 'agent-plan-needs-review' })
       ).rejects.toMatchObject({
         status: 400,
         body: { message: 'Plan is not eligible for agent' },
@@ -1020,6 +1040,30 @@ describe('plan remote actions', () => {
       await invokeCommand(startAgentMulti, {
         epicPlanUuid: 'multi-epic-planned-child',
         childUuids: ['multi-child-planned'],
+      });
+
+      expect(spawnAgentMultiProcessMock).toHaveBeenCalled();
+    });
+
+    test('accepts a planned in_progress child whose legacy tasks are all done', async () => {
+      seedPlan({ uuid: 'multi-epic-all-done-child', planId: 2209, epic: true });
+      seedPlan({
+        uuid: 'multi-child-all-done',
+        planId: 2210,
+        parentUuid: 'multi-epic-all-done-child',
+        status: 'in_progress',
+        tasks: [{ title: 'Task', description: 'Done', done: true }],
+      });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+      spawnAgentMultiProcessMock.mockResolvedValue({ success: true, planId: 2209 });
+
+      await invokeCommand(startAgentMulti, {
+        epicPlanUuid: 'multi-epic-all-done-child',
+        childUuids: ['multi-child-all-done'],
       });
 
       expect(spawnAgentMultiProcessMock).toHaveBeenCalled();
@@ -2161,6 +2205,23 @@ describe('plan remote actions', () => {
       expect(spawnUpdateDocsProcessMock).not.toHaveBeenCalled();
     });
 
+    test('rejects needs_review plans with an open follow-up item', async () => {
+      seedPlan({
+        uuid: 'finish-plan-open-item',
+        planId: 4007,
+        status: 'needs_review',
+        tasks: [{ title: 'Open item', description: 'open', done: false }],
+      });
+
+      await expect(
+        invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-open-item' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Plan is not eligible for finish' },
+      });
+      expect(spawnUpdateDocsProcessMock).not.toHaveBeenCalled();
+    });
+
     test('returns already_running when an update-docs session exists on the same plan', async () => {
       seedPlan({ uuid: 'finish-plan-running', planId: 4005, status: 'needs_review' });
       currentManager.handleWebSocketConnect('conn-finish-running', () => {});
@@ -2217,6 +2278,60 @@ describe('plan remote actions', () => {
       ).rejects.toMatchObject({
         status: 400,
         body: { message: 'Plan is not eligible for finish' },
+      });
+    });
+
+    test('allows quick finish for an epic whose follow-up items are all done', async () => {
+      seedPlan({
+        uuid: '11111111-1111-4111-8111-111111111111',
+        planId: 5008,
+        status: 'in_progress',
+        epic: true,
+        tasks: [{ title: 'Done item', description: 'done', done: true }],
+      });
+
+      await expect(
+        invokeCommand(finishPlanQuick, { planUuid: '11111111-1111-4111-8111-111111111111' })
+      ).resolves.toEqual({ status: 'done' });
+      expect(getPlanByUuid(currentDb, '11111111-1111-4111-8111-111111111111')?.status).toBe('done');
+    });
+
+    test('rejects quick finish for an epic with an open follow-up item', async () => {
+      seedPlan({
+        uuid: '11111111-1111-4111-8111-111111111112',
+        planId: 5009,
+        status: 'needs_review',
+        epic: true,
+        tasks: [{ title: 'Open item', description: 'open', done: false }],
+      });
+
+      await expect(
+        invokeCommand(finishPlanQuick, { planUuid: '11111111-1111-4111-8111-111111111112' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Plan has open follow-up items' },
+      });
+      expect(getPlanByUuid(currentDb, '11111111-1111-4111-8111-111111111112')?.status).toBe(
+        'needs_review'
+      );
+    });
+
+    test('rejects quick finish for a needs_review plan with an open follow-up item', async () => {
+      seedPlan({
+        uuid: '11111111-1111-4111-8111-111111111113',
+        planId: 5010,
+        status: 'needs_review',
+        tasks: [
+          { title: 'Done item', description: 'done', done: true },
+          { title: 'Open item', description: 'open', done: false },
+        ],
+      });
+
+      await expect(
+        invokeCommand(finishPlanQuick, { planUuid: '11111111-1111-4111-8111-111111111113' })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Plan has open follow-up items' },
       });
     });
 

@@ -11,6 +11,7 @@ import {
 } from '$tim/artifacts/service.js';
 import { getPrStatusByUrls, getPrStatusForPlan } from '$tim/db/pr_status.js';
 import {
+  isEpicWithoutOpenFollowUpItems,
   isPlanRowPlanned,
   isPlanRowRunnable,
   isWorkCompleteStatus,
@@ -604,7 +605,7 @@ export function computeCanUpdateDocs(
   plan: Pick<EnrichedPlan, 'docsUpdatedAt' | 'lessonsAppliedAt' | 'epic' | 'tasks'>,
   finishConfig: FinishConfig
 ): boolean {
-  if (plan.epic && plan.tasks.length === 0) {
+  if (isEpicWithoutOpenFollowUpItems(plan)) {
     return false;
   }
 

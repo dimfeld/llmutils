@@ -665,10 +665,58 @@ describe('updatePlanMetadataFromWeb', () => {
     ]);
   });
 
-  test('rejects queueing a plan without unfinished tasks', async () => {
+  test('rejects queueing a plan that is not planned or simple', async () => {
     await expect(
       updatePlanMetadataFromWeb(db, { projectId, planUuid, status: 'queued' })
-    ).rejects.toMatchObject({ field: 'status' });
+    ).rejects.toMatchObject({
+      field: 'status',
+      message: 'Only a plan that is planned or simple can be queued',
+    });
+  });
+
+  test('allows a planned plan whose legacy tasks are all done to be queued', async () => {
+    const allDoneUuid = '00000000-0000-4000-8000-000000000023';
+    seedPlan({
+      uuid: allDoneUuid,
+      planId: 23,
+      title: 'All tasks done',
+      tasks: [{ title: 'Done', description: 'done', done: true }],
+    });
+
+    await updatePlanMetadataFromWeb(db, { projectId, planUuid: allDoneUuid, status: 'queued' });
+
+    expect(getPlanByUuid(db, allDoneUuid)?.status).toBe('queued');
+  });
+
+  test('rejects queueing a work-complete plan or an epic', async () => {
+    const reviewUuid = '00000000-0000-4000-8000-000000000024';
+    const epicUuid = '00000000-0000-4000-8000-000000000025';
+    seedPlan({
+      uuid: reviewUuid,
+      planId: 24,
+      title: 'Needs review',
+      status: 'needs_review',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    seedPlan({
+      uuid: epicUuid,
+      planId: 25,
+      title: 'Epic',
+      epic: true,
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+
+    await expect(
+      updatePlanMetadataFromWeb(db, { projectId, planUuid: reviewUuid, status: 'queued' })
+    ).rejects.toMatchObject({
+      field: 'status',
+      message: 'A plan in status needs_review cannot be queued',
+    });
+    await expect(
+      updatePlanMetadataFromWeb(db, { projectId, planUuid: epicUuid, status: 'queued' })
+    ).rejects.toMatchObject({ field: 'status', message: 'An epic cannot be queued' });
+    expect(getPlanByUuid(db, reviewUuid)?.status).toBe('needs_review');
+    expect(getPlanByUuid(db, epicUuid)?.status).toBe('pending');
   });
 
   test('allows a planned taskless plan to be queued without making it simple', async () => {
@@ -712,6 +760,42 @@ describe('updatePlanMetadataFromWeb', () => {
       simple: null,
     });
     expect(getPlanByUuid(db, stubUuid)).toMatchObject({ status: 'queued', simple: 1 });
+  });
+
+  test('queuePlanForAutoRun queues a planned plan whose legacy tasks are all done', async () => {
+    const allDoneUuid = '00000000-0000-4000-8000-000000000026';
+    setProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY, { enabled: true, maxConcurrent: 1 });
+    seedPlan({
+      uuid: allDoneUuid,
+      planId: 26,
+      title: 'All tasks done',
+      tasks: [{ title: 'Done', description: 'done', done: true }],
+    });
+
+    await queuePlanForAutoRun(db, { projectId, planUuid: allDoneUuid });
+
+    expect(getPlanByUuid(db, allDoneUuid)).toMatchObject({ status: 'queued', simple: null });
+  });
+
+  test('queuePlanForAutoRun refuses a needs_review plan and an epic', async () => {
+    const reviewUuid = '00000000-0000-4000-8000-000000000027';
+    const epicUuid = '00000000-0000-4000-8000-000000000028';
+    setProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY, { enabled: true, maxConcurrent: 1 });
+    seedPlan({
+      uuid: reviewUuid,
+      planId: 27,
+      title: 'Needs review',
+      status: 'needs_review',
+      planGeneratedAt: '2026-12-21T10:00:00.000Z',
+    });
+    seedPlan({ uuid: epicUuid, planId: 28, title: 'Epic', epic: true });
+
+    await expect(
+      queuePlanForAutoRun(db, { projectId, planUuid: reviewUuid })
+    ).rejects.toMatchObject({ field: 'status' });
+    await expect(queuePlanForAutoRun(db, { projectId, planUuid: epicUuid })).rejects.toMatchObject({
+      field: 'status',
+    });
   });
 
   test('allows all-project route updates but rejects mismatched concrete route projects', async () => {
@@ -869,11 +953,13 @@ describe('updatePlanMetadataFromWeb', () => {
     epic?: boolean;
     dependencyUuids?: string[];
     tags?: string[];
+    tasks?: Array<{ title: string; description: string; done: boolean }>;
   }): void {
     nonSyncedUpsertPlan(db, options.projectId ?? projectId, {
       uuid: options.uuid,
       planId: options.planId,
       title: options.title,
+      tasks: options.tasks,
       goal: options.goal,
       details: options.details,
       status: options.status ?? 'pending',

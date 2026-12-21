@@ -486,7 +486,8 @@ describe('task management integration workflows', () => {
       );
 
       const { plan: afterAdd } = await resolvePlanByNumericId(505, tempDir);
-      expect(afterAdd.status).toBe(status);
+      // A new open item reopens a completed plan; a pending plan keeps its status.
+      expect(afterAdd.status).toBe(status === 'review_deferred' ? 'in_progress' : status);
       expect(afterAdd.tasks).toHaveLength(1);
 
       const removeArgs = removePlanTaskParameters.parse({

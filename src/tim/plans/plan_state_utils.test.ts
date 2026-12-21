@@ -20,6 +20,8 @@ import {
   isRunnableFromParts,
   isPlanRowPlanned,
   isPlanRowRunnable,
+  hasOpenFollowUpItems,
+  isEpicWithoutOpenFollowUpItems,
 } from './plan_state_utils.js';
 import type { PlanSchema } from '../planSchema.js';
 
@@ -382,6 +384,43 @@ describe('plan state utilities', () => {
       for (const status of statuses) {
         expect(isWorkCompleteStatus(status)).toBe(false);
       }
+    });
+  });
+
+  describe('open follow-up items', () => {
+    const doneItem = { title: 'a', description: '', done: true };
+    const openItem = { title: 'b', description: '', done: false };
+
+    test('hasOpenFollowUpItems is false for an empty list', () => {
+      expect(hasOpenFollowUpItems({ tasks: [] })).toBe(false);
+      expect(hasOpenFollowUpItems({})).toBe(false);
+    });
+
+    test('hasOpenFollowUpItems is false when all items are done', () => {
+      expect(hasOpenFollowUpItems({ tasks: [doneItem, doneItem] })).toBe(false);
+    });
+
+    test('hasOpenFollowUpItems is true when one item is open', () => {
+      expect(hasOpenFollowUpItems({ tasks: [doneItem, openItem] })).toBe(true);
+    });
+
+    test('isEpicWithoutOpenFollowUpItems is true for an epic with no items', () => {
+      expect(isEpicWithoutOpenFollowUpItems({ epic: true, tasks: [] })).toBe(true);
+    });
+
+    test('isEpicWithoutOpenFollowUpItems is true for an epic with only done items', () => {
+      expect(isEpicWithoutOpenFollowUpItems({ epic: true, tasks: [doneItem] })).toBe(true);
+    });
+
+    test('isEpicWithoutOpenFollowUpItems is false for an epic with an open item', () => {
+      expect(isEpicWithoutOpenFollowUpItems({ epic: true, tasks: [doneItem, openItem] })).toBe(
+        false
+      );
+    });
+
+    test('isEpicWithoutOpenFollowUpItems is false for a plan that is not an epic', () => {
+      expect(isEpicWithoutOpenFollowUpItems({ epic: false, tasks: [] })).toBe(false);
+      expect(isEpicWithoutOpenFollowUpItems({ tasks: [] })).toBe(false);
     });
   });
 

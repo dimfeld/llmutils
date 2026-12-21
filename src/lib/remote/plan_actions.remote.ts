@@ -52,14 +52,14 @@ import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
 import { validateSelection, type AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
 import { getReviewsByPlanUuid } from '$tim/db/review.js';
 import { checkAndMarkParentDone } from '$tim/plans/parent_cascade.js';
-import { isWorkComplete } from '$tim/plans/plan_state_utils.js';
+import {
+  hasOpenFollowUpItems,
+  isEpicWithoutOpenFollowUpItems,
+  isWorkComplete,
+} from '$tim/plans/plan_state_utils.js';
 import { getProjectUuidForId, writePlanSetStatus } from '$tim/sync/write_router.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { TIM_SESSION_RETURN_TO_ENV } from '$tim/headless.js';
-
-function isTasklessEpic(plan: Pick<PlanDetailResult, 'epic' | 'tasks'>): boolean {
-  return plan.epic && plan.tasks.length === 0;
-}
 
 const startGenerateSchema = z.object({
   planUuid: z.string().min(1),
@@ -406,7 +406,8 @@ export const startPlanReviewGuide = command(
 
 function isPlanEligibleForFinish(plan: PlanDetail): plan is PlanDetailResult {
   if (plan == null) return false;
-  if (isTasklessEpic(plan)) return false;
+  if (isEpicWithoutOpenFollowUpItems(plan)) return false;
+  if (hasOpenFollowUpItems(plan)) return false;
   if (plan.status === 'needs_review') return true;
   if (plan.status === 'done') {
     // Use the server-computed canUpdateDocs which accounts for config
@@ -453,10 +454,13 @@ export const finishPlanQuick = command(finishPlanQuickSchema, async ({ planUuid 
     error(404, 'Plan not found');
   }
 
-  const tasklessEpic = isTasklessEpic(plan);
-
-  if (!tasklessEpic && plan.status !== 'needs_review' && plan.status !== 'done') {
-    error(400, 'Plan is not eligible for finish');
+  if (!isEpicWithoutOpenFollowUpItems(plan)) {
+    if (hasOpenFollowUpItems(plan)) {
+      error(400, 'Plan has open follow-up items');
+    }
+    if (plan.status !== 'needs_review' && plan.status !== 'done') {
+      error(400, 'Plan is not eligible for finish');
+    }
   }
 
   const cwd = getPreferredProjectGitRoot(db, plan.projectId);

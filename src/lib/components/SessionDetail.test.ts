@@ -447,17 +447,14 @@ describe('SessionDetail', () => {
     expect(body).toContain('Run Agent');
   });
 
-  test('does not render Run Agent for offline plans without incomplete tasks', async () => {
+  test('renders Run Agent for an offline in-progress plan whose legacy tasks are all done', async () => {
     const session = createSession({
       status: 'offline',
-      sessionInfo: {
-        planId: 302,
-        planUuid: 'plan-302',
-      },
+      sessionInfo: { planId: 302, planUuid: 'plan-302' },
     });
     getPlanAttentionState.mockReturnValue({
       current: {
-        displayStatus: 'ready',
+        displayStatus: 'in_progress',
         runnable: true,
         reviewIssueCount: 0,
         canUpdateDocs: false,
@@ -467,6 +464,52 @@ describe('SessionDetail', () => {
       },
     });
     getPlanTaskCounts.mockReturnValue({ current: { done: 3, total: 3 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('Run Agent');
+  });
+
+  test('does not render Run Agent for an offline needs_review plan', async () => {
+    const session = createSession({
+      status: 'offline',
+      sessionInfo: { planId: 310, planUuid: 'plan-310' },
+    });
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'needs_review',
+        runnable: true,
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: false,
+        developmentWorkflow: 'pr-based',
+      },
+    });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).not.toContain('Run Agent');
+  });
+
+  test('does not render Run Agent for an offline epic', async () => {
+    const session = createSession({
+      status: 'offline',
+      sessionInfo: { planId: 311, planUuid: 'plan-311' },
+    });
+    getPlanAttentionState.mockReturnValue({
+      current: {
+        displayStatus: 'in_progress',
+        runnable: true,
+        reviewIssueCount: 0,
+        canUpdateDocs: false,
+        hasPr: false,
+        epic: true,
+        developmentWorkflow: 'pr-based',
+      },
+    });
+    getPlanTaskCounts.mockReturnValue({ current: { done: 0, total: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 

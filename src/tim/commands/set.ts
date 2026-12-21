@@ -25,7 +25,7 @@ import {
 } from '../plans.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
 import { checkAndMarkParentDone } from '../plans/parent_cascade.js';
-import { isPlanRunnable } from '../plans/plan_state_utils.js';
+import { isPlanRunnable, isWorkComplete } from '../plans/plan_state_utils.js';
 import { resolveWritablePath } from '../plans/resolve_writable_path.js';
 import { ensureReferences } from '../utils/references.js';
 import { findPlanFileOnDiskAsync } from '../plans/find_plan_file.js';
@@ -63,6 +63,20 @@ export interface SetOptions {
   noBaseCommit?: boolean;
   baseChangeId?: string;
   noBaseChangeId?: boolean;
+}
+
+/** Returns why a plan cannot enter the automatic queue, or null when it can. */
+function getQueueBlockReason(plan: PlanSchema): string | null {
+  if (plan.epic) {
+    return 'it is an epic';
+  }
+  if (isWorkComplete(plan)) {
+    return `its status is ${plan.status}`;
+  }
+  if (!isPlanRunnable(plan)) {
+    return 'it is not planned or simple';
+  }
+  return null;
 }
 
 export async function handleSetCommand(
@@ -293,12 +307,9 @@ export async function handleSetCommand(
     }
 
     if (options.status === 'queued') {
-      const hasTasks = (plan.tasks?.length ?? 0) > 0;
-      const hasUnfinishedTasks = plan.tasks?.some((task) => !task.done) ?? false;
-      if (plan.epic || !isPlanRunnable(plan) || (hasTasks && !hasUnfinishedTasks)) {
-        throw new Error(
-          'Only a non-epic plan that is planned or simple can be queued, and any tasks must have unfinished work.'
-        );
+      const queueBlockReason = getQueueBlockReason(plan);
+      if (queueBlockReason) {
+        throw new Error(`Plan ${plan.id} cannot be queued: ${queueBlockReason}.`);
       }
     }
 
