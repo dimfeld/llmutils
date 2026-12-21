@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
   import Eye from '@lucide/svelte/icons/eye';
+  import Plus from '@lucide/svelte/icons/plus';
   import { page } from '$app/state';
   import * as Sheet from '$lib/components/ui/sheet/index.js';
   import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
@@ -30,7 +31,10 @@
   }
 
   let open = $state(false);
-  let currentTab = $derived(page.url.pathname.split('/')[3] ?? 'sessions');
+  let newProjectSelected = $derived(page.url.pathname === '/projects/new');
+  let currentTab = $derived(
+    newProjectSelected ? 'sessions' : (page.url.pathname.split('/')[3] ?? 'sessions')
+  );
 
   function projectEntry(project: ProjectWithMetadata): Entry {
     const name = project.displayName;
@@ -53,7 +57,20 @@
   let entries = $derived([allProjects, ...getSidebarOrderedProjects(projects).map(projectEntry)]);
   // A project that is hidden from the list can still be the selected one.
   let selectedProject = $derived(projects.find(({ id }) => String(id) === selectedProjectId));
-  let selected = $derived(selectedProject ? projectEntry(selectedProject) : allProjects);
+  const newProjectEntry: Entry = {
+    id: 'new',
+    name: 'New project',
+    abbreviation: '+',
+    color: '#64748b',
+    href: '/projects/new',
+  };
+  let selected = $derived(
+    newProjectSelected
+      ? newProjectEntry
+      : selectedProject
+        ? projectEntry(selectedProject)
+        : allProjects
+  );
 </script>
 
 {#snippet avatar(entry: Entry)}
@@ -81,7 +98,7 @@
     <Sheet.Title class="px-2 pt-1 text-sm font-semibold">Projects</Sheet.Title>
     <nav aria-label="Project navigation" class="flex min-h-0 flex-col overflow-y-auto">
       {#each entries as entry (entry.id)}
-        {@const current = entry.id === selectedProjectId}
+        {@const current = !newProjectSelected && entry.id === selectedProjectId}
         <a
           href={entry.href}
           class={[
@@ -103,6 +120,18 @@
     >
       <Eye class="mx-1.5 size-5" aria-hidden="true" />
       Show and hide projects
+    </a>
+    <a
+      href="/projects/new"
+      class={[
+        'flex h-12 shrink-0 items-center gap-3 rounded-lg px-3 text-base',
+        newProjectSelected ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground',
+      ]}
+      aria-current={newProjectSelected ? 'page' : undefined}
+      onclick={() => (open = false)}
+    >
+      <Plus class="mx-1.5 size-5" aria-hidden="true" />
+      New project
     </a>
   </Sheet.Content>
 </Sheet.Root>

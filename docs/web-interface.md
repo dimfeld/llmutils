@@ -482,6 +482,17 @@ Task completion counts are fetched via a remote query in `src/lib/remote/plan_ta
 
 - **`getPlanTaskCounts`** (`query`): Returns `{ done, total }` task counts for a plan by UUID. Used by `SessionDetail` to display task progress (e.g. "3/5 completed") in the session header.
 
+## New Project Page
+
+`/projects/new` (`src/routes/projects/new/+page.svelte`) creates a project. It uses the same create service as `tim project create` (`src/tim/projects/create_project.ts`).
+
+- **Entry points**: the "+" link under the project list in `ProjectSidebar`, the **New project** entry in `MobileProjectSwitcher`, and the **New project** button on `/projects/all/settings/projects`.
+- **Route**: the static `projects/new` route has priority over `projects/[projectId]`, so the `[projectId]` layout does not run. The page renders `ProjectSidebar` itself with `selectedProjectId="new"`, so no project avatar is selected and the "+" link is current. The root layout uses `projectId = 'all'` on this route (tab bar, mobile switcher, New Chat), so `new` is never used as a project ID, and the last-project cookie does not change.
+- **Steps** (`NewProjectForm.svelte`): step 1 chooses the source (local repository, Git URL with an optional target directory, or directory with "Create the directory if it does not exist") and calls `detectNewProject`. Step 2 shows the detected values (`detectionRows()`), the problems, the adopt or convert notice, and a link to an existing user-created project. The user edits the name (prefilled with the suggested name) and the description. For a Git URL, the target directory is editable; a changed target needs **Check again** before the create. The create button is disabled when the action is `refuse`. After the create, the page calls `goto('/projects/<id>/sessions', { invalidateAll: true })`, so that the root layout reloads the project list. A create error shows on step 2.
+- **Helpers**: `src/lib/utils/new_project.ts` builds the detect and create requests and the display rows. The create request pins the Git URL clone target to the detected target directory.
+- **Remote functions** (`src/lib/remote/projects.remote.ts`): `detectNewProject` (command, writes nothing) returns the service `ProjectDetection` with a `displayName` on `existingProject` and `conflictingProject`. `createProject` (command) returns `{ projectId, displayName, action }`. The service throws `ProjectCreateRefusedError` for refusals (detection problems, a name in use, a failed clone, identity conflicts); the remote function converts it to `error(400, message)`. Other errors pass through as 500.
+- **Sidebar**: a new project shows in the sidebar although it has no plans, because the automatic rule of `isProjectShownInSidebar()` is `origin === 'created'`.
+
 ## Settings
 
 The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+layout.svelte` renders the sub-tab bar. `src/lib/utils/settings_tabs.ts` defines the sub-tabs (`settingsTabsForProject`, `settingsTabUrl`, `activeSettingsTab`).
@@ -496,6 +507,7 @@ The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+lay
 - Settings is a top tab in every context. In the all-projects context it is the last tab, so that the Ctrl+N shortcuts of the other tabs do not change (`ALL_PROJECTS_TABS` in `src/lib/utils/tab_navigation.ts`).
 - The all-projects context has no Project sub-tab. `/projects/all/settings` redirects to `/projects/all/settings/global`.
 - `resolvePreservedTabForProjectSwitch` keeps `settings` on a project switch. The sub-path is not kept: a switch to a project opens its Project sub-tab, and a switch to all projects opens Global.
+- The Projects sub-tab has a **New project** button that opens `/projects/new` (see [New Project Page](#new-project-page)).
 - **Show and Hide Projects** lists every project with its `sidebarVisibility` control. The eye button at the bottom of `ProjectSidebar` and the link in `MobileProjectSwitcher` open `/projects/all/settings/projects`. The sidebar marks the eye button as current only on that page. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
 
 ### Route Structure

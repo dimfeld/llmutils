@@ -1,0 +1,327 @@
+<script lang="ts">
+  import { goto } from '$app/navigation';
+  import { toast } from 'svelte-sonner';
+  import DirectoryInput from '$lib/components/DirectoryInput.svelte';
+  import { Button } from '$lib/components/ui/button/index.js';
+  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+  import { Input } from '$lib/components/ui/input/index.js';
+  import { Label } from '$lib/components/ui/label/index.js';
+  import { RadioGroup, RadioGroupItem } from '$lib/components/ui/radio-group/index.js';
+  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import {
+    createProject,
+    detectNewProject,
+    type NewProjectDetection,
+  } from '$lib/remote/projects.remote.js';
+  import {
+    buildCreateRequest,
+    buildDetectRequest,
+    detectionRows,
+    hasExistingCreatedProject,
+    type NewProjectSource,
+    type NewProjectSourceRequest,
+  } from '$lib/utils/new_project.js';
+  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+
+  const SOURCES: Array<{ value: NewProjectSource; label: string; help: string }> = [
+    {
+      value: 'local',
+      label: 'Local repository',
+      help: 'A Git or jj checkout on the server host.',
+    },
+    { value: 'git-url', label: 'Git URL', help: 'tim clones the repository on the server host.' },
+    {
+      value: 'directory',
+      label: 'Directory',
+      help: 'A plain directory for general work or a knowledge base.',
+    },
+  ];
+
+  // Step 1 state
+  let source: NewProjectSource = $state('local');
+  let path = $state('');
+  let url = $state('');
+  let cloneTarget = $state('');
+  let createDirectory = $state(false);
+  let detecting = $state(false);
+  let detectError: string | null = $state(null);
+
+  // Step 2 state
+  let detectedRequest = $state.raw<NewProjectSourceRequest | null>(null);
+  let detection = $state.raw<NewProjectDetection | null>(null);
+  let step = $derived(detection ? 2 : 1);
+  let name = $state('');
+  let description = $state('');
+  /** The clone target in step 2. A change needs a new detection before the create. */
+  let confirmCloneTarget = $state('');
+  let creating = $state(false);
+  let createError: string | null = $state(null);
+
+  let detectRequest = $derived(
+    buildDetectRequest({ source, path, url, cloneTarget, createDirectory })
+  );
+  let rows = $derived(detection ? detectionRows(detection) : []);
+  let cloneTargetChanged = $derived(
+    detection?.source === 'git-url' &&
+      confirmCloneTarget.trim() !== '' &&
+      confirmCloneTarget.trim() !== detection.targetDirectory
+  );
+  let canCreate = $derived(
+    detection !== null &&
+      detection.action !== 'refuse' &&
+      !cloneTargetChanged &&
+      name.trim() !== '' &&
+      !creating &&
+      !detecting
+  );
+
+  async function runDetection(request: NewProjectSourceRequest): Promise<NewProjectDetection> {
+    const result = await detectNewProject(request);
+    detectedRequest = request;
+    detection = result;
+    confirmCloneTarget = result.targetDirectory;
+    return result;
+  }
+
+  async function handleDetect(): Promise<void> {
+    if (!detectRequest || detecting) return;
+    detecting = true;
+    detectError = null;
+    try {
+      const result = await runDetection(detectRequest);
+      name = result.suggestedName;
+      description = '';
+      createError = null;
+    } catch (err) {
+      detectError = extractRemoteErrorMessage(err) || 'Failed to check the source';
+    } finally {
+      detecting = false;
+    }
+  }
+
+  async function handleCheckAgain(): Promise<void> {
+    if (detectedRequest?.source !== 'git-url' || detecting) return;
+    detecting = true;
+    createError = null;
+    try {
+      const directory = confirmCloneTarget.trim();
+      await runDetection({
+        source: 'git-url',
+        url: detectedRequest.url,
+        ...(directory ? { directory } : {}),
+      });
+    } catch (err) {
+      createError = extractRemoteErrorMessage(err) || 'Failed to check the source';
+    } finally {
+      detecting = false;
+    }
+  }
+
+  function handleBack(): void {
+    detection = null;
+    detectedRequest = null;
+    createError = null;
+  }
+
+  async function handleCreate(): Promise<void> {
+    if (!detection || !detectedRequest || !canCreate) return;
+    creating = true;
+    createError = null;
+    try {
+      const result = await createProject(
+        buildCreateRequest(detectedRequest, detection, { name, description })
+      );
+      toast.success(`Project "${result.displayName}" is ready`);
+      await goto(`/projects/${result.projectId}/sessions`, { invalidateAll: true });
+    } catch (err) {
+      createError = extractRemoteErrorMessage(err) || 'Failed to create the project';
+    } finally {
+      creating = false;
+    }
+  }
+</script>
+
+<div class="w-full max-w-2xl space-y-6">
+  <div>
+    <h1 class="text-xl font-semibold text-foreground">New Project</h1>
+    <p class="mt-1 text-sm text-muted-foreground">
+      {step === 1
+        ? 'Choose where the project comes from.'
+        : 'Check the detected values, then create the project.'}
+    </p>
+  </div>
+
+  {#if step === 1}
+    <div class="space-y-4 rounded-lg border border-border p-4">
+      <div class="space-y-2">
+        <Label class="text-sm font-medium text-foreground">Source</Label>
+        <RadioGroup bind:value={source}>
+          {#each SOURCES as option (option.value)}
+            <div class="flex items-start gap-2">
+              <RadioGroupItem value={option.value} id="source-{option.value}" class="mt-0.5" />
+              <div>
+                <Label for="source-{option.value}" class="cursor-pointer text-sm">
+                  {option.label}
+                </Label>
+                <p class="text-xs text-muted-foreground">{option.help}</p>
+              </div>
+            </div>
+          {/each}
+        </RadioGroup>
+      </div>
+
+      {#if source === 'git-url'}
+        <div class="space-y-2">
+          <Label for="new-project-url" class="text-sm font-medium">Git URL</Label>
+          <Input
+            id="new-project-url"
+            bind:value={url}
+            placeholder="git@github.com:owner/repo.git"
+            autocomplete="off"
+          />
+        </div>
+        <div class="space-y-2">
+          <Label for="new-project-clone-target" class="text-sm font-medium">
+            Target directory (optional)
+          </Label>
+          <DirectoryInput hostId={null} id="new-project-clone-target" bind:value={cloneTarget} />
+          <p class="text-xs text-muted-foreground">
+            Leave empty to clone into the tim data directory.
+          </p>
+        </div>
+      {:else}
+        <div class="space-y-2">
+          <Label for="new-project-path" class="text-sm font-medium">Path</Label>
+          <DirectoryInput hostId={null} id="new-project-path" bind:value={path} />
+        </div>
+        {#if source === 'directory'}
+          <label class="flex items-center gap-2">
+            <Checkbox bind:checked={createDirectory} />
+            <span class="text-sm">Create the directory if it does not exist</span>
+          </label>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="flex items-center gap-3">
+      <Button disabled={!detectRequest || detecting} onclick={handleDetect}>
+        {detecting ? 'Checking...' : 'Check'}
+      </Button>
+      <a href="/projects/all/settings/projects" class="text-sm text-muted-foreground">Cancel</a>
+      {#if detectError}
+        <p class="text-sm text-red-600 dark:text-red-400" role="alert">{detectError}</p>
+      {/if}
+    </div>
+  {:else if detection}
+    <div class="space-y-4 rounded-lg border border-border p-4">
+      <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {#each rows as row (row.label)}
+          <dt class="text-muted-foreground">{row.label}</dt>
+          <dd class="min-w-0 break-all text-foreground">
+            {#if row.href}
+              <a href={row.href} class="text-blue-600 hover:underline dark:text-blue-400"
+                >{row.value}</a
+              >
+            {:else}
+              {row.value}
+            {/if}
+          </dd>
+        {/each}
+      </dl>
+
+      {#if detection.problems.length > 0}
+        <div
+          class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
+          role="alert"
+        >
+          <p class="font-medium">The project cannot be created:</p>
+          <ul class="mt-1 list-disc pl-5">
+            {#each detection.problems as problem (problem)}
+              <li class="break-all">{problem}</li>
+            {/each}
+          </ul>
+          {#if hasExistingCreatedProject(detection) && detection.existingProject}
+            <p class="mt-2">
+              <a
+                href="/projects/{detection.existingProject.id}/sessions"
+                class="font-medium underline"
+              >
+                Open {detection.existingProject.displayName}
+              </a>
+            </p>
+          {/if}
+        </div>
+      {:else if detection.action === 'adopt' && detection.existingProject}
+        <p
+          class="rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
+        >
+          tim found this project before ({detection.existingProject.displayName}). The create adopts
+          it and keeps its plans and settings.
+        </p>
+      {:else if detection.action === 'convert' && detection.existingProject}
+        <p
+          class="rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
+        >
+          The repository now has an origin remote. The create gives the project
+          {detection.existingProject.displayName} the remote-based identity and keeps its plans and settings.
+        </p>
+      {/if}
+
+      <div class="space-y-2">
+        <Label for="new-project-name" class="text-sm font-medium">Name</Label>
+        <Input id="new-project-name" bind:value={name} disabled={creating} />
+      </div>
+      <div class="space-y-2">
+        <Label for="new-project-description" class="text-sm font-medium">
+          Description (optional)
+        </Label>
+        <Textarea
+          id="new-project-description"
+          bind:value={description}
+          disabled={creating}
+          rows={3}
+        />
+      </div>
+      {#if detection.source === 'git-url'}
+        <div class="space-y-2">
+          <Label for="new-project-confirm-target" class="text-sm font-medium">
+            Target directory
+          </Label>
+          <div class="flex items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <DirectoryInput
+                hostId={null}
+                id="new-project-confirm-target"
+                bind:value={confirmCloneTarget}
+              />
+            </div>
+            <Button
+              variant="outline"
+              disabled={!cloneTargetChanged || detecting || creating}
+              onclick={handleCheckAgain}
+            >
+              {detecting ? 'Checking...' : 'Check again'}
+            </Button>
+          </div>
+          {#if cloneTargetChanged}
+            <p class="text-xs text-muted-foreground">
+              Check again to use the changed target directory.
+            </p>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3">
+      <Button disabled={!canCreate} onclick={handleCreate}>
+        {creating ? 'Creating...' : 'Create project'}
+      </Button>
+      <Button variant="outline" disabled={creating} onclick={handleBack}>Back</Button>
+      {#if createError}
+        <p class="text-sm whitespace-pre-line text-red-600 dark:text-red-400" role="alert">
+          {createError}
+        </p>
+      {/if}
+    </div>
+  {/if}
+</div>

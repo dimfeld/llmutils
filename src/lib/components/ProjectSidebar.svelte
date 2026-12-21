@@ -3,6 +3,7 @@
   import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
   import * as Tooltip from '$lib/components/ui/tooltip/index.js';
   import EyeIcon from '@lucide/svelte/icons/eye';
+  import PlusIcon from '@lucide/svelte/icons/plus';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
@@ -21,7 +22,9 @@
   } = $props();
 
   let pathParts = $derived(page.url.pathname.split('/'));
-  let currentTab = $derived(pathParts[3] ?? 'plans');
+  let newProjectSelected = $derived(page.url.pathname === '/projects/new');
+  // The New Project page has no tab, so the project links open the Sessions tab.
+  let currentTab = $derived(newProjectSelected ? 'sessions' : (pathParts[3] ?? 'plans'));
 
   let allProjectsTab = $derived(isProjectOnlyTab(currentTab) ? 'sessions' : currentTab);
   let manageProjectsSelected = $derived(
@@ -128,6 +131,24 @@
         {/snippet}
       </Tooltip.Trigger>
       <Tooltip.Content side="right" sideOffset={8}>Show and hide projects</Tooltip.Content>
+    </Tooltip.Root>
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props: triggerProps })}
+          <a
+            {...triggerProps}
+            href="/projects/new"
+            class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground {newProjectSelected
+              ? 'bg-muted text-foreground'
+              : ''}"
+            aria-label="New project"
+            aria-current={newProjectSelected ? 'page' : undefined}
+          >
+            <PlusIcon class="h-4 w-4" />
+          </a>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content side="right" sideOffset={8}>New project</Tooltip.Content>
     </Tooltip.Root>
   </aside>
 </Tooltip.Provider>

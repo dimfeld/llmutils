@@ -47,8 +47,11 @@
   // Clean up UI state when a session is dismissed
   const removeEventListener = registerDismissedSessionCleanup(sessionManager, uiState);
 
-  // Use the route param as source of truth; fall back to cookie-based lastProjectId
-  let projectId = $derived(page.params.projectId ?? data.lastProjectId);
+  // Use the route param as source of truth; fall back to cookie-based lastProjectId. The New
+  // Project page belongs to no project, so it uses the all-projects view.
+  let projectId = $derived(
+    page.route.id === '/projects/new' ? 'all' : (page.params.projectId ?? data.lastProjectId)
+  );
 
   // A session uses the full height of a small screen. Its header has a link back to the list.
   let fullScreenOnMobile = $derived(

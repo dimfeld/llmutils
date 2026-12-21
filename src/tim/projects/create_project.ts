@@ -92,6 +92,17 @@ export interface CreatedProjectResult {
   primaryWorkspacePath: string;
 }
 
+/**
+ * A create that tim refuses because of the input or the current state (problems found by
+ * detection, a name in use, a failed clone). The message is meant for the user.
+ */
+export class ProjectCreateRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectCreateRefusedError';
+  }
+}
+
 function summarizeProject(project: Project): DetectedProjectSummary {
   return {
     id: project.id,
@@ -417,7 +428,7 @@ export async function convertLocalProjectToRemote(
   }
   const other = getProject(db, remote.repositoryId);
   if (other && other.id !== project.id) {
-    throw new Error(
+    throw new ProjectCreateRefusedError(
       `Cannot convert project ${describeProjectForMessage(project)} to ${remote.repositoryId}: project ${describeProjectForMessage(other)} already has that identity. Merging projects is not supported.`
     );
   }
@@ -441,11 +452,11 @@ export function validateProjectName(
 ): string {
   const trimmed = (name ?? detection.suggestedName).trim();
   if (!trimmed) {
-    throw new Error('The project name must not be empty.');
+    throw new ProjectCreateRefusedError('The project name must not be empty.');
   }
   const other = getProjectByName(db, trimmed);
   if (other && other.id !== detection.existingProject?.id) {
-    throw new Error(
+    throw new ProjectCreateRefusedError(
       `The project name "${trimmed}" is in use by project ${describeProjectForMessage(other)}.`
     );
   }
@@ -456,7 +467,9 @@ async function cloneRepository(url: string, target: string): Promise<void> {
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   const result = await spawnAndLogOutput(['git', 'clone', url, target], { quiet: true });
   if (result.exitCode !== 0) {
-    throw new Error(`git clone of ${url} failed: ${result.stderr.trim() || result.stdout.trim()}`);
+    throw new ProjectCreateRefusedError(
+      `git clone of ${url} failed: ${result.stderr.trim() || result.stdout.trim()}`
+    );
   }
 }
 
@@ -485,7 +498,9 @@ export async function createProject(
 ): Promise<CreatedProjectResult> {
   const detection = await detectProjectSource(db, input);
   if (detection.action === 'refuse') {
-    throw new Error(`Cannot create the project:\n- ${detection.problems.join('\n- ')}`);
+    throw new ProjectCreateRefusedError(
+      `Cannot create the project:\n- ${detection.problems.join('\n- ')}`
+    );
   }
   const action = detection.action;
   const name = validateProjectName(db, input.name, detection);
@@ -496,7 +511,7 @@ export async function createProject(
     target = realpathWorkspacePath(target);
     const identity = await getRepositoryIdentity({ cwd: target, db });
     if (identity.repositoryId !== detection.repositoryId) {
-      throw new Error(
+      throw new ProjectCreateRefusedError(
         `The clone at ${target} has the identity ${identity.repositoryId}, not ${detection.repositoryId}.`
       );
     }
@@ -531,7 +546,9 @@ export async function createProject(
     // No remote: a `local__<uuid>` project with its primary workspace.
     const identity = await getRepositoryIdentity({ cwd: target, db });
     if (identity.source !== 'unregistered') {
-      throw new Error(`${target} now belongs to project ${identity.repositoryId}.`);
+      throw new ProjectCreateRefusedError(
+        `${target} now belongs to project ${identity.repositoryId}.`
+      );
     }
     project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
   }

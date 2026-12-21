@@ -282,6 +282,8 @@ Rules for existing projects:
 
 tim checks all of this before it clones, creates a directory, or writes to the database.
 
+In the web interface, select **+** below the project list in the sidebar (or **New project** in the project switcher on a small screen, or on the **Settings → Projects** page). Choose the source and enter the path or the Git URL, then select **Check**. The page shows the detected values and any problems. Edit the name and the description, and select **Create project**. The same rules apply. A clone can take some time; the page shows that it is busy. After the create, the page opens the Sessions tab of the new project, and the project shows in the sidebar also when it has no plans.
+
 The default project config lives at:
 
 ```text

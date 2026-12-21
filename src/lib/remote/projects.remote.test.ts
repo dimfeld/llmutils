@@ -1,0 +1,277 @@
+import { $ } from 'bun';
+import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { getRepositoryIdentity } from '$tim/assignments/workspace_identifier.js';
+import type { TimConfig } from '$tim/configSchema.js';
+import { closeDatabaseForTesting, getDatabase } from '$tim/db/database.js';
+import { addPermission, getPermissions } from '$tim/db/permission.js';
+import {
+  getOrCreateProject,
+  getOrCreateProjectForIdentity,
+  getProjectById,
+} from '$tim/db/project.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+
+let currentDb: Database;
+const currentConfig = { nodeId: 'test-node' } as TimConfig;
+
+vi.mock('$lib/server/init.js', () => ({
+  getServerContext: async () => ({ config: currentConfig, db: currentDb }),
+}));
+
+import { createProject, detectNewProject } from './projects.remote.js';
+
+function snapshotDb(): unknown[] {
+  return [
+    currentDb.prepare('SELECT * FROM project ORDER BY id').all(),
+    currentDb.prepare('SELECT * FROM workspace ORDER BY id').all(),
+  ];
+}
+
+describe('projects remote functions', () => {
+  let tempRoot: string;
+  let bareRepo: string;
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(async () => {
+    closeDatabaseForTesting();
+    tempRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-projects-remote-')));
+    for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME']) {
+      savedEnv[key] = process.env[key];
+    }
+    process.env.XDG_CONFIG_HOME = path.join(tempRoot, 'config');
+    process.env.XDG_DATA_HOME = path.join(tempRoot, 'data');
+    currentDb = getDatabase();
+
+    // A bare repository with one commit, used as the clone URL.
+    bareRepo = path.join(tempRoot, 'remotes', 'widget.git');
+    await fs.mkdir(bareRepo, { recursive: true });
+    await $`git init --bare -b main`.cwd(bareRepo).quiet();
+    const seed = path.join(tempRoot, 'seed');
+    await fs.mkdir(seed);
+    await $`git init -b main`.cwd(seed).quiet();
+    await fs.writeFile(path.join(seed, 'README.md'), 'hello\n');
+    await $`git add README.md`.cwd(seed).quiet();
+    await $`git -c user.name=t -c user.email=t@example.com commit -m init`.cwd(seed).quiet();
+    await $`git push ${bareRepo} main`.cwd(seed).quiet();
+    await fs.rm(seed, { recursive: true, force: true });
+  });
+
+  afterEach(async () => {
+    closeDatabaseForTesting();
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  });
+
+  async function makeRepo(name: string, remote?: string): Promise<string> {
+    const dir = path.join(tempRoot, name);
+    await fs.mkdir(dir, { recursive: true });
+    await $`git init -b main`.cwd(dir).quiet();
+    if (remote) {
+      await $`git remote add origin ${remote}`.cwd(dir).quiet();
+    }
+    return dir;
+  }
+
+  test('detect reports the repository values and writes nothing', async () => {
+    const repo = await makeRepo('app', 'git@github.com:acme/app.git');
+    const before = snapshotDb();
+
+    const detection = await invokeCommand(detectNewProject, { source: 'local', path: repo });
+
+    expect(detection).toMatchObject({
+      kind: 'repository',
+      repositoryId: 'github.com__acme__app',
+      remoteUrl: 'git@github.com:acme/app.git',
+      targetDirectory: repo,
+      suggestedName: 'acme/app',
+      existingProject: null,
+      action: 'create',
+      problems: [],
+    });
+    expect(snapshotDb()).toEqual(before);
+  });
+
+  test('create from a local repository with a remote', async () => {
+    const repo = await makeRepo('app', 'git@github.com:acme/app.git');
+
+    const result = await invokeCommand(createProject, {
+      source: 'local',
+      path: repo,
+      name: 'App',
+      description: '  The app  ',
+    });
+
+    expect(result).toEqual({ projectId: expect.any(Number), displayName: 'App', action: 'create' });
+    const project = getProjectById(currentDb, result.projectId)!;
+    expect(project).toMatchObject({
+      repository_id: 'github.com__acme__app',
+      origin: 'created',
+      kind: 'repository',
+      name: 'App',
+      description: 'The app',
+    });
+    expect(getPrimaryWorkspacePath(currentDb, project.id)).toBe(repo);
+  });
+
+  test('create from a local repository without a remote', async () => {
+    const repo = await makeRepo('notes-repo');
+
+    const detection = await invokeCommand(detectNewProject, { source: 'local', path: repo });
+    expect(detection.repositoryId).toBeNull();
+
+    const result = await invokeCommand(createProject, {
+      source: 'local',
+      path: repo,
+      description: '   ',
+    });
+    const project = getProjectById(currentDb, result.projectId)!;
+    expect(project.origin).toBe('created');
+    expect(project.repository_id).toBe(`local__${project.uuid}`);
+    expect(project.repository_id).not.toContain('notes-repo');
+    expect(project.description).toBeNull();
+    expect(getPrimaryWorkspacePath(currentDb, project.id)).toBe(repo);
+  });
+
+  test('directory source with create makes the directory', async () => {
+    const target = path.join(tempRoot, 'plain', 'kb');
+
+    const detection = await invokeCommand(detectNewProject, {
+      source: 'directory',
+      path: target,
+    });
+    expect(detection.kind).toBe('directory');
+    expect(detection.problems).toEqual([`Path does not exist: ${target}`]);
+    await expect(fs.stat(target)).rejects.toThrow();
+
+    const result = await invokeCommand(createProject, {
+      source: 'directory',
+      path: target,
+      create: true,
+    });
+    expect((await fs.stat(target)).isDirectory()).toBe(true);
+    const project = getProjectById(currentDb, result.projectId)!;
+    expect(project).toMatchObject({ kind: 'directory', origin: 'created', name: 'kb' });
+    expect(getPrimaryWorkspacePath(currentDb, project.id)).toBe(target);
+  });
+
+  test('git URL source clones into the target directory', async () => {
+    const target = path.join(tempRoot, 'clones', 'widget');
+
+    const detection = await invokeCommand(detectNewProject, {
+      source: 'git-url',
+      url: bareRepo,
+      directory: target,
+    });
+    expect(detection).toMatchObject({ targetDirectory: target, action: 'create', problems: [] });
+
+    const result = await invokeCommand(createProject, {
+      source: 'git-url',
+      url: bareRepo,
+      directory: target,
+    });
+    expect(await fs.readFile(path.join(target, 'README.md'), 'utf8')).toBe('hello\n');
+    const project = getProjectById(currentDb, result.projectId)!;
+    expect(project.origin).toBe('created');
+    expect(getPrimaryWorkspacePath(currentDb, project.id)).toBe(target);
+  });
+
+  test('git URL source with a non-empty target is refused before the clone', async () => {
+    const target = path.join(tempRoot, 'busy');
+    await fs.mkdir(target);
+    await fs.writeFile(path.join(target, 'keep.txt'), 'x');
+    const before = snapshotDb();
+
+    const detection = await invokeCommand(detectNewProject, {
+      source: 'git-url',
+      url: bareRepo,
+      directory: target,
+    });
+    expect(detection.action).toBe('refuse');
+    expect(detection.problems[0]).toContain('not an empty directory');
+
+    await expect(
+      invokeCommand(createProject, { source: 'git-url', url: bareRepo, directory: target })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await fs.readdir(target)).toEqual(['keep.txt']);
+    expect(snapshotDb()).toEqual(before);
+  });
+
+  test('an existing created project is refused', async () => {
+    const repo = await makeRepo('app', 'git@github.com:acme/app.git');
+    const existing = getOrCreateProject(currentDb, 'github.com__acme__app', { origin: 'created' });
+    const before = snapshotDb();
+
+    const detection = await invokeCommand(detectNewProject, { source: 'local', path: repo });
+    expect(detection.action).toBe('refuse');
+    expect(detection.existingProject).toMatchObject({
+      id: existing.id,
+      origin: 'created',
+      displayName: 'acme/app',
+    });
+
+    await expect(
+      invokeCommand(createProject, { source: 'local', path: repo })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: expect.stringContaining('A project already exists') },
+    });
+    expect(snapshotDb()).toEqual(before);
+  });
+
+  test('a discovered project is adopted and keeps its data', async () => {
+    const repo = await makeRepo('app', 'git@github.com:acme/app.git');
+    const identity = await getRepositoryIdentity({ cwd: repo, db: currentDb });
+    const discovered = getOrCreateProjectForIdentity(currentDb, identity, {
+      origin: 'discovered',
+    });
+    addPermission(currentDb, discovered.id, 'allow', 'Bash(ls:*)');
+
+    const detection = await invokeCommand(detectNewProject, { source: 'local', path: repo });
+    expect(detection.action).toBe('adopt');
+    expect(detection.existingProject).toMatchObject({ id: discovered.id, origin: 'discovered' });
+
+    const result = await invokeCommand(createProject, { source: 'local', path: repo });
+    expect(result).toMatchObject({ projectId: discovered.id, action: 'adopt' });
+    expect(getProjectById(currentDb, discovered.id)?.origin).toBe('created');
+    expect(getPermissions(currentDb, discovered.id).allow).toEqual(['Bash(ls:*)']);
+    expect(currentDb.prepare('SELECT COUNT(*) AS count FROM project').get()).toEqual({ count: 1 });
+  });
+
+  test('a name in use with a different case is refused', async () => {
+    const other = getOrCreateProject(currentDb, 'github.com__acme__notes', {
+      origin: 'created',
+      name: 'Notes',
+    });
+    const target = path.join(tempRoot, 'new-notes');
+    await fs.mkdir(target);
+    const before = snapshotDb();
+
+    await expect(
+      invokeCommand(createProject, { source: 'directory', path: target, name: 'notes' })
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { message: expect.stringContaining('is in use') },
+    });
+    expect(snapshotDb()).toEqual(before);
+    expect(getProjectById(currentDb, other.id)?.name).toBe('Notes');
+
+    const result = await invokeCommand(createProject, {
+      source: 'directory',
+      path: target,
+      name: 'Other notes',
+    });
+    expect(result.displayName).toBe('Other notes');
+  });
+});

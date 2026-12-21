@@ -161,6 +161,29 @@ describe('ProjectSidebar', () => {
     expect(onManagePage).toMatch(/aria-label="Show and hide projects" aria-current="page"/);
   });
 
+  test('links to the New Project page and selects no project there', () => {
+    pageState.url = new URL('http://localhost/projects/1/plans');
+    const onProject = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: '1',
+      },
+    }).body;
+    expect(onProject).toMatch(/href="\/projects\/new"[^>]*aria-label="New project">/);
+
+    pageState.url = new URL('http://localhost/projects/new');
+    const onNewPage = render(ProjectSidebar, {
+      props: {
+        projects: [makeProject({ id: 1, repository_id: 'featured-project', featured: true })],
+        selectedProjectId: 'new',
+      },
+    }).body;
+    expect(onNewPage).toMatch(/aria-label="New project" aria-current="page"/);
+    expect(onNewPage.match(/aria-current="page"/g)).toHaveLength(1);
+    // The project links open the Sessions tab.
+    expect(onNewPage).toMatch(/href="\/projects\/1\/sessions"[^>]*aria-label="featured-project"/);
+  });
+
   test('collapsed avatar uses the stored display name', () => {
     pageState.url = new URL('http://localhost/projects/1/sessions');
     const { body } = render(ProjectSidebar, {
