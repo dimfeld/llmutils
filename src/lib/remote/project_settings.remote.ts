@@ -11,6 +11,11 @@ import { correctSettingSchema } from '$tim/correct/settings.js';
 import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import { getProjectById } from '$tim/db/project.js';
+import {
+  HOST_POLICY_SETTING_KEY,
+  hostPolicySchema,
+  validateHostPolicyForWrite,
+} from '$tim/projects/host_policy.js';
 import { deleteProjectSettingOperation, setProjectSettingOperation } from '$tim/sync/operations.js';
 import { SyncWriteConflictError } from '$tim/sync/errors.js';
 import {
@@ -31,6 +36,7 @@ const settingValueSchemas: Record<string, z.ZodType> = {
   triageBot: triageBotSettingSchema,
   draftPreparation: draftPreparationSettingSchema,
   correct: correctSettingSchema,
+  hostPolicy: hostPolicySchema,
 };
 
 const updateSettingSchema = z.object({
@@ -119,6 +125,16 @@ export const updateProjectSetting = command(
 
     validateProjectExists(projectId, db);
     const validatedUpdate = validateProjectSettingUpdate(setting, value, baseRevision);
+    if (setting === HOST_POLICY_SETTING_KEY && !validatedUpdate.clear) {
+      try {
+        validateHostPolicyForWrite(db, validatedUpdate.value as z.infer<typeof hostPolicySchema>);
+      } catch (caughtError) {
+        error(400, (caughtError as Error).message);
+      }
+      if ((validatedUpdate.value as z.infer<typeof hostPolicySchema>).mode === 'any') {
+        validatedUpdate.clear = true;
+      }
+    }
     if (setting === 'autoRun' && !validatedUpdate.clear) {
       validatedUpdate.value = {
         ...(validatedUpdate.value as z.infer<typeof autoRunSettingSchema>),
@@ -161,6 +177,17 @@ export const updateProjectSettings = command(
     const validatedUpdates = settings.map(({ setting, value, baseRevision }) =>
       validateProjectSettingUpdate(setting, value, baseRevision)
     );
+    // Validate every host policy before a batch starts, so an invalid host cannot leave partial
+    // setting writes behind.
+    for (const update of validatedUpdates) {
+      if (update.setting !== HOST_POLICY_SETTING_KEY || update.clear) continue;
+      try {
+        validateHostPolicyForWrite(db, update.value as z.infer<typeof hostPolicySchema>);
+      } catch (caughtError) {
+        error(400, (caughtError as Error).message);
+      }
+      if ((update.value as z.infer<typeof hostPolicySchema>).mode === 'any') update.clear = true;
+    }
     for (const update of validatedUpdates) {
       if (update.setting === 'autoRun' && !update.clear) {
         update.value = {

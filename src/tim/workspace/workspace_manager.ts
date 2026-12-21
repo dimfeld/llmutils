@@ -18,9 +18,10 @@ import {
 } from '../environment.js';
 import { WorkspaceLock } from './workspace_lock.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProjectForIdentity } from '../db/project.js';
+import { getOrCreateProject, getOrCreateProjectForIdentity } from '../db/project.js';
 import { recordWorkspace, setWorkspaceIssues, type WorkspaceType } from '../db/workspace.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { resolveProjectRepositoryIdForCurrentProcess } from '../session_environment.js';
 import { assertLocationSupportsGit } from '../projects/git_support.js';
 import { buildDescriptionFromPlan } from '../display_utils.js';
 import { readPlanFile } from '../plans.js';
@@ -1132,12 +1133,18 @@ export async function createWorkspace(
         );
 
         if (exitCode !== 0 || !stdout.trim()) {
-          log(`Failed to infer repository URL from origin remote: ${stderr}`);
-          return null;
-        }
+          const identity = await getRepositoryIdentity({ cwd: mainRepoRoot });
+          if (identity.remoteUrl) {
+            log(`Failed to infer repository URL from origin remote: ${stderr}`);
+            return null;
+          }
 
-        repositoryUrl = stdout.trim();
-        log(`Inferred repository URL: ${repositoryUrl}`);
+          repositoryUrl = mainRepoRoot;
+          log(`Using local repository as clone source: ${repositoryUrl}`);
+        } else {
+          repositoryUrl = stdout.trim();
+          log(`Inferred repository URL: ${repositoryUrl}`);
+        }
       } catch (error) {
         log(`Error getting repository URL: ${String(error)}`);
         return null;
@@ -1532,7 +1539,16 @@ export async function createWorkspace(
   const description = options?.planData ? buildDescriptionFromPlan(options.planData) : undefined;
 
   const db = getDatabase();
-  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
+  const repositoryId = resolveProjectRepositoryIdForCurrentProcess(identity.repositoryId);
+  const project =
+    repositoryId === identity.repositoryId
+      ? getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' })
+      : getOrCreateProject(db, repositoryId, {
+          origin: 'discovered',
+          kind: identity.isGitRepository ? 'repository' : 'directory',
+          remoteUrl: identity.remoteUrl,
+          lastGitRoot: identity.gitRoot,
+        });
   const workspaceRow = recordWorkspace(db, {
     projectId: project.id,
     taskId,

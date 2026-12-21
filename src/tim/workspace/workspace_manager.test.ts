@@ -638,7 +638,7 @@ describe('createWorkspace', () => {
     }
   });
 
-  test('createWorkspace with tim method - repositoryUrl cannot be inferred and is not provided', async () => {
+  test('createWorkspace with tim method uses the local repository when it has no origin', async () => {
     // Setup
     const taskId = 'task-123';
     const planPath = '/path/to/plan.yml';
@@ -651,7 +651,8 @@ describe('createWorkspace', () => {
       },
     };
 
-    // Mock git remote get-url to fail
+    // Mock git remote get-url to fail. The repository identity has no origin, so the local path is
+    // used as the git clone source.
     mockSpawnAndLogOutput.mockImplementationOnce(async () => ({
       exitCode: 1,
       stdout: '',
@@ -664,8 +665,15 @@ describe('createWorkspace', () => {
     });
 
     // Verify
-    expect(result).toBeNull();
-    expect(mockLog).toHaveBeenCalledWith(expect.stringContaining('Failed to infer repository URL'));
+    expect(result).not.toBeNull();
+    expect(
+      mockSpawnAndLogOutput.mock.calls.some(
+        ([command]) => command[0] === 'git' && command[1] === 'clone' && command[2] === mainRepoRoot
+      )
+    ).toBe(true);
+    expect(mockLog).toHaveBeenCalledWith(
+      expect.stringContaining('Using local repository as clone source')
+    );
   });
 
   test('createWorkspace with tim method - post-clone command fails and cleans up workspace', async () => {

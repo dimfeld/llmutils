@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost, deleteHost, revokeHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { setProjectHostLocation } from '$tim/db/project_host_location.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
@@ -159,16 +161,6 @@ describe('chat launch service', () => {
     return runner;
   }
 
-  function addRunnerProject(repositoryId: string, workspacePath: string): void {
-    const project = getOrCreateProject(runnerDb, repositoryId, { origin: 'created' });
-    recordWorkspace(runnerDb, {
-      projectId: project.id,
-      taskId: 'primary',
-      workspacePath,
-      workspaceType: 'primary',
-    });
-  }
-
   beforeEach(async () => {
     tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-chat-launch-')));
     db = openDatabase(':memory:');
@@ -268,7 +260,7 @@ describe('chat launch service', () => {
       const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       await expect(
         launchChat({ executor: 'claude', projectId: project.id }, deps())
-      ).rejects.toThrow('Project has no primary workspace');
+      ).rejects.toThrow('is not on the server');
       expect(serverSpawn).not.toHaveBeenCalled();
     });
 
@@ -311,7 +303,7 @@ describe('chat launch service', () => {
       });
       await expect(
         launchChat({ executor: 'claude', projectId: project.id }, deps())
-      ).rejects.toThrow('Project has no primary workspace');
+      ).rejects.toThrow('is not on the server');
       expect(serverSpawn).not.toHaveBeenCalled();
     });
 
@@ -355,9 +347,14 @@ describe('chat launch service', () => {
       startServer();
       addHost('laptop', 'Laptop');
       const serverProject = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
-      addRunnerProject('github.com/acme/app', tempDir);
+      setProjectHostLocation(db, {
+        projectId: serverProject.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'ready',
+      });
       const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
-      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+      const runner = await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
 
       const result = await launchChat(
         { executor: 'claude', hostId: 'laptop', projectId: serverProject.id, initialPrompt: 'Hi' },
@@ -371,6 +368,77 @@ describe('chat launch service', () => {
       expect(call.logPrefix).toBe('[runner]');
       expect(call.args).toContain('--trunk');
       expect(call.args[1]).toContain("The user's first request:\n\nHi");
+      const launchMessage = runner.messages.find((message) => message.type === 'launch_request');
+      expect(launchMessage).toMatchObject({
+        launch: {
+          target: {
+            type: 'project',
+            repositoryId: 'github.com/acme/app',
+            path: tempDir,
+            projectKind: 'repository',
+          },
+        },
+      });
+    });
+
+    test('a required policy selects the runner when no host was requested', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const serverProject = getOrCreateProject(db, 'local__server-only', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      setProjectSetting(db, serverProject.id, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+      setProjectHostLocation(db, {
+        projectId: serverProject.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'ready',
+      });
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+
+      const result = await launchChat({ executor: 'claude', projectId: serverProject.id }, deps());
+      expect(result.hostId).toBe('laptop');
+      expect(serverSpawn).not.toHaveBeenCalled();
+      expect(runnerSpawn.mock.calls[0][0].args).not.toContain('--trunk');
+    });
+
+    test('a required policy rejects a request for the server host', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const project = getOrCreateProject(db, 'github.com/acme/required', { origin: 'created' });
+      setProjectSetting(db, project.id, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+      setProjectHostLocation(db, {
+        projectId: project.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'ready',
+      });
+
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'server-node', projectId: project.id }, deps())
+      ).rejects.toThrow('must run on host Laptop');
+      expect(serverSpawn).not.toHaveBeenCalled();
+      expect(hub.listOnlineHostIds()).toEqual(['server-node']);
+    });
+
+    test('an offline default policy host does not start the chat on the server', async () => {
+      startServer();
+      addHost('laptop', 'Laptop');
+      const project = getOrCreateProject(db, 'github.com/acme/offline', { origin: 'created' });
+      setProjectSetting(db, project.id, 'hostPolicy', { mode: 'default', hostId: 'laptop' });
+      setProjectHostLocation(db, {
+        projectId: project.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'ready',
+      });
+
+      await expect(
+        launchChat({ executor: 'claude', projectId: project.id }, deps())
+      ).rejects.toThrow('Host Laptop is offline.');
+      expect(serverSpawn).not.toHaveBeenCalled();
     });
 
     test('a directory chat records the resolved directory of the host', async () => {
@@ -418,12 +486,32 @@ describe('chat launch service', () => {
       addHost('laptop', 'Laptop');
       const serverProject = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
-      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+      const runner = await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
 
       await expect(
         launchChat({ executor: 'claude', hostId: 'laptop', projectId: serverProject.id }, deps())
-      ).rejects.toThrow('Project github.com/acme/app is not on this host.');
+      ).rejects.toThrow('Project github.com/acme/app is not on host Laptop.');
+      setProjectHostLocation(db, {
+        projectId: serverProject.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'setting_up',
+      });
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', projectId: serverProject.id }, deps())
+      ).rejects.toThrow('Project github.com/acme/app is not on host Laptop.');
+      setProjectHostLocation(db, {
+        projectId: serverProject.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'failed',
+        error: 'setup failed',
+      });
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', projectId: serverProject.id }, deps())
+      ).rejects.toThrow('Project github.com/acme/app is not on host Laptop.');
       expect(runnerSpawn).not.toHaveBeenCalled();
+      expect(runner.messages.filter((message) => message.type === 'launch_request')).toEqual([]);
     });
 
     test('a launch is sent again after a reconnect and starts one process (AS-9 case A)', async () => {

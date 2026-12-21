@@ -14,6 +14,7 @@ import {
   recordHostSeen,
   type EnsureServerHostInput,
 } from '$tim/db/host.js';
+import { addLocationsFromReport } from '$tim/db/project_host_location.js';
 import {
   encodeRunnerMessage,
   parseRunnerToServerMessage,
@@ -316,13 +317,17 @@ export class RunnerHub {
         this.send(connection.socket, { type: 'pong', sentAt: message.sentAt });
         return;
       }
-      case 'report':
+      case 'report': {
         recordHostReport(this.db, connection.hostId, {
           projects: message.projects,
           workspaces: message.workspaces,
         });
+        if (getHost(this.db, connection.hostId)?.kind === 'runner') {
+          addLocationsFromReport(this.db, connection.hostId, message);
+        }
         this.notify(connection.hostId);
         return;
+      }
       case 'session_open':
       case 'session_frame':
       case 'session_closed':

@@ -8,6 +8,7 @@ import { isProcessAlive } from '../db/workspace_lock.js';
 import { getPrimaryWorkspacePath, getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
 import { resetShutdownState, setDeferSignalExit } from '../shutdown_state.js';
 import { WorkspaceLock } from './workspace_lock';
+import { resetLaunchedProjectRepositoryIdForTests } from '../session_environment.js';
 
 describe('WorkspaceLock', () => {
   let tempDir: string;
@@ -23,6 +24,7 @@ describe('WorkspaceLock', () => {
     closeDatabaseForTesting();
     WorkspaceLock.setTestPid(undefined);
     resetShutdownState();
+    resetLaunchedProjectRepositoryIdForTests();
 
     const db = getDatabase();
     const project = getOrCreateProject(db, 'workspace-lock-db-test-repo', { origin: 'created' });
@@ -47,6 +49,7 @@ describe('WorkspaceLock', () => {
     WorkspaceLock.setTestPid(undefined);
     closeDatabaseForTesting();
     resetShutdownState();
+    resetLaunchedProjectRepositoryIdForTests();
 
     if (originalXdgConfigHome === undefined) {
       delete process.env.XDG_CONFIG_HOME;

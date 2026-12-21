@@ -13,6 +13,7 @@ import {
   executeLaunch,
   launchSpecSchema,
   resolveLaunchCwd,
+  resolveLaunchTarget,
   type ChatLaunchSpec,
 } from './launch_request.js';
 import type { SpawnDetachedTimProcess } from './spawn_process.js';
@@ -225,6 +226,35 @@ describe('tim/launch/launch_request', () => {
       expect(() => resolve(path.join(tempDir, 'missing'))).toThrow('does not exist');
       expect(() => resolve(filePath)).toThrow('is not a directory');
     });
+
+    test('a project target uses its supplied path and kind without a local project row', () => {
+      const spec = chatSpec({
+        target: {
+          type: 'project',
+          repositoryId: 'local__server-project',
+          path: tempDir,
+          projectKind: 'directory',
+        },
+      });
+      expect(resolveLaunchTarget(spec, db)).toEqual({ cwd: tempDir, projectKind: 'directory' });
+      expect(buildChatLaunchArgs(spec, resolveLaunchTarget(spec, db).projectKind)).not.toContain(
+        '--trunk'
+      );
+    });
+
+    test('a project target with a supplied path refuses relative, missing, and file paths', async () => {
+      const filePath = path.join(tempDir, 'project-file');
+      await fs.writeFile(filePath, 'x');
+      for (const targetPath of ['relative', path.join(tempDir, 'missing'), filePath]) {
+        const result = await executeLaunch(
+          chatSpec({ target: { type: 'project', repositoryId: 'local__id', path: targetPath } }),
+          db,
+          { spawn }
+        );
+        expect(result.success).toBe(false);
+      }
+      expect(spawn).not.toHaveBeenCalled();
+    });
   });
 
   describe('executeLaunch', () => {
@@ -267,6 +297,24 @@ describe('tim/launch/launch_request', () => {
       );
 
       expect(spawn.mock.calls[0][0].args).toContain('--trunk');
+    });
+
+    test('a project path starts without a local DB lookup and sets the session repository ID', async () => {
+      const spec = chatSpec({
+        target: {
+          type: 'project',
+          repositoryId: 'local__server-project',
+          path: tempDir,
+          projectKind: 'directory',
+        },
+      });
+      const result = await executeLaunch(spec, db, { spawn });
+      expect(result).toEqual({ success: true, cwd: tempDir });
+      expect(spawn.mock.calls[0][0]).toMatchObject({
+        cwd: tempDir,
+        envOverrides: { TIM_PROJECT_REPOSITORY_ID: 'local__server-project' },
+      });
+      expect(spawn.mock.calls[0][0].args).not.toContain('--trunk');
     });
 
     test('starts the chat in the resolved directory', async () => {

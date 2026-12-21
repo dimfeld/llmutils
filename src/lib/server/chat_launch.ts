@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
-import { getHost, listHosts, type HostRow } from '$tim/db/host.js';
+import type { HostRow } from '$tim/db/host.js';
 import { getProjectById } from '$tim/db/project.js';
 import { recordRecentDirectory } from '$tim/db/recent_directory.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import {
   CHAT_LAUNCH_EXECUTORS,
   executeLaunch,
@@ -21,11 +20,12 @@ import {
 } from './plan_actions.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RunnerHub } from './runner_hub.js';
+import { LaunchHostError, resolveLaunchHostRow, selectLaunchHost } from './launch_host.js';
 
 export type ChatLaunchExecutor = (typeof CHAT_LAUNCH_EXECUTORS)[number];
 
 export interface LaunchChatRequest {
-  /** The host to start the chat on. Null or omitted means the server host. */
+  /** The host to start the chat on. Null or omitted means the policy host. */
   hostId?: string | null;
   /**
    * Start a chat of this server project: a trunk chat, or a chat in the project directory for a
@@ -71,30 +71,15 @@ export class ChatLaunchError extends Error {
 
 type ResolvedHost = { kind: 'server'; host: HostRow | null } | { kind: 'runner'; host: HostRow };
 
-/** Find the host of a request. The server host is the default. Throws for an unusable host. */
-function resolveHost(hostId: string | null | undefined, deps: ChatLaunchDeps): ResolvedHost {
-  const serverHostId = deps.hub?.getServerHostId() ?? null;
-  if (!hostId || hostId === serverHostId) {
-    const host = serverHostId
-      ? getHost(deps.db, serverHostId)
-      : (listHosts(deps.db).find((row) => row.kind === 'server') ?? null);
-    return { kind: 'server', host };
+function resolveDirectoryHost(
+  hostId: string | null | undefined,
+  deps: ChatLaunchDeps
+): ResolvedHost {
+  const resolved = resolveLaunchHostRow(deps.db, deps.hub, hostId);
+  if (resolved.kind === 'runner' && !deps.remoteLaunchClient) {
+    throw new LaunchHostError(`Host ${resolved.host.name} is offline.`, 'host_offline');
   }
-
-  const host = getHost(deps.db, hostId);
-  if (!host) {
-    throw new ChatLaunchError(`Host ${hostId} does not exist.`, 400);
-  }
-  if (host.kind === 'server') {
-    return { kind: 'server', host };
-  }
-  if (host.revoked_at) {
-    throw new ChatLaunchError(`The token of host ${host.name} was revoked.`, 400);
-  }
-  if (!deps.hub?.isOnline(hostId) || !deps.remoteLaunchClient) {
-    throw new ChatLaunchError(`Host ${host.name} is offline.`, 400);
-  }
-  return { kind: 'runner', host };
+  return resolved;
 }
 
 /**
@@ -112,8 +97,6 @@ export async function launchChat(
     throw new ChatLaunchError('Choose either a project or a directory for the chat.', 400);
   }
 
-  const resolved = resolveHost(request.hostId, deps);
-  const hostId = resolved.host?.host_id ?? null;
   const chatId = randomUUID();
   const common = {
     chatId,
@@ -127,20 +110,27 @@ export async function launchChat(
     if (!project) {
       throw new ChatLaunchError(`Project ${request.projectId} does not exist.`, 400);
     }
+    let selected;
+    try {
+      selected = selectLaunchHost(deps.db, deps.hub, {
+        projectId: project.id,
+        requestedHostId: request.hostId,
+      });
+    } catch (err) {
+      if (err instanceof LaunchHostError) throw new ChatLaunchError(err.message, 400);
+      throw err;
+    }
+    const hostId = selected.host?.host_id ?? null;
     // A directory project has no Git repository: its chat runs in the project directory, with no
-    // trunk setup. A runner host finds the kind in its own database.
+    // trunk setup.
     const isDirectoryProject = project.kind === 'directory';
     const prompt = isDirectoryProject
       ? buildProjectDirectoryChatPrompt(request.initialPrompt)
       : buildTrunkChatPrompt(request.initialPrompt);
 
-    if (resolved.kind === 'server') {
-      const cwd = getPrimaryWorkspacePath(deps.db, project.id);
-      if (!cwd) {
-        throw new ChatLaunchError('Project has no primary workspace', 400);
-      }
+    if (selected.kind === 'server') {
       const result = await spawnProjectChatProcess(
-        { ...common, cwd, prompt, projectKind: project.kind },
+        { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
         deps.spawn
       );
       if (!result.success) {
@@ -149,9 +139,17 @@ export async function launchChat(
       return { status: 'started', chatId, hostId };
     }
 
-    await runRemoteLaunch(resolved.host, deps, {
+    if (!deps.remoteLaunchClient) {
+      throw new ChatLaunchError(`Host ${selected.host!.name} is offline.`, 400);
+    }
+    await runRemoteLaunch(selected.host!, deps, {
       kind: 'chat',
-      target: { type: 'project', repositoryId: project.repository_id },
+      target: {
+        type: 'project',
+        repositoryId: project.repository_id,
+        path: selected.path,
+        projectKind: selected.projectKind,
+      },
       prompt,
       ...common,
     });
@@ -159,6 +157,14 @@ export async function launchChat(
   }
 
   // A directory chat.
+  let resolved: ResolvedHost;
+  try {
+    resolved = resolveDirectoryHost(request.hostId, deps);
+  } catch (err) {
+    if (err instanceof LaunchHostError) throw new ChatLaunchError(err.message, 400);
+    throw err;
+  }
+  const hostId = resolved.host?.host_id ?? null;
   const hostName = resolved.host?.name ?? 'the server';
   const spec: ChatLaunchSpec = {
     kind: 'chat',
@@ -213,7 +219,7 @@ export async function listHostDirectories(
 ): Promise<HostDirectoryList> {
   let resolved: ResolvedHost;
   try {
-    resolved = resolveHost(hostId, deps);
+    resolved = resolveDirectoryHost(hostId, deps);
   } catch (err) {
     return { parent: null, entries: [], error: (err as Error).message };
   }

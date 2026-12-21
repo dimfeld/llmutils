@@ -8,6 +8,7 @@ import * as z from 'zod/v4';
 
 import { getProject, type ProjectKind } from '../db/project.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
+import { TIM_PROJECT_REPOSITORY_ID_ENV } from '../session_environment.js';
 import { expandLeadingTilde } from './paths.js';
 import { spawnDetachedTimProcess, type SpawnDetachedTimProcess } from './spawn_process.js';
 
@@ -15,11 +16,15 @@ export const CHAT_LAUNCH_EXECUTORS = ['claude', 'codex', 'claude-code', 'codex-c
 
 export const chatLaunchTargetSchema = z.discriminatedUnion('type', [
   /**
-   * A project chat in the primary workspace of the project with this repository ID: a trunk chat
-   * for a repository project, and a chat in the project directory for a directory project. The
-   * host finds the kind in its own database.
+   * A project chat in the primary workspace of the project with this repository ID. A server can
+   * send the path and kind so a runner does not need a matching project row in its own database.
    */
-  z.object({ type: z.literal('project'), repositoryId: z.string().min(1) }),
+  z.object({
+    type: z.literal('project'),
+    repositoryId: z.string().min(1),
+    path: z.string().min(1).optional(),
+    projectKind: z.enum(['repository', 'directory']).optional(),
+  }),
   /** A chat in this directory, with no workspace setup. */
   z.object({ type: z.literal('directory'), path: z.string().min(1) }),
 ]);
@@ -135,6 +140,12 @@ export function resolveLaunchCwd(spec: ChatLaunchSpec, db: Database): string {
 export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): ResolvedLaunchTarget {
   const target = spec.target;
   if (target.type === 'project') {
+    if (target.path !== undefined) {
+      return {
+        cwd: resolveLaunchDirectory(target.path),
+        projectKind: target.projectKind ?? 'repository',
+      };
+    }
     const project = getProject(db, target.repositoryId);
     if (!project) {
       throw new LaunchError(`Project ${target.repositoryId} is not on this host.`);
@@ -148,9 +159,14 @@ export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): Resolve
     return { cwd: workspacePath, projectKind: project.kind };
   }
 
-  const directory = expandLeadingTilde(target.path.trim());
+  const directory = resolveLaunchDirectory(target.path);
+  return { cwd: directory, projectKind: null };
+}
+
+function resolveLaunchDirectory(inputPath: string): string {
+  const directory = expandLeadingTilde(inputPath.trim());
   if (!path.isAbsolute(directory)) {
-    throw new LaunchError(`The directory must be an absolute path: ${target.path}`);
+    throw new LaunchError(`The directory must be an absolute path: ${inputPath}`);
   }
   let stat: fs.Stats;
   try {
@@ -164,7 +180,7 @@ export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): Resolve
   if (!stat.isDirectory()) {
     throw new LaunchError(`The path is not a directory: ${directory}`);
   }
-  return { cwd: path.resolve(directory), projectKind: null };
+  return path.resolve(directory);
 }
 
 export interface ExecuteLaunchOptions {
@@ -224,6 +240,9 @@ export async function executeLaunch(
     planId: null,
     args: buildChatLaunchArgs(spec, projectKind),
     cwd,
+    ...(spec.target.type === 'project'
+      ? { envOverrides: { [TIM_PROJECT_REPOSITORY_ID_ENV]: spec.target.repositoryId } }
+      : {}),
     logPrefix: options.logPrefix,
   });
   if (!result.success) {

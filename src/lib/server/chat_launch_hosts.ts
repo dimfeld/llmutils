@@ -1,12 +1,13 @@
 import type { Database } from 'bun:sqlite';
 
-import type { ChatLaunchHost } from '$lib/types/chat_launch.js';
+import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
+import { getHost } from '$tim/db/host.js';
+import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 
-import { listHostViews, type HostState, type HostView } from './hosts.js';
-
-export type { ChatLaunchHost };
+import { listHostViews, type HostState } from './hosts.js';
 
 export const PROJECT_NOT_ON_HOST = 'Project is not on this host';
 
@@ -16,65 +17,98 @@ const UNAVAILABLE_REASONS: Record<Exclude<HostState, 'online'>, string> = {
   revoked: 'Revoked',
 };
 
-/** True when the last report of a runner host has a primary workspace of the repository. */
-function reportHasProject(host: HostView, repositoryId: string): boolean {
-  return (
-    host.report?.workspaces.some(
-      (workspace) => workspace.repositoryId === repositoryId && workspace.workspaceType === 1
-    ) ?? false
-  );
-}
-
-/**
- * Lists the hosts for the host selector of the new chat dialog: the server first, then the runner
- * hosts (the order of `listHosts`). A host that is not online cannot be chosen. With a project, a host can start a project
- * chat only when it has a primary workspace of the project: the server checks its own DB, and a
- * runner host its last report (matched by repository ID).
- */
+/** List hosts and the policy-selected host for a project chat. */
 export function listChatLaunchHosts(
   db: Database,
   isOnline: (hostId: string) => boolean,
   projectId?: number
-): ChatLaunchHost[] {
+): ChatLaunchHostOptions {
   const project = projectId === undefined ? null : getProjectById(db, projectId);
+  const policy = project ? getProjectHostPolicy(db, project.id) : null;
   const serverHasProject = project ? getPrimaryWorkspacePath(db, project.id) !== null : false;
-
   const views = listHostViews(db, isOnline);
+  const serverView = views.find((view) => view.kind === 'server');
+  const serverHostId = serverView?.hostId ?? null;
+
   const hosts = views.map((view): ChatLaunchHost => {
     const available = view.state === 'online';
+    const location =
+      project && view.kind === 'runner'
+        ? getProjectHostLocation(db, project.id, view.hostId)
+        : null;
     const hasProject = project
       ? view.kind === 'server'
         ? serverHasProject
-        : reportHasProject(view, project.repository_id)
+        : location?.state === 'ready'
       : false;
+    const requiredElsewhere = policy?.mode === 'required' && view.hostId !== policy.hostId;
+
+    let projectUnavailableReason: string | undefined;
+    if (!project) {
+      projectUnavailableReason = 'No project';
+    } else if (requiredElsewhere) {
+      const requiredHost = getHost(db, policy.hostId);
+      projectUnavailableReason = `Project requires host ${requiredHost?.name ?? policy.hostId}`;
+    } else if (
+      available &&
+      !hasProject &&
+      view.kind === 'runner' &&
+      location?.state === 'setting_up'
+    ) {
+      projectUnavailableReason = `Project is being set up on this host${location.error ? `: ${location.error}` : ''}`;
+    } else if (available && !hasProject && view.kind === 'runner' && location?.state === 'failed') {
+      projectUnavailableReason = location.error
+        ? `Project setup failed: ${location.error}`
+        : 'Project setup failed on this host';
+    } else if (!available) {
+      projectUnavailableReason = UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>];
+    } else if (!hasProject) {
+      projectUnavailableReason = PROJECT_NOT_ON_HOST;
+    }
+
     return {
       hostId: view.hostId,
       name: view.name,
       kind: view.kind,
       available,
-      ...(available
-        ? {}
-        : { unavailableReason: UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>] }),
-      projectAvailable: available && hasProject,
-      ...(available && !hasProject
-        ? { projectUnavailableReason: project ? PROJECT_NOT_ON_HOST : 'No project' }
+      ...(!available
+        ? { unavailableReason: UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>] }
         : {}),
+      projectAvailable: available && hasProject && !requiredElsewhere,
+      ...(projectUnavailableReason ? { projectUnavailableReason } : {}),
+      setupAvailable: Boolean(project && view.kind === 'runner' && available && !hasProject),
     };
   });
 
-  // The runner hub registers the server host. Without a hub, the server is still a valid host.
-  if (!hosts.some((host) => host.kind === 'server')) {
+  // The server is a valid host when no server host row has been registered yet.
+  if (!serverView) {
+    const requiredElsewhere = policy?.mode === 'required' && policy.hostId !== null;
     hosts.unshift({
       hostId: null,
       name: 'Server',
       kind: 'server',
       available: true,
-      projectAvailable: serverHasProject,
-      ...(serverHasProject
-        ? {}
-        : { projectUnavailableReason: project ? PROJECT_NOT_ON_HOST : 'No project' }),
+      projectAvailable: Boolean(project && serverHasProject && !requiredElsewhere),
+      ...(!project
+        ? { projectUnavailableReason: 'No project' }
+        : requiredElsewhere
+          ? {
+              projectUnavailableReason: `Project requires host ${getHost(db, policy.hostId)?.name ?? policy.hostId}`,
+            }
+          : !serverHasProject
+            ? { projectUnavailableReason: PROJECT_NOT_ON_HOST }
+            : {}),
+      setupAvailable: false,
     });
   }
 
-  return hosts;
+  return {
+    hosts,
+    policy,
+    preselectedHostId: project
+      ? policy?.mode === 'default' || policy?.mode === 'required'
+        ? policy.hostId
+        : serverHostId
+      : null,
+  };
 }

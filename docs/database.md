@@ -760,6 +760,7 @@ Migration v95 added the `host` table for `tim runner` (see plan 446). `src/tim/d
 - `revokeHost()` sets `revoked_at` and keeps `token_hash`, so that a later connection with the same token gets a clear "revoked" error. `deleteHost()` deletes the row; then the same host ID can be registered again. The server host cannot be revoked or deleted.
 - `recordHostConnected()` sets the platform, version, protocol version, and contact times, and clears `last_error`: the error of an earlier attempt no longer describes the host. `recordHostError()` stores a rejected attempt or another error.
 - `report_json` holds the latest project and workspace report of the host (`RunnerReport` from `src/tim/runner/protocol.ts`). `recordHostReport()` replaces it. This is host state for display. Never write it into the `project` or `workspace` tables.
+- A report may add a missing remote-based project location to `project_host_location`. This is the only write based on report data. It does not change `project` or `workspace` rows, and it never changes an existing location.
 - Online state is not stored. The runner hub keeps it in memory, so a host is not online after a server restart. `last_seen_at` is the last contact.
 - `ephemeral` hosts are removed automatically after 24 hours without contact. `listEphemeralHostsToRemove(db, cutoffIso)` compares `COALESCE(last_seen_at, created_at)` with the cutoff. The caller must skip hosts that are online now.
 
@@ -771,6 +772,19 @@ Migration v96 added the `recent_directory` table (`host_id`, `path`, `last_used_
 - Recording a known path again moves it to the top: the function deletes the row and inserts it again with a new `last_used_at`. Each host keeps at most 20 rows (`MAX_RECENT_DIRECTORIES_PER_HOST`); the oldest rows are deleted on insert.
 - `listRecentDirectories(db, hostId, limit = 10)` returns the newest first.
 - `deleteHost()` also deletes the rows of the host (`deleteRecentDirectoriesForHost()`).
+
+### Project Host Locations
+
+Migration v99 added `project_host_location`. It stores project paths on runner hosts. The server path stays in the primary `workspace` row, so the server must not have a row here.
+
+**Table**:
+
+- `project_host_location`: Primary key `(project_id, host_id)`. Columns: `project_id` (FK to `project(id)` with `ON DELETE CASCADE`), `host_id` (FK to `host(host_id)` with `ON DELETE CASCADE`), `path`, `state` (`ready`, `setting_up`, or `failed`), optional `error`, `created_at`, and `updated_at`. The schema has no `CHECK`; the write helper validates `state`.
+- `deleteHost()` deletes the host's location rows explicitly before it deletes the host row. This also cleans them up when SQLite foreign keys are disabled on that connection.
+- The CRUD helpers are in `src/tim/db/project_host_location.ts`. They write with direct SQL. The table is server host data and is not part of the project sync operation engine.
+- `addLocationsFromReport()` adds a `ready` row for a reported primary workspace when its remote-based repository ID matches a server project and that host has no location row yet. It ignores `local__` IDs and never overwrites `ready`, `setting_up`, or `failed` rows.
+
+The `hostPolicy` project setting is JSON `{ mode: 'any' }`, `{ mode: 'default', hostId }`, or `{ mode: 'required', hostId }`. A missing or invalid setting means `any`. Saving `any` deletes the setting. Writes reject a `default` or `required` policy when its host ID is not registered. The setting is written through the sync operation engine; it is not part of `project_host_location`.
 
 ### Testing
 

@@ -2571,6 +2571,23 @@ const migrations: Migration[] = [
     up: `SELECT 1;`,
     afterUp: convertProjectsWithoutRemoteToLocalIds,
   },
+  {
+    version: 99,
+    // Runner locations are server-owned host data. The server location remains the primary
+    // workspace, so this table stores runner locations only.
+    up: `
+      CREATE TABLE IF NOT EXISTS project_host_location (
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        host_id TEXT NOT NULL REFERENCES host(host_id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        state TEXT NOT NULL,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        PRIMARY KEY (project_id, host_id)
+      );
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

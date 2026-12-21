@@ -19,7 +19,7 @@ afterEach(() => {
 
 describe('agent plan eligibility', () => {
   test('uses runnable and status, not task done counts', async () => {
-    const projectId = getOrCreateProject(db, 'plan-launch-eligibility').id;
+    const projectId = getOrCreateProject(db, 'plan-launch-eligibility', { origin: 'created' }).id;
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'launch-stub',
       planId: 1,

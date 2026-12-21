@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { invokeCommand } from '$lib/test-utils/invoke_command.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { createRunnerHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 
@@ -59,6 +60,76 @@ describe('project settings remote actions', () => {
     ).resolves.toBeUndefined();
 
     expect(getProjectSetting(currentDb, projectId, 'featured')).toBe(true);
+  });
+
+  test('refuses an unknown host after a stored default policy without changing it', async () => {
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'Laptop' });
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'hostPolicy',
+      value: { mode: 'default', hostId: 'laptop' },
+      baseRevision: 0,
+    });
+
+    await expect(
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'hostPolicy',
+        value: { mode: 'required', hostId: 'missing-host' },
+        baseRevision: 1,
+      })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toEqual({
+      mode: 'default',
+      hostId: 'laptop',
+    });
+  });
+
+  test('saving any over a stored policy deletes it', async () => {
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'Laptop' });
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'hostPolicy',
+      value: { mode: 'default', hostId: 'laptop' },
+      baseRevision: 0,
+    });
+    await invokeCommand(updateProjectSetting, {
+      projectId,
+      setting: 'hostPolicy',
+      value: { mode: 'any' },
+      baseRevision: 1,
+    });
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
+  });
+
+  test('stores the any host policy as a delete, including when no setting exists', async () => {
+    await expect(
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'hostPolicy',
+        value: { mode: 'any' },
+        baseRevision: 0,
+      })
+    ).resolves.toBeUndefined();
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
+  });
+
+  test('validates every host policy before writing a settings batch', async () => {
+    await expect(
+      invokeCommand(updateProjectSettings, {
+        projectId,
+        settings: [
+          { setting: 'featured', value: true, baseRevision: 0 },
+          {
+            setting: 'hostPolicy',
+            value: { mode: 'default', hostId: 'missing-host' },
+            baseRevision: 0,
+          },
+        ],
+      })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(getProjectSetting(currentDb, projectId, 'featured')).toBeNull();
+    expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
   });
 
   test('saves a triageBot setting with undefined optional fields', async () => {

@@ -191,6 +191,7 @@ export function deleteHost(db: Database, hostId: string): boolean {
       if (host.kind !== 'runner') {
         throw new Error('The server host cannot be removed');
       }
+      db.prepare('DELETE FROM project_host_location WHERE host_id = ?').run(hostId);
       db.prepare('DELETE FROM host WHERE host_id = ?').run(hostId);
       deleteRecentDirectoriesForHost(db, hostId);
       return true;

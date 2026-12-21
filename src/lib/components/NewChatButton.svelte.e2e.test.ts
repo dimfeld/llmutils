@@ -38,6 +38,7 @@ function host(overrides: Partial<ChatLaunchHost> & { hostId: string }): ChatLaun
     kind: 'runner',
     available: true,
     projectAvailable: true,
+    setupAvailable: false,
     ...overrides,
   };
 }

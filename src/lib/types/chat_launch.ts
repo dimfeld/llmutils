@@ -13,4 +13,12 @@ export interface ChatLaunchHost {
   /** True when a chat of the current project can start on this host. */
   projectAvailable: boolean;
   projectUnavailableReason?: string;
+  /** True when an online runner can be prepared for this project. */
+  setupAvailable: boolean;
+}
+
+export interface ChatLaunchHostOptions {
+  hosts: ChatLaunchHost[];
+  policy: { mode: 'any' } | { mode: 'default' | 'required'; hostId: string } | null;
+  preselectedHostId: string | null;
 }

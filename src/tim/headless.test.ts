@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, vi, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi, test } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -9,6 +9,11 @@ import * as logging from '../logging.js';
 import type { StructuredMessage } from '../logging/structured_messages.js';
 import { listSessionInfoFiles } from './session_server/runtime_dir.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
+import {
+  getLaunchedProjectRepositoryId,
+  resetLaunchedProjectRepositoryIdForTests,
+  TIM_PROJECT_REPOSITORY_ID_ENV,
+} from './session_environment.js';
 
 // Mock the workspace_identifier module
 vi.mock('./assignments/workspace_identifier.js', () => ({
@@ -53,6 +58,10 @@ beforeAll(async () => {
   } = await import('./headless.js'));
 });
 
+beforeEach(() => {
+  resetLaunchedProjectRepositoryIdForTests();
+});
+
 afterEach(async () => {
   getRepositoryIdentitySpy.mockClear();
   delete process.env.TIM_HEADLESS_URL;
@@ -62,6 +71,7 @@ afterEach(async () => {
   delete process.env.TIM_WS_BEARER_TOKEN;
   delete process.env.WEZTERM_PANE;
   delete process.env.TIM_LINKED_PR_URL;
+  resetLaunchedProjectRepositoryIdForTests();
   if (originalXdgCacheHome === undefined) {
     delete process.env.XDG_CACHE_HOME;
   } else {
@@ -166,6 +176,29 @@ describe('resolveHeadlessUrl', () => {
 });
 
 describe('buildHeadlessSessionInfo', () => {
+  test('uses and consumes the server repository ID for a launched project chat', async () => {
+    const original = process.env[TIM_PROJECT_REPOSITORY_ID_ENV];
+    process.env[TIM_PROJECT_REPOSITORY_ID_ENV] = 'local__server-project';
+    getRepositoryIdentitySpy.mockImplementationOnce(async () => ({
+      source: 'unregistered',
+      repositoryId: 'local__runner-project',
+      remoteUrl: null,
+      gitRoot: '/tmp/runner-project',
+      isGitRepository: false,
+    }));
+    try {
+      const info = await buildHeadlessSessionInfo('chat', true);
+      expect(info.repositoryId).toBe('local__server-project');
+      expect(process.env[TIM_PROJECT_REPOSITORY_ID_ENV]).toBeUndefined();
+      const secondInfo = await buildHeadlessSessionInfo('chat', true);
+      expect(secondInfo.repositoryId).toBe('local__server-project');
+      expect(getLaunchedProjectRepositoryId()).toBe('local__server-project');
+    } finally {
+      if (original === undefined) delete process.env[TIM_PROJECT_REPOSITORY_ID_ENV];
+      else process.env[TIM_PROJECT_REPOSITORY_ID_ENV] = original;
+    }
+  });
+
   test('includes workspace and remote metadata when available', async () => {
     const info = await buildHeadlessSessionInfo('agent', false, {
       id: 166,

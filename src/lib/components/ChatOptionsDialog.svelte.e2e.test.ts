@@ -17,6 +17,7 @@ const hosts: ChatLaunchHost[] = [
     kind: 'server',
     available: true,
     projectAvailable: true,
+    setupAvailable: false,
   },
   {
     hostId: 'laptop',
@@ -25,6 +26,7 @@ const hosts: ChatLaunchHost[] = [
     available: false,
     unavailableReason: 'Offline',
     projectAvailable: false,
+    setupAvailable: false,
   },
   {
     hostId: 'desktop',
@@ -32,6 +34,7 @@ const hosts: ChatLaunchHost[] = [
     kind: 'runner',
     available: true,
     projectAvailable: false,
+    setupAvailable: false,
     projectUnavailableReason: 'Project is not on this host',
   },
 ];

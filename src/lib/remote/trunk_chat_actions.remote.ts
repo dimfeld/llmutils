@@ -1,22 +1,33 @@
-import { randomUUID } from 'node:crypto';
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
+import { launchChat, ChatLaunchError } from '$lib/server/chat_launch.js';
+import { listChatLaunchHosts } from '$lib/server/chat_launch_hosts.js';
 import { getServerContext } from '$lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
 } from '$lib/server/plans_browser.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
-import { spawnTrunkChatProcess } from '$lib/server/plan_actions.js';
+import { getRemoteLaunchClient, getRunnerHub } from '$lib/server/session_context.js';
 
-/** The data for the Trunk Chat button. A project without a primary workspace has no trunk chats. */
+/** The trunk chat button follows the host selected by the project's policy. */
 export const getTrunkChatOptions = query(
   z.object({ projectId: z.number().int().positive() }),
   async ({ projectId }) => {
     const { db } = await getServerContext();
-    if (!getPrimaryWorkspacePath(db, projectId)) {
+    const hub = getRunnerHub();
+    const hostOptions = listChatLaunchHosts(
+      db,
+      (hostId) => hub?.isOnline(hostId) ?? false,
+      projectId
+    );
+    const selectedHost =
+      hostOptions.hosts.find((host) => host.hostId === hostOptions.preselectedHostId) ??
+      (hostOptions.preselectedHostId === null
+        ? hostOptions.hosts.find((host) => host.kind === 'server')
+        : undefined);
+    if (!selectedHost?.available || !selectedHost.projectAvailable) {
       return { available: false, chatExecutorOptions: [], chatPrompts: [] };
     }
     const [chatExecutorOptions, chatPrompts] = await Promise.all([
@@ -38,16 +49,16 @@ const startTrunkChatSchema = z.object({
 export const startTrunkChat = command(
   startTrunkChatSchema,
   async ({ projectId, executor, model, initialPrompt, title }) => {
-    const { db } = await getServerContext();
-    const cwd = getPrimaryWorkspacePath(db, projectId);
-    if (!cwd) error(400, 'Project has no primary workspace');
-
-    const chatId = randomUUID();
-    const result = await spawnTrunkChatProcess(chatId, cwd, executor, model, {
-      initialPrompt,
-      ...(title ? { title } : {}),
-    });
-    if (!result.success) error(500, result.error);
-    return { status: 'started' as const, chatId };
+    try {
+      const { db } = await getServerContext();
+      const result = await launchChat(
+        { projectId, executor, model, initialPrompt, title },
+        { db, hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() }
+      );
+      return { status: 'started' as const, chatId: result.chatId };
+    } catch (err) {
+      if (err instanceof ChatLaunchError) error(err.status, err.message);
+      throw err;
+    }
   }
 );

@@ -33,12 +33,16 @@ export const getChatLaunchOptions = query(
   z.object({ projectId: z.number().int().positive().optional() }),
   async ({ projectId }) => {
     const { db, hub } = await launchDeps();
-    const hosts = listChatLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId);
+    const hostOptions = listChatLaunchHosts(
+      db,
+      (hostId) => hub?.isOnline(hostId) ?? false,
+      projectId
+    );
     const [chatExecutorOptions, chatPrompts] = await Promise.all([
       loadChatExecutorOptionsForProject(db, projectId ?? 'all'),
       loadChatPromptsForProject(db, projectId ?? 'all'),
     ]);
-    return { hosts, chatExecutorOptions, chatPrompts };
+    return { ...hostOptions, chatExecutorOptions, chatPrompts };
   }
 );
 

@@ -1650,7 +1650,7 @@ describe('common/github/webhook_ingest', () => {
   );
 
   test('ingestWebhookEvents completes a merged plan with no follow-up items and cascades its epic parent', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const epicUuid = '00000000-0000-4000-8000-0000000000a0';
     const doneSiblingUuid = '00000000-0000-4000-8000-0000000000a1';
     const childUuid = '00000000-0000-4000-8000-0000000000a2';
@@ -1704,7 +1704,7 @@ describe('common/github/webhook_ingest', () => {
   });
 
   test('ingestWebhookEvents does not complete a merged plan with an open follow-up item', async () => {
-    const projectId = getOrCreateProject(db, 'github.com__example__repo').id;
+    const projectId = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' }).id;
     const epicUuid = '00000000-0000-4000-8000-0000000000b0';
     const childUuid = '00000000-0000-4000-8000-0000000000b1';
     nonSyncedUpsertPlan(db, projectId, {

@@ -4,8 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getOrCreateProject } from '../db/project.js';
-import { recordWorkspace, type WorkspaceType } from '../db/workspace.js';
+import { getOrCreateProject, getProject } from '../db/project.js';
+import { getWorkspaceByPath, recordWorkspace, type WorkspaceType } from '../db/workspace.js';
 import type { TimConfig } from '../configSchema.js';
 import * as git from '../../common/git.js';
 import { resolvePlanByNumericId } from '../plans.js';
@@ -17,6 +17,11 @@ import * as planMaterialize from '../plan_materialize.js';
 import { setupTrunkWorkspace, setupWorkspace } from './workspace_setup.js';
 import { writePlanFile } from '../plans.js';
 import { setPlanBaseTracking } from '../db/plan.js';
+import {
+  consumeLaunchedProjectRepositoryId,
+  resetLaunchedProjectRepositoryIdForTests,
+  TIM_PROJECT_REPOSITORY_ID_ENV,
+} from '../session_environment.js';
 
 // Partially mock db/plan.js: replace only setPlanBaseTracking so we can verify tracking calls
 // while leaving all other DB functions (nonSyncedUpsertPlan, getPlanByPlanId, etc.) as real implementations.
@@ -34,6 +39,7 @@ describe('setupWorkspace', () => {
   let planFile: string;
   let configDir: string;
   let originalXdgConfigHome: string | undefined;
+  let originalXdgDataHome: string | undefined;
 
   const config: TimConfig = {
     workspaceCreation: {
@@ -72,7 +78,9 @@ describe('setupWorkspace', () => {
     await fs.mkdir(configDir, { recursive: true });
 
     originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
+    originalXdgDataHome = process.env.XDG_DATA_HOME;
     process.env.XDG_CONFIG_HOME = configDir;
+    process.env.XDG_DATA_HOME = path.join(tempDir, 'xdg-data');
 
     closeDatabaseForTesting();
     WorkspaceLock.setTestPid(undefined);
@@ -89,6 +97,12 @@ describe('setupWorkspace', () => {
     } else {
       process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
     }
+    if (originalXdgDataHome === undefined) {
+      delete process.env.XDG_DATA_HOME;
+    } else {
+      process.env.XDG_DATA_HOME = originalXdgDataHome;
+    }
+    resetLaunchedProjectRepositoryIdForTests();
 
     vi.restoreAllMocks();
     await fs.rm(tempDir, { recursive: true, force: true });
@@ -657,6 +671,58 @@ describe('setupWorkspace', () => {
       expect.objectContaining({ createBranch: false, base: 'main' })
     );
     expect(await WorkspaceLock.getLockInfo(baseDir)).toBeNull();
+  });
+
+  test('setupTrunkWorkspace clones a local trunk without origin and reuses it on the next chat', async () => {
+    const init = Bun.spawnSync(['git', 'init', '--quiet', '--initial-branch=main', baseDir]);
+    expect(init.exitCode).toBe(0);
+    const configureName = Bun.spawnSync(['git', 'config', 'user.name', 'Workspace Test'], {
+      cwd: baseDir,
+    });
+    const configureEmail = Bun.spawnSync(['git', 'config', 'user.email', 'workspace@example.com'], {
+      cwd: baseDir,
+    });
+    await fs.writeFile(path.join(baseDir, 'README.md'), 'local trunk source\n');
+    const add = Bun.spawnSync(['git', 'add', 'README.md'], { cwd: baseDir });
+    const commit = Bun.spawnSync(['git', 'commit', '-m', 'Initial'], { cwd: baseDir });
+    expect(configureName.exitCode).toBe(0);
+    expect(configureEmail.exitCode).toBe(0);
+    expect(add.exitCode).toBe(0);
+    expect(commit.exitCode).toBe(0);
+
+    const serverRepositoryId = 'local__server-project';
+    process.env[TIM_PROJECT_REPOSITORY_ID_ENV] = serverRepositoryId;
+    expect(consumeLaunchedProjectRepositoryId()).toBe(serverRepositoryId);
+    const noWorkspaceConfig: TimConfig = { ...config, workspaceCreation: undefined };
+
+    const firstPath = await setupTrunkWorkspace(baseDir, noWorkspaceConfig, 'tim chat', {
+      nonInteractive: true,
+    });
+    expect(firstPath).not.toBe(baseDir);
+    expect(
+      Bun.spawnSync(['git', 'branch', '--show-current'], { cwd: firstPath })
+        .stdout.toString()
+        .trim()
+    ).toBe('main');
+    expect(Bun.spawnSync(['git', 'remote', 'get-url', 'origin'], { cwd: firstPath }).exitCode).toBe(
+      0
+    );
+    const db = getDatabase();
+    const project = getProject(db, serverRepositoryId);
+    expect(project).not.toBeNull();
+    expect(getWorkspaceByPath(db, firstPath)?.project_id).toBe(project?.id);
+
+    await WorkspaceLock.releaseLock(firstPath, { force: true });
+    const secondPath = await setupTrunkWorkspace(baseDir, noWorkspaceConfig, 'tim chat', {
+      nonInteractive: true,
+    });
+    expect(secondPath).toBe(firstPath);
+    expect(
+      Bun.spawnSync(['git', 'branch', '--show-current'], { cwd: secondPath })
+        .stdout.toString()
+        .trim()
+    ).toBe('main');
+    await WorkspaceLock.releaseLock(secondPath, { force: true });
   });
 
   test('throws when auto-workspace selector returns null and requireWorkspace is true', async () => {

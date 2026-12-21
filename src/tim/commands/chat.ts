@@ -36,6 +36,7 @@ import {
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { LATEST_GPT5_MODEL, LATEST_GPT5_MINI_MODEL } from '../constants.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../reference_artifacts.js';
+import { consumeLaunchedProjectRepositoryId } from '../session_environment.js';
 
 const MODEL_ALIASES = new Map<string, string>([
   ['gpt5', LATEST_GPT5_MODEL],
@@ -195,6 +196,8 @@ export async function handleChatCommand(
   options: ChatCommandOptions,
   globalOpts: ChatGlobalOptions
 ): Promise<void> {
+  // Capture the server project ID before config loading or executor setup can start child processes.
+  consumeLaunchedProjectRepositoryId();
   const config = await loadEffectiveConfig(globalOpts.config);
   if (options.trunk) {
     if (options.plan !== undefined || options.workspace !== undefined || options.newWorkspace) {

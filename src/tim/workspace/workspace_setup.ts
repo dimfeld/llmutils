@@ -21,6 +21,7 @@ import {
 } from '../commands/branch.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
+import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { assertLocationSupportsGit } from '../projects/git_support.js';
 import type { PlanBaseTrackingUpdate } from '../db/plan.js';
 import { setPlanBaseTracking } from '../db/plan.js';
@@ -746,7 +747,20 @@ export async function setupTrunkWorkspace(
 ): Promise<string> {
   // Check before any Git command runs.
   await assertLocationSupportsGit(cwd, 'a trunk workspace');
-  const trunk = await getRemoteTrunkBranch(cwd);
+  let trunk: string;
+  try {
+    trunk = await getRemoteTrunkBranch(cwd);
+  } catch (err) {
+    const identity = await getRepositoryIdentity({ cwd });
+    if (identity.remoteUrl) throw err;
+    // A local repository project can have no origin. Use its local trunk branch in that case.
+    trunk = await getTrunkBranch(cwd);
+  }
+  // `--trunk` asks for an isolated trunk workspace. Use the standard workspace defaults when
+  // the config has no workspaceCreation section, while keeping generic workspace creation off.
+  const trunkConfig: TimConfig = config.workspaceCreation
+    ? config
+    : { ...config, workspaceCreation: {} };
   const result = await setupWorkspace(
     {
       autoWorkspace: true,
@@ -758,7 +772,7 @@ export async function setupTrunkWorkspace(
     },
     cwd,
     undefined,
-    config,
+    trunkConfig,
     commandLabel
   );
   await prepareWorkspaceWithoutRoundTrip(result.baseDir);

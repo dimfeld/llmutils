@@ -10,6 +10,7 @@ import { getProject } from './db/project.js';
 import { getJobById, markJobFinished, recordJobStart, updateJobFromSessionInfo } from './db/job.js';
 import { enqueueShepherdBotTriggerForJob } from './shepherd_bot/triggers.js';
 import { getBinaryRealPath, getBuildSha, getBuildTime } from './build_info.js';
+import { consumeLaunchedProjectRepositoryId } from './session_environment.js';
 
 export const DEFAULT_HEADLESS_URL = 'ws://localhost:8123/tim-agent';
 
@@ -136,6 +137,10 @@ export async function buildHeadlessSessionInfo(
   interactive: boolean,
   plan?: HeadlessPlanSummary
 ): Promise<HeadlessSessionInfo> {
+  // This value belongs only to the launched chat. Consume it before child tim processes inherit
+  // the environment, so a later command in another directory cannot claim the same project.
+  const launchedProjectRepositoryId = consumeLaunchedProjectRepositoryId();
+
   let workspacePath: string | undefined;
   let gitRemote: string | undefined;
   let repositoryId: string | undefined;
@@ -146,10 +151,13 @@ export async function buildHeadlessSessionInfo(
     workspacePath = repository.gitRoot;
     gitRemote = repository.remoteUrl ? describeRemoteForLogging(repository.remoteUrl) : undefined;
     // A provisional ID matches no project, so leave it out.
-    repositoryId = repository.source === 'unregistered' ? undefined : repository.repositoryId;
+    repositoryId =
+      launchedProjectRepositoryId ??
+      (repository.source === 'unregistered' ? undefined : repository.repositoryId);
   } catch {
     // No-op: headless session metadata is best-effort.
   }
+  repositoryId = launchedProjectRepositoryId ?? repositoryId;
 
   const linkedPrUrl = process.env[TIM_LINKED_PR_URL_ENV]?.trim() || undefined;
   const linkedPrNumberValue = process.env[TIM_LINKED_PR_NUMBER_ENV]?.trim();

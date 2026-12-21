@@ -10,6 +10,8 @@ import {
   revokeHost,
 } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { setProjectHostLocation } from '$tim/db/project_host_location.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { buildRunnerReport } from '$tim/runner/report.js';
 
@@ -55,7 +57,7 @@ describe('listChatLaunchHosts', () => {
     revokeHost(db, 'revoked-host');
     addRunner(db, 'laptop', { connected: true });
 
-    const hosts = listChatLaunchHosts(db, (hostId) => hostId === 'laptop');
+    const { hosts } = listChatLaunchHosts(db, (hostId) => hostId === 'laptop');
     expect(hosts[0]).toMatchObject({ hostId: 'server-node', kind: 'server', available: true });
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('laptop')).toMatchObject({ available: true });
@@ -87,7 +89,17 @@ describe('listChatLaunchHosts', () => {
     addPrimaryWorkspace(desktopDb, 'github.com__acme__other', '/home/me/other');
     recordHostReport(db, 'desktop', buildRunnerReport(desktopDb));
 
-    const hosts = listChatLaunchHosts(db, () => true, projectId);
+    expect(
+      listChatLaunchHosts(db, () => true, projectId).hosts.find((host) => host.hostId === 'laptop')
+    ).toMatchObject({ projectAvailable: false, setupAvailable: true });
+    setProjectHostLocation(db, {
+      projectId,
+      hostId: 'laptop',
+      path: '/Users/me/app',
+      state: 'ready',
+    });
+    const { hosts, preselectedHostId } = listChatLaunchHosts(db, () => true, projectId);
+    expect(preselectedHostId).toBe('server-node');
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('server-node')).toMatchObject({ available: true, projectAvailable: true });
     expect(byId.get('laptop')).toMatchObject({ available: true, projectAvailable: true });
@@ -100,7 +112,7 @@ describe('listChatLaunchHosts', () => {
 
   test('the server cannot start a project chat without a primary workspace', () => {
     const projectId = getOrCreateProject(db, REPO, { origin: 'created' }).id;
-    const [server] = listChatLaunchHosts(db, () => false, projectId);
+    const server = listChatLaunchHosts(db, () => false, projectId).hosts[0];
     expect(server).toMatchObject({
       available: true,
       projectAvailable: false,
@@ -125,13 +137,13 @@ describe('listChatLaunchHosts', () => {
     }).id;
     addRunner(db, 'laptop', { connected: true });
 
-    const hosts = listChatLaunchHosts(db, () => true, withDirectory);
+    const hosts = listChatLaunchHosts(db, () => true, withDirectory).hosts;
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('server-node')).toMatchObject({ projectAvailable: true });
     // The runner did not report the project.
     expect(byId.get('laptop')).toMatchObject({ projectAvailable: false });
 
-    const [server] = listChatLaunchHosts(db, () => true, withoutDirectory);
+    const server = listChatLaunchHosts(db, () => true, withoutDirectory).hosts[0];
     expect(server).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: PROJECT_NOT_ON_HOST,
@@ -140,8 +152,64 @@ describe('listChatLaunchHosts', () => {
 
   test('without a registered server host, the server is still offered', () => {
     const emptyDb = openDatabase(':memory:');
-    expect(listChatLaunchHosts(emptyDb, () => false)).toEqual([
-      expect.objectContaining({ hostId: null, kind: 'server', available: true }),
-    ]);
+    expect(listChatLaunchHosts(emptyDb, () => false)).toMatchObject({
+      hosts: [expect.objectContaining({ hostId: null, kind: 'server', available: true })],
+      policy: null,
+      preselectedHostId: null,
+    });
+  });
+
+  test('returns policy selection and blocks other hosts for a required policy', () => {
+    const projectId = addPrimaryWorkspace(db, REPO, '/srv/app');
+    addRunner(db, 'laptop', { connected: true });
+    addRunner(db, 'desktop', { connected: true });
+    setProjectHostLocation(db, { projectId, hostId: 'laptop', path: '/home/app', state: 'ready' });
+
+    setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'laptop' });
+    expect(listChatLaunchHosts(db, () => true, projectId)).toMatchObject({
+      preselectedHostId: 'laptop',
+      policy: { mode: 'default', hostId: 'laptop' },
+    });
+
+    setProjectSetting(db, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+    const options = listChatLaunchHosts(db, () => true, projectId);
+    expect(options.preselectedHostId).toBe('laptop');
+    expect(options.hosts.find((host) => host.hostId === 'desktop')).toMatchObject({
+      projectAvailable: false,
+      projectUnavailableReason: 'Project requires host laptop',
+    });
+    expect(options.hosts.find((host) => host.hostId === 'laptop')?.projectAvailable).toBe(true);
+  });
+
+  test('reports setup state and keeps a removed policy host as the preselection', () => {
+    const projectId = addPrimaryWorkspace(db, REPO, '/srv/app');
+    addRunner(db, 'laptop', { connected: true });
+    setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'removed-host' });
+    setProjectHostLocation(db, {
+      projectId,
+      hostId: 'laptop',
+      path: '/home/app',
+      state: 'setting_up',
+    });
+    const settingUp = listChatLaunchHosts(db, () => true, projectId);
+    expect(settingUp.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
+      projectAvailable: false,
+      projectUnavailableReason: 'Project is being set up on this host',
+      setupAvailable: true,
+    });
+    setProjectHostLocation(db, {
+      projectId,
+      hostId: 'laptop',
+      path: '/home/app',
+      state: 'failed',
+      error: 'repository mismatch',
+    });
+    const options = listChatLaunchHosts(db, () => true, projectId);
+    expect(options.preselectedHostId).toBe('removed-host');
+    expect(options.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
+      projectAvailable: false,
+      projectUnavailableReason: 'Project setup failed: repository mismatch',
+      setupAvailable: true,
+    });
   });
 });

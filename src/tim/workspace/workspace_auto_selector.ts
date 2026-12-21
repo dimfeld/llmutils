@@ -14,6 +14,7 @@ import {
 import { ensureMaterializeDir } from '../plan_materialize.js';
 import type { TimConfig } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { resolveProjectRepositoryIdForCurrentProcess } from '../session_environment.js';
 import type { WorkspaceType } from '../db/workspace.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
@@ -123,7 +124,7 @@ export class WorkspaceAutoSelector {
     let repositoryId: string;
     try {
       const identity = await getRepositoryIdentity({ cwd: this.mainRepoRoot });
-      repositoryId = identity.repositoryId;
+      repositoryId = resolveProjectRepositoryIdForCurrentProcess(identity.repositoryId);
     } catch (error) {
       log(`Failed to get repository identity: ${String(error)}`);
       return null;

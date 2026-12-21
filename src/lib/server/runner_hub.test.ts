@@ -2,6 +2,8 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
+import { getProjectHostLocation } from '$tim/db/project_host_location.js';
+import { getOrCreateProject } from '$tim/db/project.js';
 import { createRunnerHost, getHost, listHosts, revokeHost } from '$tim/db/host.js';
 import {
   RUNNER_CLOSE_CODES,
@@ -312,6 +314,34 @@ describe('RunnerHub over the WebSocket server', () => {
     client.send({ type: 'report', projects: [], workspaces: [] });
     await waitUntil(() => getHost(db, 'laptop')?.report?.projects.length === 0);
     expect(getHost(db, 'laptop')?.report).toEqual({ projects: [], workspaces: [] });
+  });
+
+  test('a primary workspace report adds a server project location', async () => {
+    startServer();
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const project = getOrCreateProject(db, 'github.com__acme__reported', { origin: 'created' });
+    const client = await connectReady(token, 'laptop');
+
+    client.send({
+      type: 'report',
+      projects: [],
+      workspaces: [
+        {
+          repositoryId: project.repository_id,
+          path: '/Users/me/reported',
+          name: null,
+          branch: 'main',
+          workspaceType: 1,
+          locked: false,
+          disabled: false,
+        },
+      ],
+    });
+    await waitUntil(() => getProjectHostLocation(db, project.id, 'laptop') !== null);
+    expect(getProjectHostLocation(db, project.id, 'laptop')).toMatchObject({
+      path: '/Users/me/reported',
+      state: 'ready',
+    });
   });
 
   test('disconnectHost closes the connection with a revoked error', async () => {

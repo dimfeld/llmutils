@@ -168,7 +168,7 @@ The page also shows the last error of a host, for example an incompatible protoc
 - **Runner timeout**: when the runner gets no `pong` for 45 seconds (3 intervals), it drops the connection and connects again. This finds a dead connection after the laptop wakes.
 - **Replacement**: when a host connects again before the server noticed that the old connection is dead, the new connection replaces the old one. The server closes the old one with close code 4003. The host shows as online one time.
 - **Reconnect**: the runner connects again after each connection loss, without user action. The wait starts at 1 second and doubles after each failure, up to 60 seconds. Each wait has a random part (50% to 100% of the value). There is no limit on attempts. A successful `welcome` resets the wait.
-- **Reports**: the runner sends its projects and workspaces after `welcome`, when the server sends `request_report`, and every 5 minutes. Projects are matched to server projects by repository ID. A project without an origin remote has the ID `local__<project uuid>`. Each database makes its own UUID, so such a project shows as "not on server". A runner that has not run migration 98 still reports the old folder-name ID.
+- **Reports**: the runner sends its projects and workspaces after `welcome`, when the server sends `request_report`, and every 5 minutes. Projects are matched to server projects by repository ID. A project without an origin remote has the ID `local__<project uuid>`. Each database makes its own UUID, so these IDs do not match across hosts. A runner that has not run migration 98 still reports the old folder-name ID. A report can add a missing location for a remote-based project, but it does not add or change project or workspace rows.
 - **Protocol version**: the protocol has an integer version (now 1). It changes only for incompatible changes. Both sides ignore message types that they do not know.
 
 ## Session relay
@@ -255,16 +255,32 @@ An image that a remote session shows is in the image cache of the remote machine
 
 The server can start a chat on a connected runner host. The web interface uses this for the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
 
-- A **project chat** in the primary workspace of a project. The server sends the repository ID of the project, because a server project ID has no meaning on the host. The runner finds the project in its local DB and uses its primary workspace. For a repository project this is a trunk chat (`--trunk`). For a `directory` project (the kind in the runner's local DB), the chat runs in the project directory without `--trunk` and without workspace flags. The spec has no kind field, so older specs still work.
+- A **project chat** in the primary workspace of a project. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
-Plan chats, PR chats, and plan commands always start on the server.
+Only project chats from the **New Chat** dialog and from the Triage tab follow the host policy (see below). These launches always start on the server and do not check the policy: plan chats, PR chats, plan commands, inbox chats, correction reviews, and the chats of scheduled task proposals.
+
+### Project locations and host policy
+
+The `hostPolicy` project setting controls where the chats of a project run (see [database.md](database.md#project-host-locations) for the stored value):
+
+- `any` (the default): a launch without a host choice uses the server.
+- `default`: a launch without a host choice uses the policy host. The user can choose another host.
+- `required`: launches always use the policy host. The server refuses a request for another host.
+
+There is no settings page or CLI command for the policy yet. The New Chat dialog also does not preselect the policy host. It always sends the host that it shows, so for a `default` policy it can start the chat on a different host.
+
+The server uses `selectLaunchHost()` (`src/lib/server/launch_host.ts`) to apply this policy. It checks a required-host mismatch, then server-only restrictions, then host registration, token state, online state, and the project location. A runner location must be `ready`; a server location is the primary workspace. The server never changes to another host. For example, when the policy host is offline or was removed, the launch fails, also when the server has the project. Each refusal is a `LaunchHostError` with a code and a user-facing message.
+
+When a runner reports a primary workspace for a remote-based repository ID that matches a server project, the server adds a `ready` location only if no location exists for that host. It ignores `local__` IDs and never changes an existing location.
+
+A runner can start a project that its local database does not know, because the launch contains the path and the project kind. The runner passes the repository ID of the server project to the chat process in `TIM_PROJECT_REPOSITORY_ID`. This links the session to the server project, also for a `local__` project. The chat also registers its trunk workspace under this ID, so the runner's database can get a project row with the `local__` ID of the server. The chat removes the variable from its environment at startup, so that child `tim` processes do not inherit it.
 
 ### Allowed commands only
 
 The `launch` field of `launch_request` is a launch spec (`chatLaunchSpecSchema` in `src/tim/launch/launch_request.ts`). It is a discriminated union on `kind`. The only kind now is `chat`, with `target`, `chatId`, `prompt`, `executor`, `model`, and `title`.
 
-- The spec has no argv, no shell text, and no environment values. The runner builds the `tim chat` argv from the fields (`buildChatLaunchArgs()`) and builds the environment itself.
+- The spec has no argv, no shell text, and no arbitrary environment values. The runner builds the `tim chat` argv from the fields (`buildChatLaunchArgs()`) and builds the environment itself. For project targets, it sets the session repository ID from the validated `repositoryId` field.
 - The runner validates the spec. An unknown `kind`, an unknown executor, or a field that is not valid gives `launch_result` with `ok: false` and a clear error. No process starts. Extra fields have no effect.
 - The runner uses its own `tim` executable and its own config.
 

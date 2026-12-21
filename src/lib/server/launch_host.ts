@@ -1,0 +1,172 @@
+import type { Database } from 'bun:sqlite';
+
+import { getHost, listHosts, type HostRow } from '$tim/db/host.js';
+import {
+  getProjectHostLocation,
+  type ProjectHostLocationRow,
+} from '$tim/db/project_host_location.js';
+import { getProjectById, type Project, type ProjectKind } from '$tim/db/project.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+
+import type { RunnerHub } from './runner_hub.js';
+
+export type LaunchHostErrorCode =
+  | 'required_host_mismatch'
+  | 'host_not_found'
+  | 'host_revoked'
+  | 'host_offline'
+  | 'project_not_on_host'
+  | 'server_only';
+
+export class LaunchHostError extends Error {
+  constructor(
+    message: string,
+    readonly code: LaunchHostErrorCode,
+    readonly setupAvailable?: boolean
+  ) {
+    super(message);
+    this.name = 'LaunchHostError';
+  }
+}
+
+export type ResolvedLaunchHost =
+  | { kind: 'server'; host: HostRow | null }
+  | { kind: 'runner'; host: HostRow };
+
+function findServerHost(db: Database, hub: RunnerHub | null): HostRow | null {
+  const serverHostId = hub?.getServerHostId();
+  return serverHostId
+    ? getHost(db, serverHostId)
+    : (listHosts(db).find((host) => host.kind === 'server') ?? null);
+}
+
+/** Resolve a requested host and enforce its registration, revoke, and online state. */
+export function resolveLaunchHostRow(
+  db: Database,
+  hub: RunnerHub | null,
+  hostId: string | null | undefined
+): ResolvedLaunchHost {
+  const serverHost = findServerHost(db, hub);
+  if (!hostId || hostId === serverHost?.host_id || hostId === hub?.getServerHostId()) {
+    return { kind: 'server', host: serverHost };
+  }
+
+  const host = getHost(db, hostId);
+  if (!host) throw new LaunchHostError(`Host ${hostId} does not exist.`, 'host_not_found');
+  if (host.kind === 'server') return { kind: 'server', host };
+  if (host.revoked_at) {
+    throw new LaunchHostError(`The token of host ${host.name} was revoked.`, 'host_revoked');
+  }
+  if (!hub?.isOnline(hostId)) {
+    throw new LaunchHostError(`Host ${host.name} is offline.`, 'host_offline');
+  }
+  return { kind: 'runner', host };
+}
+
+function projectDisplayName(project: Project): string {
+  return project.name || project.repository_id;
+}
+
+function hostDisplayName(host: HostRow | null, hostId: string): string {
+  return host?.name ?? hostId;
+}
+
+function getReadyLocation(location: ProjectHostLocationRow | null): string | null {
+  return location?.state === 'ready' ? location.path : null;
+}
+
+export interface SelectLaunchHostOptions {
+  projectId: number;
+  requestedHostId?: string | null;
+  serverOnly?: boolean;
+}
+
+export interface SelectedLaunchHost {
+  host: HostRow | null;
+  kind: 'server' | 'runner';
+  path: string;
+  projectKind: ProjectKind;
+}
+
+/** Select the policy or requested host, and return its project path. This function never falls back. */
+export function selectLaunchHost(
+  db: Database,
+  hub: RunnerHub | null,
+  options: SelectLaunchHostOptions
+): SelectedLaunchHost {
+  const project = getProjectById(db, options.projectId);
+  if (!project) {
+    throw new LaunchHostError(`Project ${options.projectId} does not exist.`, 'host_not_found');
+  }
+
+  const policy = getProjectHostPolicy(db, project.id);
+  const policyHostId = policy.mode === 'any' ? undefined : policy.hostId;
+  const requestedHostId = options.requestedHostId || undefined;
+  const policyHost = policyHostId ? getHost(db, policyHostId) : null;
+
+  if (policy.mode === 'required' && requestedHostId && requestedHostId !== policy.hostId) {
+    throw new LaunchHostError(
+      `Project ${projectDisplayName(project)} must run on host ${hostDisplayName(policyHost, policy.hostId)}.`,
+      'required_host_mismatch'
+    );
+  }
+
+  if (policy.mode === 'required' && !policyHost) {
+    throw new LaunchHostError(`Required host ${policy.hostId} does not exist.`, 'host_not_found');
+  }
+
+  const effectiveHostId = requestedHostId ?? policyHostId;
+  const hostBeforeStateCheck = effectiveHostId
+    ? getHost(db, effectiveHostId)
+    : findServerHost(db, hub);
+  if (effectiveHostId && !hostBeforeStateCheck) {
+    const prefix = policy.mode === 'required' && !requestedHostId ? 'Required host' : 'Host';
+    throw new LaunchHostError(`${prefix} ${effectiveHostId} does not exist.`, 'host_not_found');
+  }
+  if (options.serverOnly && hostBeforeStateCheck?.kind === 'runner') {
+    throw new LaunchHostError(
+      `Project ${projectDisplayName(project)} runs on host ${hostBeforeStateCheck.name}. This action can only run on the server.`,
+      'server_only'
+    );
+  }
+
+  const resolved = resolveLaunchHostRow(db, hub, effectiveHostId);
+  const projectKind = project.kind ?? 'repository';
+  if (resolved.kind === 'server') {
+    const workspacePath = getPrimaryWorkspacePath(db, project.id);
+    if (!workspacePath) {
+      throw new LaunchHostError(
+        `Project ${projectDisplayName(project)} is not on the server.`,
+        'project_not_on_host',
+        false
+      );
+    }
+    return { host: resolved.host, kind: 'server', path: workspacePath, projectKind };
+  }
+
+  const location = getProjectHostLocation(db, project.id, resolved.host.host_id);
+  const locationPath = getReadyLocation(location);
+  if (!locationPath) {
+    throw new LaunchHostError(
+      `Project ${projectDisplayName(project)} is not on host ${resolved.host.name}.`,
+      'project_not_on_host',
+      true
+    );
+  }
+  return { host: resolved.host, kind: 'runner', path: locationPath, projectKind };
+}
+
+export type ServerLaunchCwdResult = { ok: true; cwd: string } | { ok: false; reason: string };
+
+/** Return the server workspace path, or a reason why a server-only launch cannot run. */
+export function resolveServerLaunchCwd(db: Database, projectId: number): ServerLaunchCwdResult {
+  try {
+    const selected = selectLaunchHost(db, null, { projectId, serverOnly: true });
+    return selected.kind === 'server'
+      ? { ok: true, cwd: selected.path }
+      : { ok: false, reason: 'The action can only run on the server.' };
+  } catch (err) {
+    return { ok: false, reason: (err as Error).message };
+  }
+}

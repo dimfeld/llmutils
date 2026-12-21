@@ -142,6 +142,9 @@ Other `TIM_*` names that tim reads or sets itself — for example
 `TIM_EXECUTOR`, `TIM_LINKED_PR_URL` (set by the web UI when spawning a
 PR-targeted command, so the session publishes `linkedPrUrl` immediately; see
 [web-interface.md](web-interface.md#server-side-infrastructure)),
+`TIM_PROJECT_REPOSITORY_ID` (set for a runner project chat, which removes it from
+its environment at startup; see
+[runner.md](runner.md#project-locations-and-host-policy)),
 `TIM_SCHEDULED_TASK_NAME` and `TIM_SCHEDULED_TASK_RUN_ID` (set by tim for the
 result command of a scheduled task, and not read by tim), and the
 `TIM_GITHUB_APP_*` / `TIM_WEBHOOK_*` family — are **not**
