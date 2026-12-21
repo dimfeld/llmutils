@@ -61,6 +61,32 @@ export function getSidebarOrderedProjects(projects: ProjectWithMetadata[]): Proj
   return [...featured, ...unfeatured];
 }
 
+export interface ProjectManagementGroups<T> {
+  /** User-created projects that are not archived. */
+  active: T[];
+  /** Projects that tim only discovered (or that have no origin) and that are not archived. */
+  discovered: T[];
+  /** Archived projects of any origin. */
+  archived: T[];
+}
+
+/**
+ * Groups projects for the Projects settings page. Each group is sorted by display name. A project
+ * with no origin goes to `discovered`, the same as in `isProjectShownInSidebar()`.
+ */
+export function groupProjectsForManagement<
+  T extends Pick<ProjectWithMetadata, 'origin' | 'archivedAt' | 'displayName'>,
+>(projects: T[]): ProjectManagementGroups<T> {
+  const sorted = [...projects].sort((a, b) =>
+    a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' })
+  );
+  return {
+    active: sorted.filter((p) => !p.archivedAt && p.origin === 'created'),
+    discovered: sorted.filter((p) => !p.archivedAt && p.origin !== 'created'),
+    archived: sorted.filter((p) => p.archivedAt),
+  };
+}
+
 /** Predefined palette of visually distinct colors for project avatars. */
 export const PROJECT_COLOR_PALETTE = [
   '#e74c3c', // red

@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { getServerContext } from '$lib/server/init.js';
 import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -26,5 +27,7 @@ export const load: PageServerLoad = async ({ params }) => {
     ])
   );
 
-  return { settings, settingMetadata };
+  const primaryWorkspacePath = getPrimaryWorkspacePath(db, numericProjectId);
+
+  return { settings, settingMetadata, primaryWorkspacePath };
 };

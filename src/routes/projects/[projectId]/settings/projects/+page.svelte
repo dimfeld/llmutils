@@ -1,6 +1,6 @@
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import ProjectVisibilityManager from '$lib/components/ProjectVisibilityManager.svelte';
+  import ProjectsManager from '$lib/components/ProjectsManager.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import type { PageData } from './$types';
 
@@ -15,9 +15,6 @@
     </Button>
   </div>
   <div class="min-h-0 flex-1">
-    <ProjectVisibilityManager
-      projects={data.projects}
-      revisions={data.sidebarVisibilityRevisions}
-    />
+    <ProjectsManager projects={data.projects} revisions={data.sidebarVisibilityRevisions} />
   </div>
 </div>

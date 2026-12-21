@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
 import { getRepositoryIdentity } from '$tim/assignments/workspace_identifier.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { closeDatabaseForTesting, getDatabase } from '$tim/db/database.js';
@@ -15,7 +15,9 @@ import {
   getOrCreateProjectForIdentity,
   getProjectById,
 } from '$tim/db/project.js';
-import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getPlansByProject, upsertPlanInTransaction } from '$tim/db/plan.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
+import { getPrimaryWorkspacePath, recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 const currentConfig = { nodeId: 'test-node' } as TimConfig;
@@ -24,7 +26,16 @@ vi.mock('$lib/server/init.js', () => ({
   getServerContext: async () => ({ config: currentConfig, db: currentDb }),
 }));
 
-import { createProject, detectNewProject } from './projects.remote.js';
+import {
+  adoptProject,
+  archiveProject,
+  createProject,
+  deleteProject,
+  detectNewProject,
+  getProjectDeleteSummary,
+  unarchiveProject,
+  updateProjectMetadata,
+} from './projects.remote.js';
 
 function snapshotDb(): unknown[] {
   return [
@@ -273,5 +284,174 @@ describe('projects remote functions', () => {
       name: 'Other notes',
     });
     expect(result.displayName).toBe('Other notes');
+  });
+
+  describe('project management', () => {
+    function makeProjectWithPlan(repositoryId: string, name: string | null) {
+      const project = getOrCreateProject(currentDb, repositoryId, {
+        origin: 'created',
+        ...(name ? { name } : {}),
+      });
+      upsertPlanInTransaction(currentDb, project.id, {
+        uuid: crypto.randomUUID(),
+        planId: 1,
+        title: 'A plan',
+        status: 'pending',
+        forceOverwrite: true,
+        tasks: [
+          { title: 'Task 1', description: 'one' },
+          { title: 'Task 2', description: 'two' },
+        ],
+      });
+      return getProjectById(currentDb, project.id)!;
+    }
+
+    test('rename and description change keep the repository ID and plans', async () => {
+      const project = makeProjectWithPlan('github.com__acme__app', 'App');
+
+      const result = await invokeCommand(updateProjectMetadata, {
+        projectId: project.id,
+        name: '  Renamed  ',
+        description: ' A description ',
+      });
+
+      expect(result).toMatchObject({
+        projectId: project.id,
+        displayName: 'Renamed',
+        name: 'Renamed',
+        description: 'A description',
+      });
+      const updated = getProjectById(currentDb, project.id)!;
+      expect(updated).toMatchObject({
+        repository_id: 'github.com__acme__app',
+        uuid: project.uuid,
+        name: 'Renamed',
+        description: 'A description',
+      });
+      expect(getPlansByProject(currentDb, project.id)).toHaveLength(1);
+
+      await invokeCommand(updateProjectMetadata, { projectId: project.id, description: '  ' });
+      expect(getProjectById(currentDb, project.id)).toMatchObject({
+        name: 'Renamed',
+        description: null,
+      });
+    });
+
+    test('an empty name is refused', async () => {
+      const project = makeProjectWithPlan('github.com__acme__app', 'App');
+      await expect(
+        invokeCommand(updateProjectMetadata, { projectId: project.id, name: '   ' })
+      ).rejects.toMatchObject({ status: 400 });
+      expect(getProjectById(currentDb, project.id)?.name).toBe('App');
+    });
+
+    test('a duplicate name with a different case is refused and nothing changes', async () => {
+      makeProjectWithPlan('github.com__acme__notes', 'Notes');
+      const second = makeProjectWithPlan('github.com__acme__other', 'Other');
+      const before = snapshotDb();
+
+      await expect(
+        invokeCommand(updateProjectMetadata, {
+          projectId: second.id,
+          name: 'notes',
+          description: 'new description',
+        })
+      ).rejects.toMatchObject({
+        status: 400,
+        body: { message: expect.stringContaining('is already in use') },
+      });
+      expect(snapshotDb()).toEqual(before);
+    });
+
+    test('archive then unarchive', async () => {
+      const project = makeProjectWithPlan('github.com__acme__app', 'App');
+
+      const archived = await invokeCommand(archiveProject, { projectId: project.id });
+      expect(archived.archivedAt).toEqual(expect.any(String));
+      expect(getProjectById(currentDb, project.id)?.archived_at).toEqual(expect.any(String));
+      expect(getPlansByProject(currentDb, project.id)).toHaveLength(1);
+
+      const unarchived = await invokeCommand(unarchiveProject, { projectId: project.id });
+      expect(unarchived.archivedAt).toBeNull();
+      expect(getProjectById(currentDb, project.id)?.archived_at).toBeNull();
+    });
+
+    test('adopt makes a discovered project created, and refuses a created project', async () => {
+      const discovered = getOrCreateProject(currentDb, 'github.com__acme__found', {
+        origin: 'discovered',
+      });
+      addPermission(currentDb, discovered.id, 'allow', 'Bash(ls:*)');
+
+      const result = await invokeCommand(adoptProject, {
+        projectId: discovered.id,
+        name: ' Found ',
+      });
+      expect(result).toMatchObject({ origin: 'created', name: 'Found', displayName: 'Found' });
+      expect(getProjectById(currentDb, discovered.id)?.origin).toBe('created');
+      expect(getPermissions(currentDb, discovered.id).allow).toEqual(['Bash(ls:*)']);
+
+      await expect(invokeCommand(adoptProject, { projectId: discovered.id })).rejects.toMatchObject(
+        { status: 409 }
+      );
+    });
+
+    test('delete summary counts and delete keeps the files on disk', async () => {
+      const project = makeProjectWithPlan('github.com__acme__app', 'App');
+      const other = makeProjectWithPlan('github.com__acme__other', 'Other');
+      const checkout = path.join(tempRoot, 'app-checkout');
+      await fs.mkdir(checkout);
+      await fs.writeFile(path.join(checkout, 'file.txt'), 'keep');
+      recordWorkspace(currentDb, {
+        projectId: project.id,
+        workspacePath: checkout,
+        workspaceType: 'primary',
+      });
+      setProjectSetting(currentDb, project.id, 'color', 'blue');
+      addPermission(currentDb, project.id, 'allow', 'Bash(ls:*)');
+
+      const summary = await invokeQuery(getProjectDeleteSummary, { projectId: project.id });
+      expect(summary).toMatchObject({
+        projectId: project.id,
+        displayName: 'App',
+        repositoryId: 'github.com__acme__app',
+        plans: 1,
+        tasks: 2,
+        workspaces: 1,
+        permissions: 1,
+        settings: 1,
+        filesKept: true,
+      });
+      expect(summary).not.toHaveProperty('project');
+
+      await invokeCommand(deleteProject, { projectId: project.id });
+
+      expect(getProjectById(currentDb, project.id)).toBeNull();
+      expect(getPlansByProject(currentDb, project.id)).toHaveLength(0);
+      expect(await fs.readFile(path.join(checkout, 'file.txt'), 'utf8')).toBe('keep');
+      expect(getProjectById(currentDb, other.id)).not.toBeNull();
+      expect(getPlansByProject(currentDb, other.id)).toHaveLength(1);
+    });
+
+    test('actions on an unknown project return 404', async () => {
+      const projectId = 9999;
+      await expect(
+        invokeCommand(updateProjectMetadata, { projectId, name: 'X' })
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(invokeCommand(archiveProject, { projectId })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(invokeCommand(unarchiveProject, { projectId })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(invokeCommand(adoptProject, { projectId })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(invokeCommand(deleteProject, { projectId })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(invokeQuery(getProjectDeleteSummary, { projectId })).rejects.toMatchObject({
+        status: 404,
+      });
+    });
   });
 });

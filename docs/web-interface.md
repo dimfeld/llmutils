@@ -497,27 +497,50 @@ Task completion counts are fetched via a remote query in `src/lib/remote/plan_ta
 
 The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+layout.svelte` renders the sub-tab bar. `src/lib/utils/settings_tabs.ts` defines the sub-tabs (`settingsTabsForProject`, `settingsTabUrl`, `activeSettingsTab`).
 
-| Sub-tab  | Route               | Contents                                                                                                |
-| -------- | ------------------- | ------------------------------------------------------------------------------------------------------- |
-| Project  | `settings`          | The per-project settings in the database. Numeric projects only.                                        |
-| Global   | `settings/global`   | Settings that are saved in this browser (`localStorage`), for example review guide diff virtualization. |
-| Projects | `settings/projects` | **Show and Hide Projects** (`ProjectVisibilityManager.svelte`).                                         |
-| Hosts    | `settings/hosts`    | The hosts of the remote runner feature. See [Hosts Page](#hosts-page).                                  |
+| Sub-tab  | Route               | Contents                                                                                                                                                          |
+| -------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project  | `settings`          | Name, description, location, archive, adopt, and delete (`ProjectIdentitySettings.svelte`), then the per-project settings in the database. Numeric projects only. |
+| Global   | `settings/global`   | Settings that are saved in this browser (`localStorage`), for example review guide diff virtualization.                                                           |
+| Projects | `settings/projects` | **Projects** (`ProjectsManager.svelte`): Active, Discovered, and Archived sections.                                                                               |
+| Hosts    | `settings/hosts`    | The hosts of the remote runner feature. See [Hosts Page](#hosts-page).                                                                                            |
 
 - Settings is a top tab in every context. In the all-projects context it is the last tab, so that the Ctrl+N shortcuts of the other tabs do not change (`ALL_PROJECTS_TABS` in `src/lib/utils/tab_navigation.ts`).
 - The all-projects context has no Project sub-tab. `/projects/all/settings` redirects to `/projects/all/settings/global`.
 - `resolvePreservedTabForProjectSwitch` keeps `settings` on a project switch. The sub-path is not kept: a switch to a project opens its Project sub-tab, and a switch to all projects opens Global.
 - The Projects sub-tab has a **New project** button that opens `/projects/new` (see [New Project Page](#new-project-page)).
-- **Show and Hide Projects** lists every project with its `sidebarVisibility` control. The eye button at the bottom of `ProjectSidebar` and the link in `MobileProjectSwitcher` open `/projects/all/settings/projects`. The sidebar marks the eye button as current only on that page. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
+- The **Projects** sub-tab (`ProjectsManager.svelte`) groups the projects with `groupProjectsForManagement()` (`src/lib/stores/project.svelte.ts`). Each section is sorted by `displayName`.
+  - **Active**: user-created projects (`origin === 'created'`) that are not archived, each with its `sidebarVisibility` control.
+  - **Discovered**: projects that are not archived and whose `origin` is not `created` (`discovered`, or no origin), with **Adopt** and **Delete**. The section is hidden when it is empty.
+  - **Archived**: archived projects of any origin, with **Unarchive** and **Delete**. The section is hidden when it is empty.
+  - The eye button at the bottom of `ProjectSidebar` and the link in `MobileProjectSwitcher` open `/projects/all/settings/projects`. The sidebar marks the eye button as current only on that page. A hidden project cannot be reached from the sidebar, so this page is where you show it again.
+- The **Project** sub-tab starts with a **Project** section (`ProjectIdentitySettings.svelte`):
+  - **Name** and **Description** save with `updateProjectMetadata`, separately from the batched settings save, because they are project columns and not `project_setting` rows. A server error (for example a name that another project uses) shows next to the save button. An empty description clears it.
+  - **Location** shows the primary workspace path (read-only, from `getPrimaryWorkspacePath()` in the page loader).
+  - **Archive** / **Unarchive**, and **Adopt** for a discovered project.
+  - **Delete project** opens `ProjectDeleteDialog.svelte`.
+- `ProjectDeleteDialog.svelte` is used by both sub-tabs. While it is open it loads `getProjectDeleteSummary` and shows the counts of the records that the delete removes, and that files on disk are kept. **Cancel** changes nothing. **Delete** calls `deleteProject`, closes the dialog, and then calls `ondeleted`. The Project sub-tab goes to `/projects/all/sessions` with `goto(..., { invalidateAll: true })`, before anything reloads the deleted project's data. The Projects sub-tab calls `invalidateAll()`.
+- A delete removes only database records. It never removes checkouts, plan files, or project directories.
+- Every other action calls `invalidateAll()` after it, so that the sidebar and every name site reload from the root layout data.
+- An archived project is hidden from the sidebar, the mobile project switcher, and the Ctrl+Shift+number shortcuts (`isProjectShownInSidebar()` returns false before it checks `sidebarVisibility`). Its pages still open by URL, and a chat can still start there.
 
 ### Route Structure
 
-- `settings/+page.server.ts`: Loads the current settings with `getProjectSettingsWithMetadata()`. It redirects the `all` context to the Global sub-tab.
+- `settings/+page.server.ts`: Loads the current settings with `getProjectSettingsWithMetadata()` and the primary workspace path (`primaryWorkspacePath`). It redirects the `all` context to the Global sub-tab.
 - `settings/+page.svelte`: Form with controls for each known setting. Tracks dirty state and submits changed settings with the `updateProjectSettings` remote command.
-- `settings/projects/+page.server.ts`: Loads the `sidebarVisibility` revision of each project (`sidebarVisibilityRevisions`). The project list comes from the root layout data. Each change in `ProjectVisibilityManager` saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
+- `settings/projects/+page.server.ts`: Loads the `sidebarVisibility` revision of each project (`sidebarVisibilityRevisions`). The project list comes from the root layout data. Each visibility change in `ProjectsManager` saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
 - `settings/global/+page.svelte`: Reads the browser setting in `onMount` and writes it in a function binding of the switch.
 
-### Remote Command
+### Remote Functions
+
+`src/lib/remote/projects.remote.ts` has the project management functions. They call the services in `src/tim/projects/project_management.ts` and do not write project rows directly. Each one returns `error(404)` when the project does not exist.
+
+- `updateProjectMetadata` (command): `{ projectId, name?, description? }`. Values are trimmed. An empty name is refused with 400; an empty description clears it. A name in use (case-insensitive) is refused with 400 and the service message.
+- `archiveProject` and `unarchiveProject` (commands): `{ projectId }`. They call `setProjectArchived`.
+- `adoptProject` (command): `{ projectId, name? }`. A project that is already user-created is refused with 409. A project with no name gets a unique default name.
+- `getProjectDeleteSummary` (query): `{ projectId }`. Returns the counts from `getProjectDeleteSummary()` in `src/tim/sync/project_delete.ts` with `projectId`, `displayName`, and `repositoryId` (no full project row).
+- `deleteProject` (command): `{ projectId }`. Deletes the project and its database records.
+
+The management commands return `{ projectId, displayName, name, description, origin, archivedAt }`.
 
 `src/lib/remote/project_settings.remote.ts` provides `updateProjectSetting`, which validates setting names against a `settingValueSchemas` registry and rejects unknown settings. Takes `{ projectId, setting, value }`.
 

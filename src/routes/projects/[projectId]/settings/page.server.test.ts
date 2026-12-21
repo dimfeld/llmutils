@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 
@@ -80,6 +81,18 @@ describe('projects/[projectId]/settings/+page.server', () => {
           updatedByNode: null,
         },
       },
+      primaryWorkspacePath: null,
     });
+  });
+
+  test('loads the primary workspace path', async () => {
+    recordWorkspace(currentDb, {
+      projectId,
+      workspacePath: '/tmp/repo-project-settings-page',
+      workspaceType: 'primary',
+    });
+
+    const result = await load({ params: { projectId: String(projectId) } } as never);
+    expect(result).toMatchObject({ primaryWorkspacePath: '/tmp/repo-project-settings-page' });
   });
 });

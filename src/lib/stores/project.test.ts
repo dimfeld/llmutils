@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
 import {
   getSidebarOrderedProjects,
+  groupProjectsForManagement,
   isProjectShownInSidebar,
   getProjectAbbreviation,
   getContrastTextColor,
@@ -181,5 +182,49 @@ describe('getContrastTextColor', () => {
       const textColor = getContrastTextColor(color);
       expect(['white', 'black']).toContain(textColor);
     }
+  });
+});
+
+describe('groupProjectsForManagement', () => {
+  function project(
+    displayName: string,
+    origin: ProjectWithMetadata['origin'],
+    archivedAt: string | null = null
+  ): Pick<ProjectWithMetadata, 'displayName' | 'origin' | 'archivedAt'> {
+    return { displayName, origin, archivedAt };
+  }
+
+  test('puts each state in the right section', () => {
+    const created = project('Created', 'created');
+    const discovered = project('Discovered', 'discovered');
+    const noOrigin = project('No origin', null);
+    const archivedCreated = project('Archived created', 'created', '2026-12-01T00:00:00.000Z');
+    const archivedDiscovered = project('Archived found', 'discovered', '2026-12-01T00:00:00.000Z');
+
+    const groups = groupProjectsForManagement([
+      created,
+      discovered,
+      noOrigin,
+      archivedCreated,
+      archivedDiscovered,
+    ]);
+
+    expect(groups.active).toEqual([created]);
+    expect(groups.discovered).toEqual([discovered, noOrigin]);
+    expect(groups.archived).toEqual([archivedCreated, archivedDiscovered]);
+  });
+
+  test('sorts each section by display name, ignoring case', () => {
+    const groups = groupProjectsForManagement([
+      project('zeta', 'created'),
+      project('Alpha', 'created'),
+      project('beta', 'created'),
+      project('Old b', 'discovered', '2026-01-01'),
+      project('old A', 'created', '2026-01-01'),
+    ]);
+
+    expect(groups.active.map((p) => p.displayName)).toEqual(['Alpha', 'beta', 'zeta']);
+    expect(groups.archived.map((p) => p.displayName)).toEqual(['old A', 'Old b']);
+    expect(groups.discovered).toEqual([]);
   });
 });

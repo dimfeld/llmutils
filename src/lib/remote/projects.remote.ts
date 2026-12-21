@@ -1,10 +1,10 @@
-import { command } from '$app/server';
-import { error } from '@sveltejs/kit';
+import { command, query } from '$app/server';
+import { error, isHttpError } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { getProjectDisplayName } from '$common/project_display.js';
 import { getServerContext } from '$lib/server/init.js';
-import { getProjectNameUsername } from '$tim/db/project.js';
+import { getProjectById, getProjectNameUsername, type Project } from '$tim/db/project.js';
 import {
   createProject as createProjectOnServer,
   detectProjectSource,
@@ -12,6 +12,16 @@ import {
   type DetectedProjectSummary,
   type ProjectDetection,
 } from '$tim/projects/create_project.js';
+import {
+  adoptProject as adoptProjectOnServer,
+  deleteProject as deleteProjectOnServer,
+  setProjectArchived,
+  updateProjectMetadata as updateProjectMetadataOnServer,
+} from '$tim/projects/project_management.js';
+import {
+  getProjectDeleteSummary as getProjectDeleteSummaryOnServer,
+  type ProjectDeleteSummary,
+} from '$tim/sync/project_delete.js';
 
 const projectSourceSchema = z.discriminatedUnion('source', [
   z.object({ source: z.literal('local'), path: z.string().trim().min(1) }),
@@ -110,5 +120,141 @@ export const createProject = command(
       }
       throw err;
     }
+  }
+);
+
+const projectIdSchema = z.object({ projectId: z.number().int().positive() });
+
+const updateProjectMetadataSchema = z.object({
+  projectId: z.number().int().positive(),
+  name: z.string().trim().optional(),
+  description: z.string().trim().optional(),
+});
+
+const adoptProjectSchema = z.object({
+  projectId: z.number().int().positive(),
+  name: optionalTrimmed,
+});
+
+/** The project fields that the management actions return to the web client. */
+export interface ManagedProjectSummary {
+  projectId: number;
+  displayName: string;
+  name: string | null;
+  description: string | null;
+  origin: Project['origin'];
+  archivedAt: string | null;
+}
+
+/** The delete summary for the web client: the counts, without the full project row. */
+export interface WebProjectDeleteSummary extends Omit<ProjectDeleteSummary, 'project'> {
+  projectId: number;
+  displayName: string;
+  repositoryId: string;
+}
+
+async function requireProject(projectId: number): Promise<{
+  project: Project;
+  context: Awaited<ReturnType<typeof getServerContext>>;
+}> {
+  const context = await getServerContext();
+  const project = getProjectById(context.db, projectId);
+  if (!project) {
+    error(404, `Project ${projectId} does not exist`);
+  }
+  return { project, context };
+}
+
+function toManagedSummary(project: Project): ManagedProjectSummary {
+  return {
+    projectId: project.id,
+    displayName: getProjectDisplayName(project, getProjectNameUsername()),
+    name: project.name,
+    description: project.description,
+    origin: project.origin,
+    archivedAt: project.archived_at,
+  };
+}
+
+/** Runs a service call and turns its refusals (plain `Error`s with a user message) into 400s. */
+async function withServiceRefusals<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof Error && !isHttpError(err)) {
+      error(400, err.message);
+    }
+    throw err;
+  }
+}
+
+/** Changes the name and/or the description. An empty description clears it. */
+export const updateProjectMetadata = command(
+  updateProjectMetadataSchema,
+  async ({ projectId, name, description }): Promise<ManagedProjectSummary> => {
+    if (name !== undefined && !name) {
+      error(400, 'The project name must not be empty.');
+    }
+    const { project, context } = await requireProject(projectId);
+    const updated = await withServiceRefusals(() =>
+      updateProjectMetadataOnServer(context.db, context.config, project, { name, description })
+    );
+    return toManagedSummary(updated);
+  }
+);
+
+export const archiveProject = command(
+  projectIdSchema,
+  async ({ projectId }): Promise<ManagedProjectSummary> => {
+    const { project, context } = await requireProject(projectId);
+    return toManagedSummary(await setProjectArchived(context.db, context.config, project, true));
+  }
+);
+
+export const unarchiveProject = command(
+  projectIdSchema,
+  async ({ projectId }): Promise<ManagedProjectSummary> => {
+    const { project, context } = await requireProject(projectId);
+    return toManagedSummary(await setProjectArchived(context.db, context.config, project, false));
+  }
+);
+
+/** Makes a discovered project user-created. A project that is already user-created is refused. */
+export const adoptProject = command(
+  adoptProjectSchema,
+  async ({ projectId, name }): Promise<ManagedProjectSummary> => {
+    const { project, context } = await requireProject(projectId);
+    if (project.origin === 'created') {
+      error(409, 'The project is already user-created.');
+    }
+    const updated = await withServiceRefusals(() =>
+      adoptProjectOnServer(context.db, context.config, project, { name })
+    );
+    return toManagedSummary(updated);
+  }
+);
+
+/** The records that a delete of the project removes. Files on disk are always kept. */
+export const getProjectDeleteSummary = query(
+  projectIdSchema,
+  async ({ projectId }): Promise<WebProjectDeleteSummary> => {
+    const { project, context } = await requireProject(projectId);
+    const { project: _project, ...counts } = getProjectDeleteSummaryOnServer(context.db, project);
+    return {
+      ...counts,
+      projectId: project.id,
+      displayName: getProjectDisplayName(project, getProjectNameUsername()),
+      repositoryId: project.repository_id,
+    };
+  }
+);
+
+/** Deletes the project and all of its database records. Files on disk are kept. */
+export const deleteProject = command(
+  projectIdSchema,
+  async ({ projectId }): Promise<{ projectId: number }> => {
+    const { project, context } = await requireProject(projectId);
+    await deleteProjectOnServer(context.db, context.config, project);
+    return { projectId };
   }
 );

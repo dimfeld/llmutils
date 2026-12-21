@@ -18,7 +18,7 @@
     {
       value: 'auto',
       label: 'Automatic',
-      title: 'Show the project when it has at least one plan',
+      title: 'Show the project unless tim only discovered it',
     },
     { value: 'show', label: 'Always show', title: 'Always show the project in the sidebar' },
     { value: 'hide', label: 'Always hide', title: 'Never show the project in the sidebar' },

@@ -17,6 +17,7 @@
   import { isDraftPreparationEnabled } from '$tim/draft_preparation/settings.js';
   import SidebarVisibilityControl from '$lib/components/SidebarVisibilityControl.svelte';
   import { settingsTabUrl } from '$lib/utils/settings_tabs.js';
+  import ProjectIdentitySettings from '$lib/components/ProjectIdentitySettings.svelte';
 
   let { data }: { data: PageData } = $props();
 
@@ -173,6 +174,20 @@
   </div>
 
   <div class="space-y-6">
+    {#if data.currentProject}
+      <ProjectIdentitySettings
+        project={{
+          id: data.currentProject.id,
+          name: data.currentProject.name,
+          description: data.currentProject.description,
+          displayName: data.currentProject.displayName,
+          origin: data.currentProject.origin,
+          archivedAt: data.currentProject.archivedAt,
+        }}
+        primaryWorkspacePath={data.primaryWorkspacePath}
+      />
+    {/if}
+
     <div class="rounded-lg border border-border p-4">
       <div class="flex items-center justify-between">
         <div>
@@ -191,10 +206,10 @@
         <div>
           <p class="text-sm font-medium text-foreground">Show in Sidebar</p>
           <p class="text-sm text-muted-foreground">
-            Automatic shows the project when it has at least one plan. To change this for all
-            projects, use <a href={settingsTabUrl(data.projectId, 'projects')} class="underline"
-              >Show and Hide Projects</a
-            >.
+            Automatic shows the project unless tim only discovered it. To change this for all
+            projects, use the <a href={settingsTabUrl(data.projectId, 'projects')} class="underline"
+              >Projects</a
+            > settings.
           </p>
         </div>
         <SidebarVisibilityControl
