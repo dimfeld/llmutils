@@ -288,13 +288,13 @@ All launches except the project chats and directory chats above can run only on 
 
 These launches use the primary workspace on the server. They do not start in these conditions, for a `default` policy and for a `required` policy:
 
-| Condition                                           | Message                                                             |
-| --------------------------------------------------- | ------------------------------------------------------------------- |
-| The policy names a runner host.                     | "Project X runs on host Y. This action can only run on the server." |
-| The policy names a host that was removed.           | "Required host Y does not exist." or "Host Y does not exist."       |
-| The project has no primary workspace on the server. | "Project X is not on the server."                                   |
+| Condition                                                                              | Message                                                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| The policy names a runner host, and the project has a primary workspace on the server. | "Project X runs on host Y. This action can only run on the server." |
+| The policy names a host that was removed.                                              | "Required host Y does not exist." or "Host Y does not exist."       |
+| The project has no primary workspace on the server.                                    | "Project X is not on the server."                                   |
 
-A `default` runner host also stops these launches, because the content or the applications of such a project are frequently only on that host. A policy that names the server host has the same effect as `any`.
+A `default` runner host also stops these launches, because the content or the applications of such a project are frequently only on that host. A policy that names the server host has the same effect as `any`. A project that was created on a runner host has no primary workspace on the server, so it gets the last message for each policy that names a registered host.
 
 - A user action shows the message. It writes nothing and starts nothing.
 - A background runner skips the project. Queued items stay pending and do not fail, so they continue when the project can launch on the server again. The runner logs a skip one time for each project and reason, not on each tick. Exception: a fix that a shepherd bot run already requested is rejected with the message.
@@ -340,7 +340,7 @@ The server waits up to 5 seconds and does not send the request again after a rec
 
 ### Project setup
 
-The user can put a project on a connected runner host from the web interface: from the New Chat dialog, and from the **Hosts** section of the project settings page. There are two methods: clone the repository, or use a directory that is on the host. The server service is `src/lib/server/project_host_setup.ts`. The runner handler is `RunnerSetupHandler` (`src/tim/runner/setup_handler.ts`).
+The user can put a project on a connected runner host from the web interface: from the New Chat dialog, and from the **Hosts** section of the project settings page. There are two methods: clone the repository, or use a directory that is on the host. The New Project page uses the same messages to create a project on the host (see [Project create](#project-create)). The server service is `src/lib/server/project_host_setup.ts`. The runner handler is `RunnerSetupHandler` (`src/tim/runner/setup_handler.ts`).
 
 | Message             | Direction        | Fields                                                                                                                     |
 | ------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -351,7 +351,7 @@ The user can put a project on a connected runner host from the web interface: fr
 
 The messages do not contain a project. A path must be absolute or start with `~/`. The runner expands the `~`.
 
-**Directory check.** The runner reads the repository identity and never writes a project to its own DB. It sends `repositoryId` only when the ID comes from the origin remote, because other IDs are valid only on that machine. A missing directory gives `exists: false`. With `create`, the runner creates it. The server then applies these rules:
+**Directory check.** The runner reads the repository identity and never writes a project to its own DB. It sends `repositoryId` only when the ID comes from the origin remote, because other IDs are valid only on that machine. A missing directory gives `exists: false`. The Git fields then describe the nearest directory above it that exists, so that the server knows if the directory would be in a repository. With `create`, the runner creates the directory. For a setup, the server then applies these rules:
 
 - A repository project with a remote needs a checkout with the same repository ID. The server refuses a different repository and a checkout without a remote.
 - A `local__` repository project accepts each Git repository. The result says that the repository could not be compared.
@@ -372,6 +372,18 @@ A runner with an older tim version ignores the setup messages and sends no answe
 **Remove.** This deletes only the location on the server. The files on the host stay. If the DB of the runner has a primary workspace of the same project, a later runner report adds the location again.
 
 After each change of a location, the server sends a `host:updated` event, so that open pages refresh.
+
+### Project create
+
+The New Project page can create a project on a connected runner host. The server service is `src/lib/server/project_host_create.ts`.
+
+- **Detection** (`detectProjectOnHost()`): the server sends `inspect_directory` without `create` and applies its own rules to the answer. It writes nothing, and the host creates nothing. A Git URL without a target directory needs no message. An existing user-created project with the same repository ID is a problem, and a discovered project is adopted. An existing project that has a location on the host, and a path that is the location of another project on the host, are also problems.
+- **Create** (`createProjectOnHost()`): the server does the detection again and checks the name and the policy. Then the host clones the repository (`clone_repository`, then `inspect_directory` to compare the repository ID) or creates the directory (`inspect_directory` with `create`). The server then checks the project, the path, the name, and the host again, because a clone can take minutes.
+- **Result:** a user-created project, a `ready` location on the host, and the host policy. The server writes no workspace and no `last_git_root`. A repository without an origin remote and a directory get a new `local__<project UUID>` ID from the server. A failed clone writes nothing on the server.
+- **Adopted project:** a discovered project keeps its plans, its settings, and its server location, if it has one. The selected policy replaces an earlier policy; `any` removes it.
+- A directory in a repository, also a missing directory, uses the repository project. Its location is the Git root, and the host does not create the directory.
+
+A project that has no location on the server can run only project chats for now. All other launches are refused or skipped (see [Server-only launches](#server-only-launches)).
 
 ## Fatal errors
 
@@ -499,6 +511,6 @@ sudo loginctl enable-linger "$USER"
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
-- Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`
+- Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

@@ -28,6 +28,7 @@ import {
   findDirectoryProjectForPath,
   findLocalProjectByWorkspacePath,
   isLocalRepositoryId,
+  localRepositoryIdForUuid,
 } from '../db/project_location.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import { getWorkspaceByPath, recordWorkspace, WORKSPACE_TYPE_VALUES } from '../db/workspace.js';
@@ -107,7 +108,7 @@ export class ProjectCreateRefusedError extends Error {
   }
 }
 
-function summarizeProject(project: Project): DetectedProjectSummary {
+export function summarizeProject(project: Project): DetectedProjectSummary {
   return {
     id: project.id,
     uuid: project.uuid,
@@ -336,10 +337,9 @@ export async function detectProjectSource(
   }
 
   const existing = draft.existing;
-  if (existing && !draft.converting && !draft.conflicting && existing.origin === 'created') {
-    draft.problems.push(
-      `A project already exists for this location: ${describeProjectForMessage(existing)}`
-    );
+  if (existing && !draft.converting && !draft.conflicting) {
+    const problem = existingProjectProblem(existing);
+    if (problem) draft.problems.push(problem);
   }
 
   // The target path must not be a workspace of a different project.
@@ -375,7 +375,11 @@ export async function detectProjectSource(
     targetDirectory: draft.targetDirectory,
     pathExists: draft.pathExists,
     insideGitRepository: draft.insideGitRepository,
-    suggestedName: suggestName(db, draft),
+    suggestedName: suggestProjectName(db, {
+      existing,
+      repositoryId: draft.repositoryId,
+      baseName: path.basename(draft.targetDirectory),
+    }),
     existingProject: existing ? summarizeProject(existing) : null,
     action,
     conflictingProject: draft.conflicting ? summarizeProject(draft.conflicting) : null,
@@ -383,15 +387,32 @@ export async function detectProjectSource(
   };
 }
 
-function suggestName(db: Database, draft: DetectionDraft): string {
-  if (draft.existing?.name) {
-    return draft.existing.name;
+/**
+ * The rule for a project that has the detected identity: a `created` project blocks the create
+ * (this returns the problem), and a `discovered` project is adopted (this returns null).
+ */
+export function existingProjectProblem(existing: Project): string | null {
+  return existing.origin === 'created'
+    ? `A project already exists for this location: ${describeProjectForMessage(existing)}`
+    : null;
+}
+
+/**
+ * Suggests a free project name. `baseName` is the last part of the target directory. The caller
+ * finds it, because the directory can be on a different host.
+ */
+export function suggestProjectName(
+  db: Database,
+  input: { existing: Project | null; repositoryId: string | null; baseName: string }
+): string {
+  if (input.existing?.name) {
+    return input.existing.name;
   }
   const baseName =
-    draft.repositoryId && !isLocalRepositoryId(draft.repositoryId)
-      ? deriveProjectNameFromRepositoryId(draft.repositoryId, getProjectNameUsername())
-      : path.basename(draft.targetDirectory) || 'project';
-  return pickUniqueProjectName(db, baseName, draft.existing?.id);
+    input.repositoryId && !isLocalRepositoryId(input.repositoryId)
+      ? deriveProjectNameFromRepositoryId(input.repositoryId, getProjectNameUsername())
+      : input.baseName || 'project';
+  return pickUniqueProjectName(db, baseName, input.existing?.id);
 }
 
 /**
@@ -461,6 +482,50 @@ function setPrimaryWorkspace(db: Database, projectId: number, workspacePath: str
   }).immediate();
 }
 
+export interface CreatedProjectRecordInput {
+  /** The project to make `created`. Without it, a new row is written. */
+  existingProjectId?: number;
+  /** The remote-based ID of a new project. Null gives the project a new `local__<uuid>` ID. */
+  repositoryId: string | null;
+  remoteUrl: string | null;
+  kind: ProjectKind;
+  name: string;
+  /** Undefined keeps the description of an existing project. */
+  description?: string;
+}
+
+/**
+ * Writes the project row of a create from values that are already validated. This is independent of
+ * the machine that has the project: it writes no workspace row and does not set `last_git_root`.
+ */
+export async function writeCreatedProjectRecord(
+  db: Database,
+  config: TimConfig,
+  input: CreatedProjectRecordInput
+): Promise<Project> {
+  const { kind, name, description } = input;
+  let project: Project;
+  if (input.existingProjectId !== undefined) {
+    project = getProjectById(db, input.existingProjectId)!;
+  } else {
+    const uuid = crypto.randomUUID();
+    project = getOrCreateProject(db, input.repositoryId ?? localRepositoryIdForUuid(uuid), {
+      uuid,
+      origin: 'created',
+      kind,
+      name,
+      remoteUrl: input.remoteUrl,
+    });
+  }
+  await writeProjectUpdate(db, config, project.uuid, {
+    name,
+    kind,
+    origin: 'created',
+    ...(description !== undefined ? { description: description.trim() || null } : {}),
+  });
+  return getProjectById(db, project.id)!;
+}
+
 /**
  * Creates a project from a source, or adopts or converts the existing project for it. All
  * validation runs before any clone, `mkdir`, or database write.
@@ -500,43 +565,30 @@ export async function createProject(
     target = realpathWorkspacePath(target);
   }
 
-  let project: Project;
+  let existingProjectId = detection.existingProject?.id;
   if (action === 'convert') {
-    project = await convertLocalProjectToRemote(
-      db,
-      config,
-      getProjectById(db, detection.existingProject!.id)!,
-      {
-        repositoryId: detection.repositoryId!,
-        remoteUrl: detection.remoteUrl!,
-      }
-    );
-  } else if (action === 'adopt') {
-    project = getProjectById(db, detection.existingProject!.id)!;
-  } else if (detection.repositoryId) {
-    project = getOrCreateProject(db, detection.repositoryId, {
-      origin: 'created',
-      kind: 'repository',
-      name,
-      remoteUrl: detection.remoteUrl,
-      lastGitRoot: target,
+    await convertLocalProjectToRemote(db, config, getProjectById(db, existingProjectId!)!, {
+      repositoryId: detection.repositoryId!,
+      remoteUrl: detection.remoteUrl!,
     });
-  } else {
-    // No remote: a `local__<uuid>` project with its primary workspace.
+  } else if (action === 'create' && !detection.repositoryId) {
+    // No remote: a `local__<uuid>` project with its primary workspace, in one transaction.
     const identity = await getRepositoryIdentity({ cwd: target, db });
     if (identity.source !== 'unregistered') {
       throw new ProjectCreateRefusedError(
         `${target} now belongs to project ${identity.repositoryId}.`
       );
     }
-    project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
+    existingProjectId = getOrCreateProjectForIdentity(db, identity, { origin: 'created' }).id;
   }
 
-  await writeProjectUpdate(db, config, project.uuid, {
-    name,
+  const project = await writeCreatedProjectRecord(db, config, {
+    existingProjectId,
+    repositoryId: detection.repositoryId,
+    remoteUrl: detection.remoteUrl,
     kind: detection.kind,
-    origin: 'created',
-    ...(input.description !== undefined ? { description: input.description.trim() || null } : {}),
+    name,
+    description: input.description,
   });
   updateProject(db, project.id, { lastGitRoot: target });
   setPrimaryWorkspace(db, project.id, target);

@@ -5,7 +5,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import {
+  setRemoteLaunchClient,
+  setRunnerHub,
+  setSessionManager,
+} from '$lib/server/session_context.js';
+import { SessionManager } from '$lib/server/session_manager.js';
 import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
 import { getRepositoryIdentity } from '$tim/assignments/workspace_identifier.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { closeDatabaseForTesting, getDatabase } from '$tim/db/database.js';
@@ -15,9 +22,11 @@ import {
   getOrCreateProjectForIdentity,
   getProjectById,
 } from '$tim/db/project.js';
+import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getPlansByProject, upsertPlanInTransaction } from '$tim/db/plan.js';
-import { setProjectSetting } from '$tim/db/project_settings.js';
+import { getProjectSetting, setProjectSetting } from '$tim/db/project_settings.js';
 import { getPrimaryWorkspacePath, recordWorkspace } from '$tim/db/workspace.js';
+import { RunnerSetupHandler } from '$tim/runner/setup_handler.js';
 
 let currentDb: Database;
 const currentConfig = { nodeId: 'test-node' } as TimConfig;
@@ -284,6 +293,102 @@ describe('projects remote functions', () => {
       name: 'Other notes',
     });
     expect(result.displayName).toBe('Other notes');
+  });
+
+  describe('with a host', () => {
+    let server: RunnerTestServer;
+    let manager: SessionManager;
+    let notes: string;
+
+    beforeEach(async () => {
+      server = new RunnerTestServer(currentDb);
+      server.addHost('laptop', 'Laptop');
+      manager = new SessionManager(currentDb, { autoPruneIntervalMs: 0 });
+      setRunnerHub(server.hub);
+      setRemoteLaunchClient(server.client);
+      setSessionManager(manager);
+      notes = path.join(tempRoot, 'notes');
+      await fs.mkdir(notes);
+    });
+
+    afterEach(() => {
+      setRunnerHub(null);
+      setRemoteLaunchClient(null);
+      setSessionManager(null);
+      server.stop();
+      manager.stop();
+    });
+
+    test('the server host ID and an empty ID use the server', async () => {
+      for (const [hostId, name] of [
+        ['server-node', 'a'],
+        ['', 'b'],
+      ]) {
+        const target = path.join(tempRoot, name);
+        await fs.mkdir(target);
+        const request = { source: 'directory' as const, path: target, hostId };
+        expect(await invokeCommand(detectNewProject, request)).toMatchObject({
+          action: 'create',
+          targetDirectory: target,
+        });
+        const { projectId } = await invokeCommand(createProject, request);
+        expect(getPrimaryWorkspacePath(currentDb, projectId)).toBe(target);
+        expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
+      }
+      expect(currentDb.prepare('SELECT * FROM project_host_location').all()).toEqual([]);
+    });
+
+    test('unknown and offline hosts, and a policy for the server, are refused', async () => {
+      const before = snapshotDb();
+      const source = { source: 'directory' as const, path: notes };
+      for (const [hostId, message] of [
+        ['nope', 'Host nope does not exist.'],
+        ['laptop', 'Host Laptop is offline.'],
+      ]) {
+        const refusal = { status: 400, body: { message } };
+        await expect(invokeCommand(detectNewProject, { ...source, hostId })).rejects.toMatchObject(
+          refusal
+        );
+        await expect(invokeCommand(createProject, { ...source, hostId })).rejects.toMatchObject(
+          refusal
+        );
+      }
+      await expect(
+        invokeCommand(createProject, { ...source, hostPolicy: { mode: 'any' } })
+      ).rejects.toMatchObject({ status: 400 });
+      expect(snapshotDb()).toEqual(before);
+    });
+
+    test('a runner host gets the project, with the required policy by default', async () => {
+      await server.connect('laptop', (message, runner) => {
+        if (message.type !== 'inspect_directory') return;
+        void new RunnerSetupHandler({ db: currentDb, send: runner.send }).handleInspectDirectory(
+          message
+        );
+      });
+      const request = { source: 'directory' as const, path: notes, hostId: 'laptop' };
+      expect(await invokeCommand(detectNewProject, request)).toMatchObject({
+        action: 'create',
+        targetDirectory: notes,
+        existingProject: null,
+      });
+      const result = await invokeCommand(createProject, request);
+      expect(result).toMatchObject({ displayName: 'notes', action: 'create' });
+      expect(getProjectHostLocation(currentDb, result.projectId, 'laptop')).toMatchObject({
+        path: notes,
+        state: 'ready',
+      });
+      expect(getPrimaryWorkspacePath(currentDb, result.projectId)).toBeNull();
+      expect(getProjectSetting(currentDb, result.projectId, 'hostPolicy')).toEqual({
+        mode: 'required',
+        hostId: 'laptop',
+      });
+
+      await expect(invokeCommand(createProject, request)).rejects.toMatchObject({
+        status: 400,
+        body: { message: expect.stringContaining('is already the location of project') },
+      });
+    });
   });
 
   describe('project management', () => {

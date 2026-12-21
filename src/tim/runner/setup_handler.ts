@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import type { Stats } from 'node:fs';
+import { existsSync, type Stats } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -45,6 +45,13 @@ async function statOrNull(target: string): Promise<Stats | null> {
   }
 }
 
+/** The nearest directory above a missing path that exists. */
+function nearestExistingAncestor(missing: string): string {
+  let current = path.dirname(missing);
+  while (!existsSync(current)) current = path.dirname(current);
+  return current;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -86,23 +93,23 @@ export class RunnerSetupHandler {
     if (stats && !stats.isDirectory()) {
       throw new Error(`Path is not a directory: ${target}`);
     }
-    if (!stats) {
-      if (!message.create) {
-        return { path: target, exists: false };
-      }
+    if (!stats && message.create) {
       await fs.mkdir(target, { recursive: true });
     }
+    const exists = stats !== null || message.create === true;
 
-    const identity = await getRepositoryIdentity({ cwd: target, db: this.options.db });
+    // For a missing directory, the answer tells whether the directory would be in a repository.
+    const existing = exists ? target : nearestExistingAncestor(target);
+    const identity = await getRepositoryIdentity({ cwd: existing, db: this.options.db });
     return {
-      path: realpathWorkspacePath(target),
-      exists: true,
+      path: path.join(realpathWorkspacePath(existing), path.relative(existing, target)),
+      exists,
       isGitRepository: identity.isGitRepository,
       ...(identity.isGitRepository ? { gitRoot: identity.gitRoot } : {}),
       ...(identity.remoteUrl ? { remoteUrl: identity.remoteUrl } : {}),
       // Other IDs are only valid on this machine, so the server cannot compare them.
       ...(identity.source === 'remote' ? { repositoryId: identity.repositoryId } : {}),
-      ...(stats ? {} : { created: true }),
+      ...(!stats && exists ? { created: true } : {}),
     };
   }
 

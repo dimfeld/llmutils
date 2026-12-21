@@ -278,6 +278,24 @@ describe('selectLaunchHost', () => {
     });
   });
 
+  test('server-only says that a runner project without a server workspace is not on the server', () => {
+    const projectId = getOrCreateProject(db, 'local__notes', {
+      origin: 'created',
+      kind: 'directory',
+      name: 'Notes',
+    }).id;
+    for (const mode of ['default', 'required'] as const) {
+      setRunnerHostPolicy(db, projectId, mode);
+      expect(() => selectLaunchHost(db, hub, { projectId, serverOnly: true })).toThrow(
+        expect.objectContaining({
+          code: 'project_not_on_host',
+          message: 'Project Notes is not on the server.',
+          setupAvailable: false,
+        })
+      );
+    }
+  });
+
   describe('server-only wrappers', () => {
     function expectRefusal(projectId: number, message: string): void {
       expect(() => serverLaunchCwdOrThrow(db, projectId)).toThrow(message);

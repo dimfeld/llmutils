@@ -15,6 +15,7 @@ import { LaunchHostError, resolveLaunchHostRow } from './launch_host.js';
 import { toLocationView } from './project_hosts.js';
 import type { RemoteDirectoryInfo, RemoteLaunchClient } from './remote_launch.js';
 import type { RunnerHub } from './runner_hub.js';
+import { getRemoteLaunchClient, getRunnerHub, getSessionManager } from './session_context.js';
 
 export const REPOSITORY_NOT_COMPARED_NOTE =
   'The repository could not be compared because the project has no remote.';
@@ -35,6 +36,15 @@ export interface ProjectHostSetupDeps {
   client: RemoteLaunchClient | null;
   /** Called after each change of a location, so that open pages can refresh. */
   onLocationsChanged?: (hostId: string) => void;
+}
+
+/** The dependencies of the running web server, for remote functions. */
+export function getProjectHostSetupDeps(): ProjectHostSetupDeps {
+  return {
+    hub: getRunnerHub(),
+    client: getRemoteLaunchClient(),
+    onLocationsChanged: (hostId) => getSessionManager().emitHostUpdated(hostId),
+  };
 }
 
 export interface ProjectHostTarget {

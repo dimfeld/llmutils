@@ -285,6 +285,8 @@ tim checks all of this before it clones, creates a directory, or writes to the d
 
 In the web interface, select **+** below the project list in the sidebar (or **New project** in the project switcher on a small screen, or on the **Settings → Projects** page). Choose the source and enter the path or the Git URL, then select **Check**. The page shows the detected values and any problems. Edit the name and the description, and select **Create project**. The same rules apply. A clone can take some time; the page shows that it is busy. After the create, the page opens the Sessions tab of the new project, and the project shows in the sidebar also when it has no plans.
 
+To create a project that is on a different machine, select a connected runner host in the **Host** field. The page then checks the path on that host, and tim clones a Git URL on that host, not on the server. Leave the target directory empty to use the default directory on the host. Before the create, choose the host policy; **Required** is preselected, so that chats always use this host. Such a project has no location on the server. For now, only chats can run for it. Plan and PR actions, scheduled tasks, and automatic execution need a location on the server.
+
 The default project config lives at:
 
 ```text

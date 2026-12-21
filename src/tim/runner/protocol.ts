@@ -209,6 +209,7 @@ export const directoryInfoMessageSchema = z.object({
   /** The resolved path of the directory. */
   path: z.string().optional(),
   exists: z.boolean().optional(),
+  /** For a missing directory, the Git fields are about the nearest directory above it that exists. */
   isGitRepository: z.boolean().optional(),
   /** Set only for a Git repository. It can be a parent of `path`. */
   gitRoot: z.string().optional(),

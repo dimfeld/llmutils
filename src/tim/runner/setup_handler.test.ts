@@ -117,6 +117,7 @@ describe('RunnerSetupHandler', () => {
         ok: true,
         path: missing,
         exists: false,
+        isGitRepository: false,
       });
       await expect(fs.stat(missing)).rejects.toThrow('ENOENT');
 
@@ -127,6 +128,25 @@ describe('RunnerSetupHandler', () => {
         created: true,
       });
       expect((await fs.stat(missing)).isDirectory()).toBe(true);
+    });
+
+    test('gives the identity of the repository that a missing directory is in', async () => {
+      const checkout = await createCheckout(path.join(tempDir, 'repo'), ORIGIN);
+      const link = path.join(tempDir, 'link');
+      await fs.symlink(checkout, link);
+      // The existing part of the path is resolved.
+      expect(await inspect(path.join(link, 'new', 'notes'))).toEqual({
+        type: 'directory_info',
+        requestId: 'r1',
+        ok: true,
+        path: path.join(checkout, 'new', 'notes'),
+        exists: false,
+        isGitRepository: true,
+        gitRoot: checkout,
+        remoteUrl: ORIGIN,
+        repositoryId: deriveRepositoryName(parseGitRemoteUrl(ORIGIN)!),
+      });
+      expect(await fs.readdir(checkout)).toEqual(['.git']);
     });
 
     test('refuses a relative path and a file', async () => {

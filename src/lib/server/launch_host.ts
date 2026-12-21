@@ -69,6 +69,14 @@ function projectDisplayName(project: Project): string {
   return project.name || project.repository_id;
 }
 
+function notOnServerError(project: Project): LaunchHostError {
+  return new LaunchHostError(
+    `Project ${projectDisplayName(project)} is not on the server.`,
+    'project_not_on_host',
+    false
+  );
+}
+
 function hostDisplayName(host: HostRow | null, hostId: string): string {
   return host?.name ?? hostId;
 }
@@ -126,6 +134,8 @@ export function selectLaunchHost(
     throw new LaunchHostError(`${prefix} ${effectiveHostId} does not exist.`, 'host_not_found');
   }
   if (options.serverOnly && hostBeforeStateCheck?.kind === 'runner') {
+    // A change of the policy does not help when the server does not have the project.
+    if (!getPrimaryWorkspacePath(db, project.id)) throw notOnServerError(project);
     throw new LaunchHostError(
       `Project ${projectDisplayName(project)} runs on host ${hostBeforeStateCheck.name}. This action can only run on the server.`,
       'server_only'
@@ -136,13 +146,7 @@ export function selectLaunchHost(
   const projectKind = project.kind ?? 'repository';
   if (resolved.kind === 'server') {
     const workspacePath = getPrimaryWorkspacePath(db, project.id);
-    if (!workspacePath) {
-      throw new LaunchHostError(
-        `Project ${projectDisplayName(project)} is not on the server.`,
-        'project_not_on_host',
-        false
-      );
-    }
+    if (!workspacePath) throw notOnServerError(project);
     return { host: resolved.host, kind: 'server', path: workspacePath, projectKind };
   }
 

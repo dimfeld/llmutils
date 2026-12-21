@@ -5,17 +5,13 @@ import * as z from 'zod';
 import { getServerContext } from '$lib/server/init.js';
 import {
   cloneOnHost,
+  getProjectHostSetupDeps,
   ProjectHostSetupError,
   removeLocation,
   useExistingDirectory,
-  type ProjectHostSetupDeps,
 } from '$lib/server/project_host_setup.js';
 import { listProjectHosts } from '$lib/server/project_hosts.js';
-import {
-  getRemoteLaunchClient,
-  getRunnerHub,
-  getSessionManager,
-} from '$lib/server/session_context.js';
+import { getRunnerHub } from '$lib/server/session_context.js';
 import type { ProjectHosts, ProjectHostSetupResult } from '$lib/types/project_hosts.js';
 import { getProjectById } from '$tim/db/project.js';
 
@@ -39,14 +35,6 @@ export const getProjectHosts = query(
     return listProjectHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, project);
   }
 );
-
-function setupDeps(): ProjectHostSetupDeps {
-  return {
-    hub: getRunnerHub(),
-    client: getRemoteLaunchClient(),
-    onLocationsChanged: (hostId) => getSessionManager().emitHostUpdated(hostId),
-  };
-}
 
 /** Maps a refusal to a remote error with its message. Other errors do not change. */
 function throwRemoteError(err: unknown): never {
@@ -79,8 +67,12 @@ export const setUpProjectOnHost = command(
     const { projectId, hostId } = request;
     const result = await (
       request.method === 'clone'
-        ? cloneOnHost(db, setupDeps(), { projectId, hostId, targetPath: request.path })
-        : useExistingDirectory(db, setupDeps(), {
+        ? cloneOnHost(db, getProjectHostSetupDeps(), {
+            projectId,
+            hostId,
+            targetPath: request.path,
+          })
+        : useExistingDirectory(db, getProjectHostSetupDeps(), {
             projectId,
             hostId,
             path: request.path,
@@ -98,7 +90,7 @@ export const removeProjectHostLocation = command(
   async ({ projectId, hostId }): Promise<void> => {
     const { db } = await getServerContext();
     try {
-      removeLocation(db, setupDeps(), { projectId, hostId });
+      removeLocation(db, getProjectHostSetupDeps(), { projectId, hostId });
     } catch (err) {
       throwRemoteError(err);
     }

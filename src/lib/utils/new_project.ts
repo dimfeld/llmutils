@@ -1,9 +1,45 @@
 import type { NewProjectDetection } from '$lib/remote/projects.remote.js';
+import type { HostState, HostView } from '$lib/types/host.js';
+import type { HostPolicy } from '$tim/projects/host_policy.js';
 
 export type NewProjectSource = 'local' | 'git-url' | 'directory';
 
+/** A host that the user can choose for a new project. */
+export interface NewProjectHost {
+  /** Null is the server. */
+  hostId: string | null;
+  name: string;
+  state: HostState;
+}
+
+export const HOST_STATE_LABELS: Record<Exclude<HostState, 'online'>, string> = {
+  offline: 'Offline',
+  never_connected: 'Never connected',
+  revoked: 'Revoked',
+};
+
+/** The choices of the Host select. The server is always first, also without a host list. */
+export function newProjectHosts(
+  views: Pick<HostView, 'hostId' | 'name' | 'kind' | 'state'>[]
+): NewProjectHost[] {
+  const server = views.find((view) => view.kind === 'server');
+  return [
+    { hostId: null, name: server?.name ?? 'Server', state: 'online' },
+    ...views
+      .filter((view) => view.kind === 'runner')
+      .map(({ hostId, name, state }) => ({ hostId, name, state })),
+  ];
+}
+
+/** The host policy that the page preselects. A project on the server gets no policy here. */
+export function defaultHostPolicy(hostId: string | null): HostPolicy | null {
+  return hostId === null ? null : { mode: 'required', hostId };
+}
+
 /** The step 1 inputs of the New Project page. */
 export interface NewProjectSourceForm {
+  /** Null is the server. */
+  hostId: string | null;
   source: NewProjectSource;
   /** The path for the `local` and `directory` sources. */
   path: string;
@@ -13,19 +49,27 @@ export interface NewProjectSourceForm {
   createDirectory: boolean;
 }
 
-/** The argument of `detectNewProject`. */
-export type NewProjectSourceRequest =
+type NewProjectSourceInput =
   | { source: 'local'; path: string }
   | { source: 'git-url'; url: string; directory?: string }
   | { source: 'directory'; path: string; create: boolean };
 
+/** The argument of `detectNewProject`. Without `hostId`, the source is on the server. */
+export type NewProjectSourceRequest = NewProjectSourceInput & { hostId?: string };
+
 export type NewProjectCreateRequest = NewProjectSourceRequest & {
   name?: string;
   description?: string;
+  hostPolicy?: HostPolicy;
 };
 
 /** Builds the detect request, or returns null when the required field is empty. */
 export function buildDetectRequest(form: NewProjectSourceForm): NewProjectSourceRequest | null {
+  const source = buildSourceInput(form);
+  return source && form.hostId !== null ? { ...source, hostId: form.hostId } : source;
+}
+
+function buildSourceInput(form: NewProjectSourceForm): NewProjectSourceInput | null {
   switch (form.source) {
     case 'local': {
       const path = form.path.trim();
@@ -48,16 +92,22 @@ export function buildDetectRequest(form: NewProjectSourceForm): NewProjectSource
 
 /**
  * Builds the create request from the request that was detected. For a Git URL the clone target is
- * fixed to the detected target directory, so the create clones where the page said it would.
+ * fixed to the detected target directory, so the create clones where the page said it would. An
+ * empty target means that the runner host chooses the directory.
  */
 export function buildCreateRequest(
   detected: NewProjectSourceRequest,
   detection: Pick<NewProjectDetection, 'targetDirectory'>,
-  fields: { name: string; description: string }
+  fields: { name: string; description: string; hostPolicy?: HostPolicy | null }
 ): NewProjectCreateRequest {
-  const base: NewProjectSourceRequest =
+  const { hostId } = detected;
+  const base: NewProjectSourceInput =
     detected.source === 'git-url'
-      ? { source: 'git-url', url: detected.url, directory: detection.targetDirectory }
+      ? {
+          source: 'git-url',
+          url: detected.url,
+          ...(detection.targetDirectory ? { directory: detection.targetDirectory } : {}),
+        }
       : detected;
   const name = fields.name.trim();
   const description = fields.description.trim();
@@ -65,6 +115,7 @@ export function buildCreateRequest(
     ...base,
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
+    ...(hostId ? { hostId, ...(fields.hostPolicy ? { hostPolicy: fields.hostPolicy } : {}) } : {}),
   };
 }
 
@@ -83,21 +134,31 @@ const ACTION_LABELS: Record<NewProjectDetection['action'], string> = {
 };
 
 /** The detected values as label/value rows for the confirm step. */
-export function detectionRows(detection: NewProjectDetection): DetectionRow[] {
+export function detectionRows(
+  detection: NewProjectDetection,
+  host: Pick<NewProjectHost, 'hostId' | 'name'>
+): DetectionRow[] {
   const rows: DetectionRow[] = [
+    { label: 'Host', value: host.hostId === null ? `${host.name} (server)` : host.name },
     { label: 'Kind', value: detection.kind === 'directory' ? 'Directory' : 'Repository' },
     { label: 'Repository ID', value: detection.repositoryId ?? 'Assigned at create' },
     { label: 'Remote URL', value: detection.remoteUrl ?? 'None' },
   ];
-  if (detection.insideGitRepository) {
+  const hostChoosesTarget =
+    host.hostId !== null && detection.source === 'git-url' && !detection.targetDirectory;
+  if (hostChoosesTarget) {
+    rows.push({ label: 'Target directory', value: 'Default directory on the host' });
+  } else if (detection.insideGitRepository) {
     rows.push({ label: 'Enclosing repository', value: detection.gitRoot ?? 'Unknown' });
   } else if (detection.kind === 'repository') {
     rows.push({ label: 'Git root', value: detection.gitRoot ?? 'None' });
   }
-  rows.push(
-    { label: 'Target directory', value: detection.targetDirectory || 'None' },
-    { label: 'Path exists', value: detection.pathExists ? 'Yes' : 'No' }
-  );
+  if (!hostChoosesTarget) {
+    rows.push(
+      { label: 'Target directory', value: detection.targetDirectory || 'None' },
+      { label: 'Path exists', value: detection.pathExists ? 'Yes' : 'No' }
+    );
+  }
   if (detection.existingProject) {
     const existing = detection.existingProject;
     rows.push({

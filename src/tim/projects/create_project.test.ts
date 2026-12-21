@@ -25,6 +25,7 @@ import {
   convertLocalProjectToRemote,
   createProject,
   detectProjectSource,
+  writeCreatedProjectRecord,
 } from './create_project.js';
 
 const config = { nodeId: 'test-node' } as TimConfig;
@@ -539,6 +540,73 @@ describe('create_project', () => {
         })
       ).rejects.toThrow('already has that identity');
       expect(getProjectById(db, project.id)?.repository_id).toBe(project.repository_id);
+    });
+  });
+
+  describe('writeCreatedProjectRecord', () => {
+    const input = {
+      remoteUrl: 'git@github.com:acme/app.git',
+      kind: 'repository',
+      name: 'App',
+      description: ' The app ',
+    } as const;
+
+    function expectNoServerLocation(project: Project): void {
+      expect(project.last_git_root).toBeNull();
+      expect(findWorkspacesByProjectId(getDatabase(), project.id)).toEqual([]);
+    }
+
+    test('creates a project with a remote-based ID and no location', async () => {
+      const project = await writeCreatedProjectRecord(getDatabase(), config, {
+        ...input,
+        repositoryId: 'github.com__acme__app',
+      });
+      expect(project).toMatchObject({
+        repository_id: 'github.com__acme__app',
+        remote_url: 'git@github.com:acme/app.git',
+        origin: 'created',
+        kind: 'repository',
+        name: 'App',
+        description: 'The app',
+      });
+      expectNoServerLocation(project);
+    });
+
+    test('gives a project without an ID the local__ ID of its own UUID', async () => {
+      const project = await writeCreatedProjectRecord(getDatabase(), config, {
+        repositoryId: null,
+        remoteUrl: null,
+        kind: 'directory',
+        name: 'Notes',
+      });
+      expect(project).toMatchObject({
+        repository_id: `local__${project.uuid}`,
+        remote_url: null,
+        origin: 'created',
+        kind: 'directory',
+        name: 'Notes',
+      });
+      expectNoServerLocation(project);
+    });
+
+    test('adopts a discovered project and keeps its description', async () => {
+      const db = getDatabase();
+      const discovered = getOrCreateProject(db, 'github.com__acme__app', { origin: 'discovered' });
+      db.prepare("UPDATE project SET description = 'Old' WHERE id = ?").run(discovered.id);
+      const project = await writeCreatedProjectRecord(db, config, {
+        ...input,
+        existingProjectId: discovered.id,
+        repositoryId: discovered.repository_id,
+        description: undefined,
+      });
+      expect(project).toMatchObject({
+        id: discovered.id,
+        uuid: discovered.uuid,
+        origin: 'created',
+        name: 'App',
+        description: 'Old',
+      });
+      expectNoServerLocation(project);
     });
   });
 

@@ -38,6 +38,7 @@ export interface RemoteDirectoryInfo {
   /** The resolved path of the directory. */
   path: string;
   exists: boolean;
+  /** For a missing directory, the Git fields are about the nearest directory above it that exists. */
   isGitRepository: boolean;
   /** Set only for a Git repository. It can be a parent of `path`. */
   gitRoot?: string;

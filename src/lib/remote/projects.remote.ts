@@ -4,6 +4,9 @@ import * as z from 'zod';
 
 import { getProjectDisplayName } from '$common/project_display.js';
 import { getServerContext } from '$lib/server/init.js';
+import { LaunchHostError, resolveLaunchHostRow } from '$lib/server/launch_host.js';
+import { createProjectOnHost, detectProjectOnHost } from '$lib/server/project_host_create.js';
+import { getProjectHostSetupDeps } from '$lib/server/project_host_setup.js';
 import { getProjectById, getProjectNameUsername, type Project } from '$tim/db/project.js';
 import {
   createProject as createProjectOnServer,
@@ -12,6 +15,7 @@ import {
   type DetectedProjectSummary,
   type ProjectDetection,
 } from '$tim/projects/create_project.js';
+import { hostPolicySchema } from '$tim/projects/host_policy.js';
 import {
   adoptProject as adoptProjectOnServer,
   deleteProject as deleteProjectOnServer,
@@ -47,9 +51,20 @@ const optionalTrimmed = z
   .optional()
   .transform((value) => value || undefined);
 
-const createProjectSchema = z.intersection(
+/** An absent or empty host ID means the server. */
+const detectProjectSchema = z.intersection(
   projectSourceSchema,
-  z.object({ name: optionalTrimmed, description: optionalTrimmed })
+  z.object({ hostId: optionalTrimmed })
+);
+
+const createProjectSchema = z.intersection(
+  detectProjectSchema,
+  z.object({
+    name: optionalTrimmed,
+    description: optionalTrimmed,
+    /** Only for a runner host. The default is `required` with that host. */
+    hostPolicy: hostPolicySchema.optional(),
+  })
 );
 
 export interface NewProjectExistingProject extends DetectedProjectSummary {
@@ -87,12 +102,29 @@ function withDisplayName(
   };
 }
 
-/** Finds what a create would do. This writes nothing. */
+/** Runs a detection or a create, and turns its refusals into 400 errors with the reason. */
+async function withCreateRefusals<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ProjectCreateRefusedError || err instanceof LaunchHostError) {
+      error(400, err.message);
+    }
+    throw err;
+  }
+}
+
+/** Finds what a create would do. This writes nothing on the server or on the host. */
 export const detectNewProject = command(
-  projectSourceSchema,
-  async (input): Promise<NewProjectDetection> => {
+  detectProjectSchema,
+  async ({ hostId, ...source }): Promise<NewProjectDetection> => {
     const { db } = await getServerContext();
-    const detection = await detectProjectSource(db, input);
+    const deps = getProjectHostSetupDeps();
+    const detection = await withCreateRefusals(async () =>
+      resolveLaunchHostRow(db, deps.hub, hostId).kind === 'server'
+        ? detectProjectSource(db, source)
+        : detectProjectOnHost(db, deps, { hostId: hostId!, source })
+    );
     const username = getProjectNameUsername();
     return {
       ...detection,
@@ -105,21 +137,31 @@ export const detectNewProject = command(
 /** Creates (or adopts or converts) a project. Refusals become 400 errors with the reason. */
 export const createProject = command(
   createProjectSchema,
-  async (input): Promise<CreatedProjectSummary> => {
+  async ({ hostId, hostPolicy, name, description, ...source }): Promise<CreatedProjectSummary> => {
     const { db, config } = await getServerContext();
-    try {
-      const result = await createProjectOnServer(db, config, input);
-      return {
-        projectId: result.project.id,
-        displayName: getProjectDisplayName(result.project, getProjectNameUsername()),
-        action: result.action,
-      };
-    } catch (err) {
-      if (err instanceof ProjectCreateRefusedError) {
-        error(400, err.message);
+    const deps = getProjectHostSetupDeps();
+    const result = await withCreateRefusals(async () => {
+      if (resolveLaunchHostRow(db, deps.hub, hostId).kind === 'server') {
+        if (hostPolicy) {
+          throw new ProjectCreateRefusedError(
+            'A host policy can be set here only for a project on a runner host.'
+          );
+        }
+        return createProjectOnServer(db, config, { ...source, name, description });
       }
-      throw err;
-    }
+      return createProjectOnHost(db, config, deps, {
+        hostId: hostId!,
+        source,
+        name,
+        description,
+        hostPolicy: hostPolicy ?? { mode: 'required', hostId: hostId! },
+      });
+    });
+    return {
+      projectId: result.project.id,
+      displayName: getProjectDisplayName(result.project, getProjectNameUsername()),
+      action: result.action,
+    };
   }
 );
 
