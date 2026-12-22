@@ -3,6 +3,7 @@ import { getDatabase } from '../../db/database.js';
 import { getPlanByUuid, type PlanRow } from '../../db/plan.js';
 import { ensureReferences } from '../../utils/references.js';
 import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
+import { getPlanServer } from '../../plan_server/mode.js';
 import { reservePlanIds } from '../../plan_server/project.js';
 import { needArrayOrUndefined } from '../../../common/cli.js';
 import type { PlanSchema } from '../../planSchema.js';
@@ -58,10 +59,12 @@ export async function writeImportedPlansToDbTransactionally(
   const config = await loadEffectiveConfig(undefined, { cwd: repoRoot, quiet: true });
   const batch = await beginSyncBatch(db, config, {
     // The import replaces old rows that have an empty UUID. The delete is in the transaction
-    // of the batch, so a failed import also keeps these rows.
-    precondition: hasLegacyUuidlessRow(context.rows, preparedWrites)
-      ? () => removeUuidlessLegacyPlanRows(db, context.projectId, preparedWrites)
-      : undefined,
+    // of the batch, so a failed import also keeps these rows. A remote host has only a copy of the
+    // plan data, and a precondition cannot go to the server.
+    precondition:
+      getPlanServer(db) === null && hasLegacyUuidlessRow(context.rows, preparedWrites)
+        ? () => removeUuidlessLegacyPlanRows(db, context.projectId, preparedWrites)
+        : undefined,
   });
   const pendingRows = new Map(context.rows.map((row) => [row.uuid, row]));
   const pendingPlans = new Map<number, PlanSchema>();

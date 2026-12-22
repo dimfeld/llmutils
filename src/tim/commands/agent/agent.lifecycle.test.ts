@@ -3,7 +3,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CleanupRegistry } from '../../../common/cleanup_registry.js';
-import { closeDatabaseForTesting } from '../../db/database.js';
+import { closeDatabaseForTesting, getDatabase } from '../../db/database.js';
+import { attachStoppedPlanServer } from '../../../lib/test-utils/plan_copy.js';
 import { readPlanFile, writePlanFile } from '../../plans.js';
 import { resetShutdownState, setShuttingDown } from '../../shutdown_state.js';
 
@@ -556,6 +557,15 @@ describe('timAgent lifecycle integration', () => {
 
     expect(await fs.readFile(shutdownFile, 'utf-8')).toBe('stopped');
     expect(summaryOrder).toEqual(['record-end', 'track-files', 'write-summary', 'close-log']);
+  });
+
+  test('schedules no artifact purge on a remote host', async () => {
+    attachStoppedPlanServer(getDatabase());
+    const { scheduleOpportunisticArtifactPurge } = await import('./agent.js');
+
+    scheduleOpportunisticArtifactPurge({});
+
+    expect(purgeArtifactsSpy).not.toHaveBeenCalled();
   });
 
   test('schedules artifact purge during shutdown without blocking summary cleanup', async () => {

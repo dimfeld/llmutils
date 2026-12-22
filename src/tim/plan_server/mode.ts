@@ -17,3 +17,10 @@ export function attachPlanServer(db: Database, client: PlanServerClient): void {
 export function getPlanServer(db: Database): PlanServerClient | null {
   return planServers.get(db) ?? null;
 }
+
+/** Stops a command that must run on the server. Call it before the command reads or asks anything. */
+export function refuseOnRemoteHost(db: Database, message: string): void {
+  if (getPlanServer(db)) {
+    throw new Error(message);
+  }
+}

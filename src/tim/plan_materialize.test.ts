@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { loadProjectData } from '../lib/test-utils/plan_copy.js';
+import { RunnerTestServer } from '../lib/test-utils/runner_connection.js';
 import { clearAllTimCaches } from '../testing.js';
 import type { TimConfig } from './configSchema.js';
+import type { PlanSchema } from './planSchema.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
-import { closeDatabaseForTesting, getDatabase } from './db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from './db/database.js';
 import {
   getPlanByPlanId,
   getPlanByUuid,
@@ -27,6 +30,8 @@ import {
   syncMaterializedPlan,
   withPlanAutoSync,
 } from './plan_materialize.js';
+import { attachPlanServer } from './plan_server/mode.js';
+import { refreshPlanData } from './plan_server/refresh.js';
 import { SyncWriteConflictError } from './sync/errors.js';
 import {
   generatePlanFileContent,
@@ -92,9 +97,8 @@ describe('tim plan_materialize', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  async function seedProject() {
+  async function seedProject(db = getDatabase()) {
     const repository = await getRepositoryIdentity({ cwd: repoDir });
-    const db = getDatabase();
     const project = getOrCreateProject(db, repository.repositoryId, {
       origin: 'created',
       remoteUrl: repository.remoteUrl,
@@ -181,6 +185,7 @@ describe('tim plan_materialize', () => {
   }
 
   const NODE_CONFIG: TimConfig = { nodeId: 'materialize-node' };
+  const PRIMARY_UUID = '33333333-3333-4333-8333-333333333333';
 
   function syncOperationRows() {
     return getDatabase()
@@ -902,6 +907,124 @@ Details
     const saved = getPlanByUuid(db, '33333333-3333-4333-8333-333333333333');
     expect(saved?.title).toBe('Title with preserved timestamp');
     expect(saved?.updated_at).toBe('2024-02-01T00:00:00.000Z');
+  });
+
+  test('each type of edit in a file gives the plan the preserved time', async () => {
+    const { db } = await seedProject();
+    const planPath = await materializePlan(3, repoDir);
+    const edits: Array<[string, (plan: PlanSchema) => void]> = [
+      ['text', (plan) => (plan.details = 'New details')],
+      ['scalar', (plan) => (plan.priority = 'low')],
+      ['list', (plan) => (plan.docs = ['docs/other.md'])],
+      ['tag', (plan) => (plan.tags = ['other'])],
+      ['dependency', (plan) => (plan.dependencies = [])],
+      ['parent', (plan) => (plan.parent = undefined)],
+      ['task text', (plan) => (plan.tasks[0].description = 'New description')],
+      ['task done', (plan) => (plan.tasks[0].done = true)],
+      ['task add', (plan) => plan.tasks.push({ title: 'New', description: '', done: false })],
+      ['task remove', (plan) => plan.tasks.shift()],
+      ['base commit', (plan) => (plan.baseCommit = 'new-base-commit')],
+    ];
+
+    for (const [index, [type, edit]] of edits.entries()) {
+      const plan = await readPlanFile(planPath);
+      edit(plan);
+      await writePlanFile(planPath, plan, { skipDb: true });
+      const preserveUpdatedAt = new Date(Date.UTC(2024, 0, index + 1)).toISOString();
+      const { revision } = getPlanByUuid(db, PRIMARY_UUID)!;
+
+      await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG, preserveUpdatedAt });
+
+      const saved = getPlanByUuid(db, PRIMARY_UUID)!;
+      expect([type, saved.updated_at]).toEqual([type, preserveUpdatedAt]);
+      // Without this check, an edit that does nothing would keep the test green.
+      expect([type, saved.revision > revision]).toEqual([type, type !== 'base commit']);
+    }
+    expect(getPlanByUuid(db, PRIMARY_UUID)?.base_commit).toBe('new-base-commit');
+  });
+
+  describe('on a remote host', () => {
+    let serverDb: ReturnType<typeof openDatabase>;
+    let server: RunnerTestServer;
+    let db: ReturnType<typeof getDatabase>;
+    let projectUuid: string;
+    let planPath: string;
+
+    beforeEach(async () => {
+      serverDb = openDatabase(':memory:');
+      server = new RunnerTestServer(serverDb);
+      projectUuid = (await seedProject(serverDb)).project.uuid;
+      db = getDatabase();
+      attachPlanServer(db, server.createPlanClient('laptop'));
+      await refreshPlanData(db, { projects: [{ projectUuid }] });
+      planPath = await materializePlan(3, repoDir);
+    });
+
+    afterEach(() => {
+      server.stop();
+      serverDb.close(false);
+    });
+
+    function expectEqualPlanData(): void {
+      expect(loadProjectData(db, projectUuid)).toEqual(loadProjectData(serverDb, projectUuid));
+    }
+
+    test('a sync with a preserved time gives the same time on the two machines', async () => {
+      const preserveUpdatedAt = '2024-02-01T00:00:00.000Z';
+      const plan = await readPlanFile(planPath);
+      plan.title = 'Edited title';
+      plan.baseCommit = 'local-base-commit';
+      await writePlanFile(planPath, plan, { skipDb: true });
+
+      await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG, preserveUpdatedAt });
+
+      const shared = { title: 'Edited title', updated_at: preserveUpdatedAt };
+      expect(getPlanByUuid(serverDb, PRIMARY_UUID)).toMatchObject({ ...shared, base_commit: null });
+      expect(getPlanByUuid(db, PRIMARY_UUID)).toMatchObject({
+        ...shared,
+        base_commit: 'local-base-commit',
+      });
+      expectEqualPlanData();
+    });
+
+    test('a changed base commit changes only the base commit of the copy', async () => {
+      const before = getPlanByUuid(db, PRIMARY_UUID)!;
+      const serverBefore = getPlanByUuid(serverDb, PRIMARY_UUID);
+      const plan = await readPlanFile(planPath);
+      plan.baseCommit = 'local-base-commit';
+      await writePlanFile(planPath, plan, { skipDb: true });
+
+      await syncMaterializedPlan(3, repoDir, {
+        config: NODE_CONFIG,
+        preserveUpdatedAt: '2024-02-01T00:00:00.000Z',
+      });
+
+      expect(getPlanByUuid(db, PRIMARY_UUID)).toEqual({
+        ...before,
+        base_commit: 'local-base-commit',
+      });
+      expect(getPlanByUuid(serverDb, PRIMARY_UUID)).toEqual(serverBefore);
+    });
+
+    test('a file without a shadow file sends its text but does not change the task order', async () => {
+      await fs.unlink(getShadowPlanPath(repoDir, 3));
+      const taskOrder = getPlanTasksByUuid(serverDb, PRIMARY_UUID).map((task) => task.uuid);
+      const plan = await readPlanFile(planPath);
+      plan.tasks = [plan.tasks[1], plan.tasks[0]];
+      plan.details = 'Edited details';
+      await writePlanFile(planPath, plan, { skipDb: true });
+
+      await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
+
+      for (const database of [serverDb, db]) {
+        expect(getPlanByUuid(database, PRIMARY_UUID)?.details).toBe('Edited details');
+        expect(getPlanTasksByUuid(database, PRIMARY_UUID).map((task) => task.uuid)).toEqual(
+          taskOrder
+        );
+      }
+      expectEqualPlanData();
+      expect((await readPlanFile(planPath)).tasks.map((task) => task.uuid)).toEqual(taskOrder);
+    });
   });
 
   test('syncMaterializedPlan applies base tracking without operations', async () => {

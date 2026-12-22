@@ -43,6 +43,18 @@ export async function handleArtifactPurgeCommand(
     ? chalk.yellow('Artifact purge dry run')
     : chalk.green('Artifact purge complete');
   log(prefix);
+  if (report.localFilesOnly) {
+    const removed = report.dryRun ? 'that would be removed' : 'removed';
+    log(`Local artifact files ${removed}: ${report.artifactFilesRemoved}`);
+    log(`Local orphan files ${removed}: ${report.orphanFilesRemoved}`);
+    log(
+      `Bytes ${report.dryRun ? 'that would be reclaimed' : 'reclaimed'}: ${report.bytesReclaimed}`
+    );
+    log(
+      `Only local files ${report.dryRun ? 'would be' : 'were'} removed. The artifacts stay on the server.`
+    );
+    return;
+  }
   log(`Soft-deleted rows hard-deleted: ${report.softDeletedRowsHardDeleted}`);
   log(`Completed-plan rows hard-deleted: ${report.completedPlanRowsHardDeleted}`);
   log(`Artifact files removed: ${report.artifactFilesRemoved}`);

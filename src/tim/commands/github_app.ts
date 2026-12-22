@@ -26,6 +26,7 @@ import {
   type Project,
 } from '../db/project.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getPlanServer } from '../plan_server/mode.js';
 
 export interface GitHubAppSetOptions {
   appId?: string;
@@ -74,16 +75,19 @@ function findInstallationById(
   return installations.find((installation) => installation.id === installationId) ?? null;
 }
 
-function updateProjectRepositoryMetadata(
+export function updateProjectRepositoryMetadata(
   project: Project,
   remoteUrl: string | null,
   gitRoot: string
 ): void {
-  if (project.remote_url === remoteUrl && project.last_git_root === gitRoot) {
+  const db = getDatabase();
+  // On a remote host, the remote URL belongs to the server.
+  const ownsRemoteUrl = getPlanServer(db) === null;
+  if ((!ownsRemoteUrl || project.remote_url === remoteUrl) && project.last_git_root === gitRoot) {
     return;
   }
-  updateProject(getDatabase(), project.id, {
-    remoteUrl,
+  updateProject(db, project.id, {
+    ...(ownsRemoteUrl ? { remoteUrl } : {}),
     lastGitRoot: gitRoot,
   });
 }

@@ -7,6 +7,7 @@ import { describeRemoteForLogging, getExternalStorageBaseDir } from './external_
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { getDatabase } from './db/database.js';
 import { getProject, updateProject } from './db/project.js';
+import { getPlanServer } from './plan_server/mode.js';
 
 export interface RepositoryConfigResolution {
   configPath: string | null;
@@ -112,18 +113,20 @@ export class RepositoryConfigResolver {
       // Config loading only reads. A project row is created by commands that write
       // project data, so here we only refresh an existing row.
       const project = identity.source === 'unregistered' ? null : getProject(db, repositoryName);
+      // On a remote host, the remote URL and label belong to the server.
+      const ownsSharedColumns = getPlanServer(db) === null;
       const shouldUpdateProject =
         project !== null &&
-        (project.remote_url !== (remoteUrl ?? null) ||
-          project.remote_label !== (remoteLabel ?? null) ||
+        ((ownsSharedColumns &&
+          (project.remote_url !== (remoteUrl ?? null) ||
+            project.remote_label !== (remoteLabel ?? null))) ||
           project.last_git_root !== identity.gitRoot ||
           project.external_config_path !== externalConfigPath ||
           project.external_tasks_dir !== externalTasksDir);
 
       if (project && shouldUpdateProject) {
         updateProject(db, project.id, {
-          remoteUrl,
-          remoteLabel,
+          ...(ownsSharedColumns ? { remoteUrl, remoteLabel } : {}),
           lastGitRoot: identity.gitRoot,
           externalConfigPath,
           externalTasksDir,

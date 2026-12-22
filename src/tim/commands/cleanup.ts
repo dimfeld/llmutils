@@ -12,6 +12,12 @@ export interface CleanupOptions {
 }
 
 function formatArtifactPurgeSummary(report: PurgeReport): string {
+  if (report.localFilesOnly) {
+    if (report.dryRun) {
+      return `Artifact purge dry run: only local files would be removed: ${report.artifactFilesRemoved} artifact file(s) and ${report.orphanFilesRemoved} orphan file(s), ${report.bytesReclaimed} byte(s). The artifacts stay on the server.`;
+    }
+    return `Artifact purge: only local files were removed: ${report.artifactFilesRemoved} artifact file(s) and ${report.orphanFilesRemoved} orphan file(s), ${report.bytesReclaimed} byte(s). The artifacts stay on the server.`;
+  }
   const rows = report.softDeletedRowsHardDeleted + report.completedPlanRowsHardDeleted;
   if (report.dryRun) {
     return `Artifact purge dry run: ${rows} row(s) would be deleted, ${report.artifactFilesRemoved} file(s) would be removed, ${report.orphanFilesRemoved} orphan file(s) would be removed, ${report.bytesReclaimed} byte(s) would be reclaimed.`;

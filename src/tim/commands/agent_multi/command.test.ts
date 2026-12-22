@@ -219,6 +219,8 @@ describe('agent-multi command', () => {
     vi.stubEnv('TIM_DATABASE_FILENAME', 'shared-agent-multi.db');
     vi.stubEnv('TIM_LOAD_GLOBAL_CONFIG', '0');
     vi.stubEnv('TIM_OUTPUT_SOCKET', '/tmp/tim.sock');
+    vi.stubEnv('TIM_RUNNER_SERVER_URL', 'https://tim.example.com');
+    vi.stubEnv('TIM_RUNNER_TOKEN', 'host-token');
     vi.stubEnv('TIM_SUMMARY_ENABLED', '1');
     vi.stubEnv('TIM_PATH', '/opt/tim/bin/tim');
     vi.stubEnv('NON_TIM_VALUE', 'kept');
@@ -265,6 +267,8 @@ describe('agent-multi command', () => {
       TIM_DATABASE_FILENAME: 'shared-agent-multi.db',
       TIM_LOAD_GLOBAL_CONFIG: '0',
       TIM_OUTPUT_SOCKET: '/tmp/tim.sock',
+      TIM_RUNNER_SERVER_URL: 'https://tim.example.com',
+      TIM_RUNNER_TOKEN: 'host-token',
       TIM_SUMMARY_ENABLED: '1',
       TIM_PATH: '/opt/tim/bin/tim',
       NON_TIM_VALUE: 'kept',

@@ -4,8 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import yaml from 'yaml';
 
+import { RunnerTestServer } from '../../../lib/test-utils/runner_connection.js';
 import { clearAllTimCaches } from '../../../testing.js';
-import { closeDatabaseForTesting, getDatabase } from '../../db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../../db/database.js';
 import {
   getPlanByPlanId,
   getPlanByUuid,
@@ -15,6 +16,9 @@ import {
   nonSyncedUpsertPlan,
 } from '../../db/plan.js';
 import { clearPlanSyncContext } from '../../db/plan_sync.js';
+import { getOrCreateProject, getProjectById } from '../../db/project.js';
+import { attachPlanServer } from '../../plan_server/mode.js';
+import { refreshPlanData } from '../../plan_server/refresh.js';
 import type { PlanSchema } from '../../planSchema.js';
 import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
 import { failOperationAtIndex } from '../../sync/failing_write.test-helpers.js';
@@ -279,6 +283,37 @@ describe('writeImportedPlansToDbTransactionally with existing rows', () => {
       for (const row of rows as Array<Record<string, unknown>>) {
         expect([table, row.uuid, row.plan_uuid, row.depends_on_uuid]).not.toContain('');
       }
+    }
+  });
+
+  test('an import on a remote host ignores a row with an empty UUID', async () => {
+    const { projectId } = await resolveOrCreateProjectContext(tempDir);
+    const db = getDatabase();
+    const { uuid, repository_id: repositoryId, kind } = getProjectById(db, projectId)!;
+    const serverDb = openDatabase(':memory:');
+    const server = new RunnerTestServer(serverDb);
+    try {
+      getOrCreateProject(serverDb, repositoryId, { origin: 'created', uuid, kind });
+      attachPlanServer(db, server.createPlanClient('laptop'));
+      await refreshPlanData(db, { projects: [{ projectUuid: uuid }] });
+      db.prepare(
+        `INSERT INTO plan (uuid, project_id, plan_id, title, status, revision, created_at, updated_at)
+         VALUES ('', ?, 1, 'Legacy Plan', 'pending', 3, '2024-01-01', '2024-01-01')`
+      ).run(projectId);
+
+      const [written] = await writeImportedPlansToDbTransactionally(tempDir, [
+        { plan: makePlan(1), filePath: null },
+      ]);
+
+      for (const database of [serverDb, db]) {
+        expect(getPlanByUuid(database, written.plan.uuid!)).toMatchObject({
+          plan_id: 1,
+          title: 'Imported Plan 1',
+        });
+      }
+    } finally {
+      server.stop();
+      serverDb.close(false);
     }
   });
 

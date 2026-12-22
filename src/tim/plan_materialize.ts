@@ -18,10 +18,11 @@ import {
   getPlansByProject,
   getPlanTagsByUuid,
   getPlanTasksByUuid,
+  updatePlanBaseTrackingLocalOnly,
   type PlanRow,
 } from './db/plan.js';
 import { getProject } from './db/project.js';
-import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
+import { getPlanServer } from './plan_server/mode.js';
 import { resolveProjectForPlanWrite } from './plan_server/project.js';
 import { generatePlanFileContent, PlanNotFoundError, readPlanFile } from './plans.js';
 import {
@@ -494,18 +495,6 @@ async function loadConfigForMaterializedSync(
   );
 }
 
-function updatePlanBaseTrackingLocalOnly(
-  db: Database,
-  planUuid: string,
-  baseCommit: string | null,
-  baseChangeId: string | null
-): void {
-  // Direct SQL: the base commit and change ID are machine-local, and no operation carries them.
-  db.prepare(
-    `UPDATE plan SET base_commit = ?, base_change_id = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE uuid = ?`
-  ).run(baseCommit, baseChangeId, planUuid);
-}
-
 function jsonKey(value: unknown): string {
   return JSON.stringify(value);
 }
@@ -643,12 +632,14 @@ async function routeMaterializedPlanChanges(
   shadowPlan: PlanSchema,
   filePlan: PlanSchema,
   changedFields: Set<EditablePlanField>,
-  source: { planId: number; filePath: string; shadowPath: string }
+  source: { planId: number; filePath: string; shadowPath: string },
+  sourceUpdatedAt: string | undefined
 ): Promise<{ wroteTaskUuids: boolean }> {
   const projectUuid = getProjectUuidForId(db, planRow.project_id);
   const planUuid = planRow.uuid;
   const batch = await beginSyncBatch(db, config, {
     reason: 'materialize_sync',
+    applyOptions: { sourceUpdatedAt },
   });
   let baseTrackingUpdate: { baseCommit: string | null; baseChangeId: string | null } | null = null;
 
@@ -1002,7 +993,8 @@ async function routeMaterializedPlanChanges(
       db,
       planUuid,
       baseTrackingUpdate.baseCommit,
-      baseTrackingUpdate.baseChangeId
+      baseTrackingUpdate.baseChangeId,
+      { sourceUpdatedAt }
     );
   }
   return { wroteTaskUuids };
@@ -1025,43 +1017,18 @@ function materializedPlanConflictMessage(
   ].join('\n');
 }
 
-async function syncMaterializedPlanFromDbBaseline(
-  db: Database,
-  config: TimConfig,
-  context: ProjectContext,
-  planRow: PlanRow,
-  dbPlan: PlanSchema,
-  filePlan: PlanSchema,
-  changedFields: Set<EditablePlanField>,
-  source: { planId: number; filePath: string; shadowPath: string },
-  options: { preserveUpdatedAt?: string }
-): Promise<{ wroteTaskUuids: boolean }> {
-  const result = await routeMaterializedPlanChanges(
-    db,
-    config,
-    context,
-    planRow,
-    dbPlan,
-    filePlan,
-    changedFields,
-    source
-  );
-  // preserveUpdatedAt is a local-only concern (editor-set timestamp). The sync
-  // ops don't carry updatedAt, so apply it directly after ops complete.
-  if (options.preserveUpdatedAt) {
-    db.prepare('UPDATE plan SET updated_at = ? WHERE uuid = ?').run(
-      options.preserveUpdatedAt,
-      planRow.uuid
-    );
-  }
-  return result;
-}
-
 function alignTaskOrderWithMaterializedFileLocalOnly(
   db: Database,
   planUuid: string,
-  fileTasks: TaskSchema[]
+  fileTasks: TaskSchema[],
+  sourceUpdatedAt: string | undefined
 ): boolean {
+  // The order would change only in the copy. The next materialization writes the order of the
+  // server to the file.
+  if (getPlanServer(db)) {
+    return false;
+  }
+
   const desiredTaskUuids = fileTasks
     .map((task) => task.uuid)
     .filter((uuid): uuid is string => typeof uuid === 'string' && uuid.length > 0);
@@ -1085,7 +1052,8 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
 
     // Direct SQL: no operation moves a task. Without a shadow file, the plan file still decides
     // the task order, so write task_index after the operations were applied. The new revision
-    // shows readers of the plan data that the plan changed. The caller sets updated_at.
+    // shows readers of the plan data that the plan changed. updated_at changes only to a preserved
+    // time, because a changed order can be the only change of the file.
     db.transaction(() => {
       for (const taskUuid of desiredTaskUuids) {
         db.prepare('UPDATE plan_task SET task_index = -task_index - 1 WHERE uuid = ?').run(
@@ -1095,7 +1063,9 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
       desiredTaskUuids.forEach((taskUuid, index) => {
         db.prepare('UPDATE plan_task SET task_index = ? WHERE uuid = ?').run(index, taskUuid);
       });
-      db.prepare('UPDATE plan SET revision = revision + 1 WHERE uuid = ?').run(planUuid);
+      db.prepare(
+        'UPDATE plan SET revision = revision + 1, updated_at = COALESCE(?, updated_at) WHERE uuid = ?'
+      ).run(sourceUpdatedAt ?? null, planUuid);
     })();
     return true;
   }
@@ -1383,15 +1353,9 @@ export async function syncMaterializedPlan(
       shadowPlan,
       plan,
       changes.changedFields,
-      source
+      source,
+      options.preserveUpdatedAt
     );
-    // preserveUpdatedAt is a local-only concern (editor-set timestamp). The sync
-    // ops don't carry updatedAt, so apply it directly after ops complete.
-    if (options.preserveUpdatedAt) {
-      getDatabase()
-        .prepare('UPDATE plan SET updated_at = ? WHERE uuid = ?')
-        .run(options.preserveUpdatedAt, planRow.uuid);
-    }
     if (wroteTaskUuids && options.skipRematerialize) {
       // Non-skip sync persists UUIDs through the normal post-sync rematerialization.
       await Bun.write(filePath, generatePlanFileContent(plan));
@@ -1399,7 +1363,7 @@ export async function syncMaterializedPlan(
   } else if (!options.force && !shadowPlan) {
     const config = await loadConfigForMaterializedSync(repoRoot, options);
     const dbBaselineChanges = diffPlanFields(dbPlan, mergedPlan);
-    const { wroteTaskUuids } = await syncMaterializedPlanFromDbBaseline(
+    const { wroteTaskUuids } = await routeMaterializedPlanChanges(
       getDatabase(),
       config,
       resolvedContext,
@@ -1408,12 +1372,13 @@ export async function syncMaterializedPlan(
       mergedPlan,
       dbBaselineChanges.changedFields,
       source,
-      { preserveUpdatedAt: options.preserveUpdatedAt }
+      options.preserveUpdatedAt
     );
     const reorderedTasks = alignTaskOrderWithMaterializedFileLocalOnly(
       getDatabase(),
       planRow.uuid,
-      mergedPlan.tasks
+      mergedPlan.tasks,
+      options.preserveUpdatedAt
     );
     if (options.skipRematerialize) {
       const shadowPlanForPath = hasNumericIdDrift ? { ...mergedPlan, id: planId } : mergedPlan;
@@ -1429,7 +1394,7 @@ export async function syncMaterializedPlan(
   } else if (options.force) {
     const config = await loadConfigForMaterializedSync(repoRoot, options);
     const forceChanges = diffPlanFields(dbPlan, mergedPlan);
-    await syncMaterializedPlanFromDbBaseline(
+    await routeMaterializedPlanChanges(
       getDatabase(),
       config,
       resolvedContext,
@@ -1438,7 +1403,7 @@ export async function syncMaterializedPlan(
       mergedPlan,
       forceChanges.changedFields,
       source,
-      { preserveUpdatedAt: options.preserveUpdatedAt }
+      options.preserveUpdatedAt
     );
   }
 

@@ -67,6 +67,7 @@ import {
 import { LifecycleManager } from '../../lifecycle.js';
 import { getSignalExitCode, isShuttingDown, setDeferSignalExit } from '../../shutdown_state.js';
 import { purgeArtifacts } from '../../artifacts/service.js';
+import { getPlanServer } from '../../plan_server/mode.js';
 import {
   findLatestPlanFromDb,
   findNextPlanFromDb,
@@ -116,6 +117,10 @@ interface AgentCommandOptions {
 }
 
 export function scheduleOpportunisticArtifactPurge(config: TimConfig): void {
+  // The retention config of a remote host must not start a purge of its copy of the server data.
+  if (getPlanServer(getDatabase())) {
+    return;
+  }
   void purgeArtifacts({
     olderThanDays: config.artifactRetentionDays,
     config,

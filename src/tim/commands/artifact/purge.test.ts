@@ -5,9 +5,14 @@ import * as path from 'node:path';
 import { getDefaultConfig } from '../../configSchema.js';
 import { addArtifact, softDeleteArtifact } from '../../artifacts/service.js';
 import { getArtifactByUuid } from '../../db/artifact.js';
+import { attachStoppedPlanServer } from '../../../lib/test-utils/plan_copy.js';
 import { resolveArtifactPath } from '../../artifacts/storage.js';
 import { handleArtifactPurgeCommand } from './purge.js';
-import { setupArtifactCommandTest, type ArtifactCommandTestContext } from './test_utils.js';
+import {
+  runWithConsoleLogger,
+  setupArtifactCommandTest,
+  type ArtifactCommandTestContext,
+} from './test_utils.js';
 
 describe('tim artifact purge command', () => {
   let context: ArtifactCommandTestContext;
@@ -57,6 +62,7 @@ describe('tim artifact purge command', () => {
       completedPlanRowsHardDeleted: 0,
       orphanFilesRemoved: 0,
       dryRun: true,
+      localFilesOnly: false,
     });
   });
 
@@ -78,6 +84,29 @@ describe('tim artifact purge command', () => {
 
     expect(getArtifactByUuid(context.db, artifact.uuid)).toBeUndefined();
     await expect(fs.stat(artifact.storagePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('reports only local files on a remote host', async () => {
+    attachStoppedPlanServer(context.db);
+    const output = async (dryRun: boolean): Promise<string> => {
+      consoleLog.mockClear();
+      await runWithConsoleLogger(() => handleArtifactPurgeCommand({ dryRun }));
+      return consoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+    };
+
+    const dryRun = await output(true);
+    expect(dryRun).toContain(
+      'Only local files would be removed. The artifacts stay on the server.'
+    );
+    expect(dryRun).not.toContain('rows');
+    const purge = await output(false);
+    expect(purge).toContain('Only local files were removed. The artifacts stay on the server.');
+    expect(purge).not.toContain('rows');
+
+    await handleArtifactPurgeCommand({ json: true });
+    expect(JSON.parse(consoleLog.mock.calls.at(-1)?.[0] as string)).toMatchObject({
+      localFilesOnly: true,
+    });
   });
 
   test('purges completed-plan artifacts', async () => {

@@ -7,6 +7,7 @@ import * as artifactServiceModule from '../artifacts/service.js';
 import { addArtifact, softDeleteArtifact } from '../artifacts/service.js';
 import { getDefaultConfig } from '../configSchema.js';
 import { getArtifactByUuid } from '../db/artifact.js';
+import { attachStoppedPlanServer } from '../../lib/test-utils/plan_copy.js';
 import { resolveArtifactPath } from '../artifacts/storage.js';
 import { handleCleanupCommand } from './cleanup.js';
 import {
@@ -109,6 +110,35 @@ describe('tim cleanup command', () => {
         String(call[0]).includes('Artifact purge dry run: 1 row(s) would be deleted')
       )
     ).toBe(true);
+  });
+
+  test('the summary on a remote host says that only local files are removed', async () => {
+    const sourcePath = path.join(context.sourceDir, 'old.txt');
+    await fs.writeFile(sourcePath, 'old');
+    const artifact = await addArtifact({
+      planId: 1,
+      sourcePath,
+      config: getDefaultConfig(),
+      repoRoot: context.tempDir,
+    });
+    context.db
+      .prepare(
+        "UPDATE plan SET status = 'done', updated_at = '2026-01-01T00:00:00.000Z' WHERE uuid = ?"
+      )
+      .run(artifact.planUuid);
+    attachStoppedPlanServer(context.db);
+    const lastLine = (): string => String(consoleLog.mock.calls.at(-1)?.[0]);
+
+    await runWithConsoleLogger(() => handleCleanupCommand({ dryRun: true }));
+    expect(lastLine()).toContain('only local files would be removed: 1 artifact file(s)');
+    expect(await Bun.file(artifact.storagePath).exists()).toBe(true);
+
+    await runWithConsoleLogger(() => handleCleanupCommand());
+    expect(lastLine()).toContain('only local files were removed: 1 artifact file(s)');
+    expect(lastLine()).toContain('The artifacts stay on the server.');
+    expect(lastLine()).not.toContain('row(s)');
+    expect(await Bun.file(artifact.storagePath).exists()).toBe(false);
+    expect(getArtifactByUuid(context.db, artifact.uuid)).toBeDefined();
   });
 
   test('warns and resolves when artifact purge fails', async () => {

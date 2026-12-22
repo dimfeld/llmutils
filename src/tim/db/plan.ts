@@ -3,6 +3,7 @@ import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import type { TimConfig } from '../configSchema.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getProjectById } from './project.js';
+import { getPlanServer } from '../plan_server/mode.js';
 import {
   isPlannedFromParts,
   isRunnableFromParts,
@@ -1064,6 +1065,28 @@ export async function clearPlanBaseTracking(
      WHERE uuid = ?`
   ).run(planUuid);
   await setSyncedPlanScalar(db, config, planUuid, 'base_branch', null);
+}
+
+/**
+ * Writes the machine-local base commit and change ID of a plan file or a plan write. On a remote
+ * host, `updated_at` belongs to the server, so the options have no effect there.
+ */
+export function updatePlanBaseTrackingLocalOnly(
+  db: Database,
+  planUuid: string,
+  baseCommit: string | null,
+  baseChangeId: string | null,
+  options: { skipUpdatedAt?: boolean; sourceUpdatedAt?: string | null } = {}
+): void {
+  const keepUpdatedAt = options.skipUpdatedAt === true || getPlanServer(db) !== null;
+  // Direct SQL: the base commit and change ID are machine-local, and no operation carries them.
+  db.prepare(
+    `UPDATE plan
+     SET base_commit = ?,
+         base_change_id = ?,
+         updated_at = CASE WHEN ? THEN updated_at ELSE COALESCE(?, ${SQL_NOW_ISO_UTC}) END
+     WHERE uuid = ?`
+  ).run(baseCommit, baseChangeId, keepUpdatedAt ? 1 : 0, options.sourceUpdatedAt ?? null, planUuid);
 }
 
 export function getPlanByPlanId(db: Database, projectId: number, planId: number): PlanRow | null {

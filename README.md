@@ -1332,6 +1332,8 @@ Deletion has two tiers:
 
 `tim cleanup` runs an artifact purge alongside other cleanup steps, and agent shutdown triggers a best-effort opportunistic purge using the configured retention.
 
+On a remote host that uses the plan data of a server, `tim artifact purge` and `tim cleanup` remove only local artifact files. The artifacts and their files stay on the server. An agent run on a remote host starts no purge.
+
 MCP tool `attach_plan_artifact` (input `{ planId, filePath, message?, reference? }`) exposes the add operation to agents running under the MCP server and returns `{ uuid, filename, mimeType, size }`. Setting `reference: true` marks the artifact as a reference artifact (see [Reference artifacts](#reference-artifacts)).
 
 Web UI: the plan detail page shows an **Artifacts** section beneath review issues with mime-type icons, inline thumbnails for images, filename, message, size, a **File missing** badge, and Delete/Restore actions. A drag-drop uploader and file picker post to `POST /api/artifacts`; downloads stream via `GET /api/artifacts/[artifactUuid]`, and the plan-level **Download ZIP** action streams all active artifacts via `GET /api/plans/[planUuid]/artifacts/archive`. Proof artifacts open with `?view=1` so screenshots, videos, markdown, text, and code-like files render directly in a new browser tab when possible. A toggle reveals soft-deleted artifacts.

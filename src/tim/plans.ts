@@ -9,13 +9,13 @@ import {
   getPlansByProject,
   getPlanTagsByUuid,
   getPlanTasksByUuid,
+  updatePlanBaseTrackingLocalOnly,
   type PlanRow,
 } from './db/plan.js';
 import { getDatabase } from './db/database.js';
 import type { Database } from 'bun:sqlite';
 import { toPlanUpsertInput } from './db/plan_sync.js';
 import { getProject } from './db/project.js';
-import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
 import { normalizePlanDetails } from './plan_details.js';
 import { resolveProjectContext } from './plan_materialize.js';
 import type { ProjectContext } from './plan_materialize.js';
@@ -679,29 +679,6 @@ function asArray<T>(value: T[] | null | undefined): T[] {
 
 function jsonKey(value: unknown): string {
   return JSON.stringify(value);
-}
-
-function updatePlanBaseTrackingLocalOnly(
-  db: ReturnType<typeof getDatabase>,
-  planUuid: string,
-  baseCommit: string | null,
-  baseChangeId: string | null,
-  options: { skipUpdatedAt?: boolean; sourceUpdatedAt?: string | null } = {}
-): void {
-  // Direct SQL: the base commit and change ID are machine-local, and no operation carries them.
-  db.prepare(
-    `UPDATE plan
-     SET base_commit = ?,
-         base_change_id = ?,
-         updated_at = CASE WHEN ? THEN updated_at ELSE COALESCE(?, ${SQL_NOW_ISO_UTC}) END
-     WHERE uuid = ?`
-  ).run(
-    baseCommit,
-    baseChangeId,
-    options.skipUpdatedAt === true ? 1 : 0,
-    options.sourceUpdatedAt ?? null,
-    planUuid
-  );
 }
 
 function routePlanListDiff<T extends string | NonNullable<PlanSchema['reviewIssues']>[number]>(

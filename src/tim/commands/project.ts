@@ -41,7 +41,7 @@ import {
 } from '../projects/project_management.js';
 import { formatProjectDeleteSummary, getProjectDeleteSummary } from '../sync/project_delete.js';
 import type { TimConfig } from '../configSchema.js';
-import { getPlanServer } from '../plan_server/mode.js';
+import { getPlanServer, refuseOnRemoteHost } from '../plan_server/mode.js';
 import {
   ACTION_DESCRIPTIONS,
   getRootCommand,
@@ -140,8 +140,12 @@ export async function handleProjectDeleteCommand(
   options: ProjectDeleteOptions = {},
   command: any
 ): Promise<void> {
-  const project = requireProject(projectRef);
   const db = getDatabase();
+  refuseOnRemoteHost(
+    db,
+    '`tim project delete` cannot run on a remote host, because the server has the project data. Run it on the server.'
+  );
+  const project = requireProject(projectRef);
   const [heading, ...lines] = formatProjectDeleteSummary(getProjectDeleteSummary(db, project));
   log(chalk.yellow(heading));
   for (const line of lines) {

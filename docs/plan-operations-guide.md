@@ -12,7 +12,7 @@ The code is in `src/tim/sync/`, and many names contain `sync`. The names are old
 
 ### Remote Mode
 
-A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. No normal command attaches a client yet.
+A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. The places with [direct SQL](#permitted-direct-sql) and the artifact purge look at it too. No normal command attaches a client yet.
 
 `sendPlanWrite()` in `src/tim/plan_server/write.ts` does these steps:
 
@@ -92,16 +92,17 @@ These places change plan state without an operation. Do not add more. The commen
 
 A direct SQL change of data that is in a plan snapshot must also change `plan.revision` or `plan.updated_at`. The version tokens of the [plan API](runner.md#plan-data) depend on these two columns. Without a new value, a remote host does not find the change.
 
-| Code                                                                                                                                                   | Change                                       | Reason                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------- |
-| `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`              | Operations do not carry these columns.      |
-| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order and plan revision                 | No operation moves a task.                  |
-| `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                                 | The `preserveUpdatedAt` option.             |
-| `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID     | It is the precondition of the import batch. |
-| `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                                | An operation needs a UUID.                  |
-| `refreshPlanData()` and `mergePlanWriteResponse()` in `plan_server/refresh.ts`                                                                         | The copy of the server data on a remote host | The server is the authority.                |
+| Code                                                                                                        | Change                                                                     | Reason                                      | On a remote host                                          |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------- |
+| `setPlanBaseTracking()`, `clearPlanBaseTracking()`, and `updatePlanBaseTrackingLocalOnly()` in `db/plan.ts` | `base_commit`, `base_change_id`. The last function also sets `updated_at`. | Operations do not carry these columns.      | The two columns stay local. `updated_at` does not change. |
+| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                    | Task order, plan revision, and a preserved `updated_at`                    | No operation moves a task.                  | Skipped                                                   |
+| `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                     | Deletes old rows that have an empty UUID                                   | It is the precondition of the import batch. | Skipped                                                   |
+| `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                   | Missing UUIDs                                                              | An operation needs a UUID.                  | Refused                                                   |
+| `refreshPlanData()` and `mergePlanWriteResponse()` in `plan_server/refresh.ts`                              | The copy of the server data on a remote host                               | The server is the authority.                | Changes the copy                                          |
 
-These two functions use `mergeSnapshot()`. They use direct SQL only for the name, repository ID, and origin of a project, and to remove old plan tombstones.
+On a remote host, only the last entry changes server data in the copy: the refresh, and the merge of a write response. A different local change of server data never gets to the server, and a normal refresh does not find it. To refuse a command, call `refuseOnRemoteHost()` as its first statement. To check for a remote host, use `getPlanServer(db)` with the database handle that the code writes to, and not the runner config.
+
+The two functions of the last entry use `mergeSnapshot()`. They use direct SQL only for the name, repository ID, and origin of a project, and to remove old plan tombstones.
 
 ## Add A New Operation
 

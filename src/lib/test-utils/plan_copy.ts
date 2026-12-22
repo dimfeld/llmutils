@@ -2,6 +2,8 @@ import type { Database } from 'bun:sqlite';
 
 import { loadProjectState, loadVersionedPlanSnapshots } from '$lib/server/runner_plan_api.js';
 import { getProjectByUuid } from '$tim/db/project.js';
+import { createPlanServerClient } from '$tim/plan_server/client.js';
+import { attachPlanServer } from '$tim/plan_server/mode.js';
 
 /**
  * The complete server data of a project, as the plan API gives it. It has no local row IDs and no
@@ -18,4 +20,15 @@ export function loadProjectData(db: Database, projectUuid: string): unknown {
     plan: { ...plan, artifactTombstones: plan.artifactTombstones?.map((row) => row.artifactUuid) },
   }));
   return JSON.parse(JSON.stringify({ state, plans: comparablePlans }));
+}
+
+/**
+ * Makes `db` the copy of a remote host whose server is not available. Use it for code that must
+ * not send a request.
+ */
+export function attachStoppedPlanServer(db: Database): void {
+  attachPlanServer(
+    db,
+    createPlanServerClient({ serverUrl: 'ws://127.0.0.1:1', hostId: 'laptop', token: 'token' })
+  );
 }

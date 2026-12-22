@@ -12,12 +12,16 @@ vi.mock('node:fs/promises', async () => {
   };
 });
 
+import { loadProjectData } from '../../lib/test-utils/plan_copy.js';
+import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDefaultConfig } from '../configSchema.js';
-import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { getOrCreateProject } from '../db/project.js';
 import { upsertPlanInTransaction } from '../db/plan.js';
 import { getArtifactByUuid, insertArtifact } from '../db/artifact.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import { refreshPlanData } from '../plan_server/refresh.js';
 import { MAX_ARTIFACT_BYTES } from './constants.js';
 import { getArtifactsRoot, resolveArtifactPath } from './storage.js';
 import {
@@ -305,6 +309,113 @@ describe('artifact service', () => {
     expect(getArtifactByUuid(db, completed.uuid)).toBeUndefined();
     await expect(fs.stat(oldOrphan)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(freshOrphan)).resolves.toBeDefined();
+  });
+
+  test('purge on a remote host removes only local files', async () => {
+    const serverDb = openDatabase(':memory:');
+    const server = new RunnerTestServer(serverDb);
+    try {
+      const planUuid = '99999999-9999-4999-8999-999999999999';
+      const serverProject = getOrCreateProject(serverDb, 'github.com__acme__app', {
+        origin: 'created',
+      });
+      upsertPlanInTransaction(serverDb, serverProject.id, {
+        uuid: planUuid,
+        planId: 5,
+        title: 'Old plan',
+        status: 'done',
+        sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
+      });
+      const oldTime = new Date('2026-01-01T00:00:00.000Z');
+      const files: string[] = [];
+      for (const [name, deletedAt] of [
+        ['done', null],
+        ['deleted', oldTime.toISOString()],
+        ['orphan', undefined],
+      ] as const) {
+        const uuid = crypto.randomUUID();
+        const storagePath = resolveArtifactPath(serverProject.uuid, planUuid, uuid, '.txt');
+        await fs.mkdir(path.dirname(storagePath), { recursive: true });
+        await fs.writeFile(storagePath, name);
+        await fs.utimes(storagePath, oldTime, oldTime);
+        files.push(storagePath);
+        if (deletedAt === undefined) continue;
+        insertArtifact(serverDb, {
+          uuid,
+          planUuid,
+          projectUuid: serverProject.uuid,
+          filename: `${name}.txt`,
+          mimeType: 'text/plain',
+          size: name.length,
+          sha256: 'sha',
+          message: null,
+          storagePath,
+          createdAt: oldTime.toISOString(),
+          updatedAt: oldTime.toISOString(),
+          deletedAt,
+        });
+      }
+      attachPlanServer(db, server.createPlanClient('laptop'));
+      await refreshPlanData(db, { projects: [{ projectUuid: serverProject.uuid }] });
+      const before = loadProjectData(serverDb, serverProject.uuid);
+      expect(loadProjectData(db, serverProject.uuid)).toEqual(before);
+      const fileStates = (): Promise<boolean[]> =>
+        Promise.all(files.map((file) => Bun.file(file).exists()));
+      const expected = {
+        softDeletedRowsHardDeleted: 0,
+        completedPlanRowsHardDeleted: 0,
+        artifactFilesRemoved: 2,
+        orphanFilesRemoved: 1,
+        bytesReclaimed: 'donedeletedorphan'.length,
+        localFilesOnly: true,
+      };
+
+      expect(await purgeArtifacts({ dryRun: true, config: getDefaultConfig() })).toEqual({
+        ...expected,
+        dryRun: true,
+      });
+      expect(await fileStates()).toEqual([true, true, true]);
+
+      expect(await purgeArtifacts({ config: getDefaultConfig() })).toEqual({
+        ...expected,
+        dryRun: false,
+      });
+      expect(await fileStates()).toEqual([false, false, false]);
+      expect(loadProjectData(serverDb, serverProject.uuid)).toEqual(before);
+      expect(loadProjectData(db, serverProject.uuid)).toEqual(before);
+
+      expect(await purgeArtifacts({ config: getDefaultConfig() })).toMatchObject({
+        artifactFilesRemoved: 0,
+        orphanFilesRemoved: 0,
+        bytesReclaimed: 0,
+      });
+    } finally {
+      server.stop();
+      serverDb.close(false);
+    }
+  });
+
+  test('loads the config of the repository when the caller gives none', async () => {
+    const repoRoot = path.join(tempDir, 'repo');
+    const configPath = path.join(repoRoot, '.tim', 'config', 'tim.yml');
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await Bun.$`git init`.cwd(repoRoot).quiet();
+    const sourcePath = path.join(sourceDir, 'config.txt');
+    await fs.writeFile(sourcePath, 'config');
+    const add = (): Promise<unknown> =>
+      addArtifactByPlanUuid({
+        planUuid: '11111111-1111-4111-8111-111111111111',
+        sourcePath,
+        repoRoot,
+      });
+
+    // The service uses no value that a repository config can set. An invalid file shows that it
+    // reads the file.
+    await fs.writeFile(configPath, 'artifactRetentionDays: many\n');
+    await expect(add()).rejects.toThrow('artifactRetentionDays');
+
+    await fs.writeFile(configPath, 'artifactRetentionDays: 5\n');
+    await expect(add()).resolves.toMatchObject({ filename: 'config.txt' });
   });
 
   test('purge skips missing artifact root', async () => {

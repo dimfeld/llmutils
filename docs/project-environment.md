@@ -95,6 +95,10 @@ without project env.
     **not** strip every unknown `TIM_*` name — some are process-control
     variables the child needs before it loads config, and removing them breaks
     child process coordination.
+  - `TIM_CHILD_ENV_PASSTHROUGH` in that file is the list of the `TIM_*` variables
+    that a child gets. When you add a process-control variable, add it to the
+    list. If you do not, the child silently runs without it. For example, a host
+    can be configured only with the `TIM_RUNNER_*` variables.
   - Treat an async child spawn-setup failure (e.g. env rendering throwing for
     one child) as a spawn failure for that child only. One child's env error
     must not abort the other independent agent-multi children.

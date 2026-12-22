@@ -24,6 +24,7 @@ import {
   updateProject,
 } from './db/project.js';
 import { recordWorkspace } from './db/workspace.js';
+import { attachStoppedPlanServer } from '../lib/test-utils/plan_copy.js';
 import {
   getRepositoryIdentity,
   provisionalRepositoryId,
@@ -259,6 +260,34 @@ describe('RepositoryConfigResolver', () => {
     const secondMetadata = await readRepositoryStorageMetadata(repositoryConfigDir);
     expect(secondMetadata).not.toBeNull();
     expect(secondMetadata?.updatedAt).toBe(firstMetadata?.updatedAt);
+  });
+
+  test('updates only the local paths of a project on a remote host', async () => {
+    await $`git remote add origin https://github.com/acme/app.git`.cwd(gitRoot).quiet();
+    const db = getDatabase();
+    const project = getOrCreateProject(db, 'github.com__acme__app', { origin: 'created' });
+    const shared = { remoteUrl: 'git@github.com:acme/app.git', remoteLabel: 'server label' };
+    updateProject(db, project.id, { ...shared, lastGitRoot: '/old/path' });
+    attachStoppedPlanServer(db);
+
+    const resolver = await RepositoryConfigResolver.create({ cwd: gitRoot });
+    const resolution = await resolver.resolve();
+
+    const updated = getProjectById(db, project.id);
+    expect(updated).toMatchObject({
+      remote_url: shared.remoteUrl,
+      remote_label: shared.remoteLabel,
+      last_git_root: gitRoot,
+      external_config_path: resolution.externalConfigPath,
+      external_tasks_dir: resolution.externalTasksDir,
+    });
+
+    // The different remote URL does not cause a write at each config load.
+    const { changes } = db.prepare('SELECT total_changes() AS changes').get() as {
+      changes: number;
+    };
+    await resolver.resolve();
+    expect(db.prepare('SELECT total_changes() AS changes').get()).toEqual({ changes });
   });
 
   test('sanitizes credentials and query fragments when constructing repository directories', async () => {

@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { getDatabase } from '../db/database.js';
+import { refuseOnRemoteHost } from '../plan_server/mode.js';
 
 export interface BackfillUuidResult {
   projectsUpdated: number;
@@ -57,7 +58,12 @@ export function backfillMissingPlanAndTaskUuids(db: Database): BackfillUuidResul
 }
 
 export async function handleBackfillUuidsCommand(): Promise<void> {
-  const result = backfillMissingPlanAndTaskUuids(getDatabase());
+  const db = getDatabase();
+  refuseOnRemoteHost(
+    db,
+    '`tim sync backfill-uuids` cannot run on a remote host, because the server has the plan data. Run it on the server.'
+  );
+  const result = backfillMissingPlanAndTaskUuids(db);
   console.log(
     `Backfilled UUIDs: ${result.projectsUpdated} project${result.projectsUpdated === 1 ? '' : 's'}, ` +
       `${result.plansUpdated} plan${result.plansUpdated === 1 ? '' : 's'}, ` +

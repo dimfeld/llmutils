@@ -1,8 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Database } from 'bun:sqlite';
 
-import { backfillMissingPlanAndTaskUuids } from './backfill-uuids.js';
+import { backfillMissingPlanAndTaskUuids, handleBackfillUuidsCommand } from './backfill-uuids.js';
+import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { runMigrations } from '../db/migrations.js';
+import { attachStoppedPlanServer } from '../../lib/test-utils/plan_copy.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -204,5 +209,38 @@ describe('backfill-uuids command helpers', () => {
     expect(getProjectUuids(db)).toEqual(firstProjectUuids);
     expect(getPlanUuids(db)).toEqual(firstPlanUuids);
     expect(getTaskUuids(db)).toEqual(firstTaskUuids);
+  });
+});
+
+describe('tim sync backfill-uuids on a remote host', () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    closeDatabaseForTesting();
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-backfill-uuids-'));
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
+  });
+
+  afterEach(async () => {
+    closeDatabaseForTesting();
+    vi.unstubAllEnvs();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  test('stops and changes no row', async () => {
+    const db = getDatabase();
+    insertProject(db, 1, 'repo-null-project', null);
+    insertPlan(db, '22222222-2222-4222-8222-222222222222', 1, 1, 'Plan');
+    insertTask(db, 1, null, '22222222-2222-4222-8222-222222222222', 0, 'Null task');
+    attachStoppedPlanServer(db);
+    const rows = (): unknown[] =>
+      ['project', 'plan', 'plan_task'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+    const before = rows();
+
+    await expect(handleBackfillUuidsCommand()).rejects.toThrow(
+      /`tim sync backfill-uuids`.*Run it on the server/
+    );
+
+    expect(rows()).toEqual(before);
   });
 });

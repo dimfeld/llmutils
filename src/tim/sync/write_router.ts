@@ -63,21 +63,22 @@ import { createBatchEnvelope } from './types.js';
  * - Remote: `getPlanServer(db)` returns a client, so this database is only a copy. The router sends
  *   the operations to the server, where the engine changes the database. Then it updates the copy.
  *
- * Only `routeSyncOperation()` and `commit()` look at the mode. Do not check it in other functions.
+ * For the operations, only `routeSyncOperation()` and `commit()` look at the mode. Do not check it in
+ * other functions of this module.
  *
- * Only these sites write plan rows with direct SQL:
+ * Only these sites write plan rows with direct SQL. On a remote host, only the last one changes
+ * server data in the copy:
  *
- * - setPlanBaseTracking and clearPlanBaseTracking in src/tim/db/plan.ts, and
- *   updatePlanBaseTrackingLocalOnly in src/tim/plans.ts and src/tim/plan_materialize.ts: the
- *   machine-local columns base_commit and base_change_id.
- * - alignTaskOrderWithMaterializedFileLocalOnly in src/tim/plan_materialize.ts: the task order
- *   and the plan revision, for a plan file that has no shadow file. There is no operation that
- *   moves a task.
- * - syncMaterializedPlan and syncMaterializedPlanFromDbBaseline in src/tim/plan_materialize.ts:
- *   updated_at, for the preserveUpdatedAt option.
+ * - setPlanBaseTracking, clearPlanBaseTracking, and updatePlanBaseTrackingLocalOnly in
+ *   src/tim/db/plan.ts: the machine-local columns base_commit and base_change_id. The last one also
+ *   sets updated_at. Remote host: the two columns stay local, and updated_at does not change.
+ * - alignTaskOrderWithMaterializedFileLocalOnly in src/tim/plan_materialize.ts: the task order, the
+ *   plan revision, and a preserved updated_at, for a plan file that has no shadow file. There is no
+ *   operation that moves a task. Remote host: skipped.
  * - removeUuidlessLegacyPlanRows in src/tim/commands/import/import_helpers.ts: old rows with
- *   an empty UUID, as the precondition of the import batch.
+ *   an empty UUID, as the precondition of the import batch. Remote host: skipped.
  * - the `tim sync backfill-uuids` command in src/tim/commands/backfill-uuids.ts: missing UUIDs.
+ *   Remote host: refused.
  * - refreshPlanData and mergePlanWriteResponse in src/tim/plan_server/refresh.ts: the copy of the
  *   server data on a remote host. They use mergeSnapshot, and direct SQL for project rows and old
  *   plan tombstones.

@@ -124,6 +124,8 @@ Plan materialization writes plan files from DB data to disk at well-known paths,
 - `diffPlanFields(shadow, current)`: Compares all user-editable fields between shadow and current file plans using `Bun.deepEquals()`. Returns `{ changedFields: Set<string>, hasChanges: boolean }`. Compared fields: title, goal, details, status, priority, parent, branch, simple, tdd, discoveredFrom, assignedTo, baseBranch, basePlan, temp, epic, planGeneratedAt, dependencies, issue, pullRequest, docs, changedFiles, tags, tasks, reviewIssues. Excludes: id, uuid, createdAt, updatedAt, references.
 - `mergePlanWithShadow(dbPlan, shadowPlan, filePlan)`: Starts from `dbPlan`, overlays only the fields that differ between `shadowPlan` and `filePlan`. This preserves DB-side changes (e.g., from web UI) to fields the user didn't edit in the file. When shadow is null, returns `filePlan` unchanged (full overwrite for backward compatibility).
 
+**Task order without a shadow file**: When there is no shadow file, a sync also takes the task order from the plan file. On a database handle with a plan server, the sync ignores this order, because no operation moves a task. The next materialization writes the order of the server to the file.
+
 **Trailing whitespace in details**: Plan file parsers remove trailing whitespace from the details, so a file cannot keep it through a round trip. New details are stored without it (`normalizePlanDetails()` in `src/tim/plan_details.ts`). Older rows can still end with a newline. They are not migrated, and sync does not treat that difference as an edit or a conflict. See [Conflict Semantics](plan-operations-guide.md#conflict-semantics) for the merge rule.
 
 **Path helpers**: `getMaterializedPlanPath(repoRoot, planId)`, `getShadowPlanPath(repoRoot, planId)`, `getShadowPlanPathForFile(planFilePath)`.
@@ -822,6 +824,8 @@ Compare versions and tokens only for equality.
 | `plan` with `plan_task`, `plan_dependency`, and `plan_tag`                                          | `plan`: `base_commit`, `base_change_id`, and the review issues with severity `note` |
 | `plan_artifact` rows (not the files)                                                                | `workspace`, `workspace_lock`, and all other tables                                 |
 | `project_setting`                                                                                   |                                                                                     |
+
+Code that updates a `project` row directly, for example on config load, must leave out the server columns when `getPlanServer(db)` returns a client. Leave them out of the comparison before the write too. If not, a repository with a different remote URL causes a write at each config load. See [Permitted Direct SQL](plan-operations-guide.md#permitted-direct-sql) for the same rule for plan rows.
 
 `project.highest_plan_id` becomes the higher one of the two values. A delete of a plan also deletes the rows that refer to it, for example its plan reviews.
 

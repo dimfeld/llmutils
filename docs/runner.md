@@ -594,7 +594,14 @@ tim runner refresh --full   # get all plans again
 
 **`tim` still writes plans only to the local database, also on a remote host.** A plan change that you make there does not go to the server, and the next refresh can remove it. No other command refreshes the data.
 
-**Tracked projects.** The command copies the plans and settings only of the projects that this machine uses:
+**Commands that run only on the server.** These commands stop with an error when their database handle has a plan server. No normal `tim` command attaches a plan server yet.
+
+- `tim sync backfill-uuids`
+- `tim project delete`
+
+With a plan server, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server.
+
+**Tracked projects.** `tim runner refresh` copies the plans and settings only of the projects that this machine uses:
 
 - the project of the current directory,
 - each project with a workspace on this machine,

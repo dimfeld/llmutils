@@ -13,7 +13,8 @@ import {
 } from '../db/artifact.js';
 import { getPlanByUuid } from '../db/plan.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { getDefaultConfig, type TimConfig } from '../configSchema.js';
+import type { TimConfig } from '../configSchema.js';
+import { getPlanServer } from '../plan_server/mode.js';
 import { parsePlanIdFromCliArg, PlanNotFoundError, resolvePlanByNumericId } from '../plans.js';
 import {
   getProjectUuidForId,
@@ -98,6 +99,8 @@ export interface PurgeReport {
   orphanFilesRemoved: number;
   bytesReclaimed: number;
   dryRun: boolean;
+  /** True on a remote host. The rows and the files on the server stay, and the row counts are 0. */
+  localFilesOnly: boolean;
 }
 
 async function resolveRepoRoot(repoRoot?: string): Promise<string> {
@@ -107,7 +110,7 @@ async function resolveRepoRoot(repoRoot?: string): Promise<string> {
 async function resolveConfig(options: ArtifactServiceOptions): Promise<TimConfig> {
   return (
     options.config ??
-    (options.configPath ? loadEffectiveConfig(options.configPath) : getDefaultConfig())
+    (await loadEffectiveConfig(options.configPath, { quiet: true, cwd: options.repoRoot }))
   );
 }
 
@@ -412,6 +415,7 @@ export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promis
   const config = await resolveConfig(options);
   const olderThanDays = options.olderThanDays ?? 30;
   const dryRun = options.dryRun ?? false;
+  const localFilesOnly = getPlanServer(db) !== null;
   const now = Date.now();
   const olderThanIso = new Date(now - olderThanDays * 86_400_000).toISOString();
   // Default purge covers soft-deleted past retention and completed-plan past retention.
@@ -428,13 +432,16 @@ export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promis
     orphanFilesRemoved: 0,
     bytesReclaimed: 0,
     dryRun,
+    localFilesOnly,
   };
 
   for (const artifact of candidates) {
-    if (artifact.deletedAt) {
-      report.softDeletedRowsHardDeleted += 1;
-    } else {
-      report.completedPlanRowsHardDeleted += 1;
+    if (!localFilesOnly) {
+      if (artifact.deletedAt) {
+        report.softDeletedRowsHardDeleted += 1;
+      } else {
+        report.completedPlanRowsHardDeleted += 1;
+      }
     }
     const fileSize = await existingFileSize(artifact.storagePath);
     if (fileSize !== null) {
@@ -444,10 +451,12 @@ export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promis
       report.bytesReclaimed += fileSize;
     }
     if (!dryRun) {
-      await writePlanArtifactHardDelete(db, config, artifact.projectUuid, {
-        planUuid: artifact.planUuid,
-        artifactUuid: artifact.uuid,
-      });
+      if (!localFilesOnly) {
+        await writePlanArtifactHardDelete(db, config, artifact.projectUuid, {
+          planUuid: artifact.planUuid,
+          artifactUuid: artifact.uuid,
+        });
+      }
       await removeArtifactFile(artifact.storagePath);
       if (fileSize !== null) {
         report.bytesReclaimed += fileSize;

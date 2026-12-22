@@ -12,6 +12,7 @@ import { getProjectSetting } from '../db/project_settings.js';
 import { upsertPlanInTransaction } from '../db/plan.js';
 import { getOrCreateProject, getProjectById, listProjects, type Project } from '../db/project.js';
 import { getPrimaryWorkspacePath, listAllWorkspaces, recordWorkspace } from '../db/workspace.js';
+import { attachStoppedPlanServer } from '../../lib/test-utils/plan_copy.js';
 import { promptConfirm } from '../../common/input.js';
 import { log } from '../../logging.js';
 import {
@@ -600,6 +601,21 @@ describe('tim project commands in a directory with no project', () => {
       await handleProjectDeleteCommand('work', { yes: true }, command);
       expect(getProjectById(getDatabase(), work.id)).toBeNull();
       expect(await fs.readFile(keptFile, 'utf8')).toBe('keep me\n');
+    });
+
+    test('delete stops on a remote host without a question and changes no row', async () => {
+      const db = getDatabase();
+      attachStoppedPlanServer(db);
+      const rows = (): unknown[] =>
+        ['project', 'plan', 'plan_task'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+      const before = rows();
+
+      await expect(handleProjectDeleteCommand('Work', {}, command)).rejects.toThrow(
+        /`tim project delete`.*Run it on the server/
+      );
+
+      expect(promptConfirm).not.toHaveBeenCalled();
+      expect(rows()).toEqual(before);
     });
 
     test('the commands add no project for the cwd', async () => {
