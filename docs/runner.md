@@ -45,7 +45,7 @@ You can register a host from the command line on the server, or from the web int
 
 ### Command line (on the server machine)
 
-The `tim host` commands write the database of the machine where they run. Run them on the server.
+The `tim host` commands write the database of the machine where they run. Run them on the server. On a [remote host](#plan-data-on-a-remote-host), they stop with an error.
 
 ```bash
 tim host add laptop --host-id laptop
@@ -641,7 +641,7 @@ A host token gives read and write access to the plan data of **all** projects of
 
 A write tries for about 30 seconds and then fails. The copy does not change. When the server stops during a command, tim gives one warning, and the command continues with the copy. The next warning comes only after a refresh succeeded and a later one failed. All warnings go to stderr, so that JSON output on stdout stays valid.
 
-**Commands without a refresh.** Some commands do not use plan data or must be fast, for example `tim workspace list`, `tim host`, and `tim runner configure`. They send no plan data request at their start and continue when the runner settings are not valid, but their writes still go to the server. The list is `COMMANDS_WITHOUT_REFRESH` in `src/tim/plan_server/activation.ts`. An entry also applies to all subcommands. `tim project create` and `tim project location add` are in the list, because they refresh the copy after their change.
+**Commands without a refresh.** Some commands do not use plan data or must be fast, for example `tim workspace list`, `tim slack enable`, and `tim runner configure`. They send no plan data request at their start and continue when the runner settings are not valid, but their writes still go to the server. The list is `COMMANDS_WITHOUT_REFRESH` in `src/tim/plan_server/activation.ts`. An entry also applies to all subcommands. `tim project create` and `tim project location add` are in the list, because they refresh the copy after their change.
 
 **Tests only.** `TIM_LOAD_GLOBAL_CONFIG=0` turns off the global config, and thus also this mode. Do not use it on a remote host: plan writes then go only to the local database, and a later refresh can remove them.
 
@@ -654,10 +654,31 @@ tim runner refresh --full   # get all plans again
 
 `tim runner refresh` never changes the server data. It shows what it changed in each project.
 
-**Commands that run only on the server.** These commands stop with an error on a remote host.
+**Commands that run only on the server.** These commands stop with an error on a remote host. The commands that only read data are refused too, because the local tables are empty or old.
 
 - `tim sync backfill-uuids`
 - `tim project delete`
+- `tim host`
+- `tim shepherd-bot`
+- `tim triage-bot`
+- `tim correct`
+- `tim boardflow-inbox` and `tim boardflow-kb`
+- `tim scheduled-task`, except the internal command `agent-run`, which `tim runner` starts
+- `tim slack map`, `tim slack unmap`, `tim slack list`, and `tim slack mark-closed-notified`
+- `tim slack digest` and `tim slack digest update`
+- `tim pr review-guide-comment`
+
+These related commands work on a remote host. All of them except `tim slack test` use only project settings, so a change goes to the server. `tim slack test` uses no server data.
+
+- `tim slack enable`, `tim slack disable`, and `tim slack test`
+- `tim slack digest enable` and `tim slack digest disable`
+- `tim pr review-guide-comment enable`, `disable`, and `status`
+
+Except for the first two commands, `activatePlanServer()` refuses the command before it opens the database or sends a request. The lists are `COMMANDS_ONLY_ON_SERVER` and `COMMANDS_ALLOWED_ON_REMOTE_HOST` in `src/tim/plan_server/activation.ts`. An entry also applies to all subcommands. When the runner settings are not valid, a command in the first list stops with the error of the settings, because this machine can be a remote host.
+
+See [Data Owners](database.md#data-owners) for the owner of each table.
+
+**PR status.** On a remote host, `tim pr status` gets the state from GitHub and needs a GitHub token, also when `TIM_WEBHOOK_SERVER_URL` is set. It does not process webhook events, because this can start automatic actions, such as a review, a second time. The server processes the events.
 
 On a remote host, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server. The next command that must read such a file downloads it again.
 

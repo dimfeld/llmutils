@@ -30,6 +30,8 @@ tim scheduled-task run 3                        # Run it now in this terminal, o
 tim scheduled-task remove 3                     # Asks first. --yes does not ask
 ```
 
+Run these commands on the server: on a [remote host](runner.md#plan-data-on-a-remote-host), they stop with an error.
+
 - The project is the one of the current repository. Use `--project <id>` to select a different one.
 - `list` and `show` have `--json`.
 - `set` changes only the settings that you give. `--no-schema`, `--no-proposals`, `--no-notify-when-empty`, `--no-result-command`, and `--no-model` remove a setting.

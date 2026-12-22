@@ -19,6 +19,7 @@ import {
   resolveRunnerConfig,
   type CompleteRunnerConfig,
 } from '../runner/config.js';
+import { runnerServerHttpUrl } from '../runner/server_api.js';
 import { createPlanServerClient, PlanServerUnavailableError } from './client.js';
 import { attachPlanServer, getPlanServer } from './mode.js';
 import { getLastRefreshTime, PlanRefreshInterruptedError, refreshPlanData } from './refresh.js';
@@ -35,7 +36,6 @@ export const COMMANDS_WITHOUT_REFRESH = [
   'config-path',
   'show-config',
   'runner',
-  'host',
   'github-app',
   'slack',
   'storage',
@@ -47,6 +47,39 @@ export const COMMANDS_WITHOUT_REFRESH = [
   // These two refresh the copy after they changed the server.
   'project create',
   'project location add',
+];
+
+/**
+ * Commands that use tables that only the server uses. On a remote host they would read or change only
+ * the local database, so they stop with an error. An entry also applies to all subcommands of the
+ * command, except those in `COMMANDS_ALLOWED_ON_REMOTE_HOST`. Use the full name, without aliases.
+ */
+export const COMMANDS_ONLY_ON_SERVER = [
+  'host',
+  'shepherd-bot',
+  'triage-bot',
+  'correct',
+  'boardflow-inbox',
+  'boardflow-kb',
+  'scheduled-task',
+  'slack map',
+  'slack unmap',
+  'slack list',
+  'slack mark-closed-notified',
+  'slack digest',
+  'pr review-guide-comment',
+];
+
+/** Subcommands of `COMMANDS_ONLY_ON_SERVER` that work on a remote host. */
+export const COMMANDS_ALLOWED_ON_REMOTE_HOST = [
+  // `tim runner` starts this. The server stores its result.
+  'scheduled-task agent-run',
+  // These use only project settings, which are part of the plan data.
+  'slack digest enable',
+  'slack digest disable',
+  'pr review-guide-comment enable',
+  'pr review-guide-comment disable',
+  'pr review-guide-comment status',
 ];
 
 const MANIFEST_TIMEOUT_MS = 5000;
@@ -94,6 +127,13 @@ export function skipsRefresh(commandName: string): boolean {
   return isInCommandList(commandName, COMMANDS_WITHOUT_REFRESH);
 }
 
+export function runsOnlyOnServer(commandName: string): boolean {
+  return (
+    isInCommandList(commandName, COMMANDS_ONLY_ON_SERVER) &&
+    !isInCommandList(commandName, COMMANDS_ALLOWED_ON_REMOTE_HOST)
+  );
+}
+
 /**
  * Reads the runner settings from the global config file and the environment. Returns null when this
  * machine is not a remote host.
@@ -134,8 +174,8 @@ function isServerUnavailable(err: unknown): boolean {
 
 /**
  * Makes this process use the plan data of the server, when this machine is a remote host. Call it
- * before the command starts. Throws when the command cannot run: the config is damaged, the server
- * refuses this host, or there is no server and no copy.
+ * before the command starts. Throws when the command cannot run: the config is damaged, the command
+ * works only on the server, the server refuses this host, or there is no server and no copy.
  */
 export async function activatePlanServer(
   commandName: string,
@@ -147,16 +187,23 @@ export async function activatePlanServer(
   stopBackgroundRefresh();
   if (isInCommandList(commandName, COMMANDS_WITHOUT_PLAN_SERVER)) return;
   const withoutRefresh = skipsRefresh(commandName);
+  const onlyOnServer = runsOnlyOnServer(commandName);
 
   let runner: CompleteRunnerConfig | null;
   try {
     runner = await loadMachineRunnerConfig();
   } catch (err) {
-    // `tim runner configure` must be able to correct the config.
-    if (withoutRefresh) return;
+    // `tim runner configure` must be able to correct the config. A command that works only on the
+    // server must not continue, because this machine can be a remote host.
+    if (withoutRefresh && !onlyOnServer) return;
     throw err;
   }
   if (!runner) return;
+  if (onlyOnServer) {
+    throw new Error(
+      `\`tim ${commandName}\` works only on the server, because the server has the data. Run it on the server at ${runnerServerHttpUrl(runner.serverUrl)}.`
+    );
+  }
 
   const db = getDatabase();
   attachPlanServer(db, createPlanServerClient(runner));

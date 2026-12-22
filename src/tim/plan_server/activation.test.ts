@@ -16,11 +16,14 @@ import { globalConfigFilePath } from '../global_config_file.js';
 import { program } from '../tim.js';
 import {
   activatePlanServer,
+  COMMANDS_ALLOWED_ON_REMOTE_HOST,
+  COMMANDS_ONLY_ON_SERVER,
   COMMANDS_WITHOUT_PLAN_SERVER,
   COMMANDS_WITHOUT_REFRESH,
   getFullCommandName,
   loadMachineRunnerConfig,
   refreshBeforeRead,
+  runsOnlyOnServer,
   skipsRefresh,
   stopBackgroundRefresh,
   type ActivationOptions,
@@ -118,7 +121,10 @@ describe('loadMachineRunnerConfig', () => {
     expect((err as Error).message).toContain(problem);
 
     await expect(activatePlanServer('show')).rejects.toThrow(globalConfigFilePath());
+    await expect(activatePlanServer('host add')).rejects.toThrow(globalConfigFilePath());
+    await expect(activatePlanServer('slack map')).rejects.toThrow(globalConfigFilePath());
     await activatePlanServer('runner configure');
+    await activatePlanServer('slack disable');
     expect(getPlanServer(getDatabase())).toBeNull();
   });
 
@@ -132,14 +138,42 @@ describe('loadMachineRunnerConfig', () => {
 });
 
 describe('the command lists', () => {
-  test.each([...COMMANDS_WITHOUT_PLAN_SERVER, ...COMMANDS_WITHOUT_REFRESH])(
-    '%s is a command of tim',
-    (name) => {
-      const command = findCommand(name);
-      expect(command).toBeDefined();
-      expect(getFullCommandName(command!)).toBe(name);
+  test.each([
+    ...COMMANDS_WITHOUT_PLAN_SERVER,
+    ...COMMANDS_WITHOUT_REFRESH,
+    ...COMMANDS_ONLY_ON_SERVER,
+    ...COMMANDS_ALLOWED_ON_REMOTE_HOST,
+  ])('%s is a command of tim', (name) => {
+    const command = findCommand(name);
+    expect(command).toBeDefined();
+    expect(getFullCommandName(command!)).toBe(name);
+  });
+
+  test('server-only entries apply to their subcommands, except the permitted ones', () => {
+    for (const name of [
+      ...COMMANDS_ONLY_ON_SERVER,
+      'host add',
+      'triage-bot prompt',
+      'correct list',
+      'scheduled-task run',
+      'slack digest update',
+    ]) {
+      expect(runsOnlyOnServer(name), name).toBe(true);
     }
-  );
+    for (const name of [
+      ...COMMANDS_ALLOWED_ON_REMOTE_HOST,
+      'slack',
+      'slack enable',
+      'slack disable',
+      'slack test',
+      'pr status',
+      'pr prepare',
+      'pr review-guide',
+      'runner configure',
+    ]) {
+      expect(runsOnlyOnServer(name), name).toBe(false);
+    }
+  });
 
   test('an entry applies to its subcommands, and only to complete names', () => {
     for (const name of ['runner', 'runner configure', 'workspace list', 'storage clean']) {

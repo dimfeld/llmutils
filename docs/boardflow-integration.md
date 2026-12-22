@@ -247,7 +247,7 @@ Setup:
        model: opus # optional; opus is the default for claude-code
    ```
 
-To check the queue from the terminal, run `tim boardflow-kb run-pending`. The command uses the same handling project and its Boardflow credentials. It exits if the queue is empty. If there are pending items, it reads the stored `kb_integration` prompt from Boardflow and runs one agent in an auto workspace on the trunk branch. An active run must finish first. The web server handles any follow-up runs when it is running.
+To check the queue from the terminal, run `tim boardflow-kb run-pending` on the server. On a [remote host](runner.md#plan-data-on-a-remote-host), it stops with an error. The command uses the same handling project and its Boardflow credentials. It exits if the queue is empty. If there are pending items, it reads the stored `kb_integration` prompt from Boardflow and runs one agent in an auto workspace on the trunk branch. An active run must finish first. The web server handles any follow-up runs when it is running.
 
 How it works:
 

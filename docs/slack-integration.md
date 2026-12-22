@@ -118,6 +118,8 @@ The optional display name is for operator readability in `tim slack list`. Re-ma
 
 All commands validate that any supplied workspace name exists in `slack.workspaces`.
 
+On a [remote host](runner.md#plan-data-on-a-remote-host), only `enable`, `disable`, `test`, `digest enable`, and `digest disable` work. Run the other commands on the server.
+
 ### Enable a Repo
 
 ```bash

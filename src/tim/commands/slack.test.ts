@@ -223,6 +223,9 @@ describe('tim slack CLI handlers', () => {
       > | null;
       expect(setting).not.toBeNull();
       expect(setting!.enabled).toBe(false);
+
+      // The stored setting has no workspace and no channel. A second write must accept this.
+      await handleSlackDisableCommand({}, fakeCommand);
     });
   });
 

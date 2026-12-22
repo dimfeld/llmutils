@@ -56,6 +56,7 @@ import {
 import { formatPrFixSourceKey } from '../db/pr_fix_item.js';
 import { requestManualDraftPreparation } from '../draft_preparation/request.js';
 import type { PlanSchema } from '../planSchema.js';
+import { getPlanServer } from '../plan_server/mode.js';
 import {
   parsePlanIdFromCliArg,
   resolvePlanByNumericId,
@@ -799,10 +800,12 @@ export async function handlePrStatusCommand(
   let prUrls = plan.pullRequest ?? [];
   const explicitPrUrls = [...prUrls];
   const { forceRefresh = false } = options as PrStatusCommandOptions;
-  const webhookServerUrl = getWebhookServerUrl();
-  const useWebhookFirst = Boolean(webhookServerUrl) && !forceRefresh;
-  const hasGitHubToken = Boolean(resolveGitHubToken());
   const db = getDatabase();
+  // The webhook processing can start automatic actions. The server does this, so on a remote host the
+  // state comes from GitHub.
+  const useWebhookFirst =
+    Boolean(getWebhookServerUrl()) && !forceRefresh && getPlanServer(db) === null;
+  const hasGitHubToken = Boolean(resolveGitHubToken());
 
   // Ingest webhook events early so auto-linked PRs are available for junction checks
   if (useWebhookFirst) {

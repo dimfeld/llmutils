@@ -12,11 +12,12 @@ export function parseSlackProjectSetting(value: unknown): SlackProjectSetting | 
     return null;
   }
 
+  // Leave out absent fields. A project setting must be valid JSON, so `undefined` cannot be written.
   const record = value as Record<string, unknown>;
   return {
-    enabled: typeof record.enabled === 'boolean' ? record.enabled : undefined,
-    workspace: typeof record.workspace === 'string' ? record.workspace : undefined,
-    channel: typeof record.channel === 'string' ? record.channel : undefined,
-    dailyDigest: typeof record.dailyDigest === 'boolean' ? record.dailyDigest : undefined,
+    ...(typeof record.enabled === 'boolean' ? { enabled: record.enabled } : {}),
+    ...(typeof record.workspace === 'string' ? { workspace: record.workspace } : {}),
+    ...(typeof record.channel === 'string' ? { channel: record.channel } : {}),
+    ...(typeof record.dailyDigest === 'boolean' ? { dailyDigest: record.dailyDigest } : {}),
   };
 }

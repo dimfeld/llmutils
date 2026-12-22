@@ -106,6 +106,8 @@ correct:
 
 ## Runs
 
+Run all `tim correct` commands on the server: on a [remote host](runner.md#plan-data-on-a-remote-host), they stop with an error.
+
 `tim correct run` makes a report of the last 30 days. Select a different start with `--since`, such as `12h`, `30d`, `2w`, or `2026-11-01`. `--collect-only` stores the findings and prints their counts, without a model call. `--json` prints only the report data on stdout. `tim correct report [runId]` prints a stored report again, by default the latest one. A project has at most one active run.
 
 ### Automatic runs

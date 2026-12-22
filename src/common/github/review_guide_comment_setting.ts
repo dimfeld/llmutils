@@ -13,10 +13,11 @@ export function parseReviewGuideCommentProjectSetting(
     return null;
   }
 
+  // Leave out absent fields. A project setting must be valid JSON, so `undefined` cannot be written.
   const record = value as Record<string, unknown>;
   return {
-    enabled: typeof record.enabled === 'boolean' ? record.enabled : undefined,
-    postReview: typeof record.postReview === 'boolean' ? record.postReview : undefined,
+    ...(typeof record.enabled === 'boolean' ? { enabled: record.enabled } : {}),
+    ...(typeof record.postReview === 'boolean' ? { postReview: record.postReview } : {}),
   };
 }
 

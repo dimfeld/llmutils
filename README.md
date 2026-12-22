@@ -161,6 +161,8 @@ tim correct reject 12 --reason "Judgment call"    # Hide it until there is new e
 tim correct review                                # Go through the classes with an agent
 ```
 
+Run these commands on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), they stop with an error.
+
 - **Corrections tab.** The **Corrections** tab of a project shows the latest report. Select **Run now** to make a new one, or **Review with agent** to decide on the classes in a chat.
 - **Automatic runs.** Set an interval in days on the Corrections tab, for example 7. When a scheduled run finds new classes, or classes that occur again after your decision, you get one inbox item for the project, and the `notifications` command runs.
 - **After a decision.** When a mistake occurs again after its check was added, its class returns to the report. A rejected class is shown again only after new evidence from 2 more PRs, or never with `--permanent`.
@@ -187,6 +189,8 @@ tim scheduled-task list
 tim scheduled-task run 3       # Run it now
 tim scheduled-task disable 3
 ```
+
+Run these commands on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), they stop with an error.
 
 - **Scheduled tab.** The **Scheduled** tab of a project has the same settings as the CLI, the run history, and a **Run now** button.
 - **Inbox.** A run makes an inbox item and runs the `notifications` command when there is something to report, or when the run fails.
@@ -217,7 +221,7 @@ boardflowInbox:
 
 The web server starts each preparation as `tim boardflow-inbox prepare <id>` in the primary workspace of the project. The command locks an auto workspace on the trunk branch and runs the agent there. See [`docs/boardflow-integration.md`](docs/boardflow-integration.md#inbox).
 
-To see the prompt that a run would use now, run `tim triage-bot prompt` in the repository, or `tim triage-bot prompt --project <id>`. This fetches the items from the enabled sources, but does not start an agent or change anything. The prompt goes to stdout, and the item counts and source errors go to stderr.
+To see the prompt that a run would use now, run `tim triage-bot prompt` in the repository, or `tim triage-bot prompt --project <id>`. This fetches the items from the enabled sources, but does not start an agent or change anything. The prompt goes to stdout, and the item counts and source errors go to stderr. Run this command on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), it stops with an error.
 
 ### Trunk chats
 
@@ -690,6 +694,7 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 - **The first connection replaces the local plan data of the laptop** with the data of the server. Local plans that are not on the server are deleted, without a backup or a question.
 - When the server is not available, commands that only read use the local copy and show a warning with the time of the last refresh. A change fails after about 30 seconds. Before the first complete refresh, all plan commands stop with an error.
 - `tim runner refresh --full` gets all plans again. Normally, this is not necessary.
+- Commands that use data of the server only, such as `tim host`, `tim correct`, and `tim scheduled-task`, stop with an error on the laptop. Run them on the server.
 
 See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
 
@@ -956,7 +961,7 @@ ciFix:
 
 ### Automatic PR review-guide comments
 
-`tim pr review-guide-comment <prUrlOrNumber>` generates a short, comment-sized review guide and posts it directly to the PR as a comment (distinct from the in-app review guide above, which embeds full diffs for the web viewer). The comment groups the changes into a few logical sections and flags the specific places a human reviewer should look closely. It checks out the PR branch in a managed workspace (`--auto-workspace`), runs an executor (codex-cli by default; override with `-x claude-code`), logs the generated guide, and posts via the configured GitHub App installation token. Use `--dry-run` to generate and log the guide without posting it.
+`tim pr review-guide-comment <prUrlOrNumber>` generates a short, comment-sized review guide and posts it directly to the PR as a comment (distinct from the in-app review guide above, which embeds full diffs for the web viewer). The comment groups the changes into a few logical sections and flags the specific places a human reviewer should look closely. It checks out the PR branch in a managed workspace (`--auto-workspace`), runs an executor (codex-cli by default; override with `-x claude-code`), logs the generated guide, and posts via the configured GitHub App installation token. Use `--dry-run` to generate and log the guide without posting it. Run this command on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), only the `enable`, `disable`, and `status` subcommands work.
 
 Automatic review guide comment generation is gated behind a global config switch that defaults to off. Manual `tim pr review-guide-comment <prUrlOrNumber>` runs do not require this switch.
 
@@ -1107,6 +1112,7 @@ tim slack digest update [--dry-run] [--pin] [--refresh] [--refresh-concurrency <
 
 Workspace names must exist in `slack.workspaces`. User mappings are keyed by `(workspace, github_login)` and shared across repos in that Slack workspace; mapped reviewers render as Slack mentions, while unmapped reviewers are named by GitHub login without a ping.
 Use `tim slack mark-closed-notified` to suppress pending historical review-request notifications for cached closed or merged PRs.
+Run `mark-closed-notified`, `map`, `unmap`, `list`, `digest`, and `digest update` on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), they stop with an error.
 
 The notifier runs in the SvelteKit web server when at least one Slack workspace has `reviewNotifier.enabled: true`. It is kicked by GitHub webhook ingestion and also checks about every 15 seconds. Review requests on the same PR are batched with a fixed 30-second debounce, then marked notified in the DB after Slack confirms the post.
 

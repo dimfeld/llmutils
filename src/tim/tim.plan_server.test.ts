@@ -1,4 +1,5 @@
 import { $ } from 'bun';
+import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -13,16 +14,27 @@ import { clearAllTimCaches } from '../testing.js';
 import { writeRunnerConfig } from './commands/runner.js';
 import { handleSetCommand } from './commands/set.js';
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
-import { revokeHost } from './db/host.js';
+import { listHosts, revokeHost } from './db/host.js';
 import { getPlansByProject, getPlanTasksByUuid } from './db/plan.js';
 import { getPlanCopyProject } from './db/plan_copy.js';
 import { setProjectHostLocation } from './db/project_host_location.js';
 import { listProjects, type Project } from './db/project.js';
+import { getProjectSetting, setProjectSetting } from './db/project_settings.js';
 import { activatePlanServer, stopBackgroundRefresh } from './plan_server/activation.js';
 import { getPlanServer } from './plan_server/mode.js';
 import { program } from './tim.js';
 
 const ORIGIN = 'https://github.com/acme/app.git';
+
+/** The rows of all tables. */
+function dumpDatabase(db: Database): Record<string, unknown[]> {
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+    name: string;
+  }[];
+  return Object.fromEntries(
+    tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()])
+  );
+}
 
 /** Runs the real commands of a remote host against a real server. */
 describe('tim commands on a remote host', () => {
@@ -272,6 +284,100 @@ describe('tim commands on a remote host', () => {
     const old = await getPlan();
     expect(JSON.parse(old.stdout)).toEqual(JSON.parse(current.stdout));
     expect(old.stderr.match(/Last refresh: 2/g)).toHaveLength(1);
+  });
+
+  test('server-only commands stop, send no request, and change no data', async () => {
+    await tim('list');
+    const hostData = dumpDatabase(getDatabase());
+    const serverData = dumpDatabase(server.db);
+    server.requests.length = 0;
+
+    const commands: [name: string, ...args: string[]][] = [
+      ['host add', 'Desktop'],
+      ['shepherd-bot run', '1'],
+      ['triage-bot run', '1'],
+      ['correct list'],
+      ['boardflow-inbox prepare', '1'],
+      ['boardflow-kb run-pending'],
+      ['scheduled-task add', '--name', 'Tests', '--cron', '@daily', '--prompt', 'Run the tests'],
+      ['slack map', 'octocat', 'U1', '--workspace', 'work'],
+      ['slack unmap', 'octocat', '--workspace', 'work'],
+      ['slack list'],
+      ['slack mark-closed-notified'],
+      ['slack digest'],
+      ['slack digest update'],
+      ['pr review-guide-comment', '1'],
+    ];
+    const serverUrl = server.runner.serverUrl.replace('ws:', 'http:');
+    for (const [name, ...args] of commands) {
+      const err = await tim(...name.split(' '), ...args).catch((error: unknown) => error as Error);
+      expect((err as Error).message).toBe(
+        `\`tim ${name}\` works only on the server, because the server has the data. Run it on the server at ${serverUrl}.`
+      );
+    }
+    await expect(tim('host', 'rm', 'laptop')).rejects.toThrow('`tim host remove` works only');
+
+    expect(server.requests).toEqual([]);
+    expect(dumpDatabase(getDatabase())).toEqual(hostData);
+    expect(dumpDatabase(server.db)).toEqual(serverData);
+  });
+
+  test('commands for project settings change the server', async () => {
+    setProjectSetting(server.db, project.id, 'slack', {
+      enabled: true,
+      workspace: 'work',
+      channel: '#reviews',
+    });
+    await fs.appendFile(
+      path.join(tempDir, 'config', 'tim', 'config.yml'),
+      'slack:\n  workspaces:\n    work:\n      token: xoxb-test\n'
+    );
+    await tim('list');
+
+    await tim('slack', 'digest', 'enable');
+    expect(getProjectSetting(server.db, project.id, 'slack')).toMatchObject({ dailyDigest: true });
+    await tim('slack', 'digest', 'disable');
+    expect(getProjectSetting(server.db, project.id, 'slack')).toMatchObject({
+      enabled: true,
+      dailyDigest: false,
+    });
+    await tim('slack', 'disable');
+    expect(getProjectSetting(server.db, project.id, 'slack')).toMatchObject({
+      enabled: false,
+      channel: '#reviews',
+    });
+
+    await tim('pr', 'review-guide-comment', 'enable');
+    expect(getProjectSetting(server.db, project.id, 'reviewGuideComment')).toMatchObject({
+      enabled: true,
+    });
+    expect(await tim('pr', 'review-guide-comment', 'status')).toContain('comments are enabled');
+    await tim('pr', 'review-guide-comment', 'disable');
+    expect(getProjectSetting(server.db, project.id, 'reviewGuideComment')).toMatchObject({
+      enabled: false,
+    });
+    expectCopyEqualsServer();
+  });
+
+  test('the agent part of a scheduled task run starts', async () => {
+    const specFile = path.join(tempDir, 'spec.json');
+    await fs.writeFile(specFile, '{}');
+    const output = path.join(tempDir, 'output.json');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(
+      tim('scheduled-task', 'agent-run', '--spec-file', specFile, '--output', output)
+    ).rejects.toThrow('exit 1');
+    // The command itself reports the spec, so it was not refused.
+    expect(consoleError.mock.calls.join('\n')).toContain(`The spec file ${specFile} is not valid`);
+  });
+
+  test('without a runner config, server-only commands use the local database', async () => {
+    await fs.rm(path.join(tempDir, 'config', 'tim', 'config.yml'));
+    await tim('add', 'Local plan');
+    expect(await tim('host', 'add', 'Desktop', '--host-id', 'desktop')).toContain('desktop');
+    expect(listHosts(getDatabase()).map(({ host_id }) => host_id)).toContain('desktop');
+    expect(await tim('scheduled-task', 'list')).toContain('no scheduled tasks');
+    expect(server.requests).toEqual([]);
   });
 
   test('without a runner config, the same commands use the local database', async () => {

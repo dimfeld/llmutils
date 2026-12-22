@@ -5,6 +5,7 @@ import type { Database } from 'bun:sqlite';
 import { beforeAll, afterAll, afterEach, beforeEach, describe, expect, vi, test } from 'vitest';
 
 import { clearGitHubTokenCache } from '../../common/github/token.js';
+import { attachStoppedPlanServer } from '../../lib/test-utils/plan_copy.js';
 import {
   buildReviewThreadFixPrompt,
   buildPrReviewThreadFixPrompt,
@@ -1073,6 +1074,33 @@ describe('tim/commands/pr', () => {
       dbHandle,
       'https://github.com/example/repo/pull/602'
     );
+  });
+
+  test('status on a remote host gets the state from GitHub without webhook processing', async () => {
+    attachStoppedPlanServer(dbHandle);
+    currentWebhookServerUrl = 'https://webhooks.example.com';
+    const prUrl = 'https://github.com/example/repo/pull/606';
+    currentPlan.pullRequest = [prUrl];
+    currentRefreshedStatuses.set(prUrl, createPrDetail(606, 'Remote host PR', 'success'));
+
+    await prModule.handlePrStatusCommand(248, {}, createNestedCommand());
+
+    expect(mockIngestWebhookEvents).not.toHaveBeenCalled();
+    expect(mockRefreshPrStatus).toHaveBeenCalledWith(dbHandle, prUrl);
+    expect(logs.some((line) => line.includes('example/repo#606: Remote host PR'))).toBe(true);
+  });
+
+  test('status on a remote host requires GITHUB_TOKEN also with a webhook server', async () => {
+    attachStoppedPlanServer(dbHandle);
+    delete process.env.GITHUB_TOKEN;
+    clearGitHubTokenCache();
+    currentWebhookServerUrl = 'https://webhooks.example.com';
+    currentPlan.pullRequest = ['https://github.com/example/repo/pull/606'];
+
+    await expect(prModule.handlePrStatusCommand(248, {}, createNestedCommand())).rejects.toThrow(
+      'GITHUB_TOKEN environment variable is required for PR status commands'
+    );
+    expect(mockIngestWebhookEvents).not.toHaveBeenCalled();
   });
 
   test('status force-refresh uses auto-linked junction PRs when the plan has no explicit pull requests', async () => {
