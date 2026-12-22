@@ -86,6 +86,11 @@ export interface PlanServerWriteRetry {
   timeoutMs: number;
   /** The wait before each new attempt. The last value repeats until the total limit. */
   retryDelaysMs: number[];
+  /**
+   * For large requests: an attempt that is in progress can continue after the total limit. Only
+   * `timeoutMs` limits it.
+   */
+  attemptCanExceedTotal?: boolean;
 }
 
 /** An attempt has more time than the 5 seconds that a busy server waits for its database. */
@@ -329,8 +334,10 @@ export function createPlanServerClient(
       totalMs = Infinity,
       timeoutMs = REQUEST_TIMEOUT_MS,
       retryDelaysMs = [],
+      attemptCanExceedTotal = false,
       signal,
-    }: PlanServerRequestOptions & { totalMs?: number } = {},
+    }: PlanServerRequestOptions &
+      Partial<Pick<PlanServerWriteRetry, 'totalMs' | 'attemptCanExceedTotal'>> = {},
     describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown = (err) => err
   ): Promise<Answer<T>> {
     let mayHaveBeenSaved = false;
@@ -338,7 +345,9 @@ export function createPlanServerClient(
       return await withRetry(
         (remainingMs) =>
           postOnce(action, { apiVersion: PLAN_API_VERSION, ...buildRequest() }, schema, {
-            timeoutMs: Math.max(1, Math.min(timeoutMs, remainingMs)),
+            timeoutMs: attemptCanExceedTotal
+              ? timeoutMs
+              : Math.max(1, Math.min(timeoutMs, remainingMs)),
             signal,
           }),
         { totalMs, retryDelaysMs, signal },

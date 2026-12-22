@@ -1,34 +1,43 @@
 import type { Database } from 'bun:sqlite';
 import { canonicalizePrUrl } from '../../common/github/identifiers.js';
+import { queueResult } from '../results/pending.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
-export type ReviewStatus = 'pending' | 'in_progress' | 'complete' | 'error';
+export const REVIEW_STATUSES = ['pending', 'in_progress', 'complete', 'error'] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 /** `manual` reviews hold comments from the PR diff tab. The review lists do not include them. */
 export type ReviewKind = 'generated' | 'manual';
-export type ReviewSeverity = 'critical' | 'major' | 'minor' | 'info' | 'note';
-export type ReviewIssueSide = 'LEFT' | 'RIGHT';
-export type ReviewCategory =
-  | 'security'
-  | 'performance'
-  | 'bug'
-  | 'style'
-  | 'compliance'
-  | 'testing'
-  | 'other';
-export type ReviewIssueSource = 'claude-code' | 'codex-cli' | 'combined';
+export const REVIEW_SEVERITIES = ['critical', 'major', 'minor', 'info', 'note'] as const;
+export type ReviewSeverity = (typeof REVIEW_SEVERITIES)[number];
+export const REVIEW_ISSUE_SIDES = ['LEFT', 'RIGHT'] as const;
+export type ReviewIssueSide = (typeof REVIEW_ISSUE_SIDES)[number];
+export const REVIEW_CATEGORIES = [
+  'security',
+  'performance',
+  'bug',
+  'style',
+  'compliance',
+  'testing',
+  'other',
+] as const;
+export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number];
+export const REVIEW_ISSUE_SOURCES = ['claude-code', 'codex-cli', 'combined'] as const;
+export type ReviewIssueSource = (typeof REVIEW_ISSUE_SOURCES)[number];
 /** Kind of a review-guide annotation (stored on `note` severity issues). */
-export type ReviewAnnotationKind = 'note' | 'why' | 'behavior-change' | 'verify' | 'question';
-export const REVIEW_ANNOTATION_KINDS: readonly ReviewAnnotationKind[] = [
+export const REVIEW_ANNOTATION_KINDS = [
   'why',
   'behavior-change',
   'verify',
   'question',
   'note',
-];
+] as const;
+export type ReviewAnnotationKind = (typeof REVIEW_ANNOTATION_KINDS)[number];
 export type PrReviewSubmissionEvent = 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES';
 
 export interface ReviewRow {
   id: number;
+  /** The same on the server and on the remote host that made the review. */
+  uuid: string;
   project_id: number;
   pr_status_id: number | null;
   pr_url: string | null;
@@ -78,6 +87,8 @@ export interface PrReviewSubmissionRow {
 }
 
 export interface CreateReviewInput {
+  /** Only for a review of a remote host. The default is a new UUID. */
+  uuid?: string;
   projectId: number;
   prStatusId?: number | null;
   prUrl?: string | null;
@@ -88,13 +99,20 @@ export interface CreateReviewInput {
   reviewGuide?: string | null;
   status?: ReviewStatus;
   errorMessage?: string | null;
+  /** Only for a review of a remote host. The default is the current time. */
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface UpdateReviewInput {
   status?: ReviewStatus;
+  branch?: string | null;
+  baseBranch?: string | null;
   reviewedSha?: string | null;
   reviewGuide?: string | null;
   errorMessage?: string | null;
+  /** Only for a review of a remote host. The default is the current time. */
+  updatedAt?: string;
 }
 
 export interface InsertReviewIssueInput {
@@ -258,6 +276,7 @@ function rowToPrReviewSubmission(row: PrReviewSubmissionDbRow): PrReviewSubmissi
   };
 }
 
+/** On a remote host, this and `updateReview()` also queue the review for the server. */
 export function createReview(db: Database, input: CreateReviewInput): ReviewRow {
   const createInTransaction = db.transaction((nextInput: CreateReviewInput): ReviewRow => {
     if (nextInput.prUrl != null && nextInput.prUrl.trim() === '') {
@@ -268,6 +287,7 @@ export function createReview(db: Database, input: CreateReviewInput): ReviewRow 
       .prepare(
         `
           INSERT INTO review (
+            uuid,
             project_id,
             pr_status_id,
             pr_url,
@@ -280,10 +300,14 @@ export function createReview(db: Database, input: CreateReviewInput): ReviewRow 
             plan_uuid,
             created_at,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            COALESCE(?, ${SQL_NOW_ISO_UTC}), COALESCE(?, ${SQL_NOW_ISO_UTC})
+          )
         `
       )
       .run(
+        nextInput.uuid ?? crypto.randomUUID(),
         nextInput.projectId,
         nextInput.prStatusId ?? null,
         canonicalPrUrl,
@@ -293,7 +317,9 @@ export function createReview(db: Database, input: CreateReviewInput): ReviewRow 
         nextInput.reviewGuide ?? null,
         nextInput.status ?? 'pending',
         nextInput.errorMessage ?? null,
-        nextInput.planUuid ?? null
+        nextInput.planUuid ?? null,
+        nextInput.createdAt ?? null,
+        nextInput.updatedAt ?? null
       );
 
     const review = db
@@ -304,6 +330,7 @@ export function createReview(db: Database, input: CreateReviewInput): ReviewRow 
       throw new Error(`Failed to create review for ${nextInput.prUrl ?? nextInput.planUuid}`);
     }
 
+    queueResult(db, 'review', review.uuid);
     return review;
   });
 
@@ -323,6 +350,14 @@ export function updateReview(
       if (nextInput.status !== undefined) {
         fields.push('status = ?');
         values.push(nextInput.status);
+      }
+      if ('branch' in nextInput) {
+        fields.push('branch = ?');
+        values.push(nextInput.branch ?? null);
+      }
+      if ('baseBranch' in nextInput) {
+        fields.push('base_branch = ?');
+        values.push(nextInput.baseBranch ?? null);
       }
       if ('reviewedSha' in nextInput) {
         fields.push('reviewed_sha = ?');
@@ -344,16 +379,17 @@ export function updateReview(
         );
       }
 
-      fields.push(`updated_at = ${SQL_NOW_ISO_UTC}`);
+      fields.push(`updated_at = COALESCE(?, ${SQL_NOW_ISO_UTC})`);
+      values.push(nextInput.updatedAt ?? null);
       db.prepare(`UPDATE review SET ${fields.join(', ')} WHERE id = ?`).run(
         ...values,
         nextReviewId
       );
 
-      return (
-        (db.prepare('SELECT * FROM review WHERE id = ?').get(nextReviewId) as ReviewRow | null) ??
-        null
-      );
+      const review = getReviewById(db, nextReviewId);
+      // A manual review is only on the server.
+      if (review && review.kind !== 'manual') queueResult(db, 'review', review.uuid);
+      return review;
     }
   );
 
@@ -500,12 +536,13 @@ export function getOrCreateManualReview(db: Database, input: ManualReviewInput):
   db.prepare(
     `
       INSERT INTO review (
-        kind, project_id, pr_status_id, pr_url, branch, base_branch, reviewed_sha, status,
+        uuid, kind, project_id, pr_status_id, pr_url, branch, base_branch, reviewed_sha, status,
         created_at, updated_at
-      ) VALUES ('manual', ?, ?, ?, ?, ?, ?, 'complete', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+      ) VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, 'complete', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
       ON CONFLICT DO NOTHING
     `
   ).run(
+    crypto.randomUUID(),
     input.projectId,
     input.prStatusId,
     prUrl,
@@ -529,6 +566,10 @@ export function getReviewById(db: Database, reviewId: number): ReviewRow | null 
   return (
     (db.prepare('SELECT * FROM review WHERE id = ?').get(reviewId) as ReviewRow | null) ?? null
   );
+}
+
+export function getReviewByUuid(db: Database, uuid: string): ReviewRow | null {
+  return (db.prepare('SELECT * FROM review WHERE uuid = ?').get(uuid) as ReviewRow | null) ?? null;
 }
 
 export function insertReviewIssues(db: Database, input: InsertReviewIssuesInput): ReviewIssueRow[] {

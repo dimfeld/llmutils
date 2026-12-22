@@ -22,7 +22,8 @@ vi.mock('../db/database.js', () => ({
   getDatabase: vi.fn(),
 }));
 
-vi.mock('../db/review.js', () => ({
+vi.mock('../db/review.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db/review.js')>()),
   insertReviewIssues: vi.fn(),
   updateReview: vi.fn(),
 }));

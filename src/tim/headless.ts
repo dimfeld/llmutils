@@ -297,7 +297,7 @@ function updateJobFromSessionInfoSafely(jobId: number, patch: Partial<HeadlessSe
 }
 
 /**
- * On a remote host, sends the final state of the job to the server and waits for it. This never
+ * On a remote host, sends the final state of the results to the server and waits for it. This never
  * throws, because it must not change the result of the command.
  */
 async function sendFinalResults(): Promise<void> {
@@ -347,8 +347,9 @@ export async function runWithHeadlessAdapterIfEnabled<T>({
     }
     throw err;
   } finally {
-    // The session must not close before the server has the final status of its job.
-    if (jobId != null) {
+    // The session must not close before the server has the final status of its job. A review guide is
+    // also a result, and with `TIM_NO_SERVER` it has no job.
+    if (jobId != null || command === 'review-guide') {
       await runWithLogger(headlessAdapter, sendFinalResults);
     }
     await headlessAdapter.destroy();

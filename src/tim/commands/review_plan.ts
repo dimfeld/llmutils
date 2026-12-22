@@ -9,6 +9,7 @@ import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../h
 import { materializeRelatedPlans } from '../plan_materialize.js';
 import { getPlanStorageDir } from '../path_resolver.js';
 import { parsePlanIdFromCliArg, resolvePlanByNumericId } from '../plans.js';
+import { sendResultsInBackground } from '../results/send.js';
 import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { getSignalExitCode, isShuttingDown, setDeferSignalExit } from '../shutdown_state.js';
 import { gatherPlanContext, type PlanContext } from '../utils/context_gathering.js';
@@ -228,6 +229,7 @@ export async function handlePlanReviewGuideCommand(
           baseBranch: context.diffResult.baseBranch,
           status: 'in_progress',
         });
+        void sendResultsInBackground(db);
 
         const metadata = buildPlanMetadata(planId, planRow.uuid, context, reviewedSha, baseSha);
         const planTag = `plan ${planId} (${planRow.uuid})`;

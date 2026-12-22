@@ -10,8 +10,17 @@ import {
 } from '$tim/db/job.js';
 import type { Project } from '$tim/db/project.js';
 import {
+  getOrCreateManualReview,
+  getReviewByUuid,
+  getReviewIssues,
+  updateReviewIssue,
+  type ReviewRow,
+} from '$tim/db/review.js';
+import { getReviewFiles } from '$tim/db/review_file.js';
+import {
   PLAN_API_VERSION,
   type JobResultRecord,
+  type ReviewResultRecord,
   type ResultRecord,
 } from '$tim/plan_server/api_schema.js';
 import { createPlanServerClient } from '$tim/plan_server/client.js';
@@ -335,6 +344,275 @@ describe('result-write', () => {
         expect.stringContaining('Failed to queue a shepherd bot trigger'),
         expect.any(Error)
       );
+    });
+  });
+
+  // The acceptance scenarios here are those of plan 498.
+  describe('review', () => {
+    const REVIEW = '44444444-4444-4444-8444-444444444444';
+    const PR_URL = 'https://github.com/acme/app/pull/7';
+    let planUuid: string;
+
+    beforeEach(async () => {
+      planUuid = await server.addPlan(project, 1);
+    });
+
+    const CONTENT: NonNullable<ReviewResultRecord['content']> = {
+      reviewGuide: '# Guide',
+      issues: [
+        {
+          severity: 'major',
+          category: 'bug',
+          content: 'First',
+          file: 'b.ts',
+          line: '4',
+          startLine: '2',
+          suggestion: 'Fix it',
+          source: 'combined',
+          side: 'RIGHT',
+          annotationKind: null,
+          resolved: false,
+        },
+        {
+          severity: 'note',
+          category: 'other',
+          content: 'Second',
+          file: null,
+          line: null,
+          startLine: null,
+          suggestion: null,
+          source: null,
+          side: null,
+          annotationKind: 'behavior-change',
+          resolved: false,
+        },
+      ],
+      files: [
+        {
+          path: 'b.ts',
+          oldPath: 'a.ts',
+          kind: 'changed',
+          changeType: 'renamed',
+          patch: '@@ -1 +1 @@',
+          oldContent: 'old',
+          newContent: 'new',
+        },
+        {
+          path: 'context.ts',
+          oldPath: null,
+          kind: 'context',
+          changeType: null,
+          patch: null,
+          oldContent: null,
+          newContent: 'same',
+        },
+      ],
+    };
+
+    function reviewRecord(values: Partial<ReviewResultRecord> = {}): ReviewResultRecord {
+      const now = new Date().toISOString();
+      return {
+        kind: 'review',
+        uuid: REVIEW,
+        projectUuid: project.uuid,
+        planUuid,
+        prUrl: null,
+        branch: null,
+        baseBranch: 'main',
+        reviewedSha: null,
+        status: 'in_progress',
+        errorMessage: null,
+        createdAt: now,
+        updatedAt: now,
+        content: null,
+        ...values,
+      };
+    }
+
+    function complete(values: Partial<ReviewResultRecord> = {}): ReviewResultRecord {
+      return reviewRecord({
+        status: 'complete',
+        reviewedSha: 'abc',
+        content: CONTENT,
+        ...values,
+      });
+    }
+
+    async function send(value: ReviewResultRecord): Promise<void> {
+      expect(await post(value)).toMatchObject({ status: 200 });
+    }
+
+    function storedReview(): ReviewRow {
+      return getReviewByUuid(server.db, REVIEW)!;
+    }
+
+    /** The stored content in the shape of a request. */
+    function storedContent(): ReviewResultRecord['content'] {
+      const review = storedReview();
+      return {
+        reviewGuide: review.review_guide,
+        issues: getReviewIssues(server.db, review.id).map((issue) => ({
+          severity: issue.severity,
+          category: issue.category,
+          content: issue.content,
+          file: issue.file,
+          line: issue.line,
+          startLine: issue.start_line,
+          suggestion: issue.suggestion,
+          source: issue.source,
+          side: issue.side,
+          annotationKind: issue.annotationKind ?? null,
+          resolved: issue.resolved === 1,
+        })),
+        files: getReviewFiles(server.db, review.id),
+      };
+    }
+
+    function reviewCount(): number {
+      return (server.db.query('SELECT count(*) AS n FROM review').get() as { n: number }).n;
+    }
+
+    // AS-1
+    test('stores the start and the complete content', async () => {
+      await send(reviewRecord());
+      const started = storedReview();
+      expect(started).toMatchObject({
+        kind: 'generated',
+        project_id: project.id,
+        plan_uuid: planUuid,
+        base_branch: 'main',
+        status: 'in_progress',
+        review_guide: null,
+      });
+      await send(complete());
+      expect(storedReview()).toMatchObject({
+        id: started.id,
+        status: 'complete',
+        reviewed_sha: 'abc',
+        created_at: started.created_at,
+      });
+      expect(storedContent()).toEqual(CONTENT);
+      expect(reviewCount()).toBe(1);
+    });
+
+    // AS-3
+    test('a second send keeps a resolved, a deleted, and a changed issue', async () => {
+      await send(complete());
+      const [first, second] = getReviewIssues(server.db, storedReview().id);
+      updateReviewIssue(server.db, first.id, { resolved: true, content: 'Edited' });
+      server.db.run('DELETE FROM review_issue WHERE id = ?', [second.id]);
+      await send(complete());
+      expect(getReviewIssues(server.db, storedReview().id)).toMatchObject([
+        { id: first.id, resolved: 1, content: 'Edited' },
+      ]);
+
+      server.db.run('DELETE FROM review_issue WHERE id = ?', [first.id]);
+      await send(complete());
+      expect(getReviewIssues(server.db, storedReview().id)).toEqual([]);
+      expect(reviewCount()).toBe(1);
+    });
+
+    test('issues without a guide text are stored only one time', async () => {
+      const record = complete({ content: { ...CONTENT, reviewGuide: null, files: [] } });
+      await send(record);
+      await send(record);
+      expect(storedReview().review_guide).toBeNull();
+      expect(getReviewIssues(server.db, storedReview().id)).toHaveLength(2);
+    });
+
+    test('an error after the end keeps the content, and an old state changes nothing', async () => {
+      await send(complete());
+      await send(complete({ status: 'error', errorMessage: 'Shutdown failed' }));
+      expect(storedReview()).toMatchObject({ status: 'error', error_message: 'Shutdown failed' });
+      expect(storedContent()).toEqual(CONTENT);
+
+      const before = storedReview();
+      await send(reviewRecord());
+      await send(reviewRecord({ status: 'pending' }));
+      expect(storedReview()).toEqual(before);
+    });
+
+    // AS-4
+    test('stores the error of a failed review', async () => {
+      await send(reviewRecord());
+      await send(reviewRecord({ status: 'error', errorMessage: 'It failed' }));
+      expect(storedReview()).toMatchObject({ status: 'error', error_message: 'It failed' });
+    });
+
+    test('a first request with an error and a guide text keeps its content', async () => {
+      await send(complete({ status: 'error', errorMessage: 'Shutdown failed' }));
+      expect(storedReview().status).toBe('error');
+      expect(storedContent()).toEqual(CONTENT);
+    });
+
+    test('corrects the times, and keeps the first start time', async () => {
+      const now = Date.now();
+      const hostTime = (offsetMs: number): string =>
+        new Date(now - 2 * HOUR_MS + offsetMs).toISOString();
+      const times = { createdAt: hostTime(-60_000), updatedAt: hostTime(-10_000) };
+      await post(reviewRecord(times), { sentAt: new Date(hostTime(0)) });
+      const { created_at: createdAt } = storedReview();
+      expectNear(createdAt, now - 60_000);
+      await post(complete(times), { sentAt: new Date(hostTime(5000)) });
+      expect(storedReview().created_at).toBe(createdAt);
+      expectNear(storedReview().updated_at, now - 15_000);
+    });
+
+    // AS-6
+    test('refuses a missing project, a missing plan, and a plan of a different project', async () => {
+      const other = server.addProject('github.com__acme__other', 'Other');
+      const missing = crypto.randomUUID();
+      for (const [values, error] of [
+        [{ projectUuid: missing, prUrl: PR_URL }, 'The project of review'],
+        [{ planUuid: missing }, 'The plan of review'],
+        [{ projectUuid: other.uuid }, 'The plan of review'],
+      ] as const) {
+        expect(await post(complete(values))).toMatchObject({
+          status: 404,
+          error: expect.stringContaining(error),
+        });
+      }
+      expect(reviewCount()).toBe(0);
+      expect(server.db.query('SELECT * FROM review_blob').all()).toEqual([]);
+    });
+
+    // AS-2
+    test('a PR needs no plan and no PR data on the server', async () => {
+      await send(complete({ prUrl: `${PR_URL}/files`, planUuid: crypto.randomUUID() }));
+      expect(storedReview()).toMatchObject({
+        pr_url: PR_URL,
+        pr_status_id: null,
+        plan_uuid: null,
+      });
+      expect(storedContent()).toEqual(CONTENT);
+    });
+
+    test('finds the PR data of the server', async () => {
+      const prStatusId = addFixturePr(server.db, 2);
+      await send(complete({ prUrl: fixturePrUrl(2) }));
+      expect(storedReview()).toMatchObject({
+        plan_uuid: planUuid,
+        pr_status_id: prStatusId,
+      });
+    });
+
+    test('refuses the UUID of a manual review, and values that are not valid', async () => {
+      const prStatusId = addFixturePr(server.db, 2);
+      const manual = getOrCreateManualReview(server.db, {
+        projectId: project.id,
+        prStatusId,
+        prUrl: fixturePrUrl(2),
+        branch: null,
+        baseBranch: null,
+        reviewedSha: 'abc',
+      });
+      expect(await post(complete({ uuid: manual.uuid }))).toMatchObject({ status: 409 });
+      expect(getReviewByUuid(server.db, manual.uuid)).toEqual(manual);
+
+      const issue = { ...CONTENT.issues[0], severity: 'huge' };
+      const invalid = { ...complete(), content: { ...CONTENT, issues: [issue] } };
+      expect(await post(invalid)).toMatchObject({ status: 400 });
+      expect(reviewCount()).toBe(1);
     });
   });
 });

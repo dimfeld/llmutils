@@ -4,6 +4,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { listPendingResults } from '../results/pending.js';
+import { addFixturePr, fixturePrUrl } from '../shepherd_bot/test_fixtures.js';
 import { DATABASE_FILENAME, openDatabase } from './database.js';
 import {
   createPrReviewSubmission,
@@ -11,6 +14,7 @@ import {
   getLatestReviewByPlanUuid,
   getLatestReviewByPrUrl,
   getLatestReviewGuideByPlanUuid,
+  getOrCreateManualReview,
   getPrReviewSubmissionsForReview,
   getReviewById,
   getReviewIssues,
@@ -22,6 +26,7 @@ import {
   markIssuesSubmitted,
   updateReview,
   updateReviewIssue,
+  type ReviewRow,
 } from './review.js';
 import { getOrCreateProject } from './project.js';
 import { nonSyncedUpsertPlan } from './plan.js';
@@ -164,6 +169,62 @@ describe('tim db/review', () => {
           )
           .run(projectId)
       ).toThrow();
+    });
+  });
+
+  describe('the UUID and the pending results', () => {
+    function createManualReview(reviewedSha: string): ReviewRow {
+      return getOrCreateManualReview(db, {
+        projectId,
+        prStatusId: addFixturePr(db, 1),
+        prUrl: fixturePrUrl(1),
+        branch: null,
+        baseBranch: null,
+        reviewedSha,
+      });
+    }
+
+    test('each review of both kinds has its own UUID', () => {
+      const reviews = [
+        createReview(db, { projectId, prUrl: PR_URL_1 }),
+        createReview(db, { projectId, prUrl: PR_URL_1 }),
+        createManualReview('sha'),
+      ];
+      expect(new Set(reviews.map((review) => review.uuid)).size).toBe(3);
+      for (const { uuid } of reviews) expect(uuid).toMatch(/^[0-9a-f-]{36}$/);
+      expect(createManualReview('sha').uuid).toBe(reviews[2].uuid);
+    });
+
+    test('without a plan server, there is no pending entry', () => {
+      const review = createReview(db, { projectId, prUrl: PR_URL_1 });
+      updateReview(db, review.id, { status: 'complete' });
+      expect(listPendingResults(db)).toEqual([]);
+    });
+
+    test('on a remote host, a create and an update make one entry', () => {
+      const server = new PlanServerFixture();
+      try {
+        server.attach(db);
+        const review = createReview(db, { projectId, prUrl: PR_URL_1 });
+        expect(listPendingResults(db)).toMatchObject([
+          { kind: 'review', record_uuid: review.uuid, version: 1 },
+        ]);
+        updateReview(db, review.id, { status: 'complete' });
+        // These writes change nothing that the server needs from this host.
+        updateReview(db, review.id, {});
+        updateReview(db, 999, { status: 'complete' });
+        const [issue] = insertReviewIssues(db, {
+          reviewId: review.id,
+          issues: [{ severity: 'major', category: 'bug', content: 'Bug' }],
+        });
+        updateReviewIssue(db, issue.id, { resolved: true });
+        updateReview(db, createManualReview('sha').id, { status: 'complete' });
+        expect(listPendingResults(db)).toMatchObject([
+          { kind: 'review', record_uuid: review.uuid, version: 2 },
+        ]);
+      } finally {
+        server.close();
+      }
     });
   });
 

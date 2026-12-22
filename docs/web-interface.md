@@ -142,7 +142,7 @@ PR-only (gated by `allowGithubSubmission`):
 
 ### Plan Review Guides on the Plan Detail Page
 
-`PlanDetail.svelte` has a "Review Guides" section with **Generate Full Guide** and **Generate Guide Only** buttons that call the `startPlanReviewGuide` remote command in `src/lib/remote/plan_actions.remote.ts`. That command validates the plan belongs to the project (404 otherwise), rejects with 409 if a `pending`/`in_progress` plan review already exists, and spawns `tim review-guide generate <planId> --auto-workspace` via `spawnPlanReviewGuideProcess` (`src/lib/server/plan_actions.ts`). The guide-only button passes `--guide-only`, which skips issue extraction and only runs the guide generation prompt.
+`PlanDetail.svelte` has a "Review Guides" section with **Generate Full Guide** and **Generate Guide Only** buttons that call the `startPlanReviewGuide` remote command in `src/lib/remote/plan_actions.remote.ts`. That command validates the plan belongs to the project (404 otherwise), rejects with 409 if a `pending`/`in_progress` plan review already exists (also one of a [remote host](runner.md#results-of-a-remote-host), or one that a killed command left), and spawns `tim review-guide generate <planId> --auto-workspace` via `spawnPlanReviewGuideProcess` (`src/lib/server/plan_actions.ts`). The guide-only button passes `--guide-only`, which skips issue extraction and only runs the guide generation prompt.
 
 `PrDetail.svelte` has the same two buttons. They call `startPrReviewGuide` in `src/lib/remote/review_thread_actions.remote.ts` with an optional `guideOnly` flag, which `spawnPrReviewGuideProcess` turns into `tim pr review-guide <prNumber> --auto-workspace --guide-only`.
 

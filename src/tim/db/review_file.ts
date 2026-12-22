@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import type { ReviewFileChangeType } from '../../common/review_guide_patch.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
-export type ReviewFileKind = 'changed' | 'context';
+export const REVIEW_FILE_KINDS = ['changed', 'context'] as const;
+export type ReviewFileKind = (typeof REVIEW_FILE_KINDS)[number];
 export type ReviewViewedItemKind = 'section' | 'file';
 
 export interface ReviewFileInput {

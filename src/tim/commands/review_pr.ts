@@ -37,6 +37,7 @@ import {
   runReviewGuideWorkflow,
 } from './review_workflow.js';
 export { buildReviewGuideDiffCatalog, expandReviewGuideDiffReferences } from './review_workflow.js';
+import { sendResultsInBackground } from '../results/send.js';
 import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { gatherPrContext, checkoutPrBranch, resolvePrUrl } from '../utils/pr_context_gathering.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
@@ -437,6 +438,7 @@ export async function handleReviewGuideCommand(
           baseBranch: prContext.baseBranch,
           status: 'in_progress',
         });
+        void sendResultsInBackground(db);
 
         await runReviewGuideWorkflow({
           db,

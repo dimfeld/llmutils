@@ -10,7 +10,8 @@ import { HeadlessAdapter } from '../logging/headless_adapter.js';
 import { warn } from '../logging.js';
 import { clearAllTimCaches } from '../testing.js';
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
-import { getOrCreateProject } from './db/project.js';
+import { getOrCreateProject, getProject } from './db/project.js';
+import { createReview, getReviewByUuid } from './db/review.js';
 import { listRecentJobs, type JobRow } from './db/job.js';
 import {
   runWithHeadlessAdapterIfEnabled,
@@ -140,6 +141,19 @@ describe('the job of a command on a remote host', () => {
     expect(result).toBe('done');
     expect(jobsAtClose).toBeDefined();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  test('a review guide without a job is sent too', async () => {
+    vi.stubEnv('TIM_NO_SERVER', '1');
+    const db = getDatabase();
+    await server.adoptLocalData(db);
+    const { id: projectId } = getProject(db, 'github.com__acme__app')!;
+    let uuid = '';
+    await run(async () => {
+      uuid = createReview(db, { projectId, prUrl: fixturePrUrl(1), status: 'complete' }).uuid;
+    }, 'review-guide');
+    expect(jobsAtClose).toEqual([]);
+    expect(getReviewByUuid(server.db, uuid)).toMatchObject({ status: 'complete' });
   });
 
   test('a command that records no job does not send', async () => {

@@ -2681,6 +2681,28 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 104,
+    // The UUID of each review. It names the review in the requests of a remote host. The existing
+    // reviews get no entry in `pending_result`, so they are never sent.
+    up: `SELECT 1;`,
+    afterUp: (db: Database) => {
+      if (!tableExists(db, 'review') || tableColumns(db, 'review').has('uuid')) {
+        return;
+      }
+      db.exec(`
+        ALTER TABLE review ADD COLUMN uuid TEXT;
+        UPDATE review
+        SET uuid = lower(hex(randomblob(4))) || '-' ||
+          lower(hex(randomblob(2))) || '-4' ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          substr('89ab', (random() & 3) + 1, 1) ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          lower(hex(randomblob(6)));
+        CREATE UNIQUE INDEX idx_review_uuid_unique ON review(uuid);
+      `);
+    },
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

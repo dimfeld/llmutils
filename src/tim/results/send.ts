@@ -23,6 +23,7 @@ import {
   type PendingResult,
   type ResultKind,
 } from './pending.js';
+import { limitReviewRecord, readReviewRecord } from './review_record.js';
 
 interface ResultSender {
   /** Reads the newest local state of the record. Null when the local row does not exist. */
@@ -34,6 +35,11 @@ interface ResultSender {
 /** To send a new kind of record, add it here, to `resultRecordSchema`, and to the server action. */
 const RESULT_SENDERS: Record<ResultKind, ResultSender> = {
   job: { read: readJobRecord },
+  // A review can have many MB, so an attempt must have more time than the total limit of a write.
+  review: {
+    read: readReviewRecord,
+    retry: { timeoutMs: 5 * 60_000, attemptCanExceedTotal: true },
+  },
 };
 
 function readJobRecord(db: Database, uuid: string): JobResultRecord | null {
@@ -68,6 +74,8 @@ export interface SendResultsOptions {
   kinds?: readonly ResultKind[];
   /** False makes only one attempt for each record. */
   retry?: boolean;
+  /** Replaces the size limit of a review with file contents, for example in tests. */
+  maxReviewBytes?: number;
 }
 
 export interface SendResultsSummary {
@@ -92,7 +100,7 @@ interface SendState {
   background: AbortController;
   /** The background send that waits for its start. It will see each change that exists now. */
   waiting: { signal: AbortSignal | undefined; done: Promise<void> } | null;
-  /** The records that already gave a warning in this process. */
+  /** The warnings that this process already gave, for example `job <uuid>`. */
   warned: Set<string>;
 }
 
@@ -110,6 +118,12 @@ function getSendState(db: Database): SendState {
     sendStates.set(db, state);
   }
   return state;
+}
+
+function warnOnce(state: SendState, key: string, message: string): void {
+  if (state.warned.has(key)) return;
+  state.warned.add(key);
+  warn(message);
 }
 
 /**
@@ -169,7 +183,7 @@ async function sendAll(
   db: Database,
   server: PlanServerClient,
   state: SendState,
-  { signal, kinds, retry = true }: SendResultsOptions
+  { signal, kinds, retry = true, maxReviewBytes }: SendResultsOptions
 ): Promise<SendResultsSummary> {
   const summary: SendResultsSummary = { sent: 0, pending: 0, refused: 0 };
   if (signal?.aborted) return summary;
@@ -178,7 +192,11 @@ async function sendAll(
     // Read the entry again: a different process can have sent it, or the record changed.
     const entry = getPendingResult(db, kind, record_uuid);
     if (!entry) continue;
-    const outcome = await sendEntry(db, server, state, entry, { signal, retry });
+    const outcome = await sendEntry(db, server, state, entry, {
+      signal,
+      retry,
+      maxReviewBytes,
+    });
     if (outcome === 'stopped') {
       summary.pending += entries.length - index;
       break;
@@ -193,15 +211,30 @@ async function sendEntry(
   server: PlanServerClient,
   state: SendState,
   entry: PendingResult,
-  { signal, retry }: { signal?: AbortSignal; retry: boolean }
+  {
+    signal,
+    retry,
+    maxReviewBytes,
+  }: Pick<SendResultsOptions, 'signal' | 'maxReviewBytes'> & { retry: boolean }
 ): Promise<keyof SendResultsSummary | 'deleted' | 'stopped'> {
   if (signal?.aborted) return 'stopped';
   const sender = RESULT_SENDERS[entry.kind];
   try {
-    const record = sender.read(db, entry.record_uuid);
+    let record = sender.read(db, entry.record_uuid);
     if (!record) {
       deletePendingResult(db, entry);
       return 'deleted';
+    }
+    if (record.kind === 'review') {
+      const limited = limitReviewRecord(record, maxReviewBytes);
+      if (limited !== record) {
+        warnOnce(
+          state,
+          `size ${record.uuid}`,
+          `Review ${record.uuid} is too large for one request to the tim server. tim sends it without the contents of the files. The guide, the issues, and the patches are complete.`
+        );
+      }
+      record = limited;
     }
     await server.writeResult(record, {
       signal,
@@ -212,12 +245,11 @@ async function sendEntry(
     const message = err instanceof Error ? err.message : String(err);
     setPendingResultError(db, entry, message);
     const key = `${entry.kind} ${entry.record_uuid}`;
-    if (!state.warned.has(key)) {
-      state.warned.add(key);
-      warn(
-        `Cannot send the result of ${key} to the tim server: ${message.replace(/\.$/, '')}. The result is saved on this machine, and tim tries again later.`
-      );
-    }
+    warnOnce(
+      state,
+      key,
+      `Cannot send the result of ${key} to the tim server: ${message.replace(/\.$/, '')}. The result is saved on this machine, and tim tries again later.`
+    );
     return 'refused';
   }
   return deletePendingResult(db, entry) ? 'sent' : 'pending';

@@ -212,6 +212,28 @@ describe('createPlanServerClient', () => {
       expect(requests.mock.calls.length).toBeGreaterThan(2);
     });
 
+    test('an attempt can continue after the total limit, but no new attempt starts then', async () => {
+      const slow = vi.fn<FetchFunction>(async (_url, init) => {
+        await Bun.sleep(150);
+        init.signal!.throwIfAborted();
+        return slow.mock.calls.length === 1 ? Response.json({ ok: true }) : unavailable();
+      });
+      const client = createClient(slow);
+      const retry = { totalMs: 50, timeoutMs: 5000, retryDelaysMs: [1] };
+      await client.writeResult(RECORD, { retry: { ...retry, attemptCanExceedTotal: true } });
+      await expect(
+        client.writeResult(RECORD, { retry: { ...retry, attemptCanExceedTotal: true } })
+      ).rejects.toThrow(PlanServerUnavailableError);
+      expect(slow).toHaveBeenCalledTimes(2);
+
+      // Without the option, the total limit also stops the attempt.
+      slow.mockClear();
+      await expect(client.writeResult(RECORD, { retry })).rejects.toThrow(
+        PlanServerUnavailableError
+      );
+      expect(slow).toHaveBeenCalledTimes(1);
+    });
+
     test('an abort stops the request and the wait, and is not an unavailable error', async () => {
       const hanging: FetchFunction = (_url, init) =>
         new Promise((_resolve, reject) => {

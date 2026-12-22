@@ -4,7 +4,8 @@
  * module must not import Node-only APIs.
  */
 
-export type ReviewFileChangeType = 'added' | 'deleted' | 'modified' | 'renamed';
+export const REVIEW_FILE_CHANGE_TYPES = ['added', 'deleted', 'modified', 'renamed'] as const;
+export type ReviewFileChangeType = (typeof REVIEW_FILE_CHANGE_TYPES)[number];
 
 export interface PatchHunk {
   /** Full `@@ -a,b +c,d @@ trailer` line. */

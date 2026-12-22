@@ -13,6 +13,17 @@ import {
   recordJobStart,
   updateJobFromSessionInfo,
 } from '../db/job.js';
+import { nonSyncedUpsertPlan } from '../db/plan.js';
+import { getOrCreateProject } from '../db/project.js';
+import {
+  createReview,
+  getReviewByUuid,
+  getReviewIssues,
+  insertReviewIssues,
+  updateReview,
+  type ReviewRow,
+} from '../db/review.js';
+import { getReviewFiles, replaceReviewFiles } from '../db/review_file.js';
 import { createPlanServerClient } from '../plan_server/client.js';
 import { attachPlanServer } from '../plan_server/mode.js';
 import { getPendingResult, listPendingResults } from './pending.js';
@@ -207,6 +218,97 @@ describe('the send of pending results', () => {
     expect(await send).toEqual({ sent: 1, pending: 0, refused: 0 });
     await background;
     expect(getJobByUuid(server.db, uuid)?.status).toBe('completed');
+  });
+
+  describe('review guides', () => {
+    const PLAN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    let projectId: number;
+
+    beforeEach(async () => {
+      projectId = getOrCreateProject(db, 'github.com__acme__app', { origin: 'created' }).id;
+      nonSyncedUpsertPlan(db, projectId, { uuid: PLAN, planId: 1, title: 'Plan' });
+      await server.adoptLocalData(db);
+    });
+
+    function startReview(): ReviewRow {
+      return createReview(db, { projectId, planUuid: PLAN, status: 'in_progress' });
+    }
+
+    function completeReview(review: ReviewRow): void {
+      replaceReviewFiles(db, review.id, [
+        { path: 'a.ts', kind: 'changed', patch: '+é', oldContent: '', newContent: 'é'.repeat(500) },
+      ]);
+      insertReviewIssues(db, {
+        reviewId: review.id,
+        issues: [{ severity: 'major', category: 'bug', content: 'Bug' }],
+      });
+      updateReview(db, review.id, { status: 'complete', reviewGuide: '# Guide' });
+    }
+
+    // AS-6
+    test('a refused review of a deleted plan does not stop a job', async () => {
+      const review = startReview();
+      completeReview(review);
+      const { uuid: jobUuid } = startJob();
+      server.db.run('DELETE FROM plan');
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 1 });
+      expect(getJobByUuid(server.db, jobUuid)).not.toBeNull();
+      expect(getReviewByUuid(server.db, review.uuid)).toBeNull();
+      expect(getPendingResult(db, 'review', review.uuid)?.last_error).toContain('The plan of');
+      expect(warnings()).toEqual([expect.stringContaining(review.uuid)]);
+
+      // A refresh deletes the plan here too, and thus the review.
+      db.run('DELETE FROM plan');
+      expect(await sendPendingResults(db)).toEqual({ sent: 0, pending: 0, refused: 0 });
+      expect(listPendingResults(db)).toEqual([]);
+    });
+
+    // AS-7
+    test('a review above the size limit is sent without file contents, with one warning', async () => {
+      const review = startReview();
+      completeReview(review);
+      // The content has 500 characters and 1000 bytes.
+      const options = { maxReviewBytes: 1200, retry: false };
+      server.mode = 'down';
+      await sendPendingResults(db, options);
+      server.mode = 'normal';
+      expect(await sendPendingResults(db, options)).toMatchObject({ sent: 1 });
+
+      const stored = getReviewByUuid(server.db, review.uuid)!;
+      expect(stored.review_guide).toBe('# Guide');
+      expect(getReviewIssues(server.db, stored.id)).toHaveLength(1);
+      expect(getReviewFiles(server.db, stored.id)).toMatchObject([
+        { path: 'a.ts', patch: '+é', oldContent: null, newContent: null },
+      ]);
+      expect(warnings()).toEqual([expect.stringContaining('without the contents of the files')]);
+    });
+
+    test('a review below the size limit is sent with file contents', async () => {
+      const review = startReview();
+      completeReview(review);
+      await sendPendingResults(db, { maxReviewBytes: 5000 });
+      const stored = getReviewByUuid(server.db, review.uuid)!;
+      expect(getReviewFiles(server.db, stored.id)).toEqual(getReviewFiles(db, review.id));
+      expect(warnings()).toEqual([]);
+    });
+
+    test('the issues of a review in progress are not sent before its end', async () => {
+      const review = startReview();
+      insertReviewIssues(db, {
+        reviewId: review.id,
+        issues: [{ severity: 'major', category: 'bug', content: 'Bug' }],
+      });
+      await sendPendingResults(db);
+      const stored = getReviewByUuid(server.db, review.uuid)!;
+      expect(stored.status).toBe('in_progress');
+      expect(getReviewIssues(server.db, stored.id)).toEqual([]);
+
+      // Only the guide failed, so the review has no guide text.
+      updateReview(db, review.id, { status: 'complete', reviewGuide: null });
+      await sendPendingResults(db);
+      expect(getReviewByUuid(server.db, review.uuid)).toMatchObject({ status: 'complete' });
+      expect(getReviewIssues(server.db, stored.id)).toHaveLength(1);
+    });
   });
 
   test('a background send never rejects, also when the database is closed', async () => {

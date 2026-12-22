@@ -5,7 +5,17 @@
 
 import * as z from 'zod/v4';
 
+import { REVIEW_FILE_CHANGE_TYPES } from '../../common/review_guide_patch.js';
 import { PROJECT_HOST_LOCATION_STATES } from '../db/project_host_location.js';
+import {
+  REVIEW_ANNOTATION_KINDS,
+  REVIEW_CATEGORIES,
+  REVIEW_ISSUE_SIDES,
+  REVIEW_ISSUE_SOURCES,
+  REVIEW_SEVERITIES,
+  REVIEW_STATUSES,
+} from '../db/review.js';
+import { REVIEW_FILE_KINDS } from '../db/review_file.js';
 import { planTimestampSchema } from '../planSchema.js';
 import { RUNNER_API_PATH_PREFIX } from '../runner/protocol.js';
 import { syncWriteErrorDataSchema } from '../sync/errors.js';
@@ -21,7 +31,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 2;
+export const PLAN_API_VERSION = 3;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -181,8 +191,63 @@ export const jobResultRecordSchema = z.strictObject({
   finishedAt: planTimestampSchema.nullable(),
 });
 
+const reviewResultIssueSchema = z.strictObject({
+  severity: z.enum(REVIEW_SEVERITIES),
+  category: z.enum(REVIEW_CATEGORIES),
+  content: z.string(),
+  file: z.string().nullable(),
+  line: z.string().nullable(),
+  startLine: z.string().nullable(),
+  suggestion: z.string().nullable(),
+  source: z.enum(REVIEW_ISSUE_SOURCES).nullable(),
+  side: z.enum(REVIEW_ISSUE_SIDES).nullable(),
+  annotationKind: z.enum(REVIEW_ANNOTATION_KINDS).nullable(),
+  resolved: z.boolean(),
+});
+
+const reviewResultFileSchema = z.strictObject({
+  path: z.string(),
+  oldPath: z.string().nullable(),
+  kind: z.enum(REVIEW_FILE_KINDS),
+  changeType: z.enum(REVIEW_FILE_CHANGE_TYPES).nullable(),
+  patch: z.string().nullable(),
+  /** The contents are null when the host has none, or when the request would be too large. */
+  oldContent: z.string().nullable(),
+  newContent: z.string().nullable(),
+});
+
+/** The state of a generated review guide. It has no integer IDs of the host. */
+export const reviewResultRecordSchema = z.strictObject({
+  kind: z.literal('review'),
+  uuid: z.uuid(),
+  projectUuid: z.string(),
+  planUuid: z.string().nullable(),
+  prUrl: z.string().nullable(),
+  branch: z.string().nullable(),
+  baseBranch: z.string().nullable(),
+  reviewedSha: z.string().nullable(),
+  status: z.enum(REVIEW_STATUSES),
+  errorMessage: z.string().nullable(),
+  createdAt: planTimestampSchema,
+  updatedAt: planTimestampSchema,
+  /**
+   * Null until the review has its results. The guide text is null when only the guide failed: the
+   * review is then complete with its issues.
+   */
+  content: z
+    .strictObject({
+      reviewGuide: z.string().nullable(),
+      issues: z.array(reviewResultIssueSchema),
+      files: z.array(reviewResultFileSchema),
+    })
+    .nullable(),
+});
+
 /** The result records that a host can send. All their times are from the clock of the host. */
-export const resultRecordSchema = z.discriminatedUnion('kind', [jobResultRecordSchema]);
+export const resultRecordSchema = z.discriminatedUnion('kind', [
+  jobResultRecordSchema,
+  reviewResultRecordSchema,
+]);
 
 export const resultWriteRequestSchema = z.strictObject({
   apiVersion: z.int(),
@@ -208,6 +273,7 @@ export type PlanWriteError = z.infer<typeof planWriteErrorSchema>;
 export type ReservePlanIdsRequest = z.infer<typeof reservePlanIdsRequestSchema>;
 export type ReservePlanIdsResponse = z.infer<typeof reservePlanIdsResponseSchema>;
 export type JobResultRecord = z.infer<typeof jobResultRecordSchema>;
+export type ReviewResultRecord = z.infer<typeof reviewResultRecordSchema>;
 export type ResultRecord = z.infer<typeof resultRecordSchema>;
 export type ResultWriteRequest = z.infer<typeof resultWriteRequestSchema>;
 export type ResultWriteResponse = z.infer<typeof resultWriteResponseSchema>;
