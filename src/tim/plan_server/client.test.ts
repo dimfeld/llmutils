@@ -14,6 +14,7 @@ import type { FetchFunction } from '../runner/server_api.js';
 import { SyncWriteConflictError, SyncWriteRejectedError } from '../sync/errors.js';
 import { patchPlanTextOperation } from '../sync/operations.js';
 import { createBatchEnvelope, type SyncOperationBatchEnvelope } from '../sync/types.js';
+import type { ResultRecord, ResultWriteRequest } from './api_schema.js';
 import {
   createPlanServerClient,
   PlanServerRefusedError,
@@ -160,6 +161,74 @@ describe('createPlanServerClient', () => {
       client.getManifest({ trackedProjects: [] }, { retryDelaysMs: [1, 1] })
     ).rejects.toThrow('Connection lost');
     expect(requests).toBe(3);
+  });
+
+  describe('writeResult', () => {
+    const RECORD: ResultRecord = {
+      kind: 'job',
+      uuid: PLAN,
+      projectUuid: null,
+      jobType: 'agent',
+      planId: null,
+      planUuid: null,
+      planTitle: null,
+      prUrl: null,
+      prNumber: null,
+      workspacePath: null,
+      gitRemote: null,
+      buildSha: null,
+      buildTime: null,
+      binaryPath: null,
+      status: 'running',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      finishedAt: null,
+    };
+    const unavailable = async (): Promise<Response> => new Response('', { status: 502 });
+
+    test('each attempt has a new time', async () => {
+      const bodies: ResultWriteRequest[] = [];
+      const client = createClient(async (url, init) => {
+        bodies.push(JSON.parse(init.body as string) as ResultWriteRequest);
+        return bodies.length === 1 ? unavailable() : fetch(url, init);
+      });
+      await client.writeResult(RECORD, { retry: { retryDelaysMs: [30] } });
+      expect(bodies.map((body) => body.record)).toEqual([RECORD, RECORD]);
+      const [first, second] = bodies.map((body) => Date.parse(body.sentAt));
+      expect(second - first).toBeGreaterThanOrEqual(25);
+    });
+
+    test('the retry can be replaced, also with only one attempt', async () => {
+      const requests = vi.fn(unavailable);
+      const client = createClient(requests);
+      const getWriteError = (retry: Partial<PlanServerWriteRetry>): Promise<unknown> =>
+        client.writeResult(RECORD, { retry }).catch((err: unknown) => err);
+
+      const err = await getWriteError({ retryDelaysMs: [] });
+      expect(err).toBeInstanceOf(PlanServerUnavailableError);
+      expect((err as Error).message).not.toContain('plan');
+      expect(requests).toHaveBeenCalledTimes(1);
+
+      await getWriteError({ totalMs: 150, retryDelaysMs: [50] });
+      expect(requests.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    test('an abort stops the request and the wait, and is not an unavailable error', async () => {
+      const hanging: FetchFunction = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal!.addEventListener('abort', () => reject(new Error('Aborted')));
+        });
+      for (const fetchImpl of [hanging, unavailable]) {
+        const requests = vi.fn(fetchImpl);
+        const controller = new AbortController();
+        const answer = createClient(requests)
+          .writeResult(RECORD, { signal: controller.signal, retry: { retryDelaysMs: [10_000] } })
+          .catch((err: unknown) => err);
+        await Bun.sleep(20);
+        controller.abort();
+        expect(await answer).toMatchObject({ name: 'AbortError' });
+        expect(requests).toHaveBeenCalledTimes(1);
+      }
+    });
   });
 
   describe('writePlans', () => {

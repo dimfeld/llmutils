@@ -1,6 +1,10 @@
 import type { Database } from 'bun:sqlite';
 import type { HeadlessSessionInfo } from '../../logging/headless_protocol.js';
 import { canonicalizePrUrl } from '../../common/github/identifiers.js';
+import type { JobResultRecord } from '../plan_server/api_schema.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { queueResult } from '../results/pending.js';
+import { getProjectByUuid } from './project.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -19,6 +23,10 @@ export type JobStatus = 'running' | 'completed' | 'failed';
  */
 export interface JobRow {
   id: number;
+  /** The same on each machine. The integer ID is different on each machine. */
+  uuid: string;
+  /** The remote host that runs the job. Null is this machine. */
+  host_id: string | null;
   project_id: number | null;
   job_type: string;
   plan_id: number | null;
@@ -36,7 +44,10 @@ export interface JobRow {
   build_sha: string | null;
   build_time: string | null;
   binary_path: string | null;
-  /** The process that runs the job. Null for jobs recorded before this column existed. */
+  /**
+   * The process that runs the job. Null for a job of a remote host, and for jobs recorded before
+   * this column existed.
+   */
   pid: number | null;
 }
 
@@ -59,52 +70,85 @@ export interface RecordJobStartInput {
 /**
  * Inserts a `running` job row and returns its id. Callers should later call
  * {@link markJobFinished} to record the outcome.
+ *
+ * On a remote host, this function and the other functions that change a local job also queue it, so
+ * that tim sends the change to the server. `send_to_server` records this at the start of the job: a
+ * job from before the machine became a remote host is never sent.
  */
 export function recordJobStart(db: Database, input: RecordJobStartInput): number {
   const canonicalPrUrl =
     input.prUrl == null || input.prUrl.trim() === '' ? null : canonicalizePrUrl(input.prUrl);
 
-  const result = db
-    .prepare(
-      `
-        INSERT INTO job (
-          project_id,
-          job_type,
-          plan_id,
-          plan_uuid,
-          plan_title,
-          pr_url,
-          pr_number,
-          workspace_path,
-          git_remote,
-          build_sha,
-          build_time,
-          binary_path,
-          pid,
-          status,
-          started_at,
-          created_at,
-          updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
-      `
-    )
-    .run(
-      input.projectId ?? null,
-      input.jobType,
-      input.planId ?? null,
-      input.planUuid ?? null,
-      input.planTitle ?? null,
-      canonicalPrUrl,
-      input.prNumber ?? null,
-      input.workspacePath ?? null,
-      input.gitRemote ?? null,
-      input.buildSha ?? null,
-      input.buildTime ?? null,
-      input.binaryPath ?? null,
-      input.pid ?? null
-    );
+  const uuid = crypto.randomUUID();
+  const insert = db.prepare(
+    `
+      INSERT INTO job (
+        uuid,
+        project_id,
+        job_type,
+        plan_id,
+        plan_uuid,
+        plan_title,
+        pr_url,
+        pr_number,
+        workspace_path,
+        git_remote,
+        build_sha,
+        build_time,
+        binary_path,
+        pid,
+        send_to_server,
+        status,
+        started_at,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+    `
+  );
+  return db
+    .transaction(() => {
+      const result = insert.run(
+        uuid,
+        input.projectId ?? null,
+        input.jobType,
+        input.planId ?? null,
+        input.planUuid ?? null,
+        input.planTitle ?? null,
+        canonicalPrUrl,
+        input.prNumber ?? null,
+        input.workspacePath ?? null,
+        input.gitRemote ?? null,
+        input.buildSha ?? null,
+        input.buildTime ?? null,
+        input.binaryPath ?? null,
+        input.pid ?? null,
+        getPlanServer(db) ? 1 : 0
+      );
+      queueResult(db, 'job', uuid);
+      return Number(result.lastInsertRowid);
+    })
+    .immediate();
+}
 
-  return Number(result.lastInsertRowid);
+/** Queues a job that changed, if it started on a remote host. Call it in the transaction of the change. */
+function queueJob(db: Database, jobId: number): void {
+  const job = db
+    .prepare('SELECT uuid FROM job WHERE id = ? AND send_to_server = 1')
+    .get(jobId) as Pick<JobRow, 'uuid'> | null;
+  if (job) queueResult(db, 'job', job.uuid);
+}
+
+/** Runs an UPDATE of one job, whose ID is the last parameter, and queues the job. */
+function updateJob(
+  db: Database,
+  sql: string,
+  values: Array<number | string | null>,
+  jobId: number
+): void {
+  db.transaction(() => {
+    db.prepare(sql).run(...values, jobId);
+    queueJob(db, jobId);
+  }).immediate();
 }
 
 /**
@@ -116,13 +160,16 @@ export function markJobFinished(
   jobId: number,
   status: Exclude<JobStatus, 'running'>
 ): void {
-  db.prepare(
+  updateJob(
+    db,
     `
       UPDATE job
       SET status = ?, finished_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
       WHERE id = ?
-    `
-  ).run(status, jobId);
+    `,
+    [status],
+    jobId
+  );
 }
 
 /**
@@ -141,13 +188,15 @@ export interface ReconcileDeadJobsOptions {
  * itself, but it cannot do that when it crashes or is killed. A job without a pid is marked
  * as failed when it is older than {@link LEGACY_RUNNING_JOB_MAX_AGE_MS}.
  *
+ * This does not change the jobs of a remote host. Only that host can check their processes.
+ *
  * Returns the jobs that this call changed, with their new status.
  */
 export function reconcileDeadJobs(db: Database, options: ReconcileDeadJobsOptions): JobRow[] {
   const now = options.now ?? new Date();
   const legacyBefore = new Date(now.getTime() - LEGACY_RUNNING_JOB_MAX_AGE_MS).toISOString();
   const running = db
-    .prepare(`SELECT id, pid, started_at FROM job WHERE status = 'running'`)
+    .prepare(`SELECT id, pid, started_at FROM job WHERE status = 'running' AND host_id IS NULL`)
     .all() as Array<Pick<JobRow, 'id' | 'pid' | 'started_at'>>;
 
   const deadIds = running
@@ -173,6 +222,7 @@ export function reconcileDeadJobs(db: Database, options: ReconcileDeadJobsOption
       if (markFailed.run(id).changes > 0) {
         const job = getJobById(db, id);
         if (job) {
+          queueJob(db, id);
           changed.push(job);
         }
       }
@@ -228,13 +278,16 @@ export function updateJobFromSessionInfo(
     return;
   }
 
-  db.prepare(
+  updateJob(
+    db,
     `
       UPDATE job
       SET ${fields.join(', ')}, updated_at = ${SQL_NOW_ISO_UTC}
       WHERE id = ?
-    `
-  ).run(...values, jobId);
+    `,
+    values,
+    jobId
+  );
 }
 
 /**
@@ -262,6 +315,8 @@ export function listRecentJobs(
       `
         SELECT
           j.id,
+          j.uuid,
+          j.host_id,
           j.project_id,
           j.job_type,
           COALESCE(j.plan_id, p.plan_id) AS plan_id,
@@ -293,6 +348,88 @@ export function listRecentJobs(
 
 export function getJobById(db: Database, jobId: number): JobRow | null {
   return (db.prepare('SELECT * FROM job WHERE id = ?').get(jobId) as JobRow | undefined) ?? null;
+}
+
+export function getJobByUuid(db: Database, uuid: string): JobRow | null {
+  return db.prepare('SELECT * FROM job WHERE uuid = ?').get(uuid) as JobRow | null;
+}
+
+export interface StoredRemoteJob {
+  job: JobRow;
+  /** True only for the first request with an ended state. A repeated request gives false. */
+  justEnded: boolean;
+}
+
+/**
+ * Stores a job of a remote host on the server. The first record inserts the job, and a later one
+ * replaces all its data except `started_at` and `created_at`. After the job ended, no record changes
+ * it, because records can arrive again or in the wrong order.
+ *
+ * Returns null, and changes nothing, when the UUID belongs to a different machine. The times of the
+ * record must be in the time of this machine. Call it in a transaction.
+ */
+export function storeRemoteJob(
+  db: Database,
+  hostId: string,
+  record: Omit<JobResultRecord, 'kind'>
+): StoredRemoteJob | null {
+  const existing = getJobByUuid(db, record.uuid);
+  if (existing && existing.host_id !== hostId) return null;
+  if (existing && existing.status !== 'running') return { job: existing, justEnded: false };
+
+  const startedAt = existing?.started_at ?? record.startedAt;
+  // The two times can come from two requests, so the correction of the clock can be different.
+  const finishedAt =
+    record.finishedAt !== null && record.finishedAt < startedAt ? startedAt : record.finishedAt;
+  const project = record.projectUuid ? getProjectByUuid(db, record.projectUuid) : null;
+  const job = db
+    .prepare(
+      `
+        INSERT INTO job (
+          uuid, host_id, project_id, job_type, plan_id, plan_uuid, plan_title, pr_url, pr_number,
+          workspace_path, git_remote, build_sha, build_time, binary_path, status, finished_at,
+          started_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC})
+        ON CONFLICT (uuid) DO UPDATE SET
+          project_id = excluded.project_id,
+          job_type = excluded.job_type,
+          plan_id = excluded.plan_id,
+          plan_uuid = excluded.plan_uuid,
+          plan_title = excluded.plan_title,
+          pr_url = excluded.pr_url,
+          pr_number = excluded.pr_number,
+          workspace_path = excluded.workspace_path,
+          git_remote = excluded.git_remote,
+          build_sha = excluded.build_sha,
+          build_time = excluded.build_time,
+          binary_path = excluded.binary_path,
+          status = excluded.status,
+          finished_at = excluded.finished_at,
+          updated_at = excluded.updated_at
+        RETURNING *
+      `
+    )
+    .get(
+      record.uuid,
+      hostId,
+      project?.id ?? null,
+      record.jobType,
+      record.planId,
+      record.planUuid,
+      record.planTitle,
+      record.prUrl,
+      record.prNumber,
+      record.workspacePath,
+      record.gitRemote,
+      record.buildSha,
+      record.buildTime,
+      record.binaryPath,
+      record.status,
+      finishedAt,
+      startedAt,
+      startedAt
+    ) as JobRow;
+  return { job, justEnded: job.status !== 'running' };
 }
 
 /** Jobs for the given PR URLs that started at or after `sinceIso`, most recent first. */

@@ -7,20 +7,22 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { loadProjectState, loadVersionedPlanSnapshots } from '../../lib/server/runner_plan_api.js';
 import { createCheckout } from '../../lib/test-utils/git_remote.js';
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
-import { log } from '../../logging.js';
+import { log, warn } from '../../logging.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { revokeHost } from '../db/host.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject, getProjectByUuid, listProjects, type Project } from '../db/project.js';
 import { recordWorkspace } from '../db/workspace.js';
+import { getJobById, getJobByUuid, recordJobStart } from '../db/job.js';
+import { attachPlanServer } from '../plan_server/mode.js';
 import type { PlanSnapshotsRequest } from '../plan_server/api_schema.js';
 import { program } from '../tim.js';
 import { handleRunnerRefreshCommand, writeRunnerConfig } from './runner.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../logging.js')>();
-  return { ...actual, log: vi.fn() };
+  return { ...actual, log: vi.fn(), warn: vi.fn() };
 });
 
 const APP_ID = 'github.com__acme__app';
@@ -139,6 +141,34 @@ describe('handleRunnerRefreshCommand', () => {
     vi.mocked(log).mockClear();
     await handleRunnerRefreshCommand({}, command);
     expect(loggedText()).toContain('App: no changes');
+  });
+
+  test('first sends the results, and shows how many were sent', async () => {
+    const db = getDatabase();
+    attachPlanServer(db, server.createPlanClient('laptop'));
+    const uuids = [1, 2].map(() => getJobById(db, recordJobStart(db, { jobType: 'agent' }))!.uuid);
+    // The server refuses the second job, because it has its own job with this UUID.
+    const own = recordJobStart(serverDb, { jobType: 'proof' });
+    serverDb.run('UPDATE job SET uuid = ? WHERE id = ?', [uuids[1], own]);
+
+    await handleRunnerRefreshCommand({}, command);
+    expect(loggedText()).toContain('Results of this machine: 1 sent, 0 pending, 1 refused.');
+    expect(getJobByUuid(serverDb, uuids[0])).toMatchObject({ host_id: 'laptop' });
+    expect(vi.mocked(warn).mock.calls.flat().join('\n')).toContain(
+      `job ${uuids[1]} to the tim server: Job ${uuids[1]} belongs to a different machine`
+    );
+    expectCopied();
+  });
+
+  test('without the server, the results stay pending and the refresh gives its error', async () => {
+    const db = getDatabase();
+    attachPlanServer(db, server.createPlanClient('laptop'));
+    recordJobStart(db, { jobType: 'agent' });
+    server.stop();
+    await expect(handleRunnerRefreshCommand({}, command)).rejects.toThrow(
+      'Cannot reach the tim server'
+    );
+    expect(loggedText()).toContain('Results of this machine: 0 sent, 1 pending, 0 refused.');
   });
 
   test('--full gets all plans again and removes local changes', async () => {

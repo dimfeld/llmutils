@@ -693,6 +693,7 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 
 - **The first connection replaces the local plan data of the laptop** with the data of the server. Local plans that are not on the server are deleted, without a backup or a question.
 - When the server is not available, commands that only read use the local copy and show a warning with the time of the last refresh. A change fails after about 30 seconds. Before the first complete refresh, all plan commands stop with an error.
+- The jobs of commands on the laptop also show on the **Activity** tab of the server. When the server is not available at the end of a command, tim shows a warning, saves the result on the laptop, and sends it later. When a command is killed, `tim runner` reports its job as failed.
 - `tim runner refresh --full` gets all plans again. Normally, this is not necessary.
 - Commands that use data of the server only, such as `tim host`, `tim correct`, and `tim scheduled-task`, stop with an error on the laptop. Run them on the server.
 

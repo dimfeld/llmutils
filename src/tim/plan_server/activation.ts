@@ -6,6 +6,7 @@
 
 import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Command } from 'commander';
 import * as yaml from 'js-yaml';
@@ -14,6 +15,7 @@ import { warn } from '../../logging.js';
 import { findGlobalConfigPath } from '../configLoader.js';
 import { runnerConfigSchema } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
+import { sendResultsInBackground } from '../results/send.js';
 import {
   missingRunnerConfigKeys,
   resolveRunnerConfig,
@@ -84,6 +86,8 @@ export const COMMANDS_ALLOWED_ON_REMOTE_HOST = [
 
 const MANIFEST_TIMEOUT_MS = 5000;
 const REFRESH_INTERVAL_MS = 30_000;
+/** How long the end of a command waits for the results that it sends in the background. */
+const FINAL_SEND_WAIT_MS = 2000;
 
 export interface ActivationOptions {
   /** How long a refresh waits for the first answer of the server. */
@@ -106,6 +110,8 @@ const refreshSettings = new WeakMap<Database, RefreshSettings>();
 interface BackgroundRefresh {
   timer: ReturnType<typeof setInterval>;
   controller: AbortController;
+  /** Settles after the last background send of results. It never rejects. */
+  send: Promise<void>;
 }
 
 let backgroundRefresh: BackgroundRefresh | null = null;
@@ -211,10 +217,12 @@ export async function activatePlanServer(
   refreshSettings.set(db, settings);
   if (withoutRefresh) return;
 
+  let isAvailable = true;
   try {
     await refresh(db, settings);
   } catch (err) {
     if (!isServerUnavailable(err)) throw err;
+    isAvailable = false;
     // A project that is not in the copy was not on the server at the last refresh. Its directory has
     // no plan data that can be old, so commands in it can run.
     if ((await getLastRefreshTime(db, settings.cwd)) === null) {
@@ -225,7 +233,8 @@ export async function activatePlanServer(
     }
     await warnAboutOldCopy(db, settings, err);
   }
-  startBackgroundRefresh(db, settings, refreshIntervalMs);
+  const background = startBackgroundRefresh(db, settings, refreshIntervalMs);
+  if (isAvailable) sendResults(db, background);
 }
 
 function withoutEndPeriod(message: string): string {
@@ -255,7 +264,16 @@ async function warnAboutOldCopy(
   );
 }
 
-function startBackgroundRefresh(db: Database, settings: RefreshSettings, intervalMs: number): void {
+/** The command does not wait for this. A stopped send keeps its results for a later command. */
+function sendResults(db: Database, background: BackgroundRefresh): void {
+  background.send = sendResultsInBackground(db, { signal: background.controller.signal });
+}
+
+function startBackgroundRefresh(
+  db: Database,
+  settings: RefreshSettings,
+  intervalMs: number
+): BackgroundRefresh {
   const controller = new AbortController();
   const { signal } = controller;
   let isRunning = false;
@@ -265,6 +283,7 @@ function startBackgroundRefresh(db: Database, settings: RefreshSettings, interva
     isRunning = true;
     try {
       await refresh(db, settings, signal);
+      if (!signal.aborted) sendResults(db, background);
     } catch (err) {
       // After the stop, the command does not use the data, and the database can be closed.
       if (!signal.aborted) await warnAboutOldCopy(db, settings, err);
@@ -275,7 +294,9 @@ function startBackgroundRefresh(db: Database, settings: RefreshSettings, interva
 
   const timer = setInterval(() => void run(), intervalMs);
   timer.unref();
-  backgroundRefresh = { timer, controller };
+  const background: BackgroundRefresh = { timer, controller, send: Promise.resolve() };
+  backgroundRefresh = background;
+  return background;
 }
 
 /**
@@ -287,6 +308,18 @@ export function stopBackgroundRefresh(): void {
   clearInterval(backgroundRefresh.timer);
   backgroundRefresh.controller.abort();
   backgroundRefresh = null;
+}
+
+/**
+ * Stops the background refresh at the end of a command. A command can be shorter than one request,
+ * so first give a send of results that is in progress a short time. Without pending results, there
+ * is no wait.
+ */
+export async function finishBackgroundRefresh(waitMs: number = FINAL_SEND_WAIT_MS): Promise<void> {
+  if (!backgroundRefresh) return;
+  clearInterval(backgroundRefresh.timer);
+  await Promise.race([backgroundRefresh.send, sleep(waitMs, undefined, { ref: false })]);
+  stopBackgroundRefresh();
 }
 
 /**

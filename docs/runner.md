@@ -493,23 +493,24 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `plan-snapshots`   | `apiVersion`, `projectUuid`, `planUuids`                                                                                        | `plans`, `missingPlanUuids`: the complete data of at most 100 plans. See [Plan data](#plan-data).                                     |
 | `plan-write`       | `apiVersion`, `batch`, `applyOptions?`                                                                                          | `results`, `project`, `plans`, `deletedPlanUuids`, `settings`: the state after the write. See [Plan writes](#plan-writes).            |
 | `reserve-plan-ids` | `apiVersion`, `projectUuid`, `count`                                                                                            | `startId`, `endId`: a range of plan IDs that no other plan gets. See [Plan IDs and projects](#plan-ids-and-projects).                 |
+| `result-write`     | `apiVersion`, `sentAt`, `record`                                                                                                | Only `ok`. Stores one result record, for example a job. See [Result records](#result-records).                                        |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
 A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check with problems is also a success. A refusal has `{ "ok": false, "error": "..." }`, writes no project, plan, setting, or location, and has one of these statuses:
 
-| Status | Cause                                                                                                                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | The JSON, the body, or a header is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server.       |
-| 401    | The token is missing or unknown.                                                                                                                                                                 |
-| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                                    |
-| 404    | The action, the project, the plan, or the artifact file does not exist.                                                                                                                          |
-| 405    | The method is not `POST`, or not `GET` or `PUT` for an artifact file.                                                                                                                            |
-| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. Also a plan write that conflicts with a newer change; the body then has `writeError`. |
-| 413    | The file of an artifact is too large.                                                                                                                                                            |
-| 422    | The operation engine rejected a write, for example because its target does not exist. The body has `writeError`.                                                                                 |
-| 500    | An internal error. The details are only in the server log.                                                                                                                                       |
-| 503    | The runner API is not available, for example while the server starts, or the database is busy. The server did nothing, so the request can be sent again.                                         |
+| Status | Cause                                                                                                                                                                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The JSON, the body, or a header is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server.                                                                 |
+| 401    | The token is missing or unknown.                                                                                                                                                                                                                           |
+| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                                                                                              |
+| 404    | The action, the project, the plan, or the artifact file does not exist.                                                                                                                                                                                    |
+| 405    | The method is not `POST`, or not `GET` or `PUT` for an artifact file.                                                                                                                                                                                      |
+| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. Also a plan write that conflicts with a newer change; the body then has `writeError`. Also a result record that belongs to a different machine. |
+| 413    | The file of an artifact is too large.                                                                                                                                                                                                                      |
+| 422    | The operation engine rejected a write, for example because its target does not exist. The body has `writeError`.                                                                                                                                           |
+| 500    | An internal error. The details are only in the server log.                                                                                                                                                                                                 |
+| 503    | The runner API is not available, for example while the server starts, or the database is busy. The server did nothing, so the request can be sent again.                                                                                                   |
 
 The CLI shows the `error` text without changes.
 
@@ -615,6 +616,14 @@ When a download fails, `tim pr upload-artifacts` stops, because a PR comment wit
 
 **`tim init` and `tim workspace register`** do not contact the server when there is a plan server. They record the workspace with the project of the copy. If the copy does not have the project, they make a local `discovered` project. When the server gets a project with the same repository ID, or with this directory as its location, the next refresh connects the workspace to it.
 
+### Result records
+
+`result-write` stores the newest state of one result record, for example a job. `record` has a `kind`, the UUID of the record, and its complete data. It has no integer ID of the host and no `pid`. The server inserts the record one time and then updates it, so a repeated request is harmless. See [Results of a remote host](database.md#results-of-a-remote-host) for the rules.
+
+- The server stores the host of the token with the record. When the record belongs to the server or to a different host, the status is 409, and nothing changes.
+- **Times.** `sentAt` is the clock of the host. The client sets it again for each attempt. The server moves each time of the record by the difference between its own clock and `sentAt`. Thus the times are correct when the clock of the host is wrong, and when the host sends the record hours later.
+- An unknown project is not an error. The record then has no project.
+
 ## Plan data on a remote host
 
 A machine with a complete [runner config](#configure-the-runner) (`serverUrl`, `hostId`, and `token`) is a **remote host**. There is no separate setting. `tim runner` does not have to run. On a remote host, the plan data in the local database is a **copy** of the data of the server:
@@ -652,7 +661,7 @@ tim runner refresh          # get the changes
 tim runner refresh --full   # get all plans again
 ```
 
-`tim runner refresh` never changes the server data. It shows what it changed in each project.
+`tim runner refresh` never changes the plan data of the server. It first sends the [results of this machine](#results-of-a-remote-host), and shows how many were sent, are pending, or were refused, with the error of each refused result. Then it shows what it changed in each project.
 
 **Commands that run only on the server.** These commands stop with an error on a remote host. The commands that only read data are refused too, because the local tables are empty or old.
 
@@ -702,6 +711,34 @@ For the other server projects, it copies only the metadata, for example the name
 **Errors of `tim runner refresh`.** When the server is not available or refuses the first request, the command changes no local data. When a refresh stops after it stored a part of the data, the error says that the copy is not complete. Run the command again. It gets only the plans that are not stored yet. After a stopped `--full` refresh, use `--full` again. This gets all plans again, but a normal refresh can miss the local changes that the first command did not replace yet.
 
 Two processes can write the copy at the same time. When a different process stores data of a project during a refresh, the refresh of that project starts again, at most three times. Then it merges the data without deletions, and the output says that the copy is not complete. The command does not fail in this case. The next refresh completes the work. See [Plan Data Copy](database.md#plan-data-copy).
+
+## Results of a remote host
+
+The jobs of a [remote host](#plan-data-on-a-remote-host) also show on the server. The host writes a job to its own database first, and then sends it. The table `pending_result` names each result that the server does not have in its newest state.
+
+**Send times.** `sendPendingResults()` in `src/tim/results/send.ts` sends all pending results of the machine, also those of earlier commands. `sendResultsInBackground()` does the same, but makes only one attempt, and nothing waits for it.
+
+| Time                                                              | Send                                                                                                            |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| After a job starts, and after its data changes                    | In the background                                                                                               |
+| When a recorded command ends, before its session closes           | The command waits, and tries for about 30 seconds                                                               |
+| At the start of each command that refreshes the plan data         | In the background, after a successful refresh. A short command waits at most 2 seconds at its end for this send |
+| With each refresh during a command (every 30 seconds)             | In the background                                                                                               |
+| While `tim runner` runs: at each connection, and every 30 seconds | In the background, after the check for dead jobs                                                                |
+| `tim runner refresh`                                              | The command waits for one attempt                                                                               |
+
+**When the server is not available,** the results stay on the host. At the end of a recorded command, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits have no offline queue.
+
+**When the server refuses a result,** tim stores the error in `pending_result.last_error` and shows one warning for each result in each process. It continues with the next result, and tries the refused one again at the next send.
+
+**Killed commands.** A killed process cannot record the end of its job. `tim runner` looks for such jobs in the local database at each connection and every 30 seconds. It marks them as `failed` and sends them. A job from before the machine became a remote host, or from before tim had this function, becomes `failed` only on the host and is never sent. If `tim runner` does not run, the job stays `running` on the server until a later start of the runner. The jobs of an offline host also stay `running`. There is no time limit.
+
+A machine that is not a remote host sends nothing and has no pending results.
+
+**Current limits.**
+
+- The **Activity** tab shows the jobs of all hosts, but not the host of each job.
+- The record of a remote job adds no `session_ended` trigger for the [shepherd bot](database.md#pr-shepherd-bot). Only the backup for closed sessions can add one, and its outcome is `unknown`.
 
 ## Fatal errors
 
@@ -834,6 +871,7 @@ sudo loginctl enable-linger "$USER"
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
 - Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`; command start, background refresh, and `refreshBeforeRead()`: `src/tim/plan_server/activation.ts`
+- Results of a remote host: `src/tim/results/pending.ts` (the list), `src/tim/results/send.ts` (the send), `src/lib/server/runner_result_api.ts` (server), `storeRemoteJob()` in `src/tim/db/job.ts`
 - Artifact files of the runner HTTP API: `src/lib/server/runner_artifact_api.ts` (server), `uploadArtifact()` and `downloadArtifact()` in `src/tim/plan_server/client.ts` (client), `src/tim/artifacts/service.ts` (upload before an attach, `ensureArtifactFile()`), `src/tim/artifacts/storage.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

@@ -23,6 +23,7 @@ import {
   planSnapshotsRequestSchema,
   planWriteRequestSchema,
   reservePlanIdsRequestSchema,
+  resultWriteRequestSchema,
   RUNNER_ARTIFACT_PATH_PREFIX,
   type PlanWriteError,
 } from '$tim/plan_server/api_schema.js';
@@ -62,6 +63,7 @@ import {
   reservePlanIds,
   writePlanData,
 } from './runner_plan_api.js';
+import { writeResult } from './runner_result_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -120,6 +122,7 @@ const actions = new Map<string, RunnerApiAction>([
   ['plan-snapshots', definePlanAction(planSnapshotsRequestSchema, getPlanSnapshots)],
   ['plan-write', definePlanAction(planWriteRequestSchema, writePlanData)],
   ['reserve-plan-ids', definePlanAction(reservePlanIdsRequestSchema, reservePlanIds)],
+  ['result-write', definePlanAction(resultWriteRequestSchema, writeResult)],
 ]);
 
 /** Longer response texts are compressed, if the client accepts gzip. */

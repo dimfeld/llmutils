@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import * as os from 'node:os';
 
 import { CleanupRegistry } from '../../common/cleanup_registry.js';
@@ -6,6 +7,8 @@ import { error, log, writeStderr } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { runnerConfigSchema, type RunnerConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
+import { reconcileDeadJobs } from '../db/job.js';
+import { isProcessAlive } from '../db/workspace_lock.js';
 import { readGlobalConfigFile, writeGlobalConfigFile } from '../global_config_file.js';
 import { createPlanServerClient } from '../plan_server/client.js';
 import { attachPlanServer } from '../plan_server/mode.js';
@@ -14,6 +17,7 @@ import {
   refreshPlanData,
   type ProjectRefreshResult,
 } from '../plan_server/refresh.js';
+import { sendPendingResults, sendResultsInBackground } from '../results/send.js';
 import {
   RunnerClient,
   type RunnerClientOptions,
@@ -35,6 +39,9 @@ import {
 import { RunnerSetupHandler } from '../runner/setup_handler.js';
 import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
 import { getRootCommand } from './project_create_shared.js';
+
+/** The time between two checks for dead jobs and pending results. */
+const RESULT_INTERVAL_MS = 30_000;
 
 /** Throws an error that shows the configure command when this machine has no runner config. */
 export async function loadRunnerConfig(command: any): Promise<CompleteRunnerConfig> {
@@ -113,6 +120,37 @@ export interface RunnerCommandOptions {
   launchOptions?: Partial<Omit<RunnerLaunchHandlerOptions, 'send' | 'db'>>;
   /** Only for tests: more options for the scheduled task runs, for example a fake spawn. */
   scheduledTaskOptions?: Partial<Omit<RunnerScheduledTaskRunsOptions, 'send'>>;
+  /** Only for tests: the time between two checks for dead jobs and pending results. */
+  resultIntervalMs?: number;
+}
+
+/**
+ * Sends the pending results of this machine to the server, now and at each interval. A killed
+ * command cannot record its end, so this first marks its job as failed.
+ */
+class RunnerResultSender {
+  private readonly controller = new AbortController();
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  constructor(private readonly db: Database) {}
+
+  start(intervalMs: number): void {
+    this.timer = setInterval(() => this.send(), intervalMs);
+  }
+
+  send(): void {
+    try {
+      reconcileDeadJobs(this.db, { isProcessAlive });
+    } catch (err) {
+      writeStderr(`[runner] Failed to check for dead jobs: ${String(err)}\n`);
+    }
+    void sendResultsInBackground(this.db, { signal: this.controller.signal });
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    this.controller.abort();
+  }
 }
 
 /**
@@ -151,6 +189,8 @@ export async function handleRunnerCommand(
     send: (message) => client?.sendRelayMessage(message) ?? false,
   });
 
+  const resultSender = new RunnerResultSender(db);
+
   client = new RunnerClient({
     serverUrl: runner.serverUrl,
     token: runner.token,
@@ -165,6 +205,7 @@ export async function handleRunnerCommand(
     onWelcome: () => {
       relay.handleWelcome();
       scheduledTaskRuns.resendPending();
+      resultSender.send();
     },
     onScheduledTaskResultAck: (message) => scheduledTaskRuns.handleAck(message.runId),
     onScheduledTaskResultCommand: (message) => {
@@ -207,17 +248,20 @@ export async function handleRunnerCommand(
     relay.stop();
     scheduledTaskRuns.stopWatching();
     resultCommandHandler.stop();
+    resultSender.stop();
   });
 
   try {
     await relay.start();
     scheduledTaskRuns.startWatching();
+    resultSender.start(commandOptions.resultIntervalMs ?? RESULT_INTERVAL_MS);
     const result = await runnerClient.run();
     if (result.kind === 'fatal') {
       error(result.message);
     }
     return result;
   } finally {
+    resultSender.stop();
     scheduledTaskRuns.stopWatching();
     resultCommandHandler.stop();
     relay.stop();
@@ -258,6 +302,10 @@ export async function handleRunnerRefreshCommand(
   log(
     `Refreshing from ${runner.serverUrl}. This replaces the local plan data on this machine with the data of the server. Local changes are lost.`
   );
+  // One attempt, because the refresh also does not try again. The send itself warns about each
+  // refused record, and the refresh gives the error when the server is not available.
+  const { sent, pending, refused } = await sendPendingResults(db, { retry: false });
+  log(`Results of this machine: ${sent} sent, ${pending} pending, ${refused} refused.`);
   let results: ProjectRefreshResult[];
   try {
     results = await refreshPlanData(db, { cwd: process.cwd(), full: options.full });

@@ -8,6 +8,7 @@ import { describeRemoteForLogging } from './external_storage_utils.js';
 import { getDatabase } from './db/database.js';
 import { getProject } from './db/project.js';
 import { getJobById, markJobFinished, recordJobStart, updateJobFromSessionInfo } from './db/job.js';
+import { sendPendingResults, sendResultsInBackground } from './results/send.js';
 import { enqueueShepherdBotTriggerForJob } from './shepherd_bot/triggers.js';
 import { getBinaryRealPath, getBuildSha, getBuildTime } from './build_info.js';
 import { consumeLaunchedProjectRepositoryId } from './session_environment.js';
@@ -238,7 +239,7 @@ async function recordJobStartFromSession(
       // Best-effort project resolution; record the job without a project id.
     }
 
-    return recordJobStart(db, {
+    const jobId = recordJobStart(db, {
       projectId,
       jobType: command,
       planId: sessionInfo.planId ?? null,
@@ -253,6 +254,8 @@ async function recordJobStartFromSession(
       binaryPath: sessionInfo.binaryPath ?? null,
       pid: process.pid,
     });
+    void sendResultsInBackground(db);
+    return jobId;
   } catch (err) {
     debugLog(`Failed to record job start for ${command}: ${err as Error}`);
     return undefined;
@@ -283,10 +286,29 @@ function markJobFinishedSafely(jobId: number, status: 'completed' | 'failed'): v
 
 function updateJobFromSessionInfoSafely(jobId: number, patch: Partial<HeadlessSessionInfo>): void {
   try {
-    updateJobFromSessionInfo(getDatabase(), jobId, patch);
+    const db = getDatabase();
+    updateJobFromSessionInfo(db, jobId, patch);
+    void sendResultsInBackground(db);
   } catch (err) {
     debugLog(`Failed to update job ${jobId} session metadata: ${err as Error}`);
   }
+}
+
+/**
+ * On a remote host, sends the final state of the job to the server and waits for it. This never
+ * throws, because it must not change the result of the command.
+ */
+async function sendFinalResults(): Promise<void> {
+  let reason = '';
+  try {
+    const { pending } = await sendPendingResults(getDatabase());
+    if (pending === 0) return;
+  } catch (err) {
+    reason = ` (${err as Error})`;
+  }
+  warn(
+    `The tim server does not have all results of this machine${reason}. They are saved on this machine, and tim sends them later: with the next tim command, or with \`tim runner\`.`
+  );
 }
 
 export async function runWithHeadlessAdapterIfEnabled<T>({
@@ -323,6 +345,10 @@ export async function runWithHeadlessAdapterIfEnabled<T>({
     }
     throw err;
   } finally {
+    // The session must not close before the server has the final status of its job.
+    if (jobId != null) {
+      await runWithLogger(headlessAdapter, sendFinalResults);
+    }
     await headlessAdapter.destroy();
   }
 }

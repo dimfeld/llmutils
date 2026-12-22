@@ -5,6 +5,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { DATABASE_FILENAME, openDatabase } from './database.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { getPendingResult, listPendingResults } from '../results/pending.js';
 import {
   getJobById,
   LEGACY_RUNNING_JOB_MAX_AGE_MS,
@@ -13,6 +15,7 @@ import {
   markJobFinished,
   reconcileDeadJobs,
   recordJobStart,
+  storeRemoteJob,
   updateJobFromSessionInfo,
 } from './job.js';
 import { getOrCreateProject } from './project.js';
@@ -201,6 +204,184 @@ describe('tim db/job', () => {
     const jobs = listRunningJobsForPrUrls(db, [PR_URL, otherUrl], ['pr-fix', 'pr-decide']);
     expect(jobs.map((job) => job.id)).toEqual([decide, fix]);
     expect(listRunningJobsForPrUrls(db, [], ['pr-fix'])).toEqual([]);
+  });
+
+  test('gives each job a UUID, and queues nothing without a plan server', () => {
+    const first = recordJobStart(db, { projectId, jobType: 'agent', pid: 1 });
+    recordJobStart(db, { projectId, jobType: 'agent' });
+    updateJobFromSessionInfo(db, first, { planTitle: 'Title' });
+    reconcileDeadJobs(db, { isProcessAlive: () => false });
+    const jobs = listRecentJobs(db);
+    expect(new Set(jobs.map((job) => job.uuid)).size).toBe(2);
+    expect(jobs.map((job) => job.host_id)).toEqual([null, null]);
+    markJobFinished(db, first, 'completed');
+    expect(listPendingResults(db)).toEqual([]);
+  });
+
+  describe('on a remote host', () => {
+    let server: PlanServerFixture;
+
+    beforeEach(() => {
+      server = new PlanServerFixture();
+      server.attach(db);
+    });
+
+    afterEach(() => server.close());
+
+    function versions(): number[] {
+      return listPendingResults(db).map((entry) => entry.version);
+    }
+
+    test('each change of a job makes or updates its pending entry', () => {
+      const jobId = recordJobStart(db, { projectId, jobType: 'agent', pid: 5 });
+      const { uuid } = getJobById(db, jobId)!;
+      expect(getPendingResult(db, 'job', uuid)).toMatchObject({ version: 1, last_error: null });
+      updateJobFromSessionInfo(db, jobId, { planTitle: 'Title' });
+      expect(versions()).toEqual([2]);
+      markJobFinished(db, jobId, 'completed');
+      expect(versions()).toEqual([3]);
+
+      // No row changes.
+      updateJobFromSessionInfo(db, jobId, {});
+      updateJobFromSessionInfo(db, jobId + 1, { planTitle: 'Title' });
+      markJobFinished(db, jobId + 1, 'failed');
+      expect(versions()).toEqual([3]);
+    });
+
+    test('reconcileDeadJobs queues only the jobs that it changed', () => {
+      const dead = recordJobStart(db, { projectId, jobType: 'agent', pid: 5 });
+      recordJobStart(db, { projectId, jobType: 'agent', pid: 6 });
+      reconcileDeadJobs(db, { isProcessAlive: (pid) => pid === 6 });
+      expect(getJobById(db, dead)?.status).toBe('failed');
+      expect(versions()).toEqual([2, 1]);
+    });
+
+    test('a job from before the plan server is never queued', () => {
+      const local = openDatabase(':memory:');
+      try {
+        const dead = recordJobStart(local, { jobType: 'agent', pid: 5 });
+        const alive = recordJobStart(local, { jobType: 'agent', pid: 6 });
+        server.attach(local);
+        reconcileDeadJobs(local, { isProcessAlive: (pid) => pid === 6 });
+        updateJobFromSessionInfo(local, alive, { planTitle: 'Title' });
+        markJobFinished(local, alive, 'completed');
+        expect(getJobById(local, dead)?.status).toBe('failed');
+        expect(getJobById(local, alive)).toMatchObject({
+          status: 'completed',
+          plan_title: 'Title',
+        });
+        expect(listPendingResults(local)).toEqual([]);
+      } finally {
+        local.close(false);
+      }
+    });
+
+    test('the row and the entry are in one transaction, also in an outer transaction', () => {
+      expect(() =>
+        db
+          .transaction(() => {
+            recordJobStart(db, { projectId, jobType: 'agent' });
+            throw new Error('Stop');
+          })
+          .immediate()
+      ).toThrow('Stop');
+      expect(listRecentJobs(db)).toEqual([]);
+      expect(versions()).toEqual([]);
+
+      const jobId = recordJobStart(db, { projectId, jobType: 'agent' });
+      db.run('DROP TABLE pending_result');
+      expect(() => markJobFinished(db, jobId, 'completed')).toThrow('pending_result');
+      expect(getJobById(db, jobId)?.status).toBe('running');
+    });
+  });
+
+  describe('storeRemoteJob', () => {
+    const RECORD = {
+      uuid: '22222222-2222-4222-8222-222222222222',
+      projectUuid: null,
+      jobType: 'agent',
+      planId: 4,
+      planUuid: PLAN_UUID,
+      planTitle: 'Title',
+      prUrl: null,
+      prNumber: null,
+      workspacePath: '/laptop/app',
+      gitRemote: null,
+      buildSha: null,
+      buildTime: null,
+      binaryPath: null,
+      status: 'running',
+      startedAt: '2026-01-01T10:00:00.000Z',
+      finishedAt: null,
+    } as const;
+    const ENDED = {
+      ...RECORD,
+      status: 'completed',
+      finishedAt: '2026-01-01T11:00:00.000Z',
+    } as const;
+
+    test('justEnded is true only for the first ended state', () => {
+      expect(storeRemoteJob(db, 'laptop', RECORD)).toMatchObject({
+        justEnded: false,
+        job: { host_id: 'laptop', pid: null, status: 'running' },
+      });
+      expect(storeRemoteJob(db, 'laptop', RECORD)?.justEnded).toBe(false);
+      expect(storeRemoteJob(db, 'laptop', ENDED)?.justEnded).toBe(true);
+      expect(storeRemoteJob(db, 'laptop', ENDED)?.justEnded).toBe(false);
+
+      const other = { ...ENDED, uuid: PLAN_UUID };
+      expect(storeRemoteJob(db, 'laptop', other)?.justEnded).toBe(true);
+      expect(storeRemoteJob(db, 'laptop', other)?.justEnded).toBe(false);
+    });
+
+    test('an ended job does not change', () => {
+      const { job } = storeRemoteJob(db, 'laptop', ENDED)!;
+      for (const record of [
+        { ...RECORD, planTitle: 'Old title' },
+        { ...ENDED, status: 'failed' as const, finishedAt: '2026-01-01T12:00:00.000Z' },
+      ]) {
+        expect(storeRemoteJob(db, 'laptop', record)).toEqual({ job, justEnded: false });
+      }
+      expect(getJobById(db, job.id)).toEqual(job);
+    });
+
+    test('an update replaces the data, also with null, and keeps the start', () => {
+      storeRemoteJob(db, 'laptop', RECORD);
+      const { job } = storeRemoteJob(db, 'laptop', {
+        ...RECORD,
+        planTitle: null,
+        prNumber: 7,
+        startedAt: '2026-01-01T10:00:09.000Z',
+      })!;
+      expect(job).toMatchObject({
+        plan_title: null,
+        pr_number: 7,
+        started_at: RECORD.startedAt,
+        created_at: RECORD.startedAt,
+      });
+    });
+
+    test('a job never ends before its start', () => {
+      storeRemoteJob(db, 'laptop', RECORD);
+      const finishedAt = '2026-01-01T09:59:59.990Z';
+      expect(storeRemoteJob(db, 'laptop', { ...ENDED, finishedAt })?.job.finished_at).toBe(
+        RECORD.startedAt
+      );
+    });
+
+    test('reconcileDeadJobs does not change a remote job', () => {
+      const { job } = storeRemoteJob(db, 'laptop', RECORD)!;
+      const unknownPid = storeRemoteJob(db, 'laptop', { ...RECORD, uuid: PLAN_UUID })!.job;
+      db.run('UPDATE job SET pid = 99 WHERE id = ?', [unknownPid.id]);
+      const local = recordJobStart(db, { projectId, jobType: 'agent', pid: 99 });
+
+      // Both remote jobs started more than 24 hours ago.
+      const now = new Date(Date.parse(RECORD.startedAt) + 2 * LEGACY_RUNNING_JOB_MAX_AGE_MS);
+      const changed = reconcileDeadJobs(db, { isProcessAlive: () => false, now });
+      expect(changed.map(({ id }) => id)).toEqual([local]);
+      expect(getJobById(db, job.id)?.status).toBe('running');
+      expect(getJobById(db, unknownPid.id)?.status).toBe('running');
+    });
   });
 
   describe('reconcileDeadJobs', () => {

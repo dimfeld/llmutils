@@ -183,6 +183,11 @@ export function isFixTurn(
     });
 }
 
+/** Only the server starts the sessions that a preparation follows, so ignore the jobs of a host. */
+function isServerJob(job: JobRow): boolean {
+  return job.host_id === null;
+}
+
 /**
  * The inbox text for the result of a preparation. The error is null when the PR is prepared.
  * `proofFailures` is the number of open proof failures after the proof step.
@@ -671,7 +676,9 @@ export class DraftPreparationRunner {
 
   private async followProof(preparation: PrDraftPreparationRow, startedAt: string): Promise<void> {
     const planUuid = preparation.plan_uuid!;
-    const job = this.findJob(listJobsForPlan(this.db, planUuid, 'proof', startedAt));
+    const job = this.findJob(
+      listJobsForPlan(this.db, planUuid, 'proof', startedAt).filter(isServerJob)
+    );
     if (!job) {
       if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
         this.fail(preparation, 'The proof run did not start');
@@ -722,11 +729,16 @@ export class DraftPreparationRunner {
   private findFixJob(prUrl: string, startedAt: string): JobRow | null {
     // Both times are UTC ISO strings with milliseconds.
     return this.findJob(
-      listJobsForPrUrls(this.db, [prUrl], startedAt, 100).filter((row) => row.job_type === 'pr-fix')
+      listJobsForPrUrls(this.db, [prUrl], startedAt, 100).filter(
+        (row) => row.job_type === 'pr-fix' && isServerJob(row)
+      )
     );
   }
 
-  /** The oldest of the jobs, newest first, is the started one. A dead process gives `failed`. */
+  /**
+   * The oldest of the jobs, newest first, is the started one. A dead process gives `failed`. The
+   * process of a remote job cannot be checked here, so its recorded status counts.
+   */
   private findJob(jobs: readonly JobRow[]): JobRow | null {
     const job = jobs.at(-1);
     if (!job) {

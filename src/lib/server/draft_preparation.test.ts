@@ -7,7 +7,7 @@ import { AUTO_REVIEW_MARKER } from '$common/github/review_guide_comment_marker.j
 import { appendIssuesToBody } from '$common/github/pr_reviews.js';
 import { openDatabase } from '$tim/db/database.js';
 import { listRecentInboxItems, markInboxItemsRead } from '$tim/db/inbox_item.js';
-import { getJobById, markJobFinished, recordJobStart } from '$tim/db/job.js';
+import { getJobById, markJobFinished, recordJobStart, storeRemoteJob } from '$tim/db/job.js';
 import {
   getPrDraftPreparation,
   requestPrDraftPreparations,
@@ -254,6 +254,33 @@ describe('lib/server/draft_preparation', () => {
     markJobFinished(db, runFixJob(prNumber), status);
   }
 
+  /** A proof or fix job that a remote host sent. */
+  function storeHostJob(values: {
+    jobType: string;
+    planUuid?: string;
+    prUrl?: string;
+    status: 'running' | 'failed';
+  }): void {
+    const time = new Date().toISOString();
+    storeRemoteJob(db, 'laptop', {
+      uuid: crypto.randomUUID(),
+      projectUuid: null,
+      planId: null,
+      planUuid: null,
+      planTitle: null,
+      prUrl: null,
+      prNumber: null,
+      workspacePath: null,
+      gitRemote: null,
+      buildSha: null,
+      buildTime: null,
+      binaryPath: null,
+      startedAt: time,
+      finishedAt: values.status === 'running' ? null : time,
+      ...values,
+    });
+  }
+
   /** A split whose original PR 1 is at the tip: 2 <- 3 <- 1. */
   function addSplit(): void {
     addDraft(1, { base: 'slice-2', head: 'plan' });
@@ -272,6 +299,23 @@ describe('lib/server/draft_preparation', () => {
   }
 
   describe('one PR', () => {
+    test('does not follow the fix session of a remote host', async () => {
+      addDraft(1);
+      request([1]);
+      await runner.tick();
+      endReview(1, { threads: ['t1'] });
+      await runner.tick();
+      await runner.tick();
+      expect(startedFixes()).toEqual([1]);
+
+      storeHostJob({ jobType: 'pr-fix', prUrl: fixturePrUrl(1), status: 'failed' });
+      await runner.tick();
+      expect(get(1).state).toBe('fixing');
+      endFix(1);
+      await runner.tick();
+      expect(get(1).state).toBe('prepared');
+    });
+
     test('runs the review and then one unattended fix session, without regard to CI', async () => {
       const id = addDraft(1, FAILING_CHECKS);
       request([1]);
@@ -777,6 +821,26 @@ describe('lib/server/draft_preparation', () => {
       expect(inboxSummaries()).toEqual([
         'Proof failed: 1 failure remains. Prepared: 0 need your decision, 0 fixed, 0 declined.',
       ]);
+    });
+
+    test('does not follow the proof run of a remote host, but waits for it before its own run', async () => {
+      addPlan([1], 'feature-1', proofResult(PASS));
+      proofCurrency = 'stale';
+      await reviewWithoutFeedback();
+      storeHostJob({ jobType: 'proof', planUuid: 'plan', status: 'running' });
+      await runner.tick();
+      expect(startProof).not.toHaveBeenCalled();
+
+      db.run("UPDATE job SET status = 'completed'");
+      await runner.tick();
+      expect(startProof).toHaveBeenCalledTimes(1);
+
+      storeHostJob({ jobType: 'proof', planUuid: 'plan', status: 'failed' });
+      await runner.tick();
+      expect(get(1).state).toBe('proving');
+      markJobFinished(db, runProofJob(), 'completed');
+      await runner.tick();
+      expect(get(1).state).toBe('prepared');
     });
 
     test('a crashed proof run fails, and a retry starts only the proof step again', async () => {

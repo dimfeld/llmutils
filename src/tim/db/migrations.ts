@@ -2646,6 +2646,41 @@ const migrations: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_plan_copy_plan_project ON plan_copy_plan(project_uuid);
     `,
   },
+  {
+    version: 103,
+    // The results that a remote host did not send to the server yet, and the UUID and the host of
+    // each job. Null in `host_id` is this machine. There is no foreign key: the jobs must stay when
+    // the host is removed. `send_to_server` is 1 only for a job that started on a remote host after
+    // this migration. The existing jobs get 0, so they are never sent, also when they change later.
+    up: `
+      CREATE TABLE IF NOT EXISTS pending_result (
+        kind TEXT NOT NULL,
+        record_uuid TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        last_error TEXT,
+        PRIMARY KEY (kind, record_uuid)
+      );
+    `,
+    afterUp: (db: Database) => {
+      if (!tableExists(db, 'job') || tableColumns(db, 'job').has('uuid')) {
+        return;
+      }
+      db.exec(`
+        ALTER TABLE job ADD COLUMN uuid TEXT;
+        ALTER TABLE job ADD COLUMN host_id TEXT;
+        ALTER TABLE job ADD COLUMN send_to_server INTEGER NOT NULL DEFAULT 0;
+        UPDATE job
+        SET uuid = lower(hex(randomblob(4))) || '-' ||
+          lower(hex(randomblob(2))) || '-4' ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          substr('89ab', (random() & 3) + 1, 1) ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          lower(hex(randomblob(6)));
+        CREATE UNIQUE INDEX idx_job_uuid_unique ON job(uuid);
+      `);
+    },
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

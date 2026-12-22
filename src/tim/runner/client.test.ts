@@ -6,12 +6,15 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { RunnerHub } from '../../lib/server/runner_hub.js';
 import { SessionManager } from '../../lib/server/session_manager.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { startWebSocketServer, type WebSocketServerHandle } from '../../lib/server/ws_server.js';
 import { clearAllTimCaches } from '../../testing.js';
-import { closeDatabaseForTesting, openDatabase } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { createRunnerHost, getHost } from '../db/host.js';
+import { getJobById, getJobByUuid, listRecentJobs, recordJobStart } from '../db/job.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
+import { listPendingResults } from '../results/pending.js';
 import { handleRunnerCommand } from '../commands/runner.js';
 import {
   RunnerClient,
@@ -250,6 +253,70 @@ describe('tim runner command', () => {
       /Missing: runner\.serverUrl \(or TIM_RUNNER_SERVER_URL\), runner\.hostId, runner\.token[\s\S]*tim runner configure/
     );
     expect(created).toBe(false);
+  });
+
+  // AS-3
+  test('reports the job of a killed command as failed', async () => {
+    const server = new PlanServerFixture();
+    const { hostId, token } = server.runner;
+    await fs.mkdir(path.join(tempDir, 'tim'), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, 'tim', 'config.yml'),
+      JSON.stringify({ runner: { serverUrl: server.server.url, hostId, token } })
+    );
+    const db = getDatabase();
+    server.attach(db);
+    const child = Bun.spawn(['sleep', '60']);
+    const jobId = recordJobStart(db, { jobType: 'agent', pid: child.pid });
+    const { uuid } = getJobById(db, jobId)!;
+    let client: RunnerClient | undefined;
+    const running = handleRunnerCommand(
+      {},
+      { resultIntervalMs: 20, onClient: (created) => (client = created) }
+    );
+    try {
+      await waitUntil(() => getJobByUuid(server.db, uuid)?.status === 'running');
+      child.kill('SIGKILL');
+      await child.exited;
+      await waitUntil(() => getJobByUuid(server.db, uuid)?.status === 'failed');
+      expect(getJobByUuid(server.db, uuid)).toMatchObject({ host_id: 'laptop' });
+
+      client!.stop();
+      expect(await running).toEqual({ kind: 'stopped' });
+      const { length } = server.requests;
+      recordJobStart(db, { jobType: 'agent' });
+      await Bun.sleep(80);
+      expect(server.requests).toHaveLength(length);
+    } finally {
+      child.kill('SIGKILL');
+      client?.stop();
+      await running;
+      server.close();
+    }
+  });
+
+  test('sends the results at each connection', async () => {
+    const server = new PlanServerFixture();
+    const { hostId, token } = server.runner;
+    await fs.mkdir(path.join(tempDir, 'tim'), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, 'tim', 'config.yml'),
+      JSON.stringify({ runner: { serverUrl: server.server.url, hostId, token } })
+    );
+    const db = getDatabase();
+    server.attach(db);
+    recordJobStart(db, { jobType: 'agent', pid: process.pid });
+    let client: RunnerClient | undefined;
+    // The interval is the normal one.
+    const running = handleRunnerCommand({}, { onClient: (created) => (client = created) });
+    try {
+      await waitUntil(() => listPendingResults(db).length === 0);
+      expect(listRecentJobs(server.db)).toMatchObject([{ status: 'running', host_id: 'laptop' }]);
+    } finally {
+      client?.stop();
+      await running;
+      server.close();
+    }
   });
 
   test('runs result commands, and stops them with the runner', async () => {

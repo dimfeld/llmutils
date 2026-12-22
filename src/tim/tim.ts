@@ -226,8 +226,8 @@ program.hook('preAction', async (_program, actionCommand) => {
 
 // This does not run after a failed command, but such a command exits the process.
 program.hook('postAction', async () => {
-  const { stopBackgroundRefresh } = await import('./plan_server/activation.js');
-  stopBackgroundRefresh();
+  const { finishBackgroundRefresh } = await import('./plan_server/activation.js');
+  await finishBackgroundRefresh();
 });
 
 // Surface commonly used options that live on subcommands

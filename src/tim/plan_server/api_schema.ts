@@ -1,6 +1,7 @@
 // The requests and answers of the plan actions of the runner HTTP API
-// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, and `reserve-plan-ids`). The
-// server and the CLI on a remote host both use this module, so it must use relative imports only.
+// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`, and
+// `result-write`). The server and the CLI on a remote host both use this module, so it must use
+// relative imports only.
 
 import * as z from 'zod/v4';
 
@@ -20,7 +21,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 1;
+export const PLAN_API_VERSION = 2;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -158,6 +159,40 @@ export const reservePlanIdsResponseSchema = z.object({
   endId: z.number(),
 });
 
+/** The complete state of a job. It has no `pid` and no integer ID of the host. */
+export const jobResultRecordSchema = z.strictObject({
+  kind: z.literal('job'),
+  uuid: z.uuid(),
+  projectUuid: z.string().nullable(),
+  jobType: z.string().min(1),
+  /** The number of the plan in its project. It is the same on each machine. */
+  planId: z.int().nullable(),
+  planUuid: z.string().nullable(),
+  planTitle: z.string().nullable(),
+  prUrl: z.string().nullable(),
+  prNumber: z.int().nullable(),
+  workspacePath: z.string().nullable(),
+  gitRemote: z.string().nullable(),
+  buildSha: z.string().nullable(),
+  buildTime: z.string().nullable(),
+  binaryPath: z.string().nullable(),
+  status: z.enum(['running', 'completed', 'failed']),
+  startedAt: planTimestampSchema,
+  finishedAt: planTimestampSchema.nullable(),
+});
+
+/** The result records that a host can send. All their times are from the clock of the host. */
+export const resultRecordSchema = z.discriminatedUnion('kind', [jobResultRecordSchema]);
+
+export const resultWriteRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  /** The clock of the host at this attempt. The server uses it to correct the times. */
+  sentAt: planTimestampSchema,
+  record: resultRecordSchema,
+});
+
+export const resultWriteResponseSchema = z.object({ ok: z.literal(true) });
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -172,3 +207,7 @@ export type PlanWriteResponse = z.infer<typeof planWriteResponseSchema>;
 export type PlanWriteError = z.infer<typeof planWriteErrorSchema>;
 export type ReservePlanIdsRequest = z.infer<typeof reservePlanIdsRequestSchema>;
 export type ReservePlanIdsResponse = z.infer<typeof reservePlanIdsResponseSchema>;
+export type JobResultRecord = z.infer<typeof jobResultRecordSchema>;
+export type ResultRecord = z.infer<typeof resultRecordSchema>;
+export type ResultWriteRequest = z.infer<typeof resultWriteRequestSchema>;
+export type ResultWriteResponse = z.infer<typeof resultWriteResponseSchema>;

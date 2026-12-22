@@ -11,8 +11,10 @@ import { warn } from '../../logging.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { writeRunnerConfig } from '../commands/runner.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { getJobById, getJobByUuid, recordJobStart } from '../db/job.js';
 import { getPlanByUuid } from '../db/plan.js';
 import { globalConfigFilePath } from '../global_config_file.js';
+import { listPendingResults } from '../results/pending.js';
 import { program } from '../tim.js';
 import {
   activatePlanServer,
@@ -20,6 +22,7 @@ import {
   COMMANDS_ONLY_ON_SERVER,
   COMMANDS_WITHOUT_PLAN_SERVER,
   COMMANDS_WITHOUT_REFRESH,
+  finishBackgroundRefresh,
   getFullCommandName,
   loadMachineRunnerConfig,
   refreshBeforeRead,
@@ -329,6 +332,108 @@ describe('refresh during a command', () => {
     };
     await activate('show', { manifestTimeoutMs: 200, refreshIntervalMs: 60_000 });
     expect(localDetails()).toBe('First text');
+  });
+
+  describe('pending results', () => {
+    let jobUuid: string;
+
+    /** Makes a pending job on this host, without the server. */
+    async function addPendingJob(): Promise<void> {
+      await activate('run-prompt');
+      const db = getDatabase();
+      jobUuid = getJobById(db, recordJobStart(db, { jobType: 'agent' }))!.uuid;
+    }
+
+    function isPending(): boolean {
+      return listPendingResults(getDatabase()).length > 0;
+    }
+
+    function resultRequests(): number {
+      return server.requests.filter((action) => action === 'result-write').length;
+    }
+
+    beforeEach(addPendingJob);
+
+    test('the start of a command sends them, but does not wait', async () => {
+      let answer = (): void => undefined;
+      server.beforeRequest = (action) =>
+        action === 'result-write' ? new Promise<void>((resolve) => (answer = resolve)) : undefined;
+      await activate('show', { refreshIntervalMs: 60_000 });
+      expect(isPending()).toBe(true);
+      await waitUntil(() => resultRequests() === 1);
+      answer();
+      await waitUntil(() => !isPending());
+      expect(getJobByUuid(server.db, jobUuid)).not.toBeNull();
+    });
+
+    test('each background refresh sends them', async () => {
+      await activate();
+      await waitUntil(() => !isPending());
+      server.mode = 'down';
+      recordJobStart(getDatabase(), { jobType: 'proof' });
+      await waitUntil(() => warnings().length > 0);
+      expect(isPending()).toBe(true);
+      server.mode = 'normal';
+      await waitUntil(() => !isPending());
+      expect(warnings()).toHaveLength(1);
+    });
+
+    test('the end of a short command lets the send finish', async () => {
+      server.beforeRequest = (action) => (action === 'result-write' ? Bun.sleep(150) : undefined);
+      await activate('show', { refreshIntervalMs: 60_000 });
+      await finishBackgroundRefresh();
+      expect(isPending()).toBe(false);
+    });
+
+    test('the end of a command stops a slow send, and the entry stays', async () => {
+      server.beforeRequest = (action) => {
+        if (action === 'result-write') server.mode = 'hang';
+      };
+      await activate('show', { refreshIntervalMs: 60_000 });
+      const start = performance.now();
+      await finishBackgroundRefresh(100);
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(listPendingResults(getDatabase())).toMatchObject([
+        { record_uuid: jobUuid, last_error: null },
+      ]);
+      expect(warnings()).toEqual([]);
+    });
+
+    test('a command without a refresh sends nothing', async () => {
+      await finishBackgroundRefresh();
+      expect(server.requests).toEqual([]);
+      expect(isPending()).toBe(true);
+    });
+
+    // AS-4: the second command. It uses the real CLI, with its short run time.
+    test('a short CLI command sends them, with only its own output on stdout', async () => {
+      // The request takes longer than the command.
+      server.beforeRequest = (action) => (action === 'result-write' ? Bun.sleep(500) : undefined);
+      const child = Bun.spawn(
+        [process.execPath, path.join(import.meta.dirname, '../tim.ts'), 'list', '--all'],
+        {
+          stdout: 'pipe',
+          stderr: 'pipe',
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            // The child must open the database of this test.
+            TIM_DATABASE_FILENAME: path.basename(getDatabase().filename),
+            // Without this, a process that a test starts writes no console output.
+            TEST_ALLOW_CONSOLE: 'true',
+          },
+        }
+      );
+      const [stdout, stderr] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect({ code: await child.exited, stderr }).toEqual({ code: 0, stderr: '' });
+      expect(stdout).toContain('Plan 1');
+      expect(stdout).not.toContain(jobUuid);
+      expect(isPending()).toBe(false);
+      expect(getJobByUuid(server.db, jobUuid)).toMatchObject({ host_id: 'laptop' });
+    });
   });
 
   test('a request in progress does not keep the process alive', async () => {

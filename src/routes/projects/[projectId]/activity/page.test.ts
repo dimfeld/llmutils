@@ -13,6 +13,8 @@ describe('activity page CI fix jobs', () => {
           activity: [
             {
               id: 1,
+              uuid: '11111111-1111-4111-8111-111111111111',
+              host_id: null,
               project_id: 7,
               job_type: 'ci-fix',
               plan_id: 42,

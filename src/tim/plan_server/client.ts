@@ -29,6 +29,7 @@ import {
   planWriteErrorSchema,
   planWriteResponseSchema,
   reservePlanIdsResponseSchema,
+  resultWriteResponseSchema,
   type PlanManifestRequest,
   type PlanManifestResponse,
   type PlanSnapshotsRequest,
@@ -37,6 +38,7 @@ import {
   type PlanWriteResponse,
   type ReservePlanIdsRequest,
   type ReservePlanIdsResponse,
+  type ResultRecord,
 } from './api_schema.js';
 
 const UNAVAILABLE_STATUSES = [502, 503, 504];
@@ -92,6 +94,13 @@ const DEFAULT_WRITE_RETRY: PlanServerWriteRetry = {
   timeoutMs: 10_000,
   retryDelaysMs: [500, 1000, 2000, 4000, 5000],
 };
+
+export interface ResultWriteOptions {
+  /** Stops the request and the waits. The error is then not a `PlanServerUnavailableError`. */
+  signal?: AbortSignal;
+  /** Replaces values of the write retry. An empty `retryDelaysMs` makes only one attempt. */
+  retry?: Partial<PlanServerWriteRetry>;
+}
 
 /** How the transfer of an artifact file tries again when the server is not available. */
 export interface PlanServerTransferRetry {
@@ -163,6 +172,11 @@ export interface PlanServerClient {
   reservePlanIds: (
     request: Omit<ReservePlanIdsRequest, 'apiVersion'>
   ) => Promise<ReservePlanIdsResponse>;
+  /**
+   * Sends the newest state of a result record, and tries again when the server is not available. The
+   * server finds the record by its UUID, so a repeated request is harmless.
+   */
+  writeResult: (record: ResultRecord, options?: ResultWriteOptions) => Promise<void>;
   /**
    * Sends the file of an artifact to the server, and tries again when the server is not available.
    * Do this before the attach operation. A repeated upload replaces the file with the same content.
@@ -304,11 +318,12 @@ export function createPlanServerClient(
   /**
    * Sends a request, and sends it again while the server is not available. Without `totalMs`, there
    * is one new attempt for each delay. `describeFailure` can replace the error of the last attempt.
-   * It also gets the information if one of the attempts can have saved a change.
+   * It also gets the information if one of the attempts can have saved a change. `buildRequest` runs
+   * for each attempt.
    */
   async function post<T>(
     action: string,
-    request: object,
+    buildRequest: () => object,
     schema: z.ZodType<T>,
     {
       totalMs = Infinity,
@@ -318,12 +333,11 @@ export function createPlanServerClient(
     }: PlanServerRequestOptions & { totalMs?: number } = {},
     describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown = (err) => err
   ): Promise<Answer<T>> {
-    const body = { apiVersion: PLAN_API_VERSION, ...request };
     let mayHaveBeenSaved = false;
     try {
       return await withRetry(
         (remainingMs) =>
-          postOnce(action, body, schema, {
+          postOnce(action, { apiVersion: PLAN_API_VERSION, ...buildRequest() }, schema, {
             timeoutMs: Math.max(1, Math.min(timeoutMs, remainingMs)),
             signal,
           }),
@@ -344,11 +358,13 @@ export function createPlanServerClient(
   /** For each action that changes server data. */
   function postWrite<T>(
     action: string,
-    request: object,
+    buildRequest: () => object,
     schema: z.ZodType<T>,
-    describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown
+    describeFailure?: (err: unknown, mayHaveBeenSaved: boolean) => unknown,
+    { signal, retry }: ResultWriteOptions = {}
   ): Promise<Answer<T>> {
-    return post(action, request, schema, writeRetry, describeFailure);
+    const options = { ...writeRetry, ...retry, signal };
+    return post(action, buildRequest, schema, options, describeFailure);
   }
 
   /** A transfer never changes plan data. */
@@ -456,13 +472,14 @@ export function createPlanServerClient(
   return {
     serverUrl,
     getManifest: async (request, requestOptions) =>
-      (await post('plan-manifest', request, planManifestResponseSchema, requestOptions)).data,
+      (await post('plan-manifest', () => request, planManifestResponseSchema, requestOptions)).data,
     getSnapshots: async (request, requestOptions) =>
-      (await post('plan-snapshots', request, planSnapshotsResponseSchema, requestOptions)).data,
+      (await post('plan-snapshots', () => request, planSnapshotsResponseSchema, requestOptions))
+        .data,
     writePlans: async (request) => {
       const { data, attempts } = await postWrite(
         'plan-write',
-        request,
+        () => request,
         planWriteResponseSchema,
         describeWriteFailure
       );
@@ -472,11 +489,21 @@ export function createPlanServerClient(
       (
         await postWrite(
           'reserve-plan-ids',
-          request,
+          () => request,
           reservePlanIdsResponseSchema,
           describeReservationFailure
         )
       ).data,
+    writeResult: async (record, options) => {
+      await postWrite(
+        'result-write',
+        // A wait between two attempts must not change the corrected times.
+        () => ({ sentAt: new Date().toISOString(), record }),
+        resultWriteResponseSchema,
+        undefined,
+        options
+      );
+    },
     uploadArtifact: async (upload) => {
       await withRetry(() => uploadOnce(upload), transferRetry);
     },

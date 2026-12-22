@@ -4,6 +4,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { reconcileDeadJobs } from './job.js';
 import {
   closeDatabaseForTesting,
   getDatabase,
@@ -439,7 +441,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(102);
+    expect(version?.version).toBe(103);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -745,7 +747,7 @@ describe('tim db/database', () => {
         revision: 7,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 102 }
+        { version: 103 }
       );
       expect(
         db
@@ -880,7 +882,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(102);
+    expect(version?.version).toBe(103);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1012,7 +1014,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(102);
+      expect(schemaVersion?.version).toBe(103);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1163,7 +1165,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(102);
+      expect(schemaVersion?.version).toBe(103);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1484,7 +1486,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(102);
+      ).toBe(103);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1722,7 +1724,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
       const tables = db
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
@@ -1803,7 +1805,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
       expect(
         db
           .query(
@@ -1933,7 +1935,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
       expect(
         db
           .query('SELECT id, name, description, kind, origin, archived_at FROM project ORDER BY id')
@@ -2033,7 +2035,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
       expect(projectColumns()).toEqual(columns);
       expect(schemaObjects()).toEqual(objects);
       expect(db.query('SELECT uuid, highest_plan_id FROM project').all()).toEqual([
@@ -2084,7 +2086,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
       expect(schemaNames()).toEqual([]);
       expect(db.query('SELECT uuid FROM plan').all()).toEqual([{ uuid: 'plan-1' }]);
     } finally {
@@ -2159,7 +2161,7 @@ describe('tim db/database', () => {
 
         runMigrations(db);
 
-        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
         expect(readKeptTables()).toEqual(kept);
         const common = {
           project_uuid: projectUuid,
@@ -2251,7 +2253,7 @@ describe('tim db/database', () => {
         const db = openDatabase(dbPath);
         try {
           expect(readPlanTables(db)).toEqual(before);
-          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
           expect(
             db.query("SELECT name FROM sqlite_master WHERE name LIKE '%canonical%'").all()
           ).toEqual([]);
@@ -2362,6 +2364,56 @@ describe('tim db/database', () => {
     });
   });
 
+  test('runMigrations v103 gives each job its own UUID, and queues no old job', () => {
+    const server = new PlanServerFixture();
+    const db = new Database(path.join(tempDir, DATABASE_FILENAME));
+    try {
+      runMigrations(db);
+      db.exec(`
+        DROP TABLE pending_result;
+        DROP INDEX idx_job_uuid_unique;
+        ALTER TABLE job DROP COLUMN uuid;
+        ALTER TABLE job DROP COLUMN host_id;
+        ALTER TABLE job DROP COLUMN send_to_server;
+        INSERT INTO job (job_type, status, pid, started_at, created_at, updated_at) VALUES
+          ('agent', 'completed', 1, 't1', 't1', 't1'),
+          ('proof', 'running', 2, 't2', 't2', 't2'),
+          ('agent', 'failed', 3, 't3', 't3', 't3');
+        UPDATE schema_version SET version = 102;
+      `);
+
+      runMigrations(db);
+
+      const jobs = db
+        .query<{ uuid: string; host_id: null; job_type: string }, []>(
+          'SELECT uuid, host_id, job_type FROM job ORDER BY id'
+        )
+        .all();
+      expect(jobs.map((job) => job.job_type)).toEqual(['agent', 'proof', 'agent']);
+      expect(new Set(jobs.map((job) => job.uuid)).size).toBe(3);
+      for (const job of jobs) {
+        expect(job.uuid).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        );
+        expect(job.host_id).toBeNull();
+      }
+      expect(() => db.run('UPDATE job SET uuid = ?', [jobs[0].uuid])).toThrow(
+        'UNIQUE constraint failed'
+      );
+      expect(db.query('SELECT * FROM pending_result').all()).toEqual([]);
+
+      // An old job can still end on a remote host, but it is not sent.
+      server.attach(db);
+      expect(reconcileDeadJobs(db, { isProcessAlive: () => false })).toMatchObject([
+        { uuid: jobs[1].uuid, status: 'failed' },
+      ]);
+      expect(db.query('SELECT * FROM pending_result').all()).toEqual([]);
+    } finally {
+      server.close();
+      db.close(false);
+    }
+  });
+
   test.each([80, 83])('runMigrations adds the correct tables to a database at v%i', (version) => {
     const db = new Database(path.join(tempDir, DATABASE_FILENAME));
     const getTables = (): string[] =>
@@ -2386,7 +2438,7 @@ describe('tim db/database', () => {
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 103 }]);
     } finally {
       db.close(false);
     }
@@ -2758,7 +2810,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(102);
+      ).toBe(103);
 
       expect(
         db.query('SELECT operation_uuid, operation_type FROM sync_operation ORDER BY rowid').all()
