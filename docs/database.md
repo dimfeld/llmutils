@@ -269,6 +269,7 @@ Plan schema fields that reference another plan by UUID (e.g. `parent_uuid`, `bas
 10. `import_helpers.planToPendingRow` — derive the new `<field>_uuid` from `idToUuid`.
 11. `EditablePlanField` list in `src/tim/plan_materialize.ts` and the `diffPlanFields()` comparison set, so file edits round-trip through shadow-diff. Missing this silently drops edits made in the materialized YAML.
 12. `getReferencedPlanIds` and `fixReferenceMismatches` in `src/tim/utils/references.ts` — required for the `tim validate` auto-fix to handle the reference.
+13. `PLAN_API_VERSION` in `src/tim/plan_server/api_schema.ts` — increase it, because the new field changes the plan snapshot (see [Plan data](runner.md#plan-data)).
 
 For _soft_ references (changes to the referenced plan should take effect immediately, like `basePlan`), **do not** persist resolved values back into a sibling field (e.g. don't copy the resolved branch into `baseBranch`). Resolve fresh at every consumer; otherwise the reference quietly becomes a stale hard-coded value. This is the inverse of how `parent` works, where the parent's child-list is mutated as a cascade.
 

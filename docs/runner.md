@@ -489,25 +489,59 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `projects`         | `{}`                                                                                                                            | `projects`: the same projects as `tim project list`, each with its `location` on this host or `null`.                                 |
 | `project-location` | `project`, `path`, `gitRoot?`, `repositoryId?`, `remoteUrl?`                                                                    | `project`, `path`, `previousPath`, `note?`. Writes a `ready` location.                                                                |
 | `project-create`   | `source`, `kind`, `path`, `gitRoot?`, `repositoryId?`, `remoteUrl?`, `name?`, `description?`, `hostPolicy?: { mode }`, `check?` | `project`, `action`, `path`. With `check: true`: `action`, `name`, `existingProject`, and `problems`; the server then writes nothing. |
+| `plan-manifest`    | `apiVersion`, `trackedProjects`                                                                                                 | `projects`, `trackedProjects`: which tracked projects changed, with their settings and plan versions. See [Plan data](#plan-data).    |
+| `plan-snapshots`   | `apiVersion`, `projectUuid`, `planUuids`                                                                                        | `plans`, `missingPlanUuids`: the complete data of at most 100 plans. See [Plan data](#plan-data).                                     |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
 A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check with problems is also a success. A refusal has `{ "ok": false, "error": "..." }`, writes no project, setting, or location, and has one of these statuses:
 
-| Status | Cause                                                                                                      |
-| ------ | ---------------------------------------------------------------------------------------------------------- |
-| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository.      |
-| 401    | The token is missing or unknown.                                                                           |
-| 403    | The token was revoked. The server records this as the last error of the host.                              |
-| 404    | The action or the project does not exist.                                                                  |
-| 405    | The method is not `POST`.                                                                                  |
-| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. |
-| 500    | An internal error. The details are only in the server log.                                                 |
-| 503    | The runner API is not available, for example while the server starts.                                      |
+| Status | Cause                                                                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server. |
+| 401    | The token is missing or unknown.                                                                                                                                                |
+| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                   |
+| 404    | The action or the project does not exist.                                                                                                                                       |
+| 405    | The method is not `POST`.                                                                                                                                                       |
+| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress.                                                                      |
+| 500    | An internal error. The details are only in the server log.                                                                                                                      |
+| 503    | The runner API is not available, for example while the server starts.                                                                                                           |
 
 The CLI shows the `error` text without changes.
 
+A successful response of more than about 16 KB is compressed with gzip, if the `Accept-Encoding` header of the request contains `gzip`. `fetch` sends this header and decompresses the response.
+
 **Why this is not a remote function.** The web interface uses only SvelteKit remote functions. This API is an exception, because its client is a program with a host token, not a browser. The WebSocket server (`src/lib/server/ws_server.ts`) serves it on the same port as `/tim-runner`, so a runner machine needs only one URL and one token. A host token does not open other paths. Do not use this API from the web interface.
+
+### Plan data
+
+A host can get a copy of the plan data of the server with two actions. No `tim` command uses them yet. The actions only read. `src/tim/plan_server/api_schema.ts` has all fields of the requests and responses.
+
+1. `plan-manifest` finds the changes. The host sends its tracked projects, each with the project version of its last complete refresh (`knownVersion`), or `null`.
+2. `plan-snapshots` gets the plans that are new or have a different version, in groups of at most 100.
+
+A host token gives read access to the plan data and the settings of **all** projects. There is no permission for each project, because all hosts belong to one user.
+
+**Tracked projects.** An entry has a `projectUuid` or a `repositoryId`. The response has one result for each entry, in the same order:
+
+| `status`    | Meaning                                                                                                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unchanged` | The project version is equal to `knownVersion`. The result has no settings and no plan list.                                                                                |
+| `changed`   | The result has the new version and the **complete** lists of settings and plans. A setting or a plan that is not in the list is not on the server.                          |
+| `missing`   | The server does not have the project: it was deleted or never existed. This is not an error, and the other entries get their normal results. The server creates no project. |
+
+**Project metadata.** `projects` has the metadata of the projects and their location on this host. It contains each `created` project, also when it is archived (with `archivedAt`). It contains a discovered project only when the host tracks it (with `origin: 'discovered'`). An archived or discovered project that the host tracks gets a normal result.
+
+**Versions.** The server calculates the versions for each request. It stores no change log.
+
+- Compare versions only for equality. Do not read their content.
+- The version of a plan changes when the plan, its follow-up items, its dependencies, its tags, or its artifacts change.
+- The version of a project changes when its metadata, a setting, or the version of a plan changes. The location is not part of it.
+- Store the plan version from the `plan-snapshots` response, not the version from the manifest. The plan can change between the two requests.
+
+**Missing plans.** `missingPlanUuids` has the requested plans that the project does not have now, for example because a plan was deleted after the manifest. When the project was deleted, it has all requested plans. This is not an error. The next manifest gives the correct state.
+
+**API version.** The host and the server must have the same `PLAN_API_VERSION`. The server checks `apiVersion` before the other fields. It refuses a different version with the status 400, and the message names the machine on which you must update tim. Increase the constant for each change of a request, a response, or a snapshot. The constant is also part of all versions, so each host then gets all its tracked plans again.
 
 ## Fatal errors
 
@@ -639,5 +673,6 @@ sudo loginctl enable-linger "$USER"
 - Result commands: `src/tim/runner/result_command_handler.ts` (runner), `src/lib/server/scheduled_task_remote_command.ts` and `remote_result_command.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
+- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`)
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

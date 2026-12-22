@@ -1077,7 +1077,8 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
     }
 
     // Direct SQL: no operation moves a task. Without a shadow file, the plan file still decides
-    // the task order, so write only task_index after the operations were applied.
+    // the task order, so write task_index after the operations were applied. The new revision
+    // shows readers of the plan data that the plan changed. The caller sets updated_at.
     db.transaction(() => {
       for (const taskUuid of desiredTaskUuids) {
         db.prepare('UPDATE plan_task SET task_index = -task_index - 1 WHERE uuid = ?').run(
@@ -1087,6 +1088,7 @@ function alignTaskOrderWithMaterializedFileLocalOnly(
       desiredTaskUuids.forEach((taskUuid, index) => {
         db.prepare('UPDATE plan_task SET task_index = ? WHERE uuid = ?').run(index, taskUuid);
       });
+      db.prepare('UPDATE plan SET revision = revision + 1 WHERE uuid = ?').run(planUuid);
     })();
     return true;
   }

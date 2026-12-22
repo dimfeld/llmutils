@@ -61,7 +61,8 @@ import { createBatchEnvelope } from './types.js';
  *   updatePlanBaseTrackingLocalOnly in src/tim/plans.ts and src/tim/plan_materialize.ts: the
  *   machine-local columns base_commit and base_change_id.
  * - alignTaskOrderWithMaterializedFileLocalOnly in src/tim/plan_materialize.ts: the task order
- *   of a plan file that has no shadow file. There is no operation that moves a task.
+ *   and the plan revision, for a plan file that has no shadow file. There is no operation that
+ *   moves a task.
  * - syncMaterializedPlan and syncMaterializedPlanFromDbBaseline in src/tim/plan_materialize.ts:
  *   updated_at, for the preserveUpdatedAt option.
  * - removeUuidlessLegacyPlanRows in src/tim/commands/import/import_helpers.ts: old rows with

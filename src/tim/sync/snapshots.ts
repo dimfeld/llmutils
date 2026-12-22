@@ -146,7 +146,7 @@ export type EntitySnapshot =
   | NeverExistedSnapshot
   | ProjectSettingSnapshot;
 
-const ProjectSnapshotSchema = z.object({
+export const ProjectSnapshotSchema = z.object({
   type: z.literal('project'),
   project: z.object({
     uuid: z.string(),
@@ -162,7 +162,7 @@ const ProjectSnapshotSchema = z.object({
   }),
 }) satisfies z.ZodType<ProjectSnapshot>;
 
-const PlanSnapshotSchema = z.object({
+export const PlanSnapshotSchema = z.object({
   type: z.literal('plan'),
   projectUuid: z.string(),
   plan: z.object({
@@ -275,7 +275,7 @@ const ProjectSettingDeleteSnapshotSchema = z.object({
   deleted: z.literal(true),
 });
 
-const ProjectSettingSetSnapshotSchema = z.object({
+export const ProjectSettingSetSnapshotSchema = z.object({
   type: z.literal('project_setting'),
   projectUuid: z.string(),
   setting: z.string(),

@@ -893,6 +893,7 @@ Do not use `TIM_WS_BEARER_TOKEN` for this server. It sets a token on the embedde
 - With a bearer header, `RunnerHub.authenticateToken()` hashes the token and finds the host by `token_hash`. The server upgrades the request also for an unknown or revoked token. The runner cannot read the HTTP status of a failed upgrade, so the hub sends a typed `error` message (`unauthorized` or `revoked`) and closes with code 4001. A revoked attempt is recorded as the last error of the host.
 - `/tim-runner/api/*` uses the same host-token check, but it answers with an HTTP status: 401 for an unknown token and 403 for a revoked token. It is a machine API for the CLI on a runner machine and an allowed exception to the rule that the web interface uses only remote functions (see [Runner HTTP API and CLI](runner.md#runner-http-api-and-cli)).
 - A host token gives no access to the other paths. Those paths still use the general check.
+- Through the runner HTTP API, a host token can read the plan data and the settings of all projects (see [Plan data](runner.md#plan-data)).
 - The database stores only the SHA-256 hash of a host token (`host.token_hash`, see [Hosts](database.md#hosts)). The token is shown one time, when the host is registered.
 
 The protocol and the close codes are in `src/tim/runner/protocol.ts` and [docs/runner.md](runner.md).

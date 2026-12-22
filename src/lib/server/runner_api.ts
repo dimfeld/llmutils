@@ -5,7 +5,7 @@
 // uses. Thus it is an allowed exception to the "remote functions only" rule. See `docs/runner.md`.
 
 import type { Database } from 'bun:sqlite';
-import type * as z from 'zod/v4';
+import * as z from 'zod/v4';
 
 import type { TimConfig } from '$tim/configSchema.js';
 import { getHost, recordHostError, type HostRow } from '$tim/db/host.js';
@@ -15,6 +15,11 @@ import {
   setProjectHostLocation,
 } from '$tim/db/project_host_location.js';
 import { listProjects, type Project } from '$tim/db/project.js';
+import {
+  PLAN_API_VERSION,
+  planManifestRequestSchema,
+  planSnapshotsRequestSchema,
+} from '$tim/plan_server/api_schema.js';
 import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
 import type { HostPolicy } from '$tim/projects/host_policy.js';
 import { resolveProjectReference } from '$tim/projects/project_management.js';
@@ -38,6 +43,7 @@ import { getBearerToken } from '../../webhooks/security.js';
 import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
 import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
 import type { RunnerHub } from './runner_hub.js';
+import { getPlanManifest, getPlanSnapshots } from './runner_plan_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -58,7 +64,7 @@ export class RunnerApiError extends Error {
   }
 }
 
-interface RunnerApiContext extends RunnerApiDeps {
+export interface RunnerApiContext extends RunnerApiDeps {
   /** The host of the token. A request can never name a host. */
   host: HostRow;
 }
@@ -82,11 +88,42 @@ function defineAction<T>(
   };
 }
 
+const planApiVersionSchema = z.object({ apiVersion: z.int() });
+
+/**
+ * An action of the plan API. It checks the version before the other fields, because the body of a
+ * different version can have a different shape. The normal validation refuses an invalid version.
+ */
+function definePlanAction<T>(
+  schema: z.ZodType<T>,
+  run: (context: RunnerApiContext, body: T) => object | Promise<object>
+): RunnerApiAction {
+  const action = defineAction(schema, run);
+  return (context, body) => {
+    const versioned = planApiVersionSchema.safeParse(body);
+    if (versioned.success && versioned.data.apiVersion !== PLAN_API_VERSION) {
+      const { apiVersion } = versioned.data;
+      const machine =
+        apiVersion < PLAN_API_VERSION ? `on host ${context.host.name}` : 'on the server';
+      throw new RunnerApiError(
+        400,
+        `The plan API versions are different: the host has version ${apiVersion}, and the server has version ${PLAN_API_VERSION}. Update tim ${machine}.`
+      );
+    }
+    return action(context, body);
+  };
+}
+
 const actions = new Map<string, RunnerApiAction>([
   ['projects', defineAction(projectsRequestSchema, listServerProjects)],
   ['project-location', defineAction(projectLocationRequestSchema, setLocation)],
   ['project-create', defineAction(projectCreateRequestSchema, checkOrCreateProject)],
+  ['plan-manifest', definePlanAction(planManifestRequestSchema, getPlanManifest)],
+  ['plan-snapshots', definePlanAction(planSnapshotsRequestSchema, getPlanSnapshots)],
 ]);
+
+/** Longer response texts are compressed, if the client accepts gzip. */
+const GZIP_MIN_LENGTH = 16 * 1024;
 
 export async function handleRunnerApiRequest(
   request: Request,
@@ -108,7 +145,7 @@ export async function handleRunnerApiRequest(
     } catch {
       throw new RunnerApiError(400, 'The request body is not valid JSON.');
     }
-    return Response.json(await action({ ...deps, host }, body));
+    return successResponse(request, await action({ ...deps, host }, body));
   } catch (err) {
     if (err instanceof RunnerApiError) return errorResponse(err.status, err.message);
     if (err instanceof ProjectHostSetupError) return errorResponse(400, err.message);
@@ -118,6 +155,21 @@ export async function handleRunnerApiRequest(
     console.error('[runner_api] A request failed', err);
     return errorResponse(500, 'The server had an internal error. See the server log.');
   }
+}
+
+function successResponse(request: Request, body: object): Response {
+  const text = JSON.stringify(body);
+  const acceptsGzip = request.headers.get('Accept-Encoding')?.includes('gzip') ?? false;
+  if (text.length <= GZIP_MIN_LENGTH || !acceptsGzip) {
+    return new Response(text, { headers: { 'Content-Type': 'application/json' } });
+  }
+  return new Response(Bun.gzipSync(text), {
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Encoding': 'gzip',
+      Vary: 'Accept-Encoding',
+    },
+  });
 }
 
 function errorResponse(

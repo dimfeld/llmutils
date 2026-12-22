@@ -1038,9 +1038,24 @@ Details
     editedPlan.tasks = [editedPlan.tasks[1], editedPlan.tasks[0]];
     await writePlanFile(planPath, editedPlan, { skipDb: true });
 
-    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG });
+    const planUuid = '33333333-3333-4333-8333-333333333333';
+    const preserveUpdatedAt = '2024-02-01T00:00:00.000Z';
+    const previousRevision = getPlanByUuid(db, planUuid)!.revision;
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG, preserveUpdatedAt });
+    expect(getPlanByUuid(db, planUuid)).toMatchObject({
+      revision: previousRevision + 1,
+      updated_at: preserveUpdatedAt,
+    });
 
-    const savedTasks = getPlanTasksByUuid(db, '33333333-3333-4333-8333-333333333333');
+    // The order is now correct, so a second sync without a shadow file changes nothing.
+    await fs.unlink(getShadowPlanPath(repoDir, 3));
+    await syncMaterializedPlan(3, repoDir, { config: NODE_CONFIG, preserveUpdatedAt });
+    expect(getPlanByUuid(db, planUuid)).toMatchObject({
+      revision: previousRevision + 1,
+      updated_at: preserveUpdatedAt,
+    });
+
+    const savedTasks = getPlanTasksByUuid(db, planUuid);
     expect(savedTasks.map((task) => task.uuid)).toEqual(editedPlan.tasks.map((task) => task.uuid));
     expect(savedTasks.map((task) => task.task_index)).toEqual([0, 1]);
 

@@ -56,10 +56,12 @@ The log keeps operations for seven days, so a replay is only possible in this ti
 
 These places change plan state without an operation. Do not add more. The comment at the top of `src/tim/sync/write_router.ts` has the same list.
 
+A direct SQL change of data that is in a plan snapshot must also change `plan.revision` or `plan.updated_at`. The version tokens of the [plan API](runner.md#plan-data) depend on these two columns. Without a new value, a remote host does not find the change.
+
 | Code                                                                                                                                                   | Change                                   | Reason                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------- |
 | `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`          | Operations do not carry these columns.      |
-| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order                               | No operation moves a task.                  |
+| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order and plan revision             | No operation moves a task.                  |
 | `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                             | The `preserveUpdatedAt` option.             |
 | `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID | It is the precondition of the import batch. |
 | `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                            | An operation needs a UUID.                  |
@@ -125,6 +127,10 @@ to that plan fails.
 replaces the local value, so an optional field that is absent would silently
 clear it. `structuralReviewAt` is optional in the snapshot for historical
 reasons; do not copy that part of the example.
+
+**Increase `PLAN_API_VERSION`** in `src/tim/plan_server/api_schema.ts` for a new
+snapshot field. Remote hosts then get all their tracked plans again, with the
+new field.
 
 ## Apply
 
@@ -241,6 +247,7 @@ The web server deletes the rows that are older than seven days (`OPERATION_LOG_R
 - The merge of a project snapshot replaces the UUID of a local project that has the same repository ID. The local paths of the project stay. An operation cannot do this (see "Apply").
 - The merge does not refresh materialized plan files. It returns the UUIDs of the plans that can have changes, so that the caller can do this.
 - Deletion operations need a deleted/never-existed snapshot path.
+- The [plan API](runner.md#plan-data) sends project, plan, and project setting snapshots to remote hosts. For each change of these snapshots, increase `PLAN_API_VERSION` in `src/tim/plan_server/api_schema.ts`. The server then refuses a host with a different version, and each host gets all its tracked plans again after the update.
 
 ## Tests To Add
 
