@@ -10,7 +10,8 @@ import { getOrCreateProject } from '../db/project.js';
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '../db/pr_status.js';
 import { createReview, getReviewIssues, insertReviewIssues } from '../db/review.js';
-import { listReviewGuideIssuesForTarget, resolveReviewGuideTarget } from './review_guide_manage.js';
+import { lookupReviewGuide } from '../review_guides/lookup.js';
+import { formatReviewGuideIssues } from './review_guide_manage.js';
 
 const PLAN_UUID = '11111111-1111-4111-8111-111111111111';
 const PR_URL = 'https://github.com/example/repo/pull/5';
@@ -60,7 +61,7 @@ describe('review guide issue management', () => {
     return { prStatusId: pr.status.id };
   }
 
-  test('lists issues from the latest linked PR review when resolving by plan ID', async () => {
+  test('lists issues from the latest linked PR review when resolving by plan ID', () => {
     const { prStatusId } = seedLinkedPlanAndPr();
     const planReview = createReview(db, {
       projectId,
@@ -102,8 +103,8 @@ describe('review guide issue management', () => {
       ],
     });
 
-    const target = await resolveReviewGuideTarget(db, projectId, '123', tempDir);
-    const output = listReviewGuideIssuesForTarget(db, target, {});
+    const lookup = lookupReviewGuide(db, { projectId, planId: 123 }, 'guide');
+    const output = formatReviewGuideIssues(lookup, {});
 
     expect(output).toContain('plan 123: Review guide management');
     expect(output).toContain(`Review #${prReview.id}: 1 unresolved / 1 total issue(s)`);
@@ -113,7 +114,7 @@ describe('review guide issue management', () => {
     expect(output).not.toContain('Older plan issue');
   });
 
-  test('resolves a branch to its linked plan and PR review history', async () => {
+  test('resolves a branch to its linked plan and PR review history', () => {
     const { prStatusId } = seedLinkedPlanAndPr();
     const review = createReview(db, {
       projectId,
@@ -135,20 +136,19 @@ describe('review guide issue management', () => {
       ],
     });
 
-    const target = await resolveReviewGuideTarget(
+    const lookup = lookupReviewGuide(
       db,
-      projectId,
-      'feature/review-guide-management',
-      tempDir
+      { projectId, branch: 'feature/review-guide-management' },
+      'guide'
     );
-    const output = listReviewGuideIssuesForTarget(db, target, {});
+    const output = formatReviewGuideIssues(lookup, {});
 
     expect(output).toContain('plan 123: Review guide management');
     expect(output).toContain(`Review #${review.id}`);
     expect(output).toContain('Add a regression test.');
   });
 
-  test('omits resolved issues by default and includes them with all option', async () => {
+  test('omits resolved issues by default and includes them with all option', () => {
     seedLinkedPlanAndPr();
     const review = createReview(db, {
       projectId,
@@ -168,10 +168,10 @@ describe('review guide issue management', () => {
       ],
     });
 
-    const target = await resolveReviewGuideTarget(db, projectId, '123', tempDir);
-    expect(listReviewGuideIssuesForTarget(db, target, {})).not.toContain('Already handled.');
+    const lookup = lookupReviewGuide(db, { projectId, planId: 123 }, 'guide');
+    expect(formatReviewGuideIssues(lookup, {})).not.toContain('Already handled.');
 
-    const allOutput = listReviewGuideIssuesForTarget(db, target, { all: true });
+    const allOutput = formatReviewGuideIssues(lookup, { all: true });
     expect(allOutput).toContain(`#${issue.id} [resolved] major/bug`);
     expect(getReviewIssues(db, review.id)[0].resolved).toBe(1);
   });

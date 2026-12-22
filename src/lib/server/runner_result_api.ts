@@ -1,6 +1,9 @@
-// The action `result-write` of the runner HTTP API. A remote host sends its result records with it:
-// records that only one process of the host writes, for example a job or a review guide. See
-// `docs/runner.md`.
+// The actions for results of the runner HTTP API. See `docs/runner.md`.
+//
+// - `result-write`: a remote host sends its result records with it. Only one process of the host
+//   writes such a record, for example a job or a review guide.
+// - `review-list` and `review-issue-resolve`: the review guide commands of a remote host use the
+//   review guides of the server.
 //
 // Use only the `db` of the context here, and never `getDatabase()`.
 
@@ -20,8 +23,19 @@ import type {
   JobResultRecord,
   ResultWriteRequest,
   ResultWriteResponse,
+  ReviewIssueResolveRequest,
+  ReviewIssueResolveResponse,
+  ReviewListRequest,
+  ReviewListResponse,
   ReviewResultRecord,
+  ReviewTarget,
 } from '$tim/plan_server/api_schema.js';
+import {
+  lookupReviewGuide,
+  resolveReviewIssue,
+  ReviewGuideError,
+  type ReviewGuideTarget,
+} from '$tim/review_guides/lookup.js';
 import { enqueueShepherdBotTriggerForRemoteJob } from '$tim/shepherd_bot/triggers.js';
 
 import type { RunnerApiContext } from './runner_api.js';
@@ -145,4 +159,55 @@ function writeReview(
     insertReviewIssues(db, { reviewId: review.id, issues: content.issues });
     replaceReviewFiles(db, review.id, content.files);
   }
+}
+
+const REVIEW_GUIDE_ERROR_STATUS: Record<ReviewGuideError['kind'], number> = {
+  not_found: 404,
+  invalid: 400,
+  conflict: 409,
+};
+
+/** Changes an error of the review guide lookup to a refusal with the same message. */
+function withReviewGuideRefusals<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (err) {
+    if (!(err instanceof ReviewGuideError)) throw err;
+    throw new RunnerApiError(REVIEW_GUIDE_ERROR_STATUS[err.kind], err.message);
+  }
+}
+
+function toLocalTarget({ db }: RunnerApiContext, target: ReviewTarget): ReviewGuideTarget {
+  const { projectUuid } = target;
+  const project = projectUuid === undefined ? null : getProjectByUuid(db, projectUuid);
+  if ('prUrl' in target) return { prUrl: target.prUrl, projectId: project?.id };
+  if (!project) throw new RunnerApiError(404, `Project ${projectUuid} is not on the server.`);
+  return 'planId' in target
+    ? { projectId: project.id, planId: target.planId }
+    : { projectId: project.id, branch: target.branch };
+}
+
+export function getReviewGuide(
+  context: RunnerApiContext,
+  { target, selection }: ReviewListRequest
+): ReviewListResponse {
+  return withReviewGuideRefusals(() => ({
+    ok: true,
+    result: lookupReviewGuide(context.db, toLocalTarget(context, target), selection),
+  }));
+}
+
+/** A repeated request changes nothing. */
+export function setReviewIssueResolved(
+  context: RunnerApiContext,
+  { issueId, resolved, target }: ReviewIssueResolveRequest
+): ReviewIssueResolveResponse {
+  return withReviewGuideRefusals(() => ({
+    ok: true,
+    issue: resolveReviewIssue(context.db, {
+      issueId,
+      resolved,
+      target: target && toLocalTarget(context, target),
+    }),
+  }));
 }

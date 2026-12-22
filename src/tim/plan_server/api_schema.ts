@@ -1,7 +1,7 @@
 // The requests and answers of the plan actions of the runner HTTP API
-// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`, and
-// `result-write`). The server and the CLI on a remote host both use this module, so it must use
-// relative imports only.
+// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`,
+// `result-write`, `review-list`, and `review-issue-resolve`). The server and the CLI on a remote host
+// both use this module, so it must use relative imports only.
 
 import * as z from 'zod/v4';
 
@@ -17,6 +17,7 @@ import {
 } from '../db/review.js';
 import { REVIEW_FILE_KINDS } from '../db/review_file.js';
 import { planTimestampSchema } from '../planSchema.js';
+import { REVIEW_GUIDE_SELECTIONS, type ReviewGuideLookup } from '../review_guides/lookup.js';
 import { RUNNER_API_PATH_PREFIX } from '../runner/protocol.js';
 import { syncWriteErrorDataSchema } from '../sync/errors.js';
 import {
@@ -31,7 +32,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 3;
+export const PLAN_API_VERSION = 4;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -258,6 +259,78 @@ export const resultWriteRequestSchema = z.strictObject({
 
 export const resultWriteResponseSchema = z.object({ ok: z.literal(true) });
 
+/** The server finds the target in its own database, because a host can have no data of the PR. */
+const reviewTargetSchema = z.union(
+  [
+    z.strictObject({
+      /** The canonical URL. */
+      prUrl: z.string().min(1),
+      /** The server ignores a project that it does not have. */
+      projectUuid: z.string().min(1).optional(),
+    }),
+    z.strictObject({ projectUuid: z.string().min(1), planId: z.int().positive() }),
+    z.strictObject({ projectUuid: z.string().min(1), branch: z.string().min(1) }),
+  ],
+  { error: 'must have prUrl, or projectUuid with either planId or branch' }
+);
+
+export const reviewListRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  target: reviewTargetSchema,
+  selection: z.enum(REVIEW_GUIDE_SELECTIONS),
+});
+
+/** The names of the issue fields are those of the database, so that the commands need one format. */
+const reviewGuideLookupSchema: z.ZodType<ReviewGuideLookup> = z.object({
+  label: z.string(),
+  title: z.string(),
+  linkedSummary: z.string(),
+  review: z
+    .object({
+      id: z.int(),
+      reviewGuide: z.string().nullable(),
+      issueCount: z.int(),
+      unresolvedCount: z.int(),
+    })
+    .nullable(),
+  issues: z.array(
+    z.object({
+      id: z.int(),
+      severity: z.enum(REVIEW_SEVERITIES),
+      category: z.enum(REVIEW_CATEGORIES),
+      content: z.string(),
+      file: z.string().nullable(),
+      line: z.string().nullable(),
+      start_line: z.string().nullable(),
+      suggestion: z.string().nullable(),
+      source: z.enum(REVIEW_ISSUE_SOURCES).nullable(),
+      resolved: z.literal([0, 1]),
+    })
+  ),
+  changedPaths: z.array(z.string()),
+});
+
+/** `review` in the result is null when the target has no review. This is not an error. */
+export const reviewListResponseSchema = z.object({
+  ok: z.literal(true),
+  result: reviewGuideLookupSchema,
+});
+
+export const reviewIssueResolveRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  /** The integer ID on the server. The web interface shows the same ID. */
+  issueId: z.int().positive(),
+  resolved: z.boolean(),
+  /** When present, the issue must be in the latest guide of this target. */
+  target: reviewTargetSchema.optional(),
+});
+
+/** The new state of the issue. */
+export const reviewIssueResolveResponseSchema = z.object({
+  ok: z.literal(true),
+  issue: z.object({ id: z.int(), resolved: z.literal([0, 1]) }),
+});
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -277,3 +350,8 @@ export type ReviewResultRecord = z.infer<typeof reviewResultRecordSchema>;
 export type ResultRecord = z.infer<typeof resultRecordSchema>;
 export type ResultWriteRequest = z.infer<typeof resultWriteRequestSchema>;
 export type ResultWriteResponse = z.infer<typeof resultWriteResponseSchema>;
+export type ReviewTarget = z.infer<typeof reviewTargetSchema>;
+export type ReviewListRequest = z.infer<typeof reviewListRequestSchema>;
+export type ReviewListResponse = z.infer<typeof reviewListResponseSchema>;
+export type ReviewIssueResolveRequest = z.infer<typeof reviewIssueResolveRequestSchema>;
+export type ReviewIssueResolveResponse = z.infer<typeof reviewIssueResolveResponseSchema>;

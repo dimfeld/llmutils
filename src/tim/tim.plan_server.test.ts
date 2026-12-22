@@ -20,6 +20,7 @@ import { getPlanCopyProject } from './db/plan_copy.js';
 import { setProjectHostLocation } from './db/project_host_location.js';
 import { listProjects, type Project } from './db/project.js';
 import { getProjectSetting, setProjectSetting } from './db/project_settings.js';
+import { createReview, getReviewIssueById, insertReviewIssues } from './db/review.js';
 import { activatePlanServer, stopBackgroundRefresh } from './plan_server/activation.js';
 import { getPlanServer } from './plan_server/mode.js';
 import { program } from './tim.js';
@@ -263,6 +264,35 @@ describe('tim commands on a remote host', () => {
         .map(({ uuid }) => uuid)
         .sort()
     ).toEqual([project.uuid, notes.uuid].sort());
+  });
+
+  test('the review guide commands use the server, and stop without it', async () => {
+    const prUrl = 'https://github.com/acme/app/pull/7';
+    const review = createReview(server.db, {
+      projectId: project.id,
+      prUrl,
+      reviewGuide: '# Server guide',
+      status: 'complete',
+    });
+    const [issue] = insertReviewIssues(server.db, {
+      reviewId: review.id,
+      issues: [{ severity: 'major', category: 'bug', content: 'Server issue' }],
+    });
+
+    expect(await tim('review-guide', 'list-issues', prUrl)).toContain(`#${issue.id} [open]`);
+    await tim('review-guide', 'diffview', prUrl);
+    await tim('pr', 'review-guide', 'materialize', prUrl);
+    expect(await fs.readFile('review-guide.json', 'utf8')).toContain('Server guide');
+    expect(await fs.readFile('.tim/reviews/review-issues.md', 'utf8')).toContain('Server issue');
+    await tim('review-guide', 'resolve-issue', String(issue.id), prUrl);
+    expect(getReviewIssueById(server.db, issue.id)?.resolved).toBe(1);
+
+    server.stopServer();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(tim('review-guide', 'list-issues', prUrl)).rejects.toThrow('exit 1');
+    expect(consoleError.mock.calls.join('\n')).toContain(
+      `Cannot reach the tim server at ${server.runner.serverUrl.replace('ws:', 'http:')}`
+    );
   });
 
   test('stdout has only valid JSON, with a current and with an old copy', async () => {

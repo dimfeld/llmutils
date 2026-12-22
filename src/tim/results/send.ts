@@ -126,6 +126,13 @@ function warnOnce(state: SendState, key: string, message: string): void {
   warn(message);
 }
 
+/** For a command that waited for a send, but some results are still pending. */
+export function warnAboutUnsentResults(reason = ''): void {
+  warn(
+    `The tim server does not have all results of this machine${reason}. They are saved on this machine, and tim sends them later: with the next tim command, or with \`tim runner\`.`
+  );
+}
+
 /**
  * Sends the pending results to the server, and waits for the end. It does nothing on a machine that
  * is not a remote host. An unavailable server or a refused record is not an error: see the summary.

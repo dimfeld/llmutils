@@ -58,8 +58,6 @@ vi.mock('../db/database.js', () => ({
 vi.mock('../db/review.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../db/review.js')>()),
   createReview: vi.fn(),
-  getLatestReviewByPrUrl: vi.fn(),
-  getReviewIssues: vi.fn(),
   insertReviewIssues: vi.fn(),
   updateReview: vi.fn(),
 }));
@@ -139,25 +137,12 @@ vi.mock('../lifecycle.js', () => ({
   },
 }));
 
-import {
-  getGitInfoExcludePath,
-  getMergeBase,
-  getGitRoot,
-  getTrunkBranch,
-  getUsingJj,
-  isIgnoredByGitSharedExcludes,
-} from '../../common/git.js';
+import { getMergeBase, getGitRoot, getTrunkBranch, getUsingJj } from '../../common/git.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import {
-  createReview,
-  getLatestReviewByPrUrl,
-  getReviewIssues,
-  insertReviewIssues,
-  updateReview,
-} from '../db/review.js';
+import { createReview, insertReviewIssues, updateReview } from '../db/review.js';
 import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
 import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { buildExecutorAndLog } from '../executors/index.js';
@@ -169,23 +154,18 @@ import { WorkspaceLock } from '../workspace/workspace_lock.js';
 import {
   buildReviewGuideDiffCatalog,
   expandReviewGuideDiffReferences,
-  handleMaterializeCommand,
   handleReviewGuideCommand,
   parseLineRange,
 } from './review_pr.js';
 
-const mockGetGitInfoExcludePath = vi.mocked(getGitInfoExcludePath);
 const mockGetMergeBase = vi.mocked(getMergeBase);
 const mockGetGitRoot = vi.mocked(getGitRoot);
 const mockGetTrunkBranch = vi.mocked(getTrunkBranch);
 const mockGetUsingJj = vi.mocked(getUsingJj);
-const mockIsIgnoredByGitSharedExcludes = vi.mocked(isIgnoredByGitSharedExcludes);
 const mockLoadEffectiveConfig = vi.mocked(loadEffectiveConfig);
 const mockIsTunnelActive = vi.mocked(isTunnelActive);
 const mockGetDatabase = vi.mocked(getDatabase);
 const mockCreateReview = vi.mocked(createReview);
-const mockGetLatestReviewByPrUrl = vi.mocked(getLatestReviewByPrUrl);
-const mockGetReviewIssues = vi.mocked(getReviewIssues);
 const mockInsertReviewIssues = vi.mocked(insertReviewIssues);
 const mockUpdateReview = vi.mocked(updateReview);
 const mockGetLinkedPlansByPrUrl = vi.mocked(getLinkedPlansByPrUrl);
@@ -2689,56 +2669,5 @@ describe('review_pr command', () => {
 
     expect(workspaceManagerMocks.resetReusedWorkspaceToRemote).not.toHaveBeenCalled();
     expect(mockCheckoutPrBranch).toHaveBeenCalled();
-  });
-
-  test('materialize writes guide and issues markdown and updates git exclude', async () => {
-    const infoExcludePath = path.join(tempDir, '.git', 'info', 'exclude');
-    await fs.mkdir(path.dirname(infoExcludePath), { recursive: true });
-    await fs.writeFile(infoExcludePath, '', 'utf8');
-
-    mockGetLatestReviewByPrUrl.mockReturnValue({
-      id: 77,
-      review_guide: '# Stored Guide\n\nSome content',
-    } as any);
-    mockGetReviewIssues.mockReturnValue([
-      {
-        severity: 'major',
-        category: 'bug',
-        content: 'Issue one',
-        file: 'src/a.ts',
-        line: '10',
-        start_line: null,
-        suggestion: 'Fix it',
-        source: 'claude-code',
-        resolved: 0,
-      },
-    ] as any);
-    mockGetGitInfoExcludePath.mockResolvedValue(infoExcludePath);
-    mockIsIgnoredByGitSharedExcludes.mockResolvedValue(false);
-
-    await handleMaterializeCommand('42', {}, makeCommand());
-
-    const guideOut = await fs.readFile(
-      path.join(tempDir, '.tim', 'reviews', 'review-guide.md'),
-      'utf8'
-    );
-    const issuesOut = await fs.readFile(
-      path.join(tempDir, '.tim', 'reviews', 'review-issues.md'),
-      'utf8'
-    );
-    const excludeOut = await fs.readFile(infoExcludePath, 'utf8');
-
-    expect(guideOut).toContain('# Stored Guide');
-    expect(issuesOut).toContain('## Major (1)');
-    expect(issuesOut).toContain('Issue one');
-    expect(excludeOut).toContain('.tim/reviews');
-  });
-
-  test('materialize errors when no review exists', async () => {
-    mockGetLatestReviewByPrUrl.mockReturnValue(null);
-
-    await expect(handleMaterializeCommand('42', {}, makeCommand())).rejects.toThrow(
-      'No completed review found'
-    );
   });
 });

@@ -8,6 +8,7 @@ import type * as z from 'zod/v4';
 import { ArtifactVerificationError } from '../artifacts/errors.js';
 import { writeVerifiedArtifactFile } from '../artifacts/storage.js';
 import type { PlanArtifact } from '../artifacts/types.js';
+import type { ReviewGuideLookup, ReviewIssueState } from '../review_guides/lookup.js';
 import type { CompleteRunnerConfig } from '../runner/config.js';
 import {
   postRunnerApi,
@@ -30,6 +31,8 @@ import {
   planWriteResponseSchema,
   reservePlanIdsResponseSchema,
   resultWriteResponseSchema,
+  reviewIssueResolveResponseSchema,
+  reviewListResponseSchema,
   type PlanManifestRequest,
   type PlanManifestResponse,
   type PlanSnapshotsRequest,
@@ -39,6 +42,8 @@ import {
   type ReservePlanIdsRequest,
   type ReservePlanIdsResponse,
   type ResultRecord,
+  type ReviewIssueResolveRequest,
+  type ReviewListRequest,
 } from './api_schema.js';
 
 const UNAVAILABLE_STATUSES = [502, 503, 504];
@@ -182,6 +187,18 @@ export interface PlanServerClient {
    * server finds the record by its UUID, so a repeated request is harmless.
    */
   writeResult: (record: ResultRecord, options?: ResultWriteOptions) => Promise<void>;
+  /** Finds a review of the server. The IDs in the answer are those of the server. */
+  getReviewGuide: (
+    request: Omit<ReviewListRequest, 'apiVersion'>,
+    options?: PlanServerRequestOptions
+  ) => Promise<ReviewGuideLookup>;
+  /**
+   * Resolves an issue of the server, and tries again when the server is not available. The request
+   * has the definite new state, so a repeated request is harmless.
+   */
+  resolveReviewIssue: (
+    request: Omit<ReviewIssueResolveRequest, 'apiVersion'>
+  ) => Promise<ReviewIssueState>;
   /**
    * Sends the file of an artifact to the server, and tries again when the server is not available.
    * Do this before the attach operation. A repeated upload replaces the file with the same content.
@@ -212,19 +229,29 @@ function parseRefusal(text: string): string | undefined {
 }
 
 /** Adds the result of a failed write to the message of its last error. */
-function describeWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknown {
+function addWriteResult(
+  err: unknown,
+  mayHaveBeenSaved: boolean,
+  results: { saved: string; notSaved: string }
+): unknown {
   const isUnavailable = err instanceof PlanServerUnavailableError;
   if (!isUnavailable && !(err instanceof PlanServerRefusedError)) return err;
   // The server refused the last attempt, and no earlier attempt can have saved the change.
   if (!isUnavailable && !mayHaveBeenSaved) return err;
 
-  const result = mayHaveBeenSaved
-    ? 'The server can have saved the change. The local copy did not change. Check the plan on the server before you try again.'
-    : 'The change was not saved, and the local copy did not change.';
+  const result = mayHaveBeenSaved ? results.saved : results.notSaved;
   const message = `${err.message.replace(/\.$/, '')}. ${result}`;
   return isUnavailable
     ? new PlanServerUnavailableError(message, { cause: err, mayHaveBeenSaved })
     : new PlanServerRefusedError(err.status, message);
+}
+
+function describeWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknown {
+  return addWriteResult(err, mayHaveBeenSaved, {
+    saved:
+      'The server can have saved the change. The local copy did not change. Check the plan on the server before you try again.',
+    notSaved: 'The change was not saved, and the local copy did not change.',
+  });
 }
 
 /** A failed reservation never changes a plan, also when the server reserved the IDs. */
@@ -513,6 +540,22 @@ export function createPlanServerClient(
         options
       );
     },
+    getReviewGuide: async (request, requestOptions) =>
+      (await post('review-list', () => request, reviewListResponseSchema, requestOptions)).data
+        .result,
+    resolveReviewIssue: async (request) =>
+      (
+        await postWrite(
+          'review-issue-resolve',
+          () => request,
+          reviewIssueResolveResponseSchema,
+          (err, mayHaveBeenSaved) =>
+            addWriteResult(err, mayHaveBeenSaved, {
+              saved: `The server can have saved the change of review issue ${request.issueId}. You can safely run the command again.`,
+              notSaved: `The change of review issue ${request.issueId} was not saved.`,
+            })
+        )
+      ).data.issue,
     uploadArtifact: async (upload) => {
       await withRetry(() => uploadOnce(upload), transferRetry);
     },

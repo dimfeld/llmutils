@@ -16,12 +16,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { log, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import {
-  createReview,
-  getLatestReviewByPrUrl,
-  getReviewIssues,
-  type ReviewIssueRow,
-} from '../db/review.js';
+import { createReview, type ReviewIssueRow } from '../db/review.js';
 import { getLinkedPlansByPrUrl } from '../db/pr_status.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import { MATERIALIZED_DIR, materializeRelatedPlans } from '../plan_materialize.js';
@@ -37,6 +32,9 @@ import {
   runReviewGuideWorkflow,
 } from './review_workflow.js';
 export { buildReviewGuideDiffCatalog, expandReviewGuideDiffReferences } from './review_workflow.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import type { ReviewGuideIssue } from '../review_guides/lookup.js';
+import { getReviewGuide } from '../review_guides/source.js';
 import { sendResultsInBackground } from '../results/send.js';
 import { resolveReviewExecutorSelection } from '../review_runner.js';
 import { gatherPrContext, checkoutPrBranch, resolvePrUrl } from '../utils/pr_context_gathering.js';
@@ -264,7 +262,7 @@ function formatIssueLocation(issue: Pick<ReviewIssueRow, 'file' | 'line' | 'star
   return issue.file;
 }
 
-export function formatReviewIssuesMarkdown(issues: ReviewIssueRow[]): string {
+export function formatReviewIssuesMarkdown(issues: ReviewGuideIssue[]): string {
   const sections: string[] = ['# Review Issues', ''];
 
   for (const severity of SEVERITY_ORDER) {
@@ -484,17 +482,21 @@ export async function handleMaterializeCommand(
     prUrlOrNumber: prArg,
     cwd: process.cwd(),
   });
-  const { repoRoot, projectId } = await resolveProjectContextForRepo(db, process.cwd(), {
-    create: { origin: 'discovered' },
-  });
-  const review = getLatestReviewByPrUrl(db, canonicalPrUrl, { projectId, status: 'complete' });
+  // On a remote host, the review comes from the server, so this needs no local project.
+  const { repoRoot, projectId } = getPlanServer(db)
+    ? await resolveProjectContextForRepo(db, process.cwd())
+    : await resolveProjectContextForRepo(db, process.cwd(), { create: { origin: 'discovered' } });
+  const { review, issues } = await getReviewGuide(
+    db,
+    { prUrl: canonicalPrUrl, projectId },
+    'complete'
+  );
   if (!review) {
     throw new Error(
       `No completed review found for ${canonicalPrUrl}. Run 'tim pr review-guide ${prArg}' first.`
     );
   }
 
-  const issues = getReviewIssues(db, review.id);
   const reviewsDir = path.join(repoRoot, MATERIALIZED_REVIEWS_DIR);
   await fs.mkdir(reviewsDir, { recursive: true });
   await ensureReviewsDirExcluded(repoRoot);
@@ -502,8 +504,8 @@ export async function handleMaterializeCommand(
   const guidePath = path.join(reviewsDir, REVIEW_GUIDE_FILENAME);
   const issuesPath = path.join(reviewsDir, 'review-issues.md');
 
-  const guideContent = review.review_guide?.trim().length
-    ? review.review_guide
+  const guideContent = review.reviewGuide?.trim().length
+    ? review.reviewGuide
     : '# Review Guide\n\nNo review guide was stored for this run.\n';
   await fs.writeFile(guidePath, guideContent, 'utf8');
   await fs.writeFile(issuesPath, formatReviewIssuesMarkdown(issues), 'utf8');

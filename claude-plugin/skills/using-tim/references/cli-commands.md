@@ -400,6 +400,8 @@ tim pr resolve <threadId>
 
 Use these commands when working with stored review guides and their extracted issues. Review guides may be plan-only (`tim review-guide generate`) or PR-based (`tim pr review-guide`), and issue management commands can resolve the current guide from a plan ID, branch name, or PR URL.
 
+On a remote host (a machine that uses a tim server), `list-issues`, `resolve-issue`, and `diffview` use the review guides of the server. The issue IDs are the same as in the web interface, so an ID from the web interface is valid on the host. When the server is not available, these commands stop with an error and change nothing.
+
 ### tim review-guide generate
 
 Generate a plan-only stored review guide.

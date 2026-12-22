@@ -9,7 +9,11 @@ import { getDatabase } from './db/database.js';
 import { getProject } from './db/project.js';
 import { getJobById, markJobFinished, recordJobStart, updateJobFromSessionInfo } from './db/job.js';
 import { getPlanServer } from './plan_server/mode.js';
-import { sendPendingResults, sendResultsInBackground } from './results/send.js';
+import {
+  sendPendingResults,
+  sendResultsInBackground,
+  warnAboutUnsentResults,
+} from './results/send.js';
 import { enqueueShepherdBotTriggerForJob } from './shepherd_bot/triggers.js';
 import { getBinaryRealPath, getBuildSha, getBuildTime } from './build_info.js';
 import { consumeLaunchedProjectRepositoryId } from './session_environment.js';
@@ -308,9 +312,7 @@ async function sendFinalResults(): Promise<void> {
   } catch (err) {
     reason = ` (${err as Error})`;
   }
-  warn(
-    `The tim server does not have all results of this machine${reason}. They are saved on this machine, and tim sends them later: with the next tim command, or with \`tim runner\`.`
-  );
+  warnAboutUnsentResults(reason);
 }
 
 export async function runWithHeadlessAdapterIfEnabled<T>({

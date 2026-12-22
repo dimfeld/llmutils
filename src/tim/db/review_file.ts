@@ -116,6 +116,14 @@ export function deleteOrphanReviewBlobs(db: Database): number {
     .run().changes;
 }
 
+/** The paths of the changed files, in the order of `getReviewFiles()` and without the contents. */
+export function getReviewChangedPaths(db: Database, reviewId: number): string[] {
+  const rows = db
+    .prepare("SELECT path FROM review_file WHERE review_id = ? AND kind = 'changed' ORDER BY id")
+    .all(reviewId) as { path: string }[];
+  return rows.map(({ path }) => path);
+}
+
 export function getReviewFiles(db: Database, reviewId: number): ReviewFileRow[] {
   const rows = db
     .prepare(

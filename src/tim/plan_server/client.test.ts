@@ -10,6 +10,7 @@ import { openDatabase } from '../db/database.js';
 import { revokeHost } from '../db/host.js';
 import { getPlanByUuid, nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject, type Project } from '../db/project.js';
+import { createReview, getReviewIssueById, insertReviewIssues } from '../db/review.js';
 import type { FetchFunction } from '../runner/server_api.js';
 import { SyncWriteConflictError, SyncWriteRejectedError } from '../sync/errors.js';
 import { patchPlanTextOperation } from '../sync/operations.js';
@@ -468,6 +469,52 @@ describe('createPlanServerClient', () => {
       expect(elapsed).toBeGreaterThan(1400);
       expect(elapsed).toBeLessThan(1950);
     });
+  });
+
+  test('a failed resolve names the issue, and says if the change can have been saved', async () => {
+    const review = createReview(db, {
+      projectId: project.id,
+      planUuid: PLAN,
+      reviewGuide: '# Guide',
+      status: 'complete',
+    });
+    const [issue] = insertReviewIssues(db, {
+      reviewId: review.id,
+      issues: [{ severity: 'major', category: 'bug', content: 'Issue' }],
+    });
+    const getResolveError = async (fetchImpl?: FetchFunction): Promise<Error> => {
+      const client = server.createPlanClient('laptop', {
+        fetchImpl,
+        writeRetry: { retryDelaysMs: [] },
+      });
+      return client.resolveReviewIssue({ issueId: issue.id, resolved: true }).then(
+        () => {
+          throw new Error('The request succeeded');
+        },
+        (err: Error) => err
+      );
+    };
+
+    const lost = await getResolveError(async (url, init) => {
+      await fetch(url, init);
+      throw new Error('The socket was closed');
+    });
+    expect(lost).toMatchObject({ name: 'PlanServerUnavailableError', mayHaveBeenSaved: true });
+    expect(lost.message).toMatch(
+      new RegExp(
+        `The server can have saved the change of review issue ${issue.id}\\. You can safely run the command again\\.$`
+      )
+    );
+    expect(getReviewIssueById(db, issue.id)?.resolved).toBe(1);
+
+    const serverUrl = server.url.replace('ws:', 'http:');
+    server.stop();
+    const notSent = await getResolveError();
+    expect(notSent).toMatchObject({ mayHaveBeenSaved: false });
+    expect(notSent.message).toContain(serverUrl);
+    expect(notSent.message).toMatch(
+      new RegExp(`\\. The change of review issue ${issue.id} was not saved\\.$`)
+    );
   });
 
   test('a failed reservation names the server and says that no plan was created', async () => {

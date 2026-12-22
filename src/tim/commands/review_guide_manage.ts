@@ -1,26 +1,18 @@
 import type { Database } from 'bun:sqlite';
-import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_requests.js';
 import { log } from '../../logging.js';
+import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
-import { getPlanByPlanId, type PlanRow } from '../db/plan.js';
-import { getProjectById } from '../db/project.js';
-import {
-  getLinkedPlansByPrUrl,
-  getPrStatusByUrl,
-  getPrStatusForPlan,
-  type LinkedPlanSummary,
-  type PrStatusRow,
-} from '../db/pr_status.js';
-import {
-  getReviewIssueById,
-  getReviewIssues,
-  getReviewsByPlanUuid,
-  getReviewsByPrUrl,
-  updateReviewIssue,
-  type ReviewIssueRow,
-  type ReviewWithIssueCounts,
-} from '../db/review.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { resolveProjectForPlanWrite } from '../plan_server/project.js';
 import { parsePlanIdFromCliArg } from '../plans.js';
+import {
+  getResolvableReviewIssue,
+  noReviewGuideMessage,
+  type ReviewGuideIssue,
+  type ReviewGuideLookup,
+  type ReviewGuideTarget,
+} from '../review_guides/lookup.js';
+import { getReviewGuide, setReviewIssueResolved } from '../review_guides/source.js';
 import { resolvePrUrl } from '../utils/pr_context_gathering.js';
 import { resolveProjectContextForRepo } from './review_workflow.js';
 
@@ -32,41 +24,6 @@ export interface ReviewGuideResolveIssueOptions {
   unresolved?: boolean;
 }
 
-type ResolvedReviewGuideTarget =
-  | {
-      kind: 'plan';
-      label: string;
-      plan: PlanRow;
-      linkedPrUrls: string[];
-      reviews: ReviewWithIssueCounts[];
-    }
-  | {
-      kind: 'pr';
-      label: string;
-      pr: PrStatusRow | null;
-      prUrl: string;
-      linkedPlans: LinkedPlanSummary[];
-      reviews: ReviewWithIssueCounts[];
-    };
-type ResolvedPlanReviewGuideTarget = Extract<ResolvedReviewGuideTarget, { kind: 'plan' }>;
-type ResolvedPrReviewGuideTarget = Extract<ResolvedReviewGuideTarget, { kind: 'pr' }>;
-
-function parseJsonStringArray(value: string | null): string[] {
-  if (!value) {
-    return [];
-  }
-
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter((item): item is string => typeof item === 'string' && item.length > 0);
-  } catch {
-    return [];
-  }
-}
-
 function tryParsePlanId(value: string): number | null {
   try {
     return parsePlanIdFromCliArg(value);
@@ -75,87 +32,39 @@ function tryParsePlanId(value: string): number | null {
   }
 }
 
-function findPlansByBranch(db: Database, projectId: number, branch: string): PlanRow[] {
-  return db
-    .prepare(
-      `
-        SELECT *
-        FROM plan
-        WHERE project_id = ?
-          AND branch = ?
-        ORDER BY updated_at DESC, plan_id DESC, uuid DESC
-      `
-    )
-    .all(projectId, branch) as PlanRow[];
-}
-
-function findPrsByBranch(db: Database, projectId: number, branch: string): PrStatusRow[] {
-  const project = getProjectById(db, projectId);
-  const ownerRepo = project ? parseOwnerRepoFromRepositoryId(project.repository_id) : null;
-  if (!ownerRepo) {
-    return [];
+/**
+ * Makes a target from a PR URL, a plan ID, or a branch. This does only the parts that need the
+ * checkout. The lookup of the target can be on the server.
+ */
+export async function resolveReviewGuideTarget(
+  db: Database,
+  targetArg: string,
+  cwd: string
+): Promise<ReviewGuideTarget> {
+  const context = await resolveProjectContextForRepo(db, cwd);
+  if (/^https?:\/\//.test(targetArg)) {
+    const prUrl = await resolvePrUrl({ db, prUrlOrNumber: targetArg, cwd: context.repoRoot });
+    return { prUrl, projectId: context.projectId };
   }
 
-  return db
-    .prepare(
-      `
-        SELECT *
-        FROM pr_status
-        WHERE owner = ?
-          AND repo = ?
-          AND head_branch = ?
-        ORDER BY updated_at DESC, id DESC
-      `
-    )
-    .all(ownerRepo.owner, ownerRepo.repo, branch) as PrStatusRow[];
+  let { projectId } = context;
+  if (getPlanServer(db)) {
+    // The local project row can be a record that the server does not know. This finds the project of
+    // the server, or throws an error that names the server. On a remote host it creates no project.
+    const identity = await getRepositoryIdentity({ cwd: context.repoRoot, db });
+    projectId = (await resolveProjectForPlanWrite(db, identity)).id;
+  }
+  if (projectId === null) {
+    throw new Error(
+      `No stored review guide found for "${targetArg}": the current repository has no tim project.`
+    );
+  }
+
+  const planId = tryParsePlanId(targetArg);
+  return planId === null ? { projectId, branch: targetArg } : { projectId, planId };
 }
 
-function buildPlanTarget(
-  db: Database,
-  projectId: number,
-  plan: PlanRow
-): ResolvedPlanReviewGuideTarget {
-  const explicitPrUrls = parseJsonStringArray(plan.pull_request);
-  const prStatuses = getPrStatusForPlan(db, plan.uuid, explicitPrUrls);
-  const linkedPrUrls = prStatuses.map((detail) => detail.status.pr_url);
-
-  return {
-    kind: 'plan',
-    label: `plan ${plan.plan_id}${plan.title ? `: ${plan.title}` : ''}`,
-    plan,
-    linkedPrUrls,
-    reviews: getReviewsByPlanUuid(db, plan.uuid, { linkedPrUrls }),
-  };
-}
-
-function buildPrTarget(db: Database, prUrl: string): ResolvedPrReviewGuideTarget {
-  const detail = getPrStatusByUrl(db, prUrl);
-  const resolvedPrUrl = detail?.status.pr_url ?? prUrl;
-  const linkedPlans = getLinkedPlansByPrUrl(db, [resolvedPrUrl]).get(resolvedPrUrl) ?? [];
-  const linkedPlanUuids = linkedPlans.map((plan) => plan.planUuid);
-
-  return {
-    kind: 'pr',
-    label: detail
-      ? `PR #${detail.status.pr_number}${detail.status.title ? `: ${detail.status.title}` : ''}`
-      : resolvedPrUrl,
-    pr: detail?.status ?? null,
-    prUrl: resolvedPrUrl,
-    linkedPlans,
-    reviews: getReviewsByPrUrl(db, resolvedPrUrl, { linkedPlanUuids }),
-  };
-}
-
-export function getLatestReviewGuide(
-  reviews: ReviewWithIssueCounts[]
-): ReviewWithIssueCounts | null {
-  return (
-    reviews.find((review) => review.review_guide != null && review.review_guide.trim() !== '') ??
-    null
-  );
-}
-
-function formatIssueLocation(issue: ReviewIssueRow): string {
+function formatIssueLocation(issue: ReviewGuideIssue): string {
   if (!issue.file) {
     return '(no file)';
   }
@@ -168,7 +77,7 @@ function formatIssueLocation(issue: ReviewIssueRow): string {
   return issue.file;
 }
 
-function formatReviewIssue(issue: ReviewIssueRow): string {
+function formatReviewIssue(issue: ReviewGuideIssue): string {
   const status = issue.resolved === 1 ? 'resolved' : 'open';
   const source = issue.source ? ` source=${issue.source}` : '';
   const sections = [
@@ -182,101 +91,21 @@ function formatReviewIssue(issue: ReviewIssueRow): string {
   return sections.join('\n');
 }
 
-function linkedSummary(target: ResolvedReviewGuideTarget): string {
-  if (target.kind === 'plan') {
-    return target.linkedPrUrls.length > 0 ? `Linked PRs: ${target.linkedPrUrls.join(', ')}` : '';
-  }
-  return target.linkedPlans.length > 0
-    ? `Linked plans: ${target.linkedPlans.map((plan) => plan.planId).join(', ')}`
-    : '';
-}
-
-export async function resolveReviewGuideTarget(
-  db: Database,
-  projectId: number | null,
-  targetArg: string,
-  cwd: string
-): Promise<ResolvedReviewGuideTarget> {
-  if (/^https?:\/\//.test(targetArg)) {
-    const prUrl = await resolvePrUrl({ db, prUrlOrNumber: targetArg, cwd });
-    return buildPrTarget(db, prUrl);
-  }
-
-  if (projectId === null) {
-    throw new Error(
-      `No stored review guide found for "${targetArg}": the current repository has no tim project.`
-    );
-  }
-
-  const planId = tryParsePlanId(targetArg);
-  if (planId !== null) {
-    const plan = getPlanByPlanId(db, projectId, planId);
-    if (!plan) {
-      throw new Error(`Plan ${planId} was not found in the current project.`);
-    }
-    return buildPlanTarget(db, projectId, plan);
-  }
-
-  const branchPlans = findPlansByBranch(db, projectId, targetArg);
-  const branchPrs = findPrsByBranch(db, projectId, targetArg);
-
-  if (branchPlans.length === 1) {
-    const planTarget = buildPlanTarget(db, projectId, branchPlans[0]);
-    const prUrls = new Set(planTarget.linkedPrUrls);
-    const unlinkedPrs = branchPrs.filter((pr) => !prUrls.has(pr.pr_url));
-    if (unlinkedPrs.length === 0) {
-      return planTarget;
-    }
-  }
-
-  if (branchPlans.length === 0 && branchPrs.length === 1) {
-    return buildPrTarget(db, branchPrs[0].pr_url);
-  }
-
-  if (branchPlans.length === 0 && branchPrs.length === 0) {
-    const review = db
-      .prepare(
-        `
-          SELECT *
-          FROM review
-          WHERE project_id = ?
-            AND branch = ?
-            AND pr_url IS NOT NULL
-          ORDER BY created_at DESC, id DESC
-          LIMIT 1
-        `
-      )
-      .get(projectId, targetArg) as { pr_url: string } | null;
-    if (review?.pr_url) {
-      return buildPrTarget(db, review.pr_url);
-    }
-    throw new Error(`No plan, PR, or review guide found for branch "${targetArg}".`);
-  }
-
-  throw new Error(
-    `Branch "${targetArg}" is ambiguous. It matches ${branchPlans.length} plan(s) and ${branchPrs.length} PR(s); use a plan ID or PR URL.`
-  );
-}
-
-export function listReviewGuideIssuesForTarget(
-  db: Database,
-  target: ResolvedReviewGuideTarget,
+export function formatReviewGuideIssues(
+  { label, linkedSummary, review, issues: allIssues }: ReviewGuideLookup,
   options: ReviewGuideListIssuesOptions = {}
 ): string {
-  const review = getLatestReviewGuide(target.reviews);
   if (!review) {
-    throw new Error(`No stored review guide found for ${target.label}.`);
+    throw new Error(noReviewGuideMessage(label));
   }
 
-  const issues = getReviewIssues(db, review.id)
+  const issues = allIssues
     .filter((issue) => issue.severity !== 'note')
     .filter((issue) => options.all === true || issue.resolved === 0);
-  const totalIssueCount = review.issue_count;
-  const unresolvedIssueCount = review.unresolved_count;
   const header = [
-    `${target.label}`,
-    `Review #${review.id}: ${unresolvedIssueCount} unresolved / ${totalIssueCount} total issue(s)`,
-    linkedSummary(target),
+    label,
+    `Review #${review.id}: ${review.unresolvedCount} unresolved / ${review.issueCount} total issue(s)`,
+    linkedSummary,
   ].filter(Boolean);
 
   if (issues.length === 0) {
@@ -291,9 +120,8 @@ export async function handleReviewGuideListIssuesCommand(
   options: ReviewGuideListIssuesOptions
 ): Promise<void> {
   const db = getDatabase();
-  const { projectId, repoRoot } = await resolveProjectContextForRepo(db, process.cwd());
-  const target = await resolveReviewGuideTarget(db, projectId, targetArg, repoRoot);
-  log(listReviewGuideIssuesForTarget(db, target, options));
+  const target = await resolveReviewGuideTarget(db, targetArg, process.cwd());
+  log(formatReviewGuideIssues(await getReviewGuide(db, target, 'guide'), options));
 }
 
 export async function handleReviewGuideResolveIssueCommand(
@@ -307,32 +135,17 @@ export async function handleReviewGuideResolveIssueCommand(
   }
 
   const db = getDatabase();
-  const issue = getReviewIssueById(db, issueId);
-  if (!issue) {
-    throw new Error(`Review issue ${issueId} was not found.`);
-  }
-  if (issue.severity === 'note') {
-    throw new Error('Notes cannot be resolved.');
-  }
-
-  if (targetArg) {
-    const { projectId, repoRoot } = await resolveProjectContextForRepo(db, process.cwd());
-    const target = await resolveReviewGuideTarget(db, projectId, targetArg, repoRoot);
-    const review = getLatestReviewGuide(target.reviews);
-    if (!review) {
-      throw new Error(`No stored review guide found for ${target.label}.`);
-    }
-    if (issue.review_id !== review.id) {
-      throw new Error(`Review issue ${issueId} does not belong to latest review #${review.id}.`);
-    }
-  }
-
-  const updated = updateReviewIssue(db, issueId, {
-    resolved: options.unresolved === true ? false : true,
+  // Show a problem of the issue before a problem of the target. On a remote host, the ID is an ID of
+  // the server, so only the server can check it.
+  if (!getPlanServer(db)) getResolvableReviewIssue(db, issueId);
+  const target = targetArg
+    ? await resolveReviewGuideTarget(db, targetArg, process.cwd())
+    : undefined;
+  const issue = await setReviewIssueResolved(db, {
+    issueId,
+    resolved: options.unresolved !== true,
+    target,
   });
-  if (!updated) {
-    throw new Error(`Review issue ${issueId} was not found.`);
-  }
 
-  log(`Issue #${issueId} marked ${updated.resolved === 1 ? 'resolved' : 'unresolved'}.`);
+  log(`Issue #${issueId} marked ${issue.resolved === 1 ? 'resolved' : 'unresolved'}.`);
 }

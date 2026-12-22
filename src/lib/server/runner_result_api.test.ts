@@ -9,21 +9,26 @@ import {
   type JobRow,
 } from '$tim/db/job.js';
 import type { Project } from '$tim/db/project.js';
+import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import {
+  createReview,
   getOrCreateManualReview,
   getReviewByUuid,
   getReviewIssues,
+  insertReviewIssues,
   updateReviewIssue,
+  type CreateReviewInput,
   type ReviewRow,
 } from '$tim/db/review.js';
-import { getReviewFiles } from '$tim/db/review_file.js';
+import { getReviewFiles, replaceReviewFiles } from '$tim/db/review_file.js';
 import {
   PLAN_API_VERSION,
   type JobResultRecord,
   type ReviewResultRecord,
   type ResultRecord,
+  type ReviewTarget,
 } from '$tim/plan_server/api_schema.js';
-import { createPlanServerClient } from '$tim/plan_server/client.js';
+import { createPlanServerClient, type PlanServerClient } from '$tim/plan_server/client.js';
 import {
   listPendingShepherdBotTriggers,
   startShepherdBotRun,
@@ -614,5 +619,227 @@ describe('result-write', () => {
       expect(await post(invalid)).toMatchObject({ status: 400 });
       expect(reviewCount()).toBe(1);
     });
+  });
+});
+
+describe('review-list and review-issue-resolve', () => {
+  const PR_URL = 'https://github.com/acme/app/pull/7';
+  const BRANCH = 'feature/guide';
+  const UNKNOWN = '33333333-3333-4333-8333-333333333333';
+  let server: PlanServerFixture;
+  let client: PlanServerClient;
+  let project: Project;
+  let planUuid: string;
+
+  beforeEach(async () => {
+    server = new PlanServerFixture();
+    client = createPlanServerClient(server.runner);
+    project = server.addProject('github.com__acme__app', 'App');
+    planUuid = await server.addPlan(project, 1, { title: 'Guide plan' });
+    await server.setField(planUuid, 'branch', BRANCH);
+  });
+
+  afterEach(() => {
+    server.close();
+  });
+
+  function addPr(prNumber: number, headBranch = BRANCH): number {
+    return upsertPrStatus(server.db, {
+      prUrl: `https://github.com/acme/app/pull/${prNumber}`,
+      owner: 'acme',
+      repo: 'app',
+      prNumber,
+      title: `Title ${prNumber}`,
+      state: 'open',
+      draft: false,
+      headBranch,
+      lastFetchedAt: new Date().toISOString(),
+    }).status.id;
+  }
+
+  /** Adds a complete review with an open issue, a resolved issue, and a note. */
+  function addReview(
+    values: Partial<CreateReviewInput>,
+    createdAt = new Date().toISOString()
+  ): { review: ReviewRow; ids: number[] } {
+    const review = createReview(server.db, {
+      projectId: project.id,
+      reviewGuide: '# Guide',
+      status: 'complete',
+      createdAt,
+      ...values,
+    });
+    const issues = insertReviewIssues(server.db, {
+      reviewId: review.id,
+      issues: [
+        { severity: 'major', category: 'bug', content: 'Open', file: 'a.ts', line: '4' },
+        { severity: 'minor', category: 'style', content: 'Resolved', resolved: true },
+        { severity: 'note', category: 'other', content: 'Note' },
+      ],
+    });
+    replaceReviewFiles(server.db, review.id, [
+      { path: 'b.ts', kind: 'changed', patch: 'PATCH', oldContent: 'OLD', newContent: 'NEW' },
+      { path: 'context.ts', kind: 'context', newContent: 'CONTEXT' },
+      { path: 'a.ts', kind: 'changed', patch: 'PATCH' },
+    ]);
+    return { review, ids: issues.map(({ id }) => id) };
+  }
+
+  function issueRows(): unknown[] {
+    return server.db.query('SELECT * FROM review_issue ORDER BY id').all();
+  }
+
+  test('a plan, a branch, and a PR give the same linked guide, without patches', async () => {
+    linkPlanToPr(server.db, planUuid, addPr(7), 'auto');
+    const { review, ids } = addReview({ prUrl: PR_URL });
+    const { uuid: projectUuid } = project;
+
+    const plan = await client.getReviewGuide({
+      target: { projectUuid, planId: 1 },
+      selection: 'guide',
+    });
+    expect(plan).toEqual({
+      label: 'plan 1: Guide plan',
+      title: 'Guide plan',
+      linkedSummary: `Linked PRs: ${PR_URL}`,
+      review: { id: review.id, reviewGuide: '# Guide', issueCount: 2, unresolvedCount: 1 },
+      issues: [
+        {
+          id: ids[0],
+          severity: 'major',
+          category: 'bug',
+          content: 'Open',
+          file: 'a.ts',
+          line: '4',
+          start_line: null,
+          suggestion: null,
+          source: null,
+          resolved: 0,
+        },
+        expect.objectContaining({ id: ids[1], resolved: 1 }),
+        expect.objectContaining({ id: ids[2], severity: 'note' }),
+      ],
+      changedPaths: ['b.ts', 'a.ts'],
+    });
+    expect(
+      await client.getReviewGuide({ target: { projectUuid, branch: BRANCH }, selection: 'guide' })
+    ).toEqual(plan);
+    // The project of a PR is not necessary, also when the server does not have it.
+    for (const target of [{ prUrl: PR_URL }, { prUrl: PR_URL, projectUuid: UNKNOWN }]) {
+      expect(await client.getReviewGuide({ target, selection: 'guide' })).toEqual({
+        ...plan,
+        label: 'PR #7: Title 7',
+        title: 'Title 7',
+        linkedSummary: 'Linked plans: 1',
+      });
+    }
+  });
+
+  test('a PR includes the guide of its linked plan, but not for the selection `complete`', async () => {
+    linkPlanToPr(server.db, planUuid, addPr(7), 'auto');
+    const prReview = addReview({ prUrl: PR_URL, reviewGuide: null }, '2026-01-01T00:00:00.000Z');
+    const planReview = addReview({ planUuid }, '2026-01-02T00:00:00.000Z');
+    addReview({ prUrl: PR_URL, status: 'error' }, '2026-01-03T00:00:00.000Z');
+    addReview({ planUuid, reviewGuide: null, status: 'in_progress' });
+    server.db.run("UPDATE review SET review_guide = NULL WHERE status = 'error'");
+
+    const guide = await client.getReviewGuide({ target: { prUrl: PR_URL }, selection: 'guide' });
+    expect(guide.review?.id).toBe(planReview.review.id);
+    // A complete review without a guide text is valid here.
+    for (const projectUuid of [undefined, project.uuid, UNKNOWN]) {
+      const complete = await client.getReviewGuide({
+        target: { prUrl: PR_URL, projectUuid },
+        selection: 'complete',
+      });
+      expect(complete.review).toMatchObject({ id: prReview.review.id, reviewGuide: null });
+      expect(complete.issues).toHaveLength(3);
+    }
+    const other = server.addProject('github.com__acme__other', 'Other');
+    expect(
+      await client.getReviewGuide({
+        target: { prUrl: PR_URL, projectUuid: other.uuid },
+        selection: 'complete',
+      })
+    ).toMatchObject({ review: null });
+  });
+
+  test('a target without a guide is not an error', async () => {
+    expect(
+      await client.getReviewGuide({
+        target: { projectUuid: project.uuid, planId: 1 },
+        selection: 'guide',
+      })
+    ).toMatchObject({ label: 'plan 1: Guide plan', review: null, issues: [], changedPaths: [] });
+  });
+
+  test('refuses a target that does not exist or is ambiguous', async () => {
+    addPr(8, 'feature/two');
+    addPr(9, 'feature/two');
+    const { uuid: projectUuid } = project;
+    const cases: [ReviewTarget, number, string][] = [
+      [{ projectUuid: UNKNOWN, planId: 1 }, 404, `Project ${UNKNOWN} is not on the server.`],
+      [{ projectUuid, planId: 5 }, 404, 'Plan 5 was not found in the current project.'],
+      [
+        { projectUuid, branch: 'missing' },
+        404,
+        'No plan, PR, or review guide found for branch "missing".',
+      ],
+      [
+        { projectUuid, branch: 'feature/two' },
+        400,
+        'Branch "feature/two" is ambiguous. It matches 0 plan(s) and 2 PR(s); use a plan ID or PR URL.',
+      ],
+    ];
+    for (const [target, status, message] of cases) {
+      await expect(client.getReviewGuide({ target, selection: 'guide' })).rejects.toMatchObject({
+        status,
+        message,
+      });
+    }
+    await expect(
+      client.getReviewGuide({ target: { projectUuid, planId: 1 }, selection: 'complete' })
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('resolves an issue, and a repeated request changes nothing', async () => {
+    const { ids } = addReview({ planUuid });
+    const target = { projectUuid: project.uuid, planId: 1 };
+    for (let count = 0; count < 2; count += 1) {
+      expect(await client.resolveReviewIssue({ issueId: ids[0], resolved: true, target })).toEqual({
+        id: ids[0],
+        resolved: 1,
+      });
+    }
+    expect(issueRows()).toMatchObject([{ resolved: 1 }, { resolved: 1 }, { resolved: 0 }]);
+    expect(await client.resolveReviewIssue({ issueId: ids[0], resolved: false })).toEqual({
+      id: ids[0],
+      resolved: 0,
+    });
+  });
+
+  test('refuses a resolve that is not valid, and changes nothing', async () => {
+    const old = addReview({ planUuid }, '2026-01-01T00:00:00.000Z');
+    const latest = addReview({ planUuid });
+    await server.addPlan(project, 2, { title: 'No guide' });
+    const before = issueRows();
+    const target = { projectUuid: project.uuid, planId: 1 };
+    const cases: [Parameters<PlanServerClient['resolveReviewIssue']>[0], number, string][] = [
+      [{ issueId: 999, resolved: true }, 404, 'Review issue 999 was not found.'],
+      [{ issueId: latest.ids[2], resolved: true }, 400, 'Notes cannot be resolved.'],
+      [
+        { issueId: old.ids[0], resolved: true, target },
+        409,
+        `Review issue ${old.ids[0]} does not belong to latest review #${latest.review.id}.`,
+      ],
+      [
+        { issueId: old.ids[0], resolved: true, target: { ...target, planId: 2 } },
+        404,
+        'No stored review guide found for plan 2: No guide.',
+      ],
+    ];
+    for (const [request, status, message] of cases) {
+      await expect(client.resolveReviewIssue(request)).rejects.toMatchObject({ status, message });
+    }
+    expect(issueRows()).toEqual(before);
   });
 });
