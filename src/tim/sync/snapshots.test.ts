@@ -39,6 +39,18 @@ const SECOND_PLAN_UUID = '22222222-2222-4222-8222-222222222223';
 const TASK_UUID = '33333333-3333-4333-8333-333333333333';
 const ARTIFACT_UUID = '44444444-4444-4444-8444-444444444444';
 const NODE_A = 'node-a';
+const SOURCE_FIELDS = {
+  sourceCreatedAt: '2026-01-01T00:00:00.000Z',
+  sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
+  sourceDocsUpdatedAt: '2026-01-03T00:00:00.000Z',
+  sourceLessonsAppliedAt: '2026-01-04T00:00:00.000Z',
+};
+const TARGET_FIELDS = {
+  sourceCreatedAt: '2026-02-01T00:00:00.000Z',
+  sourceUpdatedAt: '2026-02-02T00:00:00.000Z',
+  sourceDocsUpdatedAt: '2026-02-03T00:00:00.000Z',
+  sourceLessonsAppliedAt: '2026-02-04T00:00:00.000Z',
+};
 
 describe('snapshots', () => {
   test('loadSnapshot returns full schema-valid plan and project-setting payloads', async () => {
@@ -131,6 +143,7 @@ describe('snapshots', () => {
       external_config_path: '/local/repo/.tim/config/tim.yml',
       external_tasks_dir: '/local/repo/tasks',
     });
+    expect(targetDb.prepare('SELECT id FROM project').all()).toEqual([{ id: localProject.id }]);
   });
 
   test('loadSnapshot returns never_existed for a plan key without row or tombstone', () => {
@@ -456,28 +469,91 @@ describe('snapshots', () => {
     ]);
   });
 
+  test('a plan merge writes the timestamps and the discovered-from number of the source', () => {
+    const sourceDb = createDb();
+    const targetDb = createDb();
+    const emptyDb = createDb();
+    seedPlan(sourceDb, { ...SOURCE_FIELDS, discoveredFrom: 5 });
+    seedPlan(targetDb, { ...TARGET_FIELDS, discoveredFrom: 6 });
+    getOrCreateProject(emptyDb, 'github.com__example__repo', {
+      origin: 'created',
+      uuid: PROJECT_UUID,
+    });
+    const snapshot = loadSnapshot(sourceDb, `plan:${PLAN_UUID}`)!;
+
+    // One database has the plan with other values, and one does not have the plan.
+    // No database has the plan 5.
+    for (const db of [targetDb, emptyDb]) {
+      mergeSnapshot(db, snapshot);
+
+      expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
+        docs_updated_at: SOURCE_FIELDS.sourceDocsUpdatedAt,
+        lessons_applied_at: SOURCE_FIELDS.sourceLessonsAppliedAt,
+        created_at: SOURCE_FIELDS.sourceCreatedAt,
+        updated_at: SOURCE_FIELDS.sourceUpdatedAt,
+        discovered_from: 5,
+      });
+      expect(loadSnapshot(db, `plan:${PLAN_UUID}`)).toEqual(snapshot);
+    }
+  });
+
+  test('an empty value of the source clears the value of the target', () => {
+    const sourceDb = createDb();
+    const targetDb = createDb();
+    seedPlan(sourceDb);
+    seedPlan(targetDb, { ...TARGET_FIELDS, discoveredFrom: 6 });
+
+    mergeSnapshot(targetDb, loadSnapshot(sourceDb, `plan:${PLAN_UUID}`)!);
+
+    expect(getPlanByUuid(targetDb, PLAN_UUID)).toMatchObject({
+      docs_updated_at: null,
+      lessons_applied_at: null,
+      discovered_from: null,
+    });
+  });
+
+  test('the order of the merges has no effect on the plans', () => {
+    const sourceDb = createDb();
+    seedPlan(sourceDb, { ...SOURCE_FIELDS, discoveredFrom: 2 });
+    seedPlan(sourceDb, { uuid: SECOND_PLAN_UUID, planId: 2, tasks: [] });
+    const planUuids = [PLAN_UUID, SECOND_PLAN_UUID];
+    const readPlans = (db: Database): unknown[] => planUuids.map((uuid) => getPlanByUuid(db, uuid));
+
+    for (const order of [planUuids, planUuids.toReversed()]) {
+      const targetDb = createDb();
+      getOrCreateProject(targetDb, 'github.com__example__repo', {
+        origin: 'created',
+        uuid: PROJECT_UUID,
+      });
+      for (const uuid of order) {
+        mergeSnapshot(targetDb, loadSnapshot(sourceDb, `plan:${uuid}`)!);
+      }
+
+      expect(getPlanByUuid(targetDb, PLAN_UUID)?.discovered_from).toBe(2);
+      expect(readPlans(targetDb)).toEqual(readPlans(sourceDb));
+    }
+  });
+
   test('a plan merge keeps the local-only fields and the review notes, also after a later write', async () => {
+    const sourceDb = createDb();
     const db = createDb();
     const note = { severity: 'note', category: 'guide', content: 'Local note' };
+    const sourceNote = { severity: 'note', category: 'guide', content: 'Source note' };
     const issue = { severity: 'major', category: 'bug', content: 'Shared issue' };
-    const localFields = {
-      base_commit: 'local-commit',
-      base_change_id: 'local-change',
-      docs_updated_at: '2026-01-02T00:00:00.000Z',
-      lessons_applied_at: '2026-01-03T00:00:00.000Z',
-    };
+    const localFields = { base_commit: 'local-commit', base_change_id: 'local-change' };
+    seedPlan(sourceDb, {
+      title: 'Merged title',
+      baseCommit: 'source-commit',
+      baseChangeId: 'source-change',
+      reviewIssues: [issue, sourceNote] as UpsertPlanInput['reviewIssues'],
+    });
     seedPlan(db, {
       baseCommit: localFields.base_commit,
       baseChangeId: localFields.base_change_id,
-      sourceDocsUpdatedAt: localFields.docs_updated_at,
-      sourceLessonsAppliedAt: localFields.lessons_applied_at,
       reviewIssues: [note] as UpsertPlanInput['reviewIssues'],
     });
 
-    mergeSnapshot(
-      db,
-      planSnapshot(db, { title: 'Merged title', revision: 5, reviewIssues: [issue] })
-    );
+    mergeSnapshot(db, loadSnapshot(sourceDb, `plan:${PLAN_UUID}`)!);
 
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({ title: 'Merged title', ...localFields });
     expect(JSON.parse(getPlanByUuid(db, PLAN_UUID)!.review_issues!)).toEqual([issue, note]);
@@ -614,7 +690,7 @@ function emptySnapshotPlan(overrides: Partial<PlanSnapshot['plan']>): PlanSnapsh
     branch: null,
     simple: null,
     tdd: null,
-    discoveredFrom: null,
+    discoveredFromPlanId: null,
     issue: null,
     pullRequest: null,
     assignedTo: null,
@@ -623,10 +699,14 @@ function emptySnapshotPlan(overrides: Partial<PlanSnapshot['plan']>): PlanSnapsh
     docs: null,
     changedFiles: null,
     planGeneratedAt: null,
+    docsUpdatedAt: null,
+    lessonsAppliedAt: null,
     reviewIssues: null,
     parentUuid: null,
     epic: false,
     revision: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
     tasks: [],
     dependencyUuids: [],
     tags: [],

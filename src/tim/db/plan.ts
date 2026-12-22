@@ -357,9 +357,10 @@ export function deletePlanStateInTransaction(db: Database, planUuid: string): vo
 }
 
 /**
- * Writes the complete state of a plan, with the revisions and the updated_at that the state has.
+ * Writes the complete state of a plan, with the revisions, the created_at, and the updated_at that
+ * the state has. A caller that changes only some fields must thus give the stored created_at.
  * An existing plan row is updated and not replaced, because a delete of the row also deletes the
- * artifacts, PR links, and plan reviews that refer to it. created_at of an existing plan stays.
+ * artifacts, PR links, and plan reviews that refer to it.
  */
 export function writePlanStateInTransaction(db: Database, state: PlanState): void {
   const { plan } = state;
@@ -405,6 +406,7 @@ export function writePlanStateInTransaction(db: Database, state: PlanState): voi
         base_plan_uuid = excluded.base_plan_uuid,
         epic = excluded.epic,
         revision = excluded.revision,
+        created_at = excluded.created_at,
         updated_at = excluded.updated_at
     `
   ).run(

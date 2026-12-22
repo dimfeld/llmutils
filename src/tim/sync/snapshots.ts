@@ -43,7 +43,8 @@ export interface PlanSnapshot {
     branch: string | null;
     simple: boolean | null;
     tdd: boolean | null;
-    discoveredFrom: string | null;
+    /** The numeric ID, so that a merge does not need the other plan in the database. */
+    discoveredFromPlanId: number | null;
     basePlanUuid?: string | null;
     issue: string[] | null;
     pullRequest: string[] | null;
@@ -53,11 +54,15 @@ export interface PlanSnapshot {
     docs: string[] | null;
     changedFiles: string[] | null;
     planGeneratedAt: string | null;
+    docsUpdatedAt: string | null;
+    lessonsAppliedAt: string | null;
     structuralReviewAt?: string | null;
     reviewIssues: unknown[] | null;
     parentUuid: string | null;
     epic: boolean;
     revision: number;
+    createdAt: string;
+    updatedAt: string;
     tasks: Array<{
       uuid: string;
       title: string;
@@ -172,7 +177,7 @@ const PlanSnapshotSchema = z.object({
     branch: z.string().nullable(),
     simple: z.boolean().nullable(),
     tdd: z.boolean().nullable(),
-    discoveredFrom: z.string().nullable(),
+    discoveredFromPlanId: z.number().int().nullable(),
     basePlanUuid: z.string().nullable().optional(),
     issue: z.array(z.string()).nullable(),
     pullRequest: z.array(z.string()).nullable(),
@@ -183,13 +188,17 @@ const PlanSnapshotSchema = z.object({
     changedFiles: z.array(z.string()).nullable(),
     planGeneratedAt: z.string().nullable(),
     // UTC-only, matching plan validation, so a merged snapshot cannot carry a
-    // timestamp that later fails local plan validation. Optional so snapshots
-    // from nodes that predate the field still validate.
+    // timestamp that later fails local plan validation.
+    docsUpdatedAt: planTimestampSchema.nullable(),
+    lessonsAppliedAt: planTimestampSchema.nullable(),
+    // Optional so snapshots from nodes that predate the field still validate.
     structuralReviewAt: planTimestampSchema.nullable().optional(),
     reviewIssues: z.array(z.unknown()).nullable(),
     parentUuid: z.string().nullable(),
     epic: z.boolean(),
     revision: z.number(),
+    createdAt: planTimestampSchema,
+    updatedAt: planTimestampSchema,
     tasks: z.array(
       z.object({
         uuid: z.string(),
@@ -296,8 +305,9 @@ export const EntitySnapshotSchema = z.union([
  * Returns the UUIDs of the plans that can have changes.
  *
  * Snapshots do not contain the fields that belong to one machine: base_commit,
- * base_change_id, docs_updated_at, lessons_applied_at, and review issues with severity
- * `note`. The merge keeps the local values of these fields.
+ * base_change_id, and review issues with severity `note`. The merge keeps the local values
+ * of these fields. All other plan values come from the snapshot, also when they are null.
+ * This includes updated_at, so use the returned UUIDs to find the changed plans.
  */
 export function mergeSnapshot(db: Database, snapshot: EntitySnapshot): string[] {
   const parsedSnapshot = EntitySnapshotSchema.parse(snapshot);
@@ -421,13 +431,15 @@ function mergePlanSnapshot(db: Database, snapshot: PlanSnapshot): string[] {
   return [plan.uuid, ...findReferringPlanUuids(db, plan.uuid)];
 }
 
-/** The fields that the snapshot does not contain keep their local values. */
+/**
+ * Only base_commit, base_change_id, and the review issues with severity `note` keep their
+ * local values. All other values come from the snapshot.
+ */
 function toPlanRow(db: Database, projectId: number, plan: PlanSnapshot['plan']): PlanRow {
   const localPlan = getPlanByUuid(db, plan.uuid);
-  const now = new Date().toISOString();
   const withoutDeleted = (uuid: string | null | undefined): string | null =>
     uuid && !isDeletedPlan(db, uuid) ? uuid : null;
-  const row: PlanRow = {
+  return {
     uuid: plan.uuid,
     project_id: projectId,
     plan_id: plan.planId,
@@ -440,7 +452,7 @@ function toPlanRow(db: Database, projectId: number, plan: PlanSnapshot['plan']):
     branch: plan.branch,
     simple: toNullableInteger(plan.simple),
     tdd: toNullableInteger(plan.tdd),
-    discovered_from: resolvePlanId(db, projectId, plan.discoveredFrom),
+    discovered_from: plan.discoveredFromPlanId,
     issue: toNullableJson(plan.issue),
     pull_request: toNullableJson(plan.pullRequest),
     assigned_to: plan.assignedTo,
@@ -452,20 +464,16 @@ function toPlanRow(db: Database, projectId: number, plan: PlanSnapshot['plan']):
     changed_files: toNullableJson(plan.changedFiles),
     plan_generated_at: plan.planGeneratedAt,
     review_issues: toNullableJson(withLocalReviewNotes(plan.reviewIssues, localPlan)),
-    docs_updated_at: localPlan?.docs_updated_at ?? null,
-    lessons_applied_at: localPlan?.lessons_applied_at ?? null,
+    docs_updated_at: plan.docsUpdatedAt,
+    lessons_applied_at: plan.lessonsAppliedAt,
     structural_review_at: plan.structuralReviewAt ?? null,
     parent_uuid: withoutDeleted(plan.parentUuid),
     base_plan_uuid: withoutDeleted(plan.basePlanUuid),
     epic: plan.epic ? 1 : 0,
     revision: plan.revision,
-    created_at: localPlan?.created_at ?? now,
-    updated_at: localPlan?.updated_at ?? now,
+    created_at: plan.createdAt,
+    updated_at: plan.updatedAt,
   };
-  const changed =
-    localPlan &&
-    (Object.keys(row) as Array<keyof PlanRow>).some((column) => row[column] !== localPlan[column]);
-  return changed ? { ...row, updated_at: now } : row;
 }
 
 function writeNeverExistedSnapshot(db: Database, snapshot: NeverExistedSnapshot): string[] {
@@ -536,16 +544,6 @@ function withLocalReviewNotes(
 ): unknown[] | null {
   const notes = parseUnknownArray(localPlan?.review_issues ?? null)?.filter(isReviewNote) ?? [];
   return notes.length > 0 ? [...(incoming ?? []), ...notes] : incoming;
-}
-
-function resolvePlanId(db: Database, projectId: number, planUuid: string | null): number | null {
-  if (!planUuid) {
-    return null;
-  }
-  const row = db
-    .prepare('SELECT plan_id FROM plan WHERE project_id = ? AND uuid = ?')
-    .get(projectId, planUuid) as { plan_id: number } | null;
-  return row?.plan_id ?? null;
 }
 
 function findPlanProjectUuid(db: Database, planUuid: string): string | null {
@@ -636,7 +634,7 @@ function loadPlanSnapshot(db: Database, planUuid: string): EntitySnapshot | null
       branch: plan.branch,
       simple: nullableBoolean(plan.simple),
       tdd: nullableBoolean(plan.tdd),
-      discoveredFrom: resolveDiscoveredFromUuid(db, plan.project_id, plan.discovered_from),
+      discoveredFromPlanId: plan.discovered_from,
       basePlanUuid: plan.base_plan_uuid,
       issue: parseStringArray(plan.issue),
       pullRequest: parseStringArray(plan.pull_request),
@@ -646,6 +644,8 @@ function loadPlanSnapshot(db: Database, planUuid: string): EntitySnapshot | null
       docs: parseStringArray(plan.docs),
       changedFiles: parseStringArray(plan.changed_files),
       planGeneratedAt: plan.plan_generated_at,
+      docsUpdatedAt: plan.docs_updated_at,
+      lessonsAppliedAt: plan.lessons_applied_at,
       structuralReviewAt: plan.structural_review_at,
       // Review guide notes are local-only annotations; omit them from sync payloads.
       reviewIssues:
@@ -653,6 +653,8 @@ function loadPlanSnapshot(db: Database, planUuid: string): EntitySnapshot | null
       parentUuid: plan.parent_uuid,
       epic: Boolean(plan.epic),
       revision: plan.revision,
+      createdAt: plan.created_at,
+      updatedAt: plan.updated_at,
       tasks: getPlanTasksByUuid(db, planUuid).map((task) => {
         if (!task.uuid) {
           throw new Error(`Plan task ${task.id} for plan ${planUuid} is missing a UUID`);
@@ -701,20 +703,6 @@ function loadDeletedPlanSnapshot(db: Database, planUuid: string): EntitySnapshot
     planUuid,
     deletedAt: tombstone.deleted_at,
   };
-}
-
-function resolveDiscoveredFromUuid(
-  db: Database,
-  projectId: number,
-  discoveredFrom: number | null
-): string | null {
-  if (discoveredFrom === null) {
-    return null;
-  }
-  const row = db
-    .prepare('SELECT uuid FROM plan WHERE project_id = ? AND plan_id = ?')
-    .get(projectId, discoveredFrom) as { uuid: string } | null;
-  return row?.uuid ?? null;
 }
 
 function loadTaskSnapshot(db: Database, taskUuid: string): EntitySnapshot | null {

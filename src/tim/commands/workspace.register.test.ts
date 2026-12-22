@@ -8,6 +8,7 @@ import type { Command } from 'commander';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getOrCreateProject, listProjects } from '../db/project.js';
+import { findWorkspacesByProjectId } from '../db/workspace.js';
 import { handleWorkspaceRegisterCommand } from './workspace.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
@@ -67,5 +68,26 @@ describe('tim workspace register', () => {
     expect(projects).toHaveLength(1);
     expect(projects[0].id).toBe(discovered.id);
     expect(projects[0].origin).toBe('created');
+  });
+
+  test('a second checkout uses the same project', async () => {
+    await handleWorkspaceRegisterCommand(repoDir, {}, {} as Command);
+    const [project] = listProjects(getDatabase());
+    const secondDir = path.join(tempRoot, 'second');
+    await fs.mkdir(secondDir);
+    await $`git init -b main`.cwd(secondDir).quiet();
+    await $`git remote add origin https://github.com/example/register-repo.git`
+      .cwd(secondDir)
+      .quiet();
+
+    await handleWorkspaceRegisterCommand(secondDir, {}, {} as Command);
+
+    const projects = listProjects(getDatabase());
+    expect(projects.map((row) => row.uuid)).toEqual([project.uuid]);
+    expect(
+      findWorkspacesByProjectId(getDatabase(), project.id)
+        .map((workspace) => workspace.workspace_path)
+        .toSorted()
+    ).toEqual([repoDir, secondDir]);
   });
 });

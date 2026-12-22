@@ -90,12 +90,12 @@ export const SyncPlanCreatePayloadSchema = z.object({
   baseBranch: z.string().nullable().optional(),
   temp: z.boolean().nullable().optional(),
   planGeneratedAt: SyncIsoTimestampSchema.nullable().optional(),
-  docsUpdatedAt: SyncIsoTimestampSchema.nullable().optional(),
-  lessonsAppliedAt: SyncIsoTimestampSchema.nullable().optional(),
-  // UTC-only, matching plan validation. See the structural_review_at case in
-  // validatePlanSetScalarFieldValue: every write path for this column must
+  // UTC-only, matching plan validation. See the same fields in
+  // validatePlanSetScalarFieldValue: every write path for these columns must
   // enforce the same contract, or an operation can write a value that later fails
-  // plan validation.
+  // plan validation or a snapshot merge.
+  docsUpdatedAt: planTimestampSchema.nullable().optional(),
+  lessonsAppliedAt: planTimestampSchema.nullable().optional(),
   structuralReviewAt: planTimestampSchema.nullable().optional(),
   epic: z.boolean().optional(),
   parentUuid: SyncUuidSchema.nullable().optional(),
@@ -188,17 +188,17 @@ function validatePlanSetScalarFieldValue(
     case 'assigned_to':
     case 'base_branch':
     case 'plan_generated_at':
-    case 'docs_updated_at':
-    case 'lessons_applied_at':
       if (value !== null && typeof value !== 'string') {
         addIssue(`${field} value must be a string or null`);
       }
       return;
+    case 'docs_updated_at':
+    case 'lessons_applied_at':
     case 'structural_review_at':
       // Deliberately stricter than SyncIsoTimestampSchema, which allows a UTC
       // offset. planTimestampSchema is the same schema plan validation uses, so
       // an operation cannot write a value here that then fails plan validation
-      // and wedges every later write to that plan.
+      // and wedges every later write to that plan. The snapshot schema uses it too.
       if (!planTimestampSchema.nullable().safeParse(value).success) {
         addIssue(`${field} value must be a UTC ISO timestamp or null`);
       }

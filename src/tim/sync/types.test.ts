@@ -184,6 +184,31 @@ describe('sync operation schemas', () => {
     ).toBe(true);
   });
 
+  test.each([
+    ['docs_updated_at', 'docsUpdatedAt'],
+    ['lessons_applied_at', 'lessonsAppliedAt'],
+  ])('%s accepts only a UTC timestamp or null', (field, createField) => {
+    const accepts = (value: unknown): boolean[] => [
+      SyncOperationPayloadSchema.safeParse({
+        type: 'plan.set_scalar',
+        planUuid: PLAN_UUID,
+        field,
+        value,
+      }).success,
+      SyncOperationPayloadSchema.safeParse({
+        type: 'plan.create',
+        planUuid: PLAN_UUID,
+        title: 'Plan',
+        [createField]: value,
+      }).success,
+    ];
+
+    expect(accepts('2026-04-27T12:00:00.000Z')).toEqual([true, true]);
+    expect(accepts(null)).toEqual([true, true]);
+    expect(accepts('2026-04-27T12:00:00.000+02:00')).toEqual([false, false]);
+    expect(accepts('not-a-timestamp')).toEqual([false, false]);
+  });
+
   test('rejects local-only base tracking as synced scalar fields', () => {
     expect(
       SyncOperationPayloadSchema.safeParse({

@@ -255,7 +255,7 @@ For a plain scalar field (a timestamp or flag that references nothing),
 use the shorter checklist in `docs/plan-operations-guide.md` ("Add A New Plan
 Scalar") instead. The checklist below is for reference columns only.
 
-Plan schema fields that reference another plan by UUID (e.g. `parent_uuid`, `discovered_from`, `base_plan_uuid`) require updates at **every** point that touches the plan shape. Missing one surface produces dangling references that the round-trip happy-path tests will not catch. Checklist:
+Plan schema fields that reference another plan by UUID (e.g. `parent_uuid`, `base_plan_uuid`) require updates at **every** point that touches the plan shape. Missing one surface produces dangling references that the round-trip happy-path tests will not catch. `discovered_from` is different: it contains the numeric plan ID, has no foreign key, and can refer to a plan that is not in the database. Checklist:
 
 1. `PlanSchema` in `src/tim/planSchema.ts` (add the numeric `<field>` and keep it optional).
 2. Public JSON schema (`schema/tim-plan-schema.json`).
@@ -638,7 +638,7 @@ Rules:
 - Read-only paths never create a project. Config loading (`RepositoryConfigResolver`), the plan resolvers in `src/tim/plans.ts`, `resolveProjectContext()`, `loadSharedPermissions()`, `cleanup-temp`, review guide reads, and the `tim project` management commands use `getProject()` or `resolveProjectReference()` and treat a missing project as empty. `resolveProjectContext()` then returns `projectId: null` with no plans; flows that change an existing plan use `requireExistingProjectContext()`.
 - The derived name comes from `deriveProjectNameFromRepositoryId()` in `src/common/project_display.ts`: `owner/repo`, or only `repo` when the owner is the OS user (`getProjectNameUsername()`: `$USER`, else `os.userInfo().username`). An ID with no `__` is used as it is. Use `getProjectDisplayName(project)` to show a project name: it gives the stored name, or the derived name when there is none.
 - When a name is taken, `pickUniqueProjectName()` adds ` 2`, ` 3`, and so on. The migration and the promotion both use it.
-- Metadata writes go through the `project.upsert` operation (`writeProjectUpdate()` in `src/tim/sync/write_router.ts`). For `name`, `description`, `kind`, `origin`, and `archivedAt`, an absent field keeps the current value and `null` clears it (`kind` and `origin` cannot be cleared). A new row from an upsert without these fields is `discovered` and `repository`. A name that another project uses is refused with `SyncWriteRejectedError` before any write. Project snapshots carry the metadata, so a snapshot merge keeps it.
+- Metadata writes go through the `project.upsert` operation (`writeProjectUpdate()` in `src/tim/sync/write_router.ts`). For `name`, `description`, `kind`, `origin`, and `archivedAt`, an absent field keeps the current value and `null` clears it (`kind` and `origin` cannot be cleared). A new row from an upsert without these fields is `discovered` and `repository`. A name that another project uses is refused with `SyncWriteRejectedError` before any write. An operation with a repository ID that belongs to a project with a different UUID is also refused with `SyncWriteRejectedError`, so an operation cannot replace the UUID of a project. Project snapshots carry the metadata, so a snapshot merge keeps it. A merge can replace the UUID of the local project that has the same repository ID.
 
 ### Project Management Services
 

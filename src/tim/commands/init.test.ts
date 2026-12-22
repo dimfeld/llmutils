@@ -155,6 +155,7 @@ describe('tim init command', () => {
     await handleInitCommand({ yes: true }, {});
 
     const project = getProjectById(db, discovered.id)!;
+    expect(project.uuid).toBe(discovered.uuid);
     expect(project.origin).toBe('created');
     expect(project.name).not.toBeNull();
     const workspace = getWorkspaceByPath(db, tempDir);

@@ -102,40 +102,54 @@ describe('project operations', () => {
     });
   });
 
-  test('project.upsert adopts an existing repository row while preserving local paths', async () => {
-    const localUuid = '99999999-9999-4999-8999-999999999999';
-    db.prepare(
-      `
-        UPDATE project
-        SET uuid = ?,
-            last_git_root = '/local/repo',
-            external_config_path = '/local/repo/.tim/config/tim.yml',
-            external_tasks_dir = '/local/repo/tasks'
-        WHERE uuid = ?
-      `
-    ).run(localUuid, PROJECT_UUID);
+  test('project.upsert cannot replace the UUID of the project that has the repository', async () => {
+    seedPlan();
+    const incomingUuid = '99999999-9999-4999-8999-999999999999';
+    const operation = await upsertProjectOperation(
+      {
+        projectUuid: incomingUuid,
+        repositoryId: 'github.com__example__repo',
+        remoteUrl: 'https://github.com/example/other.git',
+        remoteLabel: 'other',
+        highestPlanId: 30,
+        name: 'Other name',
+      },
+      { originNodeId: NODE_A }
+    );
+    const before = db.serialize();
 
+    let error: unknown;
+    try {
+      applyOperation(db, operation);
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(SyncWriteRejectedError);
+    const { message } = error as SyncWriteRejectedError;
+    expect(message).toContain('github.com__example__repo');
+    expect(message).toContain(PROJECT_UUID);
+    expect(message).toContain(incomingUuid);
+    // The project, its plans, and the operation log did not change.
+    expect(db.serialize().equals(before)).toBe(true);
+    expect(getProjectByUuid(db, PROJECT_UUID)).toEqual(project);
+    expect(countRows('sync_operation')).toBe(0);
+  });
+
+  test('project.upsert can give a project a new repository ID that is free', async () => {
     applyOperation(
       db,
       await upsertProjectOperation(
-        {
-          projectUuid: PROJECT_UUID,
-          repositoryId: 'github.com__example__repo',
-          remoteUrl: null,
-          remoteLabel: null,
-          highestPlanId: 3,
-        },
+        { projectUuid: PROJECT_UUID, repositoryId: 'github.com__example__renamed' },
         { originNodeId: NODE_A }
       )
     );
 
-    expect(getProjectByUuid(db, localUuid)).toBeNull();
-    expect(getProject(db, 'github.com__example__repo')).toMatchObject({
-      uuid: PROJECT_UUID,
-      last_git_root: '/local/repo',
-      external_config_path: '/local/repo/.tim/config/tim.yml',
-      external_tasks_dir: '/local/repo/tasks',
+    expect(getProjectByUuid(db, PROJECT_UUID)).toMatchObject({
+      id: project.id,
+      repository_id: 'github.com__example__renamed',
     });
+    expect(countRows('project')).toBe(1);
   });
 
   test('project.delete removes the state of the project', async () => {

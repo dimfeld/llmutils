@@ -285,14 +285,13 @@ describe('a write of a plan', () => {
       ...plan,
       title: 'Merged',
       revision: 8,
-      updated_at: expect.any(String),
     });
     expect(readRelatedRows()).toEqual(relatedRows);
   });
 
-  test('a snapshot merge drops references to deleted plans and uses the local plan numbers', async () => {
+  test('a snapshot merge drops references to deleted plans and uses the plan number of the snapshot', async () => {
     const snapshot = loadSnapshot(db, `plan:${PLAN_UUID}`) as PlanSnapshot;
-    expect(snapshot.plan.discoveredFrom).toBe(THIRD_UUID);
+    expect(snapshot.plan.discoveredFromPlanId).toBe(3);
     applyOperation(db, await deletePlanOperation(PROJECT_UUID, { planUuid: OTHER_UUID }, OPTIONS));
     db.run('UPDATE plan SET plan_id = 30 WHERE uuid = ?', [THIRD_UUID]);
 
@@ -301,7 +300,7 @@ describe('a write of a plan', () => {
     expect(getPlanByUuid(db, PLAN_UUID)).toMatchObject({
       parent_uuid: null,
       base_plan_uuid: null,
-      discovered_from: 30,
+      discovered_from: 3,
       revision: snapshot.plan.revision,
     });
     expect(db.query('SELECT * FROM plan_dependency').all()).toEqual([]);

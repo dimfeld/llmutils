@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { deleteProjectSetting, setProjectSetting } from '../db/project_settings.js';
-import { isProjectKind, isProjectOrigin, type Project } from '../db/project.js';
+import { getProject, isProjectKind, isProjectOrigin, type Project } from '../db/project.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import type { ApplyOperationOptions, BaseRevisions, ProjectRow } from './apply_types.js';
 import { applyArtifactOperationToDb } from './artifact_operations.js';
@@ -36,6 +36,14 @@ export function applyOperationInTransaction(
 ): number | undefined {
   const { op } = envelope;
   if (op.type === 'project.upsert') {
+    const repositoryOwner = getProject(db, op.repositoryId);
+    if (repositoryOwner && repositoryOwner.uuid !== op.projectUuid) {
+      throw rejectedError(
+        envelope,
+        `Repository ${op.repositoryId} belongs to project ${repositoryOwner.uuid}, ` +
+          `so an operation for project ${op.projectUuid} cannot use it`
+      );
+    }
     upsertSyncedProject(db, {
       uuid: op.projectUuid,
       repositoryId: op.repositoryId,
@@ -219,6 +227,13 @@ function validateProjectMetadata(
   }
 }
 
+/**
+ * Writes the shared fields of a project. If a project with a different UUID has the repository ID,
+ * that project gets the incoming UUID. Only the merge of a project snapshot can do this, because
+ * the snapshot has the UUID of the authoritative database. `applyOperationInTransaction()` rejects
+ * such an operation first, because artifact paths, tombstones, and the operation log contain the
+ * UUID.
+ */
 export function upsertSyncedProject(
   db: Database,
   input: {

@@ -121,6 +121,11 @@ the snapshot schema — must enforce the same contract. If an
 operation accepts a value that plan validation later rejects, every later write
 to that plan fails.
 
+**Make a new snapshot field required.** Use `null` for an empty value. The merge
+replaces the local value, so an optional field that is absent would silently
+clear it. `structuralReviewAt` is optional in the snapshot for historical
+reasons; do not copy that part of the example.
+
 ## Apply
 
 The apply code lives in `src/tim/sync/apply_operation.ts` and shared plan semantics live in `src/tim/sync/operation_fold.ts`.
@@ -128,6 +133,7 @@ The apply code lives in `src/tim/sync/apply_operation.ts` and shared plan semant
 - Plan and task mutations should usually be implemented in `operation_fold.ts` against the adapter interface.
 - Project or project-setting mutations may be implemented directly in `apply_operation.ts` when they are outside plan state.
 - `operation_fold.ts` reports a problem with `applyOperationToPrecondition()` and a code. `toWriteError()` in `apply_operation.ts` changes the code into a conflict or a rejection. Add the text for a new conflict in `describeConflict()`.
+- `project.upsert` is rejected when the repository ID belongs to a project with a different UUID. The UUID of a project must not change, because artifact paths, tombstones, and the operation log contain it. An operation with the UUID of the project can change its repository ID to an ID that no other project has.
 - An operation on a deleted plan, task, or artifact is a conflict with the reason `deleted`. `findDeletedTarget()` finds it with the tombstones. Deletion of a plan or a task that is already deleted succeeds and changes nothing.
 - A hard-deleted artifact UUID cannot be attached again. Its tombstone stays.
 
@@ -229,7 +235,10 @@ The web server deletes the rows that are older than seven days (`OPERATION_LOG_R
 - `EntitySnapshotSchema` must validate the new snapshot type.
 - `mergeSnapshot()` must write the snapshot to the tables, with the revisions of the snapshot.
 - A reference to a plan that has a tombstone is not written. Thus a merge of a deleted plan removes the references of other plans to it.
-- The merge keeps the local-only fields, which are not in a snapshot: `base_commit`, `base_change_id`, `docs_updated_at`, `lessons_applied_at`, and review issues with severity `note`.
+- The merge keeps the local-only fields, which are not in a snapshot: `base_commit`, `base_change_id`, and review issues with severity `note`. All other plan values come from the snapshot. A null value in the snapshot clears the local value.
+- A plan snapshot has the timestamps of the source, also `created_at` and `updated_at`. The merge does not set `updated_at` to the current time. To find the changed plans, use the UUIDs that `mergeSnapshot()` returns.
+- `discoveredFromPlanId` is the numeric plan ID. The merge writes it also when the database does not have that plan yet, so the order of the merges has no effect. For the same reason, the rule for tombstones does not apply to it: `discovered_from` can refer to a plan that is deleted or absent.
+- The merge of a project snapshot replaces the UUID of a local project that has the same repository ID. The local paths of the project stay. An operation cannot do this (see "Apply").
 - The merge does not refresh materialized plan files. It returns the UUIDs of the plans that can have changes, so that the caller can do this.
 - Deletion operations need a deleted/never-existed snapshot path.
 
