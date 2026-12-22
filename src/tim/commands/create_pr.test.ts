@@ -45,9 +45,32 @@ vi.mock('../../common/git.js', () => ({
   ensureJjPublishedCommitsHaveDescriptions: vi.fn(async (..._args: unknown[]) => []),
   fetchRemoteBranch: vi.fn(async (..._args: unknown[]) => true),
   getMergeBase: vi.fn(async (..._args: unknown[]) => 'merge-base-sha'),
+  isBranchBehindRemoteBase: vi.fn(async (..._args: unknown[]) => false),
   getTrunkBranch: vi.fn(async (..._args: unknown[]) => 'main'),
   getUsingJj: vi.fn(async (..._args: unknown[]) => true),
   remoteBranchExists: vi.fn(async (..._args: unknown[]) => true),
+}));
+
+vi.mock('./pr_comparison.js', () => ({
+  commitPrWorkspaceChanges: vi.fn(async () => {}),
+  readPrComparison: vi.fn(
+    async (
+      _baseDir: string,
+      _usingJj: boolean,
+      branch: string,
+      _headRef: string,
+      base: string
+    ) => ({
+      branch,
+      base,
+      head: 'head-sha',
+      changedFiles: 'M widget.ts\nD old-widget.ts',
+    })
+  ),
+}));
+
+vi.mock('./pr_stack_rebase.js', () => ({
+  tryCleanStackRebase: vi.fn(async () => ({ status: 'pushed', branches: [] })),
 }));
 
 vi.mock('../workspace/squash_plan_branch.js', () => ({
@@ -110,6 +133,9 @@ import {
   remoteBranchExists as mockRemoteBranchExistsFn,
 } from '../../common/git.js';
 import { buildExecutorAndLog as mockBuildExecutorAndLogFn } from '../executors/index.js';
+import { isBranchBehindRemoteBase } from '../../common/git.js';
+import { readPrComparison } from './pr_comparison.js';
+import { tryCleanStackRebase } from './pr_stack_rebase.js';
 import { squashPlanBranch as mockSquashPlanBranchFn } from '../workspace/squash_plan_branch.js';
 import { pushWorkspaceRefToRemote as mockPushWorkspaceRefToRemoteFn } from './workspace.js';
 import {
@@ -152,6 +178,7 @@ describe('create_pr command helpers', () => {
     mockEnsureJjPublishedCommitsHaveDescriptions.mockResolvedValue([]);
     mockFetchRemoteBranch.mockResolvedValue(true);
     mockGetMergeBase.mockResolvedValue('merge-base-sha');
+    vi.mocked(isBranchBehindRemoteBase).mockResolvedValue(false);
     mockGetTrunkBranch.mockResolvedValue('main');
     mockRemoteBranchExists.mockResolvedValue(true);
     mockMaterializeRelatedPlans.mockResolvedValue([]);
@@ -174,11 +201,18 @@ describe('create_pr command helpers', () => {
   });
 
   describe('buildPrCreationPrompt', () => {
+    const comparison = {
+      branch: 'feature',
+      base: 'base-sha',
+      head: 'head-sha',
+      changedFiles: 'M widget.ts\nD old-widget.ts',
+    };
+
     test('includes jj-specific commands and plan context', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'jj',
         baseBranch: 'main',
-        baseRef: 'latest(ancestors(trunk()) & ancestors(@))',
+        comparison,
         planId: 317,
         planTitle: 'Create PR flow',
         issueRef: 'DF-123',
@@ -188,21 +222,16 @@ describe('create_pr command helpers', () => {
         },
       });
 
-      expect(prompt).toContain('jj status');
-      expect(prompt).toContain('jj log -r @ -n 1');
+      expect(prompt).toContain('Use `feature` as `<branch-name>`.');
       expect(prompt).toContain('jj bookmark track <branch-name> --remote origin');
       expect(prompt).toContain('--draft --head <branch-name> --base main');
       expect(prompt).toContain('do not ask for confirmation at any point');
       expect(prompt).toContain('Prefix the PR title with: [Feature]');
       expect(prompt).toContain('Plan ID: 317');
       expect(prompt).toContain('Issue reference: DF-123');
-      expect(prompt).toContain('latest(ancestors(trunk()) & ancestors(@))');
-      // The base commit must be excluded from the history and diff ranges.
-      expect(prompt).toContain(
-        "jj log -r 'latest(ancestors(trunk()) & ancestors(@))..@' --summary"
-      );
-      expect(prompt).toContain("jj diff -r 'latest(ancestors(trunk()) & ancestors(@))..@' -s");
-      expect(prompt).not.toContain('ancestors(@))::@');
+      expect(prompt).toContain("jj log -r 'base-sha..head-sha' --summary");
+      expect(prompt).toContain("jj diff --from 'base-sha' --to 'head-sha' -- <file>");
+      expect(prompt).toContain(comparison.changedFiles);
       expect(prompt).toContain('include an "Out of scope" subsection');
       expect(prompt).toContain('Be very careful with shell quoting and backslash escaping');
       expect(prompt).toContain('not the two literal characters `\\n`');
@@ -213,6 +242,7 @@ describe('create_pr command helpers', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'git',
         baseBranch: 'main',
+        comparison,
         planTitle: 'Create PR flow',
         planDetails: `## Manual Testing Runbooks
 
@@ -233,6 +263,7 @@ describe('create_pr command helpers', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'git',
         baseBranch: 'main',
+        comparison,
         planTitle: 'Create PR flow',
         siblingPlans: [
           {
@@ -254,40 +285,26 @@ describe('create_pr command helpers', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'git',
         baseBranch: 'release',
-        baseRef: 'abc123mergebase',
+        comparison,
         planTitle: 'Create PR flow',
         prCreationConfig: {
           draft: false,
         },
       });
 
-      expect(prompt).toContain('git status --short --branch');
-      expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
-      expect(prompt).toContain('git diff --name-status abc123mergebase...HEAD');
+      expect(prompt).toContain('git diff base-sha head-sha -- <file>');
       expect(prompt).toContain('git push -u origin <branch-name>');
-      expect(prompt).toContain('git add -A && git commit -m "<message>"');
       expect(prompt).toContain('gh pr create --head <branch-name> --base release');
       expect(prompt).toContain('Push Changes Without Confirmation');
       expect(prompt).not.toContain('--draft --head');
-      expect(prompt).toContain('comparison base is `abc123mergebase`');
-    });
-
-    test('falls back comparison base to baseBranch when baseRef is not provided', () => {
-      const prompt = buildPrCreationPrompt({
-        vcsType: 'git',
-        baseBranch: 'main',
-      });
-
-      expect(prompt).toContain('comparison base is `main`');
-      expect(prompt).toContain('git diff --name-status main...HEAD');
-      expect(prompt).toContain('gh pr create --draft --head <branch-name> --base main');
+      expect(prompt).toContain('comparison base is `base-sha`');
     });
 
     test('omits draft flag when draft is false for jj prompts', () => {
       const prompt = buildPrCreationPrompt({
         vcsType: 'jj',
         baseBranch: 'main',
-        baseRef: 'latest(ancestors(trunk()) & ancestors(@))',
+        comparison,
         prCreationConfig: {
           draft: false,
         },
@@ -646,17 +663,20 @@ describe('create_pr command helpers', () => {
       expect(executeMock).toHaveBeenCalledTimes(1);
       const prompt = executeMock.mock.calls[0]?.[0] as string;
       const resolvedBaseBranch = 'feature-122';
-      const resolvedBaseRevset = 'latest(ancestors(feature-122@origin) & ancestors(@))';
+      const resolvedBaseCommit = 'merge-base-sha';
 
       expect(mockResolvePlanByNumericId).toHaveBeenCalledWith(122, '/tmp');
       expect(mockRemoteBranchExists).toHaveBeenCalledWith('/tmp', resolvedBaseBranch);
       expect(mockFetchRemoteBranch).not.toHaveBeenCalled();
-      expect(prompt).toContain(resolvedBaseRevset);
+      expect(mockGetMergeBase).toHaveBeenCalledWith('/tmp', 'feature-122@origin', '"feature-401"');
+      expect(prompt).toContain("jj diff --from 'merge-base-sha' --to 'head-sha'");
+      expect(prompt).toContain('D old-widget.ts');
+      expect(tryCleanStackRebase).not.toHaveBeenCalled();
       expect(prompt).toContain(
         `gh pr create --draft --head <branch-name> --base ${resolvedBaseBranch}`
       );
       expect(prompt).toContain(
-        `Base branch is \`${resolvedBaseBranch}\` and comparison base is \`${resolvedBaseRevset}\``
+        `Base branch is \`${resolvedBaseBranch}\` and comparison base is \`${resolvedBaseCommit}\``
       );
       expect(prompt).not.toContain('latest(ancestors(trunk()) & ancestors(@))');
       expect(prompt).not.toContain(
@@ -797,12 +817,16 @@ describe('create_pr command helpers', () => {
       expect(result).toBeNull();
       expect(mockRemoteBranchExists).toHaveBeenCalledWith('/tmp', 'feature-122');
       expect(mockFetchRemoteBranch).toHaveBeenCalledWith('/tmp', 'feature-122');
-      expect(mockGetMergeBase).toHaveBeenCalledWith('/tmp', 'feature-122');
+      expect(mockGetMergeBase).toHaveBeenCalledWith(
+        '/tmp',
+        'feature-122',
+        'refs/heads/feature-402'
+      );
       expect(mockFetchRemoteBranch.mock.invocationCallOrder[0]).toBeLessThan(
         mockGetMergeBase.mock.invocationCallOrder[0]
       );
       const prompt = executeMock.mock.calls[0]?.[0] as string;
-      expect(prompt).toContain('git diff --name-status merge-base-after-fetch...HEAD');
+      expect(prompt).toContain('git diff merge-base-after-fetch head-sha');
       expect(prompt).toContain('gh pr create --draft --head <branch-name> --base feature-122');
     });
 
@@ -1044,7 +1068,7 @@ describe('create_pr command helpers', () => {
       expect(mockSquashPlanBranch).toHaveBeenCalledWith({
         workspacePath: '/tmp',
         refName: 'feature-600',
-        baseRevision: 'trunk()',
+        baseRevision: 'merge-base-sha',
         title: 'Add squash before publish',
       });
       expect(mockRemoteBranchExists).toHaveBeenCalledWith('/tmp', 'feature-600');
@@ -1060,7 +1084,7 @@ describe('create_pr command helpers', () => {
     test('uses the git merge-base and does not push a branch that is not on the remote', async () => {
       mockNoExistingPr();
       mockGetUsingJj.mockResolvedValue(false);
-      mockRemoteBranchExists.mockResolvedValue(false);
+      mockRemoteBranchExists.mockImplementation(async (_dir, branch) => branch !== 'feature-600');
       mockSquashPlanBranch.mockResolvedValueOnce({ squashed: true, commitCount: 2 });
 
       await createOrUpdatePrForPlan(plan, '/tmp/600.plan.md', { baseDir: '/tmp', config: {} });
@@ -1069,6 +1093,67 @@ describe('create_pr command helpers', () => {
         expect.objectContaining({ baseRevision: 'merge-base-sha' })
       );
       expect(mockPushWorkspaceRefToRemote).not.toHaveBeenCalled();
+    });
+
+    test('rebases an outdated branch before reading the PR comparison', async () => {
+      mockNoExistingPr();
+      mockGetUsingJj.mockResolvedValue(true);
+      vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
+
+      await autoCreatePrForPlan(plan, null, { baseDir: '/tmp', config: {} });
+
+      expect(tryCleanStackRebase).toHaveBeenCalledWith(
+        '/tmp',
+        { headBranch: 'feature-600', baseBranch: 'main' },
+        [],
+        true
+      );
+      expect(vi.mocked(tryCleanStackRebase).mock.invocationCallOrder[0]).toBeLessThan(
+        mockSquashPlanBranch.mock.invocationCallOrder[0]
+      );
+      expect(readPrComparison).toHaveBeenCalledWith(
+        '/tmp',
+        true,
+        'feature-600',
+        '"feature-600"',
+        'merge-base-sha'
+      );
+    });
+
+    test('uses the recorded branch point when the remote base was rewritten', async () => {
+      mockNoExistingPr();
+      mockGetUsingJj.mockResolvedValue(true);
+      vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
+      mockGetMergeBase.mockResolvedValueOnce('old-base-sha').mockResolvedValueOnce('older-sha');
+
+      await autoCreatePrForPlan({ ...plan, baseCommit: 'old-base-sha' }, null, {
+        baseDir: '/tmp',
+        config: {},
+      });
+
+      expect(tryCleanStackRebase).toHaveBeenCalledWith(
+        '/tmp',
+        { headBranch: 'feature-600', baseBranch: 'main', previousBaseCommit: 'old-base-sha' },
+        [],
+        true
+      );
+    });
+
+    test('stops before squash and PR creation when the rebase conflicts', async () => {
+      mockNoExistingPr();
+      mockGetUsingJj.mockResolvedValue(true);
+      vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
+      vi.mocked(tryCleanStackRebase).mockResolvedValueOnce({
+        status: 'needs_agent',
+        reason: 'The rebase has conflicts',
+      });
+
+      await expect(
+        autoCreatePrForPlan(plan, null, { baseDir: '/tmp', config: {} })
+      ).rejects.toThrow('The rebase has conflicts');
+
+      expect(mockSquashPlanBranch).not.toHaveBeenCalled();
+      expect(mockBuildExecutorAndLog).not.toHaveBeenCalled();
     });
 
     test('does not push when the squash is skipped', async () => {
@@ -1096,6 +1181,7 @@ describe('create_pr command helpers', () => {
     test('does not squash when the base plan branch is gone from the remote', async () => {
       mockNoExistingPr();
       mockGetUsingJj.mockResolvedValue(true);
+      vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
       mockResolvePlanByNumericId.mockResolvedValueOnce({
         plan: {
           id: 599,
@@ -1117,6 +1203,7 @@ describe('create_pr command helpers', () => {
         config: {},
       });
 
+      expect(tryCleanStackRebase).not.toHaveBeenCalled();
       expect(mockSquashPlanBranch).not.toHaveBeenCalled();
       expect(mockBuildExecutorAndLog).toHaveBeenCalledTimes(1);
     });

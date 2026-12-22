@@ -5,6 +5,7 @@ import type { StackedBranch } from '../shepherd_bot/stack.js';
 export interface CleanStackRebaseTarget {
   headBranch: string;
   baseBranch: string;
+  previousBaseCommit?: string;
 }
 
 export type CleanStackRebaseResult =
@@ -46,13 +47,13 @@ async function tryCleanStackRebaseJj(
     return { status: 'needs_agent', reason };
   };
 
-  // A rebase with -b also moves the descendants of the branch, which include the stacked
-  // bookmarks. Commits of an old version of the base branch become empty and are abandoned.
-  const rebase =
-    await $`jj rebase -b ${target.headBranch} -d ${`${target.baseBranch}@origin`} --skip-emptied`
-      .cwd(workspacePath)
-      .quiet()
-      .nothrow();
+  const sourceArgs = target.previousBaseCommit
+    ? ['-r', `${target.previousBaseCommit}..${quoteJjSymbol(target.headBranch)}`]
+    : ['-b', target.headBranch];
+  const rebase = await $`jj rebase ${sourceArgs} -d ${`${target.baseBranch}@origin`} --skip-emptied`
+    .cwd(workspacePath)
+    .quiet()
+    .nothrow();
   if (rebase.exitCode !== 0) {
     return restore(`jj rebase failed: ${rebase.stderr.toString().trim()}`);
   }
@@ -94,6 +95,11 @@ async function tryCleanStackRebaseGit(
   stackedBranches: StackedBranch[]
 ): Promise<CleanStackRebaseResult> {
   const allBranches = [target.headBranch, ...stackedBranches.map((branch) => branch.headBranch)];
+  const status = await $`git status --porcelain`.cwd(workspacePath).quiet().text();
+  if (status.trim()) {
+    return { status: 'needs_agent', reason: 'The Git working tree has uncommitted changes' };
+  }
+
   const originalHead = (
     await $`git rev-parse ${`refs/heads/${target.headBranch}`}`.cwd(workspacePath).quiet().text()
   ).trim();
@@ -111,10 +117,11 @@ async function tryCleanStackRebaseGit(
   };
 
   await $`git checkout ${target.headBranch}`.cwd(workspacePath).quiet();
-  const rebase = await $`git rebase ${`origin/${target.baseBranch}`}`
-    .cwd(workspacePath)
-    .quiet()
-    .nothrow();
+  const remoteBase = `origin/${target.baseBranch}`;
+  const rebaseArgs = target.previousBaseCommit
+    ? ['--onto', remoteBase, target.previousBaseCommit]
+    : [remoteBase];
+  const rebase = await $`git rebase ${rebaseArgs}`.cwd(workspacePath).quiet().nothrow();
   if (rebase.exitCode !== 0) {
     return restore(`Rebasing ${target.headBranch} failed`);
   }

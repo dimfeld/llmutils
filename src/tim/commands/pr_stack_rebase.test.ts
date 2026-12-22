@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { ensureLocalJjBookmark } from '../../common/git.js';
+import { commitPrWorkspaceChanges, readPrComparison } from './pr_comparison.js';
 import { tryCleanStackRebase } from './pr_stack_rebase.js';
 
 const target = { headBranch: 'feature-x', baseBranch: 'main' };
@@ -166,4 +167,63 @@ describe('tryCleanStackRebase with jj', () => {
     });
     expect(await originSha('feature-y')).toBe(originalY);
   });
+});
+
+describe.each([false, true])('PR comparison after a rebase (jj = %s)', (usingJj) => {
+  test('includes changes committed from the plan workspace', async () => {
+    await createStackOnOrigin('main.txt');
+    const workspaceDir = usingJj ? await cloneJjWorkspace() : await cloneGitWorkspace();
+    const base = await originSha('feature-x');
+    await fs.writeFile(path.join(workspaceDir, 'uncommitted.txt'), 'plan work\n');
+
+    await commitPrWorkspaceChanges(workspaceDir, usingJj, 'feature-x', 'Commit plan changes');
+
+    const comparison = await readPrComparison(
+      workspaceDir,
+      usingJj,
+      'feature-x',
+      usingJj ? '"feature-x"' : 'refs/heads/feature-x',
+      base
+    );
+    expect(comparison.changedFiles).toMatch(/^A\s+uncommitted\.txt$/);
+  });
+
+  test.each([false, true])(
+    'excludes the base changes (rewritten base = %s)',
+    async (rewriteBase) => {
+      await createStackOnOrigin('main.txt');
+      const previousBaseCommit = await originSha('feature-x');
+      const seedDir = path.join(tempDir, 'seed');
+      await $`git checkout feature-x`.cwd(seedDir).quiet();
+      if (rewriteBase) {
+        await $`git reset --hard HEAD^`.cwd(seedDir).quiet();
+      }
+      await commitFile(seedDir, 'x.txt', 'updated base\n');
+      await $`git push --force-with-lease origin feature-x`.cwd(seedDir).quiet();
+
+      const workspaceDir = usingJj ? await cloneJjWorkspace() : await cloneGitWorkspace();
+      if (!usingJj) {
+        await $`git branch feature-y origin/feature-y`.cwd(workspaceDir).quiet();
+      }
+      const child = {
+        headBranch: 'feature-y',
+        baseBranch: 'feature-x',
+        previousBaseCommit: rewriteBase ? previousBaseCommit : undefined,
+      };
+      const result = await tryCleanStackRebase(workspaceDir, child, [], usingJj);
+      expect(result).toEqual({ status: 'pushed', branches: ['feature-y'] });
+
+      const base = await originSha('feature-x');
+      expect(await isAncestorOnOrigin('feature-x', 'feature-y')).toBe(true);
+      const comparison = await readPrComparison(
+        workspaceDir,
+        usingJj,
+        'feature-y',
+        usingJj ? '"feature-y"' : 'refs/heads/feature-y',
+        base
+      );
+      expect(comparison.head).toBe(await originSha('feature-y'));
+      expect(comparison.changedFiles).toMatch(/^A\s+y\.txt$/);
+    }
+  );
 });

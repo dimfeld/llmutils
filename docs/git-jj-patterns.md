@@ -21,7 +21,7 @@ Patterns and gotchas for working with Git and JJ in `src/common/git.ts` and rela
 ## JJ Shell Command Gotchas
 
 - JJ revsets with parentheses (e.g., `heads(::@ & ::<branch>)`) must be pre-built as a complete string before passing to Bun's shell template literals (`$\`...\``). Shell metacharacter parsing on `(` causes errors if the revset is interpolated piecemeal.
-- JJ-mode PR creation prompts that build a "commits in this PR" preview must compute the comparison revset (`latest(ancestors(<base>) & ancestors(@))`) against the **resolved PR base**, not `trunk()`. Hardcoding `trunk()` makes a stacked PR's prompt list the predecessor's commits even though `gh pr create --base` targets the predecessor's branch. The base used here must match what's passed to `gh pr create --base`.
+- PR creation compares the named plan branch with the resolved remote base. It rebases a branch that is behind before squashing and passes the merge-base commit ID, head commit ID, and changed-file summary to the PR agent.
 
 ## Squashing a Plan Branch Before Publish
 

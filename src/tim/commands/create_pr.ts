@@ -10,9 +10,10 @@ import {
 } from '../boardflow_plan_links.js';
 import {
   ensureJjPublishedCommitsHaveDescriptions,
+  fetchRemoteBranch,
   getMergeBase,
-  getTrunkBranch,
   getUsingJj,
+  isBranchBehindRemoteBase,
   remoteBranchExists,
 } from '../../common/git.js';
 import { log, warn } from '../../logging.js';
@@ -39,6 +40,8 @@ import {
 import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { squashPlanBranch } from '../workspace/squash_plan_branch.js';
+import { commitPrWorkspaceChanges, readPrComparison, type PrComparison } from './pr_comparison.js';
+import { tryCleanStackRebase } from './pr_stack_rebase.js';
 import { pushWorkspaceRefToRemote } from './workspace.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { resolveSmallTaskExecutor, type SmallTaskExecutorName } from '../small_task_executor.js';
@@ -53,7 +56,7 @@ interface RootCommandLike {
 export interface PrCreationPromptOptions {
   vcsType: 'git' | 'jj';
   baseBranch: string;
-  baseRef?: string;
+  comparison: PrComparison;
   planTitle?: string;
   planId?: number;
   planDetails?: string;
@@ -229,24 +232,15 @@ export function buildPrBodyPublishingGuidance(viewCommand: string): string[] {
 export function buildPrCreationPrompt(options: PrCreationPromptOptions): string {
   const createAsDraft = options.prCreationConfig?.draft !== false;
   const titlePrefix = options.prCreationConfig?.titlePrefix?.trim();
-  const baseRef = options.baseRef?.trim() || options.baseBranch;
-  const branchNameCommand =
+  const { base: baseRef, head: headRef, branch, changedFiles } = options.comparison;
+  const diffCommand =
     options.vcsType === 'jj'
-      ? "jj log -r 'latest(heads(ancestors(@) & bookmarks()), 1)' --limit 1 --no-graph -T local_bookmarks | tr -d '*'"
-      : 'git rev-parse --abbrev-ref HEAD';
-  const statusCommand = options.vcsType === 'jj' ? 'jj status' : 'git status --short --branch';
-  const commitCommand =
-    options.vcsType === 'jj'
-      ? 'jj commit -m "<message>"'
-      : 'git add -A && git commit -m "<message>"';
-  const diffSummaryCommand =
-    options.vcsType === 'jj'
-      ? `jj diff -r '${baseRef}..@' -s | grep '^[MA]' | nl`
-      : `git diff --name-status ${baseRef}...HEAD | grep '^[AM]' | nl`;
+      ? `jj diff --from '${baseRef}' --to '${headRef}'`
+      : `git diff ${baseRef} ${headRef}`;
   const historyCommand =
     options.vcsType === 'jj'
-      ? `jj log -r '${baseRef}..@' --summary`
-      : `git log --oneline ${baseRef}..HEAD`;
+      ? `jj log -r '${baseRef}..${headRef}' --summary`
+      : `git log --oneline ${baseRef}..${headRef}`;
   const pushCommand =
     options.vcsType === 'jj'
       ? 'jj bookmark track <branch-name> --remote origin && jj git push --branch <branch-name>'
@@ -269,56 +263,47 @@ export function buildPrCreationPrompt(options: PrCreationPromptOptions): string 
     '',
     'Important: do not ask for confirmation at any point. Push the branch and create the PR directly.',
     '',
-    '## Step 1: Examine Repository State',
+    '## Step 1: Examine Branch History',
     '',
-    `1a. Check the working copy status: run \`${statusCommand}\``,
+    `Use \`${branch}\` as \`<branch-name>\`.`,
+    `Base branch is \`${options.baseBranch}\` and comparison base is \`${baseRef}\`.`,
     '',
-    `1b. Check the current commit and branch: run \`${
-      options.vcsType === 'jj' ? 'jj log -r @ -n 1' : 'git log -n 1 --decorate'
-    }\``,
-    '',
-    `1c. Get the current bookmark/branch name: run \`${branchNameCommand}\``,
-    '',
-    '   - Store this as `<branch-name>` for use in subsequent steps',
-    `   - Base branch is \`${options.baseBranch}\` and comparison base is \`${baseRef}\``,
-    '',
-    `1d. Check the commit history on the branch: run \`${historyCommand}\``,
+    `Check the commit history on the branch: run \`${historyCommand}\``,
     '',
     '## Step 2: Examine Changes',
     '',
-    `List the files that will be included in the PR: run \`${diffSummaryCommand}\``,
+    `tim verified the comparison from \`${baseRef}\` to \`${headRef}\`. These are the changed files:`,
     '',
-    'Group the files by functional area and examine each file diff carefully. Use per-file diff commands as needed. Do not run any lint or tests, you are only trying to figure out what the changes do.',
-    `For each file, use ${options.vcsType === 'jj' ? "`jj diff -r '" + baseRef + "..@' <file>`" : '`git diff ' + baseRef + '...HEAD -- <file>`'}.`,
+    '~~~~text',
+    changedFiles,
+    '~~~~',
+    '',
+    'Describe the changes in this comparison. Use sibling plans for context when describing scope. Group the files by functional area and examine each file diff carefully. Use per-file diff commands as needed. Do not run any lint or tests, you are only trying to figure out what the changes do.',
+    `For each file, use \`${diffCommand} -- <file>\`.`,
     'If you find an issue tracker reference in plan files or code comments, include it in the PR title/body where appropriate.',
     '',
-    '## Step 3: Commit New Changes (if needed)',
-    '',
-    `If there are uncommitted changes, create a commit using \`${commitCommand}\` with a concise subject and bullet list body.`,
-    'If there are no uncommitted changes, skip this step.',
-    '',
-    '## Step 4: Push Changes Without Confirmation',
+    '## Step 3: Push Changes Without Confirmation',
     '',
     `Push with: \`${pushCommand}\``,
     '',
-    '## Step 5: Create or Update Pull Request',
+    '## Step 4: Create or Update Pull Request',
     '',
-    '5a. Check whether a PR already exists:',
+    '4a. Check whether a PR already exists:',
     '```bash',
     'gh pr list --head <branch-name>',
     '```',
     '',
-    '5b. If a PR exists, inspect and update it with `gh pr edit` only when title/body are stale.',
+    '4b. If a PR exists, inspect and update it with `gh pr edit` only when title/body are stale.',
     'Preserve any existing issue-closing tags in the body.',
     prTitleInstruction,
     '',
-    `5c. If no PR exists, create one directly with \`gh pr create ${draftFlag}--head <branch-name> --base ${options.baseBranch}\` and include:`,
+    `4c. If no PR exists, create one directly with \`gh pr create ${draftFlag}--head <branch-name> --base ${options.baseBranch}\` and include:`,
     ...buildPrBodySectionGuidance('plan'),
     `- PR title: ${prTitleInstruction.replace(/\n/g, ' ')}`,
     titlePrefixLine,
     '- Include issue references when available (for Linear keep the full key, e.g. DF-123)',
     '',
-    '5d. Publishing rules:',
+    '4d. Publishing rules:',
     ...buildPrBodyPublishingGuidance('gh pr view <branch-name> --json body --jq .body'),
     '',
     'Do not make any changes to the code. You are only creating the PR right now.',
@@ -593,6 +578,24 @@ async function squashPlanBranchBeforePublish(
   }
 }
 
+/** If origin rewrote the base, keep the recorded prerequisite commits out of the rebase. */
+async function findPreviousPrBase(
+  baseDir: string,
+  remoteBase: string,
+  head: string,
+  recordedBase?: string
+): Promise<string | undefined> {
+  if (!recordedBase) {
+    return undefined;
+  }
+  const sharedWithHead = await getMergeBase(baseDir, recordedBase, head, { useRemoteRef: false });
+  if (sharedWithHead !== recordedBase) {
+    return undefined;
+  }
+  const sharedWithRemote = await getMergeBase(baseDir, remoteBase, recordedBase);
+  return sharedWithRemote === recordedBase ? undefined : recordedBase;
+}
+
 async function runPrCreationExecutor(
   plan: PlanSchema,
   planPath: string | null,
@@ -614,31 +617,63 @@ async function runPrCreationExecutor(
     },
   });
   const baseBranch = baseResolution.baseBranch;
-  const trunkBranch = await getTrunkBranch(options.baseDir);
-  const jjBaseRevset =
-    baseBranch === trunkBranch
-      ? 'trunk()'
-      : baseResolution.source === 'basePlan'
-        ? `${baseBranch}@origin`
-        : `latest(present(${baseBranch}) | present(${baseBranch}@origin))`;
-  const baseRef = usingJj ? `latest(ancestors(${jjBaseRevset}) & ancestors(@))` : undefined;
-  let mergeBase: string | undefined;
-  if (!usingJj) {
-    const resolved = await getMergeBase(options.baseDir, baseBranch);
-    if (!resolved) {
-      throw new Error(`Failed to resolve merge-base against origin/${baseBranch}`);
-    }
-    mergeBase = resolved;
+  const branch = plan.branch;
+  if (!branch) {
+    throw new Error(`Plan ${plan.id ?? '(unknown)'} has no PR branch.`);
   }
-  const squashBaseRevision = usingJj ? jjBaseRevset : mergeBase;
-  if (squashBeforePublish && squashBaseRevision) {
-    await squashPlanBranchBeforePublish(
-      plan,
+  if (branch === baseBranch) {
+    throw new Error(`PR head and base both refer to "${branch}".`);
+  }
+  if (baseResolution.source === 'trunk' || baseResolution.source === 'plan') {
+    if (!(await remoteBranchExists(options.baseDir, baseBranch))) {
+      throw new Error(`PR base branch "${baseBranch}" does not exist on origin.`);
+    }
+    if (!usingJj && !(await fetchRemoteBranch(options.baseDir, baseBranch))) {
+      throw new Error(`Failed to fetch PR base branch "${baseBranch}" from origin.`);
+    }
+  }
+
+  const remoteBase = usingJj ? `${baseBranch}@origin` : baseBranch;
+  const headRef = usingJj ? JSON.stringify(branch) : `refs/heads/${branch}`;
+  const behind = await isBranchBehindRemoteBase(options.baseDir, baseBranch, headRef);
+  if (behind === null) {
+    throw new Error(`Could not compare "${branch}" with PR base "${baseBranch}" on origin.`);
+  }
+  await commitPrWorkspaceChanges(
+    options.baseDir,
+    usingJj,
+    branch,
+    plan.title?.trim() || `Plan ${plan.id}`
+  );
+  if (behind && !missingBaseBranch) {
+    const previousBaseCommit = await findPreviousPrBase(
       options.baseDir,
-      squashBaseRevision,
-      missingBaseBranch
+      remoteBase,
+      headRef,
+      plan.baseCommit
+    );
+    log(`Rebasing "${branch}" onto "${baseBranch}" from origin.`);
+    const result = await tryCleanStackRebase(
+      options.baseDir,
+      { headBranch: branch, baseBranch, previousBaseCommit },
+      [],
+      usingJj
+    );
+    if (result.status === 'needs_agent') {
+      throw new Error(`Could not rebase "${branch}" onto "${baseBranch}": ${result.reason}`);
+    }
+  }
+
+  const mergeBase = await getMergeBase(options.baseDir, remoteBase, headRef);
+  if (!mergeBase) {
+    throw new Error(
+      `Failed to resolve merge base for "${branch}" against "${baseBranch}" on origin.`
     );
   }
+  if (squashBeforePublish) {
+    await squashPlanBranchBeforePublish(plan, options.baseDir, mergeBase, missingBaseBranch);
+  }
+  const comparison = await readPrComparison(options.baseDir, usingJj, branch, headRef, mergeBase);
   const issueRef = plan.issue?.[0];
   if (planPath && plan.id) {
     const planId = plan.id;
@@ -654,7 +689,7 @@ async function runPrCreationExecutor(
   const prPrompt = buildPrCreationPrompt({
     vcsType: usingJj ? 'jj' : 'git',
     baseBranch,
-    baseRef: baseRef ?? mergeBase ?? undefined,
+    comparison,
     planTitle: plan.title,
     planId: plan.id,
     planDetails: plan.details,

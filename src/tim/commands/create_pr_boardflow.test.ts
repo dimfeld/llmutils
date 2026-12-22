@@ -7,7 +7,11 @@ import { buildPrCreationPrompt, linkPrToBoardflowIssues } from './create_pr.js';
 const BF12 = 'https://board.example.com/issues/BF-12';
 
 describe('Boardflow links in the PR prompt', () => {
-  const base = { vcsType: 'git' as const, baseBranch: 'main' };
+  const base = {
+    vcsType: 'git' as const,
+    baseBranch: 'main',
+    comparison: { branch: 'feature', base: 'base-sha', head: 'head-sha', changedFiles: '' },
+  };
 
   test('a closing link asks for a closing keyword', () => {
     const prompt = buildPrCreationPrompt({
