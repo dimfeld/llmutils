@@ -31,7 +31,7 @@ import {
   isPrApproved,
 } from '../../common/github/review_requests.js';
 import { ingestWebhookEventsWithInbox } from '../../lib/server/webhook_ingest_orchestrator.js';
-import { log, warn } from '../../logging.js';
+import { error, log, warn } from '../../logging.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -93,6 +93,8 @@ import { LifecycleManager } from '../lifecycle.js';
 import { isShuttingDown } from '../shutdown_state.js';
 import { gatherPrContext, resolvePrUrl } from '../utils/pr_context_gathering.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import {
   buildJjBookmarkConflictInstructions,
   buildRebaseInstructions,
@@ -1895,6 +1897,7 @@ async function executePrFixCommand({
   let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
   let lifecycleManager: LifecycleManager | undefined;
   let executionError: unknown;
+  let executorStarted = false;
 
   try {
     const workspaceMode =
@@ -2089,6 +2092,7 @@ async function executePrFixCommand({
             promptOptions
           );
 
+    executorStarted = true;
     if (target.kind === 'plan') {
       await executor.execute(fixPrompt, {
         planId: String(target.plan.id ?? target.planId),
@@ -2118,6 +2122,17 @@ async function executePrFixCommand({
       }
     }
 
+    // Save the plan file before the workspace sync deletes it, also when the executor failed.
+    let planSaveError: unknown;
+    if (executorStarted && currentPlanFile && target.kind === 'plan') {
+      try {
+        await refreshBeforeRead();
+        await savePlanFileAfterRun(target.plan.id, currentBaseDir, { config });
+      } catch (err) {
+        planSaveError = err;
+      }
+    }
+
     if (roundTripContext) {
       try {
         // The agent pushes its own fixes (after it handles all of the feedback) before it replies
@@ -2139,6 +2154,9 @@ async function executePrFixCommand({
     }
 
     if (executionError) {
+      if (planSaveError) {
+        error((planSaveError as Error).message);
+      }
       if (lifecycleShutdownError) {
         warn(`Lifecycle shutdown failed after PR fix error: ${lifecycleShutdownError as Error}`);
       }
@@ -2146,6 +2164,16 @@ async function executePrFixCommand({
         warn(`Workspace sync failed after PR fix error: ${roundTripError as Error}`);
       }
       throw executionError;
+    }
+
+    if (planSaveError) {
+      if (lifecycleShutdownError) {
+        warn(`Lifecycle shutdown failed after plan save error: ${lifecycleShutdownError as Error}`);
+      }
+      if (roundTripError) {
+        warn(`Workspace sync failed after plan save error: ${roundTripError as Error}`);
+      }
+      throw planSaveError;
     }
 
     if (lifecycleShutdownError) {

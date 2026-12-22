@@ -18,7 +18,7 @@ import {
   stashUncommittedGitChanges,
 } from '../../common/git.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { readPlanFile, setPlanStatusById, writePlanToDb } from '../plans.js';
+import { setPlanStatusById } from '../plans.js';
 import { generateAlphanumericId } from '../id_utils.js';
 import {
   createWorkspace,
@@ -72,6 +72,7 @@ import {
   getMaterializedPlanPath,
   materializePlan,
   resolveProjectContext,
+  syncMaterializedPlan,
 } from '../plan_materialize.js';
 import { getLegacyAwareSearchDir } from '../path_resolver.js';
 import { ensureProjectForWorkspace } from '../plan_server/project.js';
@@ -769,39 +770,29 @@ async function tryReuseExistingWorkspace(
       );
     };
 
-    const targetPlanFilePathInWorkspace =
-      options.planData?.id && options.resolvedPlanFilePath
-        ? getMaterializedPlanPath(workspace.workspacePath, options.planData.id)
-        : options.resolvedPlanFilePath
-          ? path.join(
-              workspace.workspacePath,
-              path.relative(options.mainRepoRoot, options.resolvedPlanFilePath)
-            )
-          : undefined;
-    let shouldCopyPlanIntoWorkspace = true;
+    const planId = options.planData?.id;
+    let planFilePathInWorkspace =
+      planId && options.resolvedPlanFilePath
+        ? getMaterializedPlanPath(workspace.workspacePath, planId)
+        : undefined;
+    const shouldMaterializePlan =
+      planFilePathInWorkspace !== undefined &&
+      options.resolvedPlanFilePath !== planFilePathInWorkspace;
 
+    // Save the edits that an earlier session left in the plan file, before the file is replaced.
     if (
-      options.resolvedPlanFilePath &&
-      targetPlanFilePathInWorkspace &&
-      options.resolvedPlanFilePath !== targetPlanFilePathInWorkspace
+      planId &&
+      planFilePathInWorkspace &&
+      shouldMaterializePlan &&
+      (await Bun.file(planFilePathInWorkspace).exists())
     ) {
-      const existingWorkspacePlan = await Bun.file(targetPlanFilePathInWorkspace)
-        .stat()
-        .then((stats) => stats.isFile())
-        .catch(() => false);
-      if (existingWorkspacePlan) {
-        try {
-          const existingPlan = await readPlanFile(targetPlanFilePathInWorkspace);
-          await writePlanToDb(existingPlan, {
-            cwdForIdentity: options.mainRepoRoot,
-            config,
-          });
-        } catch (error) {
-          warn(
-            `Failed to sync existing workspace plan before overwrite: ${error as Error}. Skipping plan file copy to avoid data loss.`
-          );
-          shouldCopyPlanIntoWorkspace = false;
-        }
+      try {
+        await syncMaterializedPlan(planId, workspace.workspacePath, { config });
+      } catch (error) {
+        warn(
+          `Failed to sync existing workspace plan before overwrite: ${error as Error}. Keeping the existing plan file to avoid data loss.`
+        );
+        planFilePathInWorkspace = undefined;
       }
     }
 
@@ -825,22 +816,11 @@ async function tryReuseExistingWorkspace(
         continue;
       }
 
-      let planFilePathInWorkspace = targetPlanFilePathInWorkspace;
-
-      if (options.resolvedPlanFilePath && planFilePathInWorkspace) {
+      if (planId && planFilePathInWorkspace && shouldMaterializePlan) {
         try {
-          if (
-            shouldCopyPlanIntoWorkspace &&
-            options.resolvedPlanFilePath !== planFilePathInWorkspace
-          ) {
-            const srcContent = await fs.readFile(options.resolvedPlanFilePath, 'utf8');
-            await fs.mkdir(path.dirname(planFilePathInWorkspace), { recursive: true });
-            await fs.writeFile(planFilePathInWorkspace, srcContent, 'utf8');
-          } else if (!shouldCopyPlanIntoWorkspace) {
-            planFilePathInWorkspace = undefined;
-          }
+          planFilePathInWorkspace = await materializePlan(planId, workspace.workspacePath);
         } catch (error) {
-          warn(`Failed to copy plan file into reused workspace: ${error as Error}`);
+          warn(`Failed to write plan file into reused workspace: ${error as Error}`);
           planFilePathInWorkspace = undefined;
         }
       }
@@ -1164,6 +1144,8 @@ export async function handleWorkspaceAddCommand(
         workspace.path,
         workspace.planFilePathInWorkspace
       );
+      // Write the shadow file too. Without this, the next sync sees the status as an edit of the file.
+      await materializePlan(planData.id, workspace.path);
       log('Plan status updated to in_progress in workspace');
     } catch (err) {
       warn(`Failed to update plan status in workspace: ${err as Error}`);

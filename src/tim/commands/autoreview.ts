@@ -5,7 +5,7 @@ import { parseOwnerRepoFromRepositoryId } from '../../common/github/pull_request
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
-import { warn } from '../../logging.js';
+import { error, warn } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import {
@@ -29,6 +29,8 @@ import type { TimWorkspaceCommandEnvironmentOptions } from '../../common/env.js'
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { LifecycleManager } from '../lifecycle.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { resolvePlanByNumericId } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolveReviewTarget, type ReviewTarget } from './review_target.js';
@@ -541,6 +543,7 @@ export async function handleAutoreviewCommand(
       let roundTripContext: Awaited<ReturnType<typeof prepareWorkspaceRoundTrip>> = null;
       let touchedWorkspacePath: string | null = null;
       let executionError: unknown;
+      let executorStarted = false;
       let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
       let lifecycleManager: LifecycleManager | undefined;
 
@@ -652,6 +655,7 @@ export async function handleAutoreviewCommand(
           });
         }
 
+        executorStarted = true;
         await executor.execute(prompt, {
           planId: planContext.planId,
           planTitle: planContext.planTitle,
@@ -673,6 +677,17 @@ export async function handleAutoreviewCommand(
           }
         }
 
+        // Save the plan file before the workspace sync deletes it, also when the executor failed.
+        let planSaveError: unknown;
+        if (executorStarted && currentPlanFile && planContext.planData) {
+          try {
+            await refreshBeforeRead();
+            await savePlanFileAfterRun(planContext.planData.id, currentBaseDir, { config });
+          } catch (err) {
+            planSaveError = err;
+          }
+        }
+
         let roundTripError: unknown;
         if (roundTripContext) {
           try {
@@ -691,6 +706,9 @@ export async function handleAutoreviewCommand(
         }
 
         if (executionError) {
+          if (planSaveError) {
+            error((planSaveError as Error).message);
+          }
           if (lifecycleShutdownError) {
             warn(
               `Lifecycle shutdown failed after autoreview error: ${lifecycleShutdownError as Error}`
@@ -700,6 +718,18 @@ export async function handleAutoreviewCommand(
             warn(`Workspace sync failed after autoreview error: ${roundTripError as Error}`);
           }
           throw executionError;
+        }
+
+        if (planSaveError) {
+          if (lifecycleShutdownError) {
+            warn(
+              `Lifecycle shutdown failed after plan save error: ${lifecycleShutdownError as Error}`
+            );
+          }
+          if (roundTripError) {
+            warn(`Workspace sync failed after plan save error: ${roundTripError as Error}`);
+          }
+          throw planSaveError;
         }
 
         if (lifecycleShutdownError) {

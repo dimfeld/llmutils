@@ -61,6 +61,11 @@ vi.mock('../workspace/workspace_setup.js', () => ({
   setupWorkspace: vi.fn(),
 }));
 
+// The plan files in this test do not exist. pr_fix_autoreview.plan_save.test.ts tests the save.
+vi.mock('../plan_run_save.js', () => ({
+  savePlanFileAfterRun: vi.fn(async () => {}),
+}));
+
 vi.mock('../workspace/workspace_roundtrip.js', () => ({
   prepareWorkspaceRoundTrip: vi.fn(),
   runPreExecutionWorkspaceSync: vi.fn(),

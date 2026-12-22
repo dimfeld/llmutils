@@ -248,13 +248,13 @@ The user has three options:
 
 #### Conflicts At The End Of A Run
 
-`tim agent`, `tim chat`, `tim generate`, and `tim review --autofix` save the plan
-file after the coding agent stops. They use `savePlanFileAfterRun()` in
-`src/tim/plan_run_save.ts`. If the save fails, for a conflict or for a different
-reason, no edit is applied and the command fails. The code changes are not
+`tim agent`, `tim chat`, `tim generate`, `tim autoreview`, `tim pr fix` (for a plan),
+and `tim review --autofix` save the plan file after the coding agent stops. They use
+`savePlanFileAfterRun()` in `src/tim/plan_run_save.ts`. If the save fails, for a
+conflict or for a different reason, no edit is applied and the command fails. The code changes are not
 affected: commands that commit and push at the end of a run still do so.
 
-When the coding agent itself fails, `tim agent`, `tim chat`, and `tim generate`
+When the coding agent itself fails, all of these commands except review autofix
 still save the plan file. The command then fails with the error of the coding
 agent, and prints the save error if there is one. Review autofix saves the file
 only after a successful run. After Ctrl-C, `tim agent` does not save or copy the
