@@ -33,6 +33,9 @@ import {
   proofStateResponseSchema,
   prFixItemsWriteResponseSchema,
   prStateResponseSchema,
+  draftPreparationResponseSchema,
+  type DraftPreparationRequest,
+  type DraftPreparationResponse,
   reservePlanIdsResponseSchema,
   resultWriteResponseSchema,
   reviewIssueResolveResponseSchema,
@@ -189,6 +192,10 @@ export interface PlanServerClient {
   writePlanPrLinks: (request: Omit<PlanPrLinksRequest, 'apiVersion'>) => Promise<void>;
   /** Sends the checked decisions for one PR. */
   writePrFixItems: (request: Omit<PrFixItemsWriteRequest, 'apiVersion'>) => Promise<void>;
+  /** Asks the server to prepare draft PRs. A repeated request adds nothing. */
+  requestDraftPreparation: (
+    request: Omit<DraftPreparationRequest, 'apiVersion'>
+  ) => Promise<DraftPreparationResponse>;
   /**
    * Sends one batch of operations, and tries again when the server is not available. Each attempt
    * sends the same operation UUIDs, so the server applies the batch only one time.
@@ -562,6 +569,22 @@ export function createPlanServerClient(
         { retry: { totalMs: 90_000, timeoutMs: 60_000 } }
       );
     },
+    requestDraftPreparation: async (request) =>
+      (
+        await postWrite(
+          'draft-preparation',
+          () => request,
+          draftPreparationResponseSchema,
+          (err, mayHaveBeenSaved) =>
+            addWriteResult(err, mayHaveBeenSaved, {
+              saved:
+                'The server can have added the draft preparation. You can safely request it again.',
+              notSaved: 'The draft preparation was not requested.',
+            }),
+          // The server waits for GitHub for each PR.
+          { retry: { totalMs: 90_000, timeoutMs: 60_000, ...options.writeRetry } }
+        )
+      ).data,
     writePlans: async (request) => {
       const { data, attempts } = await postWrite(
         'plan-write',

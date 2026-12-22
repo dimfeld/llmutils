@@ -500,6 +500,7 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `plan-pr-links`        | `apiVersion`, `planUuid`, `link`, `unlink`                                                                                      | Only `ok`. Adds links and removes explicit links. See [PR links and fix items](#pr-links-and-fix-items).                                        |
 | `pr-state`             | `apiVersion`, `prUrls`, `planUuids`                                                                                             | `prs`: links and fix items for these PRs and their cached open stacks.                                                                          |
 | `pr-fix-items-write`   | `apiVersion`, `prUrl`, `items`, `updateItems`, `jobUuid?`                                                                       | Only `ok`. Replaces items by source, or updates the named items.                                                                                |
+| `draft-preparation`    | `apiVersion`, `projectUuid`, `prUrls`, `planUuid`, `manual`                                                                     | `count`, `hasServerLocation`. Adds draft preparations. See [Draft preparation from a remote host](#draft-preparation-from-a-remote-host).       |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
@@ -645,6 +646,23 @@ The review guide commands of a remote host use two actions. See [Results of a re
 - `review-issue-resolve` sets the state of one issue. `issueId` is the ID on the server, which the web interface also shows. With a `target`, the issue must be in the latest guide of the target. The check and the change are in one transaction. The request has the definite new state, so a repeated request is harmless. The client tries again in the same way as for a plan write.
 
 `src/tim/review_guides/lookup.ts` has the lookup and the rules. The commands on a machine without a plan server use the same module, so the messages are the same.
+
+### Draft preparation from a remote host
+
+The server owns `pr_draft_preparation`, and only the server does the preparation. At the end of an agent run, and with `tim pr prepare`, a host sends a `draft-preparation` request. It never writes the table.
+
+The host does the steps in this order:
+
+1. The PR links of the run are [already on the server](#pr-links-and-fix-items).
+2. An agent run checks the plan status and the project setting in its copy, and finds the PR.
+3. The host sends its [pending results](#results-of-a-remote-host), so that the server has the proof result. If a result stays pending, the host does not send the request. A result that the server refused does not stop the request.
+4. The host sends the request.
+
+The server refreshes each PR from GitHub, and adds all rows as one batch. The end time of the agent run is the time when the server gets the request. With `manual: false`, the server checks its own project setting and skips each PR that cannot be prepared. With `manual: true` (`tim pr prepare`), it ignores the setting and refuses such a PR with status 400. An unknown project or plan gives status 404. A GitHub error gives status 503, and no row is added. A repeated request adds no row. `hasServerLocation` is false when the server has no primary workspace for the project. The row then waits for one. The [host policy](#project-locations-and-host-policy) of the project can also delay the start on the server, even when it has a location.
+
+A request is not saved for later. When it fails at the end of an agent run, the run stays successful, and tim shows a `tim pr prepare <url>` command for each PR. `tim pr prepare` stops with the error. The host waits up to 60 seconds for each attempt and 90 seconds in total. After a timeout, the server can already have the rows. A second request is safe.
+
+A machine without a plan server sends no request. It adds the rows to its own database, and its web server does the preparation.
 
 ### PR links and fix items
 

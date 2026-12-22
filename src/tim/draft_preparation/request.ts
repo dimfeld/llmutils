@@ -4,6 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { refreshPrStatus } from '../../common/github/pr_status_service.js';
 import { log, warn } from '../../logging.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import type {
+  DraftPreparationRequest,
+  DraftPreparationResponse,
+} from '../plan_server/api_schema.js';
+import type { PlanServerClient } from '../plan_server/client.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { sendPendingResults } from '../results/send.js';
 import { detectExistingPrUrl } from '../commands/create_pr.js';
 import { getDatabase } from '../db/database.js';
 import { getLinkedPlansByPrUrl, type PrStatusRow } from '../db/pr_status.js';
@@ -59,28 +66,152 @@ async function requestPreparation(options: RequestDraftPreparationOptions): Prom
     const existing = plan.branch ? await detectExistingPrUrl(plan.branch, baseDir) : null;
     prUrls = existing ? [existing] : [];
   }
-
-  const prStatusIds: number[] = [];
-  for (const prUrl of prUrls) {
-    const { status } = await refreshPrStatus(db, prUrl);
-    if (canPrepareDraft(db, status)) {
-      prStatusIds.push(status.id);
-    }
-  }
-  if (prStatusIds.length === 0) {
+  if (prUrls.length === 0) {
     return;
   }
+  const planUuid = plan.uuid ?? null;
 
-  const count = await enqueueDraftPreparation(
-    db,
-    project.id,
-    prStatusIds,
-    plan.uuid ?? null,
-    agentEndedAt
-  );
-  if (count > 0) {
-    log(`Requested the draft preparation of ${count} pull request${count === 1 ? '' : 's'}.`);
+  const server = getPlanServer(db);
+  let count: number;
+  let note = '';
+  if (server) {
+    try {
+      const answer = await requestPreparationFromServer(db, server, {
+        projectUuid: project.uuid,
+        prUrls: [...prUrls],
+        planUuid,
+        manual: false,
+      });
+      count = answer.count;
+      note = describeMissingServerLocation(answer);
+    } catch (err) {
+      const commands = prUrls.map((prUrl) => `  tim pr prepare ${prUrl}`).join('\n');
+      warn(
+        `Failed to request the draft preparation: ${err as Error}\nRequest it later with:\n${commands}`
+      );
+      return;
+    }
+  } else {
+    count = await addDraftPreparation(db, {
+      projectId: project.id,
+      prUrls,
+      planUuid,
+      endedAt: agentEndedAt,
+      manual: false,
+    });
   }
+  if (count > 0) {
+    log(
+      `Requested the draft preparation of ${count} pull request${count === 1 ? '' : 's'}.${note}`
+    );
+  }
+}
+
+/**
+ * Ask the plan server of a remote host for a draft preparation. The server needs the proof result
+ * of this machine first. Throws when the server did not confirm the request.
+ */
+export async function requestPreparationFromServer(
+  db: Database,
+  server: PlanServerClient,
+  request: Omit<DraftPreparationRequest, 'apiVersion'>
+): Promise<DraftPreparationResponse> {
+  // A refused result never arrives, so only the pending results stop the request.
+  const { pending } = await sendPendingResults(db);
+  if (pending > 0) {
+    throw new Error(
+      'The tim server does not have all results of this machine, so the draft preparation was not requested.'
+    );
+  }
+  return await server.requestDraftPreparation(request);
+}
+
+/** A sentence to add to the message of a request, or an empty string. */
+export function describeMissingServerLocation({
+  hasServerLocation,
+}: DraftPreparationResponse): string {
+  return hasServerLocation
+    ? ''
+    : ' The preparation starts only after the project has a location on the server.';
+}
+
+/** The PR cannot be prepared. */
+export class DraftPreparationRefusedError extends Error {}
+
+/** GitHub did not give the state of a PR, so no row was added. */
+export class DraftPreparationGitHubError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
+export interface AddDraftPreparationInput {
+  projectId: number;
+  prUrls: readonly string[];
+  /** The plan of an agent run. A manual request uses the plan that is linked to the PR. */
+  planUuid: string | null;
+  /** When the agent run ended, or when the user made the manual request. */
+  endedAt: string;
+  manual: boolean;
+}
+
+/**
+ * Add the preparation rows on the machine that does the preparation. It needs no checkout. Returns
+ * the number of new rows. An automatic request does nothing when the project setting is off, and
+ * skips PRs that cannot be prepared. A manual request throws for such a PR.
+ */
+export async function addDraftPreparation(
+  db: Database,
+  { projectId, prUrls, planUuid, endedAt, manual }: AddDraftPreparationInput
+): Promise<number> {
+  if (
+    !manual &&
+    !isDraftPreparationEnabled(getProjectSetting(db, projectId, DRAFT_PREPARATION_SETTING_KEY))
+  ) {
+    return 0;
+  }
+
+  const statuses: PrStatusRow[] = [];
+  for (const prUrl of prUrls) {
+    let status: PrStatusRow;
+    try {
+      ({ status } = await refreshPrStatus(db, prUrl));
+    } catch (err) {
+      throw new DraftPreparationGitHubError(err);
+    }
+    if (canPrepareDraft(db, status)) {
+      statuses.push(status);
+    } else if (manual) {
+      throw new DraftPreparationRefusedError(
+        `Preparation requires an open draft PR that has not been removed from Shepherd: ${status.pr_url}`
+      );
+    }
+  }
+  if (statuses.length === 0) {
+    return 0;
+  }
+
+  let batchPlanUuid = planUuid;
+  if (manual) {
+    const links = getLinkedPlansByPrUrl(
+      db,
+      statuses.map((status) => status.pr_url)
+    );
+    const linked = new Set([...links.values()].flat().map((plan) => plan.planUuid));
+    batchPlanUuid = linked.size === 1 ? [...linked][0] : null;
+  }
+  const batchId = randomUUID();
+  return await retryOnSqliteBusy(
+    () =>
+      requestPrDraftPreparations(db, {
+        prStatusIds: statuses.map((status) => status.id),
+        projectId,
+        planUuid: batchPlanUuid,
+        batchId,
+        agentEndedAt: endedAt,
+      }),
+    { label: 'draft preparation request' }
+  );
 }
 
 /** Request preparation for a PR in the project that the caller has resolved and validated. */
@@ -89,17 +220,14 @@ export async function requestManualDraftPreparation(
   projectId: number,
   prUrl: string
 ): Promise<boolean> {
-  const requestedAt = new Date().toISOString();
-  const { status } = await refreshPrStatus(db, prUrl);
-  if (!canPrepareDraft(db, status)) {
-    throw new Error(
-      `Preparation requires an open draft PR that has not been removed from Shepherd: ${status.pr_url}`
-    );
-  }
-
-  const plans = getLinkedPlansByPrUrl(db, [status.pr_url]).get(status.pr_url) ?? [];
-  const planUuid = plans.length === 1 ? plans[0].planUuid : null;
-  return (await enqueueDraftPreparation(db, projectId, [status.id], planUuid, requestedAt)) > 0;
+  const count = await addDraftPreparation(db, {
+    projectId,
+    prUrls: [prUrl],
+    planUuid: null,
+    endedAt: new Date().toISOString(),
+    manual: true,
+  });
+  return count > 0;
 }
 
 export function canPrepareDraft(db: Database, status: PrStatusRow): boolean {
@@ -107,20 +235,5 @@ export function canPrepareDraft(db: Database, status: PrStatusRow): boolean {
     status.state === 'open' &&
     Boolean(status.draft) &&
     (getPrShepherd(db, status.id)?.removed_at ?? null) === null
-  );
-}
-
-function enqueueDraftPreparation(
-  db: Database,
-  projectId: number,
-  prStatusIds: readonly number[],
-  planUuid: string | null,
-  agentEndedAt: string
-): Promise<number> {
-  const batchId = randomUUID();
-  return retryOnSqliteBusy(
-    () =>
-      requestPrDraftPreparations(db, { prStatusIds, projectId, planUuid, batchId, agentEndedAt }),
-    { label: 'draft preparation request' }
   );
 }

@@ -1,6 +1,11 @@
 import type { Database } from 'bun:sqlite';
+import { $ } from 'bun';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { computePatchMap } from '$common/patch_identity.js';
 import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
 import { REVIEW_GUIDE_COMMENT_PROJECT_SETTING_KEY } from '$common/github/review_guide_comment_setting.js';
 import { AUTO_REVIEW_MARKER } from '$common/github/review_guide_comment_marker.js';
@@ -24,7 +29,7 @@ import {
 import { getPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
 import { upsertPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import { insertProofRun, readLatestProofRun } from '$tim/db/proof_run.js';
+import { insertProofRun, readLatestProofRun, storeRemoteProofRun } from '$tim/db/proof_run.js';
 import type { ProofCurrencyState } from '$tim/proof/currency.js';
 import { getProofOverallResult } from '$tim/proof/outcome.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
@@ -842,6 +847,64 @@ describe('lib/server/draft_preparation', () => {
       await runner.tick();
       expect(get(1).state).toBe('prepared');
     });
+
+    test.each([
+      ['the same patch', true, 0],
+      ['a different patch', false, 1],
+    ])(
+      'compares a host result with an unknown commit by patch hashes: %s',
+      async (_name, samePatch, proofRuns) => {
+        const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-draft-proof-'));
+        try {
+          const git = async (...args: string[]): Promise<string> => {
+            const result =
+              await $`git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false ${args}`
+                .cwd(repo)
+                .quiet();
+            return result.text().trim();
+          };
+          const commit = async (content: string): Promise<string> => {
+            await fs.writeFile(path.join(repo, 'app.ts'), content);
+            await git('add', '-A');
+            await git('commit', '-q', '-m', 'change');
+            return await git('rev-parse', 'HEAD');
+          };
+          await git('init', '-q', '-b', 'main');
+          const base = await commit('base\n');
+          await git('checkout', '-q', '-b', 'feature-1');
+          const head = await commit('feature\n');
+          recordWorkspace(db, { projectId, workspacePath: repo, workspaceType: 'primary' });
+
+          addPlan([1], 'feature-1');
+          // A remote host checked a commit that only its clone has.
+          storeRemoteProofRun(db, {
+            runId: crypto.randomUUID(),
+            planUuid: 'plan',
+            projectId,
+            overall: 'passed',
+            result: proofResult(PASS),
+            checkedCommit: 'f'.repeat(40),
+            baseCommit: base,
+            patchFiles: samePatch
+              ? await computePatchMap(repo, base, head)
+              : { 'app.ts': 'other-patch' },
+            createdAt: now.toISOString(),
+          });
+          prs.set(1, { headSha: head });
+          runner = createRunner({ loadProofStatus: undefined });
+          await reviewWithoutFeedback();
+          await runner.tick();
+
+          expect(startProof).toHaveBeenCalledTimes(proofRuns);
+          expect(get(1)).toMatchObject({
+            state: samePatch ? 'prepared' : 'proving',
+            error: null,
+          });
+        } finally {
+          await fs.rm(repo, { recursive: true, force: true });
+        }
+      }
+    );
 
     test('a crashed proof run fails, and a retry starts only the proof step again', async () => {
       addPlan([1], 'feature-1', proofResult(PASS));

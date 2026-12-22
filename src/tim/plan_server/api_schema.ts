@@ -1,7 +1,7 @@
 // The requests and answers of the plan actions of the runner HTTP API
 // (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`,
 // `result-write`, `proof-state`, `review-list`, `review-issue-resolve`, `plan-pr-links`, `pr-state`,
-// and `pr-fix-items-write`). The server and the CLI on a remote host both use this module, so it
+// `pr-fix-items-write`, and `draft-preparation`). The server and the CLI on a remote host both use this module, so it
 // must use relative imports only.
 
 import * as z from 'zod/v4';
@@ -35,7 +35,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 7;
+export const PLAN_API_VERSION = 8;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -448,6 +448,23 @@ export const prFixItemsWriteRequestSchema = z.strictObject({
 
 export const prFixItemsWriteResponseSchema = z.strictObject({ ok: z.literal(true) });
 
+export const draftPreparationRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  projectUuid: z.string().min(1),
+  prUrls: z.array(z.string().min(1)).min(1),
+  planUuid: z.string().min(1).nullable(),
+  /** True for `tim pr prepare`, which does not depend on the project setting. */
+  manual: z.boolean(),
+});
+
+export const draftPreparationResponseSchema = z.strictObject({
+  ok: z.literal(true),
+  /** The number of new preparations. A preparation that exists is not counted. */
+  count: z.int().nonnegative(),
+  /** False when the server cannot start the preparation yet. */
+  hasServerLocation: z.boolean(),
+});
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -481,3 +498,5 @@ export type PrStateRequest = z.infer<typeof prStateRequestSchema>;
 export type PrStateResponse = z.infer<typeof prStateResponseSchema>;
 export type PrFixItemsWriteRequest = z.infer<typeof prFixItemsWriteRequestSchema>;
 export type PrFixItemsWriteResponse = z.infer<typeof prFixItemsWriteResponseSchema>;
+export type DraftPreparationRequest = z.infer<typeof draftPreparationRequestSchema>;
+export type DraftPreparationResponse = z.infer<typeof draftPreparationResponseSchema>;

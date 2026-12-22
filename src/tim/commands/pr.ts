@@ -52,7 +52,11 @@ import {
   type PrStatusRow,
 } from '../db/pr_status.js';
 import { formatPrFixSourceKey } from '../db/pr_fix_item.js';
-import { requestManualDraftPreparation } from '../draft_preparation/request.js';
+import {
+  describeMissingServerLocation,
+  requestManualDraftPreparation,
+  requestPreparationFromServer,
+} from '../draft_preparation/request.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getPlanServer } from '../plan_server/mode.js';
 import {
@@ -1651,11 +1655,25 @@ export async function handlePrPrepareCommand(
     throw new Error('The current repository has no tim project.');
   }
 
-  const queued = await requestManualDraftPreparation(db, project.id, prUrl);
+  const server = getPlanServer(db);
+  let queued: boolean;
+  let note = '';
+  if (server) {
+    const answer = await requestPreparationFromServer(db, server, {
+      projectUuid: project.uuid,
+      prUrls: [prUrl],
+      planUuid: null,
+      manual: true,
+    });
+    queued = answer.count > 0;
+    note = describeMissingServerLocation(answer);
+  } else {
+    queued = await requestManualDraftPreparation(db, project.id, prUrl);
+  }
   log(
-    queued
+    (queued
       ? `Queued draft preparation for ${prUrl}.`
-      : `Draft preparation already exists for ${prUrl}.`
+      : `Draft preparation already exists for ${prUrl}.`) + note
   );
 }
 

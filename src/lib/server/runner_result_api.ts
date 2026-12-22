@@ -4,9 +4,15 @@
 //   writes such a record, for example a job or a review guide.
 // - `review-list` and `review-issue-resolve`: the review guide commands of a remote host use the
 //   review guides of the server.
+// - `draft-preparation`: a remote host asks the server to prepare its draft PRs.
 //
 // Use only the `db` of the context here, and never `getDatabase()`.
 
+import {
+  addDraftPreparation,
+  DraftPreparationGitHubError,
+  DraftPreparationRefusedError,
+} from '$tim/draft_preparation/request.js';
 import { storeRemoteJob } from '$tim/db/job.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getPrStatusByUrl } from '$tim/db/pr_status.js';
@@ -21,7 +27,10 @@ import {
   type ReviewStatus,
 } from '$tim/db/review.js';
 import { replaceReviewFiles } from '$tim/db/review_file.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type {
+  DraftPreparationRequest,
+  DraftPreparationResponse,
   JobResultRecord,
   ProofRunResultRecord,
   ProofStateRequest,
@@ -122,6 +131,45 @@ export function getProofState(
       manualChecks,
     };
   })();
+}
+
+/**
+ * Adds the draft preparation of a remote host. The time of the request is the end time, so the
+ * clock of the host has no effect. A repeated request adds no row.
+ */
+export async function requestRemoteDraftPreparation(
+  { db, onPrsUpdated }: RunnerApiContext,
+  { projectUuid, prUrls, planUuid, manual }: DraftPreparationRequest
+): Promise<DraftPreparationResponse> {
+  const endedAt = new Date().toISOString();
+  const project = getProjectByUuid(db, projectUuid);
+  if (!project) throw new RunnerApiError(404, `Project ${projectUuid} is not on the server.`);
+  if (planUuid !== null && getPlanByUuid(db, planUuid)?.project_id !== project.id) {
+    throw new RunnerApiError(404, `Plan ${planUuid} is not on the server.`);
+  }
+
+  let count: number;
+  try {
+    count = await addDraftPreparation(db, {
+      projectId: project.id,
+      prUrls,
+      planUuid,
+      endedAt,
+      manual,
+    });
+  } catch (err) {
+    if (err instanceof DraftPreparationRefusedError) throw new RunnerApiError(400, err.message);
+    if (err instanceof DraftPreparationGitHubError) {
+      throw new RunnerApiError(503, `Could not get a pull request from GitHub: ${err.message}`);
+    }
+    throw err;
+  }
+  if (count > 0) onPrsUpdated?.(prUrls);
+  return {
+    ok: true,
+    count,
+    hasServerLocation: getPrimaryWorkspacePath(db, project.id) !== null,
+  };
 }
 
 function writeProofRun(

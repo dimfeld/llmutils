@@ -18,6 +18,7 @@ import {
 import { listProjects, type Project } from '$tim/db/project.js';
 import { isSqliteBusyError } from '$tim/db/sqlite_retry.js';
 import {
+  draftPreparationRequestSchema,
   PLAN_API_VERSION,
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
@@ -72,6 +73,7 @@ import {
 import {
   getProofState,
   getReviewGuide,
+  requestRemoteDraftPreparation,
   setReviewIssueResolved,
   writeResult,
 } from './runner_result_api.js';
@@ -146,6 +148,10 @@ const actions = new Map<string, RunnerApiAction>([
   ['plan-pr-links', definePlanAction(planPrLinksRequestSchema, writePlanPrLinks)],
   ['pr-state', definePlanAction(prStateRequestSchema, getPrState)],
   ['pr-fix-items-write', definePlanAction(prFixItemsWriteRequestSchema, writePrFixItems)],
+  [
+    'draft-preparation',
+    definePlanAction(draftPreparationRequestSchema, requestRemoteDraftPreparation),
+  ],
 ]);
 
 /** Longer response texts are compressed, if the client accepts gzip. */

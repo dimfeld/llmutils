@@ -585,7 +585,7 @@ The management commands return `{ projectId, displayName, name, description, ori
   - **Set up** shows for a runner host with no location or with a `failed` location. It opens `ProjectHostSetupDialog.svelte`. The button is disabled when the host is offline or revoked, and the row shows the reason.
   - **Remove** shows for each location on a runner host. It asks for a confirmation, which says that the files on the host are not deleted. Use it also for a "Setting up" location that stays after a server restart.
   - The page loads this data with the `getProjectHosts` query, and not in the page loader. On a `host:updated` event it refreshes only the query, so that unsaved settings stay.
-- **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The preparation runs on the machine that ran the agent. See `pr_draft_preparation` in [the database guide](database.md).
+- **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The preparation runs on the server, also for an agent run on a [remote host](runner.md#draft-preparation-from-a-remote-host). See `pr_draft_preparation` in [the database guide](database.md).
 
 ### Hosts Page
 
