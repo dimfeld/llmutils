@@ -1,4 +1,5 @@
-// Makes the plan data in the local database of a remote host equal to the data of the tim server.
+// Makes the plan data in the local database of a remote host equal to the data of the tim server:
+// all data in a refresh, or the data that one write changed.
 //
 // The local database is only a copy, so the server data always replaces the local plan data.
 // Machine-local data stays: workspaces, locks, local paths, base commits, and review notes.
@@ -12,6 +13,7 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { realpathWorkspacePath } from '../assignments/workspace_path.js';
 import { getPlanByUuid, getPlansNotInSet } from '../db/plan.js';
 import {
+  clearPlanCopyVersion,
   deletePlanCopyProject,
   getPlanCopyProject,
   getPlanCopyTokens,
@@ -32,6 +34,7 @@ import {
 import { isLocalRepositoryId, localRepositoryIdForUuid } from '../db/project_location.js';
 import { getProjectSettings, getProjectSettingWithMetadata } from '../db/project_settings.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
+import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import {
   findWorkspacesByProjectId,
   getPrimaryWorkspacePath,
@@ -45,7 +48,9 @@ import {
   MAX_PLAN_SNAPSHOTS,
   type ManifestProject,
   type PlanManifestResponse,
+  type PlanWriteResponse,
   type TrackedProjectResult,
+  type VersionedPlanSnapshot,
 } from './api_schema.js';
 import type { PlanServerClient, PlanServerRequestOptions } from './client.js';
 import { getPlanServer } from './mode.js';
@@ -215,19 +220,62 @@ function readLocationPaths(projects: ManifestProject[]): Map<string, string> {
   return paths;
 }
 
-/** Deletes plans with their references. Returns the number of plans. */
+/** Deletes plans with their references. The rows of their version tokens are deleted too. */
+function deletePlans(db: Database, projectUuid: string, planUuids: string[]): void {
+  const deletedAt = new Date().toISOString();
+  for (const planUuid of planUuids) {
+    mergeSnapshot(db, { type: 'plan_deleted', projectUuid, planUuid, deletedAt });
+  }
+}
+
+/** Returns the number of deleted plans. */
 function deletePlansNotInSet(db: Database, project: Project, planUuids: Set<string>): number {
   const plans = getPlansNotInSet(db, project.id, planUuids);
-  const deletedAt = new Date().toISOString();
-  for (const plan of plans) {
-    mergeSnapshot(db, {
-      type: 'plan_deleted',
-      projectUuid: project.uuid,
-      planUuid: plan.uuid,
-      deletedAt,
-    });
-  }
+  deletePlans(
+    db,
+    project.uuid,
+    plans.map(({ uuid }) => uuid)
+  );
   return plans.length;
+}
+
+/**
+ * Call this for plans that the server has, before the merges. With an old local tombstone, the
+ * merge of a different plan would drop its reference to such a plan.
+ */
+function clearPlanTombstones(db: Database, planUuids: string[]): void {
+  const clearTombstone = db.prepare(
+    "DELETE FROM sync_tombstone WHERE entity_type = 'plan' AND entity_key = ?"
+  );
+  for (const uuid of planUuids) clearTombstone.run(planKey(uuid));
+}
+
+/**
+ * A guard for a merge that runs although another process merged data after the request. That
+ * process can have stored a newer plan, and an older snapshot must not replace it. A plan without
+ * a token did not come from the server, so it is never newer.
+ *
+ * Do not use this guard when no other process merged data. A local change also increases the
+ * revision. With the guard, such a change would stay forever, also after a full refresh.
+ */
+function hasNewerPlan(db: Database, { plan }: PlanSnapshot): boolean {
+  const local = getPlanByUuid(db, plan.uuid);
+  return local !== null && local.revision > plan.revision && hasPlanCopyToken(db, plan.uuid);
+}
+
+/** Merges plans and stores their version tokens. Returns the plans that it merged. */
+function mergePlans(
+  db: Database,
+  projectUuid: string,
+  plans: VersionedPlanSnapshot[],
+  { keepNewer }: { keepNewer: boolean }
+): VersionedPlanSnapshot[] {
+  const merged = plans.filter(({ snapshot }) => !(keepNewer && hasNewerPlan(db, snapshot)));
+  for (const { snapshot, version } of merged) {
+    mergeSnapshot(db, snapshot);
+    setPlanCopyToken(db, { planUuid: snapshot.plan.uuid, projectUuid, versionToken: version });
+  }
+  return merged;
 }
 
 function deleteSettingsNotInSet(db: Database, project: Project, settings: Set<string>): void {
@@ -568,12 +616,10 @@ class PlanDataRefresh {
         if (!project || (!isLastPass && current !== expectedGeneration)) return false;
         expectedGeneration = increasePlanCopyGeneration(db, projectUuid);
         if (!clearedTombstones) {
-          // The server has these plans. With an old local tombstone, the merge of a different plan
-          // would drop its reference to such a plan.
-          const clearTombstone = db.prepare(
-            "DELETE FROM sync_tombstone WHERE entity_type = 'plan' AND entity_key = ?"
+          clearPlanTombstones(
+            db,
+            result.plans.map(({ uuid }) => uuid)
           );
-          for (const { uuid } of result.plans) clearTombstone.run(planKey(uuid));
           clearedTombstones = true;
         }
         write(project);
@@ -594,16 +640,9 @@ class PlanDataRefresh {
         this.options
       );
       const merged = commit(() => {
-        for (const { snapshot, version } of plans) {
-          if (isLastPass && this.hasNewerPlan(snapshot)) continue;
-          mergeSnapshot(db, snapshot);
-          setPlanCopyToken(db, {
-            planUuid: snapshot.plan.uuid,
-            projectUuid,
-            versionToken: version,
-          });
-          stored.set(snapshot.plan.uuid, version);
-        }
+        // Only the last pass does not check the generation.
+        const mergedPlans = mergePlans(db, projectUuid, plans, { keepNewer: isLastPass });
+        for (const { snapshot, version } of mergedPlans) stored.set(snapshot.plan.uuid, version);
       });
       if (!merged) return stopped;
     }
@@ -634,18 +673,46 @@ class PlanDataRefresh {
     if (!completed || isLastPass) return stopped;
     return { state: 'updated', deletedPlans };
   }
+}
 
-  /**
-   * The guard of the last pass, which does not check the generation. Another process can have
-   * stored a newer plan after the request, and an older snapshot must not replace it. A plan
-   * without a token did not come from the server, so it is never newer.
-   *
-   * The other passes must not use this guard. The generation check already stops an older snapshot
-   * there, and a local change also increases the revision. With the guard, such a change would stay
-   * forever, also after a full refresh.
-   */
-  private hasNewerPlan({ plan }: PlanSnapshot): boolean {
-    const local = getPlanByUuid(this.db, plan.uuid);
-    return local !== null && local.revision > plan.revision && hasPlanCopyToken(this.db, plan.uuid);
+/**
+ * Puts the response of a plan write in the copy. `expectedGeneration` is the generation of the
+ * project before the first request of the write.
+ *
+ * A response that arrives late can put an older state in the copy, for example a plan that another
+ * process just deleted. The next refresh corrects this, because the project version is cleared.
+ */
+export async function mergePlanWriteResponse(
+  db: Database,
+  response: PlanWriteResponse,
+  expectedGeneration: number
+): Promise<void> {
+  const { project, plans, deletedPlanUuids, settings } = response;
+  const projectUuid = project.project.uuid;
+  const merge = db.transaction(() => {
+    const local = getProjectByUuid(db, projectUuid);
+    if (!local || !isEqualProject(local, project.project)) mergeSnapshot(db, project);
+    for (const setting of settings) mergeSnapshot(db, setting);
+
+    clearPlanTombstones(
+      db,
+      plans.map(({ snapshot }) => snapshot.plan.uuid)
+    );
+    // Delete first, so that the plans do not get a reference to a deleted plan.
+    deletePlans(db, projectUuid, deletedPlanUuids);
+    const { generation } = getPlanCopyProject(db, projectUuid);
+    mergePlans(db, projectUuid, plans, { keepNewer: generation !== expectedGeneration });
+
+    increasePlanCopyGeneration(db, projectUuid);
+    clearPlanCopyVersion(db, projectUuid);
+  });
+  try {
+    await retryOnSqliteBusy(() => merge.immediate(), { label: 'merge of a plan write' });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `The server saved the change, but the local copy was not updated: ${reason.replace(/\.$/, '')}. Do not do the change again. Run \`tim runner refresh\` to update the copy.`,
+      { cause: err }
+    );
   }
 }

@@ -1,13 +1,16 @@
 // The requests and answers of the plan actions of the runner HTTP API
-// (`POST /tim-runner/api/plan-manifest` and `plan-snapshots`). The server and the CLI on a remote
-// host both use this module, so it must use relative imports only.
+// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, and `plan-write`). The server and the CLI
+// on a remote host both use this module, so it must use relative imports only.
 
 import * as z from 'zod/v4';
 
 import { PROJECT_HOST_LOCATION_STATES } from '../db/project_host_location.js';
+import { planTimestampSchema } from '../planSchema.js';
+import { syncWriteErrorDataSchema } from '../sync/errors.js';
 import {
   PlanSnapshotSchema,
   ProjectSettingSetSnapshotSchema,
+  ProjectSettingSnapshotSchema,
   ProjectSnapshotSchema,
 } from '../sync/snapshots.js';
 
@@ -85,6 +88,42 @@ export const planSnapshotsResponseSchema = z.object({
   missingPlanUuids: z.array(z.string()),
 });
 
+export const planWriteRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  /** The server validates the envelope with `assertValidBatchEnvelope()`, for the correct error. */
+  batch: z.unknown(),
+  applyOptions: z
+    .strictObject({
+      skipUpdatedAt: z.boolean().optional(),
+      sourceCreatedAt: planTimestampSchema.nullable().optional(),
+      sourceUpdatedAt: planTimestampSchema.nullable().optional(),
+    })
+    .optional(),
+});
+
+/** The state after the write. All values are from the transaction of the write. */
+export const planWriteResponseSchema = z.object({
+  ok: z.literal(true),
+  /** One result for each operation, in the order of the batch. */
+  results: z.array(
+    z.object({ operationUuid: z.string(), resolvedNumericPlanId: z.number().optional() })
+  ),
+  project: ProjectSnapshotSchema,
+  /** Each plan that the write changed, and each plan that an operation names and that exists. */
+  plans: z.array(versionedPlanSnapshotSchema),
+  /** Each plan that the write deleted, and each named plan that does not exist. */
+  deletedPlanUuids: z.array(z.string()),
+  /** Each setting that an operation names. */
+  settings: z.array(ProjectSettingSnapshotSchema),
+});
+
+/** A write that the operation engine refused (status 409 or 422). The server saved nothing. */
+export const planWriteErrorSchema = z.object({
+  ok: z.literal(false),
+  error: z.string(),
+  writeError: syncWriteErrorDataSchema,
+});
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -94,3 +133,6 @@ export type ProjectSettingSetSnapshot = z.infer<typeof ProjectSettingSetSnapshot
 export type PlanSnapshotsRequest = z.infer<typeof planSnapshotsRequestSchema>;
 export type PlanSnapshotsResponse = z.infer<typeof planSnapshotsResponseSchema>;
 export type VersionedPlanSnapshot = z.infer<typeof versionedPlanSnapshotSchema>;
+export type PlanWriteRequest = z.infer<typeof planWriteRequestSchema>;
+export type PlanWriteResponse = z.infer<typeof planWriteResponseSchema>;
+export type PlanWriteError = z.infer<typeof planWriteErrorSchema>;

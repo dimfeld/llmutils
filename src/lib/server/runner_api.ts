@@ -15,10 +15,13 @@ import {
   setProjectHostLocation,
 } from '$tim/db/project_host_location.js';
 import { listProjects, type Project } from '$tim/db/project.js';
+import { isSqliteBusyError } from '$tim/db/sqlite_retry.js';
 import {
   PLAN_API_VERSION,
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
+  planWriteRequestSchema,
+  type PlanWriteError,
 } from '$tim/plan_server/api_schema.js';
 import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
 import type { HostPolicy } from '$tim/projects/host_policy.js';
@@ -38,12 +41,17 @@ import {
   type RunnerHostPolicyMode,
   type ServerProject,
 } from '$tim/runner/server_api_schema.js';
+import {
+  SyncWriteConflictError,
+  SyncWriteRejectedError,
+  toSyncWriteErrorData,
+} from '$tim/sync/errors.js';
 
 import { getBearerToken } from '../../webhooks/security.js';
 import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
 import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
 import type { RunnerHub } from './runner_hub.js';
-import { getPlanManifest, getPlanSnapshots } from './runner_plan_api.js';
+import { getPlanManifest, getPlanSnapshots, writePlanData } from './runner_plan_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -120,6 +128,7 @@ const actions = new Map<string, RunnerApiAction>([
   ['project-create', defineAction(projectCreateRequestSchema, checkOrCreateProject)],
   ['plan-manifest', definePlanAction(planManifestRequestSchema, getPlanManifest)],
   ['plan-snapshots', definePlanAction(planSnapshotsRequestSchema, getPlanSnapshots)],
+  ['plan-write', definePlanAction(planWriteRequestSchema, writePlanData)],
 ]);
 
 /** Longer response texts are compressed, if the client accepts gzip. */
@@ -152,6 +161,11 @@ export async function handleRunnerApiRequest(
     if (err instanceof ProjectCreateRefusedError) {
       return errorResponse(err.conflict ? 409 : 400, err.message);
     }
+    if (err instanceof SyncWriteConflictError) return writeErrorResponse(409, err);
+    if (err instanceof SyncWriteRejectedError) return writeErrorResponse(422, err);
+    if (isSqliteBusyError(err)) {
+      return errorResponse(503, 'The database of the server is busy. Try again.');
+    }
     console.error('[runner_api] A request failed', err);
     return errorResponse(500, 'The server had an internal error. See the server log.');
   }
@@ -178,6 +192,18 @@ function errorResponse(
   headers: Record<string, string> = {}
 ): Response {
   return Response.json({ ok: false, error }, { status, headers });
+}
+
+function writeErrorResponse(
+  status: number,
+  err: SyncWriteConflictError | SyncWriteRejectedError
+): Response {
+  const body: PlanWriteError = {
+    ok: false,
+    error: err.message,
+    writeError: toSyncWriteErrorData(err),
+  };
+  return Response.json(body, { status });
 }
 
 /** Returns the host of the token. Only the Authorization header is accepted. */

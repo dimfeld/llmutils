@@ -94,6 +94,16 @@ export function setPlanCopyRefreshed(
   ).run(...(version === undefined ? [] : [version]), projectUuid);
 }
 
+/**
+ * Removes the stored project version, so that the next refresh gets the plan list. Each merge that
+ * is not a complete refresh must do this. The version is a hash of the server data, so the server
+ * can have the old version again after a change that is then reverted. The refresh would find no
+ * difference, and the reverted change would stay in the copy.
+ */
+export function clearPlanCopyVersion(db: Database, projectUuid: string): void {
+  db.prepare('UPDATE plan_copy_project SET version = NULL WHERE project_uuid = ?').run(projectUuid);
+}
+
 /** Deletes the row of the project and the tokens of its plans. */
 export function deletePlanCopyProject(db: Database, projectUuid: string): void {
   db.prepare('DELETE FROM plan_copy_plan WHERE project_uuid = ?').run(projectUuid);

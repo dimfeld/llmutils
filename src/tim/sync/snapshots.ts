@@ -286,7 +286,7 @@ export const ProjectSettingSetSnapshotSchema = z.object({
   updatedByNode: z.string().nullable().optional(),
 });
 
-const ProjectSettingSnapshotSchema = z.union([
+export const ProjectSettingSnapshotSchema = z.union([
   ProjectSettingDeleteSnapshotSchema,
   ProjectSettingSetSnapshotSchema,
 ]) satisfies z.ZodType<ProjectSettingSnapshot>;

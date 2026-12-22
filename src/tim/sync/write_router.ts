@@ -4,6 +4,8 @@ import { getProjectById, getProjectByUuid } from '../db/project.js';
 import { getProjectSettingWithMetadata } from '../db/project_settings.js';
 import type { PlanRow } from '../db/plan.js';
 import { getPlanByUuid, getPlanTasksByUuid } from '../db/plan.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { sendPlanWrite } from '../plan_server/write.js';
 import {
   applyBatch,
   applyOperation,
@@ -55,7 +57,15 @@ import { createBatchEnvelope } from './types.js';
 
 /*
  * Plan, task, setting, project, and artifact writes go through this module and the operation
- * engine. Only these sites write plan rows with direct SQL:
+ * engine. The router has two modes, and the database handle selects the mode:
+ *
+ * - Local: the engine changes this database.
+ * - Remote: `getPlanServer(db)` returns a client, so this database is only a copy. The router sends
+ *   the operations to the server, where the engine changes the database. Then it updates the copy.
+ *
+ * Only `routeSyncOperation()` and `commit()` look at the mode. Do not check it in other functions.
+ *
+ * Only these sites write plan rows with direct SQL:
  *
  * - setPlanBaseTracking and clearPlanBaseTracking in src/tim/db/plan.ts, and
  *   updatePlanBaseTrackingLocalOnly in src/tim/plans.ts and src/tim/plan_materialize.ts: the
@@ -68,8 +78,9 @@ import { createBatchEnvelope } from './types.js';
  * - removeUuidlessLegacyPlanRows in src/tim/commands/import/import_helpers.ts: old rows with
  *   an empty UUID, as the precondition of the import batch.
  * - the `tim sync backfill-uuids` command in src/tim/commands/backfill-uuids.ts: missing UUIDs.
- * - refreshPlanData in src/tim/plan_server/refresh.ts: the copy of the server data on a remote
- *   host. It uses mergeSnapshot, and direct SQL for project rows and old plan tombstones.
+ * - refreshPlanData and mergePlanWriteResponse in src/tim/plan_server/refresh.ts: the copy of the
+ *   server data on a remote host. They use mergeSnapshot, and direct SQL for project rows and old
+ *   plan tombstones.
  *
  * docs/plan-operations-guide.md has the same list.
  */
@@ -97,7 +108,8 @@ export interface RouteSyncBatchOptions extends RouteSyncOperationOptions {
   reason?: string;
   /**
    * Runs in the same transaction as the batch, before the first operation. If it throws, or
-   * if the batch rolls back, its own writes also roll back.
+   * if the batch rolls back, its own writes also roll back. A function cannot go to the server,
+   * so `commit()` refuses a precondition in the remote mode.
    */
   precondition?: () => void;
 }
@@ -112,7 +124,14 @@ export async function routeSyncOperation(
   buildOperation: OperationBuilder,
   options: RouteSyncOperationOptions = {}
 ): Promise<SyncWriteResult> {
-  const operation = await buildOperation({ originNodeId: await getLocalNodeId(config) });
+  const originNodeId = await getLocalNodeId(config);
+  const operation = await buildOperation({ originNodeId });
+  const server = getPlanServer(db);
+  if (server) {
+    const batch = createBatchEnvelope({ originNodeId, operations: [operation] });
+    const [result] = await sendPlanWrite(db, server, batch, options.applyOptions);
+    return { operation, result };
+  }
   return { operation, result: applyOperation(db, operation, options.applyOptions) };
 }
 
@@ -136,11 +155,19 @@ export async function beginSyncBatch(
       if (builders.length === 0) {
         return { operations: [], results: [] };
       }
+      const server = getPlanServer(db);
+      if (server && options.precondition) {
+        throw new Error('A write with a precondition cannot go to the tim server.');
+      }
       const operations: SyncOperationEnvelope[] = [];
       for (const builder of builders) {
         operations.push(await builder({ originNodeId }));
       }
       const batch = createBatchEnvelope({ originNodeId, reason: options.reason, operations });
+      if (server) {
+        const results = await sendPlanWrite(db, server, batch, options.applyOptions);
+        return { operations: batch.operations, results };
+      }
       const { results } = applyBatch(db, batch, {
         ...options.applyOptions,
         precondition: options.precondition,

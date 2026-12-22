@@ -491,21 +491,23 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `project-create`   | `source`, `kind`, `path`, `gitRoot?`, `repositoryId?`, `remoteUrl?`, `name?`, `description?`, `hostPolicy?: { mode }`, `check?` | `project`, `action`, `path`. With `check: true`: `action`, `name`, `existingProject`, and `problems`; the server then writes nothing. |
 | `plan-manifest`    | `apiVersion`, `trackedProjects`                                                                                                 | `projects`, `trackedProjects`: which tracked projects changed, with their settings and plan versions. See [Plan data](#plan-data).    |
 | `plan-snapshots`   | `apiVersion`, `projectUuid`, `planUuids`                                                                                        | `plans`, `missingPlanUuids`: the complete data of at most 100 plans. See [Plan data](#plan-data).                                     |
+| `plan-write`       | `apiVersion`, `batch`, `applyOptions?`                                                                                          | `results`, `project`, `plans`, `deletedPlanUuids`, `settings`: the state after the write. See [Plan writes](#plan-writes).            |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
-A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check with problems is also a success. A refusal has `{ "ok": false, "error": "..." }`, writes no project, setting, or location, and has one of these statuses:
+A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check with problems is also a success. A refusal has `{ "ok": false, "error": "..." }`, writes no project, plan, setting, or location, and has one of these statuses:
 
-| Status | Cause                                                                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server. |
-| 401    | The token is missing or unknown.                                                                                                                                                |
-| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                   |
-| 404    | The action or the project does not exist.                                                                                                                                       |
-| 405    | The method is not `POST`.                                                                                                                                                       |
-| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress.                                                                      |
-| 500    | An internal error. The details are only in the server log.                                                                                                                      |
-| 503    | The runner API is not available, for example while the server starts.                                                                                                           |
+| Status | Cause                                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server.                  |
+| 401    | The token is missing or unknown.                                                                                                                                                                 |
+| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                                    |
+| 404    | The action or the project does not exist.                                                                                                                                                        |
+| 405    | The method is not `POST`.                                                                                                                                                                        |
+| 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. Also a plan write that conflicts with a newer change; the body then has `writeError`. |
+| 422    | The operation engine rejected a write, for example because its target does not exist. The body has `writeError`.                                                                                 |
+| 500    | An internal error. The details are only in the server log.                                                                                                                                       |
+| 503    | The runner API is not available, for example while the server starts, or the database is busy. The server did nothing, so the request can be sent again.                                         |
 
 The CLI shows the `error` text without changes.
 
@@ -515,7 +517,7 @@ A successful response of more than about 16 KB is compressed with gzip, if the `
 
 ### Plan data
 
-A host can get a copy of the plan data of the server with two actions. [`tim runner refresh`](#plan-data-on-a-remote-host) uses them. The actions only read. `src/tim/plan_server/api_schema.ts` has all fields of the requests and responses.
+A host can get a copy of the plan data of the server with two actions. [`tim runner refresh`](#plan-data-on-a-remote-host) uses them. The two actions only read. To change plan data, see [Plan writes](#plan-writes). `src/tim/plan_server/api_schema.ts` has all fields of the requests and responses.
 
 1. `plan-manifest` finds the changes. The host sends its tracked projects, each with the project version of its last complete refresh (`knownVersion`), or `null`.
 2. `plan-snapshots` gets the plans that are new or have a different version, in groups of at most 100.
@@ -542,6 +544,30 @@ A host token gives read access to the plan data and the settings of **all** proj
 **Missing plans.** `missingPlanUuids` has the requested plans that the project does not have now, for example because a plan was deleted after the manifest. When the project was deleted, it has all requested plans. This is not an error. The next manifest gives the correct state.
 
 **API version.** The host and the server must have the same `PLAN_API_VERSION`. The server checks `apiVersion` before the other fields. It refuses a different version with the status 400, and the message names the machine on which you must update tim. Increase the constant for each change of a request, a response, or a snapshot. The constant is also part of all versions, so each host then gets all its tracked plans again.
+
+### Plan writes
+
+`plan-write` applies one batch of [plan operations](plan-operations-guide.md) on the server, in one transaction. The write router sends it when a database handle has a plan server (see [Remote Mode](plan-operations-guide.md#remote-mode)). No normal `tim` command does this yet.
+
+**A host token gives permission to change the plan data and the settings of all projects**, and the metadata of a project. A host cannot create or delete a project, or attach an artifact, with this action.
+
+The body has the batch envelope and the apply options. The server validates the envelope with the operation engine, so an invalid envelope gives the status 422 and not 400. A project that the server does not have also gives 422, and not 404.
+
+The response has the state after the write:
+
+| Field              | Content                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `results`          | The result of each operation, in the order of the batch.                                                         |
+| `project`          | The project metadata.                                                                                            |
+| `plans`            | Each plan that the write changed, and each plan that an operation names. The format is that of `plan-snapshots`. |
+| `deletedPlanUuids` | Each plan that the write deleted, and each named plan that does not exist.                                       |
+| `settings`         | Each setting that an operation names. A setting that does not exist has `deleted: true`.                         |
+
+**Write errors.** When the operation engine refuses a write, the body also has a `writeError` object: `{ "ok": false, "error": "...", "writeError": { "kind": "...", ... } }`. `kind` is `conflict` (status 409), or `rejected` or `validation` (status 422). The other fields are those of the error class in `src/tim/sync/errors.ts`. The status 409 has other causes too, so find a conflict from `writeError` and not from the status. Nothing was saved.
+
+**New attempts.** The client tries again after a connection error, a timeout, and the statuses 502, 503, and 504. All attempts together have a limit of about 30 seconds, and one attempt has a limit of 10 seconds. Each attempt sends the same operation UUIDs, so the server applies the batch one time. The client does not try again after a conflict or a refusal.
+
+**Was the change saved?** After the statuses 500 and 503, and when the client could not connect, the server saved nothing. After a timeout, a lost connection, and the statuses 502 and 504, the server can have saved the change. This is also true for an answer with the status 200 that the client cannot read; the client does not try again then. The error message says that the change can have been saved. Check the plan on the server before you do the change again.
 
 ## Plan data on a remote host
 
@@ -705,6 +731,6 @@ sudo loginctl enable-linger "$USER"
 - Result commands: `src/tim/runner/result_command_handler.ts` (runner), `src/lib/server/scheduled_task_remote_command.ts` and `remote_result_command.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
-- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
+- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

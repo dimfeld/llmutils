@@ -1,27 +1,44 @@
 // The plan actions of the runner HTTP API. A remote host uses them to find and get the plan data
-// that changed since its last request. They only read. See `docs/runner.md`.
+// that changed since its last request, and to write plan data. See `docs/runner.md`.
 //
 // Use only the `db` of the context here, and never `getDatabase()`.
 
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 
+import { getPlanByUuid } from '$tim/db/plan.js';
 import { listLocationsForHost } from '$tim/db/project_host_location.js';
 import { getProject, getProjectByUuid, listProjects, type Project } from '$tim/db/project.js';
-import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
+import {
+  getProjectSettingsWithMetadata,
+  getProjectSettingWithMetadata,
+} from '$tim/db/project_settings.js';
 import {
   PLAN_API_VERSION,
   type PlanManifestRequest,
   type PlanManifestResponse,
   type PlanSnapshotsRequest,
   type PlanSnapshotsResponse,
+  type PlanWriteRequest,
+  type PlanWriteResponse,
   type ProjectSettingSetSnapshot,
   type TrackedProject,
   type TrackedProjectResult,
   type VersionedPlanSnapshot,
 } from '$tim/plan_server/api_schema.js';
+import { applyBatch } from '$tim/sync/apply.js';
 import { planKey, projectKey } from '$tim/sync/entity_keys.js';
-import { loadSnapshot, type ProjectSnapshot } from '$tim/sync/snapshots.js';
+import { SyncWriteRejectedError } from '$tim/sync/errors.js';
+import {
+  loadSnapshot,
+  type ProjectSettingSnapshot,
+  type ProjectSnapshot,
+} from '$tim/sync/snapshots.js';
+import {
+  assertValidBatchEnvelope,
+  type SyncOperationEnvelope,
+  type SyncOperationPayload,
+} from '$tim/sync/types.js';
 
 import type { RunnerApiContext } from './runner_api.js';
 
@@ -207,4 +224,93 @@ export function getPlanSnapshots(
     if (!project) return { ok: true, plans: [], missingPlanUuids: [...new Set(planUuids)] };
     return { ok: true, ...loadVersionedPlanSnapshots(db, project.id, planUuids) };
   })();
+}
+
+/** The operations that a host cannot send, with the reason. */
+const REFUSED_OPERATIONS: Partial<Record<SyncOperationPayload['type'], string>> = {
+  'project.delete':
+    'A remote host cannot delete a project. Run `tim project delete` on the server.',
+  'plan_artifact.attach': 'This server cannot accept artifacts from a remote host yet.',
+};
+
+function rejectOperation(operation: SyncOperationEnvelope, message: string): never {
+  throw new SyncWriteRejectedError(message, {
+    operationUuid: operation.operationUuid,
+    targetKey: operation.targetKey,
+  });
+}
+
+/** The plans that an operation names as its target, its source, or its new plan. */
+function getNamedPlanUuids(op: SyncOperationPayload): string[] {
+  if ('planUuid' in op) return [op.planUuid];
+  return op.type === 'plan.promote_task' ? [op.sourcePlanUuid, op.newPlanUuid] : [];
+}
+
+function loadNamedSettings(
+  db: Database,
+  project: Project,
+  operations: SyncOperationEnvelope[]
+): ProjectSettingSnapshot[] {
+  const names = operations.flatMap(({ op }) => ('setting' in op ? [op.setting] : []));
+  return [...new Set(names)].map((setting) => {
+    const metadata = getProjectSettingWithMetadata(db, project.id, setting);
+    const identity = { type: 'project_setting', projectUuid: project.uuid, setting } as const;
+    return metadata ? { ...identity, ...metadata } : { ...identity, deleted: true };
+  });
+}
+
+/**
+ * Applies one batch of operations, and returns the new state of the changed data.
+ *
+ * The response also contains the plans that the operations name but did not change. An operation
+ * without an effect, or a batch that was applied before, changes no version token. But the copy of
+ * the host can still have an old state of these plans.
+ */
+export function writePlanData(
+  { db }: RunnerApiContext,
+  { batch: batchInput, applyOptions }: PlanWriteRequest
+): PlanWriteResponse {
+  const batch = assertValidBatchEnvelope(batchInput);
+  const { operations } = batch;
+  for (const operation of operations) {
+    const reason = REFUSED_OPERATIONS[operation.op.type];
+    if (reason) rejectOperation(operation, reason);
+  }
+  const { projectUuid } = operations[0];
+
+  // The response is made in the transaction, so an error there also rolls back the write. A host
+  // can thus treat status 500 as "not saved".
+  return db
+    .transaction((): PlanWriteResponse => {
+      const project = getProjectByUuid(db, projectUuid);
+      if (!project) {
+        return rejectOperation(
+          operations[0],
+          `The server does not have the project ${projectUuid}. To create the project on the server, use \`tim project create --server\`.`
+        );
+      }
+      const before = loadPlanVersions(db, project.id);
+      const { results } = applyBatch(db, batch, applyOptions);
+      const after = loadPlanVersions(db, project.id);
+
+      const named = operations.flatMap(({ op }) => getNamedPlanUuids(op));
+      const changed = [...after.keys()].filter((uuid) => after.get(uuid) !== before.get(uuid));
+      const deleted = [...before.keys()].filter((uuid) => !after.has(uuid));
+      const { plans } = loadVersionedPlanSnapshots(db, project.id, [
+        ...changed,
+        ...named.filter((uuid) => after.has(uuid)),
+      ]);
+      return {
+        ok: true,
+        results,
+        project: loadProjectSnapshot(db, project),
+        plans,
+        // A named plan can also belong to a different project. Such a plan is not deleted.
+        deletedPlanUuids: [
+          ...new Set([...deleted, ...named.filter((uuid) => !getPlanByUuid(db, uuid))]),
+        ],
+        settings: loadNamedSettings(db, project, operations),
+      };
+    })
+    .immediate();
 }

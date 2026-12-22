@@ -7,8 +7,32 @@ The code is in `src/tim/sync/`, and many names contain `sync`. The names are old
 ## Operation Flow
 
 1. CLI, web, or MCP code calls a `write*` function or a batch from `beginSyncBatch()` in `src/tim/sync/write_router.ts`.
-2. The router builds the operations and applies them at once with `applyOperation()` or `applyBatch()` in `src/tim/sync/apply.ts`. There is one write mode. An old `sync:` config section has no effect on it.
+2. The router builds the operations and applies them at once with `applyOperation()` or `applyBatch()` in `src/tim/sync/apply.ts`. If the database is a copy of the data of a server, the router sends them to the server instead (see [Remote Mode](#remote-mode)). An old `sync:` config section has no effect.
 3. The engine writes the tables of the entity (`plan`, `plan_task`, `plan_dependency`, `plan_tag`, `plan_artifact`, or `project_setting`), the tombstones, and the operation log. Each entity has one table. No other table has a copy of it.
+
+### Remote Mode
+
+A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. Only `routeSyncOperation()` and the `commit()` of a batch look at it. No normal command attaches a client yet.
+
+`sendPlanWrite()` in `src/tim/plan_server/write.ts` does these steps:
+
+1. It sends the operations as one batch with the action [`plan-write`](runner.md#plan-writes). The router builds the envelope one time, so each new attempt has the same operation UUIDs.
+2. The server applies the batch with `applyBatch()`, and returns the new state from the same transaction.
+3. `mergePlanWriteResponse()` puts this state in the copy. The write function returns only after this step, so a caller can read the new data, for example the numeric ID of a new plan.
+
+The response contains these plans:
+
+- Each plan with a different version token than before the write. This finds the side effects, for example on the parent of a new plan. A new operation needs no special code for this.
+- Each plan that an operation names (`planUuid`, `sourcePlanUuid`, `newPlanUuid`), also when the write did not change it. The copy can be old, and a write without an effect on the server must still correct the copy. If a new operation names its target plan in a different field, add the field to `getNamedPlanUuids()` in `src/lib/server/runner_plan_api.ts`.
+
+Rules for the remote mode:
+
+- A `precondition` is a function and cannot go to the server. `commit()` refuses it before the first request.
+- The apply options (`skipUpdatedAt`, `sourceCreatedAt`, `sourceUpdatedAt`) are not in the envelope. The request contains them. Add a new option to `planWriteRequestSchema`.
+- The operations use the base text and the base revisions of the copy. The server compares them with its own data, so the conflict rules are the same.
+- The server refuses `project.delete`, `plan_artifact.attach`, and each write to a project that it does not have.
+- Machine-local data, such as `base_commit`, does not go to the server.
+- Each merge of a response clears the stored project version of the copy. See `clearPlanCopyVersion()`.
 
 ### Each Write Is Atomic
 
@@ -35,6 +59,12 @@ The classes are in `src/tim/sync/errors.ts`.
 | `SyncWriteRejectedError` | The write is not valid: the target never existed, a dependency cycle, or a batch of which only some operations were applied before.        |
 | `SyncValidationError`    | A `SyncWriteRejectedError` for an operation or a batch that does not agree with its schema, or that has the same operation UUID two times. |
 
+In the remote mode, the host throws the same class with the same fields, but without `cause`. For a new field, change `syncWriteErrorDataSchema`, `toSyncWriteErrorData()`, and `fromSyncWriteErrorData()` in `errors.ts`. After a conflict, the copy gets the current server data before the error goes to the caller. These errors are only for the remote mode:
+
+- `PlanServerUnavailableError`: the server was not available for about 30 seconds. The copy did not change. `mayHaveBeenSaved` and the message tell if the server can have saved the change.
+- `PlanServerRefusedError`: the server refused the request, for example because the token was revoked.
+- An `Error` that names `tim runner refresh`: the server saved the change, but the merge into the copy failed. Do not do the change again.
+
 The messages are for the user, so write them in normal words. The web shows a conflict as status 409. `plan_metadata_errors.ts` does this for plan metadata, and `project_settings.remote.ts` for project settings.
 
 ### Replay
@@ -45,6 +75,8 @@ Each operation has a UUID, and `sync_operation.operation_uuid` is the primary ke
 - If only some of them are in the log, the engine rejects the write.
 
 The log keeps operations for seven days, so a replay is only possible in this time.
+
+The remote mode depends on this. If the answer of the server is lost, the router sends the same batch again. A replay changes no version token, so its response has only the named plans. After a write with more than one attempt, the router thus also refreshes the project.
 
 ### Plan IDs
 
@@ -65,9 +97,9 @@ A direct SQL change of data that is in a plan snapshot must also change `plan.re
 | `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                                 | The `preserveUpdatedAt` option.             |
 | `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID     | It is the precondition of the import batch. |
 | `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                                | An operation needs a UUID.                  |
-| `refreshPlanData()` in `plan_server/refresh.ts`                                                                                                        | The copy of the server data on a remote host | The server is the authority.                |
+| `refreshPlanData()` and `mergePlanWriteResponse()` in `plan_server/refresh.ts`                                                                         | The copy of the server data on a remote host | The server is the authority.                |
 
-`refreshPlanData()` uses `mergeSnapshot()`. It uses direct SQL only for the name, repository ID, and origin of a project, and to remove old plan tombstones.
+These two functions use `mergeSnapshot()`. They use direct SQL only for the name, repository ID, and origin of a project, and to remove old plan tombstones.
 
 ## Add A New Operation
 
@@ -93,6 +125,11 @@ Route writes through `src/tim/sync/write_router.ts`:
 Update metadata in `src/tim/sync/operation_metadata.ts`:
 
 - Add the base-revision target to `BASE_REVISION_TARGETS`.
+
+Check the [remote mode](#remote-mode):
+
+- If the payload names its target plan in a field other than `planUuid`, add the field to `getNamedPlanUuids()`. Without this, an old copy can stay wrong after a write that changes nothing on the server.
+- If a remote host must not send the operation, add it to `REFUSED_OPERATIONS` in `src/lib/server/runner_plan_api.ts`.
 
 ## Add A New Plan Scalar
 

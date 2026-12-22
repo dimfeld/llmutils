@@ -19,7 +19,7 @@ import {
   type ProjectLocationResponse,
 } from './server_api_schema.js';
 
-const REQUEST_TIMEOUT_MS = 30_000;
+export const REQUEST_TIMEOUT_MS = 30_000;
 
 const HTTP_PROTOCOLS: Record<string, string> = { 'ws:': 'http:', 'wss:': 'https:' };
 

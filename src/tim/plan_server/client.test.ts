@@ -4,14 +4,18 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { openDatabase } from '../db/database.js';
 import { revokeHost } from '../db/host.js';
-import { nonSyncedUpsertPlan } from '../db/plan.js';
+import { getPlanByUuid, nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject, type Project } from '../db/project.js';
 import type { FetchFunction } from '../runner/server_api.js';
+import { SyncWriteConflictError, SyncWriteRejectedError } from '../sync/errors.js';
+import { patchPlanTextOperation } from '../sync/operations.js';
+import { createBatchEnvelope, type SyncOperationBatchEnvelope } from '../sync/types.js';
 import {
   createPlanServerClient,
   PlanServerRefusedError,
   PlanServerUnavailableError,
   type PlanServerClient,
+  type PlanServerWriteRetry,
 } from './client.js';
 import { attachPlanServer, getPlanServer } from './mode.js';
 
@@ -125,6 +129,222 @@ describe('createPlanServerClient', () => {
       client.getManifest({ trackedProjects: [] }, { retryDelaysMs: [1, 1] })
     ).rejects.toThrow('Connection lost');
     expect(requests).toBe(3);
+  });
+
+  describe('writePlans', () => {
+    /** The normal time limits, so that a slow machine gives no second attempt. */
+    const QUICK_RETRY: Partial<PlanServerWriteRetry> = { retryDelaysMs: [10] };
+    /** Only for tests in which all attempts fail. The first attempt has time to get to the server. */
+    const FAILING_RETRY: Partial<PlanServerWriteRetry> = { totalMs: 1500, retryDelaysMs: [200] };
+    let requests: number;
+
+    beforeEach(() => {
+      requests = 0;
+    });
+
+    function createWriteClient(
+      fetchImpl: FetchFunction = fetch,
+      writeRetry: Partial<PlanServerWriteRetry> = QUICK_RETRY
+    ): PlanServerClient {
+      return server.createPlanClient('laptop', {
+        writeRetry,
+        fetchImpl: (url, init) => {
+          requests += 1;
+          return fetchImpl(url, init);
+        },
+      });
+    }
+
+    async function titleBatch(title: string, base = 'Plan'): Promise<SyncOperationBatchEnvelope> {
+      const operation = await patchPlanTextOperation(
+        project.uuid,
+        { planUuid: PLAN, field: 'title', base, new: title },
+        { originNodeId: 'laptop' }
+      );
+      return createBatchEnvelope({ originNodeId: 'laptop', operations: [operation] });
+    }
+
+    async function getWriteError(
+      client: PlanServerClient,
+      batch: SyncOperationBatchEnvelope
+    ): Promise<Error> {
+      return client.writePlans({ batch }).then(
+        () => {
+          throw new Error('The write succeeded');
+        },
+        (err: Error) => err
+      );
+    }
+
+    const refusedFetch: FetchFunction = async () => {
+      throw Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' });
+    };
+    /** The server does the request, but the client does not get the answer. */
+    const lostAnswerFetch: FetchFunction = async (url, init) => {
+      await fetch(url, init);
+      throw Object.assign(new Error('The socket was closed'), { code: 'ECONNRESET' });
+    };
+
+    test('returns the answer and the number of attempts', async () => {
+      const answer = await createWriteClient().writePlans({ batch: await titleBatch('New') });
+      expect(answer.attempts).toBe(1);
+      expect(answer.response.plans).toMatchObject([{ snapshot: { plan: { title: 'New' } } }]);
+    });
+
+    test('succeeds when the server is available again before the limit', async () => {
+      let failures = 2;
+      const client = createWriteClient((url, init) =>
+        failures-- > 0 ? refusedFetch(url, init) : fetch(url, init)
+      );
+      expect((await client.writePlans({ batch: await titleBatch('New') })).attempts).toBe(3);
+      expect(getPlanByUuid(db, PLAN)?.title).toBe('New');
+    });
+
+    test('a closed port gives an error that says that the change was not saved', async () => {
+      const client = createWriteClient(fetch, FAILING_RETRY);
+      const serverUrl = client.serverUrl;
+      server.stop();
+      const err = await getWriteError(client, await titleBatch('New'));
+      expect(err).toBeInstanceOf(PlanServerUnavailableError);
+      expect(err).toMatchObject({ mayHaveBeenSaved: false });
+      expect(err.message).toContain(`Cannot reach the tim server at ${serverUrl}: `);
+      expect(err.message).toMatch(
+        /\. The change was not saved, and the local copy did not change\.$/
+      );
+      expect(requests).toBeGreaterThan(1);
+    });
+
+    test('an unknown host name was not saved', async () => {
+      const client = createPlanServerClient(
+        { serverUrl: 'ws://tim-server.invalid', hostId: 'laptop', token },
+        fetch,
+        { writeRetry: { retryDelaysMs: [] } }
+      );
+      expect(await getWriteError(client, await titleBatch('New'))).toMatchObject({
+        mayHaveBeenSaved: false,
+      });
+    });
+
+    test('a lost answer gives an error that says that the server can have saved the change', async () => {
+      const err = await getWriteError(
+        createWriteClient(lostAnswerFetch, FAILING_RETRY),
+        await titleBatch('New')
+      );
+      expect(err).toBeInstanceOf(PlanServerUnavailableError);
+      expect(err).toMatchObject({ mayHaveBeenSaved: true });
+      expect(err.message).toMatch(
+        /The socket was closed\. The server can have saved the change\. .* Check the plan on the server/
+      );
+      expect(requests).toBeGreaterThan(1);
+      expect(getPlanByUuid(db, PLAN)).toMatchObject({ title: 'New', revision: 2 });
+    });
+
+    test('later failures do not remove the information about a lost answer', async () => {
+      const lostThen = (
+        later: FetchFunction,
+        writeRetry?: Partial<PlanServerWriteRetry>
+      ): PlanServerClient => {
+        requests = 0;
+        return createWriteClient(
+          (url, init) => (requests === 1 ? lostAnswerFetch(url, init) : later(url, init)),
+          writeRetry
+        );
+      };
+      expect(
+        await getWriteError(lostThen(refusedFetch, FAILING_RETRY), await titleBatch('New'))
+      ).toMatchObject({
+        mayHaveBeenSaved: true,
+        message: expect.stringMatching(
+          /Unable to connect\. The server can have saved the change\./
+        ),
+      });
+
+      const revoked = lostThen((url, init) => {
+        revokeHost(db, 'laptop');
+        return fetch(url, init);
+      });
+      const err = await getWriteError(revoked, await titleBatch('Newer', 'New'));
+      expect(err).toBeInstanceOf(PlanServerRefusedError);
+      expect(err.message).toMatch(/was revoked\. .* The server can have saved the change\./);
+      expect(requests).toBe(2);
+    });
+
+    test.each([
+      [502, true],
+      [503, false],
+      [504, true],
+    ])('status %i: the change can have been saved: %s', async (status, mayHaveBeenSaved) => {
+      const client = createWriteClient(async () => new Response('', { status }), FAILING_RETRY);
+      expect(await getWriteError(client, await titleBatch('New'))).toMatchObject({
+        name: 'PlanServerUnavailableError',
+        mayHaveBeenSaved,
+      });
+    });
+
+    test('an unexpected answer with status 200 is not tried again', async () => {
+      const client = createWriteClient(async (url, init) => {
+        await fetch(url, init);
+        return Response.json({ ok: true, results: 'other' });
+      });
+      const err = await getWriteError(client, await titleBatch('New'));
+      expect(err.message).toMatch(/unexpected answer .* The server can have saved the change\./);
+      expect(requests).toBe(1);
+    });
+
+    test('a conflict, a rejection, and a revoked token are not tried again', async () => {
+      const client = createWriteClient();
+      const conflict = await getWriteError(client, await titleBatch('New', 'Other base'));
+      expect(conflict).toBeInstanceOf(SyncWriteConflictError);
+      expect(conflict).toMatchObject({ reason: 'text_merge_failed', fieldPath: 'title' });
+
+      const operation = await patchPlanTextOperation(
+        project.uuid,
+        { planUuid: UNKNOWN, field: 'title', base: '', new: 'New' },
+        { originNodeId: 'laptop' }
+      );
+      const rejection = await getWriteError(
+        client,
+        createBatchEnvelope({ originNodeId: 'laptop', operations: [operation] })
+      );
+      expect(rejection).toBeInstanceOf(SyncWriteRejectedError);
+
+      revokeHost(db, 'laptop');
+      const revoked = await getWriteError(client, await titleBatch('New'));
+      expect(revoked).toBeInstanceOf(PlanServerRefusedError);
+      expect(revoked.message).toMatch(/^The token of host Laptop was revoked\./);
+      expect(revoked.message).not.toContain('can have saved');
+      expect(requests).toBe(3);
+    });
+
+    test('a refusal with status 409 and without a write error is not a conflict', async () => {
+      const client = createWriteClient(async () =>
+        Response.json({ ok: false, error: 'A setup is in progress.' }, { status: 409 })
+      );
+      expect(await getWriteError(client, await titleBatch('New'))).toMatchObject({
+        name: 'PlanServerRefusedError',
+        status: 409,
+        message: 'A setup is in progress.',
+      });
+    });
+
+    test('the total time stays in the limit when each attempt has a timeout', async () => {
+      const client = createWriteClient(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
+          }),
+        { totalMs: 1500, timeoutMs: 1000, retryDelaysMs: [10] }
+      );
+      const start = performance.now();
+      const err = await getWriteError(client, await titleBatch('New'));
+      const elapsed = performance.now() - start;
+      expect(err).toMatchObject({ mayHaveBeenSaved: true });
+      // One complete attempt, and one that stops at the total limit. Two complete attempts would
+      // need more than 2000 ms.
+      expect(requests).toBe(2);
+      expect(elapsed).toBeGreaterThan(1400);
+      expect(elapsed).toBeLessThan(1950);
+    });
   });
 
   test('an attached client belongs to one database handle', () => {

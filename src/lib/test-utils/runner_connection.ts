@@ -10,11 +10,17 @@ import { startWebSocketServer } from '$lib/server/ws_server.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { createRunnerHost } from '$tim/db/host.js';
 import {
+  createPlanServerClient,
+  type PlanServerClient,
+  type PlanServerClientOptions,
+} from '$tim/plan_server/client.js';
+import {
   RUNNER_PATH,
   RUNNER_PROTOCOL_VERSION,
   type RunnerToServerMessage,
   type ServerToRunnerMessage,
 } from '$tim/runner/protocol.js';
+import type { FetchFunction } from '$tim/runner/server_api.js';
 
 const WebSocketWithHeaders = WebSocket as unknown as new (
   url: string,
@@ -106,6 +112,15 @@ export class RunnerTestServer {
     const { token } = createRunnerHost(this.db, { name, hostId });
     this.hosts.set(hostId, { token, name });
     return token;
+  }
+
+  /** Returns a plan server client with the token of a host. It adds a new host. */
+  createPlanClient(
+    hostId: string,
+    { fetchImpl, ...options }: PlanServerClientOptions & { fetchImpl?: FetchFunction } = {}
+  ): PlanServerClient {
+    const token = this.hosts.get(hostId)?.token ?? this.addHost(hostId);
+    return createPlanServerClient({ serverUrl: this.url, hostId, token }, fetchImpl, options);
   }
 
   /** Connects a runner host and waits for `welcome`. */

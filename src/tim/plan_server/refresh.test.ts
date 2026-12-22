@@ -4,8 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { loadProjectState, loadVersionedPlanSnapshots } from '../../lib/server/runner_plan_api.js';
+import { loadVersionedPlanSnapshots } from '../../lib/server/runner_plan_api.js';
 import { createCheckout } from '../../lib/test-utils/git_remote.js';
+import { loadProjectData } from '../../lib/test-utils/plan_copy.js';
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import type { TimConfig } from '../configSchema.js';
@@ -53,7 +54,7 @@ import {
   writeProjectUpdate,
 } from '../sync/write_router.js';
 import type { PlanManifestRequest, PlanSnapshotsRequest } from './api_schema.js';
-import { createPlanServerClient, PlanServerUnavailableError } from './client.js';
+import { PlanServerUnavailableError } from './client.js';
 import { attachPlanServer } from './mode.js';
 import {
   PlanRefreshInterruptedError,
@@ -93,22 +94,16 @@ function dump(db: Database): unknown {
   );
 }
 
-/** The complete server data of a project, as the API gives it. */
-function projectData(db: Database, projectUuid: string): unknown {
-  const project = getProjectByUuid(db, projectUuid);
-  if (!project) return null;
-  const { planVersions, ...state } = loadProjectState(db, project);
-  const plans = loadVersionedPlanSnapshots(db, project.id, [...planVersions.keys()]);
-  return JSON.parse(JSON.stringify({ state, plans }));
-}
-
 type RequestBody = Omit<PlanManifestRequest, 'apiVersion'> &
   Omit<PlanSnapshotsRequest, 'apiVersion'>;
 
 describe('refreshPlanData', () => {
   let tempDir: string;
   let serverDb: Database;
+  /** A handle of the copy without a plan server. A write with it changes only the copy. */
   let localDb: Database;
+  /** A handle of the same database file with the plan server, as a command on the host has it. */
+  let hostDb: Database;
   let server: RunnerTestServer;
   let requests: Array<{ action: string; body: RequestBody }>;
   /** Runs after the server answered, and before the client gets the answer. */
@@ -121,7 +116,9 @@ describe('refreshPlanData', () => {
     vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
     vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
     serverDb = openDatabase(':memory:');
-    localDb = openDatabase(':memory:');
+    const localPath = path.join(tempDir, 'copy', 'tim.db');
+    localDb = openDatabase(localPath);
+    hostDb = openDatabase(localPath);
     server = new RunnerTestServer(serverDb);
     requests = [];
     afterAnswer = null;
@@ -134,17 +131,14 @@ describe('refreshPlanData', () => {
       await afterAnswer?.(action);
       return response;
     };
-    const token = server.addHost('laptop', 'Laptop');
-    attachPlanServer(
-      localDb,
-      createPlanServerClient({ serverUrl: server.url, hostId: 'laptop', token }, recordingFetch)
-    );
+    attachPlanServer(hostDb, server.createPlanClient('laptop', { fetchImpl: recordingFetch }));
   });
 
   afterEach(async () => {
     server.stop();
     serverDb.close(false);
     localDb.close(false);
+    hostDb.close(false);
     vi.unstubAllEnvs();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
@@ -223,7 +217,7 @@ describe('refreshPlanData', () => {
 
   function refresh(options: RefreshPlanDataOptions = {}): Promise<ProjectRefreshResult[]> {
     requests = [];
-    return refreshPlanData(localDb, options);
+    return refreshPlanData(hostDb, options);
   }
 
   function requestedPlans(): string[] {
@@ -237,7 +231,7 @@ describe('refreshPlanData', () => {
   }
 
   function expectCopied(project: Project): void {
-    expect(projectData(localDb, project.uuid)).toEqual(projectData(serverDb, project.uuid));
+    expect(loadProjectData(localDb, project.uuid)).toEqual(loadProjectData(serverDb, project.uuid));
     expect(getPlanCopyProject(localDb, project.uuid).last_refreshed_at).not.toBeNull();
   }
 
@@ -356,13 +350,13 @@ describe('refreshPlanData', () => {
       const tool = addProject(localDb, TOOL_ID, 'Tool');
       await addPlan(localDb, tool, 2);
       addWorkspace(tool, 'tool');
-      const before = projectData(localDb, tool.uuid);
+      const before = loadProjectData(localDb, tool.uuid);
 
       // The project is not in the local database.
       const results = await refresh({ projects: [{ repositoryId: APP_ID }] });
       expect(results).toMatchObject([{ projectUuid: app.uuid, state: 'updated', storedPlans: 1 }]);
       expectCopied(app);
-      expect(projectData(localDb, tool.uuid)).toEqual(before);
+      expect(loadProjectData(localDb, tool.uuid)).toEqual(before);
 
       expect(await refresh({ projects: [{ projectUuid: app.uuid }] })).toMatchObject([
         { state: 'unchanged' },
@@ -718,6 +712,159 @@ describe('refreshPlanData', () => {
       expect(err).toBeInstanceOf(PlanServerUnavailableError);
       expect((err as Error).message).toContain(server.url.replace('ws:', 'http:'));
       expect(dump(localDb)).toEqual(before);
+    });
+
+    describe('writes to the server', () => {
+      function writeDetails(uuid: string, details: string): Promise<unknown> {
+        return writePlanPatchTextFromCurrent(hostDb, CONFIG, app.uuid, uuid, 'details', details);
+      }
+
+      test('a write to the same plan keeps the machine-local data', async () => {
+        const planA = await addPlan(serverDb, app, 1);
+        await refresh();
+        const note = { severity: 'note', category: 'other', content: 'Look here' };
+        localDb.run(
+          `UPDATE plan SET base_commit = 'abc', base_change_id = 'xyz', review_issues = ? WHERE uuid = ?`,
+          [JSON.stringify([note]), planA]
+        );
+
+        await writeDetails(planA, 'New text');
+
+        expect(getPlanByUuid(localDb, planA)).toMatchObject({
+          details: 'New text',
+          base_commit: 'abc',
+          base_change_id: 'xyz',
+          review_issues: JSON.stringify([note]),
+        });
+        expect(getPlanByUuid(serverDb, planA)).toMatchObject({
+          details: 'New text',
+          base_commit: null,
+          base_change_id: null,
+          review_issues: '[]',
+        });
+        expectCopied(app);
+      });
+
+      test('a refresh that started before a write does not remove its new plan', async () => {
+        await addPlan(serverDb, app, 1);
+        await refresh();
+        await addPlan(serverDb, app, 3);
+        let wrote = false;
+        afterAnswer = async (action) => {
+          if (action !== 'plan-manifest' || wrote) return;
+          wrote = true;
+          await addPlan(hostDb, app, 2);
+        };
+        expect(await refresh()).toMatchObject([{ state: 'updated', deletedPlans: 0 }]);
+        expect(manifestCount()).toBe(2);
+        expect(getPlanByUuid(localDb, planUuid(2))).not.toBeNull();
+        expectCopied(app);
+      });
+
+      test('a setting that the server deletes after the write is gone after a refresh', async () => {
+        await refresh();
+        const { id } = localProject(app.uuid)!;
+        await writeProjectSettingSet(hostDb, CONFIG, id, 'color', 'red', 'latest');
+        expect(getProjectSettings(localDb, id)).toEqual({ color: 'red' });
+        // The server data is now the same as before the write, so its version is also the same.
+        await writeProjectSettingDelete(serverDb, CONFIG, app.id, 'color', 'latest');
+        await refresh();
+        expect(getProjectSettings(localDb, id)).toEqual({});
+      });
+
+      test('the next refresh does not get the written plan again', async () => {
+        const planA = await addPlan(serverDb, app, 1);
+        const planB = await addPlan(serverDb, app, 2);
+        await refresh();
+        await writeDetails(planA, 'New text');
+        await setDetails(serverDb, app, planB, 'Server text');
+        await refresh();
+        expect(requestedPlans()).toEqual([planB]);
+        expectCopied(app);
+      });
+
+      test('the first write to a project without a copy stores no version and no refresh time', async () => {
+        await addPlan(serverDb, app, 1);
+        // The host has only the metadata of the project.
+        await refresh({ projects: [] });
+        await addPlan(hostDb, app, 2);
+        expect(getPlanCopyProject(localDb, app.uuid)).toMatchObject({
+          version: null,
+          generation: 1,
+          last_refreshed_at: null,
+        });
+        await refresh();
+        expect(requestedPlans()).toEqual([planUuid(1)]);
+        expectCopied(app);
+      });
+
+      test('an old local tombstone does not remove a reference to a plan of the response', async () => {
+        const planB = await addPlan(serverDb, app, 2);
+        await refresh();
+        recordSyncTombstone(localDb, {
+          entityType: 'plan',
+          entityKey: planKey(planUuid(1)),
+          projectUuid: app.uuid,
+          deletionOperationUuid: 'old',
+          deletedRevision: null,
+          originNodeId: 'laptop',
+        });
+        await writePlanCreate(hostDb, CONFIG, {
+          projectUuid: app.uuid,
+          planUuid: planUuid(1),
+          title: 'Child',
+          parentUuid: planB,
+          issue: [],
+          pullRequest: [],
+          docs: [],
+          changedFiles: [],
+          reviewIssues: [],
+          tags: [],
+          dependencies: [],
+        });
+        expectCopied(app);
+      });
+
+      test('an older response does not replace a newer plan of a different process', async () => {
+        const planA = await addPlan(serverDb, app, 1);
+        await refresh();
+        afterAnswer = async (action) => {
+          if (action !== 'plan-write') return;
+          await setDetails(serverDb, app, planA, 'Newer text');
+          storeFromOtherProcess(app.uuid, planA);
+        };
+        await writeDetails(planA, 'New text');
+        expect(getPlanByUuid(localDb, planA)?.details).toBe('Newer text');
+        expectCopied(app);
+      });
+
+      test('a response replaces a local change with a higher revision', async () => {
+        const planA = await addPlan(serverDb, app, 1);
+        await refresh();
+        for (const status of ['in_progress', 'done', 'cancelled'] as const) {
+          await writePlanSetStatus(localDb, CONFIG, app.uuid, planA, status);
+        }
+        await writeDetails(planA, 'New text');
+        expect(getPlanByUuid(serverDb, planA)!.revision).toBe(2);
+        expect(getPlanByUuid(localDb, planA)).toMatchObject({ status: 'pending', revision: 2 });
+        expectCopied(app);
+      });
+
+      test('a failure of the merge leaves the copy unchanged and says what to do', async () => {
+        const planA = await addPlan(serverDb, app, 1);
+        await refresh();
+        const before = dump(localDb);
+        // The last statement of the merge fails.
+        localDb.run(`
+          CREATE TRIGGER fail_merge BEFORE UPDATE OF version ON plan_copy_project
+          BEGIN SELECT RAISE(ABORT, 'Test failure'); END
+        `);
+        await expect(writeDetails(planA, 'New text')).rejects.toThrow(
+          /^The server saved the change, but the local copy was not updated: Test failure\. Do not do the change again\. Run `tim runner refresh`/
+        );
+        expect(getPlanByUuid(serverDb, planA)?.details).toBe('New text');
+        expect(dump(localDb)).toEqual(before);
+      });
     });
 
     describe('with a different process', () => {
