@@ -115,7 +115,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     '',
     '## Report',
     '',
-    'Write one report for all items, in the same order as above. Do not ask about the items one at a time.',
+    'Show all items together in one report directly in your response in the current session. Use the same order as above. Do not provide a report file for the user to download and review. Do not ask about the items one at a time.',
     '',
     ...buildNeedsDecisionReport('[`<fix branch>`] <short title>'),
     'Use the item numbers from "Open Items". Do not number the items again, also when the report does not include all of them. When the feedback is on a different PR than the fix branch, name that PR too.',
