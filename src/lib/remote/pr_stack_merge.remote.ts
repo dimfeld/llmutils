@@ -11,6 +11,7 @@ import {
   getAsyncMergeResult,
   isBranchHeadOfOpenPr,
   startAsyncMerge,
+  writeNativePrStack,
   type AsyncMergeResult,
   type StackMergeInfo,
   type StackMergePrInfo,
@@ -18,6 +19,7 @@ import {
 import { resolveGitHubToken } from '$common/github/token.js';
 import { getServerContext } from '$lib/server/init.js';
 import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
+import { getStackMembershipOptions } from '$lib/utils/pr_stack_merge.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
 
@@ -28,6 +30,11 @@ const headShaSchema = z
   .regex(/^[0-9a-f]{40}$/i)
   .nullable()
   .optional();
+
+const stackInfoSchema = z.object({
+  projectId: z.number().int().positive(),
+  prNumbers: z.array(prNumberSchema).min(1).max(50),
+});
 
 const stackTargetSchema = z.object({
   projectId: z.number().int().positive(),
@@ -131,27 +138,70 @@ async function refreshCachedPrs(
  * The live merge state from GitHub for the PRs of a stack that tim shows, from the bottom up,
  * and for the native GitHub stack that they are in.
  */
+async function loadStackInfo(
+  db: Database,
+  projectId: number,
+  prNumbers: number[]
+): Promise<{ owner: string; repo: string; info: StackMergeInfo }> {
+  if (new Set(prNumbers).size !== prNumbers.length) {
+    error(400, 'Select each PR only once');
+  }
+  const { owner, repo } = loadCachedPr(db, projectId, prNumbers[0]).status;
+  for (const prNumber of prNumbers.slice(1)) {
+    const pr = loadCachedPr(db, projectId, prNumber);
+    if (pr.status.owner !== owner || pr.status.repo !== repo) {
+      error(400, 'All PRs must be in the same repository');
+    }
+  }
+
+  try {
+    return { owner, repo, info: await fetchStackMergeInfo(owner, repo, prNumbers) };
+  } catch (err) {
+    error(500, `Failed to load the stack from GitHub: ${errorMessage(err)}`);
+  }
+}
+
 export const getStackMergeInfo = query(
-  z.object({
-    projectId: z.number().int().positive(),
-    prNumbers: z.array(prNumberSchema).min(1).max(50),
-  }),
+  stackInfoSchema,
   async ({ projectId, prNumbers }): Promise<StackMergeInfo> => {
     requireToken();
     const { db } = await getServerContext();
-    const first = loadCachedPr(db, projectId, prNumbers[0]);
-    for (const prNumber of prNumbers.slice(1)) {
-      const pr = loadCachedPr(db, projectId, prNumber);
-      if (pr.status.owner !== first.status.owner || pr.status.repo !== first.status.repo) {
-        error(400, 'All PRs must be in the same repository');
-      }
+    return (await loadStackInfo(db, projectId, prNumbers)).info;
+  }
+);
+
+export const updateStackMembership = command(
+  stackInfoSchema.extend({
+    stackNumber: prNumberSchema.nullable(),
+    selectedPrNumbers: z.array(prNumberSchema).min(1).max(50),
+  }),
+  async ({ projectId, prNumbers, stackNumber, selectedPrNumbers }): Promise<void> => {
+    requireToken();
+    const { db } = await getServerContext();
+    const { owner, repo, info } = await loadStackInfo(db, projectId, prNumbers);
+    if (
+      (info.nativeStack?.number ?? null) !== stackNumber ||
+      !getStackMembershipOptions(info).some(
+        (option) =>
+          option.length === selectedPrNumbers.length &&
+          option.every((number, index) => number === selectedPrNumbers[index])
+      )
+    ) {
+      error(
+        409,
+        'The selected PRs no longer form an eligible chain. Refresh the stack and try again.'
+      );
     }
 
     try {
-      return await fetchStackMergeInfo(first.status.owner, first.status.repo, prNumbers);
+      await writeNativePrStack(owner, repo, stackNumber, selectedPrNumbers);
     } catch (err) {
-      error(500, `Failed to load the stack from GitHub: ${errorMessage(err)}`);
+      error(502, `GitHub could not update the stack. ${errorMessage(err)}`);
     }
+    await refreshCachedPrs(db, projectId, [
+      ...prNumbers,
+      ...(info.nativeStack?.entries.map(({ pr }) => pr.number) ?? []),
+    ]);
   }
 );
 

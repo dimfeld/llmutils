@@ -34,6 +34,43 @@ export interface StackMergeModel {
   autoMergePrNumber: number | null;
 }
 
+/** The valid chains of PRs to create a stack or extend its tip, longest first. */
+export function getStackMembershipOptions(info: StackMergeInfo): number[][] {
+  const native = info.nativeStack;
+  if (native && native.entries.length !== native.size) {
+    return [];
+  }
+  const root = native ? native.entries.at(-1)?.pr : info.prs[0];
+  if (!root || root.state !== 'OPEN' || root.isCrossRepository) {
+    return [];
+  }
+
+  const nativeNumbers = new Set(native?.entries.map(({ pr }) => pr.number));
+  const available = info.prs.filter(
+    (pr) =>
+      pr.state === 'OPEN' &&
+      !pr.isCrossRepository &&
+      !pr.nativeStack &&
+      !nativeNumbers.has(pr.number)
+  );
+  const paths: number[][] = [];
+  const visit = (parent: StackMergePrInfo, path: number[]): void => {
+    for (const pr of available) {
+      if (
+        pr.baseRefName === parent.headRefName &&
+        pr.number !== root.number &&
+        !path.includes(pr.number)
+      ) {
+        const next = [...path, pr.number];
+        paths.push(next);
+        visit(pr, next);
+      }
+    }
+  };
+  visit(root, native ? [] : [root.number]);
+  return paths.sort((a, b) => b.length - a.length);
+}
+
 export interface StackMergeSelection {
   /** The open PRs that a merge or auto-merge request on the top PR covers, from the bottom up. */
   included: StackMergeRow[];

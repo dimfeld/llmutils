@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
 import { page } from 'vitest/browser';
+import { SvelteMap } from 'svelte/reactivity';
 import { render } from 'vitest-browser-svelte';
 
 import type { StackMergeInfo, StackMergePrInfo } from '$common/github/stack_merge.js';
 
 vi.mock('$lib/remote/pr_stack_merge.remote.js', () => ({
   getStackMergeInfo: vi.fn(),
+  updateStackMembership: vi.fn(async () => undefined),
 }));
 
 vi.mock('$lib/utils/run_stack_merge.js', () => ({
@@ -13,7 +15,7 @@ vi.mock('$lib/utils/run_stack_merge.js', () => ({
   runStackAutoMergeInBackground: vi.fn(async () => undefined),
 }));
 
-import { getStackMergeInfo } from '$lib/remote/pr_stack_merge.remote.js';
+import { getStackMergeInfo, updateStackMembership } from '$lib/remote/pr_stack_merge.remote.js';
 import {
   runStackAutoMergeInBackground,
   runStackMergeInBackground,
@@ -73,6 +75,63 @@ beforeEach(() => {
 });
 
 describe('StackMergeDialog', () => {
+  test('creates a GitHub stack from the chosen branch chain', async () => {
+    const root = pr(10);
+    const left = pr(11, { baseRefName: root.headRefName });
+    const right = pr(12, { baseRefName: root.headRefName });
+    const data = new SvelteMap<string, StackMergeInfo>([
+      ['current', { ...nativeInfo([root, left, right]), nativeStack: null }],
+    ]);
+    let saved = false;
+    vi.mocked(updateStackMembership).mockImplementationOnce(async () => {
+      saved = true;
+    });
+    (getStackMergeInfo as unknown as Mock).mockReturnValue({
+      get current(): StackMergeInfo | undefined {
+        return data.get('current');
+      },
+      error: null,
+      loading: false,
+      refresh: vi.fn(async () => {
+        if (saved) {
+          data.set('current', { ...nativeInfo([root, right]), prs: [root, left, right] });
+        }
+      }),
+    });
+    render(StackMergeDialog, { props: { projectId: 3, prNumbers: [10, 11, 12] } });
+
+    await page.getByRole('button', { name: /Merge…/ }).click();
+    await page.getByRole('combobox', { name: 'PRs in the new stack' }).selectOptions('10,12');
+    await page.getByRole('button', { name: 'Create GitHub stack' }).click();
+
+    expect(updateStackMembership).toHaveBeenCalledWith({
+      projectId: 3,
+      prNumbers: [10, 11, 12],
+      stackNumber: null,
+      selectedPrNumbers: [10, 12],
+    });
+    await expect.element(page.getByText(/GitHub stack #5/)).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Merge 2 PRs' })).toBeEnabled();
+  });
+
+  test('adds a PR on top of the GitHub stack', async () => {
+    const root = pr(10);
+    const top = pr(11, { baseRefName: root.headRefName });
+    const next = pr(12, { baseRefName: top.headRefName });
+    mockInfo({ ...nativeInfo([root, top]), prs: [root, top, next] });
+    render(StackMergeDialog, { props: { projectId: 3, prNumbers: [10, 11, 12] } });
+
+    await page.getByRole('button', { name: /Merge…/ }).click();
+    await page.getByRole('button', { name: 'Add to GitHub stack' }).click();
+
+    expect(updateStackMembership).toHaveBeenCalledWith({
+      projectId: 3,
+      prNumbers: [10, 11, 12],
+      stackNumber: 5,
+      selectedPrNumbers: [12],
+    });
+  });
+
   test('merges up to the selected PR of a native stack', async () => {
     mockInfo(nativeInfo([pr(10), pr(11), pr(12, { isDraft: true })]));
     render(StackMergeDialog, { props: { projectId: 3, prNumbers: [10, 11, 12] } });
@@ -165,7 +224,7 @@ describe('StackMergeDialog', () => {
     render(StackMergeDialog, { props: { projectId: 3, prNumbers: [10, 11] } });
 
     await page.getByRole('button', { name: /Merge…/ }).click();
-    await expect.element(page.getByText(/This stack is not a GitHub stack/)).toBeVisible();
+    await expect.element(page.getByText(/tim found this stack from the PR branches/)).toBeVisible();
     await expect.element(page.getByRole('radio', { name: 'Merge up to PR #11' })).toBeDisabled();
     await expect.element(page.getByRole('radio', { name: 'Merge up to PR #10' })).toBeChecked();
     await page.getByRole('button', { name: 'Merge 1 PR' }).click();

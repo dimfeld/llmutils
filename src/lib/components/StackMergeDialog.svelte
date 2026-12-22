@@ -3,13 +3,14 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import type { StackMergeMethod } from '$common/github/stack_merge.js';
-  import { getStackMergeInfo } from '$lib/remote/pr_stack_merge.remote.js';
+  import { getStackMergeInfo, updateStackMembership } from '$lib/remote/pr_stack_merge.remote.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
   import {
     MERGE_METHOD_LABELS,
     buildStackMergeModel,
     getDefaultTopPr,
     getStackMergeSelection,
+    getStackMembershipOptions,
   } from '$lib/utils/pr_stack_merge.js';
   import {
     runStackAutoMergeInBackground,
@@ -30,6 +31,10 @@
   let open = $state(false);
   let topPrNumber = $state<number | null>(null);
   let mergeMethod = $state<StackMergeMethod | null>(null);
+  let membershipPath = $state<string | null>(null);
+  let updatingMembership = $state(false);
+  let membershipRefreshRequired = $state(false);
+  let membershipError = $state<string | null>(null);
 
   // Load the live state from GitHub only while the dialog is open.
   let infoResource = $derived(open ? getStackMergeInfo({ projectId, prNumbers }) : null);
@@ -38,6 +43,11 @@
     infoResource?.error ? extractRemoteErrorMessage(infoResource.error) : null
   );
   let model = $derived(info ? buildStackMergeModel(info) : null);
+  let membershipOptions = $derived(info ? getStackMembershipOptions(info) : []);
+  let membershipSelection = $derived(
+    membershipOptions.find((option) => option.join() === membershipPath) ?? membershipOptions[0]
+  );
+  let actionsDisabled = $derived(updatingMembership || membershipRefreshRequired);
   let selection = $derived(model ? getStackMergeSelection(model, topPrNumber) : null);
   let topRow = $derived(model?.rows.find((row) => row.pr.number === topPrNumber) ?? null);
   let includedNumbers = $derived(selection?.included.map((row) => row.pr.number) ?? []);
@@ -65,10 +75,47 @@
   function handleOpenChange(isOpen: boolean): void {
     if (isOpen) {
       topPrNumber = null;
+      membershipPath = null;
+      membershipError = null;
       // Always show fresh data from GitHub.
-      void getStackMergeInfo({ projectId, prNumbers })
-        .refresh()
-        .catch(() => {});
+      void refreshStack(getStackMergeInfo({ projectId, prNumbers }));
+    }
+  }
+
+  async function refreshStack(resource = infoResource): Promise<void> {
+    if (!resource) return;
+    try {
+      await resource.refresh();
+      if (membershipRefreshRequired) {
+        membershipRefreshRequired = false;
+        membershipError = null;
+        topPrNumber = null;
+      }
+    } catch {
+      if (membershipRefreshRequired) {
+        membershipError = 'GitHub updated the stack. Refresh to load its new membership.';
+      }
+    }
+  }
+
+  async function saveMembership(): Promise<void> {
+    if (!model || !membershipSelection || actionsDisabled) return;
+    updatingMembership = true;
+    membershipError = null;
+    try {
+      await updateStackMembership({
+        projectId,
+        prNumbers,
+        stackNumber: model.stackNumber,
+        selectedPrNumbers: membershipSelection,
+      });
+      membershipRefreshRequired = true;
+      membershipPath = null;
+      await refreshStack();
+    } catch (err) {
+      membershipError = extractRemoteErrorMessage(err);
+    } finally {
+      updatingMembership = false;
     }
   }
 
@@ -77,7 +124,8 @@
   }
 
   function merge(): void {
-    if (!model || !topRow || !selection || selection.mergeBlockers.length > 0) return;
+    if (actionsDisabled || !model || !topRow || !selection || selection.mergeBlockers.length > 0)
+      return;
     void runStackMergeInBackground({
       projectId,
       prNumber: topRow.pr.number,
@@ -90,7 +138,14 @@
   }
 
   function enableAutoMerge(): void {
-    if (!model || !topRow || !selection || selection.autoMergeBlockers.length > 0) return;
+    if (
+      actionsDisabled ||
+      !model ||
+      !topRow ||
+      !selection ||
+      selection.autoMergeBlockers.length > 0
+    )
+      return;
     void runStackAutoMergeInBackground({
       projectId,
       prNumber: topRow.pr.number,
@@ -103,7 +158,7 @@
   }
 
   function disableAutoMerge(): void {
-    if (!model || !autoMergeRow) return;
+    if (actionsDisabled || !model || !autoMergeRow) return;
     const covered = model.rows
       .slice(0, model.rows.indexOf(autoMergeRow) + 1)
       .filter((row) => row.pr.state === 'OPEN')
@@ -140,14 +195,17 @@
           GitHub stack #{model.stackNumber} into <code>{model.baseRefName}</code>. A merge or
           auto-merge on a PR also covers every open PR below it, as one unit.
         {:else if model}
-          This stack is not a GitHub stack. tim found it from the PR branches. Only the bottom PR
-          can merge into <code>{model.baseRefName}</code>. Merge the PRs above it one at a time,
-          after GitHub changes their base.
+          tim found this stack from the PR branches. Only the bottom PR can merge into
+          <code>{model.baseRefName}</code> until you create a GitHub stack.
         {:else}
           Loading the stack from GitHub...
         {/if}
       </Dialog.Description>
     </Dialog.Header>
+
+    {#if membershipError}
+      <p role="alert" class="text-xs text-red-600 dark:text-red-400">{membershipError}</p>
+    {/if}
 
     {#if loadError}
       <div class="flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
@@ -155,7 +213,7 @@
         <button
           type="button"
           class="shrink-0 underline hover:no-underline"
-          onclick={() => infoResource?.refresh()}
+          onclick={() => refreshStack()}
         >
           Retry
         </button>
@@ -167,7 +225,48 @@
         <p class="text-xs text-amber-700 dark:text-amber-400">
           tim shows {model.prsOutsideNativeStack.map((n) => `#${n}`).join(', ')} in this stack, but
           {model.prsOutsideNativeStack.length === 1 ? 'it is' : 'they are'} not in the GitHub stack.
+          {#if membershipOptions.length === 0}
+            GitHub can add PRs only above the current stack tip.
+          {/if}
         </p>
+      {/if}
+
+      {#if membershipSelection}
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5 text-xs"
+        >
+          {#if membershipOptions.length > 1}
+            <label class="flex flex-wrap items-center gap-2">
+              <span>{model.mode === 'native' ? 'PRs to add' : 'PRs in the new stack'}</span>
+              <select
+                class="rounded-md border border-border bg-background px-2 py-1"
+                value={membershipSelection.join()}
+                onchange={(event) => (membershipPath = event.currentTarget.value)}
+                disabled={actionsDisabled}
+              >
+                {#each membershipOptions as option (option.join())}
+                  <option value={option.join()}
+                    >{option.map((number) => `#${number}`).join(' → ')}</option
+                  >
+                {/each}
+              </select>
+            </label>
+          {:else}
+            <span>{membershipSelection.map((number) => `#${number}`).join(' → ')}</span>
+          {/if}
+          <button
+            type="button"
+            class="rounded-md border border-border px-3 py-1.5 font-medium hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-800"
+            disabled={actionsDisabled || infoResource?.loading}
+            onclick={saveMembership}
+          >
+            {updatingMembership
+              ? 'Updating stack…'
+              : model.mode === 'native'
+                ? 'Add to GitHub stack'
+                : 'Create GitHub stack'}
+          </button>
+        </div>
       {/if}
 
       <fieldset class="space-y-1">
@@ -176,7 +275,7 @@
           <button
             type="button"
             class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            onclick={() => infoResource?.refresh()}
+            onclick={() => refreshStack()}
             title="Load the stack from GitHub again"
           >
             <RefreshCw class="size-3 {infoResource?.loading ? 'animate-spin' : ''}" />
@@ -314,6 +413,7 @@
             type="button"
             class="mr-auto rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
             onclick={disableAutoMerge}
+            disabled={actionsDisabled}
           >
             Turn off auto-merge (#{autoMergeRow.pr.number})
           </button>
@@ -321,7 +421,7 @@
         <button
           type="button"
           class="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
-          disabled={!selection || selection.autoMergeBlockers.length > 0}
+          disabled={actionsDisabled || !selection || selection.autoMergeBlockers.length > 0}
           title={selection?.autoMergeBlockers.join('\n') || undefined}
           onclick={enableAutoMerge}
         >
@@ -330,7 +430,7 @@
         <button
           type="button"
           class="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!selection || selection.mergeBlockers.length > 0}
+          disabled={actionsDisabled || !selection || selection.mergeBlockers.length > 0}
           onclick={merge}
         >
           {model.usesMergeQueue ? 'Add' : 'Merge'}

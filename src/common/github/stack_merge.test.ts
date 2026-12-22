@@ -6,6 +6,7 @@ import {
   fetchStackMergeInfo,
   getAsyncMergeResult,
   startAsyncMerge,
+  writeNativePrStack,
 } from './stack_merge.js';
 
 function graphQlPr(number: number, overrides: Record<string, unknown> = {}) {
@@ -249,4 +250,34 @@ describe('enableAutoMerge', () => {
       expectedHeadOid: 'c'.repeat(40),
     });
   });
+});
+
+test('uses the REST create and add routes for native stack membership', async () => {
+  const request = vi.fn(async () => undefined);
+  const deps = { octokit: fakeOctokit({ request }) };
+
+  await writeNativePrStack('example', 'repo', null, [8, 3], deps);
+  await writeNativePrStack('example', 'repo', 9, [5, 4], deps);
+
+  expect(request.mock.calls).toEqual([
+    [
+      'POST /repos/{owner}/{repo}/stacks',
+      {
+        owner: 'example',
+        repo: 'repo',
+        pull_requests: [8, 3],
+        headers: { 'X-GitHub-Api-Version': '2026-03-10' },
+      },
+    ],
+    [
+      'POST /repos/{owner}/{repo}/stacks/{stack_number}/add',
+      {
+        owner: 'example',
+        repo: 'repo',
+        stack_number: 9,
+        pull_requests: [5, 4],
+        headers: { 'X-GitHub-Api-Version': '2026-03-10' },
+      },
+    ],
+  ]);
 });

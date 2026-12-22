@@ -21,6 +21,7 @@ export interface StackMergePrInfo {
   url: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
+  isCrossRepository?: boolean;
   headRefName: string;
   baseRefName: string;
   headRefOid: string;
@@ -67,6 +68,7 @@ const PR_FIELDS = `
   url
   state
   isDraft
+  isCrossRepository
   headRefName
   baseRefName
   headRefOid
@@ -105,6 +107,7 @@ interface GraphQlPr {
   url: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
+  isCrossRepository: boolean;
   headRefName: string;
   baseRefName: string;
   headRefOid: string;
@@ -160,6 +163,7 @@ function toPrInfo(pr: GraphQlPr, stack: GraphQlStack | null): StackMergePrInfo {
     url: pr.url,
     state: pr.state,
     isDraft: pr.isDraft,
+    isCrossRepository: pr.isCrossRepository,
     headRefName: pr.headRefName,
     baseRefName: pr.baseRefName,
     headRefOid: pr.headRefOid,
@@ -503,4 +507,29 @@ export async function disableAutoMerge(
     `,
     { pullRequestId, includeStack: options.includeStack }
   );
+}
+
+/** Creates a GitHub stack or appends PRs to its tip. Give the PR numbers from bottom to top. */
+export async function writeNativePrStack(
+  owner: string,
+  repo: string,
+  stackNumber: number | null,
+  prNumbers: number[],
+  deps: { octokit?: Octokit } = {}
+): Promise<void> {
+  const octokit = deps.octokit ?? getOctokit();
+  const params = {
+    owner,
+    repo,
+    pull_requests: prNumbers,
+    headers: { 'X-GitHub-Api-Version': '2026-03-10' },
+  };
+  if (stackNumber === null) {
+    await octokit.request('POST /repos/{owner}/{repo}/stacks', params);
+  } else {
+    await octokit.request('POST /repos/{owner}/{repo}/stacks/{stack_number}/add', {
+      ...params,
+      stack_number: stackNumber,
+    });
+  }
 }

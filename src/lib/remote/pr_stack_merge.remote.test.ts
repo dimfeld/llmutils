@@ -21,6 +21,7 @@ const {
   getAsyncMergeResult,
   enableAutoMerge,
   disableAutoMerge,
+  writeNativePrStack,
   mockSessionManager,
 } = vi.hoisted(() => ({
   refreshPrStatusFromApi: vi.fn(),
@@ -30,6 +31,7 @@ const {
   getAsyncMergeResult: vi.fn(),
   enableAutoMerge: vi.fn(),
   disableAutoMerge: vi.fn(),
+  writeNativePrStack: vi.fn(),
   mockSessionManager: { emitPrUpdate: vi.fn(), hasPrUpdateListeners: vi.fn(() => true) },
 }));
 
@@ -49,6 +51,7 @@ vi.mock('$common/github/stack_merge.js', () => ({
   getAsyncMergeResult,
   enableAutoMerge,
   disableAutoMerge,
+  writeNativePrStack,
 }));
 
 vi.mock('$lib/server/session_context.js', () => ({
@@ -153,6 +156,57 @@ describe('pr_stack_merge remote functions', () => {
       invokeQuery(getStackMergeInfo, { projectId, prNumbers: [1, 42] })
     ).rejects.toMatchObject({ status: 404 });
     expect(fetchStackMergeInfo).not.toHaveBeenCalled();
+  });
+
+  test('creates a native stack from a valid open chain and refreshes its PRs', async () => {
+    fetchStackMergeInfo.mockResolvedValue(info([githubPr(1), githubPr(2)], false));
+    const { updateStackMembership } = await import('./pr_stack_merge.remote.js');
+
+    await invokeCommand(updateStackMembership, {
+      projectId,
+      prNumbers: [1, 2],
+      stackNumber: null,
+      selectedPrNumbers: [1, 2],
+    });
+
+    expect(writeNativePrStack).toHaveBeenCalledWith('example', 'repo', null, [1, 2]);
+    expect(refreshPrStatusFromApi).toHaveBeenCalledTimes(2);
+  });
+
+  test('appends only PRs above the existing native tip', async () => {
+    const first = githubPr(1);
+    fetchStackMergeInfo.mockResolvedValue({
+      ...info([first], true),
+      prs: [first, githubPr(2)],
+    });
+    const { updateStackMembership } = await import('./pr_stack_merge.remote.js');
+
+    await invokeCommand(updateStackMembership, {
+      projectId,
+      prNumbers: [1, 2],
+      stackNumber: 1,
+      selectedPrNumbers: [2],
+    });
+
+    expect(writeNativePrStack).toHaveBeenCalledWith('example', 'repo', 1, [2]);
+  });
+
+  test('rejects a stale selection before updating GitHub', async () => {
+    fetchStackMergeInfo.mockResolvedValue(
+      info([githubPr(1), githubPr(2, { state: 'CLOSED' })], false)
+    );
+    const { updateStackMembership } = await import('./pr_stack_merge.remote.js');
+
+    await expect(
+      invokeCommand(updateStackMembership, {
+        projectId,
+        prNumbers: [1, 2],
+        stackNumber: null,
+        selectedPrNumbers: [1, 2],
+      })
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(writeNativePrStack).not.toHaveBeenCalled();
   });
 
   test('startStackMerge merges the top PR of a native stack with its head SHA', async () => {
