@@ -7,8 +7,11 @@ import { boldMarkdownHeaders, error, log, sendStructured, warn } from '../../../
 import { executePostApplyCommand } from '../../actions.js';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.js';
 import { type TimConfig } from '../../configSchema.js';
+import { getDatabase } from '../../db/database.js';
 import type { Executor, ExecutorOutput } from '../../executors/types.js';
 import type { PlanSchema } from '../../planSchema.js';
+import { refreshBeforeRead } from '../../plan_server/activation.js';
+import { getPlanServer } from '../../plan_server/mode.js';
 import { setPlanFieldAfterRun } from '../../plan_run_save.js';
 import { readPlanFile, resolvePlanByNumericId, setPlanStatusById } from '../../plans.js';
 import { getAllIncompleteTasks, type IncompleteTaskResult } from '../../plans/find_next.js';
@@ -59,6 +62,16 @@ async function setDocsUpdatedAtWithAutoSync(
     }
     await setPlanFieldAfterRun(plan.uuid, 'docs_updated_at', new Date().toISOString(), config);
   });
+}
+
+/**
+ * On a remote host, puts the changes of the server in the plan file, for example a completion in the
+ * web interface. This also saves the edits of the file, and throws when they have a conflict.
+ */
+async function syncServerChangesToPlanFile(planId: number, repoRoot: string): Promise<void> {
+  if (!getPlanServer(getDatabase())) return;
+  await refreshBeforeRead();
+  await syncMaterializedPlan(planId, repoRoot);
 }
 
 function workingCopyStatusesMatch(
@@ -260,6 +273,7 @@ export async function executeBatchMode(
 
       // Sync plan file to DB and rematerialize from DB to pick up any changes
       // (e.g. user edits made between iterations while at a prompt)
+      await refreshBeforeRead();
       await syncMaterializedPlan(planId, baseDir);
 
       // Read the (potentially rematerialized) plan file to get updated state
@@ -443,6 +457,8 @@ export async function executeBatchMode(
       if (isShuttingDown()) {
         break;
       }
+
+      await syncServerChangesToPlanFile(planId, baseDir);
 
       // After execution, re-read the plan file to get the updated state
       let updatedPlanData = await readPlanFile(currentPlanFile);

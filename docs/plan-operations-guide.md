@@ -12,7 +12,7 @@ The code is in `src/tim/sync/`, and many names contain `sync`. The names are old
 
 ### Remote Mode
 
-A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. The places with [direct SQL](#permitted-direct-sql) and the artifact service look at it too. No normal command attaches a client yet.
+A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. The places with [direct SQL](#permitted-direct-sql) and the artifact service look at it too. At the start of a command on a remote host, `activatePlanServer()` attaches a client to the database of the command (see [Plan data on a remote host](runner.md#plan-data-on-a-remote-host)).
 
 `sendPlanWrite()` in `src/tim/plan_server/write.ts` does these steps:
 
@@ -34,6 +34,13 @@ Rules for the remote mode:
 - The server refuses a new `plan_artifact.attach` when it does not have a file of the same size. The artifact service uploads the file before the write. See [Artifact files](runner.md#artifact-files).
 - Machine-local data, such as `base_commit`, does not go to the server.
 - Each merge of a response clears the stored project version of the copy. See `clearPlanCopyVersion()`.
+
+### Reads And Writes After A Long Operation
+
+Code that works for minutes, for example with a coding agent, has old plan data at its end. The plan can change in the web interface or in a different process.
+
+- Before you read a plan after a long operation, call `refreshBeforeRead()` in `src/tim/plan_server/activation.ts`. It does nothing when the machine is not a remote host, and it never throws. It changes only the database. To get the changes into a plan file, call `syncMaterializedPlan()` after it. Never write only the shadow file.
+- Before you write, read the plan again, or write only the fields that change, for example with `setPlanFieldAfterRun()` in `withPlanAutoSync()`. Do not write a plan object from before the operation, because this reverts the newer changes.
 
 ### Each Write Is Atomic
 

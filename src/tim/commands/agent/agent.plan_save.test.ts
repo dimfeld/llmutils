@@ -12,11 +12,13 @@ const mocks = vi.hoisted(() => ({
   promptConfirm: vi.fn(),
   closeAgentSession: vi.fn(),
   error: vi.fn(),
+  warn: vi.fn(),
 }));
 
 vi.mock('../../../logging.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../logging.js')>()),
   error: mocks.error,
+  warn: mocks.warn,
 }));
 vi.mock('../../../common/git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../common/git.js')>();
@@ -52,7 +54,10 @@ vi.mock('./collaborative_session.js', async (importOriginal) => ({
   },
 }));
 
+import { PlanServerFixture } from '../../../lib/test-utils/plan_server_fixture.js';
+import { getDatabase } from '../../db/database.js';
 import type { PlanSchema } from '../../planSchema.js';
+import { refreshBeforeRead } from '../../plan_server/activation.js';
 import { withPlanAutoSync } from '../../plan_materialize.js';
 import { PlanRunFixture, replaceInFile } from '../../plan_run_test_helpers.js';
 import { setPlanStatusById } from '../../plans.js';
@@ -336,6 +341,93 @@ describe('plan save of tim agent', () => {
       expect(plan.details).toContain('First paragraph (prompt)');
       expect(plan.status).toBe('in_progress');
       expect(plan.tasks.map((task) => task.done)).toEqual([true, false]);
+    });
+  });
+
+  describe('on a remote host', () => {
+    let server: PlanServerFixture;
+    let planUuid: string;
+
+    beforeEach(async () => {
+      await createPlan();
+      planUuid = (await fixture.readPlan(PLAN_ID)).uuid!;
+      server = new PlanServerFixture();
+      await server.adoptLocalData(getDatabase());
+    });
+
+    afterEach(() => {
+      server.close();
+    });
+
+    test('a completion on the server ends the loop, and the changes of both sides stay', async () => {
+      mocks.execute.mockImplementation(async () => {
+        await changeCode();
+        await replaceInFile(planFile, 'Third paragraph', 'Third paragraph (agent)');
+        await server.replaceInDetails(planUuid, 'First paragraph', 'First paragraph (user)');
+        await server.setText(planUuid, 'note', 'User note');
+        await server.setField(planUuid, 'status', 'needs_review');
+      });
+
+      await runAgent({ steps: '3' });
+
+      expect(mocks.execute).toHaveBeenCalledTimes(1);
+      const plan = server.readPlan(planUuid);
+      expect(plan).toMatchObject({ status: 'needs_review', note: 'User note' });
+      expect(plan.details).toContain('First paragraph (user)');
+      expect(plan.details).toContain('Third paragraph (agent)');
+    });
+
+    test('the next iteration starts with the changes of the server', async () => {
+      const files: string[] = [];
+      mocks.execute.mockImplementation(async () => {
+        files.push(await fs.readFile(planFile, 'utf8'));
+        await changeCode(`change ${files.length}\n`);
+        if (files.length === 1) {
+          await server.replaceInDetails(planUuid, 'First paragraph', 'First paragraph (user)');
+        }
+      });
+
+      await runAgent({ steps: '2' });
+
+      expect(files).toHaveLength(2);
+      expect(files[1]).toContain('First paragraph (user)');
+    });
+
+    test('a conflict stops the run, and the plan file keeps its text', async () => {
+      mocks.execute.mockImplementation(async () => {
+        await changeCode();
+        await replaceInFile(planFile, 'Second paragraph', 'Agent paragraph');
+        await server.replaceInDetails(planUuid, 'Second paragraph', 'User paragraph');
+      });
+
+      const error = await getRejection(runAgent({ steps: '3', workspaceSync: false }));
+
+      expect(error.message).toContain('The details of plan 6 changed in the same place');
+      expect(mocks.execute).toHaveBeenCalledTimes(1);
+      expect(server.readPlan(planUuid).details).toContain('User paragraph');
+      expect(await fs.readFile(planFile, 'utf8')).toContain('Agent paragraph');
+    });
+
+    test('continues after a short server problem, with one warning', async () => {
+      mocks.execute.mockImplementation(async () => {
+        await changeCode();
+        server.mode = 'down';
+        await refreshBeforeRead();
+        await refreshBeforeRead();
+        server.mode = 'normal';
+        await server.replaceInDetails(planUuid, 'First paragraph', 'First paragraph (user)');
+        await replaceInFile(planFile, 'Third paragraph', 'Third paragraph (agent)');
+      });
+
+      await runAgent();
+
+      const warnings = mocks.warn.mock.calls.filter(([text]) =>
+        String(text).includes('Last refresh')
+      );
+      expect(warnings).toHaveLength(1);
+      const { details } = server.readPlan(planUuid);
+      expect(details).toContain('First paragraph (user)');
+      expect(details).toContain('Third paragraph (agent)');
     });
   });
 });

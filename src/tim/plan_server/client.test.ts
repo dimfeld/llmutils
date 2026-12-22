@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { openDatabase } from '../db/database.js';
@@ -111,6 +111,31 @@ describe('createPlanServerClient', () => {
       expect((err as Error).message).toContain(serverUrl);
     }
     expect((errors[1] as Error).message).toContain('The runner API is not available.');
+  });
+
+  test('an abort stops a request and the wait for a retry, and is not an unavailable error', async () => {
+    for (const fetchImpl of [
+      (_url: string, init: RequestInit): Promise<Response> =>
+        new Promise((_resolve, reject) => {
+          init.signal!.addEventListener('abort', () => reject(new Error('Aborted')));
+        }),
+      async (): Promise<Response> => new Response('Bad gateway', { status: 502 }),
+    ]) {
+      const requests = vi.fn(fetchImpl);
+      const controller = new AbortController();
+      const answer = createClient(requests)
+        .getManifest(
+          { trackedProjects: [] },
+          { retryDelaysMs: [10_000], signal: controller.signal }
+        )
+        .catch((error: unknown) => error);
+      await Bun.sleep(20);
+      controller.abort();
+      const err = await answer;
+      expect(err).toMatchObject({ name: 'AbortError' });
+      expect(err).not.toBeInstanceOf(PlanServerUnavailableError);
+      expect(requests).toHaveBeenCalledTimes(1);
+    }
   });
 
   test('retries only as often as there are delays', async () => {

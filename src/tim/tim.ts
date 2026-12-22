@@ -218,6 +218,18 @@ program.option(
 
 program.option('--debug', 'Enable debug logging', () => setDebug(true));
 
+// On a remote host, plan data comes from the tim server. An error here stops the command.
+program.hook('preAction', async (_program, actionCommand) => {
+  const { activatePlanServer, getFullCommandName } = await import('./plan_server/activation.js');
+  await activatePlanServer(getFullCommandName(actionCommand));
+});
+
+// This does not run after a failed command, but such a command exits the process.
+program.hook('postAction', async () => {
+  const { stopBackgroundRefresh } = await import('./plan_server/activation.js');
+  stopBackgroundRefresh();
+});
+
 // Surface commonly used options that live on subcommands
 program.addHelpText(
   'after',

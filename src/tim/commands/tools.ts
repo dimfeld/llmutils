@@ -125,7 +125,8 @@ export async function handleToolCommand(
     }
 
     const globalOpts = command.parent?.parent?.opts?.() ?? {};
-    const config = await loadEffectiveConfig(globalOpts.config);
+    // An information message would make the JSON output on stdout invalid.
+    const config = await loadEffectiveConfig(globalOpts.config, { quiet: true });
     const pathContext = await resolvePlanPathContext(config);
 
     const context: ToolContext = {

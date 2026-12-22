@@ -14,6 +14,7 @@ import {
 import { stripReviewFeedbackPrompt } from '../../common/github/review_feedback.js';
 import { promptCheckbox, promptSelect } from '../../common/input.js';
 import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile } from '../plans.js';
 import { log, warn, runWithLogger, sendStructured } from '../../logging.js';
 import { getLoggerAdapter, type LoggerAdapter } from '../../logging/adapter.js';
@@ -2149,6 +2150,7 @@ async function handleReviewIssueActions(params: {
       executionMode: 'normal',
     });
     try {
+      await refreshBeforeRead();
       await savePlanFileAfterRun(planRefForWrite, repoRoot, { config });
     } catch (err) {
       // Store the findings first, and then throw this error. The edits are in the copy, so the plan

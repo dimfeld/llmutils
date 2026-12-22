@@ -51,6 +51,11 @@ vi.mock('../workspace/workspace_roundtrip.js', () => ({
 
 vi.mock('../plan_materialize.js', () => ({
   materializePlan: vi.fn(),
+  withPlanAutoSync: vi.fn(async (_planId: number, _repoRoot: string, fn: () => unknown) => fn()),
+}));
+
+vi.mock('../plan_run_save.js', () => ({
+  setPlanFieldAfterRun: vi.fn(),
 }));
 
 import { loadEffectiveConfig } from '../configLoader.js';
@@ -68,7 +73,8 @@ import {
   runPostExecutionWorkspaceSync,
   runPreExecutionWorkspaceSync,
 } from '../workspace/workspace_roundtrip.js';
-import { materializePlan } from '../plan_materialize.js';
+import { materializePlan, withPlanAutoSync } from '../plan_materialize.js';
+import { setPlanFieldAfterRun } from '../plan_run_save.js';
 import { getFinishRequirements, handleFinishCommand, isPlanReadyToFinish } from './finish.js';
 import { executePostApplyCommand } from '../actions.js';
 
@@ -105,6 +111,14 @@ describe('finish command', () => {
         opts: () => ({ config: configPath }),
       },
     };
+  }
+
+  /** The timestamps that the command stored. After the agents, it must write no other plan data. */
+  function savedTimestamps(): Record<string, unknown> {
+    expect(writePlanFileSpy).not.toHaveBeenCalled();
+    const calls = vi.mocked(setPlanFieldAfterRun).mock.calls;
+    for (const [planUuid] of calls) expect(planUuid).toBe(basePlan.uuid);
+    return Object.fromEntries(calls.map(([, field, value]) => [field, value]));
   }
 
   beforeEach(() => {
@@ -215,16 +229,11 @@ describe('finish command', () => {
         configPath: '/repo/.tim.yml',
       })
     );
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({
-        status: 'needs_review',
-        docsUpdatedAt: expect.any(String),
-        lessonsAppliedAt: expect.any(String),
-        updatedAt: expect.any(String),
-      }),
-      { cwdForIdentity: '/repo' }
-    );
+    expect(savedTimestamps()).toEqual({
+      docs_updated_at: expect.any(String),
+      lessons_applied_at: expect.any(String),
+    });
+    expect(withPlanAutoSync).toHaveBeenCalledWith(314, '/repo', expect.any(Function));
   });
 
   test('skips workspace and headless setup when no executor work is needed', async () => {
@@ -356,10 +365,29 @@ describe('finish command', () => {
         baseDir: '/repo/workspaces/finish',
       })
     );
+    expect(savedTimestamps()).toEqual({ lessons_applied_at: expect.any(String) });
+    expect(withPlanAutoSync).toHaveBeenCalledWith(
+      314,
+      '/repo/workspaces/finish',
+      expect.any(Function)
+    );
     expect(runPostExecutionWorkspaceSyncSpy).toHaveBeenCalledWith(
       expect.any(Object),
       'update docs finalization'
     );
+  });
+
+  test('performs the workspace round-trip when the timestamps cannot be saved', async () => {
+    prepareWorkspaceRoundTripSpy.mockResolvedValue({
+      executionWorkspacePath: '/repo/workspaces/finish',
+    } as any);
+    vi.mocked(setPlanFieldAfterRun).mockRejectedValueOnce(new Error('not saved'));
+
+    await expect(
+      handleFinishCommand('314', { workspace: 'finish-task' }, buildCommand())
+    ).rejects.toThrow('not saved');
+
+    expect(runPostExecutionWorkspaceSyncSpy).toHaveBeenCalledTimes(1);
   });
 
   test('rejects plans that are not ready to finish', async () => {
@@ -450,10 +478,7 @@ describe('finish command', () => {
     await handleFinishCommand('314', {}, buildCommand());
 
     expect(runUpdateLessonsSpy).toHaveBeenCalled();
-    expect(writePlanFileSpy).toHaveBeenCalled();
-    const writtenPlan = writePlanFileSpy.mock.calls[0][1];
-    expect(writtenPlan.status).toBe('needs_review');
-    expect(writtenPlan.lessonsAppliedAt).toBeUndefined();
+    expect(savedTimestamps()).toEqual({});
   });
 
   test('sets lessonsAppliedAt when runUpdateLessons is skipped due to no lessons found', async () => {
@@ -462,10 +487,8 @@ describe('finish command', () => {
     await handleFinishCommand('314', {}, buildCommand());
 
     expect(runUpdateLessonsSpy).toHaveBeenCalled();
-    const writtenPlan = writePlanFileSpy.mock.calls[0][1];
-    expect(writtenPlan.status).toBe('needs_review');
-    expect(writtenPlan.lessonsAppliedAt).toBeDefined();
-    expect(new Date(writtenPlan.lessonsAppliedAt).toISOString()).toBe(writtenPlan.lessonsAppliedAt);
+    const lessonsAppliedAt = savedTimestamps().lessons_applied_at as string;
+    expect(new Date(lessonsAppliedAt).toISOString()).toBe(lessonsAppliedAt);
   });
 
   test('throws when lessons fail but still persists docsUpdatedAt without marking done', async () => {
@@ -475,14 +498,7 @@ describe('finish command', () => {
       'Failed to finalize plan 314'
     );
 
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({
-        status: 'needs_review',
-        docsUpdatedAt: expect.any(String),
-      }),
-      { cwdForIdentity: '/repo' }
-    );
+    expect(savedTimestamps()).toEqual({ docs_updated_at: expect.any(String) });
   });
 
   test('throws when docs fail but still persists lessonsAppliedAt without marking done', async () => {
@@ -492,14 +508,7 @@ describe('finish command', () => {
       'Failed to finalize plan 314'
     );
 
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({
-        status: 'needs_review',
-        lessonsAppliedAt: expect.any(String),
-      }),
-      { cwdForIdentity: '/repo' }
-    );
+    expect(savedTimestamps()).toEqual({ lessons_applied_at: expect.any(String) });
   });
 
   test('runs configured postApplyCommands after docs and lessons updates', async () => {
@@ -607,13 +616,10 @@ describe('finish command', () => {
     await expect(handleFinishCommand('314', {}, buildCommand())).rejects.toThrow(
       'Failed to finalize plan 314'
     );
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({
-        status: 'needs_review',
-      }),
-      { cwdForIdentity: '/repo' }
-    );
+    expect(savedTimestamps()).toEqual({
+      docs_updated_at: expect.any(String),
+      lessons_applied_at: expect.any(String),
+    });
     expect(executePostApplyCommandSpy).toHaveBeenCalledWith(
       { title: 'Post apply', command: 'exit 1' },
       '/repo',
@@ -697,12 +703,7 @@ describe('finish command', () => {
       expect.anything(),
       expect.anything()
     );
-    // Verify the materialized path was used for persistence
-    expect(writePlanFileSpy).toHaveBeenCalledWith(
-      '/repo/.tim/plans/314.plan.md',
-      expect.objectContaining({ status: 'needs_review' }),
-      expect.anything()
-    );
+    expect(withPlanAutoSync).toHaveBeenCalledWith(314, '/repo', expect.any(Function));
   });
 
   test('does not materialize plan from DB when planPath is null and no executor work needed', async () => {

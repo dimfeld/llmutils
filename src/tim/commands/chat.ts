@@ -8,6 +8,7 @@ import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
 import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { resolvePlanByNumericId } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -511,6 +512,7 @@ export async function handleChatCommand(
         let planSaveError: unknown;
         if (executorStarted && currentPlanFile && currentPlanData) {
           try {
+            await refreshBeforeRead();
             await savePlanFileAfterRun(currentPlanData.id, currentBaseDir, { config });
           } catch (err) {
             planSaveError = err;

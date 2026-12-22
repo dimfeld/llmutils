@@ -21,7 +21,8 @@ vi.mock('../../common/git.js', async (importOriginal) => {
   };
 });
 vi.mock('../../logging/tunnel_client.js', () => ({ isTunnelActive: vi.fn(() => false) }));
-vi.mock('../headless.js', () => ({
+vi.mock('../headless.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../headless.js')>()),
   runWithHeadlessAdapterIfEnabled: vi.fn(async (options: any) => options.callback()),
   updateHeadlessSessionInfo: vi.fn(),
 }));
@@ -37,6 +38,8 @@ vi.mock('../executors/index.js', () => ({
 vi.mock('../workspace/workspace_setup.js', () => ({ setupWorkspace: mocks.setupWorkspace }));
 vi.mock('./prompts.js', () => ({ buildPromptText: vi.fn(async () => 'Generate the plan') }));
 
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { getDatabase } from '../db/database.js';
 import { PlanRunFixture, replaceInFile } from '../plan_run_test_helpers.js';
 import { handleChatCommand } from './chat.js';
 import { handleGenerateCommand } from './generate.js';
@@ -107,6 +110,28 @@ describe.each(['chat', 'generate'] as const)('plan save of tim %s', (name) => {
     expect(plan.details).toContain('## Implementation Guide');
     // Only generate marks the plan as planned.
     expect(Boolean(plan.planGeneratedAt)).toBe(name === 'generate');
+  });
+
+  test('on a remote host, keeps a change of the server', async () => {
+    const planUuid = (await fixture.readPlan(PLAN_ID)).uuid!;
+    const server = new PlanServerFixture();
+    try {
+      await server.adoptLocalData(getDatabase());
+      mocks.execute.mockImplementation(async () => {
+        await fs.appendFile(planFile, GUIDE);
+        await server.replaceInDetails(planUuid, 'First paragraph', 'First paragraph (user)');
+        server.requests.length = 0;
+      });
+
+      await run();
+
+      expect(server.requests[0]).toBe('plan-manifest');
+      const { details } = server.readPlan(planUuid);
+      expect(details).toContain('First paragraph (user)');
+      expect(details).toContain('## Implementation Guide');
+    } finally {
+      server.close();
+    }
   });
 
   test('a conflict fails the command, and the copy stays after the workspace sync', async () => {

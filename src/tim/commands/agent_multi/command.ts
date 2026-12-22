@@ -11,6 +11,7 @@ import { getDatabase } from '../../db/database.js';
 import { getPlanByPlanId, getPlanByUuid, type PlanRow } from '../../db/plan.js';
 import { RESERVED_TIM_ENVIRONMENT_VARIABLE_SET } from '../../environment_templates.js';
 import { resolveProjectContext } from '../../plan_materialize.js';
+import { refreshBeforeRead } from '../../plan_server/activation.js';
 import {
   runWithHeadlessAdapterIfEnabled,
   updateHeadlessSessionInfo,
@@ -252,7 +253,10 @@ async function runAgentMultiCommand(
     spawnAgent: await createBunSpawnAgent({
       cwd: repoRoot,
     }),
-    readPlan: async (planUuid: string) => getPlanByUuid(db, planUuid),
+    readPlan: async (planUuid: string) => {
+      await refreshBeforeRead();
+      return getPlanByUuid(db, planUuid);
+    },
   });
   const result = await runWithEndSessionStop(runner);
   if (!result.success && !result.stopped) {

@@ -16,6 +16,7 @@ import { mcpGetPlan } from '../commands/show.js';
 import { mcpListReadyPlans } from '../commands/ready.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { materializePlan } from '../plan_materialize.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { getLegacyAwareSearchDir } from '../path_resolver.js';
 import { loadPlansFromDb } from '../plans_db.js';
@@ -778,12 +779,56 @@ interface RegisterOptions {
   hasClaudePlugin?: boolean;
 }
 
+/**
+ * Registers handlers that first get the newest plan data on a remote host. The MCP server runs for a
+ * long time after the refresh at command start. Register all tools, prompts, and resources with this.
+ */
+function createRefreshingRegistrar(
+  server: FastMCP
+): Pick<FastMCP, 'addPrompt' | 'addResource' | 'addResourceTemplate' | 'addTool'> {
+  return {
+    addPrompt: (prompt) =>
+      server.addPrompt({
+        ...prompt,
+        load: async (...args) => {
+          await refreshBeforeRead();
+          return await prompt.load(...args);
+        },
+      }),
+    addResource: (resource) =>
+      server.addResource({
+        ...resource,
+        load: async () => {
+          await refreshBeforeRead();
+          return await resource.load();
+        },
+      }),
+    addResourceTemplate: (template) =>
+      server.addResourceTemplate({
+        ...template,
+        load: async (...args) => {
+          await refreshBeforeRead();
+          return await template.load(...args);
+        },
+      }),
+    addTool: (tool) =>
+      server.addTool({
+        ...tool,
+        execute: async (...args) => {
+          await refreshBeforeRead();
+          return await tool.execute(...args);
+        },
+      }),
+  };
+}
+
 export function registerGenerateMode(
-  server: FastMCP,
+  mcpServer: FastMCP,
   context: GenerateModeRegistrationContext,
   options: RegisterOptions = {}
 ): void {
   const { registerTools = true, hasClaudePlugin = false } = options;
+  const server = createRefreshingRegistrar(mcpServer);
 
   // Skip generate-plan prompt when Claude Code plugin is present
   if (!hasClaudePlugin) {

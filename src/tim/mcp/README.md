@@ -10,7 +10,7 @@ The MCP server has three interfaces:
 - **Tools**: Actions that read or change plans (`get-plan`, `create-plan`, `update-plan-details`, `list-ready-plans`, `attach_plan_artifact`).
 - **Resources**: Read-only access to plan data (`tim://plans/list`, `tim://plans/{planId}`, `tim://plans/ready`).
 
-All interfaces use the plan data in the SQLite database (the source of truth). They use the same data model as the tim CLI commands.
+All interfaces use the plan data in the SQLite database (the source of truth). They use the same data model as the tim CLI commands. On a remote host, the plan data comes from the tim server, and each request first gets the current data. Register each new tool, prompt, or resource in `registerGenerateMode()`, which adds this refresh.
 
 The server does not register the tools when the tim Claude Code plugin is present, because the plugin supplies them.
 

@@ -25,6 +25,7 @@ import {
   defaultModelForExecutor,
 } from '../executors/index.js';
 import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { applyNotDefectReasons, buildProofFixPrompt, type ProofFixStack } from './fix_prompt.js';
 import { listProofManualChecks } from '../db/proof_manual_check.js';
@@ -222,8 +223,14 @@ export async function runProofWithFixes(
     fix?.maxFixRounds ?? config.proofGeneration?.maxFixRounds ?? DEFAULT_MAX_FIX_ROUNDS;
   const isShuttingDown = (): boolean => fix?.isShuttingDown() ?? false;
 
-  const runProof = async (runSelection?: ProofScenarioSelection): Promise<ProofResult> =>
-    await runProofGeneration({ ...proofOptions, runId: randomUUID(), selection: runSelection });
+  const runProof = async (runSelection?: ProofScenarioSelection): Promise<ProofResult> => {
+    await refreshBeforeRead();
+    return await runProofGeneration({
+      ...proofOptions,
+      runId: randomUUID(),
+      selection: runSelection,
+    });
+  };
 
   /** Commits all changes. The tip of a stack in jj needs its bookmark on the new commit. */
   const commit = async (message: string): Promise<void> => {
@@ -304,6 +311,7 @@ export async function runProofWithFixes(
       const commitBefore = await getCurrentCommitHash(workspacePath);
       const contentBefore = await getContentId(workspacePath);
       fixSessions += 1;
+      await refreshBeforeRead();
       const session = await runFixSession(options, fix, failures).catch(
         (err: unknown): Awaited<ReturnType<typeof runFixSession>> => ({ error: toError(err) })
       );

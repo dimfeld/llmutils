@@ -62,6 +62,13 @@ export function setPlanCopyToken(
   ).run(input.planUuid, input.projectUuid, input.versionToken);
 }
 
+/** Makes the row of a project whose first copy starts. It has no refresh time yet. */
+export function addPlanCopyProject(db: Database, projectUuid: string): void {
+  db.prepare('INSERT INTO plan_copy_project (project_uuid) VALUES (?) ON CONFLICT DO NOTHING').run(
+    projectUuid
+  );
+}
+
 /** Makes the row when it does not exist. Returns the new generation. */
 export function increasePlanCopyGeneration(db: Database, projectUuid: string): number {
   const row = db

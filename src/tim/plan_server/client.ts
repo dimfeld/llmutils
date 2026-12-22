@@ -1,6 +1,8 @@
 // The client of the plan actions of the runner HTTP API. A remote host uses it to get plan data
 // from the tim server, and to write plan data.
 
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import type * as z from 'zod/v4';
 
 import { ArtifactVerificationError } from '../artifacts/errors.js';
@@ -70,6 +72,8 @@ export interface PlanServerRequestOptions {
   timeoutMs?: number;
   /** The wait before each new attempt when the server is not available. The default is no retry. */
   retryDelaysMs?: number[];
+  /** Stops the request and the waits. The error is then not a `PlanServerUnavailableError`. */
+  signal?: AbortSignal;
 }
 
 /** How a write tries again when the server is not available. */
@@ -219,7 +223,11 @@ function describeReservationFailure(err: unknown, mayHaveBeenSaved: boolean): un
  */
 async function withRetry<T>(
   attempt: (remainingMs: number) => Promise<T>,
-  { totalMs = Infinity, retryDelaysMs }: { totalMs?: number; retryDelaysMs: number[] },
+  {
+    totalMs = Infinity,
+    retryDelaysMs,
+    signal,
+  }: { totalMs?: number; retryDelaysMs: number[]; signal?: AbortSignal },
   onError: (err: unknown) => void = () => undefined
 ): Promise<Answer<T>> {
   const deadline = Date.now() + totalMs;
@@ -237,7 +245,7 @@ async function withRetry<T>(
       ) {
         throw err;
       }
-      await Bun.sleep(delayMs);
+      await sleep(delayMs, undefined, { signal });
     }
   }
 }
@@ -255,12 +263,13 @@ export function createPlanServerClient(
     action: string,
     body: object,
     schema: z.ZodType<T>,
-    timeoutMs: number
+    { timeoutMs, signal }: { timeoutMs: number; signal?: AbortSignal }
   ): Promise<T> {
     let answer: RunnerApiAnswer;
     try {
-      answer = await postRunnerApi(runner, action, body, { timeoutMs, fetchImpl });
+      answer = await postRunnerApi(runner, action, body, { timeoutMs, signal, fetchImpl });
     } catch (err) {
+      signal?.throwIfAborted();
       // `postRunnerApi()` throws only for a connection error or a timeout, and names the server.
       const message = err instanceof Error ? err.message : String(err);
       throw new PlanServerUnavailableError(message, {
@@ -305,6 +314,7 @@ export function createPlanServerClient(
       totalMs = Infinity,
       timeoutMs = REQUEST_TIMEOUT_MS,
       retryDelaysMs = [],
+      signal,
     }: PlanServerRequestOptions & { totalMs?: number } = {},
     describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown = (err) => err
   ): Promise<Answer<T>> {
@@ -313,8 +323,11 @@ export function createPlanServerClient(
     try {
       return await withRetry(
         (remainingMs) =>
-          postOnce(action, body, schema, Math.max(1, Math.min(timeoutMs, remainingMs))),
-        { totalMs, retryDelaysMs },
+          postOnce(action, body, schema, {
+            timeoutMs: Math.max(1, Math.min(timeoutMs, remainingMs)),
+            signal,
+          }),
+        { totalMs, retryDelaysMs, signal },
         (err) => {
           // Status 200 with an unexpected answer: the server did the request.
           mayHaveBeenSaved ||=

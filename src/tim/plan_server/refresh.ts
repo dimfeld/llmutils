@@ -13,6 +13,7 @@ import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { realpathWorkspacePath } from '../assignments/workspace_path.js';
 import { getPlanByUuid, getPlansNotInSet } from '../db/plan.js';
 import {
+  addPlanCopyProject,
   clearPlanCopyVersion,
   deletePlanCopyProject,
   getPlanCopyProject,
@@ -68,6 +69,11 @@ export interface RefreshPlanDataOptions extends PlanServerRequestOptions {
   full?: boolean;
   /** Refresh only these projects. They do not have to be in the local database. */
   projects?: PlanProjectReference[];
+  /**
+   * The time limit of each manifest request. The default is `timeoutMs`. The manifest is small, so
+   * a short limit finds a server that does not answer. The first copy of a project needs more time.
+   */
+  manifestTimeoutMs?: number;
 }
 
 /**
@@ -148,6 +154,39 @@ function refForLocalProject(project: Project, states: CopyStates): PlanProjectRe
     : { repositoryId: project.repository_id };
 }
 
+interface DirectoryProject {
+  local: Project | null;
+  /** Null for a project without a Git remote. Such a project always has a local row. */
+  repositoryId: string | null;
+}
+
+/** Finds the project of a directory. Returns null for a directory without a project. */
+async function findDirectoryProject(db: Database, cwd: string): Promise<DirectoryProject | null> {
+  const identity = await getRepositoryIdentity({ cwd, db });
+  if (identity.source === 'local') {
+    return { local: getProjectById(db, identity.projectId), repositoryId: null };
+  }
+  if (identity.source === 'remote') {
+    const { repositoryId } = identity;
+    return { local: getProject(db, repositoryId), repositoryId };
+  }
+  return null;
+}
+
+/**
+ * The time of the last complete refresh of the project of a directory. Null when its first copy is
+ * not complete. For a directory whose project is not in the copy, this is the newest time of all
+ * projects.
+ */
+export async function getLastRefreshTime(db: Database, cwd: string): Promise<string | null> {
+  const project = (await findDirectoryProject(db, cwd))?.local;
+  const states = listPlanCopyProjects(db);
+  const state = project && states.get(project.uuid);
+  if (state) return state.last_refreshed_at;
+  const times = [...states.values()].flatMap((row) => row.last_refreshed_at ?? []);
+  return times.sort().at(-1) ?? null;
+}
+
 /**
  * Finds the projects whose plan data this host copies. This only reads the database.
  * They are the project of `cwd`, the projects with a workspace, and the projects with a copy.
@@ -156,8 +195,8 @@ async function selectTrackedProjects(
   db: Database,
   { cwd, projects }: Pick<RefreshPlanDataOptions, 'cwd' | 'projects'>
 ): Promise<TrackedProject[]> {
-  const identity =
-    projects === undefined && cwd !== undefined ? await getRepositoryIdentity({ cwd, db }) : null;
+  const directoryProject =
+    projects === undefined && cwd !== undefined ? await findDirectoryProject(db, cwd) : null;
 
   const states = listPlanCopyProjects(db);
   const tracked = new Map<string, TrackedProject>();
@@ -177,11 +216,9 @@ async function selectTrackedProjects(
     return [...tracked.values()];
   }
 
-  if (identity?.source === 'local') {
-    add(getProjectById(db, identity.projectId));
-  } else if (identity?.source === 'remote') {
-    const { repositoryId } = identity;
-    add(getProject(db, repositoryId), { repositoryId });
+  if (directoryProject) {
+    const { local, repositoryId } = directoryProject;
+    add(local, repositoryId === null ? undefined : { repositoryId });
   }
   const workspaceProjectIds = new Set(listAllWorkspaces(db).map((row) => row.project_id));
   for (const project of listProjects(db)) {
@@ -410,12 +447,16 @@ class PlanDataRefresh {
               : null,
         })),
       },
-      this.options
+      { ...this.options, timeoutMs: this.options.manifestTimeoutMs ?? this.options.timeoutMs }
     );
     const locationPaths = readLocationPaths(manifest.projects);
     const deletedPlans = this.transaction(() => {
       const deleted = this.mergeProjects(manifest, tracked, states, onlyTracked);
       mergeLocations(this.db, locationPaths);
+      // From now on, an interrupted first copy is different from a project that is not on the server.
+      for (const result of manifest.trackedProjects) {
+        if (result.status !== 'missing') addPlanCopyProject(this.db, result.projectUuid);
+      }
       return deleted;
     });
 

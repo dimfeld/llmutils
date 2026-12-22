@@ -19,6 +19,7 @@ import { loadPlansFromDb } from '../plans_db.js';
 import { resolvePlanPathContext } from '../path_resolver.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
 import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
   buildDescriptionFromPlan,
@@ -383,6 +384,7 @@ export async function handleGenerateCommand(
           throw new Error('Plan file not materialized');
         }
         planSavePending = false;
+        await refreshBeforeRead();
         const updatedPlan = await savePlanFileAfterRun(currentPlanId, currentBaseDir, { config });
 
         // Report generation result
@@ -423,6 +425,7 @@ export async function handleGenerateCommand(
         // the workspace sync deletes the file.
         if (planSavePending) {
           try {
+            await refreshBeforeRead();
             await savePlanFileAfterRun(currentPlanId, currentBaseDir, { config });
           } catch (err) {
             error((err as Error).message);

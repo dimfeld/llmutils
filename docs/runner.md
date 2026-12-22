@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)). From the runner machine, the `tim` CLI can add project locations and create projects on the server (see [Runner HTTP API and CLI](#runner-http-api-and-cli)). It can also replace its local plan data with a copy of the server data (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)). From the runner machine, the `tim` CLI can add project locations and create projects on the server (see [Runner HTTP API and CLI](#runner-http-api-and-cli)). The `tim` commands on that machine also use the plan data of the server (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
 
 ## Overview
 
@@ -438,7 +438,7 @@ A project that has no location on the server can run only project chats and sche
 
 Two `tim` commands on the runner machine change projects on the server. They use the server URL and the token of the [runner config](#configure-the-runner). `tim runner` does not have to run. When the config is not complete, the commands stop with an error that shows the `tim runner configure` command.
 
-These two commands read the local database of the runner machine to find the identity of a repository. They write to it only when it has an attached plan server: after the change on the server, they then refresh the copy of the project, so that the next plan command finds it. If this refresh fails, the command shows a warning and still succeeds, because the server has the change. No normal `tim` command attaches a plan server yet. `tim runner refresh` uses the same API, but it replaces local plan data (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
+These two commands read the local database of the runner machine to find the identity of a repository. After the change on the server, they refresh the local copy of the project, so that the next plan command finds it. If this refresh fails, the command shows a warning and still succeeds, because the server has the change. All plan commands use the same API (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
 
 ### Add a location
 
@@ -467,7 +467,7 @@ tim project create --server --url git@github.com:acme/app.git     # clone on thi
 tim project create --server --host-policy default --name "App"
 ```
 
-With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command uses the local database. If that database has an attached plan server, the command stops and shows `--server`, because the server would not have the project.
+With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command stops on a [remote host](#plan-data-on-a-remote-host) and shows `--server`, because the server would not have the project.
 
 1. The command checks the source on this machine.
 2. It asks the server to check the create. The server writes nothing.
@@ -519,7 +519,7 @@ A successful response of more than about 16 KB is compressed with gzip, if the `
 
 ### Plan data
 
-A host can get a copy of the plan data of the server with two actions. [`tim runner refresh`](#plan-data-on-a-remote-host) uses them. The two actions only read. To change plan data, see [Plan writes](#plan-writes). `src/tim/plan_server/api_schema.ts` has all fields of the requests and responses.
+A host can get a copy of the plan data of the server with two actions. Each [refresh](#plan-data-on-a-remote-host) uses them. The two actions only read. To change plan data, see [Plan writes](#plan-writes). `src/tim/plan_server/api_schema.ts` has all fields of the requests and responses.
 
 1. `plan-manifest` finds the changes. The host sends its tracked projects, each with the project version of its last complete refresh (`knownVersion`), or `null`.
 2. `plan-snapshots` gets the plans that are new or have a different version, in groups of at most 100.
@@ -549,7 +549,7 @@ A host token gives read access to the plan data and the settings of **all** proj
 
 ### Plan writes
 
-`plan-write` applies one batch of [plan operations](plan-operations-guide.md) on the server, in one transaction. The write router sends it when a database handle has a plan server (see [Remote Mode](plan-operations-guide.md#remote-mode)). No normal `tim` command does this yet.
+`plan-write` applies one batch of [plan operations](plan-operations-guide.md) on the server, in one transaction. The write router sends it on a remote host (see [Remote Mode](plan-operations-guide.md#remote-mode)).
 
 **A host token gives permission to change the plan data and the settings of all projects**, and the metadata of a project. A host cannot create or delete a project with this action. It can attach an artifact only after it uploaded the file (see [Artifact files](#artifact-files)). If not, the status is 422 and the complete batch changes nothing.
 
@@ -617,23 +617,51 @@ When a download fails, `tim pr upload-artifacts` stops, because a PR comment wit
 
 ## Plan data on a remote host
 
+A machine with a complete [runner config](#configure-the-runner) (`serverUrl`, `hostId`, and `token`) is a **remote host**. There is no separate setting. `tim runner` does not have to run. On a remote host, the plan data in the local database is a **copy** of the data of the server:
+
+- Each `tim` command first refreshes the copy. Then it reads the copy.
+- Each plan write goes to the server. The command succeeds only after the server saved the change (see [Plan writes](#plan-writes)).
+
+A host token gives read and write access to the plan data of **all** projects of the server.
+
+**The first connection replaces the local plan data** of this machine with the data of the server. There is no backup, no question, and no merge. Local plans that are not on the server are deleted.
+
+**Start of a command.** The `preAction` hook in `src/tim/tim.ts` calls `activatePlanServer()` in `src/tim/plan_server/activation.ts`. It reads the runner settings only from the global config and the environment, so a `runner` section in a repository config has no effect. If the settings are not valid, the command stops. The refresh waits at most 5 seconds for the list of changes, and does not try again. The download of the plans can take longer.
+
+**Long commands.** While a command runs, tim refreshes the copy every 30 seconds. It also refreshes before important reads: in the [agent loop](agent-execution-loop.md#refresh-on-a-remote-host), before a plan file is saved at the end of a run, when `tim agent-multi` checks a plan, before each proof run and fix session, and before each request to the tim MCP server. Such a read calls `refreshBeforeRead()`.
+
+**Without a server.**
+
+| Situation at the start of a command                                                               | Result                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| The project of the current directory has a copy                                                   | One warning with the time of the last refresh. The command uses the copy. A write fails. |
+| The first refresh of the project is not complete, or this machine never completed a refresh       | The command stops with an error that names the server.                                   |
+| The project of the current directory is not in the copy, but the machine has a different project  | One warning. The command continues, for example a chat in a repository without plans.    |
+| The server refuses the request, for example because of a revoked token or a different API version | The command stops with the message of the server.                                        |
+
+A write tries for about 30 seconds and then fails. The copy does not change. When the server stops during a command, tim gives one warning, and the command continues with the copy. The next warning comes only after a refresh succeeded and a later one failed. All warnings go to stderr, so that JSON output on stdout stays valid.
+
+**Commands without a refresh.** Some commands do not use plan data or must be fast, for example `tim workspace list`, `tim host`, and `tim runner configure`. They send no plan data request at their start and continue when the runner settings are not valid, but their writes still go to the server. The list is `COMMANDS_WITHOUT_REFRESH` in `src/tim/plan_server/activation.ts`. An entry also applies to all subcommands. `tim project create` and `tim project location add` are in the list, because they refresh the copy after their change.
+
+**Tests only.** `TIM_LOAD_GLOBAL_CONFIG=0` turns off the global config, and thus also this mode. Do not use it on a remote host: plan writes then go only to the local database, and a later refresh can remove them.
+
+**Refresh by hand.** Normally this is not necessary.
+
 ```bash
 tim runner refresh          # get the changes
 tim runner refresh --full   # get all plans again
 ```
 
-`tim runner refresh` **replaces the plan data in the local database of this machine** with the data of the server. Local plan changes are lost. It asks for no confirmation. The command needs a complete [runner config](#configure-the-runner), but `tim runner` does not have to run. It never changes the server data.
+`tim runner refresh` never changes the server data. It shows what it changed in each project.
 
-**`tim` still writes plans only to the local database, also on a remote host.** A plan change that you make there does not go to the server, and the next refresh can remove it. No other command refreshes the data.
-
-**Commands that run only on the server.** These commands stop with an error when their database handle has a plan server. No normal `tim` command attaches a plan server yet.
+**Commands that run only on the server.** These commands stop with an error on a remote host.
 
 - `tim sync backfill-uuids`
 - `tim project delete`
 
-With a plan server, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server. The next command that must read such a file downloads it again.
+On a remote host, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server. The next command that must read such a file downloads it again.
 
-**Tracked projects.** `tim runner refresh` copies the plans and settings only of the projects that this machine uses:
+**Tracked projects.** A refresh copies the plans and settings only of the projects that this machine uses:
 
 - the project of the current directory,
 - each project with a workspace on this machine,
@@ -642,15 +670,15 @@ With a plan server, `tim artifact purge` and `tim cleanup` remove only local art
 
 For the other server projects, it copies only the metadata, for example the name. For each `ready` location, it also adds a local workspace, so that directory projects and repositories without a remote find their project. If the directory is already a workspace of a different local project, the workspace moves to the project of the server.
 
-**First refresh.** There is no merge of old local plans. The project gets the UUID, the name, the plans, and the settings of the server. Local plans that are not on the server are deleted.
+**First refresh.** The project gets the UUID, the name, the plans, and the settings of the server.
 
 **Later refreshes** get only the plans that are new or changed. A normal refresh does not find a local change when the server data did not change. Use `--full` to get all plans of the tracked projects again and remove such local changes.
 
 **Data that stays local:** workspaces and their locks, the local paths of a project, the base commit and the base change ID of a plan, and review notes. A refresh does not change plan files in `.tim/plans`, and it does not download artifact files (see [Artifact files](#artifact-files)). When a refresh deletes a plan, the local records of that plan, for example its base commit and its reviews, are deleted too.
 
-**Projects that are not on the server.** The command removes the plans, the settings, and the name of each local project that the server does not have, also of a project that was deleted on the server. The project row, its workspaces, and its other local records stay. To create the project on the server, use `tim project create --server`.
+**Projects that are not on the server.** A refresh removes the plans, the settings, and the name of each local project that the server does not have, also of a project that was deleted on the server. The project row, its workspaces, and its other local records stay. To create the project on the server, use `tim project create --server`.
 
-**Errors.** When the server is not available or refuses the first request, the command changes no local data. When a refresh stops after it stored a part of the data, the error says that the copy is not complete. Run the command again. It gets only the plans that are not stored yet. After a stopped `--full` refresh, use `--full` again. This gets all plans again, but a normal refresh can miss the local changes that the first command did not replace yet.
+**Errors of `tim runner refresh`.** When the server is not available or refuses the first request, the command changes no local data. When a refresh stops after it stored a part of the data, the error says that the copy is not complete. Run the command again. It gets only the plans that are not stored yet. After a stopped `--full` refresh, use `--full` again. This gets all plans again, but a normal refresh can miss the local changes that the first command did not replace yet.
 
 Two processes can write the copy at the same time. When a different process stores data of a project during a refresh, the refresh of that project starts again, at most three times. Then it merges the data without deletions, and the output says that the copy is not complete. The command does not fail in this case. The next refresh completes the work. See [Plan Data Copy](database.md#plan-data-copy).
 
@@ -784,7 +812,7 @@ sudo loginctl enable-linger "$USER"
 - Result commands: `src/tim/runner/result_command_handler.ts` (runner), `src/lib/server/scheduled_task_remote_command.ts` and `remote_result_command.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
-- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
+- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`; command start, background refresh, and `refreshBeforeRead()`: `src/tim/plan_server/activation.ts`
 - Artifact files of the runner HTTP API: `src/lib/server/runner_artifact_api.ts` (server), `uploadArtifact()` and `downloadArtifact()` in `src/tim/plan_server/client.ts` (client), `src/tim/artifacts/service.ts` (upload before an attach, `ensureArtifactFile()`), `src/tim/artifacts/storage.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

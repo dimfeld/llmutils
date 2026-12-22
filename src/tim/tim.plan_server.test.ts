@@ -1,0 +1,288 @@
+import { $ } from 'bun';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { createCheckout } from '../lib/test-utils/git_remote.js';
+import { loadProjectData } from '../lib/test-utils/plan_copy.js';
+import { PlanServerFixture } from '../lib/test-utils/plan_server_fixture.js';
+import { runWithLogger } from '../logging.js';
+import { SilentAdapter } from '../logging/silent.js';
+import { clearAllTimCaches } from '../testing.js';
+import { writeRunnerConfig } from './commands/runner.js';
+import { handleSetCommand } from './commands/set.js';
+import { closeDatabaseForTesting, getDatabase } from './db/database.js';
+import { revokeHost } from './db/host.js';
+import { getPlansByProject, getPlanTasksByUuid } from './db/plan.js';
+import { getPlanCopyProject } from './db/plan_copy.js';
+import { setProjectHostLocation } from './db/project_host_location.js';
+import { listProjects, type Project } from './db/project.js';
+import { activatePlanServer, stopBackgroundRefresh } from './plan_server/activation.js';
+import { getPlanServer } from './plan_server/mode.js';
+import { program } from './tim.js';
+
+const ORIGIN = 'https://github.com/acme/app.git';
+
+/** Runs the real commands of a remote host against a real server. */
+describe('tim commands on a remote host', () => {
+  let tempDir: string;
+  let checkout: string;
+  let originalCwd: string;
+  let server: PlanServerFixture;
+  let project: Project;
+  let planUuid: string;
+  let stdout: string;
+  let warnings: string[];
+  let errors: string[];
+
+  beforeEach(async () => {
+    clearAllTimCaches();
+    closeDatabaseForTesting();
+    tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-remote-host-')));
+    vi.stubEnv('HOME', tempDir);
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
+    vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
+    vi.stubEnv('TIM_LOAD_GLOBAL_CONFIG', '1');
+    server = new PlanServerFixture();
+    project = server.addProject('github.com__acme__app', 'App');
+    planUuid = await server.addPlan(project, 1, { title: 'Server plan' });
+    await configureRunner();
+    checkout = await createCheckout(path.join(tempDir, 'app'), ORIGIN);
+    await fs.mkdir(path.join(checkout, '.tim', 'config'), { recursive: true });
+    await fs.writeFile(path.join(checkout, '.tim', 'config', 'tim.yml'), '{}\n');
+    originalCwd = process.cwd();
+    process.chdir(checkout);
+
+    stdout = '';
+    warnings = [];
+    errors = [];
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}: ${errors.join('\n')}`);
+    });
+  });
+
+  afterEach(async () => {
+    stopBackgroundRefresh();
+    vi.restoreAllMocks();
+    process.chdir(originalCwd);
+    server.close();
+    clearAllTimCaches();
+    closeDatabaseForTesting();
+    vi.unstubAllEnvs();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  async function configureRunner(): Promise<void> {
+    const { serverUrl, hostId, token } = server.runner;
+    await writeRunnerConfig({ server: serverUrl, hostId, token });
+  }
+
+  /** Each `tim` command is a new process, so it does not have the caches of the last one. */
+  async function tim(...args: string[]): Promise<string> {
+    clearAllTimCaches();
+    stdout = '';
+    warnings = [];
+    errors = [];
+    await withCapturedOutput(async () => {
+      await program.parseAsync(['node', 'tim', ...args]);
+    });
+    return stdout;
+  }
+
+  /** Uses the same streams as the console adapter, which is silent in tests. */
+  function withCapturedOutput<T>(run: () => Promise<T>): Promise<T> {
+    const adapter = new SilentAdapter();
+    adapter.log = (...args): void => void (stdout += `${args.join(' ')}\n`);
+    adapter.writeStdout = (data): void => void (stdout += data);
+    adapter.warn = (...args): void => void warnings.push(args.join(' '));
+    adapter.error = (...args): void => void errors.push(args.join(' '));
+    return runWithLogger(adapter, run);
+  }
+
+  function expectCopyEqualsServer(): void {
+    expect(loadProjectData(getDatabase(), project.uuid)).toEqual(
+      loadProjectData(server.db, project.uuid)
+    );
+  }
+
+  test('add, set, and follow-up change the server', async () => {
+    await tim('add', 'Laptop plan');
+    const added = getPlansByProject(server.db, project.id).find(({ plan_id }) => plan_id === 2)!;
+    expect(added.title).toBe('Laptop plan');
+    expectCopyEqualsServer();
+
+    await tim('set', '2', '--priority', 'urgent');
+    expect(server.readPlan(added.uuid).priority).toBe('urgent');
+
+    await tim('follow-up', 'add', '2', 'Check it');
+    expect(getPlanTasksByUuid(server.db, added.uuid)).toMatchObject([{ done: 0 }]);
+    await tim('follow-up', 'done', '2', '--title', 'Check it');
+    expect(getPlanTasksByUuid(server.db, added.uuid)).toMatchObject([{ done: 1 }]);
+    expectCopyEqualsServer();
+    expect(warnings).toEqual([]);
+  });
+
+  test('show gives the current server data', async () => {
+    expect(await tim('show', '1')).toContain('First text');
+    await server.setText(planUuid, 'details', 'Text of the server');
+    expect(await tim('show', '1')).toContain('Text of the server');
+    expect(warnings).toEqual([]);
+  });
+
+  test('without a server, show uses the copy, and writes change nothing', async () => {
+    await tim('show', '1');
+    server.stopServer();
+    expect(await tim('show', '1')).toContain('Server plan');
+    const lastRefresh = getPlanCopyProject(getDatabase(), project.uuid).last_refreshed_at!;
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(server.runner.serverUrl.replace('ws:', 'http:'));
+    expect(warnings[0]).toContain(lastRefresh);
+    expect(stdout).not.toContain('Last refresh');
+
+    // The hook attached a client that tries for 30 seconds. Use a shorter time for the write.
+    const before = loadProjectData(getDatabase(), project.uuid);
+    server.attach(getDatabase());
+    await expect(handleSetCommand(1, { priority: 'urgent' }, {})).rejects.toThrow(
+      'The change was not saved'
+    );
+    expect(loadProjectData(getDatabase(), project.uuid)).toEqual(before);
+  });
+
+  test('stops before the first connection, and after an interrupted first refresh', async () => {
+    server.mode = 'down';
+    await expect(tim('list')).rejects.toThrow('This machine has no complete copy');
+    expect(listProjects(getDatabase())).toEqual([]);
+
+    server.mode = 'normal';
+    server.beforeRequest = (action) => {
+      if (action === 'plan-snapshots') server.mode = 'down';
+    };
+    await expect(tim('list')).rejects.toThrow('This machine has no complete copy');
+    await expect(tim('list')).rejects.toThrow('This machine has no complete copy');
+
+    server.beforeRequest = null;
+    server.mode = 'normal';
+    expect(await tim('list')).toContain('Server plan');
+  });
+
+  test('an interrupted first refresh stops the command also when another project has a copy', async () => {
+    await tim('list');
+    const tool = server.addProject('github.com__acme__tool', 'Tool');
+    await server.addPlan(tool, 1);
+    process.chdir(
+      await createCheckout(path.join(tempDir, 'tool'), 'https://github.com/acme/tool.git')
+    );
+    server.beforeRequest = (action) => {
+      if (action === 'plan-snapshots') server.mode = 'down';
+    };
+    await expect(tim('list')).rejects.toThrow('This machine has no complete copy');
+    await expect(tim('list')).rejects.toThrow('This machine has no complete copy');
+  });
+
+  test('without a server, continues in a directory that is not a server project', async () => {
+    await tim('list');
+    server.stopServer();
+    for (const directory of [
+      await createCheckout(path.join(tempDir, 'other'), 'https://github.com/acme/other.git'),
+      tempDir,
+    ]) {
+      process.chdir(directory);
+      await tim('list');
+      expect(warnings.filter((text) => text.includes('Last refresh: 2'))).toHaveLength(1);
+    }
+  });
+
+  test('sends one request to a server that does not answer', async () => {
+    await tim('list');
+    server.mode = 'hang';
+    server.requests.length = 0;
+    const start = performance.now();
+    await withCapturedOutput(() => activatePlanServer('show', { manifestTimeoutMs: 200 }));
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(server.requests).toEqual(['plan-manifest']);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test('a revoked token stops commands and changes nothing', async () => {
+    await tim('list');
+    const before = loadProjectData(getDatabase(), project.uuid);
+    revokeHost(server.db, 'laptop');
+    await expect(tim('show', '1')).rejects.toThrow('was revoked');
+    await expect(tim('set', '1', '--priority', 'urgent')).rejects.toThrow('was revoked');
+    expect(loadProjectData(getDatabase(), project.uuid)).toEqual(before);
+    expect(loadProjectData(server.db, project.uuid)).toEqual(before);
+  });
+
+  test('a command without a refresh sends no request, but its writes go to the server', async () => {
+    server.mode = 'hang';
+    await tim('workspace', 'list');
+    await tim('config-path');
+    expect(server.requests).toEqual([]);
+    expect(warnings.filter((text) => text.includes('Last refresh'))).toEqual([]);
+    expect(getPlanServer(getDatabase())).not.toBeNull();
+  });
+
+  test('project location add and runner refresh work with the attached client', async () => {
+    await tim('project', 'location', 'add', '--yes');
+    expect(getPlansByProject(getDatabase(), listProjects(getDatabase())[0].id)).toHaveLength(1);
+    await server.setText(planUuid, 'details', 'Text of the server');
+    expect(await tim('runner', 'refresh')).toContain('App: stored 1 plan, deleted 0 plans');
+    expectCopyEqualsServer();
+  });
+
+  test('finds a directory project from its location', async () => {
+    const directory = path.join(tempDir, 'notes');
+    await fs.mkdir(directory);
+    const notes = server.addProject('local__notes', 'Notes');
+    await server.addPlan(notes, 1, { title: 'Directory plan' });
+    server.db.prepare("UPDATE project SET kind = 'directory' WHERE id = ?").run(notes.id);
+    setProjectHostLocation(server.db, {
+      projectId: notes.id,
+      hostId: 'laptop',
+      path: directory,
+      state: 'ready',
+    });
+    process.chdir(directory);
+
+    expect(await tim('list')).toContain('Directory plan');
+    expect(
+      listProjects(getDatabase())
+        .map(({ uuid }) => uuid)
+        .sort()
+    ).toEqual([project.uuid, notes.uuid].sort());
+  });
+
+  test('stdout has only valid JSON, with a current and with an old copy', async () => {
+    const cli = path.join(import.meta.dirname, 'tim.ts');
+    const getPlan = async (): Promise<{ stdout: string; stderr: string }> => {
+      const input = new Response(JSON.stringify({ plan: 1 }));
+      const result = await $`${process.execPath} ${cli} tools get-plan --json < ${input}`
+        .cwd(checkout)
+        .env({ ...process.env, NODE_ENV: 'production' })
+        .quiet()
+        .nothrow();
+      return { stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+    };
+    const current = await getPlan();
+    expect(JSON.stringify(JSON.parse(current.stdout))).toContain('Server plan');
+    expect(current.stderr).toBe('');
+
+    server.stopServer();
+    const old = await getPlan();
+    expect(JSON.parse(old.stdout)).toEqual(JSON.parse(current.stdout));
+    expect(old.stderr.match(/Last refresh: 2/g)).toHaveLength(1);
+  });
+
+  test('without a runner config, the same commands use the local database', async () => {
+    await fs.rm(path.join(tempDir, 'config', 'tim', 'config.yml'));
+    await tim('add', 'Local plan');
+    await tim('set', '1', '--priority', 'urgent');
+    await tim('follow-up', 'add', '1', 'Check it');
+    await tim('follow-up', 'done', '1', '--title', 'Check it');
+    expect(await tim('show', '1')).toContain('Local plan');
+    expect(getPlanServer(getDatabase())).toBeNull();
+    expect(server.requests).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+});

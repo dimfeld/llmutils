@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { ArtifactTestServer } from '../../lib/test-utils/artifact_server.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { getDefaultConfig, type TimConfig } from '../configSchema.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
@@ -230,6 +231,32 @@ describe('runProofWithFixes', () => {
       }
     }
     await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  test('on a remote host, each session starts with the current plan of the server', async () => {
+    const server = new PlanServerFixture();
+    const titles: string[] = [];
+    /** Records the title in the copy, and then changes the plan on the server. */
+    const changeTitle = async (title: string): Promise<void> => {
+      titles.push(getPlanByUuid(getDatabase(), PLAN_UUID)!.title!);
+      await server.setText(PLAN_UUID, 'title', title);
+    };
+    try {
+      await server.adoptLocalData(getDatabase());
+      await server.setText(PLAN_UUID, 'title', 'Before proof');
+      proof({ 'AS-1': [fail('Stored')] }, () => changeTitle('Before fix'));
+      fixSession(async () => {
+        await changeCode('fixed');
+        await changeTitle('Before second proof');
+      });
+      proof({ 'AS-1': [pass('Stored')] }, () => changeTitle('After'));
+
+      await runProofWithFixes(options());
+
+      expect(titles).toEqual(['Before proof', 'Before fix', 'Before second proof']);
+    } finally {
+      server.close();
+    }
   });
 
   test('fixes a failure in round one', async () => {

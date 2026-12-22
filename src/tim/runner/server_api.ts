@@ -50,15 +50,18 @@ export interface RunnerApiAnswer {
 
 /**
  * Sends one request to the API. Throws only when there is no complete answer: a connection error
- * or a timeout. The caller must check the status and the body.
+ * or a timeout. The caller must check the status and the body. When `signal` aborts the request, this
+ * throws the reason of the signal.
  */
 export async function postRunnerApi(
   runner: Pick<CompleteRunnerConfig, 'serverUrl' | 'token'>,
   action: string,
   body: object,
-  options: { timeoutMs?: number; fetchImpl?: FetchFunction } = {}
+  options: { timeoutMs?: number; fetchImpl?: FetchFunction; signal?: AbortSignal } = {}
 ): Promise<RunnerApiAnswer> {
-  const { timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = fetch } = options;
+  const { timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = fetch, signal } = options;
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
   let status: number;
   let text: string;
   try {
@@ -69,11 +72,12 @@ export async function postRunnerApi(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     status = response.status;
     text = await response.text();
   } catch (err) {
+    signal?.throwIfAborted();
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(
       `Cannot reach the tim server at ${runnerServerHttpUrl(runner.serverUrl)}: ${reason}`,

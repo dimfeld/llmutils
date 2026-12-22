@@ -682,7 +682,13 @@ Another machine, such as a laptop, can connect to the web server as a host. The 
 2. On the laptop, run the printed `tim runner configure --server ... --host-id ... --token ...` command.
 3. On the laptop, run `tim runner`. It reconnects automatically after sleep or a network loss.
 
-To get the plans of the server on the laptop, run `tim runner refresh`. It replaces the local plan data of the projects that the laptop uses with the server data, so local plan changes are lost. `--full` gets all plans again. `tim` still writes plans only to the local database, so changes that you make on the laptop do not go to the server (see [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host)).
+With the runner config, all plan commands on the laptop use the plans of the server, also when `tim runner` does not run. Each command first gets the current plans, and each change goes to the server.
+
+- **The first connection replaces the local plan data of the laptop** with the data of the server. Local plans that are not on the server are deleted, without a backup or a question.
+- When the server is not available, commands that only read use the local copy and show a warning with the time of the last refresh. A change fails after about 30 seconds. Before the first complete refresh, all plan commands stop with an error.
+- `tim runner refresh --full` gets all plans again. Normally, this is not necessary.
+
+See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
 
 Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
 
@@ -1335,7 +1341,7 @@ Deletion has two tiers:
 
 `tim cleanup` runs an artifact purge alongside other cleanup steps, and agent shutdown triggers a best-effort opportunistic purge using the configured retention.
 
-On a remote host that uses the plan data of a server, a new artifact is first uploaded to the server and then attached to the plan. If the upload fails, the command fails and the plan does not change. The host downloads the file of an artifact when a command must read it, and keeps it for later commands. `tim artifact list` downloads no files. See [Artifact files](docs/runner.md#artifact-files). No normal `tim` command uses the plan data of a server yet.
+On a remote host that uses the plan data of a server, a new artifact is first uploaded to the server and then attached to the plan. If the upload fails, the command fails and the plan does not change. The host downloads the file of an artifact when a command must read it, and keeps it for later commands. `tim artifact list` downloads no files. See [Artifact files](docs/runner.md#artifact-files).
 
 On such a host, `tim artifact purge` and `tim cleanup` remove only local artifact files. The artifacts and their files stay on the server. An agent run on a remote host starts no purge.
 

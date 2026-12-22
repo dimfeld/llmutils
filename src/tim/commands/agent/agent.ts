@@ -33,6 +33,7 @@ import { DEFAULT_ORCHESTRATOR_INSTRUCTION_MODE } from '../../executors/shared/or
 import type { PlanSchema } from '../../planSchema.js';
 import { materializePlan } from '../../plan_materialize.js';
 import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../../plan_run_save.js';
+import { refreshBeforeRead } from '../../plan_server/activation.js';
 import { readPlanFile, resolvePlanByNumericId } from '../../plans.js';
 import {
   getCompletionStatus,
@@ -768,6 +769,7 @@ export async function timAgent(
     let workspaceSyncError: Error | undefined;
     if (currentPlanFile && !isShuttingDown()) {
       try {
+        await refreshBeforeRead();
         lastKnownPlan = await savePlanFileAfterRun(planId, currentBaseDir, { config });
       } catch (err) {
         planSaveError = err instanceof Error ? err : new Error(String(err));

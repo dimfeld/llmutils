@@ -28,6 +28,16 @@ After each iteration, the loop reads the plan status:
 - A work-complete status ends the loop and runs the post-completion steps.
 - Any other status starts another iteration, up to `--steps`. When the step limit ends the loop, tim logs that the plan is not complete, and no post-completion steps run.
 
+## Refresh on a remote host
+
+On a [remote host](runner.md#plan-data-on-a-remote-host), the plan data comes from the server. The loop calls `refreshBeforeRead()` at these points:
+
+- At the start of each iteration, before the sync of the plan file.
+- After the executor, before the loop reads the plan status. The loop then also syncs the plan file, because a refresh changes only the database. Thus a completion in the web interface ends the loop. If an edit of the agent conflicts with a change on the server, the run stops with the conflict error, and the plan file keeps its text.
+- At the end of the run, before tim saves the plan file.
+
+If the server is not available, the loop gives one warning and continues with the copy. A write tries for about 30 seconds and then stops the run.
+
 ## Fast no-op retry
 
 If an iteration finishes in less than five minutes and the working copy did not change, the loop retries at once. After three such iterations in a row, the run stops with an error. An iteration that completed the plan is never treated as a no-op, also when the working copy did not change.

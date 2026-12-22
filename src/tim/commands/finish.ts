@@ -8,7 +8,9 @@ import { resolvePlanByNumericId } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import type { PlanSchema } from '../planSchema.js';
 import { writePlanFile } from '../plans.js';
-import { materializePlan } from '../plan_materialize.js';
+import { materializePlan, withPlanAutoSync } from '../plan_materialize.js';
+import { setPlanFieldAfterRun } from '../plan_run_save.js';
+import { refreshBeforeRead } from '../plan_server/activation.js';
 import { hasOpenFollowUpItems, isEpicWithoutOpenFollowUpItems } from '../plans/plan_state_utils.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runUpdateDocs } from './update-docs.js';
@@ -89,6 +91,34 @@ export function isPlanReadyToFinish(
   plan: Pick<PlanSchema, 'id' | 'status' | 'tasks' | 'epic'>
 ): boolean {
   return getFinishBlockReason(plan) === null;
+}
+
+type FinishTimestamps = Pick<PlanSchema, 'docsUpdatedAt' | 'lessonsAppliedAt'>;
+
+/**
+ * Stores the timestamps of the steps that succeeded. The steps can take minutes, so this writes only
+ * these fields. A write of the plan from the start of the command would revert newer changes.
+ */
+async function saveFinishTimestamps(
+  plan: PlanSchema,
+  { docsUpdatedAt, lessonsAppliedAt }: FinishTimestamps,
+  baseDir: string,
+  config: TimConfig
+): Promise<void> {
+  const { id, uuid } = plan;
+  if (typeof id !== 'number' || !uuid) {
+    throw new Error(`Plan ${id} is missing an ID or a UUID`);
+  }
+  await refreshBeforeRead();
+  // This also saves the edits that an agent made in the plan file.
+  await withPlanAutoSync(id, baseDir, async () => {
+    if (docsUpdatedAt) {
+      await setPlanFieldAfterRun(uuid, 'docs_updated_at', docsUpdatedAt, config);
+    }
+    if (lessonsAppliedAt) {
+      await setPlanFieldAfterRun(uuid, 'lessons_applied_at', lessonsAppliedAt, config);
+    }
+  });
 }
 
 async function persistPlan(
@@ -254,11 +284,12 @@ export async function handleFinishCommand(
           return null;
         };
 
+        const timestamps: FinishTimestamps = {};
         let docsError: unknown = null;
         if (requirements.needsDocs) {
           try {
             await runUpdateDocs(plan, currentPlanFile, config, runOptions);
-            plan.docsUpdatedAt = new Date().toISOString();
+            timestamps.docsUpdatedAt = new Date().toISOString();
           } catch (error) {
             warn(
               `Documentation update failed for plan ${plan.id ?? planId}: ${error instanceof Error ? error.message : String(error)}`
@@ -277,7 +308,7 @@ export async function handleFinishCommand(
               runOptions
             );
             if (lessonsUpdateResult === true || lessonsUpdateResult === 'skipped-no-lessons') {
-              plan.lessonsAppliedAt = new Date().toISOString();
+              timestamps.lessonsAppliedAt = new Date().toISOString();
             }
           } catch (error) {
             warn(
@@ -309,7 +340,7 @@ export async function handleFinishCommand(
         }
         const hasFailures = failedSteps.length > 0;
 
-        await persistPlan(plan, currentPlanFile || null, repoRoot);
+        await saveFinishTimestamps(plan, timestamps, currentBaseDir, config);
 
         if (hasFailures) {
           executionError = new Error(
