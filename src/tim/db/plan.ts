@@ -11,7 +11,7 @@ import {
 
 // Code that changes plan state must route writes through sync/write_router.ts. The engine uses
 // writePlanStateInTransaction(), which writes the revisions that it gets. The upsert helpers below
-// increase the revisions themselves. They are for maintenance commands and tests.
+// increase the revisions themselves. They are for tests.
 
 export interface PlanRow {
   uuid: string;

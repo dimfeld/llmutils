@@ -552,7 +552,5 @@ export async function handleListCommand(
         log(chalk.gray(`     • UUID ${planIdentifier}`));
       }
     }
-    log('');
-    log(chalk.cyan('Run'), chalk.bold('tim renumber'), chalk.cyan('to fix duplicate IDs.'));
   }
 }

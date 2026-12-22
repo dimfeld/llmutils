@@ -1235,7 +1235,7 @@ export async function writePlanToDb(
  * @param filePath - The path where to write the YAML file
  * @param plan - The plan data to write
  * @param options - Optional flags to control write behavior
- * @param options.skipUpdatedAt - If true, does not update the updatedAt timestamp (useful for validation/renumbering operations)
+ * @param options.skipUpdatedAt - If true, does not update the updatedAt timestamp (useful for validation operations)
  * @returns The plan that was written. A new plan has the ID that it got in the database.
  */
 export async function writePlanFile(

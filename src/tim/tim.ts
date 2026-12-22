@@ -1587,22 +1587,6 @@ slackCommand
   });
 
 program
-  .command('renumber')
-  .description('Renumber plans with alphanumeric IDs or ID conflicts to sequential numeric IDs')
-  .option('--dry-run', 'Show what would be renumbered without making changes')
-  .option(
-    '--keep <files...>',
-    `Do not change IDs for these plan file paths when resolving conflicts`
-  )
-  .option('--conflicts-only', 'Only resolve ID conflicts, skip hierarchical ordering violations')
-  .option('--from <id>', 'Plan ID to renumber (use with --to)', parsePlanIdFromCliArg)
-  .option('--to <id>', 'Target ID to renumber to (use with --from)', parsePlanIdFromCliArg)
-  .action(async (options, command) => {
-    const { handleRenumber } = await import('./commands/renumber.js');
-    await handleRenumber(options, command).catch(handleCommandError);
-  });
-
-program
   .command('validate')
   .description('Validate all plan files for Zod schema errors and unknown keys')
   .option('--dir <directory>', 'Directory to validate (defaults to configured task directory)')

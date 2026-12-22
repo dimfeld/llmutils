@@ -57,8 +57,6 @@ import { createBatchEnvelope } from './types.js';
  * Plan, task, setting, project, and artifact writes go through this module and the operation
  * engine. Only these sites write plan rows with direct SQL:
  *
- * - applyRenumberDbState and restoreOriginalDbState in src/tim/commands/renumber.ts: bulk
- *   changes of numeric plan IDs.
  * - setPlanBaseTracking and clearPlanBaseTracking in src/tim/db/plan.ts, and
  *   updatePlanBaseTrackingLocalOnly in src/tim/plans.ts and src/tim/plan_materialize.ts: the
  *   machine-local columns base_commit and base_change_id.

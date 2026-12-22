@@ -9,7 +9,6 @@ const {
   handleReviewGuideCommandMock,
   handleListCommandMock,
   handleReadyCommandMock,
-  handleRenumberMock,
   handleShowCommandMock,
 } = vi.hoisted(() => ({
   handleAddCommandMock: vi.fn(async () => {}),
@@ -20,7 +19,6 @@ const {
   handleReviewGuideCommandMock: vi.fn(async () => {}),
   handleListCommandMock: vi.fn(async () => {}),
   handleReadyCommandMock: vi.fn(async () => {}),
-  handleRenumberMock: vi.fn(async () => {}),
   handleShowCommandMock: vi.fn(async () => {}),
 }));
 
@@ -56,10 +54,6 @@ vi.mock('./commands/ready.js', () => ({
   handleReadyCommand: handleReadyCommandMock,
 }));
 
-vi.mock('./commands/renumber.js', () => ({
-  handleRenumber: handleRenumberMock,
-}));
-
 vi.mock('./commands/show.js', () => ({
   handleShowCommand: handleShowCommandMock,
 }));
@@ -84,7 +78,6 @@ describe('tim plan ID option parsing at Commander boundary', () => {
     handleReviewGuideCommandMock.mockClear();
     handleListCommandMock.mockClear();
     handleReadyCommandMock.mockClear();
-    handleRenumberMock.mockClear();
     handleShowCommandMock.mockClear();
   });
 
@@ -203,15 +196,5 @@ describe('tim plan ID option parsing at Commander boundary', () => {
       'Expected a numeric plan ID'
     );
     expect(handleReadyCommandMock).not.toHaveBeenCalled();
-  });
-
-  test('rejects non-numeric renumber --from/--to values at the CLI boundary', async () => {
-    await expect(runTimCli(['renumber', '--from', '0x10', '--to', '11'])).rejects.toThrow(
-      'Expected a numeric plan ID'
-    );
-    await expect(runTimCli(['renumber', '--from', '10', '--to', 'abc'])).rejects.toThrow(
-      'Expected a numeric plan ID'
-    );
-    expect(handleRenumberMock).not.toHaveBeenCalled();
   });
 });

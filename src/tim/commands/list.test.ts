@@ -25,7 +25,7 @@ vi.mock('chalk', () => {
   return {
     default: {
       green: chalkMock,
-      yellow: chalkMock,
+      yellow: Object.assign((str: string) => str, { bold: chalkMock }),
       red: chalkMock,
       redBright: chalkMock,
       gray: chalkMock,
@@ -88,6 +88,9 @@ import { handleListCommand } from './list.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getRepositoryIdentity, getUserIdentity } from '../assignments/workspace_identifier.js';
 import { loadPlansFromDb } from '../plans_db.js';
+import { getDatabase } from '../db/database.js';
+import { nonSyncedUpsertPlan } from '../db/plan.js';
+import { getProject } from '../db/project.js';
 import { getActivePlanWorkspaces, type ActivePlanWorkspace } from '../db/workspace_lock.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { log, error, warn } from '../../logging.js';
@@ -1780,5 +1783,41 @@ describe('handleListCommand', () => {
     const tagsIndex = headers.indexOf('Tags');
     const row = tableData[1];
     expect(row[tagsIndex]).toBe('frontend, urgent');
+  });
+
+  test('warns about duplicate plan IDs and shows the UUIDs', async () => {
+    const { openDatabase } =
+      await vi.importActual<typeof import('../db/database.js')>('../db/database.js');
+    const { getOrCreateProject } =
+      await vi.importActual<typeof import('../db/project.js')>('../db/project.js');
+    const actualPlansDb = await vi.importActual<typeof import('../plans_db.js')>('../plans_db.js');
+
+    const uuids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    const originalDb = getDatabase();
+    const originalProject = getProject(originalDb, repositoryId);
+    const db = openDatabase(path.join(tempDir, 'tim.db'));
+    try {
+      const project = getOrCreateProject(db, repositoryId, { origin: 'created' });
+      for (const uuid of uuids) {
+        nonSyncedUpsertPlan(db, project.id, { uuid, planId: 7, title: `Plan ${uuid}` });
+      }
+      vi.mocked(getDatabase).mockReturnValue(db);
+      vi.mocked(getProject).mockReturnValue(project);
+      vi.mocked(loadPlansFromDb).mockImplementation(actualPlansDb.loadPlansFromDb);
+
+      await handleListCommand({ all: true }, { parent: { opts: () => ({}) } });
+    } finally {
+      vi.mocked(getDatabase).mockReturnValue(originalDb);
+      vi.mocked(getProject).mockReturnValue(originalProject);
+      db.close(false);
+    }
+
+    const output = mockLog.mock.calls.map((call) => call.join(' ')).join('\n');
+    expect(output).toContain('Duplicate plan IDs found');
+    expect(output).toContain('ID 7:');
+    for (const uuid of uuids) {
+      expect(output).toContain(`UUID ${uuid}`);
+    }
+    expect(output).not.toMatch(/renumber/i);
   });
 });

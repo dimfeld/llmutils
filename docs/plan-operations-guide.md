@@ -58,7 +58,6 @@ These places change plan state without an operation. Do not add more. The commen
 
 | Code                                                                                                                                                   | Change                                   | Reason                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------- |
-| `applyRenumberDbState()` and `restoreOriginalDbState()` in `commands/renumber.ts`                                                                      | Numeric plan IDs                         | One bulk change of many plans.              |
 | `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`          | Operations do not carry these columns.      |
 | `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order                               | No operation moves a task.                  |
 | `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                             | The `preserveUpdatedAt` option.             |
@@ -113,9 +112,6 @@ examples — follow either end to end. The touch points:
    exhaustive `never` switch in the validator surfaces the enum sites at compile
    time — use `bun run check` as the completeness check for those, and this list
    for the rest.
-6. Any code that snapshots a plan row for rollback, such as the renumber
-   rollback in `src/tim/commands/renumber.ts`. A field missed there is silently
-   cleared by a rollback instead of restored.
 
 **Validate operations with the same schema that plan validation uses.** For
 timestamps that means `planTimestampSchema` from `src/tim/planSchema.ts`, not the
