@@ -45,18 +45,21 @@ interface JjSwitchResult {
   stderr: string;
 }
 
-function getAddedPathsFromJjStatus(statusOutput: string): string[] {
-  return statusOutput
-    .split('\n')
-    .map((line: string) => /^A\s+(.*)$/.exec(line)?.[1])
-    .filter((filePath: string | undefined): filePath is string => filePath !== undefined);
-}
+const JJ_ADDED_PATHS_COMMAND = [
+  'jj',
+  'diff',
+  '--config',
+  'snapshot.auto-track="all()"',
+  '--config',
+  'snapshot.max-new-file-size=0',
+  '--template',
+  'if(status == "added", path ++ "\\0")',
+];
 
 async function removeFilesAddedByJjSwitch(
   workspacePath: string,
-  statusOutput: string
+  addedPaths: string[]
 ): Promise<void> {
-  const addedPaths = getAddedPathsFromJjStatus(statusOutput);
   if (addedPaths.length === 0) {
     return;
   }
@@ -65,7 +68,7 @@ async function removeFilesAddedByJjSwitch(
 
   for (const addedPath of addedPaths) {
     if (path.isAbsolute(addedPath)) {
-      throw new Error(`Refusing to remove absolute path reported by jj status: ${addedPath}`);
+      throw new Error(`Refusing to remove absolute path reported by jj diff: ${addedPath}`);
     }
 
     const absolutePath = path.resolve(workspacePath, addedPath);
@@ -105,24 +108,25 @@ async function switchJjRevision(
     return newResult;
   }
 
-  const statusResult = await spawnAndLogOutput(['jj', 'status', '--color', 'never'], {
+  // Find newly exposed files even when the normal snapshot rules would skip them.
+  const diffResult = await spawnAndLogOutput(JJ_ADDED_PATHS_COMMAND, {
     cwd: workspacePath,
     quiet: true,
   });
-  if (statusResult.exitCode !== 0) {
+  if (diffResult.exitCode !== 0) {
     return {
-      exitCode: statusResult.exitCode,
-      stdout: statusResult.stdout,
-      stderr: `jj new succeeded, but jj status failed: ${statusResult.stderr}`,
+      exitCode: diffResult.exitCode,
+      stdout: diffResult.stdout,
+      stderr: `jj new succeeded, but jj diff failed: ${diffResult.stderr}`,
     };
   }
 
   try {
-    await removeFilesAddedByJjSwitch(workspacePath, statusResult.stdout);
+    await removeFilesAddedByJjSwitch(workspacePath, diffResult.stdout.split('\0').filter(Boolean));
   } catch (error) {
     return {
       exitCode: 1,
-      stdout: statusResult.stdout,
+      stdout: diffResult.stdout,
       stderr: `jj new succeeded, but cleanup failed: ${String(error)}`,
     };
   }
@@ -2211,6 +2215,19 @@ export async function resetGitWorkspaceToRemote(
       success: false,
       error: `Failed to check out "origin/${trunkBranch}": ${detachResult.stderr}`,
     };
+  }
+
+  // The checkout can expose files that the previous branch ignored.
+  try {
+    const stashMessage = await stashUncommittedGitChanges(
+      workspacePath,
+      'leftover files exposed by workspace reset'
+    );
+    if (stashMessage) {
+      log(`Stashed leftover files: "${stashMessage}". Use \`git stash list\` to find them.`);
+    }
+  } catch (error) {
+    return { success: false, error: String(error) };
   }
 
   const changedBranches: string[] = [];

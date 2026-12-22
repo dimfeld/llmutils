@@ -51,6 +51,7 @@ vi.mock('../../common/github/pr_status_service.js', async (importOriginal) => ({
 vi.mock('../../common/git.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/git.js')>()),
   fetchRemoteBranch: async () => true,
+  trackJjStackBookmarks: vi.fn(),
   remoteBranchExists: async () => true,
   isBranchBehindRemoteBase: async () => false,
 }));

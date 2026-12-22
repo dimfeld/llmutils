@@ -2580,16 +2580,10 @@ describe('createWorkspace', () => {
       if (cmd[0] === 'jj' && cmd[1] === 'git' && cmd[2] === 'remote' && cmd[3] === 'list') {
         return { exitCode: 0, stdout: '', stderr: '' };
       }
-      if (cmd[0] === 'jj' && cmd[1] === 'status') {
+      if (cmd[0] === 'jj' && cmd[1] === 'diff') {
         return {
           exitCode: 0,
-          stdout: [
-            'Working copy changes:',
-            'A generated.txt',
-            'A generated files/output.txt',
-            'M keep.txt',
-            'Working copy  (@) : abcdef01',
-          ].join('\n'),
+          stdout: 'generated.txt\0generated files/output.txt\0',
           stderr: '',
         };
       }
@@ -2607,7 +2601,16 @@ describe('createWorkspace', () => {
     await expect(fs.access(addedFileWithSpaces)).rejects.toThrow();
     await expect(fs.readFile(existingFile, 'utf8')).resolves.toBe('keep me');
     expect(mockSpawnAndLogOutput.mock.calls).toContainEqual([
-      ['jj', 'status', '--color', 'never'],
+      [
+        'jj',
+        'diff',
+        '--config',
+        'snapshot.auto-track="all()"',
+        '--config',
+        'snapshot.max-new-file-size=0',
+        '--template',
+        'if(status == "added", path ++ "\\0")',
+      ],
       { cwd: workspacePath, quiet: true },
     ]);
   });

@@ -16,6 +16,7 @@ import {
   getMergeBase,
   isBranchBehindRemoteBase,
   fetchRemoteBranch,
+  trackJjStackBookmarks,
   remoteBranchExists,
   remoteBranchExistsGit,
   remoteBranchExistsJj,
@@ -794,6 +795,52 @@ describe('Git Utilities', () => {
       const mergeBase = await getMergeBase(tempDir, 'missingbase');
       expect(mergeBase).toBeNull();
     });
+
+    it('tracks origin bookmarks on the PR stack after a partial fetch', async () => {
+      if (!(await isJjAvailable())) {
+        return;
+      }
+
+      const origin = path.join(tempDir, 'origin');
+      const workspace = path.join(tempDir, 'workspace');
+      await fs.mkdir(origin);
+      await fs.mkdir(workspace);
+      await initGitRepository(origin);
+      await runGit(origin, ['commit', '--allow-empty', '-m', 'base']);
+      await runGit(origin, ['checkout', '-b', 'feature/head']);
+      await runGit(origin, ['commit', '--allow-empty', '-m', 'head']);
+      await runGit(origin, ['checkout', '-b', 'feature/child']);
+      await runGit(origin, ['commit', '--allow-empty', '-m', 'child']);
+      await runGit(origin, ['checkout', '-b', 'unrelated', 'main']);
+      await runGit(origin, ['commit', '--allow-empty', '-m', 'unrelated']);
+
+      await initJjColocatedRepository(workspace);
+      await runJj(workspace, ['git', 'remote', 'add', 'origin', origin]);
+      await runJj(workspace, ['config', 'set', '--repo', 'git.auto-local-bookmark', 'false']);
+      await runJj(workspace, [
+        'config',
+        'set',
+        '--repo',
+        'remotes.origin.auto-track-bookmarks',
+        'exact:never-track',
+      ]);
+      await runJj(workspace, ['git', 'fetch', '--remote', 'origin', '--branch', 'feature/head']);
+      await runJj(workspace, ['new', 'feature/head@origin']);
+
+      await trackJjStackBookmarks(workspace, 'feature/head');
+      await trackJjStackBookmarks(workspace, 'feature/head');
+
+      const tracked = await runJjOutput(workspace, [
+        'bookmark',
+        'list',
+        '--remote',
+        'origin',
+        '--tracked',
+        '-T',
+        'if(remote, name ++ "\\n")',
+      ]);
+      expect(tracked.split('\n').sort()).toEqual(['feature/child', 'feature/head', 'main']);
+    }, 15_000);
 
     it('reports existing remote JJ bookmarks', async () => {
       if (!(await isJjAvailable())) {

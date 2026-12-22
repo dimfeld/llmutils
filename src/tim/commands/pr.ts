@@ -11,6 +11,7 @@ import {
   getCurrentBranchName,
   getGitRepository,
   remoteBranchExists,
+  trackJjStackBookmarks,
 } from '../../common/git.js';
 import { getWebhookServerUrl } from '../../common/github/webhook_client.js';
 import { formatWebhookIngestErrors } from '../../common/github/webhook_ingest.js';
@@ -1981,6 +1982,11 @@ async function executePrFixCommand({
         }
       }
     }
+
+    await trackJjStackBookmarks(
+      currentBaseDir,
+      target.kind === 'pr' ? target.headBranch : target.plan.branch
+    );
 
     const timEnvironment = buildTimWorkspaceCommandEnvironmentOptionsForPath(
       config,

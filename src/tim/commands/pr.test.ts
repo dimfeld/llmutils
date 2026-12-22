@@ -137,6 +137,7 @@ vi.mock('../../common/github/identifiers.js', () => ({
 
 vi.mock('../../common/git.js', () => ({
   fetchRemoteBranch: vi.fn(async () => true),
+  trackJjStackBookmarks: vi.fn(),
   getGitRepository: vi.fn(async () => 'example/repo'),
   getGitRoot: vi.fn(async () => process.cwd()),
   getUsingJj: vi.fn(async () => false),

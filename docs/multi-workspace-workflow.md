@@ -170,13 +170,11 @@ When tim reuses a Jujutsu workspace of type `auto`, it resets the workspace to t
 3. Track the trunk bookmark on `origin`, then run `jj new <trunk>@origin`.
 4. Abandon `mutable() ~ ::remote_bookmarks() ~ ::working_copies()`. Before this step, tim logs the commits and the operation ID to use with `jj op restore`.
 
-When tim reuses a Git workspace of type `auto`, it does a similar reset after a successful fetch (`resetGitWorkspaceToRemote`). It first stashes uncommitted changes as described above. Then it detaches HEAD at `origin/<trunk>`, moves each local branch that has a matching `origin/<branch>` to that commit, and deletes each local branch that is not on the remote. tim logs the earlier commit of each changed branch, so that you can recover the work. Without this reset, a base branch that was rebased on the remote can make `git pull --ff-only` fail.
+When tim reuses a Git workspace of type `auto`, it does a similar reset after a successful fetch (`resetGitWorkspaceToRemote`). It first stashes uncommitted changes as described above. Then it detaches HEAD at `origin/<trunk>` and stashes any files that the previous branch ignored but trunk does not ignore. It moves each local branch that has a matching `origin/<branch>` to that commit, and deletes each local branch that is not on the remote. tim logs the earlier commit of each changed branch, so that you can recover the work. Without this reset, a base branch that was rebased on the remote can make `git pull --ff-only` fail.
 
 Then the usual branch preparation runs. tim does not reset when the fetch fails, when the remote trunk is missing, for new workspaces, or for workspaces of other types. Unpushed commits are not kept, because tim pushes at the end of each run.
 
-In a Jujutsu workspace, setup checks `jj status` after each `jj new`. It removes files that
-Jujutsu reports as added. These files can remain from the previous branch when that branch ignored
-them but the new branch does not.
+In a Jujutsu workspace, setup checks `jj diff` after each `jj new` and removes files that Jujutsu reports as added. It includes files that the usual snapshot size limit would skip. These files can remain from the previous branch when that branch ignored them but the new branch does not.
 
 All workspace sync uses origin as the intermediary — branches are always pushed to and pulled from origin rather than directly between workspaces.
 

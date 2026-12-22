@@ -1072,12 +1072,17 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
         (await runJj(tempDir, ['bookmark', 'set', '-r', '@-', 'ignores-generated-files'])).exitCode
       ).toBe(0);
 
-      const generatedFile = path.join(tempDir, 'generated files', 'output.txt');
+      const generatedFile = path.join(tempDir, 'generated files', 'output\nfile.txt');
       await fs.mkdir(path.dirname(generatedFile), { recursive: true });
       await fs.writeFile(generatedFile, 'branch-specific output');
       expect((await runJj(tempDir, ['status', '--color', 'never'])).stdout).toContain(
         'The working copy has no changes.'
       );
+
+      expect(
+        (await runJj(tempDir, ['config', 'set', '--repo', 'snapshot.max-new-file-size', '1']))
+          .exitCode
+      ).toBe(0);
 
       const result = await prepareExistingWorkspace(tempDir, {
         baseBranch: 'main',
@@ -1487,6 +1492,21 @@ describe('resetToRemote (Git)', () => {
       'README.md',
       'untracked.txt',
     ]);
+  });
+
+  test('stashes files that become unignored after switching to remote trunk', async () => {
+    await commitFile(workspaceDir, '.gitignore', 'generated.txt\n');
+    const generatedFile = path.join(workspaceDir, 'generated.txt');
+    await fs.writeFile(generatedFile, 'leftover file\n');
+
+    expect((await runGit(workspaceDir, ['status', '--porcelain'])).stdout).toBe('');
+    await resetReusedWorkspaceToRemote(workspaceDir);
+
+    await expect(fs.access(generatedFile)).rejects.toThrow();
+    expect((await runGit(workspaceDir, ['status', '--porcelain'])).stdout).toBe('');
+    expect((await runGit(workspaceDir, ['show', 'stash@{0}^3:generated.txt'])).stdout).toBe(
+      'leftover file\n'
+    );
   });
 
   test('fails on the diverged base branch without resetToRemote', async () => {

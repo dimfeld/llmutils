@@ -3,6 +3,7 @@ import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { clearManagedDirectoryContentsSafely } from '../../common/fs.js';
+import { trackJjStackBookmarks } from '../../common/git.js';
 import { getOctokit } from '../../common/github/octokit.js';
 import { getRequiredCheckNames } from '../../common/github/required_check_rollup.js';
 import { refreshPrCheckStatus } from '../../common/github/pr_status_service.js';
@@ -559,6 +560,8 @@ export async function executeCiFixCommand({
     if (roundTripContext) {
       await runPreExecutionWorkspaceSync(roundTripContext);
     }
+
+    await trackJjStackBookmarks(currentBaseDir, currentTarget.headBranch);
 
     await removeStaleCiFixLogDirectories(currentBaseDir, currentTarget.prNumber);
     ciFixLogDirectory = buildCiFixLogDirectory(

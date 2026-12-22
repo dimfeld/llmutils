@@ -733,6 +733,30 @@ export async function fetchRemoteBranch(gitRoot: string, branchName: string): Pr
   return result.exitCode === 0;
 }
 
+/** Prepare the origin bookmarks in a PR's stack for a fix session. */
+export async function trackJjStackBookmarks(gitRoot: string, branchName?: string): Promise<void> {
+  if (!(await getUsingJj(gitRoot))) {
+    return;
+  }
+
+  // A reused workspace may have fetched only the head and base of the PR.
+  await $`jj git fetch --remote origin --branch '*'`.cwd(gitRoot).quiet();
+
+  const branch = branchName
+    ? `(bookmarks(exact:${JSON.stringify(branchName)}) | present(${JSON.stringify(branchName)}@origin))`
+    : '@-';
+  // Use commit targets so untracked bookmarks without local refs are included.
+  const stack = `remote_bookmarks(glob:"*", exact:"origin") & (::${branch} | ${branch}::)`;
+  const template =
+    'remote_bookmarks.filter(|b| b.remote() == "origin" && !b.tracked()).map(|b| b.name() ++ "\\n").join("")';
+  const output = await $`jj log --no-graph -r ${stack} -T ${template}`.cwd(gitRoot).quiet().text();
+  const names = output.split('\n').filter(Boolean);
+  if (names.length > 0) {
+    const patterns = names.map((name) => `exact:${JSON.stringify(name)}`);
+    await $`jj bookmark track --remote origin -- ${patterns}`.cwd(gitRoot).quiet();
+  }
+}
+
 /** Check if a branch exists on the remote. Throws on transport/auth errors. */
 export async function remoteBranchExistsGit(gitRoot: string, branchName: string): Promise<boolean> {
   const result = await $`git ls-remote --exit-code --heads origin ${branchName}`
