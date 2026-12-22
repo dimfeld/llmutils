@@ -228,12 +228,17 @@ describe('PrDecisionsSection', () => {
     expect(mocks.goto).not.toHaveBeenCalled();
   });
 
-  test('opens the session that the button started', async () => {
+  test('Decide stack shows all items and opens the session that it starts', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
     state.stacks = [makeStack()];
     renderSection();
-    await decideTip.click();
+    await page.getByRole('button', { name: 'Decide stack' }).click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).toHaveTextContent('Choose a name');
     await startSession.click();
+    expect(mocks.startPrDecide.mock.calls).toEqual([
+      [{ projectId: 7, prNumber: 2, message: undefined, itemIds: undefined }],
+    ]);
     await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
     expect(mocks.goto).not.toHaveBeenCalled();
 

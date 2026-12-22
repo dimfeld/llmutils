@@ -6,7 +6,11 @@
   import { PrDecideLauncher } from './pr_decide_launcher.svelte.js';
   import type { StackDecisionsSummary } from '$lib/server/pr_decisions.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { getDecideDescription, getDecideLabel } from '$lib/utils/pr_decide_target.js';
+  import {
+    getDecideDescription,
+    getDecideLabel,
+    getStackDecideTarget,
+  } from '$lib/utils/pr_decide_target.js';
 
   let {
     stack,
@@ -28,6 +32,8 @@
   let userOpen = $state<boolean | null>(null);
   let open = $derived(userOpen ?? activeSession === undefined);
   let decisionCount = $derived(stack.prs.reduce((sum, pr) => sum + pr.decisions.length, 0));
+  let stackTarget = $derived(getStackDecideTarget(stack));
+  let coversStack = $derived(stackTarget?.scopeCount === decisionCount);
 
   $effect(() => {
     if (userOpen === null && sessionManager.initialized) {
@@ -71,6 +77,19 @@
         connectionId={activeSession.connectionId}
         class="text-xs font-medium text-sky-700 hover:underline dark:text-sky-400"
       />
+    {:else if stack.stackPrUrls.length > 1 && stackTarget}
+      {@const target = stackTarget}
+      <button
+        type="button"
+        onclick={() => launcher.openDialog(target)}
+        disabled={launcher.disabled || !coversStack}
+        title={coversStack
+          ? 'Decide all open items in this stack'
+          : 'Use the PR buttons to decide items on separate branches'}
+        class="shrink-0 rounded-md border border-amber-200 px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900/60 dark:text-amber-400 dark:hover:bg-amber-950/30"
+      >
+        Decide stack
+      </button>
     {/if}
   </div>
 
