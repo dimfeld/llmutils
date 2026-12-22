@@ -14,6 +14,7 @@ import { isBotReviewer } from '../../common/github/review_requests.js';
 import { isReviewGuideCommentBody } from '../../common/github/review_guide_comment_marker.js';
 import { log, warn } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
+import { getJobById } from '../db/job.js';
 import {
   formatPrFixItemRef,
   formatPrFixSourceKey,
@@ -35,6 +36,8 @@ import {
   type PrStatusDetail,
 } from '../db/pr_status.js';
 import { findOpenStackForPr } from '../shepherd_bot/stack.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { refreshPrState } from '../results/pr_state.js';
 
 // ---------------------------------------------------------------------------
 // Work selection
@@ -313,6 +316,7 @@ export async function recordPrFixItems(
   options: RecordPrFixItemsOptions = {},
   deps: RecordPrFixItemsDependencies = {}
 ): Promise<PrFixItemInput[]> {
+  await refreshPrState(db, { prUrls: [prUrl], planUuids: [] });
   const parsed = prFixItemFileSchema.safeParse(content);
   if (!parsed.success) {
     throw new Error(`The record file is not valid:\n${z.prettifyError(parsed.error)}`);
@@ -458,6 +462,23 @@ export async function recordPrFixItems(
     throw new Error(`No items were recorded. Correct these problems:\n- ${problems.join('\n- ')}`);
   }
 
+  const server = getPlanServer(db);
+  if (server) {
+    const jobUuid = options.jobId ? getJobById(db, options.jobId)?.uuid : undefined;
+    try {
+      await server.writePrFixItems({
+        prUrl,
+        items: items.map(({ jobId: _jobId, ...item }) => item),
+        updateItems: options.updateItems ?? false,
+        ...(jobUuid ? { jobUuid } : {}),
+      });
+    } catch (err) {
+      throw new Error(
+        `No items were recorded on this machine. Run the same command again when the server is available. ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err }
+      );
+    }
+  }
   storePrFixItems(db, prUrl, items, { updateItems: options.updateItems });
   return items;
 }

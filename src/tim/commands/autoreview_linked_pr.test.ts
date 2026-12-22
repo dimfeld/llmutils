@@ -16,6 +16,8 @@ import type {
   PullRequestReviewTarget,
 } from './review_target.js';
 import type { PlanSchema } from '../planSchema.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import { PlanServerRefusedError, type PlanServerClient } from '../plan_server/client.js';
 
 vi.mock('../assignments/workspace_identifier.js', () => ({
   getRepositoryIdentity: vi.fn(),
@@ -139,6 +141,25 @@ describe('resolveAutoreviewLinkedPr', () => {
       const planData = { title: 'Test Plan' } as PlanSchema;
       const result = await resolveAutoreviewLinkedPr(makePlanTarget(), planData, () => db);
       expect(result).toBeUndefined();
+    });
+
+    test('stops when the server refuses the PR state request', async () => {
+      attachPlanServer(db, {
+        getPrState: async () => {
+          throw new PlanServerRefusedError(403, 'Host token was refused');
+        },
+      } as PlanServerClient);
+      const planData: Partial<PlanSchema> = {
+        uuid: 'plan-refused-pr-state',
+        title: 'Plan with server state',
+      };
+
+      await expect(
+        resolveAutoreviewLinkedPr(makePlanTarget(), planData as PlanSchema, () => db)
+      ).rejects.toMatchObject({
+        name: 'PlanServerRefusedError',
+        message: 'Host token was refused',
+      });
     });
 
     test('returns undefined when plan has no linked PR', async () => {

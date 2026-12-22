@@ -45,8 +45,6 @@ import {
   getLinkedPlansByPrUrl,
   getPrStatusForPlan,
   getPrStatusByUrl,
-  linkPlanToPr,
-  unlinkPlanFromPr,
   type PrCheckRunRow,
   type PrReviewThreadDetail,
   type PrReviewRow,
@@ -97,6 +95,7 @@ import { gatherPrContext, resolvePrUrl } from '../utils/pr_context_gathering.js'
 import { watchPlanFile } from '../plan_file_watcher.js';
 import { savePlanFileAfterRun } from '../plan_run_save.js';
 import { refreshBeforeRead } from '../plan_server/activation.js';
+import { refreshPrState, savePlanPrLinks } from '../results/pr_state.js';
 import {
   buildJjBookmarkConflictInstructions,
   buildRebaseInstructions,
@@ -801,6 +800,9 @@ export async function handlePrStatusCommand(
   const explicitPrUrls = [...prUrls];
   const { forceRefresh = false } = options as PrStatusCommandOptions;
   const db = getDatabase();
+  if (plan.uuid) {
+    await refreshPrState(db, { prUrls: explicitPrUrls, planUuids: [plan.uuid] });
+  }
   // The webhook processing can start automatic actions. The server does this, so on a remote host the
   // state comes from GitHub.
   const useWebhookFirst =
@@ -813,8 +815,10 @@ export async function handlePrStatusCommand(
     logWebhookIngestWarnings(ingestResult.errors);
 
     if (plan.uuid) {
-      const cachedExplicitUrls = explicitPrUrls.filter((url) => getPrStatusByUrl(db, url) !== null);
       try {
+        const cachedExplicitUrls = explicitPrUrls.filter(
+          (url) => getPrStatusByUrl(db, url) !== null
+        );
         await syncPlanPrLinks(db, plan.uuid, cachedExplicitUrls);
       } catch (err) {
         log(chalk.yellow(`Warning: failed to sync PR cache junctions: ${(err as Error).message}`));
@@ -854,7 +858,18 @@ export async function handlePrStatusCommand(
       });
       if (planUuid) {
         const detail = await refreshPrStatus(db, foundUrl);
-        linkPlanToPr(db, planUuid, detail.status.id);
+        try {
+          await savePlanPrLinks(db, planUuid, {
+            link: [{ prUrl: detail.status.pr_url, source: 'explicit' }],
+            unlink: [],
+          });
+        } catch (err) {
+          log(
+            chalk.yellow(
+              `Warning: could not link ${detail.status.pr_url}. Run \`tim pr link ${plan.id} ${detail.status.pr_url}\` to link it: ${(err as Error).message}`
+            )
+          );
+        }
       }
       prUrls = [foundUrl];
     }
@@ -910,18 +925,26 @@ export async function handlePrStatusCommand(
     log(chalk.red(`Failed to fetch status for ${url}: ${error.message}`));
   }
 
-  // Sync explicit plan_pr junctions after GitHub-refresh mode fetches (best-effort, skip if no UUID).
-  // Try full explicit URLs first to preserve links for previously-cached PRs that failed to refresh.
-  // If that fails (uncached PR can't be fetched), fall back to just successful explicit URLs.
+  // Remote hosts add only missing links. A local status refresh still replaces the full explicit set.
   if (plan.uuid && !useWebhookFirst) {
     const successfulExplicitUrls = explicitPrUrls.filter((url) => successfulUrls.includes(url));
-    try {
-      await syncPlanPrLinks(db, plan.uuid, explicitPrUrls);
-    } catch {
+    if (getPlanServer(db)) {
       try {
-        await syncPlanPrLinks(db, plan.uuid, successfulExplicitUrls);
+        await saveMissingExplicitPlanPrLinks(db, plan.uuid, successfulExplicitUrls);
       } catch (err) {
-        log(chalk.yellow(`Warning: failed to sync PR cache junctions: ${(err as Error).message}`));
+        log(chalk.yellow(`Warning: failed to sync PR links: ${(err as Error).message}`));
+      }
+    } else {
+      try {
+        await syncPlanPrLinks(db, plan.uuid, explicitPrUrls);
+      } catch {
+        try {
+          await syncPlanPrLinks(db, plan.uuid, successfulExplicitUrls);
+        } catch (err) {
+          log(
+            chalk.yellow(`Warning: failed to sync PR cache junctions: ${(err as Error).message}`)
+          );
+        }
       }
     }
     cleanOrphanedPrStatus(db);
@@ -929,6 +952,38 @@ export async function handlePrStatusCommand(
 
   if (errors.length > 0 && details.length === 0) {
     throw new Error('Failed to fetch status for all linked pull requests');
+  }
+}
+
+function isExplicitPlanPrLinked(
+  db: ReturnType<typeof getDatabase>,
+  planUuid: string,
+  prUrl: string
+): boolean {
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM plan_pr pp
+         INNER JOIN pr_status ps ON ps.id = pp.pr_status_id
+         WHERE pp.plan_uuid = ? AND pp.source = 'explicit' AND ps.pr_url = ?`
+      )
+      .get(planUuid, canonicalizePrUrl(prUrl))
+  );
+}
+
+async function saveMissingExplicitPlanPrLinks(
+  db: ReturnType<typeof getDatabase>,
+  planUuid: string,
+  prUrls: string[]
+): Promise<void> {
+  const missing = [...new Set(prUrls.map(canonicalizePrUrl))].filter(
+    (prUrl) => !isExplicitPlanPrLinked(db, planUuid, prUrl)
+  );
+  if (missing.length > 0) {
+    await savePlanPrLinks(db, planUuid, {
+      link: missing.map((prUrl) => ({ prUrl, source: 'explicit' as const })),
+      unlink: [],
+    });
   }
 }
 
@@ -1623,6 +1678,10 @@ export async function resolvePrFixTarget(
       ? deduplicatePrUrls(plan.pullRequest).valid
       : undefined;
     const prUrls = dedupedUrls?.length ? dedupedUrls : undefined;
+    await refreshPrState(db, {
+      prUrls: prUrls ?? [],
+      planUuids: [planUuid],
+    });
     const prStatuses = await refreshPrFixStatuses(db, planUuid, prUrls);
     return {
       kind: 'plan',
@@ -1644,6 +1703,7 @@ export async function resolvePrFixTarget(
     cwd: repoRoot,
     maxStatusAgeMs: 0,
   });
+  await refreshPrState(db, { prUrls: [prContext.prUrl], planUuids: [] });
   const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
   validatePrMatchesCurrentRepository(
     {
@@ -2260,14 +2320,17 @@ export async function handlePrLinkCommand(
   const db = getDatabase();
   const detail = await refreshPrStatus(db, canonicalUrl);
 
-  // Now persist to plan file (source of truth) and create DB junction
+  // Persist the plan URL, then write the link to the server before the local junction.
   await persistPlanPullRequests(repoRoot, planPath, plan, (pullRequests) => {
     const normalizedPullRequests = normalizeStoredPullRequests(pullRequests);
     return normalizedPullRequests.includes(canonicalUrl)
       ? normalizedPullRequests
       : [...normalizedPullRequests, canonicalUrl];
   });
-  linkPlanToPr(db, planUuid, detail.status.id);
+  await savePlanPrLinks(db, planUuid, {
+    link: [{ prUrl: detail.status.pr_url, source: 'explicit' }],
+    unlink: [],
+  });
 
   log(
     `Linked ${chalk.cyan(`${parsed.owner}/${parsed.repo}#${parsed.number}`)} to plan ${chalk.bold(String(plan.id))}`
@@ -2301,13 +2364,9 @@ export async function handlePrUnlinkCommand(
     return filtered;
   });
 
-  // Best-effort DB cleanup - PR status may not be cached yet (lazy population)
   const db = getDatabase();
-  const detail = getPrStatusByUrl(db, canonicalUrl);
-  if (detail) {
-    unlinkPlanFromPr(db, planUuid, detail.status.id);
-    cleanOrphanedPrStatus(db);
-  }
+  await savePlanPrLinks(db, planUuid, { link: [], unlink: [canonicalUrl] });
+  if (getPrStatusByUrl(db, canonicalUrl)) cleanOrphanedPrStatus(db);
 
   if (removed) {
     log(`Unlinked ${chalk.cyan(canonicalUrl)} from plan ${chalk.bold(String(plan.id))}`);

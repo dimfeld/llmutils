@@ -26,10 +26,13 @@ import {
   ARTIFACT_UPLOAD_HEADERS,
   PLAN_API_VERSION,
   planManifestResponseSchema,
+  planPrLinksResponseSchema,
   planSnapshotsResponseSchema,
   planWriteErrorSchema,
   planWriteResponseSchema,
   proofStateResponseSchema,
+  prFixItemsWriteResponseSchema,
+  prStateResponseSchema,
   reservePlanIdsResponseSchema,
   resultWriteResponseSchema,
   reviewIssueResolveResponseSchema,
@@ -40,6 +43,10 @@ import {
   type PlanSnapshotsResponse,
   type PlanWriteRequest,
   type PlanWriteResponse,
+  type PlanPrLinksRequest,
+  type PrFixItemsWriteRequest,
+  type PrStateRequest,
+  type PrStateResponse,
   type ProofStateRequest,
   type ProofStateResponse,
   type ReservePlanIdsRequest,
@@ -176,6 +183,12 @@ export interface PlanServerClient {
     request: Omit<ProofStateRequest, 'apiVersion'>,
     options?: PlanServerRequestOptions
   ) => Promise<ProofStateResponse>;
+  /** Gets links and fix items for PRs and their open stacks. */
+  getPrState: (request: Omit<PrStateRequest, 'apiVersion'>) => Promise<PrStateResponse>;
+  /** Adds and removes links owned by the server. */
+  writePlanPrLinks: (request: Omit<PlanPrLinksRequest, 'apiVersion'>) => Promise<void>;
+  /** Sends the checked decisions for one PR. */
+  writePrFixItems: (request: Omit<PrFixItemsWriteRequest, 'apiVersion'>) => Promise<void>;
   /**
    * Sends one batch of operations, and tries again when the server is not available. Each attempt
    * sends the same operation UUIDs, so the server applies the batch only one time.
@@ -259,6 +272,13 @@ function describeWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknown 
     saved:
       'The server can have saved the change. The local copy did not change. Check the plan on the server before you try again.',
     notSaved: 'The change was not saved, and the local copy did not change.',
+  });
+}
+
+function describePrWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknown {
+  return addWriteResult(err, mayHaveBeenSaved, {
+    saved: 'The server may have saved the PR data. Check it before you try again.',
+    notSaved: 'The PR data was not saved.',
   });
 }
 
@@ -522,6 +542,26 @@ export function createPlanServerClient(
         .data,
     getProofState: async (request, requestOptions) =>
       (await post('proof-state', () => request, proofStateResponseSchema, requestOptions)).data,
+    getPrState: async (request) =>
+      (await post('pr-state', () => request, prStateResponseSchema)).data,
+    writePlanPrLinks: async (request) => {
+      await postWrite(
+        'plan-pr-links',
+        () => request,
+        planPrLinksResponseSchema,
+        describePrWriteFailure,
+        { retry: { totalMs: 90_000, timeoutMs: 60_000 } }
+      );
+    },
+    writePrFixItems: async (request) => {
+      await postWrite(
+        'pr-fix-items-write',
+        () => request,
+        prFixItemsWriteResponseSchema,
+        describePrWriteFailure,
+        { retry: { totalMs: 90_000, timeoutMs: 60_000 } }
+      );
+    },
     writePlans: async (request) => {
       const { data, attempts } = await postWrite(
         'plan-write',

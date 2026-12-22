@@ -25,7 +25,10 @@ import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
 import { getVersionString } from '$tim/build_info.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
-import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
+import {
+  emitPrUpdatesForIngestResult,
+  getProjectIdsForPrUrls,
+} from '$lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
   getAutoRunScheduler,
@@ -526,6 +529,8 @@ export const init: ServerInit = async () => {
               config,
               hub,
               onHostUpdated: (hostId) => getSessionManager().emitHostUpdated(hostId),
+              onPrsUpdated: (prUrls) =>
+                getSessionManager().emitPrUpdate(prUrls, getProjectIdsForPrUrls(db, prUrls)),
             });
         },
       });

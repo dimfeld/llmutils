@@ -17,6 +17,8 @@ const {
   getUsingJjSpy,
   getPrStatusByUrlSpy,
   linkPlanToPrsSpy,
+  savePlanPrLinksSpy,
+  getPlanServerSpy,
   refreshPrStatusSpy,
   resolveEffectivePrBaseSpy,
 } = vi.hoisted(() => ({
@@ -35,6 +37,8 @@ const {
   getUsingJjSpy: vi.fn(async () => false),
   getPrStatusByUrlSpy: vi.fn(() => null),
   linkPlanToPrsSpy: vi.fn(),
+  savePlanPrLinksSpy: vi.fn(async () => {}),
+  getPlanServerSpy: vi.fn(() => null),
   refreshPrStatusSpy: vi.fn(async (db: unknown, prUrl: string) => ({
     status: { id: Number(prUrl.split('/').at(-1)) },
     checks: [],
@@ -72,6 +76,9 @@ vi.mock('../db/pr_status.js', () => ({
   linkPlanToPrs: linkPlanToPrsSpy,
 }));
 
+vi.mock('../plan_server/mode.js', () => ({ getPlanServer: getPlanServerSpy }));
+vi.mock('../results/pr_state.js', () => ({ savePlanPrLinks: savePlanPrLinksSpy }));
+
 vi.mock('../review_diff.js', () => ({
   generateDiffForReview: generateDiffForReviewSpy,
 }));
@@ -93,7 +100,11 @@ vi.mock('../environment_options.js', () => ({
 vi.mock('../../logging.js', () => ({
   boldMarkdownHeaders: vi.fn((value: string) => value),
   log: vi.fn(),
+  warn: vi.fn(),
 }));
+
+import { PlanServerUnavailableError } from '../plan_server/client.js';
+import { log, warn } from '../../logging.js';
 
 const MAIN_PR_URL = 'https://github.com/acme/repo/pull/20';
 
@@ -138,6 +149,11 @@ describe('runPrStacking', () => {
     getPrStatusByUrlSpy.mockClear();
     getPrStatusByUrlSpy.mockReturnValue(null);
     linkPlanToPrsSpy.mockClear();
+    savePlanPrLinksSpy.mockClear();
+    savePlanPrLinksSpy.mockResolvedValue(undefined);
+    vi.mocked(log).mockClear();
+    vi.mocked(warn).mockClear();
+    getPlanServerSpy.mockReturnValue(null);
     refreshPrStatusSpy.mockClear();
     resolveEffectivePrBaseSpy.mockClear();
     resolveEffectivePrBaseSpy.mockResolvedValue('main');
@@ -349,7 +365,61 @@ describe('runPrStacking', () => {
       prUrls: [20, 19, 18].map((prNumber) => `https://github.com/acme/repo/pull/${prNumber}`),
     });
     expect(refreshPrStatusSpy).toHaveBeenCalledTimes(3);
-    expect(linkPlanToPrsSpy).toHaveBeenCalledWith({}, 'plan-uuid', [20, 19, 18], 'auto');
+    expect(savePlanPrLinksSpy).toHaveBeenCalledWith({}, 'plan-uuid', {
+      link: [20, 19, 18].map((prNumber) => ({
+        prUrl: `https://github.com/acme/repo/pull/${prNumber}`,
+        source: 'auto',
+      })),
+      unlink: [],
+    });
+  });
+
+  test('warns with a link command for each split PR when the server write fails', async () => {
+    const urls = [20, 19, 18].map((prNumber) => `https://github.com/acme/repo/pull/${prNumber}`);
+    fetchOpenPullRequestsSpy.mockResolvedValue([
+      {
+        number: 20,
+        title: 'Top PR',
+        headRefName: 'feature/stack-review',
+        baseRefName: 'feature/slice-two',
+        html_url: urls[0],
+        user: { login: 'dimfeld' },
+      },
+      {
+        number: 19,
+        title: 'Slice two',
+        headRefName: 'feature/slice-two',
+        baseRefName: 'feature/slice-one',
+        html_url: urls[1],
+        user: { login: 'dimfeld' },
+      },
+      {
+        number: 18,
+        title: 'Slice one',
+        headRefName: 'feature/slice-one',
+        baseRefName: 'main',
+        html_url: urls[2],
+        user: { login: 'dimfeld' },
+      },
+    ]);
+    getPlanServerSpy.mockReturnValue({} as ReturnType<typeof getPlanServerSpy>);
+    savePlanPrLinksSpy.mockRejectedValue(
+      new PlanServerUnavailableError('Server down', { mayHaveBeenSaved: false })
+    );
+
+    const result = await runPrStacking({
+      plan,
+      planFilePath: '/repo/.tim/plans/12.yml',
+      mainPrUrl: MAIN_PR_URL,
+      baseDir: '/repo',
+      config: config(),
+    });
+
+    expect(result.prUrls).toEqual(urls);
+    expect(warn).toHaveBeenCalledWith(
+      `The split PRs were created, but tim could not link them on the server. Run these commands after the server is available:\ntim pr link 12 ${urls[0]}\ntim pr link 12 ${urls[1]}\ntim pr link 12 ${urls[2]}`
+    );
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Associated'));
   });
 
   test('refreshes the cached original PR, because the split changed its base branch', async () => {
@@ -382,7 +452,13 @@ describe('runPrStacking', () => {
     });
 
     expect(refreshPrStatusSpy.mock.calls.map(([, prUrl]) => prUrl)).toEqual([MAIN_PR_URL]);
-    expect(linkPlanToPrsSpy).toHaveBeenCalledWith({}, 'plan-uuid', [20, 18], 'auto');
+    expect(savePlanPrLinksSpy).toHaveBeenCalledWith({}, 'plan-uuid', {
+      link: [MAIN_PR_URL, 'https://github.com/acme/repo/pull/18'].map((prUrl) => ({
+        prUrl,
+        source: 'auto',
+      })),
+      unlink: [],
+    });
   });
 
   test('prompt requires vertical slices, draft lower PRs, stack metadata, and tree preservation', () => {

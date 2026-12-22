@@ -13,6 +13,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import { listRunningJobsForPrUrls } from '../db/job.js';
 import {
+  getLinkedPlansByPrUrl,
   getPrStatusByUrl,
   type PrReviewThreadDetail,
   type PrStatusDetail,
@@ -37,6 +38,7 @@ import {
 } from '../shepherd_bot/stack.js';
 import { isShuttingDown } from '../shutdown_state.js';
 import { resolvePrUrl } from '../utils/pr_context_gathering.js';
+import { refreshPrState } from '../results/pr_state.js';
 import { getWorkspaceInfoByPath, touchWorkspaceInfo } from '../workspace/workspace_info.js';
 import {
   prepareWorkspaceRoundTrip,
@@ -133,6 +135,9 @@ export async function handlePrDecideCommand(
   const configPath = root.opts?.().config;
   const repoRoot = await resolveRepoRoot(configPath, process.cwd());
   const pr = await resolveDecidePr(identifier?.trim() || undefined, repoRoot);
+  const db = getDatabase();
+  await refreshPrState(db, { prUrls: [pr.url], planUuids: [] });
+  const linkedPlan = getLinkedPlansByPrUrl(db, [pr.url]).get(pr.url)?.[0];
   const config = await loadEffectiveConfig(configPath);
 
   await runWithHeadlessAdapterIfEnabled({
@@ -143,6 +148,9 @@ export async function handlePrDecideCommand(
       linkedPrUrl: pr.url,
       linkedPrNumber: pr.number,
       linkedPrTitle: getPrStatusByUrl(getDatabase(), pr.url)?.status.title ?? undefined,
+      linkedPlanId: linkedPlan?.planId,
+      linkedPlanUuid: linkedPlan?.planUuid,
+      linkedPlanTitle: linkedPlan?.title ?? undefined,
     },
     callback: async () => {
       const path = await loadFreshDecisionPath(getDatabase(), pr);

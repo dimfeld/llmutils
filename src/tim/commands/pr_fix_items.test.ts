@@ -8,6 +8,7 @@ import { PLAN_ARTIFACTS_MARKER_PREFIX } from '../../common/github/comment_marker
 import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { appendIssuesToBody } from '../../common/github/pr_reviews.js';
 import type { PrIssueComment } from '../../common/github/pr_status.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import {
   AUTO_REVIEW_MARKER,
   isReviewGuideCommentBody,
@@ -25,6 +26,7 @@ import {
   fixturePrUrl,
   unresolvedThread,
 } from '../shepherd_bot/test_fixtures.js';
+import { refreshPrState } from '../results/pr_state.js';
 import {
   handlePrRecordFixItemsCommand,
   recordPrFixItems,
@@ -159,6 +161,32 @@ describe('pr_fix_items', () => {
         expect(work.context.feedback[0].reviewSummaries).toEqual(reviews);
         // An edit makes it work again.
         expect(select(mode, { comments: [comment({ updatedAt: LATER })] }).hasWork).toBe(true);
+      }
+    });
+
+    test('an unattended fix session leaves server-recorded feedback in context', async () => {
+      addFixturePr(db, 1);
+      const server = new PlanServerFixture();
+      try {
+        server.attach(db);
+        addFixturePr(server.db, 1);
+        storePrFixItems(server.db, URL, [
+          fixtureDecision('', {
+            sourceKey: 'comment:42',
+            outcome: 'fixed',
+            action: 'Fixed on the server',
+            sourceUpdatedAt: TIME,
+          }),
+        ]);
+
+        await refreshPrState(db, { prUrls: [URL], planUuids: [] });
+
+        const work = select('unattended', { comments: [comment()] });
+        expect(work.hasWork).toBe(false);
+        expect(work.feedback[0]?.issueComments).toEqual([]);
+        expect(work.context.feedback[0]?.issueComments).toEqual([comment()]);
+      } finally {
+        server.close();
       }
     });
 

@@ -55,6 +55,11 @@ const lifecycleMocks = vi.hoisted(() => ({
   shutdown: vi.fn(async () => {}),
 }));
 
+const prStateMocks = vi.hoisted(() => ({
+  refreshPrState: vi.fn(async (..._args: unknown[]) => {}),
+  savePlanPrLinks: vi.fn(async (..._args: unknown[]) => {}),
+}));
+
 vi.mock('../../logging.js', () => ({
   log: vi.fn((..._args: unknown[]) => {}),
   warn: vi.fn((..._args: unknown[]) => {}),
@@ -115,6 +120,8 @@ vi.mock('../../lib/server/webhook_ingest_orchestrator.js', () => ({
     errors: [],
   })),
 }));
+
+vi.mock('../results/pr_state.js', () => prStateMocks);
 
 vi.mock('../../common/github/pull_requests.js', () => ({
   parseOwnerRepoFromRepositoryId: vi.fn((repositoryId: string) => {
@@ -375,6 +382,10 @@ import {
 import { timAgent as mockTimAgentFn } from './agent/agent.js';
 import { gatherPrContext as mockGatherPrContextFn } from '../utils/pr_context_gathering.js';
 import {
+  refreshPrState as mockRefreshPrStateFn,
+  savePlanPrLinks as mockSavePlanPrLinksFn,
+} from '../results/pr_state.js';
+import {
   buildExecutorAndLog as mockBuildExecutorAndLogFn,
   defaultModelForExecutor as mockDefaultModelForExecutorFn,
 } from '../executors/index.js';
@@ -425,6 +436,8 @@ const mockTimAgent = vi.mocked(mockTimAgentFn);
 const mockBuildExecutorAndLog = vi.mocked(mockBuildExecutorAndLogFn);
 const mockDefaultModelForExecutor = vi.mocked(mockDefaultModelForExecutorFn);
 const mockGatherPrContext = vi.mocked(mockGatherPrContextFn);
+const mockRefreshPrState = vi.mocked(mockRefreshPrStateFn);
+const mockSavePlanPrLinks = vi.mocked(mockSavePlanPrLinksFn);
 const mockExecutorExecute = executorMocks.execute;
 const mockTouchWorkspaceInfo = vi.mocked(mockTouchWorkspaceInfoFn);
 const mockSetupWorkspace = vi.mocked(mockSetupWorkspaceFn);
@@ -519,6 +532,8 @@ describe('tim/commands/pr', () => {
     mockRefreshPrStatus.mockClear();
     mockEnsurePrStatusFresh.mockClear();
     mockSyncPlanPrLinks.mockClear();
+    mockRefreshPrState.mockClear();
+    mockSavePlanPrLinks.mockClear();
     mockRefreshProjectPrs.mockReset();
     mockGetGitHubUsername.mockReset();
     mockGetWebhookServerUrl.mockClear();
@@ -674,6 +689,7 @@ describe('tim/commands/pr', () => {
     mockLinkPlanToPr.mockImplementation(() => {});
     mockUnlinkPlanFromPr.mockImplementation(() => {});
     mockCleanOrphanedPrStatus.mockImplementation(() => {});
+    mockSavePlanPrLinks.mockResolvedValue(undefined);
     mockGetProject.mockImplementation(
       (_db: unknown, repositoryId: string) => makeProject(7, repositoryId) as any
     );
@@ -1202,7 +1218,10 @@ describe('tim/commands/pr', () => {
       dbHandle,
       'https://github.com/example/repo/pull/201'
     );
-    expect(mockLinkPlanToPr).toHaveBeenCalledWith(dbHandle, 'plan-248', 77);
+    expect(mockSavePlanPrLinks).toHaveBeenCalledWith(dbHandle, 'plan-248', {
+      link: [{ prUrl: 'https://github.com/example/repo/pull/201', source: 'explicit' }],
+      unlink: [],
+    });
     expect(mockResolvePlanFromDb).toHaveBeenCalled();
     expect(mockWritePlanFile).toHaveBeenCalledWith(
       '/tmp/248.plan.md',
@@ -1376,7 +1395,10 @@ describe('tim/commands/pr', () => {
       dbHandle,
       'https://github.com/example/repo/pull/301'
     );
-    expect(mockUnlinkPlanFromPr).toHaveBeenCalledWith(dbHandle, 'plan-248', 88);
+    expect(mockSavePlanPrLinks).toHaveBeenCalledWith(dbHandle, 'plan-248', {
+      link: [],
+      unlink: ['https://github.com/example/repo/pull/301'],
+    });
     expect(mockCleanOrphanedPrStatus).toHaveBeenCalledWith(dbHandle);
     expect(logs.some((line) => line.includes('Unlinked'))).toBe(true);
   });
@@ -1487,7 +1509,10 @@ describe('tim/commands/pr', () => {
     );
 
     // DB cleanup still happens (best-effort)
-    expect(mockUnlinkPlanFromPr).toHaveBeenCalledWith(dbHandle, 'plan-248', 89);
+    expect(mockSavePlanPrLinks).toHaveBeenCalledWith(dbHandle, 'plan-248', {
+      link: [],
+      unlink: ['https://github.com/example/repo/pull/302'],
+    });
     expect(mockCleanOrphanedPrStatus).toHaveBeenCalledWith(dbHandle);
     // Reports that URL was not linked in plan file
     expect(logs.some((line) => line.includes('was not linked'))).toBe(true);

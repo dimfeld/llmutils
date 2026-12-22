@@ -31,6 +31,8 @@ import { LifecycleManager } from '../lifecycle.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
 import { savePlanFileAfterRun } from '../plan_run_save.js';
 import { refreshBeforeRead } from '../plan_server/activation.js';
+import { refreshPrState } from '../results/pr_state.js';
+import { PlanServerRefusedError } from '../plan_server/client.js';
 import { resolvePlanByNumericId } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolveReviewTarget, type ReviewTarget } from './review_target.js';
@@ -418,6 +420,10 @@ export async function resolveAutoreviewLinkedPr(
 
         const db = openDb();
         const planPullRequestUrls = planData.pullRequest;
+        await refreshPrState(db, {
+          prUrls: planPullRequestUrls ?? [],
+          planUuids: [planData.uuid],
+        });
         // Plan targets intentionally use prefer-open rather than open-only: a plan may link
         // an already-merged or closed PR and still deserves an audit trail on that PR.
         const statuses = getPrStatusForPlan(db, planData.uuid, planPullRequestUrls).map(
@@ -454,6 +460,7 @@ export async function resolveAutoreviewLinkedPr(
       }
     }
   } catch (err) {
+    if (err instanceof PlanServerRefusedError) throw err;
     warn(
       `Failed to resolve linked PR for autoreview: ${err instanceof Error ? err.message : String(err)}`
     );

@@ -14,6 +14,7 @@ import {
   type WorkingCopyStatus,
 } from '../../common/git.js';
 import { refreshPrStatus } from '../../common/github/pr_status_service.js';
+import { refreshPrState } from '../results/pr_state.js';
 import {
   getPrStatusByUrl,
   getPrStatusForPlan,
@@ -126,6 +127,10 @@ export async function resolvePrUrl(
       throw new Error(`Could not resolve plan UUID for plan ${options.plan}`);
     }
 
+    await refreshPrState(options.db, {
+      prUrls: plan.pullRequest ?? [],
+      planUuids: [plan.uuid],
+    });
     const linkedPrs = deps.getPrStatusForPlan(options.db, plan.uuid);
     const planPrUrl = getSingleLinkedPrUrl(linkedPrs, plan.id);
     return deps.canonicalizePrUrl(planPrUrl);

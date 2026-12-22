@@ -22,7 +22,10 @@ import {
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
   planWriteRequestSchema,
+  planPrLinksRequestSchema,
   proofStateRequestSchema,
+  prFixItemsWriteRequestSchema,
+  prStateRequestSchema,
   reservePlanIdsRequestSchema,
   resultWriteRequestSchema,
   reviewIssueResolveRequestSchema,
@@ -72,6 +75,7 @@ import {
   setReviewIssueResolved,
   writeResult,
 } from './runner_result_api.js';
+import { getPrState, writePlanPrLinks, writePrFixItems } from './runner_pr_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -79,6 +83,8 @@ export interface RunnerApiDeps {
   hub: RunnerHub;
   /** Called after a change of a host or its locations, so that open pages can refresh. */
   onHostUpdated?: (hostId: string) => void;
+  /** Called after server-owned PR links or fix items change. */
+  onPrsUpdated?: (prUrls: string[]) => void;
 }
 
 export interface RunnerApiContext extends RunnerApiDeps {
@@ -137,6 +143,9 @@ const actions = new Map<string, RunnerApiAction>([
     'review-issue-resolve',
     definePlanAction(reviewIssueResolveRequestSchema, setReviewIssueResolved),
   ],
+  ['plan-pr-links', definePlanAction(planPrLinksRequestSchema, writePlanPrLinks)],
+  ['pr-state', definePlanAction(prStateRequestSchema, getPrState)],
+  ['pr-fix-items-write', definePlanAction(prFixItemsWriteRequestSchema, writePrFixItems)],
 ]);
 
 /** Longer response texts are compressed, if the client accepts gzip. */

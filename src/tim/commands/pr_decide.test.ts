@@ -1,9 +1,13 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { getOrCreateProject } from '../db/project.js';
 import { openDatabase } from '../db/database.js';
 import { markJobFinished, recordJobStart } from '../db/job.js';
 import { storePrFixItems } from '../db/pr_fix_item.js';
+import { linkPlanToPr } from '../db/pr_status.js';
+import { nonSyncedUpsertPlan } from '../db/plan.js';
 import type { UpsertPrStatusInput } from '../db/pr_status.js';
 import {
   addFixturePr,
@@ -84,11 +88,13 @@ vi.mock('../executors/index.js', async (importOriginal) => ({
 
 describe('tim pr decide', () => {
   let db: Database;
+  let server: PlanServerFixture | undefined;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('GITHUB_TOKEN', 'test-token');
     mocks.buildExecutorAndLog.mockReturnValue({ execute: mocks.execute });
+    mocks.refreshPrStatus.mockImplementation(async () => {});
     mocks.config = {};
     mocks.usingJj = true;
     db = openDatabase(':memory:');
@@ -97,6 +103,8 @@ describe('tim pr decide', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    server?.close();
+    server = undefined;
     db.close(false);
   });
 
@@ -164,6 +172,47 @@ describe('tim pr decide', () => {
     const tipPrompt = await runDecide(3);
     expect(tipPrompt).toContain('#### 3. Decision of PR 3');
     expect(tipPrompt).toContain('No other open PRs are stacked on these PRs.');
+  });
+
+  test('uses decisions and the open stack from the server, and adds the linked plan to session info', async () => {
+    const planUuid = '33333333-3333-4333-8333-333333333333';
+    const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
+    nonSyncedUpsertPlan(db, project.id, {
+      uuid: planUuid,
+      planId: 77,
+      title: 'Server linked plan',
+    });
+    addFixturePr(db, 1);
+    server = new PlanServerFixture();
+    await server.adoptLocalData(db);
+
+    const serverPr1Id = addFixturePr(server.db, 1, { head: 'feature-1' });
+    addFixturePr(server.db, 2, { base: 'feature-1', head: 'feature-2' });
+    linkPlanToPr(server.db, planUuid, serverPr1Id);
+    storePrFixItems(server.db, fixturePrUrl(2), [
+      fixtureDecision('server-thread', { title: 'Decision copied from server' }),
+    ]);
+
+    mocks.refreshPrStatus.mockImplementation(async (_database, prUrl) => {
+      const number = Number(prUrl.split('/').at(-1));
+      addFixturePr(db, number, {
+        base: number === 1 ? 'main' : 'feature-1',
+        head: `feature-${number}`,
+        reviewThreads: number === 2 ? [unresolvedThread('server-thread')] : [],
+      });
+    });
+
+    const prompt = await runDecide(1);
+
+    expect(server.requests).toContain('pr-state');
+    expect(mocks.refreshPrStatus).toHaveBeenCalledWith(db, fixturePrUrl(2));
+    expect(prompt).toContain('Decision copied from server');
+    expect(prompt).toContain('- `feature-2` (based on `feature-1`)');
+    expect(mocks.runWithHeadlessAdapter.mock.calls[0]?.[0].sessionInfo).toMatchObject({
+      linkedPlanId: 77,
+      linkedPlanUuid: planUuid,
+      linkedPlanTitle: 'Server linked plan',
+    });
   });
 
   test('gives the agent the message of the user, when there is one', async () => {

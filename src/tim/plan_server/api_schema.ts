@@ -1,7 +1,8 @@
 // The requests and answers of the plan actions of the runner HTTP API
 // (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`,
-// `result-write`, `proof-state`, `review-list`, and `review-issue-resolve`). The server and the CLI on a remote host
-// both use this module, so it must use relative imports only.
+// `result-write`, `proof-state`, `review-list`, `review-issue-resolve`, `plan-pr-links`, `pr-state`,
+// and `pr-fix-items-write`). The server and the CLI on a remote host both use this module, so it
+// must use relative imports only.
 
 import * as z from 'zod/v4';
 
@@ -15,6 +16,7 @@ import {
   REVIEW_SEVERITIES,
   REVIEW_STATUSES,
 } from '../db/review.js';
+import { PR_FIX_OUTCOMES } from '../db/pr_fix_item.js';
 import { REVIEW_FILE_KINDS } from '../db/review_file.js';
 import { planTimestampSchema } from '../planSchema.js';
 import { storedProofResultSchema } from '../proof/results_schema.js';
@@ -33,7 +35,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 6;
+export const PLAN_API_VERSION = 7;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -379,6 +381,73 @@ export const reviewIssueResolveResponseSchema = z.object({
   issue: z.object({ id: z.int(), resolved: z.literal([0, 1]) }),
 });
 
+const planPrLinkSchema = z.strictObject({
+  prUrl: z.string().min(1),
+  source: z.enum(['explicit', 'auto']),
+});
+
+const prFixItemDataSchema = z.strictObject({
+  sourceKey: z.string().min(1),
+  itemNumber: z.int().positive(),
+  outcome: z.enum(PR_FIX_OUTCOMES),
+  sourceUpdatedAt: planTimestampSchema.nullable(),
+  fixBranch: z.string(),
+  author: z.string().nullable(),
+  path: z.string().nullable(),
+  line: z.int().nullable(),
+  title: z.string(),
+  originalText: z.string().nullable(),
+  action: z.string().nullable(),
+  behaviorChange: z.boolean(),
+  options: z.array(z.string()),
+  recommendation: z.string().nullable(),
+  context: z.string().nullable(),
+  duplicateOf: z.string().nullable(),
+});
+
+export const planPrLinksRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  planUuid: z.string().min(1),
+  link: z.array(planPrLinkSchema),
+  unlink: z.array(z.string().min(1)),
+});
+
+export const planPrLinksResponseSchema = z.strictObject({ ok: z.literal(true) });
+
+export const prStateRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  prUrls: z.array(z.string().min(1)),
+  planUuids: z.array(z.string().min(1)),
+});
+
+export const prStateResponseSchema = z.strictObject({
+  ok: z.literal(true),
+  prs: z.array(
+    z.strictObject({
+      prUrl: z.string(),
+      links: z.array(
+        z.strictObject({ planUuid: z.string(), source: z.enum(['explicit', 'auto']) })
+      ),
+      fixItems: z.array(
+        prFixItemDataSchema.extend({
+          createdAt: planTimestampSchema,
+          updatedAt: planTimestampSchema,
+        })
+      ),
+    })
+  ),
+});
+
+export const prFixItemsWriteRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  prUrl: z.string().min(1),
+  items: z.array(prFixItemDataSchema),
+  updateItems: z.boolean(),
+  jobUuid: z.uuid().optional(),
+});
+
+export const prFixItemsWriteResponseSchema = z.strictObject({ ok: z.literal(true) });
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -406,3 +475,9 @@ export type ReviewListRequest = z.infer<typeof reviewListRequestSchema>;
 export type ReviewListResponse = z.infer<typeof reviewListResponseSchema>;
 export type ReviewIssueResolveRequest = z.infer<typeof reviewIssueResolveRequestSchema>;
 export type ReviewIssueResolveResponse = z.infer<typeof reviewIssueResolveResponseSchema>;
+export type PlanPrLinksRequest = z.infer<typeof planPrLinksRequestSchema>;
+export type PlanPrLinksResponse = z.infer<typeof planPrLinksResponseSchema>;
+export type PrStateRequest = z.infer<typeof prStateRequestSchema>;
+export type PrStateResponse = z.infer<typeof prStateResponseSchema>;
+export type PrFixItemsWriteRequest = z.infer<typeof prFixItemsWriteRequestSchema>;
+export type PrFixItemsWriteResponse = z.infer<typeof prFixItemsWriteResponseSchema>;

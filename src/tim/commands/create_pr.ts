@@ -1,4 +1,3 @@
-import { syncPlanPrLinks } from '../../common/github/pr_status_service.js';
 import { BoardflowApi } from '../../common/boardflow/api.js';
 import { getBoardflowCredentials } from '../../common/boardflow/credentials.js';
 import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
@@ -22,6 +21,10 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
+import { syncPlanPrLinks } from '../../common/github/pr_status_service.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { savePlanPrLinks } from '../results/pr_state.js';
+import { PlanServerRefusedError, PlanServerUnavailableError } from '../plan_server/client.js';
 import { getProject } from '../db/project.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { buildExecutorAndLog } from '../executors/index.js';
@@ -363,30 +366,62 @@ async function persistPrUrl(
     throw new Error(`Plan ${planUuid ?? '(unknown)'} is missing a numeric ID`);
   }
 
+  let desiredPrUrls: string[] = [];
   // Other tim processes can hold the write lock for longer than busy_timeout.
   // The PR already exists at this point, so retry instead of losing the link.
-  await retryOnSqliteBusy(
-    async () => {
-      const { plan: freshPlan, planPath: freshPlanPath } = await resolvePlanByNumericId(
-        planId,
-        baseDir
+  try {
+    await retryOnSqliteBusy(
+      async () => {
+        const { plan: freshPlan, planPath: freshPlanPath } = await resolvePlanByNumericId(
+          planId,
+          baseDir
+        );
+
+        const actualPlanPath = freshPlanPath ?? planPath;
+        desiredPrUrls = [...new Set([...(freshPlan.pullRequest ?? []), prUrl])];
+        const updatedPlan: PlanSchema = {
+          ...freshPlan,
+          pullRequest: desiredPrUrls,
+        };
+        if (actualPlanPath) {
+          await writePlanFile(actualPlanPath, updatedPlan, { cwdForIdentity: baseDir });
+        }
+      },
+      { label: `persist PR URL for plan ${planId}` }
+    );
+  } catch (err) {
+    const db = getDatabase();
+    if (
+      getPlanServer(db) &&
+      (err instanceof PlanServerUnavailableError || err instanceof PlanServerRefusedError)
+    ) {
+      warn(
+        `The PR was created, but tim could not save its plan link. Run tim pr link ${planId} ${prUrl} after the server is available.`
       );
+      return;
+    }
+    throw err;
+  }
 
-      const actualPlanPath = freshPlanPath ?? planPath;
-      const nextPullRequests = [...new Set([...(freshPlan.pullRequest ?? []), prUrl])];
-      const updatedPlan: PlanSchema = {
-        ...freshPlan,
-        pullRequest: nextPullRequests,
-      };
-      if (actualPlanPath) {
-        await writePlanFile(actualPlanPath, updatedPlan, { cwdForIdentity: baseDir });
-      }
-
-      const db = getDatabase();
-      await syncPlanPrLinks(db, planUuid, nextPullRequests);
-    },
-    { label: `persist PR URL for plan ${planId}` }
-  );
+  const db = getDatabase();
+  try {
+    if (getPlanServer(db)) {
+      await savePlanPrLinks(db, planUuid, { link: [{ prUrl, source: 'explicit' }], unlink: [] });
+    } else {
+      await syncPlanPrLinks(db, planUuid, desiredPrUrls);
+    }
+  } catch (err) {
+    if (
+      getPlanServer(db) &&
+      (err instanceof PlanServerUnavailableError || err instanceof PlanServerRefusedError)
+    ) {
+      warn(
+        `The PR was created, but tim could not link ${prUrl} on the server. Run tim pr link ${planId} ${prUrl} to link it.`
+      );
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function detectAndStorePrUrl(

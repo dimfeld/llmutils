@@ -341,7 +341,7 @@ Project-wide PR data is managed via remote functions in `src/lib/remote/project_
 
 PR data is automatically pushed to connected browsers via `pr:updated` SSE events, eliminating the need for manual refresh in most cases.
 
-**Server-side flow**: After webhook ingestion (both periodic polling and manual refresh), `emitPrUpdatesForIngestResult()` from `src/lib/server/pr_event_utils.ts` derives affected project IDs from PR URLs (via `getProjectIdsForPrUrls()`, which parses owner/repo, constructs repository IDs, and queries the project table) and calls `sessionManager.emitPrUpdate(prUrls, projectIds)`. The emission is guarded by `eventEmitter.listenerCount('pr:updated')` to skip DB lookups when no SSE clients are connected. SSE emission failures are logged with `console.warn` but don't fail the parent operation.
+**Server-side flow**: After webhook ingestion (both periodic polling and manual refresh), `emitPrUpdatesForIngestResult()` from `src/lib/server/pr_event_utils.ts` derives affected project IDs from PR URLs (via `getProjectIdsForPrUrls()`, which parses owner/repo, constructs repository IDs, and queries the project table) and calls `sessionManager.emitPrUpdate(prUrls, projectIds)`. The emission is guarded by `eventEmitter.listenerCount('pr:updated')` to skip DB lookups when no SSE clients are connected. SSE emission failures are logged with `console.warn` but don't fail the parent operation. The server also emits the event when a remote host changes [PR links or fix items](runner.md#pr-links-and-fix-items).
 
 **Client-side handling**: Components subscribe via `useSessionManager().onEvent()` in `onMount` and check for relevant overlap:
 

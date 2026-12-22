@@ -1,7 +1,7 @@
 import { getGitRepository, getUsingJj } from '../../common/git.js';
 import { fetchOpenPullRequests, type OpenPullRequest } from '../../common/github/pull_requests.js';
 import { refreshPrStatus } from '../../common/github/pr_status_service.js';
-import { boldMarkdownHeaders, log } from '../../logging.js';
+import { boldMarkdownHeaders, log, warn } from '../../logging.js';
 import {
   buildPrBodyPublishingGuidance,
   buildPrBodySectionGuidance,
@@ -10,7 +10,10 @@ import {
 import { normalizeBranchPrefix } from '../commands/branch.js';
 import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
-import { getPrStatusByUrl, linkPlanToPrs } from '../db/pr_status.js';
+import { getPrStatusByUrl } from '../db/pr_status.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { PlanServerRefusedError, PlanServerUnavailableError } from '../plan_server/client.js';
+import { savePlanPrLinks } from '../results/pr_state.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import {
   buildExecutorAndLog,
@@ -198,6 +201,7 @@ export function findStackPullRequests(
 /** Associate the PRs of the split with the plan. Returns their URLs, the original PR first. */
 async function linkStackPullRequests(options: {
   planUuid: string | undefined;
+  planId: number | undefined;
   mainPrUrl: string;
   baseDir: string;
   baseBranch: string;
@@ -235,9 +239,30 @@ async function linkStackPullRequests(options: {
     prStatusIds.push(detail.status.id);
   }
 
-  linkPlanToPrs(db, options.planUuid, prStatusIds, 'auto');
-  log(`Associated ${prStatusIds.length} stacked pull requests with plan ${options.planUuid}.`);
-  return stackPullRequests.map((pullRequest) => pullRequest.html_url);
+  const prUrls = stackPullRequests.map((pullRequest) => pullRequest.html_url);
+  let linked = true;
+  try {
+    await savePlanPrLinks(db, options.planUuid, {
+      link: prUrls.map((prUrl) => ({ prUrl, source: 'auto' })),
+      unlink: [],
+    });
+  } catch (err) {
+    if (
+      getPlanServer(db) &&
+      (err instanceof PlanServerUnavailableError || err instanceof PlanServerRefusedError)
+    ) {
+      linked = false;
+      warn(
+        `The split PRs were created, but tim could not link them on the server. Run these commands after the server is available:\n${prUrls.map((prUrl) => `tim pr link ${options.planId ?? '<plan>'} ${prUrl}`).join('\n')}`
+      );
+    } else {
+      throw err;
+    }
+  }
+  if (linked) {
+    log(`Associated ${prStatusIds.length} stacked pull requests with plan ${options.planUuid}.`);
+  }
+  return prUrls;
 }
 
 export async function runPrStacking(options: RunPrStackingOptions): Promise<PrStackingResult> {
@@ -343,6 +368,7 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
   });
   const splitPrUrls = await linkStackPullRequests({
     planUuid: options.plan.uuid,
+    planId: options.plan.id,
     mainPrUrl: options.mainPrUrl,
     baseDir: options.baseDir,
     baseBranch,

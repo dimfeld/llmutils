@@ -4,10 +4,17 @@ import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
+import { openDatabase } from '../db/database.js';
+import { getOrCreateProject } from '../db/project.js';
+import { listPrFixItems, storePrFixItems } from '../db/pr_fix_item.js';
+import { nonSyncedUpsertPlan } from '../db/plan.js';
+import { addFixturePr, fixtureDecision, fixturePrUrl } from '../shepherd_bot/test_fixtures.js';
 import type { PrStatusDetail } from '../db/pr_status.js';
 import {
   checkoutPrBranch,
   gatherPrContext,
+  resolvePrUrl,
   type BranchCheckoutDependencies,
   type PrContextGatheringDependencies,
 } from './pr_context_gathering.js';
@@ -130,6 +137,43 @@ describe('gatherPrContext', () => {
     await expect(gatherPrContext({ db: {} as Database, plan: 22 }, deps)).rejects.toThrow(
       'has no linked pull requests'
     );
+  });
+
+  test('refreshes PR state named by the stored pull_request field', async () => {
+    const db = openDatabase(':memory:');
+    const server = new PlanServerFixture();
+    const prUrl = fixturePrUrl(123);
+    const planUuid = '44444444-4444-4444-8444-444444444444';
+    try {
+      const project = getOrCreateProject(db, 'github.com__example__repo', { origin: 'created' });
+      nonSyncedUpsertPlan(db, project.id, { uuid: planUuid, planId: 22, title: 'PR context plan' });
+      addFixturePr(db, 123);
+      await server.adoptLocalData(db);
+      addFixturePr(server.db, 123);
+      storePrFixItems(server.db, prUrl, [
+        fixtureDecision('server-thread', { title: 'Stored server decision' }),
+      ]);
+
+      const deps = makeDeps({
+        resolvePlanByNumericId: vi.fn(async () => ({
+          plan: {
+            id: 22,
+            uuid: planUuid,
+            pullRequest: [prUrl],
+          } as any,
+          planPath: null,
+        })),
+        getPrStatusForPlan: vi.fn(() => [makeDetail({ pr_url: prUrl })]),
+      });
+      const resolved = await resolvePrUrl({ db, plan: 22 }, deps);
+
+      expect(resolved).toBe(prUrl);
+      expect(server.requests).toContain('pr-state');
+      expect(listPrFixItems(db, prUrl)).toMatchObject([{ title: 'Stored server decision' }]);
+    } finally {
+      server.close();
+      db.close(false);
+    }
   });
 
   test('throws on invalid PR URL', async () => {

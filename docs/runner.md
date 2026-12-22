@@ -497,6 +497,9 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `proof-state`          | `apiVersion`, `planUuid`                                                                                                        | The newest proof run, all run times, and all manual checks of the plan. See [Results of a remote host](#results-of-a-remote-host).              |
 | `review-list`          | `apiVersion`, `target`, `selection`                                                                                             | `result`: one review guide with its issues and the paths of its changed files. See [Review guides of the server](#review-guides-of-the-server). |
 | `review-issue-resolve` | `apiVersion`, `issueId`, `resolved`, `target?`                                                                                  | `issue`: the new state of the issue. See [Review guides of the server](#review-guides-of-the-server).                                           |
+| `plan-pr-links`        | `apiVersion`, `planUuid`, `link`, `unlink`                                                                                      | Only `ok`. Adds links and removes explicit links. See [PR links and fix items](#pr-links-and-fix-items).                                        |
+| `pr-state`             | `apiVersion`, `prUrls`, `planUuids`                                                                                             | `prs`: links and fix items for these PRs and their cached open stacks.                                                                          |
+| `pr-fix-items-write`   | `apiVersion`, `prUrl`, `items`, `updateItems`, `jobUuid?`                                                                       | Only `ok`. Replaces items by source, or updates the named items.                                                                                |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
@@ -643,6 +646,22 @@ The review guide commands of a remote host use two actions. See [Results of a re
 
 `src/tim/review_guides/lookup.ts` has the lookup and the rules. The commands on a machine without a plan server use the same module, so the messages are the same.
 
+### PR links and fix items
+
+The server owns `plan_pr` and `pr_fix_item`. The PR status tables stay as local caches of GitHub. A host uses three actions:
+
+- `plan-pr-links` adds links with source `explicit` or `auto`, and removes only explicit links. Before the transaction, the server gets each PR that is not in its cache from GitHub. If GitHub is not available, the action returns 503 and changes no links. A repeated link request is harmless. The action sends a PR update event after it writes.
+- `pr-state` starts with the requested PR URLs and plans, then adds their open stacks from the server cache. It does not contact GitHub. Each result has the plan UUIDs and link sources, and the fix items without a machine-local job ID.
+- `pr-fix-items-write` stores the checked items. It finds the server job by UUID, or stores no job when that job has not arrived yet. If PR or thread data is missing, the server tries to refresh it. A refresh failure gives a warning in the server log, but does not discard the items.
+
+The host sends link writes before it changes its local junction rows. `tim pr link` and `tim pr unlink` stop with an error when the write fails. When PR creation or stack splitting cannot write its links, the PRs remain on GitHub and tim warns with one `tim pr link <plan-id> <url>` command for each PR. `tim pr status` sends only explicit links missing from its local database, and only warns when this fails. These writes do not use the [list of pending results](#results-of-a-remote-host), because the server and other hosts can change the same data. Thus tim does not send a failed write later.
+
+Before `tim pr status`, `tim pr fix`, `tim pr fix-ci`, `tim pr decide`, `tim pr rebase`, `tim pr review-guide`, `tim pr record-fix-items`, and `tim autoreview` reads links, decisions, or stack data, a host gets the server state with `refreshPrState()` in `src/tim/results/pr_state.ts`. A new PR command that reads this data must do the same. The host gets each PR that is not in its cache from GitHub, and then replaces the local links and fix items of each PR. If GitHub fails for a PR, tim warns and copies only its fix items. A link to a plan that is not in the host copy is skipped. If the server is not available, tim warns once and uses the local data. If the server refuses the request, the command stops.
+
+**For the PRs that it copies, the host deletes links and fix items that the server does not have.** This includes data that the host recorded before it shared this data with the server, because that data is never sent. Run `tim pr link` again for a link that you still need.
+
+`tim pr record-fix-items` validates items on the host, sends them to the server, and writes them locally only after the server confirms the write. If the write fails, the command says no items were recorded on the host and that the same command can be run again. After a timeout, the server can already have the items; a second run is safe. When two sessions record items for the same source, the last write wins. Link and fix item writes use up to 60 seconds per attempt and 90 seconds in total. Without a plan server, links and items use the local database as before.
+
 ## Plan data on a remote host
 
 A machine with a complete [runner config](#configure-the-runner) (`serverUrl`, `hostId`, and `token`) is a **remote host**. There is no separate setting. `tim runner` does not have to run. On a remote host, the plan data in the local database is a **copy** of the data of the server:
@@ -746,7 +765,7 @@ The jobs, the review guides, and the proof results of a [remote host](#plan-data
 | While `tim runner` runs: at each connection, and every 30 seconds         | In the background, after the check for dead jobs                                                                |
 | `tim runner refresh`                                                      | The command waits for one attempt                                                                               |
 
-**When the server is not available,** the results stay on the host. At the end of a recorded command or a review guide, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits have no offline queue.
+**When the server is not available,** the results stay on the host. At the end of a recorded command or a review guide, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits, [PR links, and fix items](#pr-links-and-fix-items) have no offline queue.
 
 **Proof runs.** tim queues each change of a proof result, and sends it at the times in the table and before each read of the proof state. A new proof result does not start a send. Runs from before tim had this function are not sent, unless a fix loop changes their result later. Only the web interface writes manual checks, and a host never sends them. The evidence files are not result records and are not queued. See [Proof Generation](proof-generation.md#on-a-remote-host).
 
@@ -909,6 +928,7 @@ sudo loginctl enable-linger "$USER"
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
 - Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`; command start, background refresh, and `refreshBeforeRead()`: `src/tim/plan_server/activation.ts`
 - Results of a remote host: `src/tim/results/pending.ts` (the list), `src/tim/results/send.ts` (the send), `src/tim/results/proof_state.ts` (the proof state of the server), `src/lib/server/runner_result_api.ts` (server), `storeRemoteJob()` in `src/tim/db/job.ts`, `src/tim/results/review_record.ts` (the record of a review); review guides of the server: `src/tim/review_guides/lookup.ts` (lookup and rules, for the server and the commands), `src/tim/review_guides/source.ts` (server or local data for the commands)
+- PR links and fix items: `src/tim/results/pr_state.ts` (host), `src/lib/server/runner_pr_api.ts` (server)
 - Artifact files of the runner HTTP API: `src/lib/server/runner_artifact_api.ts` (server), `uploadArtifact()` and `downloadArtifact()` in `src/tim/plan_server/client.ts` (client), `src/tim/artifacts/service.ts` (upload before an attach, `ensureArtifactFile()`), `src/tim/artifacts/storage.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

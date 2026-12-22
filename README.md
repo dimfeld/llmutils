@@ -754,6 +754,8 @@ The **Active** tab is the fastest place to work once a project is set up. It sur
 
 `tim` can cache PR status, show CI/review state in the web UI, and help process review feedback.
 
+On a [remote host](docs/runner.md#plan-data-on-a-remote-host), PR links and recorded fix decisions are shared with the server. Thus a fix session on a host does not handle feedback again that a session on the server handled, and `tim pr decide` also shows the decisions from the server. If the server is not available when tim creates or splits a PR, the PR stays on GitHub, and tim shows the `tim pr link` commands to run later. See [PR links and fix items](docs/runner.md#pr-links-and-fix-items).
+
 Before `tim pr create` or the `tim agent` auto-create step makes a new PR, tim squashes the plan branch into one commit. Uncommitted changes go into that commit. The commit message is the plan title, followed by a list of the original commit subjects. If the branch is already on `origin`, tim pushes the squashed commit with a force-with-lease push. Tim does not squash when a PR already exists for the branch, because reviewers use the commit history after that. Tim also does not squash when the branch has fewer than two commits, when its history contains merges, when the workspace is not on the plan branch, or when the base plan branch is gone from `origin` (usually because its PR merged, so the branch can still contain its commits). If the squash fails, tim restores the branch and creates the PR with the original commits.
 
 Useful web actions:

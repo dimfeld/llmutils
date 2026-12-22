@@ -33,6 +33,7 @@ import {
 } from './review_workflow.js';
 export { buildReviewGuideDiffCatalog, expandReviewGuideDiffReferences } from './review_workflow.js';
 import { getPlanServer } from '../plan_server/mode.js';
+import { refreshPrState } from '../results/pr_state.js';
 import type { ReviewGuideIssue } from '../review_guides/lookup.js';
 import { getReviewGuide } from '../review_guides/source.js';
 import { sendResultsInBackground } from '../results/send.js';
@@ -343,6 +344,7 @@ export async function handleReviewGuideCommand(
           plan: options.plan,
           cwd: baseDir,
         });
+        await refreshPrState(db, { prUrls: [prContext.prUrl], planUuids: [] });
         updateReviewGuideSessionInfo(db, prContext);
 
         const { projectId, repoRoot } = await resolveProjectContextForRepo(db, baseDir, {
