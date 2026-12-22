@@ -5,13 +5,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { MAX_ARTIFACT_BYTES } from './constants.js';
-import { ArtifactTooLargeError } from './errors.js';
+import { listFiles } from '../../lib/test-utils/artifact_server.js';
+import { openDatabase } from '../db/database.js';
+import { ArtifactTooLargeError, ArtifactVerificationError } from './errors.js';
 import {
   artifactFileExists,
   getArtifactsRoot,
   removeArtifactFile,
   resolveArtifactPath,
+  setArtifactsRootForTesting,
   storeArtifactFile,
+  writeVerifiedArtifactFile,
 } from './storage.js';
 
 describe('artifact storage', () => {
@@ -152,6 +156,84 @@ describe('artifact storage', () => {
     await fs.writeFile(jsonPath, '{"key":"value"}');
     const stored = await storeArtifactFile(jsonPath, 'project-uuid', 'plan-uuid', 'json-uuid');
     expect(stored.mimeType).toBe('application/json');
+  });
+
+  test('the filename of the artifact gives the extension, and the source gives the MIME type', async () => {
+    const sourcePath = path.join(sourceDir, 'photo.png');
+    await fs.writeFile(sourcePath, 'image');
+    const stored = await storeArtifactFile(sourcePath, 'project', 'plan', 'uuid', 'run-1/data.TXT');
+    expect(stored.storagePath).toBe(resolveArtifactPath('project', 'plan', 'uuid', '.txt'));
+    expect(stored.mimeType).toBe('image/png');
+    await expect(fs.readFile(stored.storagePath, 'utf8')).resolves.toBe('image');
+  });
+
+  test('a database can have its own root', async () => {
+    const [first, second, normal] = [1, 2, 3].map(() => openDatabase(':memory:'));
+    setArtifactsRootForTesting(first, path.join(tempDir, 'first'));
+    setArtifactsRootForTesting(second, path.join(tempDir, 'second'));
+    expect(getArtifactsRoot(normal)).toBe(getArtifactsRoot());
+
+    const sourcePath = path.join(sourceDir, 'notes.txt');
+    await fs.writeFile(sourcePath, 'notes');
+    const stored = await storeArtifactFile(sourcePath, 'project', 'plan', 'uuid', undefined, first);
+    expect(stored.storagePath).toBe(path.join(tempDir, 'first', 'project', 'plan', 'uuid.txt'));
+    expect(await listFiles(getArtifactsRoot(first))).toEqual([stored.storagePath]);
+    expect(await listFiles(getArtifactsRoot(second))).toEqual([]);
+    expect(await listFiles(getArtifactsRoot())).toEqual([]);
+    for (const db of [first, second, normal]) db.close(false);
+  });
+
+  describe('writeVerifiedArtifactFile', () => {
+    const content = 'transferred content';
+    const expected = {
+      size: content.length,
+      sha256: createHash('sha256').update(content).digest('hex'),
+    };
+    let storagePath: string;
+
+    beforeEach(() => {
+      storagePath = path.join(tempDir, 'stored', 'plan', 'file.txt');
+    });
+
+    function streamOf(...chunks: Array<string | Error>): ReadableStream<Uint8Array> {
+      return new ReadableStream({
+        pull(controller): void {
+          const chunk = chunks.shift();
+          if (chunk === undefined) controller.close();
+          else if (chunk instanceof Error) controller.error(chunk);
+          else controller.enqueue(new TextEncoder().encode(chunk));
+        },
+      });
+    }
+
+    test('writes a correct stream, and replaces an existing file', async () => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await writeVerifiedArtifactFile(
+          streamOf(content.slice(0, 5), content.slice(5)),
+          storagePath,
+          expected
+        );
+        await expect(fs.readFile(storagePath, 'utf8')).resolves.toBe(content);
+      }
+      expect(await listFiles(path.dirname(storagePath))).toEqual([storagePath]);
+    });
+
+    test.each([
+      ['too many bytes', [content, ' and more'], ArtifactVerificationError],
+      ['too few bytes', ['transferred'], ArtifactVerificationError],
+      ['a wrong hash', [content.toUpperCase()], ArtifactVerificationError],
+      ['an error of the stream', ['transferred', new Error('Connection lost')], /Connection lost/],
+    ])('%s leaves no new file and keeps an existing file', async (_name, chunks, error) => {
+      const write = (): Promise<void> =>
+        writeVerifiedArtifactFile(streamOf(...chunks), storagePath, expected);
+      await expect(write()).rejects.toThrow(error);
+      expect(await listFiles(path.dirname(storagePath))).toEqual([]);
+
+      await fs.writeFile(storagePath, 'existing');
+      await expect(write()).rejects.toThrow(error);
+      expect(await listFiles(path.dirname(storagePath))).toEqual([storagePath]);
+      await expect(fs.readFile(storagePath, 'utf8')).resolves.toBe('existing');
+    });
   });
 
   test('throws when source file does not exist', async () => {

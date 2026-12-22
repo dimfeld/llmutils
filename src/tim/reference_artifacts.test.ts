@@ -1,14 +1,18 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { ArtifactTestServer } from '../lib/test-utils/artifact_server.js';
+import { runWithLogger } from '../logging.js';
+import { ConsoleAdapter } from '../logging/console.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
-import { getOrCreateProjectForIdentity } from './db/project.js';
+import { getOrCreateProjectForIdentity, getProject } from './db/project.js';
 import { closeDatabaseForTesting, getDatabase } from './db/database.js';
 import { addArtifact, addArtifactByPlanUuid, softDeleteArtifact } from './artifacts/service.js';
 import { buildReferenceArtifactMessage } from './artifacts/reference.js';
 import { createZip } from './artifacts/zip.js';
+import { refreshPlanData } from './plan_server/refresh.js';
 import { writePlanToDb } from './plans.js';
 import {
   collectReferenceArtifacts,
@@ -207,6 +211,47 @@ describe('reference_artifacts', () => {
     // Materializing should not throw even though a missing artifact was filtered out upstream.
     const result = await materializeReferenceArtifacts(repoRoot, 1, artifacts);
     expect(result.artifactPaths).toEqual([path.join(REFERENCE_ARTIFACTS_DIR, '1', 'present.md')]);
+  });
+
+  test('a remote host downloads the files, and a stopped server skips only the other files', async () => {
+    const parent = await makePlan(1);
+    await makePlan(2, { parent: 1 });
+    const db = getDatabase();
+    const { uuid: projectUuid } = getProject(db, repositoryId)!;
+    const server = new ArtifactTestServer(tempDir);
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const materialize = (): Promise<{ artifactPaths: string[] }> =>
+      runWithLogger(new ConsoleAdapter(), () =>
+        materializeReferenceArtifactsForPlan(repoRoot, 2, { repositoryId })
+      );
+    const addOnServer = async (filename: string, content: string): Promise<void> => {
+      await server.addArtifact(
+        parent.uuid,
+        filename,
+        content,
+        buildReferenceArtifactMessage(undefined)
+      );
+      await refreshPlanData(db, { projects: [{ projectUuid }] });
+    };
+    const specPath = path.join(REFERENCE_ARTIFACTS_DIR, '2', 'spec.md');
+    try {
+      server.copyProjectFrom(db, projectUuid);
+      await server.connect(db, projectUuid);
+      await addOnServer('spec.md', 'spec of the server');
+      expect((await materialize()).artifactPaths).toEqual([specPath]);
+      expect(await fs.readFile(path.join(repoRoot, specPath), 'utf8')).toBe('spec of the server');
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      await addOnServer('design.md', 'design');
+      server.runner.stop();
+      expect((await materialize()).artifactPaths).toEqual([specPath]);
+      expect(await fs.readFile(path.join(repoRoot, specPath), 'utf8')).toBe('spec of the server');
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0][0]).toContain('design.md');
+    } finally {
+      consoleWarn.mockRestore();
+      server.stop();
+    }
   });
 
   test('materializes artifacts into the deterministic per-plan directory', async () => {

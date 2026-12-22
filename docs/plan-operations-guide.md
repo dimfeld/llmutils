@@ -12,7 +12,7 @@ The code is in `src/tim/sync/`, and many names contain `sync`. The names are old
 
 ### Remote Mode
 
-A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. The places with [direct SQL](#permitted-direct-sql) and the artifact purge look at it too. No normal command attaches a client yet.
+A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. The places with [direct SQL](#permitted-direct-sql) and the artifact service look at it too. No normal command attaches a client yet.
 
 `sendPlanWrite()` in `src/tim/plan_server/write.ts` does these steps:
 
@@ -30,7 +30,8 @@ Rules for the remote mode:
 - A `precondition` is a function and cannot go to the server. `commit()` refuses it before the first request.
 - The apply options (`skipUpdatedAt`, `sourceCreatedAt`, `sourceUpdatedAt`) are not in the envelope. The request contains them. Add a new option to `planWriteRequestSchema`.
 - The operations use the base text and the base revisions of the copy. The server compares them with its own data, so the conflict rules are the same.
-- The server refuses `project.delete`, `plan_artifact.attach`, and each write to a project that it does not have.
+- The server refuses `project.delete`, and each write to a project that it does not have.
+- The server refuses a new `plan_artifact.attach` when it does not have a file of the same size. The artifact service uploads the file before the write. See [Artifact files](runner.md#artifact-files).
 - Machine-local data, such as `base_commit`, does not go to the server.
 - Each merge of a response clears the stored project version of the copy. See `clearPlanCopyVersion()`.
 

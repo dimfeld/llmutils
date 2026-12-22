@@ -49,6 +49,7 @@ describe('tim artifact add command', () => {
       projectUuid: context.projectUuid,
       message: 'tim-proof:run log',
       fileExists: null,
+      fileLocation: null,
     });
     expect(payload.uuid).toEqual(expect.any(String));
     expect(payload.sha256).toEqual(expect.any(String));

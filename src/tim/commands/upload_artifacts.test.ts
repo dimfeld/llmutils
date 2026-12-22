@@ -4,12 +4,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import { ArtifactTestServer } from '../../lib/test-utils/artifact_server.js';
 import { buildServer } from '../../media-host/server.js';
 import type { MediaHostConfig } from '../../media-host/server.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { insertArtifact } from '../db/artifact.js';
+import { getPlanByUuid } from '../db/plan.js';
+import { PlanServerUnavailableError } from '../plan_server/client.js';
+import { refreshPlanData } from '../plan_server/refresh.js';
 import { writePlanToDb } from '../plans.js';
+import { getProjectUuidForId } from '../sync/write_router.js';
 import { handleUploadArtifactsCommand } from './upload_artifacts.js';
 import {
   findPullRequestCommentByMarker,
@@ -59,7 +64,8 @@ vi.mock('../configLoader.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../headless.js', () => ({
+vi.mock('../headless.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../headless.js')>()),
   runWithHeadlessAdapterIfEnabled: vi.fn(async (options: { callback: () => Promise<void> }) =>
     options.callback()
   ),
@@ -399,6 +405,39 @@ describe('handleUploadArtifactsCommand', () => {
     expect(body).toContain('log.txt');
     // update NOT called
     expect(mockUpdatePullRequestComment).not.toHaveBeenCalled();
+  });
+
+  test('a remote host downloads the files of the server before it publishes them', async () => {
+    const db = getDatabase();
+    const projectUuid = getProjectUuidForId(db, getPlanByUuid(db, PLAN_UUID)!.project_id);
+    // The tests of this file use one database, so it has the artifacts of earlier tests.
+    db.run('DELETE FROM plan_artifact');
+    const artifactServer = new ArtifactTestServer(tempDir);
+    try {
+      artifactServer.copyProjectFrom(db, projectUuid);
+      await artifactServer.connect(db, projectUuid);
+      await artifactServer.addArtifact(PLAN_UUID, 'report.md', 'The report of the server');
+      await artifactServer.addArtifact(PLAN_UUID, 'log.txt', 'log content');
+      await refreshPlanData(db, { projects: [{ projectUuid }] });
+
+      await handleUploadArtifactsCommand(PLAN_ID, {}, makeRootCommand());
+      expect(artifactServer.transfers).toEqual(['GET', 'GET']);
+      const body = mockPostPullRequestComment.mock.calls[0][3];
+      expect(body).toContain('The report of the server');
+      const url = body.match(/https?:\/\/[^)\s]*log\.txt[^)\s]*/)![0];
+      expect(await (await fetch(url)).text()).toBe('log content');
+
+      // A comment without the new file would be misleading.
+      await artifactServer.addArtifact(PLAN_UUID, 'new.txt', 'new content');
+      await refreshPlanData(db, { projects: [{ projectUuid }] });
+      artifactServer.runner.stop();
+      await expect(handleUploadArtifactsCommand(PLAN_ID, {}, makeRootCommand())).rejects.toThrow(
+        PlanServerUnavailableError
+      );
+      expect(mockPostPullRequestComment).toHaveBeenCalledTimes(1);
+    } finally {
+      artifactServer.stop();
+    }
   });
 
   test('uploads image artifacts to Linear and comments on linked Linear issues', async () => {

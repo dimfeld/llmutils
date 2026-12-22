@@ -95,6 +95,7 @@ Or for a single mock defined across the entire test file, use `afterAll(() => mo
 - **Testing shutdown/signal handlers**: When testing code that calls `process.exit()`, spy on and mock `process.exit` to prevent the test process from actually exiting. Restore the original in `afterEach`.
 - **`mockImplementation()` is persistent across tests**: Unlike `mockReturnValueOnce()`, `mockImplementation()` persists for all subsequent calls within and across tests in the same file. Use `mockImplementationOnce()` when the mock should only apply to the current test, or explicitly restore/reset in `afterEach`.
 - **`vi.spyOn` queues leak across tests**: `mockImplementationOnce`/`mockReturnValueOnce` queued on a spy survive into the next test unless cleared. When using `vi.spyOn` across multiple tests in the same file, call `vi.restoreAllMocks()` in `afterEach` — otherwise a previous test's queued one-shot can fire in an unrelated test and cause confusing failures.
+- **Give the server and a remote host different artifact directories**: In a test, both are in one process and use the same data directory, so a missing file transfer does not cause a failure. Use `ArtifactTestServer` from `src/lib/test-utils/artifact_server.ts`, which has its own database and storage directory. For another database handle, use `setArtifactsRootForTesting(db, root)`. Do not change `XDG_DATA_HOME` during a test, because the server and the host run at the same time.
 
 ### JJ Test Repositories
 

@@ -1,4 +1,8 @@
 import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as net from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
@@ -14,7 +18,9 @@ import {
   createPlanServerClient,
   PlanServerRefusedError,
   PlanServerUnavailableError,
+  type ArtifactFileDownload,
   type PlanServerClient,
+  type PlanServerTransferRetry,
   type PlanServerWriteRetry,
 } from './client.js';
 import { attachPlanServer, getPlanServer } from './mode.js';
@@ -367,6 +373,101 @@ describe('createPlanServerClient', () => {
     expect(message).toContain(`Cannot reach the tim server at ${client.serverUrl}`);
     expect(message).toMatch(/tim got no ID for the new plan, so it did not create the plan\.$/);
     expect(message).not.toContain('can have saved');
+  });
+
+  describe('artifact files', () => {
+    const CONTENT = 'content';
+    let directory: string;
+    let artifact: ArtifactFileDownload;
+    let listener: net.Server | undefined;
+    let connections: number;
+
+    beforeEach(async () => {
+      directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-artifact-client-test-'));
+      connections = 0;
+      artifact = {
+        uuid: UNKNOWN,
+        size: CONTENT.length,
+        sha256: new Bun.CryptoHasher('sha256').update(CONTENT).digest('hex'),
+        storagePath: path.join(directory, 'file.txt'),
+      };
+    });
+
+    afterEach(async () => {
+      listener?.close();
+      listener = undefined;
+      await fs.rm(directory, { recursive: true, force: true });
+    });
+
+    /** A client of a server that sends only a part of the first file, and then calls `onStop`. */
+    async function createUnstableClient(
+      onStop: (socket: net.Socket) => void,
+      transferRetry: Partial<PlanServerTransferRetry>
+    ): Promise<PlanServerClient> {
+      listener = net.createServer((socket) => {
+        socket.on('error', () => undefined);
+        socket.once('data', () => {
+          connections += 1;
+          const head = `HTTP/1.1 200 OK\r\nContent-Length: ${CONTENT.length}\r\nConnection: close\r\n\r\n`;
+          if (connections > 1) {
+            socket.end(head + CONTENT);
+          } else {
+            socket.write(head + CONTENT.slice(0, 3), () => setTimeout(() => onStop(socket), 20));
+          }
+        });
+      });
+      await new Promise<void>((resolve) => listener!.listen(0, '127.0.0.1', resolve));
+      const { port } = listener.address() as net.AddressInfo;
+      return createPlanServerClient(
+        { serverUrl: `ws://127.0.0.1:${port}`, hostId: 'laptop', token },
+        fetch,
+        { transferRetry }
+      );
+    }
+
+    test.each([
+      ['closes the connection', (socket: net.Socket): unknown => socket.end()],
+      ['resets the connection', (socket: net.Socket): unknown => socket.resetAndDestroy()],
+      ['stops sending', (): void => undefined],
+    ])('tries a download again when the server %s', async (_name, onStop) => {
+      const client = await createUnstableClient(onStop, { timeoutMs: 500, retryDelaysMs: [10] });
+      expect(await client.downloadArtifact(artifact)).toBe(true);
+      expect(connections).toBe(2);
+      expect(await fs.readdir(directory)).toEqual(['file.txt']);
+      expect(await fs.readFile(artifact.storagePath, 'utf8')).toBe(CONTENT);
+    });
+
+    test('starts no new attempt after the total limit, but does not cut an attempt', async () => {
+      const client = await createUnstableClient(() => undefined, {
+        totalMs: 100,
+        timeoutMs: 300,
+        retryDelaysMs: [10],
+      });
+      const start = performance.now();
+      const err = await client.downloadArtifact(artifact).catch((error: unknown) => error as Error);
+      expect(performance.now() - start).toBeGreaterThan(250);
+      expect(err).toBeInstanceOf(PlanServerUnavailableError);
+      expect((err as Error).message).toContain(client.serverUrl);
+      expect(connections).toBe(1);
+      expect(await fs.readdir(directory)).toEqual([]);
+    });
+
+    test('a refusal names the server, and does not contain the token', async () => {
+      revokeHost(db, 'laptop');
+      let requests = 0;
+      const client = createClient((url, init) => {
+        requests += 1;
+        expect(url).not.toContain(token);
+        return fetch(url, init);
+      });
+      const err = await client.downloadArtifact(artifact).catch((error: unknown) => error as Error);
+      expect(err).toMatchObject({ name: 'PlanServerRefusedError', status: 403 });
+      const { message } = err as Error;
+      expect(message).toContain(client.serverUrl);
+      expect(message).toContain('was revoked');
+      expect(message).not.toContain(token);
+      expect(requests).toBe(1);
+    });
   });
 
   test('an attached client belongs to one database handle', () => {

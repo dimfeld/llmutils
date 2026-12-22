@@ -33,6 +33,16 @@ Reject absolute candidates first (`path.isAbsolute`) so the relative check only 
 
 Even after `realpath` validation on the directory root, an in-workspace symlink can still let a "clear directory" operation escape into unintended files. If the operation is destructive, walk every component of the resolved path with `fs.lstat` and reject any symlink before recursing. `realpath` on the directory itself is not sufficient — the symlink may be a child created after validation.
 
+## IDs of a Request That Become a Path
+
+The runner API stores the files of artifacts (`src/lib/server/runner_artifact_api.ts`). The path of a new file is `<projectUuid>/<planUuid>/<artifactUuid><extension>`, and all four values come from the request. Use these rules for such code:
+
+- Validate each ID as a UUID before you make a path. Do this also when the ID must exist in the database.
+- Validate the extension as a part of **one** path segment: empty, or a dot and at most 100 bytes without a dot, `/`, `\`, or a control character. With a separator, the value `/../../x` would leave the storage directory. Do not permit only letters and digits, because `path.extname('notes.v1 final')` is `.v1 final`.
+- Do all checks before you make a directory or a file, and before you read the body.
+- Write to a temporary file in the target directory, check the size and the SHA-256, and then rename the file. `writeVerifiedArtifactFile()` in `src/tim/artifacts/storage.ts` does this.
+- For a download, take the path from the database row. The request gives only the UUID, and never a path.
+
 ## Denylists
 
 Path-segment denylists must be checked **case-insensitively** when the runtime might be on a case-insensitive filesystem (macOS default, Windows). `.tim/CONFIG` resolves to the real `.tim/config` on those filesystems, so a strict-equality check like `segment === 'config'` is bypassed by a trivial typo. Lowercase both sides before comparing.

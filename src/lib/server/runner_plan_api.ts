@@ -6,6 +6,12 @@
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 
+import {
+  artifactFileSizeSync,
+  getArtifactExtension,
+  resolveArtifactPath,
+} from '$tim/artifacts/storage.js';
+import { getArtifactByUuid } from '$tim/db/artifact.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { listLocationsForHost } from '$tim/db/project_host_location.js';
 import {
@@ -44,6 +50,7 @@ import {
   type ProjectSettingSnapshot,
   type ProjectSnapshot,
 } from '$tim/sync/snapshots.js';
+import { hasSyncTombstone } from '$tim/sync/tombstones.js';
 import {
   assertValidBatchEnvelope,
   type SyncOperationEnvelope,
@@ -245,7 +252,6 @@ function projectNotFoundMessage(projectUuid: string): string {
 const REFUSED_OPERATIONS: Partial<Record<SyncOperationPayload['type'], string>> = {
   'project.delete':
     'A remote host cannot delete a project. Run `tim project delete` on the server.',
-  'plan_artifact.attach': 'This server cannot accept artifacts from a remote host yet.',
 };
 
 function rejectOperation(operation: SyncOperationEnvelope, message: string): never {
@@ -253,6 +259,37 @@ function rejectOperation(operation: SyncOperationEnvelope, message: string): nev
     operationUuid: operation.operationUuid,
     targetKey: operation.targetKey,
   });
+}
+
+/**
+ * Refuses a new artifact when its file is not in the storage directory. The upload already checked
+ * the SHA-256. The engine decides about an artifact that exists or was deleted, so that a repeated
+ * request gets its recorded result.
+ */
+function requireStoredArtifactFile(db: Database, operation: SyncOperationEnvelope): void {
+  const { op } = operation;
+  if (
+    op.type !== 'plan_artifact.attach' ||
+    getArtifactByUuid(db, op.artifactUuid) ||
+    hasSyncTombstone(db, 'plan_artifact', op.artifactUuid)
+  ) {
+    return;
+  }
+  const storagePath = resolveArtifactPath(
+    op.projectUuid,
+    op.planUuid,
+    op.artifactUuid,
+    getArtifactExtension(op.filename),
+    db
+  );
+  const storedSize = artifactFileSizeSync(storagePath);
+  if (storedSize === op.size) return;
+  rejectOperation(
+    operation,
+    storedSize === null
+      ? `The server does not have the file of the artifact ${op.filename}. Upload the file first.`
+      : `The file of the artifact ${op.filename} has ${storedSize} bytes on the server, and not ${op.size} bytes.`
+  );
 }
 
 /** The plans that an operation names as its target, its source, or its new plan. */
@@ -301,6 +338,7 @@ export function writePlanData(
       if (!project) {
         return rejectOperation(operations[0], projectNotFoundMessage(projectUuid));
       }
+      for (const operation of operations) requireStoredArtifactFile(db, operation);
       const before = loadPlanVersions(db, project.id);
       const { results } = applyBatch(db, batch, applyOptions);
       const after = loadPlanVersions(db, project.id);

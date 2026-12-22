@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { ArtifactTestServer } from '../../../lib/test-utils/artifact_server.js';
+import { refreshPlanData } from '../../plan_server/refresh.js';
 import { getDefaultConfig } from '../../configSchema.js';
 import { addArtifact, ArtifactNotFoundError } from '../../artifacts/service.js';
 import { handleArtifactShowCommand } from './show.js';
@@ -88,6 +90,50 @@ describe('tim artifact show command', () => {
     expect(output).toContain(artifact.uuid);
     expect(output).toContain('text.txt');
     expect(output).toContain('text/plain');
+  });
+
+  test('a remote host downloads the file, and shows the metadata when this fails', async () => {
+    const { db, projectUuid, tempDir } = context;
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const server = new ArtifactTestServer(tempDir);
+    const show = async (uuid: string): Promise<Record<string, unknown>> => {
+      consoleLog.mockClear();
+      await runWithConsoleLogger(() => handleArtifactShowCommand(uuid, { json: true }));
+      expect(consoleLog).toHaveBeenCalledTimes(1);
+      return JSON.parse(consoleLog.mock.calls[0][0] as string) as Record<string, unknown>;
+    };
+    try {
+      server.copyProjectFrom(db, projectUuid);
+      await server.connect(db, projectUuid);
+      const planUuid = '22222222-2222-4222-8222-222222222222';
+      const [first, second, lost] = [
+        await server.addArtifact(planUuid, 'first.txt', 'first'),
+        await server.addArtifact(planUuid, 'second.txt', 'second'),
+        await server.addArtifact(planUuid, 'lost.txt', 'lost'),
+      ];
+      await fs.rm(lost.storagePath);
+      await refreshPlanData(db, { projects: [{ projectUuid }] });
+
+      const shown = await show(first.uuid);
+      expect(shown).toMatchObject({ fileExists: true, fileLocation: 'local' });
+      expect(await fs.readFile(shown.storagePath as string, 'utf8')).toBe('first');
+      expect(await show(lost.uuid)).toMatchObject({ fileExists: false, fileLocation: 'missing' });
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      server.runner.stop();
+      expect(await show(second.uuid)).toMatchObject({
+        filename: 'second.txt',
+        fileExists: false,
+        fileLocation: 'server',
+      });
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      consoleLog.mockClear();
+      await runWithConsoleLogger(() => handleArtifactShowCommand(second.uuid, {}));
+      expect(consoleLog.mock.calls.flat()).toContain('File exists: no');
+    } finally {
+      consoleWarn.mockRestore();
+      server.stop();
+    }
   });
 
   test('throws ArtifactNotFoundError for unknown UUID', async () => {

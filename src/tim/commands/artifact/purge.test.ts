@@ -160,7 +160,7 @@ describe('tim artifact purge command', () => {
     expect(getArtifactByUuid(context.db, artifact.uuid)).toBeUndefined();
   });
 
-  test('orphan file scan skips recently modified files (60s safety filter)', async () => {
+  test('orphan file scan skips recently modified files (one hour safety window)', async () => {
     const sourcePath = path.join(context.sourceDir, 'source.txt');
     await fs.writeFile(sourcePath, 'source');
     const artifact = await addArtifact({
@@ -178,7 +178,7 @@ describe('tim artifact purge command', () => {
       '.txt'
     );
     await fs.writeFile(orphanPath, 'orphan');
-    // mtime is implicitly "now" — the safety filter (60s) should skip it
+    // mtime is implicitly "now" — the safety window of one hour should skip it
 
     await handleArtifactPurgeCommand({ olderThan: '0', includeActive: true, json: true });
 

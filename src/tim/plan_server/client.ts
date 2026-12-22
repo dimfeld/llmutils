@@ -3,10 +3,14 @@
 
 import type * as z from 'zod/v4';
 
+import { ArtifactVerificationError } from '../artifacts/errors.js';
+import { writeVerifiedArtifactFile } from '../artifacts/storage.js';
+import type { PlanArtifact } from '../artifacts/types.js';
 import type { CompleteRunnerConfig } from '../runner/config.js';
 import {
   postRunnerApi,
   REQUEST_TIMEOUT_MS,
+  runnerApiBaseUrl,
   runnerServerHttpUrl,
   unexpectedAnswerMessage,
   type FetchFunction,
@@ -15,6 +19,8 @@ import {
 import { runnerApiErrorSchema } from '../runner/server_api_schema.js';
 import { fromSyncWriteErrorData } from '../sync/errors.js';
 import {
+  ARTIFACT_ACTION_PREFIX,
+  ARTIFACT_UPLOAD_HEADERS,
   PLAN_API_VERSION,
   planManifestResponseSchema,
   planSnapshotsResponseSchema,
@@ -83,9 +89,27 @@ const DEFAULT_WRITE_RETRY: PlanServerWriteRetry = {
   retryDelaysMs: [500, 1000, 2000, 4000, 5000],
 };
 
+/** How the transfer of an artifact file tries again when the server is not available. */
+export interface PlanServerTransferRetry {
+  /** No new attempt starts after this time. An attempt that is in progress can continue. */
+  totalMs: number;
+  /** The time limit of one attempt, with the complete file. */
+  timeoutMs: number;
+  /** The wait before each new attempt. The last value repeats until the total limit. */
+  retryDelaysMs: number[];
+}
+
+const DEFAULT_TRANSFER_RETRY: PlanServerTransferRetry = {
+  totalMs: 30_000,
+  timeoutMs: 10 * 60_000,
+  retryDelaysMs: DEFAULT_WRITE_RETRY.retryDelaysMs,
+};
+
 export interface PlanServerClientOptions {
   /** Replaces values of the default write retry, for example in tests. */
   writeRetry?: Partial<PlanServerWriteRetry>;
+  /** Replaces values of the default retry of artifact files, for example in tests. */
+  transferRetry?: Partial<PlanServerTransferRetry>;
 }
 
 interface Answer<T> {
@@ -99,6 +123,16 @@ export interface PlanWriteAnswer {
   /** With more than one attempt, the response can be the recorded result of an earlier attempt. */
   attempts: number;
 }
+
+export interface ArtifactFileUpload extends Pick<
+  PlanArtifact,
+  'uuid' | 'projectUuid' | 'planUuid' | 'size' | 'sha256' | 'storagePath'
+> {
+  /** The extension of the filename of the artifact. The server uses it for its own path. */
+  extension: string;
+}
+
+export type ArtifactFileDownload = Pick<PlanArtifact, 'uuid' | 'size' | 'sha256' | 'storagePath'>;
 
 export interface PlanServerClient {
   /** The HTTP URL of the server, for messages. */
@@ -125,6 +159,16 @@ export interface PlanServerClient {
   reservePlanIds: (
     request: Omit<ReservePlanIdsRequest, 'apiVersion'>
   ) => Promise<ReservePlanIdsResponse>;
+  /**
+   * Sends the file of an artifact to the server, and tries again when the server is not available.
+   * Do this before the attach operation. A repeated upload replaces the file with the same content.
+   */
+  uploadArtifact: (upload: ArtifactFileUpload) => Promise<void>;
+  /**
+   * Gets the file of an artifact and puts it at `storagePath`. Returns false when the server does
+   * not have the file. Throws `ArtifactVerificationError` when the content is not correct.
+   */
+  downloadArtifact: (artifact: ArtifactFileDownload) => Promise<boolean>;
 }
 
 /** `fetch` errors are the cause of the error that `postRunnerApi()` throws. */
@@ -133,6 +177,15 @@ function wasNotSent(err: unknown): boolean {
     if (NOT_SENT_ERROR_CODES.includes((cause as { code?: unknown }).code as string)) return true;
   }
   return false;
+}
+
+/** The message of a refusal, or undefined when the answer is not from the runner API. */
+function parseRefusal(text: string): string | undefined {
+  try {
+    return runnerApiErrorSchema.safeParse(JSON.parse(text)).data?.error;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Adds the result of a failed write to the message of its last error. */
@@ -160,6 +213,35 @@ function describeReservationFailure(err: unknown, mayHaveBeenSaved: boolean): un
   );
 }
 
+/**
+ * Sends one attempt of a request, and a new attempt while the server is not available. `attempt`
+ * gets the time until the total limit. Without `totalMs`, there is one new attempt for each delay.
+ */
+async function withRetry<T>(
+  attempt: (remainingMs: number) => Promise<T>,
+  { totalMs = Infinity, retryDelaysMs }: { totalMs?: number; retryDelaysMs: number[] },
+  onError: (err: unknown) => void = () => undefined
+): Promise<Answer<T>> {
+  const deadline = Date.now() + totalMs;
+  for (let attempts = 1; ; attempts += 1) {
+    try {
+      return { data: await attempt(deadline - Date.now()), attempts };
+    } catch (err) {
+      onError(err);
+      const delayMs =
+        retryDelaysMs[attempts - 1] ?? (totalMs === Infinity ? undefined : retryDelaysMs.at(-1));
+      if (
+        !(err instanceof PlanServerUnavailableError) ||
+        delayMs === undefined ||
+        Date.now() + delayMs >= deadline
+      ) {
+        throw err;
+      }
+      await Bun.sleep(delayMs);
+    }
+  }
+}
+
 export function createPlanServerClient(
   runner: CompleteRunnerConfig,
   fetchImpl: FetchFunction = fetch,
@@ -167,6 +249,7 @@ export function createPlanServerClient(
 ): PlanServerClient {
   const serverUrl = runnerServerHttpUrl(runner.serverUrl);
   const writeRetry = { ...DEFAULT_WRITE_RETRY, ...options.writeRetry };
+  const transferRetry = { ...DEFAULT_TRANSFER_RETRY, ...options.transferRetry };
 
   async function postOnce<T>(
     action: string,
@@ -226,25 +309,22 @@ export function createPlanServerClient(
     describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown = (err) => err
   ): Promise<Answer<T>> {
     const body = { apiVersion: PLAN_API_VERSION, ...request };
-    const deadline = Date.now() + totalMs;
     let mayHaveBeenSaved = false;
-    for (let attempts = 1; ; attempts += 1) {
-      const attemptMs = Math.max(1, Math.min(timeoutMs, deadline - Date.now()));
-      try {
-        return { data: await postOnce(action, body, schema, attemptMs), attempts };
-      } catch (err) {
-        const isUnavailable = err instanceof PlanServerUnavailableError;
-        // Status 200 with an unexpected answer: the server did the request.
-        mayHaveBeenSaved ||= isUnavailable
-          ? err.mayHaveBeenSaved
-          : err instanceof PlanServerRefusedError && err.status === 200;
-        const delayMs =
-          retryDelaysMs[attempts - 1] ?? (totalMs === Infinity ? undefined : retryDelaysMs.at(-1));
-        if (!isUnavailable || delayMs === undefined || Date.now() + delayMs >= deadline) {
-          throw describeFailure(err, mayHaveBeenSaved);
+    try {
+      return await withRetry(
+        (remainingMs) =>
+          postOnce(action, body, schema, Math.max(1, Math.min(timeoutMs, remainingMs))),
+        { totalMs, retryDelaysMs },
+        (err) => {
+          // Status 200 with an unexpected answer: the server did the request.
+          mayHaveBeenSaved ||=
+            err instanceof PlanServerUnavailableError
+              ? err.mayHaveBeenSaved
+              : err instanceof PlanServerRefusedError && err.status === 200;
         }
-        await Bun.sleep(delayMs);
-      }
+      );
+    } catch (err) {
+      throw describeFailure(err, mayHaveBeenSaved);
     }
   }
 
@@ -256,6 +336,108 @@ export function createPlanServerClient(
     describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown
   ): Promise<Answer<T>> {
     return post(action, request, schema, writeRetry, describeFailure);
+  }
+
+  /** A transfer never changes plan data. */
+  function transferUnavailable(reason: string, cause?: unknown): PlanServerUnavailableError {
+    return new PlanServerUnavailableError(reason, { cause, mayHaveBeenSaved: false });
+  }
+
+  function connectionFailed(err: unknown): PlanServerUnavailableError {
+    const reason = err instanceof Error ? err.message : String(err);
+    return transferUnavailable(
+      `The connection to the tim server at ${serverUrl} failed during the transfer of an artifact file: ${reason}`,
+      err
+    );
+  }
+
+  /**
+   * Sends one request for an artifact file. The time limit also applies to the body of the response.
+   * Returns null when the server does not have the file.
+   */
+  async function fetchArtifact(
+    method: 'GET' | 'PUT',
+    uuid: string,
+    { headers, body }: { headers?: Record<string, string>; body?: Blob } = {}
+  ): Promise<Response | null> {
+    const url = runnerApiBaseUrl(runner.serverUrl) + ARTIFACT_ACTION_PREFIX + uuid;
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetchImpl(url, {
+        method,
+        body,
+        headers: { ...headers, Authorization: `Bearer ${runner.token}` },
+        signal: AbortSignal.timeout(transferRetry.timeoutMs),
+      });
+      if (response.ok) return response;
+      text = await response.text();
+    } catch (err) {
+      throw connectionFailed(err);
+    }
+
+    const { status } = response;
+    const refusal = parseRefusal(text);
+    if (UNAVAILABLE_STATUSES.includes(status)) {
+      throw transferUnavailable(
+        `The tim server at ${serverUrl} is not available (HTTP ${status})${refusal ? `: ${refusal}` : '.'}`
+      );
+    }
+    if (!refusal) {
+      throw new PlanServerRefusedError(status, unexpectedAnswerMessage(serverUrl, status));
+    }
+    if (status === 404 && method === 'GET') return null;
+    throw new PlanServerRefusedError(
+      status,
+      `The tim server at ${serverUrl} refused the transfer of an artifact file: ${refusal}`
+    );
+  }
+
+  /** Makes a lost connection different from an error of the local disk. */
+  async function* readBody(body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+    try {
+      yield* body;
+    } catch (err) {
+      throw connectionFailed(err);
+    }
+  }
+
+  async function uploadOnce(upload: ArtifactFileUpload): Promise<void> {
+    const headers = ARTIFACT_UPLOAD_HEADERS;
+    const response = await fetchArtifact('PUT', upload.uuid, {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        [headers.projectUuid]: upload.projectUuid,
+        [headers.planUuid]: upload.planUuid,
+        [headers.extension]: encodeURIComponent(upload.extension),
+        [headers.size]: String(upload.size),
+        [headers.sha256]: upload.sha256,
+      },
+      // Bun streams the file. Each attempt starts at its beginning.
+      body: Bun.file(upload.storagePath),
+    });
+    await response?.body?.cancel();
+  }
+
+  async function downloadOnce({
+    uuid,
+    storagePath,
+    size,
+    sha256,
+  }: ArtifactFileDownload): Promise<boolean> {
+    const response = await fetchArtifact('GET', uuid);
+    if (!response) return false;
+    try {
+      const body = response.body ? readBody(response.body) : [];
+      await writeVerifiedArtifactFile(body, storagePath, { size, sha256 });
+    } catch (err) {
+      if (!(err instanceof ArtifactVerificationError)) throw err;
+      throw new ArtifactVerificationError(
+        `The file of artifact ${uuid} from the tim server at ${serverUrl} is damaged. ${err.message}`,
+        { cause: err }
+      );
+    }
+    return true;
   }
 
   return {
@@ -282,5 +464,10 @@ export function createPlanServerClient(
           describeReservationFailure
         )
       ).data,
+    uploadArtifact: async (upload) => {
+      await withRetry(() => uploadOnce(upload), transferRetry);
+    },
+    downloadArtifact: async (artifact) =>
+      (await withRetry(() => downloadOnce(artifact), transferRetry)).data,
   };
 }

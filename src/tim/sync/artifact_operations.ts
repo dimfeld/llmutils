@@ -1,6 +1,9 @@
-import * as path from 'node:path';
 import type { Database } from 'bun:sqlite';
-import { removeArtifactFile, resolveArtifactPath } from '../artifacts/storage.js';
+import {
+  getArtifactExtension,
+  removeArtifactFile,
+  resolveArtifactPath,
+} from '../artifacts/storage.js';
 import { SyncWriteConflictError, SyncWriteRejectedError } from './errors.js';
 import { hasSyncTombstone, recordSyncTombstone } from './tombstones.js';
 import type { SyncOperationEnvelope, SyncOperationPayload } from './types.js';
@@ -127,7 +130,7 @@ export function replaceArtifactsForPlanSnapshot(
   }
 
   for (const artifact of artifacts) {
-    upsertArtifactRow(db, localizeArtifactStoragePath(artifact));
+    upsertArtifactRow(db, localizeArtifactStoragePath(db, artifact));
   }
   scheduleArtifactFileRemoval(db, removedStoragePaths);
 }
@@ -208,7 +211,6 @@ function applyArtifactAttach(
     return;
   }
 
-  const ext = path.extname(envelope.op.filename).toLowerCase();
   upsertArtifactRow(db, {
     uuid: envelope.op.artifactUuid,
     planUuid: envelope.op.planUuid,
@@ -222,7 +224,8 @@ function applyArtifactAttach(
       envelope.op.projectUuid,
       envelope.op.planUuid,
       envelope.op.artifactUuid,
-      ext
+      getArtifactExtension(envelope.op.filename),
+      db
     ),
     deletedAt: null,
     createdAt: envelope.createdAt,
@@ -378,10 +381,18 @@ async function removeUnusedArtifactFile(db: Database, storagePath: string): Prom
   }
 }
 
-function localizeArtifactStoragePath(artifact: ArtifactSnapshotRow): ArtifactSnapshotRow {
-  const ext = path.extname(artifact.filename).toLowerCase();
+function localizeArtifactStoragePath(
+  db: Database,
+  artifact: ArtifactSnapshotRow
+): ArtifactSnapshotRow {
   return {
     ...artifact,
-    storagePath: resolveArtifactPath(artifact.projectUuid, artifact.planUuid, artifact.uuid, ext),
+    storagePath: resolveArtifactPath(
+      artifact.projectUuid,
+      artifact.planUuid,
+      artifact.uuid,
+      getArtifactExtension(artifact.filename),
+      db
+    ),
   };
 }

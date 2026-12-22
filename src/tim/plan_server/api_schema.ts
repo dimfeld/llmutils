@@ -6,6 +6,7 @@ import * as z from 'zod/v4';
 
 import { PROJECT_HOST_LOCATION_STATES } from '../db/project_host_location.js';
 import { planTimestampSchema } from '../planSchema.js';
+import { RUNNER_API_PATH_PREFIX } from '../runner/protocol.js';
 import { syncWriteErrorDataSchema } from '../sync/errors.js';
 import {
   PlanSnapshotSchema,
@@ -26,6 +27,23 @@ export const MAX_PLAN_SNAPSHOTS = 100;
 
 /** The maximum number of IDs in one `reserve-plan-ids` request. */
 export const MAX_RESERVED_PLAN_IDS = 1000;
+
+/**
+ * The path of an artifact file below the path of the API, before the artifact UUID. `PUT` uploads
+ * the file, and `GET` downloads it. The body is the content of the file.
+ */
+export const ARTIFACT_ACTION_PREFIX = 'artifact/';
+export const RUNNER_ARTIFACT_PATH_PREFIX = `${RUNNER_API_PATH_PREFIX}${ARTIFACT_ACTION_PREFIX}`;
+
+/** The headers of an upload. */
+export const ARTIFACT_UPLOAD_HEADERS = {
+  projectUuid: 'X-Tim-Project-Uuid',
+  planUuid: 'X-Tim-Plan-Uuid',
+  /** With `encodeURIComponent()`, because an extension can have characters that a header cannot. */
+  extension: 'X-Tim-Artifact-Extension',
+  size: 'X-Tim-Artifact-Size',
+  sha256: 'X-Tim-Artifact-Sha256',
+} as const;
 
 /** The project version of the last complete refresh. `null` asks for the full list. */
 const knownVersionSchema = z.string().nullable();

@@ -27,13 +27,19 @@ import { MAX_ARTIFACT_BYTES } from './constants.js';
 import { ArtifactTooLargeError } from './errors.js';
 import {
   artifactFileExists,
+  artifactFileSize,
+  getArtifactExtension,
   getArtifactsRoot,
   removeArtifactFile,
   storeArtifactFile,
 } from './storage.js';
 import type { PlanArtifact } from './types.js';
 
-const ORPHAN_SAFETY_WINDOW_MS = 60_000;
+/**
+ * The orphan purge keeps newer files. On the server, the file of a remote host is there before its
+ * row, so this time must be much longer than the retries of an upload and its attach.
+ */
+export const ORPHAN_SAFETY_WINDOW_MS = 60 * 60_000;
 
 export class ArtifactNotFoundError extends Error {
   constructor(uuid: string) {
@@ -225,9 +231,26 @@ async function addArtifactForResolvedPlan(options: {
 }): Promise<PlanArtifact> {
   const { db, config, planUuid, projectUuid, resolvedSourcePath } = options;
   const artifactUuid = randomUUID();
-  const stored = await storeArtifactFile(resolvedSourcePath, projectUuid, planUuid, artifactUuid);
+  const stored = await storeArtifactFile(
+    resolvedSourcePath,
+    projectUuid,
+    planUuid,
+    artifactUuid,
+    options.filename,
+    db
+  );
 
   try {
+    // The server accepts the attach operation only when it has the file.
+    await getPlanServer(db)?.uploadArtifact({
+      projectUuid,
+      planUuid,
+      uuid: artifactUuid,
+      extension: getArtifactExtension(options.filename),
+      size: stored.size,
+      sha256: stored.sha256,
+      storagePath: stored.storagePath,
+    });
     await writePlanArtifactAttach(db, config, projectUuid, {
       planUuid,
       artifactUuid,
@@ -315,6 +338,23 @@ export function getArtifact(uuid: string, options: ArtifactServiceOptions = {}):
   return artifact;
 }
 
+/**
+ * Makes sure that the file of an artifact is at its storage path. Call it before you read the file.
+ * On a remote host, it downloads a file that is not complete on this machine.
+ *
+ * Returns false when the file does not exist: there is no plan server, or the server does not have
+ * the file. Throws when the download fails.
+ */
+export async function ensureArtifactFile(
+  artifact: PlanArtifact,
+  options: Pick<ArtifactServiceOptions, 'db'> = {}
+): Promise<boolean> {
+  const planServer = getPlanServer(options.db ?? getDatabase());
+  const localSize = await artifactFileSize(artifact.storagePath);
+  if (!planServer) return localSize !== null;
+  return localSize === artifact.size || (await planServer.downloadArtifact(artifact));
+}
+
 export async function softDeleteArtifact(
   uuid: string,
   options: ArtifactServiceOptions = {}
@@ -398,18 +438,6 @@ async function* walkFiles(root: string): AsyncGenerator<string> {
   }
 }
 
-async function existingFileSize(filePath: string): Promise<number | null> {
-  try {
-    const stat = await fs.stat(filePath);
-    return stat.isFile() ? stat.size : null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
 export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promise<PurgeReport> {
   const db = options.db ?? getDatabase();
   const config = await resolveConfig(options);
@@ -443,7 +471,7 @@ export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promis
         report.completedPlanRowsHardDeleted += 1;
       }
     }
-    const fileSize = await existingFileSize(artifact.storagePath);
+    const fileSize = await artifactFileSize(artifact.storagePath);
     if (fileSize !== null) {
       report.artifactFilesRemoved += 1;
     }
@@ -465,7 +493,7 @@ export async function purgeArtifacts(options: PurgeArtifactOptions = {}): Promis
   }
 
   const knownArtifactUuids = listAllArtifactUuids(db);
-  for await (const filePath of walkFiles(getArtifactsRoot())) {
+  for await (const filePath of walkFiles(getArtifactsRoot(db))) {
     let stat;
     try {
       stat = await fs.stat(filePath);

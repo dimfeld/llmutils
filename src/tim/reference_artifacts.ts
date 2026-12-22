@@ -7,7 +7,8 @@ import { getGitRoot } from '../common/git.js';
 import { warn } from '../logging.js';
 import { getRepositoryIdentity } from './assignments/workspace_identifier.js';
 import { isReferenceArtifact } from './artifacts/reference.js';
-import { listArtifactsForPlanUuid, type PlanArtifactWithFileState } from './artifacts/service.js';
+import { ensureArtifactFile, listArtifactsForPlanUuid } from './artifacts/service.js';
+import type { PlanArtifact } from './artifacts/types.js';
 import type { PlanSchema } from './planSchema.js';
 import { ensureMaterializeDir } from './plan_materialize.js';
 import { loadPlansFromDb } from './plans_db.js';
@@ -19,10 +20,9 @@ import {
 
 export { getReferenceArtifactsDir, REFERENCE_ARTIFACTS_DIR };
 
-export type ReferenceArtifact = Pick<
-  PlanArtifactWithFileState,
-  'uuid' | 'filename' | 'storagePath'
-> & { sourcePlanId: number };
+export type ReferenceArtifact = Pick<PlanArtifact, 'uuid' | 'filename' | 'storagePath'> & {
+  sourcePlanId: number;
+};
 
 export type CollectReferenceArtifactsOptions = {
   searchDir: string;
@@ -227,28 +227,35 @@ async function listReferenceArtifactCandidatesForPlan(
   }
 
   const planArtifacts = await listArtifactsForPlanUuid({ planUuid: plan.uuid });
-  return planArtifacts.flatMap((artifact) => {
-    if (!isReferenceArtifact(artifact.message) || artifact.deletedAt) {
-      return [];
-    }
+  const candidates = await Promise.all(
+    planArtifacts
+      .filter((artifact) => isReferenceArtifact(artifact.message) && !artifact.deletedAt)
+      .map(async (artifact): Promise<ReferenceArtifact | null> => {
+        const problem = await findArtifactFileProblem(artifact);
+        if (problem) {
+          warn(
+            `Skipping reference artifact ${artifact.filename} (${artifact.uuid}) from plan ${plan.id}: ${problem}`
+          );
+          return null;
+        }
+        return {
+          uuid: artifact.uuid,
+          filename: artifact.filename,
+          storagePath: artifact.storagePath,
+          sourcePlanId: plan.id,
+        };
+      })
+  );
+  return candidates.filter((candidate) => candidate !== null);
+}
 
-    if (!artifact.fileExists) {
-      warn(
-        `Skipping reference artifact ${artifact.uuid} from plan ${plan.id}: ` +
-          `the artifact file is missing.`
-      );
-      return [];
-    }
-
-    return [
-      {
-        uuid: artifact.uuid,
-        filename: artifact.filename,
-        storagePath: artifact.storagePath,
-        sourcePlanId: plan.id,
-      },
-    ];
-  });
+/** Returns why a file is not available on this machine, or null when it is available. */
+async function findArtifactFileProblem(artifact: PlanArtifact): Promise<string | null> {
+  try {
+    return (await ensureArtifactFile(artifact)) ? null : 'the artifact file is missing.';
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 type SelectedReferenceArtifact = ReferenceArtifact & {

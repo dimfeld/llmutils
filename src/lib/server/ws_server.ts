@@ -5,6 +5,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { resolveHeadlessUrl } from '$tim/headless.js';
 
 import { parseHeadlessMessage } from '../../logging/headless_message_utils.js';
+import { RUNNER_ARTIFACT_PATH_PREFIX } from '$tim/plan_server/api_schema.js';
 import { RUNNER_API_PATH_PREFIX, RUNNER_PATH } from '$tim/runner/protocol.js';
 import { getBearerToken, hasValidBearerToken } from '../../webhooks/security.js';
 import { PtyTicketStore } from './pty_tickets.js';
@@ -17,6 +18,8 @@ const DEFAULT_AGENT_PATH = '/tim-agent';
 const NOTIFICATION_PATH = '/messages';
 const PTY_PATH = '/pty';
 const MAX_LOG_STRING_LENGTH = 200;
+/** The default of Bun is 10 seconds. A short network stop must not cut the transfer of a file. */
+const ARTIFACT_IDLE_TIMEOUT_SECONDS = 120;
 
 interface AgentWebSocketData {
   kind: 'agent';
@@ -250,6 +253,9 @@ export function startWebSocketServer(
         return handleRunnerRequest(request, serverRef, options.getRunnerHub?.() ?? null);
       }
       if (url.pathname.startsWith(RUNNER_API_PATH_PREFIX)) {
+        if (url.pathname.startsWith(RUNNER_ARTIFACT_PATH_PREFIX)) {
+          serverRef.timeout(request, ARTIFACT_IDLE_TIMEOUT_SECONDS);
+        }
         const handleRunnerApi = options.getRunnerApi?.();
         return handleRunnerApi
           ? handleRunnerApi(request)

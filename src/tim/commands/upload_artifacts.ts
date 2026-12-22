@@ -19,7 +19,8 @@ import { resolveProjectContext } from '../plan_materialize.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { parsePlanIdFromCliArg, resolvePlanByUuid } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
-import { listArtifactsForPlanUuid, type PlanArtifactWithFileState } from '../artifacts/service.js';
+import { ensureArtifactFile, listArtifactsForPlanUuid } from '../artifacts/service.js';
+import type { PlanArtifact } from '../artifacts/types.js';
 import { isProofArtifact } from '../artifacts/proof.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid } from '../db/plan.js';
@@ -57,7 +58,7 @@ function getRootOptions(command: RootCommandLike | undefined): { config?: string
 }
 
 /** The results files are data for tim. The report shows the same result as text. */
-function isProofResultsFile(artifact: PlanArtifactWithFileState): boolean {
+function isProofResultsFile(artifact: PlanArtifact): boolean {
   return (
     isProofArtifact(artifact.message) &&
     (artifact.filename === PROOF_RESULTS_FILENAME ||
@@ -65,17 +66,26 @@ function isProofResultsFile(artifact: PlanArtifactWithFileState): boolean {
   );
 }
 
-function isUploadableArtifact(artifact: PlanArtifactWithFileState): boolean {
-  return artifact.deletedAt == null && artifact.fileExists && !isProofResultsFile(artifact);
+/**
+ * Lists the artifacts to publish, in the order of their filenames. On a remote host, it first
+ * downloads the files that are only on the server. An error of a download stops the command,
+ * because a comment without some of the files is misleading.
+ */
+async function listUploadableArtifacts(planUuid: string): Promise<PlanArtifact[]> {
+  const artifacts = (await listArtifactsForPlanUuid({ planUuid })).filter(
+    (artifact) => !isProofResultsFile(artifact)
+  );
+  const hasFile = await Promise.all(artifacts.map((artifact) => ensureArtifactFile(artifact)));
+  return artifacts.filter((_, index) => hasFile[index]).sort(compareArtifactsByFilename);
 }
 
 // Detected by filename only, matching buildArtifactCommentBody's filter, so a report.md is always
 // consumed as the comment body (never uploaded and then silently dropped from the artifact list).
-function isReportArtifact(artifact: PlanArtifactWithFileState): boolean {
+function isReportArtifact(artifact: PlanArtifact): boolean {
   return isReportArtifactFilename(artifact.filename);
 }
 
-function isImageArtifact(artifact: PlanArtifactWithFileState): boolean {
+function isImageArtifact(artifact: PlanArtifact): boolean {
   return artifact.mimeType.startsWith('image/');
 }
 
@@ -198,7 +208,7 @@ async function uploadArtifact(options: {
   baseUrl: string;
   apiKey: string;
   planUuid: string;
-  artifact: PlanArtifactWithFileState;
+  artifact: PlanArtifact;
 }): Promise<UploadedArtifactForComment> {
   const mediaPath = artifactMediaPath(
     options.planUuid,
@@ -248,7 +258,7 @@ async function uploadFullReportHtml(options: {
 async function uploadLinearImageArtifact(options: {
   client: IssueTrackerClient;
   planUuid: string;
-  artifact: PlanArtifactWithFileState;
+  artifact: PlanArtifact;
 }): Promise<UploadedArtifactForComment> {
   if (!options.client.uploadFile) {
     throw new Error('Linear issue tracker does not support direct file uploads');
@@ -286,7 +296,7 @@ async function postLinearArtifactsComments(options: {
   projectId?: number;
   mediaHost: { baseUrl: string; apiKey: string };
   reportMarkdown?: string;
-  artifacts: PlanArtifactWithFileState[];
+  artifacts: PlanArtifact[];
   fullReportUrl?: string;
   updatedAt: string;
 }): Promise<void> {
@@ -410,7 +420,7 @@ async function publishArtifacts(options: {
   config: TimConfig;
   projectId?: number;
   mediaHost: { baseUrl: string; apiKey: string };
-  artifacts: PlanArtifactWithFileState[];
+  artifacts: PlanArtifact[];
   targetPrs: PrReviewContext[];
 }): Promise<void> {
   const { planUuid, plan, config, projectId, mediaHost, artifacts, targetPrs } = options;
@@ -497,9 +507,7 @@ export async function autoUploadArtifactsToPr(options: {
 
   const db = getDatabase();
   const planRow = getPlanByUuid(db, planUuid);
-  const artifacts = (await listArtifactsForPlanUuid({ planUuid }))
-    .filter(isUploadableArtifact)
-    .sort(compareArtifactsByFilename);
+  const artifacts = await listUploadableArtifacts(planUuid);
   if (artifacts.length === 0) {
     return;
   }
@@ -547,9 +555,7 @@ export async function handleUploadArtifactsCommand(
 
   const { plan } = await resolvePlanByUuid(planUuid, repoRoot, { context });
   const planTitle = plan.title ?? 'Untitled plan';
-  const artifacts = (await listArtifactsForPlanUuid({ planUuid }))
-    .filter(isUploadableArtifact)
-    .sort(compareArtifactsByFilename);
+  const artifacts = await listUploadableArtifacts(planUuid);
   if (artifacts.length === 0) {
     log(`Nothing to upload for plan ${planId}.`);
     return;

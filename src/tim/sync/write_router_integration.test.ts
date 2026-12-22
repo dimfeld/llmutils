@@ -1107,7 +1107,7 @@ describe('write_router integration: writes from remote hosts', () => {
     expect(getPlanByUuid(serverDb, NEW_PLAN)?.plan_id).toBe(41);
   });
 
-  test('a project deletion and an artifact record are refused', async () => {
+  test('a project deletion and an artifact without its file are refused', async () => {
     const host = await addHost('laptop');
     const before = [dump(serverDb), dump(host.db)];
     const errors = [
@@ -1124,7 +1124,7 @@ describe('write_router integration: writes from remote hosts', () => {
     ];
     for (const err of errors) expect(err).toBeInstanceOf(SyncWriteRejectedError);
     expect(errors[0].message).toContain('Run `tim project delete` on the server');
-    expect(errors[1].message).toContain('cannot accept artifacts');
+    expect(errors[1].message).toContain('does not have the file');
     expect([dump(serverDb), dump(host.db)]).toEqual(before);
   });
 

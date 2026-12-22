@@ -23,7 +23,7 @@ import { getArtifactByUuid, insertArtifact } from '../db/artifact.js';
 import { attachPlanServer } from '../plan_server/mode.js';
 import { refreshPlanData } from '../plan_server/refresh.js';
 import { MAX_ARTIFACT_BYTES } from './constants.js';
-import { getArtifactsRoot, resolveArtifactPath } from './storage.js';
+import { getArtifactsRoot, resolveArtifactPath, setArtifactsRootForTesting } from './storage.js';
 import {
   addArtifact,
   addArtifactByPlanUuid,
@@ -31,6 +31,7 @@ import {
   getArtifact,
   hardDeleteArtifact,
   listArtifacts,
+  ORPHAN_SAFETY_WINDOW_MS,
   purgeArtifacts,
   restoreArtifact,
   softDeleteArtifact,
@@ -277,7 +278,9 @@ describe('artifact service', () => {
     const freshOrphan = path.join(orphanDir, 'fresh-orphan.txt');
     await fs.writeFile(oldOrphan, 'orphan');
     await fs.writeFile(freshOrphan, 'fresh');
-    const oldTime = new Date(Date.now() - 120_000);
+    const recentTime = new Date(Date.now() - ORPHAN_SAFETY_WINDOW_MS + 60_000);
+    await fs.utimes(freshOrphan, recentTime, recentTime);
+    const oldTime = new Date(Date.now() - ORPHAN_SAFETY_WINDOW_MS - 60_000);
     await fs.utimes(oldOrphan, oldTime, oldTime);
 
     const dryRun = await purgeArtifacts({
@@ -309,6 +312,48 @@ describe('artifact service', () => {
     expect(getArtifactByUuid(db, completed.uuid)).toBeUndefined();
     await expect(fs.stat(oldOrphan)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(freshOrphan)).resolves.toBeDefined();
+  });
+
+  test('two databases with different directories change only their own files', async () => {
+    const planUuid = '11111111-1111-4111-8111-111111111111';
+    const config = getDefaultConfig();
+    const otherDb = openDatabase(':memory:');
+    try {
+      setArtifactsRootForTesting(otherDb, path.join(tempDir, 'other'));
+      const project = getOrCreateProject(otherDb, 'github.com__acme__app', { origin: 'created' });
+      upsertPlanInTransaction(otherDb, project.id, { uuid: planUuid, planId: 1, title: 'Plan' });
+      const sourcePath = path.join(sourceDir, 'notes.txt');
+      await fs.writeFile(sourcePath, 'notes');
+
+      const artifact = await addArtifactByPlanUuid({ db, planUuid, sourcePath, config });
+      const other = await addArtifactByPlanUuid({ db: otherDb, planUuid, sourcePath, config });
+      expect(artifact.storagePath.startsWith(path.join(tempDir, 'data'))).toBe(true);
+      expect(other.storagePath.startsWith(path.join(tempDir, 'other'))).toBe(true);
+
+      const orphans = [getArtifactsRoot(db), getArtifactsRoot(otherDb)].map((root) =>
+        path.join(root, 'orphan.txt')
+      );
+      const oldTime = new Date('2026-01-01T00:00:00.000Z');
+      for (const orphan of orphans) {
+        await fs.writeFile(orphan, 'orphan');
+        await fs.utimes(orphan, oldTime, oldTime);
+      }
+      await hardDeleteArtifact(other.uuid, { db: otherDb, config });
+      expect(await purgeArtifacts({ db: otherDb, config })).toMatchObject({
+        orphanFilesRemoved: 1,
+      });
+      const exists = (file: string): Promise<boolean> => Bun.file(file).exists();
+      expect(await Promise.all([other.storagePath, orphans[1]].map(exists))).toEqual([
+        false,
+        false,
+      ]);
+      expect(await Promise.all([artifact.storagePath, orphans[0]].map(exists))).toEqual([
+        true,
+        true,
+      ]);
+    } finally {
+      otherDb.close(false);
+    }
   });
 
   test('purge on a remote host removes only local files', async () => {

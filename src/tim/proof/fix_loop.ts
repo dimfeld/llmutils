@@ -12,7 +12,7 @@ import {
 } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { boldMarkdownHeaders, log } from '../../logging.js';
-import { listArtifactsForPlanUuid } from '../artifacts/service.js';
+import { ensureArtifactFile, listArtifactsForPlanUuid } from '../artifacts/service.js';
 import { isProofArtifact } from '../artifacts/proof.js';
 import { setWorkspaceBookmarkToCurrent } from '../commands/workspace.js';
 import { getDatabase } from '../db/database.js';
@@ -105,6 +105,34 @@ function listScenarioIds(failures: ProofFailure[]): string[] {
   return [...new Set(failures.map(({ scenario }) => scenario.id))];
 }
 
+/**
+ * Returns the path of each evidence file of the failures. A file that is not available gives a
+ * warning, because the text of the failure is still useful without it.
+ */
+async function loadEvidencePaths(
+  { planUuid, config, logger }: RunProofWithFixesOptions,
+  failures: ProofFailure[]
+): Promise<Map<string, string>> {
+  const evidence = new Set(failures.flatMap(({ check }) => check.evidence ?? []));
+  const artifacts = (await listArtifactsForPlanUuid({ planUuid, config })).filter(
+    (artifact) => isProofArtifact(artifact.message) && evidence.has(artifact.filename)
+  );
+  const paths = new Map<string, string>();
+  for (const artifact of artifacts) {
+    let problem = 'the file is missing.';
+    try {
+      if (await ensureArtifactFile(artifact)) {
+        paths.set(artifact.filename, artifact.storagePath);
+        continue;
+      }
+    } catch (err) {
+      problem = toError(err).message;
+    }
+    logger.warn(`The fix agent does not get the evidence file ${artifact.filename}: ${problem}`);
+  }
+  return paths;
+}
+
 /** Runs one fix session. Returns the text of the file for failures that are not defects. */
 async function runFixSession(
   options: RunProofWithFixesOptions,
@@ -113,7 +141,6 @@ async function runFixSession(
 ): Promise<{ notDefectsText?: string; error?: Error }> {
   const { config, workspacePath, gitRoot } = options;
   const { plan, planPath } = await resolvePlanByUuid(options.planUuid, gitRoot);
-  const artifacts = await listArtifactsForPlanUuid({ planUuid: options.planUuid, config });
 
   await ensureMaterializeDir(workspacePath);
   const notDefectsPath = path.join(workspacePath, TMP_DIR, NOT_DEFECTS_FILENAME);
@@ -125,11 +152,7 @@ async function runFixSession(
     planGoal: plan.goal ?? '',
     planFilePath: planPath,
     failures,
-    evidencePaths: new Map(
-      artifacts
-        .filter((artifact) => isProofArtifact(artifact.message))
-        .map((artifact) => [artifact.filename, artifact.storagePath])
-    ),
+    evidencePaths: await loadEvidencePaths(options, failures),
     notDefectsPath,
     usingJj: await getUsingJj(workspacePath),
     stack: fix.stack,

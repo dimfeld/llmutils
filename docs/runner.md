@@ -482,7 +482,7 @@ The host policy is `required` with this host, unless you give `--host-policy def
 
 ### API
 
-The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <host token>` and a JSON body. The CLI changes `ws://` to `http://` and `wss://` to `https://` in the server URL.
+The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <host token>` and a JSON body. Files of artifacts have their own path and no JSON body (see [Artifact files](#artifact-files)). The CLI changes `ws://` to `http://` and `wss://` to `https://` in the server URL.
 
 | Action             | Body                                                                                                                            | Result                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -500,12 +500,13 @@ A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check
 
 | Status | Cause                                                                                                                                                                                            |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | The JSON or the body is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server.                  |
+| 400    | The JSON, the body, or a header is not valid, or the server refuses a value, for example a different repository. Also a plan API version that is different from the version of the server.       |
 | 401    | The token is missing or unknown.                                                                                                                                                                 |
 | 403    | The token was revoked. The server records this as the last error of the host.                                                                                                                    |
-| 404    | The action or the project does not exist.                                                                                                                                                        |
-| 405    | The method is not `POST`.                                                                                                                                                                        |
+| 404    | The action, the project, the plan, or the artifact file does not exist.                                                                                                                          |
+| 405    | The method is not `POST`, or not `GET` or `PUT` for an artifact file.                                                                                                                            |
 | 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. Also a plan write that conflicts with a newer change; the body then has `writeError`. |
+| 413    | The file of an artifact is too large.                                                                                                                                                            |
 | 422    | The operation engine rejected a write, for example because its target does not exist. The body has `writeError`.                                                                                 |
 | 500    | An internal error. The details are only in the server log.                                                                                                                                       |
 | 503    | The runner API is not available, for example while the server starts, or the database is busy. The server did nothing, so the request can be sent again.                                         |
@@ -550,7 +551,7 @@ A host token gives read access to the plan data and the settings of **all** proj
 
 `plan-write` applies one batch of [plan operations](plan-operations-guide.md) on the server, in one transaction. The write router sends it when a database handle has a plan server (see [Remote Mode](plan-operations-guide.md#remote-mode)). No normal `tim` command does this yet.
 
-**A host token gives permission to change the plan data and the settings of all projects**, and the metadata of a project. A host cannot create or delete a project, or attach an artifact, with this action.
+**A host token gives permission to change the plan data and the settings of all projects**, and the metadata of a project. A host cannot create or delete a project with this action. It can attach an artifact only after it uploaded the file (see [Artifact files](#artifact-files)). If not, the status is 422 and the complete batch changes nothing.
 
 The body has the batch envelope and the apply options. The server validates the envelope with the operation engine, so an invalid envelope gives the status 422 and not 400. A project that the server does not have also gives 422, and not 404.
 
@@ -569,6 +570,37 @@ The response has the state after the write:
 **New attempts.** The client tries again after a connection error, a timeout, and the statuses 502, 503, and 504. All attempts together have a limit of about 30 seconds, and one attempt has a limit of 10 seconds. Each attempt sends the same operation UUIDs, so the server applies the batch one time. The client does not try again after a conflict or a refusal.
 
 **Was the change saved?** After the statuses 500 and 503, and when the client could not connect, the server saved nothing. After a timeout, a lost connection, and the statuses 502 and 504, the server can have saved the change. This is also true for an answer with the status 200 that the client cannot read; the client does not try again then. The error message says that the change can have been saved. Check the plan on the server before you do the change again.
+
+### Artifact files
+
+A refresh copies the rows of artifacts, but not their files. A host transfers a file with one of these requests. They need the same host token as the actions.
+
+| Request                               | Content                                                                                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `PUT /tim-runner/api/artifact/<uuid>` | The body is the file. The answer is `{ "ok": true }`.                                                                   |
+| `GET /tim-runner/api/artifact/<uuid>` | The answer is the file, also for a soft-deleted artifact. Status 404 when the server does not have the row or the file. |
+
+An upload has these headers:
+
+| Header                     | Value                                                                                              |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `X-Tim-Project-Uuid`       | The project of the plan.                                                                           |
+| `X-Tim-Plan-Uuid`          | The plan. It must exist in the project, or the status is 404.                                      |
+| `X-Tim-Artifact-Extension` | The extension of the artifact filename in lowercase, with `encodeURIComponent()`. It can be empty. |
+| `X-Tim-Artifact-Size`      | The number of bytes. The maximum is 100 MB, or the status is 413.                                  |
+| `X-Tim-Artifact-Sha256`    | The SHA-256 as 64 lowercase hexadecimal characters.                                                |
+
+**Order of an add.** The host uploads the file, and then sends `plan_artifact.attach` with `plan-write`. The server accepts the attach only when it has a file of the same size at the path of the artifact. So an artifact row on the server always starts with a complete file. If the upload fails or the server refuses the attach, the host removes its local file, and no machine has a new row. If the answer to the attach is lost, the host also removes its local file, but the server can have the artifact (see "Was the change saved?" above). The next refresh then gets its row, and the host can download the file.
+
+**Checks of an upload.** The server validates all values before it reads the body or makes a directory (see [Safe Path Handling](path-safety.md#ids-of-a-request-that-become-a-path)). It writes a temporary file, and renames it only when the size and the SHA-256 are correct. If not, the status is 400. Status 409 means that the artifact was permanently deleted, or that it exists with different content or in a different plan. A repeated upload with the same content succeeds.
+
+**Download.** `ensureArtifactFile()` in `src/tim/artifacts/service.ts` downloads a file when a command must read it, and checks the size and the SHA-256. Later commands use the local file. It downloads the file again when it is missing or has a different size. A hard delete on the server removes the local file at the next refresh.
+
+When a download fails, `tim pr upload-artifacts` stops, because a PR comment without some files is misleading. Reference artifacts, the evidence for a proof fix session, and `tim artifact show` give a warning, and the work continues without the file. Code that reads the file of an artifact must call `ensureArtifactFile()` first. The web interface does not do this, because it is not supported on a remote host.
+
+**Time limits and new attempts.** One attempt has a limit of 10 minutes. The client tries again only when the server is not available or the connection stops, and it starts no new attempt later than about 30 seconds after the first one. The server closes a connection that sends no data for 120 seconds.
+
+**Safety window.** The file of a new artifact is on the server before its row. The artifact purge thus keeps files without a row for one hour (`ORPHAN_SAFETY_WINDOW_MS`). A file whose attach failed stays until a later purge.
 
 ### Plan IDs and projects
 
@@ -599,7 +631,7 @@ tim runner refresh --full   # get all plans again
 - `tim sync backfill-uuids`
 - `tim project delete`
 
-With a plan server, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server.
+With a plan server, `tim artifact purge` and `tim cleanup` remove only local artifact files, and an agent run starts no purge. The artifacts and their files stay on the server. The next command that must read such a file downloads it again.
 
 **Tracked projects.** `tim runner refresh` copies the plans and settings only of the projects that this machine uses:
 
@@ -614,7 +646,7 @@ For the other server projects, it copies only the metadata, for example the name
 
 **Later refreshes** get only the plans that are new or changed. A normal refresh does not find a local change when the server data did not change. Use `--full` to get all plans of the tracked projects again and remove such local changes.
 
-**Data that stays local:** workspaces and their locks, the local paths of a project, the base commit and the base change ID of a plan, and review notes. A refresh does not change plan files in `.tim/plans`, and it does not download artifact files. When a refresh deletes a plan, the local records of that plan, for example its base commit and its reviews, are deleted too.
+**Data that stays local:** workspaces and their locks, the local paths of a project, the base commit and the base change ID of a plan, and review notes. A refresh does not change plan files in `.tim/plans`, and it does not download artifact files (see [Artifact files](#artifact-files)). When a refresh deletes a plan, the local records of that plan, for example its base commit and its reviews, are deleted too.
 
 **Projects that are not on the server.** The command removes the plans, the settings, and the name of each local project that the server does not have, also of a project that was deleted on the server. The project row, its workspaces, and its other local records stay. To create the project on the server, use `tim project create --server`.
 
@@ -753,5 +785,6 @@ sudo loginctl enable-linger "$USER"
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
 - Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
+- Artifact files of the runner HTTP API: `src/lib/server/runner_artifact_api.ts` (server), `uploadArtifact()` and `downloadArtifact()` in `src/tim/plan_server/client.ts` (client), `src/tim/artifacts/service.ts` (upload before an attach, `ensureArtifactFile()`), `src/tim/artifacts/storage.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

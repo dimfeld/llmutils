@@ -2,7 +2,19 @@ import type { Command } from 'commander';
 import { log } from '../../../logging.js';
 import { parsePlanIdFromCliArg } from '../../plans.js';
 import { listArtifacts, type PlanArtifactWithFileState } from '../../artifacts/service.js';
-import { printJson, resolveArtifactCommandContext, serializeArtifactForCli } from './common.js';
+import {
+  getArtifactFileState,
+  printJson,
+  resolveArtifactCommandContext,
+  serializeArtifactForCli,
+  type ArtifactFileLocation,
+} from './common.js';
+
+const FILE_LABELS: Record<ArtifactFileLocation, string> = {
+  local: 'present',
+  server: 'on server',
+  missing: 'missing',
+};
 
 export interface ArtifactListOptions {
   includeDeleted?: boolean;
@@ -27,7 +39,7 @@ function renderRow(artifact: PlanArtifactWithFileState): string {
     artifact.mimeType,
     truncate(artifact.message, 36),
     createdOrDeleted,
-    artifact.fileExists ? 'present' : 'missing',
+    FILE_LABELS[getArtifactFileState(artifact.fileExists).fileLocation],
   ].join('\t');
 }
 
@@ -48,7 +60,7 @@ export async function handleArtifactListCommand(
   if (options.json) {
     printJson(
       artifacts.map((artifact) =>
-        serializeArtifactForCli(artifact, { fileExists: artifact.fileExists })
+        serializeArtifactForCli(artifact, getArtifactFileState(artifact.fileExists))
       )
     );
     return;

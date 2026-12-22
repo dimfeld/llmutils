@@ -3,10 +3,13 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { ArtifactTestServer } from '../../lib/test-utils/artifact_server.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { getDefaultConfig, type TimConfig } from '../configSchema.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
+import { getArtifactByUuid } from '../db/artifact.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { getPlanByUuid } from '../db/plan.js';
 import { getLatestProofRun } from '../db/proof_run.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import type { Executor } from '../executors/types.js';
@@ -16,6 +19,7 @@ import {
   syncMaterializedPlan,
 } from '../plan_materialize.js';
 import { readPlanFile, resolvePlanByUuid, writePlanToDb } from '../plans.js';
+import { getProjectUuidForId } from '../sync/write_router.js';
 import {
   runProofWithFixes,
   type ProofFixOptions,
@@ -513,6 +517,46 @@ describe('runProofWithFixes', () => {
     expect(prompts.map(({ kind }) => kind)).toEqual(['proof', 'fix', 'proof']);
     expect(result).toMatchObject({ fixSessions: 1, stopReason: 'passed_or_gaps' });
     expect(await readNote()).toBe('My own note');
+  });
+
+  test('a fix session on a remote host gets the evidence files of the server', async () => {
+    const db = getDatabase();
+    const projectUuid = getProjectUuidForId(db, getPlanByUuid(db, PLAN_UUID)!.project_id);
+    const server = new ArtifactTestServer(tempDir);
+    try {
+      server.copyProjectFrom(db, projectUuid);
+      await server.connect(db, projectUuid);
+      const evidence = ['first.txt', 'second.txt'];
+      proof({ 'AS-1': [{ ...fail('Stored'), evidence }] }, async () => {
+        for (const name of [...evidence, 'other.txt']) {
+          await fs.writeFile(path.join(repo, '.tim/proofs', name), `The content of ${name}`);
+        }
+      });
+      await runProofWithFixes(options(undefined, { fix: undefined }));
+
+      // The host loses all files, and the server loses the second one.
+      const files = new Map<string, string>();
+      for (const artifact of await listArtifactsForPlanUuid({ planUuid: PLAN_UUID })) {
+        await fs.rm(artifact.storagePath);
+        files.set(artifact.filename, artifact.storagePath);
+        if (artifact.filename === 'second.txt') {
+          await fs.rm(getArtifactByUuid(server.db, artifact.uuid)!.storagePath);
+        }
+      }
+      logger.warn.mockClear();
+      server.transfers.length = 0;
+      fixSession(async (prompt) => {
+        expect(prompt).toContain(files.get('first.txt'));
+        expect(prompt).not.toContain(files.get('second.txt'));
+        expect(await fs.readFile(files.get('first.txt')!, 'utf8')).toBe('The content of first.txt');
+        expect(server.transfers).toEqual(['GET', 'GET']);
+      });
+      const result = await runProofWithFixes(options({}, { startFromStoredResult: true }));
+      expect(result.stopReason).toBe('no_change');
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('second.txt'));
+    } finally {
+      server.stop();
+    }
   });
 
   test('updates the attached files when the loop stops without a proof run', async () => {

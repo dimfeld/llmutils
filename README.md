@@ -1033,7 +1033,7 @@ See the PR status and web interface notes in [`docs/web-interface.md`](docs/web-
 
 ### Uploading plan artifacts to PR comments
 
-`tim pr upload-artifacts <planId>` uploads all non-deleted artifacts for a plan whose files still exist on disk, then posts or updates a single marked comment on each target PR. By default it targets every open PR linked to the plan; pass `--pr <urlOrNumber>` to target exactly one PR. Reruns find the comment by its hidden marker and update it in place rather than creating duplicates. When the plan is linked to Linear issues and `LINEAR_API_KEY` is configured in the plan project's workspace environment or process environment, the command also posts or updates a best-effort Linear issue comment after the PR upload succeeds, uploading image artifacts directly to Linear and rewriting report image references to Linear asset URLs.
+`tim pr upload-artifacts <planId>` uploads all non-deleted artifacts for a plan whose files still exist (a remote host first downloads them from the server), then posts or updates a single marked comment on each target PR. By default it targets every open PR linked to the plan; pass `--pr <urlOrNumber>` to target exactly one PR. Reruns find the comment by its hidden marker and update it in place rather than creating duplicates. When the plan is linked to Linear issues and `LINEAR_API_KEY` is configured in the plan project's workspace environment or process environment, the command also posts or updates a best-effort Linear issue comment after the PR upload succeeds, uploading image artifacts directly to Linear and rewriting report image references to Linear asset URLs.
 
 The command requires `mediaHost.baseUrl` in the effective tim config and `MEDIA_HOST_API_KEY` in the environment running `tim`. The media host URL must be an origin-only `http` or `https` URL, with no path prefix, query string, fragment, or credentials:
 
@@ -1248,7 +1248,7 @@ When a plan is linked to a GitHub PR, these transitions happen automatically: ma
 
 ## Plan Artifacts
 
-Agents and humans can attach files (screenshots, logs, generated outputs) to a plan. Artifacts are tracked by UUID in the database, stored under `tim`'s durable user data directory (`$XDG_DATA_HOME/tim/artifacts/...`; defaults to `~/.local/share/tim/artifacts/` on Linux/macOS and `%APPDATA%/tim/artifacts/` on Windows), and survive cache cleaners. Each file is capped at 25 MB.
+Agents and humans can attach files (screenshots, logs, generated outputs) to a plan. Artifacts are tracked by UUID in the database, stored under `tim`'s durable user data directory (`$XDG_DATA_HOME/tim/artifacts/...`; defaults to `~/.local/share/tim/artifacts/` on Linux/macOS and `%APPDATA%/tim/artifacts/` on Windows), and survive cache cleaners. Each file is capped at 100 MB (the web uploader accepts at most 25 MB).
 
 CLI commands:
 
@@ -1283,7 +1283,7 @@ When `tim generate` runs against a plan, its reference artifacts are materialize
 - **Parent inheritance:** a subplan inherits its parents' reference artifacts, all flattened into the child's directory.
 - **Child-wins collisions:** when two plans in the chain contribute the same filename (case-insensitive), the nearest plan wins and the ancestor's copy is dropped with a warning.
 - **Clear-and-rebuild:** the per-plan directory is emptied on each run, so files from removed or soft-deleted artifacts do not linger.
-- **Skips:** soft-deleted artifacts and artifacts whose file is missing are skipped with a warning rather than failing the run.
+- **Skips:** soft-deleted artifacts and artifacts whose file is missing (or, on a remote host, cannot be downloaded) are skipped with a warning rather than failing the run.
 - **ZIP archives:** a reference artifact whose filename ends in `.zip` is not written as a file; it is extracted into a subdirectory named after the archive (`<planId>/<archiveName>/…`), and that directory is what appears in the `## Reference Artifacts` listing. Entries that would escape the extraction directory (zip-slip) are skipped with a warning.
 
 Unlike the transient Linear issue-docs cache, reference artifacts are **persistent context**: the `tim generate` prompt includes a `## Reference Artifacts` section listing the materialized paths and telling the planning agent that these files will be present at the same paths during execution, so the generated plan may reference the paths directly instead of inlining their content.
@@ -1319,20 +1319,25 @@ The materializer lives in `src/tim/reference_artifacts.ts` (path constants in `s
   "updatedAt": "ISO timestamp",
   "deletedAt": null,
   "revision": 1,
-  "fileExists": true
+  "fileExists": true,
+  "fileLocation": "local"
 }
 ```
 
 `fileExists` is `false` when the database has the artifact but its file is missing from the storage directory. `tim artifact list` and `tim artifact show` check the file. Commands that do not check it give `null`.
 
+`fileLocation` tells where the file is: `local` (on this machine), `server` (a remote host does not have the file yet), or `missing`. The `FILE` column of `tim artifact list` shows `present`, `on server`, or `missing`. `server` tells only that the server has the artifact. It does not prove that the file exists there.
+
 Deletion has two tiers:
 
 - **Soft-delete** (`tim artifact delete`) sets `deleted_at`, hides the row from default listings, but keeps the file on disk. Reversible via `tim artifact restore`.
-- **Hard-delete** is performed by `tim artifact purge`, which removes files and rows for soft-deleted artifacts older than the retention threshold, artifacts on completed plans (`done`/`cancelled`/`deferred`) older than the threshold, and orphan files no longer linked to any row. The default retention is 30 days (configurable via `artifactRetentionDays`). A 60-second mtime cushion protects in-flight uploads from being purged. `--include-active` extends purge to active artifacts on non-terminal plans, and `--dry-run` reports counts without mutating.
+- **Hard-delete** is performed by `tim artifact purge`, which removes files and rows for soft-deleted artifacts older than the retention threshold, artifacts on completed plans (`done`/`cancelled`/`deferred`) older than the threshold, and orphan files no longer linked to any row. The default retention is 30 days (configurable via `artifactRetentionDays`). The purge keeps orphan files that are newer than one hour, because the file of a new artifact is there before its database row. `--include-active` extends purge to active artifacts on non-terminal plans, and `--dry-run` reports counts without mutating.
 
 `tim cleanup` runs an artifact purge alongside other cleanup steps, and agent shutdown triggers a best-effort opportunistic purge using the configured retention.
 
-On a remote host that uses the plan data of a server, `tim artifact purge` and `tim cleanup` remove only local artifact files. The artifacts and their files stay on the server. An agent run on a remote host starts no purge.
+On a remote host that uses the plan data of a server, a new artifact is first uploaded to the server and then attached to the plan. If the upload fails, the command fails and the plan does not change. The host downloads the file of an artifact when a command must read it, and keeps it for later commands. `tim artifact list` downloads no files. See [Artifact files](docs/runner.md#artifact-files). No normal `tim` command uses the plan data of a server yet.
+
+On such a host, `tim artifact purge` and `tim cleanup` remove only local artifact files. The artifacts and their files stay on the server. An agent run on a remote host starts no purge.
 
 MCP tool `attach_plan_artifact` (input `{ planId, filePath, message?, reference? }`) exposes the add operation to agents running under the MCP server and returns `{ uuid, filename, mimeType, size }`. Setting `reference: true` marks the artifact as a reference artifact (see [Reference artifacts](#reference-artifacts)).
 

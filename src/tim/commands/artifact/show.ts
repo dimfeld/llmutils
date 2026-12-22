@@ -1,8 +1,12 @@
 import type { Command } from 'commander';
-import { log } from '../../../logging.js';
-import { artifactFileExists } from '../../artifacts/storage.js';
-import { getArtifact } from '../../artifacts/service.js';
-import { printJson, resolveArtifactCommandContext, serializeArtifactForCli } from './common.js';
+import { log, warn } from '../../../logging.js';
+import { ensureArtifactFile, getArtifact } from '../../artifacts/service.js';
+import {
+  getArtifactFileState,
+  printJson,
+  resolveArtifactCommandContext,
+  serializeArtifactForCli,
+} from './common.js';
 
 export interface ArtifactShowOptions {
   json?: boolean;
@@ -15,10 +19,18 @@ export async function handleArtifactShowCommand(
 ): Promise<void> {
   await resolveArtifactCommandContext(command);
   const artifact = getArtifact(artifactUuid);
-  const fileExists = await artifactFileExists(artifact.storagePath);
+  let fileState = getArtifactFileState(false);
+  try {
+    // False: the file is not on this machine, and also not on the server.
+    fileState = (await ensureArtifactFile(artifact))
+      ? getArtifactFileState(true)
+      : { fileExists: false, fileLocation: 'missing' };
+  } catch (err) {
+    warn(`The artifact file is not available: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   if (options.json) {
-    printJson(serializeArtifactForCli(artifact, { fileExists }));
+    printJson(serializeArtifactForCli(artifact, fileState));
     return;
   }
 
@@ -31,5 +43,5 @@ export async function handleArtifactShowCommand(
   log(`Created: ${artifact.createdAt}`);
   log(`Deleted: ${artifact.deletedAt ?? '-'}`);
   log(`Path: ${artifact.storagePath}`);
-  log(`File exists: ${fileExists ? 'yes' : 'no'}`);
+  log(`File exists: ${fileState.fileExists ? 'yes' : 'no'}`);
 }

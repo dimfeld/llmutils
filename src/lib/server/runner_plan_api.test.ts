@@ -5,7 +5,9 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+import { setArtifactsRootForTesting } from '$tim/artifacts/storage.js';
 import type { TimConfig } from '$tim/configSchema.js';
+import { getArtifactByUuid } from '$tim/db/artifact.js';
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost, revokeHost } from '$tim/db/host.js';
 import { getPlanByUuid, getPlanTasksByUuid, nonSyncedUpsertPlan } from '$tim/db/plan.js';
@@ -803,31 +805,73 @@ describe('plan actions of the runner HTTP API', () => {
       }
     });
 
-    test('a host cannot delete a project or attach an artifact', async () => {
-      const artifact = {
-        projectUuid: project.uuid,
-        planUuid: PLAN_A,
-        filename: 'proof.png',
-        mimeType: 'image/png',
-        size: 3,
-        sha256: 'abc',
-      };
-      const refused = [
-        [await deleteProjectOperation({ projectUuid: project.uuid }, LAPTOP), 'on the server'],
-        [await buildArtifactAttachOperation(artifact, LAPTOP), 'cannot accept artifacts'],
-      ] as const;
-      for (const [operation, message] of refused) {
-        expect(
-          await getWriteError(requestBody([await setStatus(PLAN_B, 'done'), operation]))
-        ).toMatchObject({
-          status: 422,
-          error: expect.stringContaining(message),
-          writeError: {
-            kind: 'rejected',
-            operationUuid: operation.operationUuid,
-            targetKey: operation.targetKey,
+    /** Sends the operation after a valid one. `getWriteError()` checks that nothing changed. */
+    async function expectRejected(
+      operation: SyncOperationEnvelope,
+      message: string
+    ): Promise<void> {
+      expect(
+        await getWriteError(requestBody([await setStatus(PLAN_B, 'done'), operation]))
+      ).toMatchObject({
+        status: 422,
+        error: expect.stringContaining(message),
+        writeError: {
+          kind: 'rejected',
+          operationUuid: operation.operationUuid,
+          targetKey: operation.targetKey,
+        },
+      });
+    }
+
+    test('a host cannot delete a project', async () => {
+      await expectRejected(
+        await deleteProjectOperation({ projectUuid: project.uuid }, LAPTOP),
+        'on the server'
+      );
+    });
+
+    test('an attach needs a stored file with the same size', async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-plan-api-artifacts-'));
+      try {
+        setArtifactsRootForTesting(db, root);
+        const attach = await buildArtifactAttachOperation(
+          {
+            projectUuid: project.uuid,
+            planUuid: PLAN_A,
+            artifactUuid: ARTIFACT,
+            filename: 'run-1/proof.PNG',
+            mimeType: 'image/png',
+            size: 3,
+            sha256: 'abc',
           },
+          LAPTOP
+        );
+        const storagePath = path.join(root, project.uuid, PLAN_A, `${ARTIFACT}.png`);
+        await expectRejected(attach, 'does not have the file');
+        await fs.mkdir(storagePath, { recursive: true });
+        await expectRejected(attach, 'does not have the file');
+        await fs.rmdir(storagePath);
+        await fs.writeFile(storagePath, 'four');
+        await expectRejected(attach, 'has 4 bytes on the server, and not 3 bytes');
+
+        await fs.writeFile(storagePath, 'png');
+        const request = requestBody([attach]);
+        const response = await sendWrite(request);
+        expect(planUuids(response)).toEqual([PLAN_A]);
+        await expectCurrentPlans(response);
+        expect(getArtifactByUuid(db, ARTIFACT)).toMatchObject({ planUuid: PLAN_A, storagePath });
+
+        // A repeated request gets the recorded result, also when the file is not there now.
+        await fs.rm(storagePath);
+        expect((await sendWrite(request)).results).toEqual(response.results);
+        await writePlanArtifactHardDelete(db, CONFIG, project.uuid, {
+          planUuid: PLAN_A,
+          artifactUuid: ARTIFACT,
         });
+        expect((await sendWrite(request)).results).toEqual(response.results);
+        expect(getArtifactByUuid(db, ARTIFACT)).toBeUndefined();
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
       }
     });
 

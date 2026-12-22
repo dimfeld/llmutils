@@ -1,4 +1,5 @@
-// The HTTP API for the tim CLI on a runner machine: `POST /tim-runner/api/<action>`.
+// The HTTP API for the tim CLI on a runner machine: `POST /tim-runner/api/<action>`, and `PUT` and
+// `GET /tim-runner/api/artifact/<uuid>` for the files of artifacts.
 //
 // This is a machine API. Its client is the CLI, which has a host token and no web session. The
 // WebSocket server serves it (`ws_server.ts`), outside SvelteKit, on the URL that the runner already
@@ -22,6 +23,7 @@ import {
   planSnapshotsRequestSchema,
   planWriteRequestSchema,
   reservePlanIdsRequestSchema,
+  RUNNER_ARTIFACT_PATH_PREFIX,
   type PlanWriteError,
 } from '$tim/plan_server/api_schema.js';
 import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
@@ -51,7 +53,8 @@ import {
 import { getBearerToken } from '../../webhooks/security.js';
 import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
 import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
-import { RunnerApiError } from './runner_api_error.js';
+import { parseRequest, RunnerApiError } from './runner_api_error.js';
+import { ARTIFACT_METHODS, handleArtifactRequest } from './runner_artifact_api.js';
 import type { RunnerHub } from './runner_hub.js';
 import {
   getPlanManifest,
@@ -80,16 +83,7 @@ function defineAction<T>(
   schema: z.ZodType<T>,
   run: (context: RunnerApiContext, body: T) => object | Promise<object>
 ): RunnerApiAction {
-  return (context, body) => {
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map((issue) =>
-        issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
-      );
-      throw new RunnerApiError(400, `Invalid request: ${issues.join('; ')}`);
-    }
-    return run(context, parsed.data);
-  };
+  return (context, body) => run(context, parseRequest(schema, body));
 }
 
 const planApiVersionSchema = z.object({ apiVersion: z.int() });
@@ -135,12 +129,21 @@ export async function handleRunnerApiRequest(
   request: Request,
   deps: RunnerApiDeps
 ): Promise<Response> {
-  if (request.method !== 'POST') {
-    return errorResponse(405, 'Method not allowed. Use POST.', { Allow: 'POST' });
+  const { pathname } = new URL(request.url);
+  const isArtifact = pathname.startsWith(RUNNER_ARTIFACT_PATH_PREFIX);
+  const methods = isArtifact ? ARTIFACT_METHODS : ['POST'];
+  if (!methods.includes(request.method)) {
+    return errorResponse(405, `Method not allowed. Use ${methods.join(' or ')}.`, {
+      Allow: methods.join(', '),
+    });
   }
   try {
     const host = authenticate(request, deps);
-    const actionName = new URL(request.url).pathname.slice(RUNNER_API_PATH_PREFIX.length);
+    if (isArtifact) {
+      const artifactUuid = pathname.slice(RUNNER_ARTIFACT_PATH_PREFIX.length);
+      return await handleArtifactRequest(request, { ...deps, host }, artifactUuid);
+    }
+    const actionName = pathname.slice(RUNNER_API_PATH_PREFIX.length);
     const action = actions.get(actionName);
     if (!action) {
       throw new RunnerApiError(404, `Unknown runner API action: ${actionName}`);

@@ -72,7 +72,7 @@ describe('tim cleanup command', () => {
       '.txt'
     );
     await fs.writeFile(oldOrphan, 'orphan');
-    const oldTime = new Date(Date.now() - 120_000);
+    const oldTime = new Date(Date.now() - 2 * 60 * 60_000);
     await fs.utimes(oldOrphan, oldTime, oldTime);
 
     await runWithConsoleLogger(() => handleCleanupCommand());
