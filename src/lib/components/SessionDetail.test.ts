@@ -1,12 +1,12 @@
 import { render } from 'svelte/server';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { SessionData } from '$lib/types/session.js';
 
 const { sessionManager, uiState, sessionWindows } = vi.hoisted(() => ({
   sessionManager: {
     initialized: true,
-    sessions: new Map(),
+    sessions: new Map<string, SessionData>(),
     selectSession: vi.fn(),
     endSession: vi.fn(),
     forceEndSession: vi.fn(),
@@ -768,5 +768,75 @@ describe('SessionDetail', () => {
     const { body } = await render(SessionDetail, { props: { session } });
 
     expect(body).not.toContain('Run Agent');
+  });
+
+  describe('parent and child sessions', () => {
+    const parent: SessionData = {
+      ...createSession({ connectionId: 'laptop:parent', projectId: 7 }),
+      sessionInfo: { command: 'chat', projectChatId: 'parent-chat', customTitle: 'Lead chat' },
+    };
+    const child = (connectionId: string, overrides: Partial<SessionData> = {}): SessionData => ({
+      ...createSession({ connectionId, ...overrides }),
+      projectId: overrides.projectId ?? null,
+      sessionInfo: { command: 'chat', customTitle: `Title ${connectionId}` },
+      parentChatId: 'parent-chat',
+    });
+    const show = (session: SessionData, others: SessionData[]): string => {
+      sessionManager.sessions = new Map(
+        [session, ...others].map((entry) => [entry.connectionId, entry])
+      );
+      return render(SessionDetail, { props: { session } }).body;
+    };
+
+    afterEach(() => {
+      sessionManager.sessions = new Map();
+    });
+
+    test('a child links to its parent in the project of the parent', () => {
+      const body = show(child('c1'), [parent]);
+      expect(body).toContain('Started by');
+      expect(body).toMatch(
+        /href="\/projects\/7\/sessions\/laptop%3Aparent"[^>]*>(<!--.*?-->)*Lead chat/
+      );
+      expect(body).not.toContain('Started sessions');
+    });
+
+    test('a child whose parent is not in the list has no link', () => {
+      const body = show(child('c1'), []);
+      expect(body).toContain('a session that is not in the list');
+      expect(body).not.toContain('/sessions/laptop');
+    });
+
+    test('a parent lists its children with state and link', () => {
+      const text = show(parent, [
+        child('c1', { projectId: 9 }),
+        child('c2', { status: 'offline' }),
+        child('c3', { status: 'host_offline' }),
+        child('c4', {
+          activePrompts: [
+            { requestId: 'r', promptType: 'confirm', promptConfig: { message: 'Continue?' } },
+          ],
+        }),
+        { ...child('c5'), parentChatId: null },
+      ]);
+      expect(text).toContain('href="/projects/9/sessions/c1"');
+      expect(text).toContain('href="/projects/all/sessions/c2"');
+      const plain = text
+        .replace(/<!--.*?-->/g, '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ');
+      expect(plain).toContain('Title c1 (Active)');
+      expect(plain).toContain('Title c2 (Ended)');
+      expect(plain).toContain('Title c3 (Host offline)');
+      expect(plain).toContain('Title c4 (Needs input)');
+      expect(plain).not.toContain('Title c5');
+      expect(plain).not.toContain('Started by');
+    });
+
+    test('a session without relations shows neither', () => {
+      const body = show(createSession(), [parent, child('c1')]);
+      expect(body).not.toContain('Started by');
+      expect(body).not.toContain('Started sessions');
+    });
   });
 });

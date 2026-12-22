@@ -361,6 +361,9 @@ describe('runner protocol', () => {
     expect(RELAYED_SESSION_COMMAND_TYPES.has('user_input')).toBe(true);
     expect(RELAYED_SESSION_COMMAND_TYPES.has('pty_input')).toBe(true);
     expect(RELAYED_SESSION_COMMAND_TYPES.has('force_end_session')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('session_tools_granted')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('session_tool_response')).toBe(true);
+    expect(RELAYED_SESSION_COMMAND_TYPES.has('session_tool_request')).toBe(false);
     expect(RELAYED_SESSION_COMMAND_TYPES.has('output')).toBe(false);
     expect(RELAYED_SESSION_COMMAND_TYPES.has('session_info')).toBe(false);
   });

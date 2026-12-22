@@ -219,6 +219,14 @@ describe('handleChatCommand', () => {
     });
   });
 
+  test('installs session tools only with --session-tools', async () => {
+    await handleChatCommand('Hello', { sessionTools: 'child' }, {});
+    await handleChatCommand('Hello', {}, {});
+
+    const options = vi.mocked(buildExecutorAndLog).mock.calls.map((call) => call[1]);
+    expect(options.map((option) => option.sessionManagementTools)).toEqual(['child', undefined]);
+  });
+
   test('passes prompt through to executor in bare mode', async () => {
     await handleChatCommand('Initial prompt', {}, {});
 

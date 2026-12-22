@@ -20,6 +20,11 @@ import {
   type EndSessionToolHandler,
 } from '../shared/end_session_tool.js';
 import {
+  isSessionManagementToolName,
+  runSessionManagementTool,
+  type SessionManagementTools,
+} from '../shared/session_management_tools.js';
+import {
   SHOW_IMAGE_TOOL_NAME,
   showImageToolArgumentsSchema,
   type ShowImageToolHandler,
@@ -41,6 +46,8 @@ export interface ClaudeMcpParentServerOptions {
   readonly endSessionHandler?: EndSessionToolHandler;
   /** Trusted handler for `ShowImage`. Without it, `ShowImage` requests fail. */
   readonly showImageHandler?: ShowImageToolHandler;
+  /** Session management tools and their trusted handler. Without it, their requests fail. */
+  readonly sessionManagementTools?: SessionManagementTools;
   readonly handlePermissionRequest: (
     rawMessage: unknown,
     socket: net.Socket,
@@ -163,6 +170,7 @@ async function handleSessionToolRequest(
   handlers: {
     endSessionHandler: EndSessionToolHandler | undefined;
     showImageHandler: ShowImageToolHandler | undefined;
+    sessionManagementTools: SessionManagementTools | undefined;
   }
 ): Promise<void> {
   const requestId = getRequestId(rawMessage);
@@ -184,6 +192,24 @@ async function handleSessionToolRequest(
       socket,
       handlers.showImageHandler
     );
+    return;
+  }
+
+  const { tool_name: toolName, input } = parsed.data;
+  if (isSessionManagementToolName(toolName)) {
+    let result: string;
+    try {
+      result = await runSessionManagementTool(handlers.sessionManagementTools, toolName, input);
+    } catch (error) {
+      writeSessionToolError(socket, requestId, error);
+      return;
+    }
+    writeClaudeMcpSocketMessage(socket, {
+      type: 'session_tool_response',
+      requestId,
+      success: true,
+      result,
+    });
     return;
   }
 
@@ -368,6 +394,7 @@ async function handleClaudeMcpLine(
     await handleSessionToolRequest(rawMessage, socket, {
       endSessionHandler: options.endSessionHandler,
       showImageHandler: options.showImageHandler,
+      sessionManagementTools: options.sessionManagementTools,
     });
   }
 }

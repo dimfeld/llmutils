@@ -46,7 +46,9 @@ import {
   mergeCodexDynamicToolProviders,
 } from './end_session_dynamic_tool.js';
 import { END_SESSION_TOOL_NAME } from '../shared/end_session_tool.js';
-import { showImage, SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
+import { createSessionManagementTools } from '../shared/session_management_handler.js';
+import { showImage } from '../shared/show_image_tool.js';
+import { createSessionManagementToolProvider } from './session_management_dynamic_tools.js';
 import { createShowImageToolProvider } from './show_image_dynamic_tool.js';
 
 class SessionEndedError extends Error {
@@ -224,13 +226,17 @@ async function executeCodexStepViaAppServerInternal(
     options?.showImageTool === true
       ? createShowImageToolProvider((args) => showImage(args))
       : undefined;
-  const runnerOwnedToolProviders = [endSessionToolProvider, showImageToolProvider].filter(
-    (provider): provider is NonNullable<typeof provider> => provider !== undefined
-  );
-  const runnerOwnedToolNames = [
-    ...(endSessionToolProvider ? [END_SESSION_TOOL_NAME] : []),
-    ...(showImageToolProvider ? [SHOW_IMAGE_TOOL_NAME] : []),
+  const sessionManagementTools = createSessionManagementTools(options?.sessionManagementTools);
+  const runnerOwnedToolProviders: CodexDynamicToolProvider[] = [
+    ...(endSessionToolProvider ? [endSessionToolProvider] : []),
+    ...(showImageToolProvider ? [showImageToolProvider] : []),
+    ...(sessionManagementTools
+      ? [createSessionManagementToolProvider(sessionManagementTools)]
+      : []),
   ];
+  const runnerOwnedToolNames = runnerOwnedToolProviders.flatMap((provider) =>
+    provider.definitions.map((definition) => definition.name)
+  );
   const allToolProviders: CodexDynamicToolProvider[] = [
     ...(callerDynamicToolProvider ? [callerDynamicToolProvider] : []),
     ...runnerOwnedToolProviders,
@@ -298,6 +304,10 @@ async function executeCodexStepViaAppServerInternal(
   let successfulTurns = 0;
   let chatTurnId: string | undefined;
   let chatTurnCompleted = true;
+  // Codex reports the end of a turn two times, in both orders: `turn/completed` and the thread status
+  // `idle`. The first one ends the chat turn. The second one can arrive after the next turn started.
+  let endedChatTurnId: string | undefined;
+  let isIdleStatusExpected = false;
   let connectionExitError: Error | undefined;
   let sessionEndRequested = false;
   let clearHeadlessEndSessionHandlers: () => void = () => {};
@@ -399,14 +409,20 @@ async function executeCodexStepViaAppServerInternal(
     }
   };
 
-  const emitChatTurnReady = () => {
+  /** Report the end of a chat turn, one time for each turn. */
+  const endChatTurn = (status: string, turnId: string | undefined) => {
+    if (!keepSessionOpen || chatTurnCompleted) return;
+    chatTurnCompleted = true;
+    endedChatTurnId = turnId;
+    // `endActiveSession()` interrupts the turn, and then the session ends.
+    if (sessionEndRequested) return;
     sendStructured({
       type: 'agent_session_end',
       timestamp: new Date().toISOString(),
-      success: true,
+      success: status.toLowerCase() === 'completed',
       threadId,
       turns: successfulTurns + 1,
-      summary: 'Codex turn completed',
+      summary: `Codex turn ${status}`,
     });
   };
 
@@ -489,6 +505,20 @@ async function executeCodexStepViaAppServerInternal(
           threadId = formatter.getThreadId();
         }
 
+        if (keepSessionOpen && method === 'thread/status/changed') {
+          const isLateIdleStatus = isIdleStatusExpected && notification.threadStatusType === 'idle';
+          isIdleStatusExpected = false;
+          if (isLateIdleStatus) return;
+        }
+        if (keepSessionOpen && method === 'turn/completed') {
+          if (notification.turnId !== undefined && notification.turnId === endedChatTurnId) return;
+          if (!chatTurnCompleted) {
+            // Also without an active attempt: an inactive turn was interrupted.
+            endChatTurn(notification.turnStatus, notification.turnId ?? chatTurnId);
+            isIdleStatusExpected = true;
+          }
+        }
+
         if (!currentAttemptActive) {
           return;
         }
@@ -504,8 +534,7 @@ async function executeCodexStepViaAppServerInternal(
           closeInputAfterTurn();
         } else if (keepSessionOpen && method === 'thread/status/changed') {
           if (notification.threadStatusType === 'idle') {
-            emitChatTurnReady();
-            chatTurnCompleted = true;
+            endChatTurn('completed', chatTurnId);
             resolveCurrentTurnStatus('completed');
             currentAttemptActive = false;
             clearInactivityTimer();
@@ -538,7 +567,7 @@ async function executeCodexStepViaAppServerInternal(
         return false;
       }
       warn(
-        `Codex app-server does not support experimental dynamic tools; continuing without the ${runnerOwnedToolNames.join(' and ')} tool${runnerOwnedToolNames.length === 1 ? '' : 's'}.`
+        `Codex app-server does not support experimental dynamic tools; continuing without the ${new Intl.ListFormat('en').format(runnerOwnedToolNames)} tool${runnerOwnedToolNames.length === 1 ? '' : 's'}.`
       );
       debugLog('Codex dynamic tools compatibility failure:', err);
       dynamicToolProvider = undefined;

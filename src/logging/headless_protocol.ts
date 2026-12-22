@@ -98,6 +98,17 @@ export type HeadlessExecutorTerminationResultMessage = {
   type: 'executor_termination_result';
 } & SessionProcessTerminationResultEvent;
 
+/**
+ * Request to run a session tool on the server. It goes to one connection that sent
+ * `session_tools_granted`, and is not part of the history.
+ */
+export interface HeadlessSessionToolRequestMessage {
+  type: 'session_tool_request';
+  requestId: string;
+  tool: string;
+  input: Record<string, unknown>;
+}
+
 export type HeadlessMessage =
   | HeadlessSessionInfoMessage
   | HeadlessOutputMessage
@@ -108,7 +119,8 @@ export type HeadlessMessage =
   | HeadlessSessionEndedMessage
   | HeadlessProcessTreeSnapshotMessage
   | HeadlessProcessTreeUpdateMessage
-  | HeadlessExecutorTerminationResultMessage;
+  | HeadlessExecutorTerminationResultMessage
+  | HeadlessSessionToolRequestMessage;
 
 /** Server→client message: response to a prompt_request. */
 export interface HeadlessPromptResponseServerMessage {
@@ -118,10 +130,14 @@ export interface HeadlessPromptResponseServerMessage {
   error?: string;
 }
 
-/** Server→client message: free-form user input from the GUI. */
+/** Server→client message: free-form input from the GUI, or from another session. */
 export interface HeadlessUserInputServerMessage {
   type: 'user_input';
   content: string;
+  /** `session` when the text comes from another session and not from the user. */
+  source?: 'session';
+  /** The name of the session that sent the text. Only with `source`. */
+  sourceName?: string;
 }
 
 /** Server→client message: raw PTY input bytes encoded as base64. */
@@ -168,6 +184,23 @@ export interface HeadlessNotificationSubscribersMessage {
   hasSubscribers: boolean;
 }
 
+/**
+ * Server→client message: this connection accepts session tool requests. The server sends it only to
+ * a session with authorization, and checks the authorization again for each request.
+ */
+export interface HeadlessSessionToolsGrantedServerMessage {
+  type: 'session_tools_granted';
+}
+
+/** The text result of a session tool, or the error text. Both are for the agent. */
+export type SessionToolOutcome = { ok: true; result: string } | { ok: false; error: string };
+
+/** Server→client message: response to a session_tool_request. */
+export type HeadlessSessionToolResponseServerMessage = {
+  type: 'session_tool_response';
+  requestId: string;
+} & SessionToolOutcome;
+
 /** Discriminated union of all server→client messages over the headless websocket. */
 export type HeadlessServerMessage =
   | HeadlessPromptResponseServerMessage
@@ -178,4 +211,6 @@ export type HeadlessServerMessage =
   | HeadlessForceEndSessionServerMessage
   | HeadlessTerminateExecutorServerMessage
   | HeadlessSetSessionTitleServerMessage
-  | HeadlessNotificationSubscribersMessage;
+  | HeadlessNotificationSubscribersMessage
+  | HeadlessSessionToolsGrantedServerMessage
+  | HeadlessSessionToolResponseServerMessage;

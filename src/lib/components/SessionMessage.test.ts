@@ -46,6 +46,21 @@ describe('SessionMessage', () => {
     expect(body).toContain('aria-label="Message source: worker-a"');
   });
 
+  test('names the session that sent an input, and does not mark input from the user', () => {
+    const show = (message: StructuredMessagePayload): string =>
+      render(SessionMessage, { props: { message: createStructuredMessage(message) } }).body;
+    const input = { type: 'user_terminal_input', content: 'Hello' } as const;
+
+    expect(show({ ...input, source: 'session', sourceName: 'Lead chat' })).toContain(
+      'From session: Lead chat'
+    );
+    expect(show({ ...input, source: 'session' })).toContain('From session: Another session');
+    for (const message of [input, { ...input, source: 'gui' as const }]) {
+      expect(show(message)).toContain('Hello');
+      expect(show(message)).not.toContain('From session');
+    }
+  });
+
   test('does not truncate llmOutput messages (structured)', () => {
     const text = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join('\n');
     const { body } = render(SessionMessage, {

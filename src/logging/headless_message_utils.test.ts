@@ -22,6 +22,7 @@ describe('headless_message_utils', () => {
       'process_tree_snapshot',
       'process_tree_update',
       'executor_termination_result',
+      'session_tool_request',
     ]);
     expect([...VALID_HEADLESS_SERVER_TYPES]).toEqual([
       'prompt_response',
@@ -33,7 +34,44 @@ describe('headless_message_utils', () => {
       'terminate_executor',
       'set_session_title',
       'notification_subscribers_changed',
+      'session_tools_granted',
+      'session_tool_response',
     ]);
+  });
+
+  test('validates the session tool messages', () => {
+    const request = { type: 'session_tool_request', requestId: 'r1', tool: 'T', input: { a: 1 } };
+    expect(parseHeadlessMessage(JSON.stringify(request))).toEqual(request);
+    for (const invalid of [
+      { requestId: '' },
+      { requestId: undefined },
+      { tool: 1 },
+      { input: undefined },
+      { input: 'text' },
+      { input: [] },
+    ]) {
+      expect(parseHeadlessMessage(JSON.stringify({ ...request, ...invalid }))).toBeNull();
+    }
+
+    const responses = [
+      { type: 'session_tools_granted' },
+      { type: 'session_tool_response', requestId: 'r1', ok: true, result: '' },
+      { type: 'session_tool_response', requestId: 'r1', ok: false, error: 'no' },
+    ];
+    for (const response of responses) {
+      expect(parseHeadlessServerMessage(JSON.stringify(response))).toEqual(response);
+    }
+    for (const invalid of [
+      { requestId: 'r1', ok: true },
+      { requestId: 'r1', ok: true, error: 'no' },
+      { requestId: 'r1', ok: false, result: 'yes' },
+      { requestId: 'r1', result: 'yes' },
+      { ok: true, result: 'yes' },
+    ]) {
+      expect(
+        parseHeadlessServerMessage(JSON.stringify({ type: 'session_tool_response', ...invalid }))
+      ).toBeNull();
+    }
   });
 
   test('parses valid headless messages and rejects malformed payloads', () => {
@@ -200,6 +238,20 @@ describe('headless_message_utils', () => {
       type: 'user_input',
       content: 'hello',
     });
+
+    const sessionInput = {
+      type: 'user_input',
+      content: 'hello',
+      source: 'session',
+      sourceName: 'Parent',
+    } satisfies HeadlessServerMessage;
+    expect(parseHeadlessServerMessage(JSON.stringify(sessionInput))).toEqual(sessionInput);
+    expect(
+      parseHeadlessServerMessage(JSON.stringify({ ...sessionInput, source: 'other' }))
+    ).toBeNull();
+    expect(
+      parseHeadlessServerMessage(JSON.stringify({ ...sessionInput, sourceName: 1 }))
+    ).toBeNull();
 
     const ptyInput = {
       type: 'pty_input',

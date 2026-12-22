@@ -38,6 +38,7 @@ Read the relevant doc before working in these areas:
 - **Remote runners and hosts** (`tim runner`, `tim host`, `/tim-runner` protocol, host tokens, Hosts page, launchd/systemd setup) → `docs/runner.md`
 - **Project environment foundation** (`TIM_*` vars, reserved built-ins, renderer conventions) → `docs/project-environment.md`
 - **Agent messaging** (collaborative orchestration, flag states, tool sets, roles, naming, capacity, delivery, lifecycle, workspace coordination, advisory vs formal review, contracts, mailbox transport) → `docs/agent-messaging.md`
+- **Session tools** (`*TimSession` tools, authorized chats, access levels, parent and child sessions, notices to the parent, session states, output limits) → `docs/session-tools.md`
 - **Agent manager** (orchestrator authorization, naming, capacity, StartAgent/ListAgents/SendAgentMessage, FinishAgent/StopAgent lifecycle) → `docs/agent-manager.md`
 - **Subagent launch service** (reusable preparation/launch contracts, execution-scoped Claude formatters) → `docs/subagent-launch-service.md`
 - **Claude `tim` MCP bridge** (approval + role-scoped agent tools, config merge, prompt FIFO) → `docs/claude-mcp-bridge.md`

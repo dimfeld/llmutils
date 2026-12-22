@@ -1,3 +1,4 @@
+import type { SessionToolSet } from './shared/session_management_tools.js';
 import type { z } from 'zod/v4';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../common/env.js';
 import type { TimConfig } from '../configSchema';
@@ -43,6 +44,11 @@ export interface ExecutorCommonOptions {
    * can show image files to the user in the tim web UI.
    */
   showImageTool?: boolean;
+  /**
+   * Give the agent the session tools of this set (see `shared/session_management_tools.ts`). The
+   * server still decides for each request if the session can use them.
+   */
+  sessionManagementTools?: SessionToolSet;
   /**
    * When true, executors should run in the streamlined implement → review flow.
    */

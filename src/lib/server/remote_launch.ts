@@ -24,7 +24,13 @@ const RUN_LAUNCH_TIMEOUT_ERROR =
 /** The answer of a host to a launch request. */
 export type RemoteLaunchResult =
   | { ok: true; earlyExit?: boolean; cwd?: string }
-  | { ok: false; error: string; cwd?: string };
+  | {
+      ok: false;
+      error: string;
+      cwd?: string;
+      /** The host did not answer in time, so the process may have started. */
+      timedOut?: true;
+    };
 
 interface PendingLaunch {
   hostId: string;
@@ -102,6 +108,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
         resolve({
           ok: false,
           error: spec.kind === 'chat' ? LAUNCH_TIMEOUT_ERROR : RUN_LAUNCH_TIMEOUT_ERROR,
+          timedOut: true,
         });
       }, this.launchTimeoutMs);
       this.pendingLaunches.set(requestId, { hostId, spec, timer, resolve });

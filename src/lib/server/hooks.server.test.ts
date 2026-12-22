@@ -10,7 +10,24 @@ import type { SessionManager } from './session_manager.js';
 import type { WebSocketServerHandle } from './ws_server.js';
 
 describe('hooks.server init', () => {
+  const databases: Database[] = [];
+
+  function createDb(): Database {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    databases.push(db);
+    return db;
+  }
+
   const sessionShutdownKey = Symbol.for('tim.web.sessionShutdown');
+
+  function createFakeManager(): SessionManager {
+    return {
+      stop: vi.fn(),
+      subscribe: () => () => {},
+      getStoredSessions: () => [],
+    } as unknown as SessionManager;
+  }
 
   beforeEach(async () => {
     vi.resetModules();
@@ -29,6 +46,12 @@ describe('hooks.server init', () => {
         setLaunchHandler(): void {}
         setScheduledTaskHandler(): void {}
         setResultCommandHandler(): void {}
+        getServerHostId(): string {
+          return 'test-node';
+        }
+        isOnline(): boolean {
+          return false;
+        }
       },
     }));
     vi.doMock('$tim/sync/config.js', () => ({
@@ -38,6 +61,10 @@ describe('hooks.server init', () => {
     sessionContext.setRunnerHub(null);
     sessionContext.getAutoRunScheduler()?.stop();
     sessionContext.setAutoRunScheduler(null);
+    sessionContext.getSessionToolService()?.stop();
+    sessionContext.setSessionToolService(null);
+    sessionContext.getChildSessionNotices()?.stop();
+    sessionContext.setChildSessionNotices(null);
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
     (sessionContext.setWebSocketServerHandle as unknown as (server: null) => void)(null);
     sessionContext.setSessionDiscoveryClient(null);
@@ -58,6 +85,10 @@ describe('hooks.server init', () => {
     const sessionContext = await import('./session_context.js');
     sessionContext.getAutoRunScheduler()?.stop();
     sessionContext.setAutoRunScheduler(null);
+    sessionContext.getSessionToolService()?.stop();
+    sessionContext.setSessionToolService(null);
+    sessionContext.getChildSessionNotices()?.stop();
+    sessionContext.setChildSessionNotices(null);
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
     (sessionContext.setWebSocketServerHandle as unknown as (server: null) => void)(null);
     sessionContext.setSessionDiscoveryClient(null);
@@ -75,6 +106,7 @@ describe('hooks.server init', () => {
     delete globalState[sessionShutdownKey];
     vi.resetModules();
     vi.clearAllMocks();
+    for (const db of databases.splice(0)) db.close(false);
     vi.doUnmock('$lib/server/init.js');
     vi.doUnmock('$lib/server/auto_run.js');
     vi.doUnmock('$lib/server/runner_hub.js');
@@ -89,7 +121,7 @@ describe('hooks.server init', () => {
 
   test('init creates the session manager and starts the websocket server once', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
@@ -134,7 +166,7 @@ describe('hooks.server init', () => {
       headless: { url: 'ws://localhost:8123/tim-agent' },
       slack: { workspaces: { work: { token: 'xoxb-token' } } },
     };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const schedulerHandle = { stop: vi.fn(), runNow: vi.fn() };
     const shouldStartDailyDigest = vi.fn().mockReturnValue(true);
@@ -171,7 +203,7 @@ describe('hooks.server init', () => {
 
   test('init starts the correct runner, and the shutdown stops it', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
+    const getServerContext = vi.fn().mockResolvedValue({ config, db: createDb() });
     const onSpy = vi.spyOn(process, 'on');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
@@ -211,7 +243,7 @@ describe('hooks.server init', () => {
 
   test('init starts the scheduled task runner, and the shutdown stops it', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
+    const getServerContext = vi.fn().mockResolvedValue({ config, db: createDb() });
     const onSpy = vi.spyOn(process, 'on');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
@@ -251,7 +283,7 @@ describe('hooks.server init', () => {
 
   test('init stops and removes the scheduled task runner when startup fails', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const getServerContext = vi.fn().mockResolvedValue({ config, db: { fake: true } });
+    const getServerContext = vi.fn().mockResolvedValue({ config, db: createDb() });
     vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
     vi.doMock('$lib/server/ws_server.js', async () => ({
       ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
@@ -290,7 +322,7 @@ describe('hooks.server init', () => {
 
   test('init registers process shutdown handlers that stop the websocket server', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const stop = vi.fn();
     const serverHandle = { port: 8123, stop };
@@ -340,10 +372,10 @@ describe('hooks.server init', () => {
 
   test('init failure only tears down resources created during that attempt', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const reusedServerHandle = { port: 8123, stop: vi.fn() };
-    const reusedManager = { reused: true };
+    const reusedManager = createFakeManager();
     const failingDiscoveryClient = {
       start: vi.fn().mockRejectedValue(new Error('discovery boom')),
       stop: vi.fn(),
@@ -379,7 +411,7 @@ describe('hooks.server init', () => {
 
   test('init stores the webhook poller when webhook polling is enabled', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
@@ -417,7 +449,7 @@ describe('hooks.server init', () => {
 
   test('process shutdown stops the webhook poller', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
@@ -455,7 +487,7 @@ describe('hooks.server init', () => {
 
   test('init failure stops a webhook poller created during that attempt', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const getServerContext = vi.fn().mockResolvedValue({ config, db });
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
@@ -502,7 +534,7 @@ describe('hooks.server init', () => {
     const stalePoller = { stop: vi.fn() };
     const isWebhookPollingEnabled = vi.fn().mockReturnValue(false);
     const startWebhookPoller = vi.fn();
-    const getServerContext = vi.fn().mockResolvedValue({ config: {}, db: { fake: true } });
+    const getServerContext = vi.fn().mockResolvedValue({ config: {}, db: createDb() });
 
     vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
     vi.doMock('$lib/server/webhook_poller.js', () => ({
@@ -512,7 +544,8 @@ describe('hooks.server init', () => {
 
     const sessionContext = await import('./session_context.js');
     // Simulate a previously successful init — initPromise is set and resolved.
-    const fakeManager = {} as any;
+    const fakeManager = createFakeManager();
+    sessionContext.setSessionManager(fakeManager);
     sessionContext.setSessionInitPromise(Promise.resolve(fakeManager));
     sessionContext.setWebhookPoller(stalePoller);
 
@@ -582,7 +615,9 @@ describe('hooks.server init', () => {
       const db = createDbWithOldOperation();
       mockServer(db, vi.fn());
       const sessionContext = await import('./session_context.js');
-      sessionContext.setSessionInitPromise(Promise.resolve({} as SessionManager));
+      const manager = createFakeManager();
+      sessionContext.setSessionManager(manager);
+      sessionContext.setSessionInitPromise(Promise.resolve(manager));
       const hooks = await import('../../hooks.server.js');
 
       await hooks.init();
@@ -611,7 +646,7 @@ describe('hooks.server init', () => {
 
   test('init with an existing server starts every missing service', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-    const db = { fake: true };
+    const db = createDb();
     const slackNotifier = { stop: vi.fn(), kick: vi.fn() };
     const digestScheduler = { stop: vi.fn(), runNow: vi.fn() };
     const startWebSocketServer = vi.fn();
@@ -633,13 +668,15 @@ describe('hooks.server init', () => {
     vi.doMock('$lib/server/ws_server.js', () => ({ startWebSocketServer }));
 
     const sessionContext = await import('./session_context.js');
-    sessionContext.setSessionManager({ stop: vi.fn() } as unknown as SessionManager);
+    sessionContext.setSessionManager(createFakeManager());
     sessionContext.setWebSocketServerHandle({
       port: 8123,
       stop: vi.fn(),
     } as unknown as WebSocketServerHandle);
+    const stopDiscovery = vi.fn();
     sessionContext.setSessionDiscoveryClient({
-      stop: vi.fn(),
+      stop: stopDiscovery,
+      getTrackedSessionIds: () => [],
     } as unknown as SessionDiscoveryClient);
     const hooks = await import('../../hooks.server.js');
 
@@ -650,8 +687,17 @@ describe('hooks.server init', () => {
     expect(sessionContext.getDailyDigestScheduler()).toBe(digestScheduler);
     expect(sessionContext.getOperationLogPruner()).not.toBeNull();
 
+    // Discovery disconnects sessions that still run, so these services must stop first.
+    const stopNotices = vi.spyOn(sessionContext.getChildSessionNotices()!, 'stop');
+    const stopTools = vi.spyOn(sessionContext.getSessionToolService()!, 'stop');
+
     const shutdown = onSpy.mock.calls.findLast(([signal]) => signal === 'SIGTERM')?.[1];
     (shutdown as () => void)();
+    for (const stop of [stopNotices, stopTools]) {
+      expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+        stopDiscovery.mock.invocationCallOrder[0]
+      );
+    }
     expect(slackNotifier.stop).toHaveBeenCalledOnce();
     expect(digestScheduler.stop).toHaveBeenCalledOnce();
   });

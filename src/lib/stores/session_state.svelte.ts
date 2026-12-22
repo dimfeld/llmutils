@@ -27,6 +27,7 @@ import {
   type SessionStoreMutableState,
 } from './session_state_events.js';
 import { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
+import { nestChildSessions } from '$lib/utils/session_nesting.js';
 import { isSessionRunning } from '$lib/utils/session_status.js';
 
 export { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
@@ -129,11 +130,14 @@ export class SessionManager {
         label: this.groupLabel(groupKey, projectId, sessions[0]?.hostName ?? null),
         projectId,
         sessions: sessions.sort(compareSessionsForList),
+        nestingLevels: new Map(),
       });
     }
 
+    // Labels come from the sessions of the group itself, so nest after the labels are made.
+    const nested = nestChildSessions(groups, compareSessionsForList);
     const currentId = this.currentProjectId != null ? Number(this.currentProjectId) : null;
-    groups.sort((a, b) => {
+    nested.sort((a, b) => {
       const aIsCurrent = currentId != null && a.projectId === currentId;
       const bIsCurrent = currentId != null && b.projectId === currentId;
       if (aIsCurrent && !bIsCurrent) return -1;
@@ -141,7 +145,7 @@ export class SessionManager {
       return a.label.localeCompare(b.label);
     });
 
-    return groups;
+    return nested;
   });
 
   selectedSession = $derived.by(() => {

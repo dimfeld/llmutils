@@ -432,6 +432,8 @@ export const RELAYED_SESSION_COMMAND_TYPES: ReadonlySet<string> = new Set<
   'terminate_executor',
   'set_session_title',
   'notification_subscribers_changed',
+  'session_tools_granted',
+  'session_tool_response',
 ]);
 
 export type HelloMessage = z.infer<typeof helloMessageSchema>;

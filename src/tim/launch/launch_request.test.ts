@@ -144,6 +144,23 @@ describe('tim/launch/launch_request', () => {
       ).toEqual(expected);
     });
 
+    test('passes the session tools for both target types, and only when they are set', () => {
+      const flag = (args: string[]): string | undefined =>
+        args.includes('--session-tools') ? args[args.indexOf('--session-tools') + 1] : undefined;
+      for (const target of [
+        { type: 'directory', path: '/tmp' },
+        { type: 'project', repositoryId: 'github.com/acme/app' },
+      ] as const) {
+        for (const sessionTools of ['manager', 'child', undefined] as const) {
+          const spec = launchSpecSchema.parse(chatSpec({ target, sessionTools }));
+          expect(flag(buildChatLaunchArgs(spec as ChatLaunchSpec))).toBe(sessionTools);
+        }
+      }
+      expect(
+        launchSpecSchema.safeParse({ ...chatSpec(), sessionTools: 'everything' }).success
+      ).toBe(false);
+    });
+
     test('a directory target has no workspace options', () => {
       expect(buildChatLaunchArgs(chatSpec({ executor: 'codex-cli' }))).toEqual([
         'chat',

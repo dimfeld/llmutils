@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '$lib/server/remote_launch.js';
 import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
 import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
+import { RemoteSessionRelay, type RemoteSessionRelayOptions } from '$lib/server/remote_sessions.js';
 import { RunnerHub } from '$lib/server/runner_hub.js';
 import { SessionManager } from '$lib/server/session_manager.js';
 import { startWebSocketServer } from '$lib/server/ws_server.js';
@@ -36,26 +37,35 @@ export interface TestRunner {
   close: () => Promise<void>;
 }
 
-/** A real hub, launch client, result command client, and WebSocket server on port 0. The server host is `server-node`. */
+/** A real hub, session relay, launch client, result command client, and WebSocket server on port 0. The server host is `server-node`. */
 export class RunnerTestServer {
   readonly hub: RunnerHub;
   readonly client: RemoteLaunchClient;
   readonly resultCommandClient: RemoteResultCommandClient;
   /** The host of each change that the runner HTTP API made. */
   readonly apiHostUpdates: string[] = [];
-  private readonly manager: SessionManager;
+  readonly manager: SessionManager;
   private readonly server: ReturnType<typeof startWebSocketServer>;
   private readonly hosts = new Map<string, { token: string; name: string }>();
   private readonly sockets: WebSocket[] = [];
 
   constructor(
     private readonly db: Database,
-    options: RemoteLaunchClientOptions & { resultCommandTimeoutMs?: number } = {}
+    options: RemoteLaunchClientOptions &
+      Pick<RemoteSessionRelayOptions, 'onSessionSync'> & { resultCommandTimeoutMs?: number } = {}
   ) {
-    this.manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    this.manager = new SessionManager(db, {
+      autoPruneIntervalMs: 0,
+      getServerHostId: () => this.hub.getServerHostId(),
+    });
     this.hub = new RunnerHub(db, {
       serverHost: { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' },
     });
+    this.hub.setSessionHandler(
+      new RemoteSessionRelay(this.hub, db, () => this.manager, {
+        onSessionSync: options.onSessionSync,
+      })
+    );
     this.client = new RemoteLaunchClient(this.hub, options);
     this.hub.setLaunchHandler(this.client);
     this.resultCommandClient = new RemoteResultCommandClient(this.hub, {

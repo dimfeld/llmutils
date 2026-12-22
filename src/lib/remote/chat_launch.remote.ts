@@ -17,6 +17,7 @@ import {
 } from '$lib/server/plans_browser.js';
 import { getRemoteLaunchClient, getRunnerHub } from '$lib/server/session_context.js';
 import { listHosts } from '$tim/db/host.js';
+import { SESSION_ACCESS_LEVELS } from '$tim/db/launched_chat.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';
 import { CHAT_LAUNCH_EXECUTORS } from '$tim/launch/launch_request.js';
 
@@ -48,7 +49,11 @@ export const getChatLaunchOptions = query(
 
 const hostIdSchema = z.string().min(1).nullable();
 
-/** Start a project chat or a directory chat on the server or on a connected runner host. */
+/**
+ * Start a project chat or a directory chat on the server or on a connected runner host.
+ * `sessionAccess` permits the chat to use the session tools. No component of the web interface
+ * sends it. A caller cannot select a parent session: only the session tools set it.
+ */
 export const startChatOnHost = command(
   z.object({
     hostId: hostIdSchema,
@@ -58,10 +63,14 @@ export const startChatOnHost = command(
     model: z.string().min(1).optional(),
     initialPrompt: z.string().max(100_000).optional(),
     title: z.string().trim().max(200).optional(),
+    sessionAccess: z.enum(SESSION_ACCESS_LEVELS).optional(),
   }),
-  async (request) => {
+  async ({ sessionAccess, ...request }) => {
     try {
-      return await launchChat(request, await launchDeps());
+      return await launchChat(
+        { ...request, ...(sessionAccess ? { origin: { sessionAccess } } : {}) },
+        await launchDeps()
+      );
     } catch (err) {
       if (err instanceof ChatLaunchError) error(err.status, err.message);
       throw err;

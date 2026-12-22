@@ -34,6 +34,7 @@
   import MessageInput from './MessageInput.svelte';
   import SessionOverflowMenu from './SessionOverflowMenu.svelte';
   import Terminal from './Terminal.svelte';
+  import SessionRelations from './SessionRelations.svelte';
   import PlanContentPane from './PlanContentPane.svelte';
   import SessionPrDiffPane from './SessionPrDiffPane.svelte';
   import {
@@ -786,6 +787,7 @@
             >
           {/if}
         </div>
+        <SessionRelations {session} />
       </div>
 
       <div class="flex shrink-0 items-center">

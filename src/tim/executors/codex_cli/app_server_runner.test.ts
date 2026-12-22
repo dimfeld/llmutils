@@ -392,6 +392,110 @@ describe('executeCodexStepViaAppServer', () => {
     expect(harness.connection.close).toHaveBeenCalledTimes(1);
   });
 
+  describe('the end of each chat turn', () => {
+    type Harness = Awaited<ReturnType<typeof createHarness>>;
+
+    const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+    async function startChat(harness: Harness): Promise<{
+      result: Promise<string>;
+      input: (text: string) => Promise<void>;
+      completed: (turnId: string, status?: string) => void;
+      status: (type: string) => void;
+      ends: () => Array<Record<string, unknown>>;
+    }> {
+      let turns = 0;
+      harness.connection.turnStart.mockImplementation(async () => ({ turnId: `turn-${++turns}` }));
+      const result = harness.executeCodexStepViaAppServer(
+        'do work',
+        '/repo',
+        {},
+        { appServerMode: 'chat-session', terminalInput: false }
+      );
+      const notify = (method: string, params: unknown): void =>
+        harness.connectionHandlers.onNotification?.(method, params);
+      const waitForTurn = async (count: number): Promise<void> => {
+        while (harness.connection.turnStart.mock.calls.length < count) await tick();
+        await tick();
+        notify('turn/started', { turn: { id: `turn-${count}` } });
+      };
+      await waitForTurn(1);
+      const handler = harness.loggerAdapter!.setUserInputHandler.mock.calls[0][0] as (
+        text: string
+      ) => void;
+      return {
+        result,
+        input: async (text) => {
+          handler(text);
+          await waitForTurn(harness.connection.turnStart.mock.calls.length + 1);
+        },
+        completed: (id, status = 'completed') => notify('turn/completed', { turn: { id, status } }),
+        status: (type) => notify('thread/status/changed', { status: { type } }),
+        ends: () =>
+          harness.sendStructuredMock.mock.calls
+            .map(([message]) => message as Record<string, unknown>)
+            .filter((message) => message.type === 'agent_session_end'),
+      };
+    }
+
+    async function endChat(harness: Harness, result: Promise<string>): Promise<void> {
+      const end = harness.loggerAdapter!.setEndSessionHandler.mock.calls[0][0] as () => void;
+      end();
+      await result;
+    }
+
+    test.each(['turn/completed first', 'idle first'])('one message with %s', async (order) => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const chat = await startChat(harness);
+      const steps = [() => chat.completed('turn-1'), () => chat.status('idle')];
+      for (const step of order === 'idle first' ? steps.toReversed() : steps) step();
+      expect(chat.ends()).toEqual([
+        expect.objectContaining({ success: true, summary: 'Codex turn completed' }),
+      ]);
+      await endChat(harness, chat.result);
+      expect(chat.ends()).toHaveLength(1);
+    });
+
+    test.each(['turn/completed first', 'idle first'])(
+      'the second report of a turn does not end the next turn, with %s',
+      async (order) => {
+        const harness = await createHarness({ loggerAdapterKind: 'headless' });
+        const chat = await startChat(harness);
+        const reports = [() => chat.completed('turn-1'), () => chat.status('idle')];
+        const [first, second] = order === 'idle first' ? reports.toReversed() : reports;
+        first();
+        await chat.input('next');
+        second();
+        expect(chat.ends()).toHaveLength(1);
+
+        chat.status('active');
+        chat.status('idle');
+        chat.completed('turn-2');
+        expect(chat.ends()).toHaveLength(2);
+        await endChat(harness, chat.result);
+      }
+    );
+
+    test.each(['failed', 'interrupted'])('one message for a turn that is %s', async (status) => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const chat = await startChat(harness);
+      chat.completed('turn-1', status);
+      chat.status('idle');
+      expect(chat.ends()).toEqual([
+        expect.objectContaining({ success: false, summary: `Codex turn ${status}` }),
+      ]);
+      await endChat(harness, chat.result);
+    });
+
+    test('the interrupt at the end of the session does not report a turn', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const chat = await startChat(harness);
+      await endChat(harness, chat.result);
+      chat.completed('turn-1', 'interrupted');
+      expect(chat.ends()).toEqual([]);
+    });
+  });
+
   test('does not treat thread idle status as single-turn completion', async () => {
     const harness = await createHarness();
 
@@ -2210,6 +2314,68 @@ describe('executeCodexStepViaAppServer', () => {
       expect(harness.warnMock).toHaveBeenCalledWith(
         expect.stringContaining('EndTimSession and ShowImage tools')
       );
+
+      const endHandler = harness.loggerAdapter?.setEndSessionHandler?.mock.calls[0]?.[0] as
+        | (() => void)
+        | undefined;
+      endHandler?.();
+      await expect(result).resolves.toBe('final agent message');
+    });
+
+    test('installs the session tools of the tool set and sends calls to the tim server', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const requestSessionTool = vi.fn(async (_tool: string, input: { sessionId: string }) => {
+        if (input.sessionId === 'other') throw new Error('Not a child session.');
+        return 'Stopped.';
+      });
+      Object.assign(harness.loggerAdapter!, { requestSessionTool });
+      const { result } = await startHeadlessChat(harness, { sessionManagementTools: 'manager' });
+      expect(endSessionDefinitionNames(harness)).toEqual([
+        'EndTimSession',
+        'ListTimSessionTargets',
+        'StartTimSession',
+        'ListTimSessions',
+        'ReadTimSession',
+        'SendTimSessionMessage',
+        'StopTimSession',
+      ]);
+
+      const callTool = (args: Record<string, unknown>) =>
+        harness.connectionHandlers.onServerRequest?.('item/tool/call', 7, {
+          threadId: 'thread-1',
+          turnId: 'turn-1',
+          callId: 'call-1',
+          tool: 'StopTimSession',
+          arguments: args,
+        });
+      await expect(callTool({ sessionId: 'mine' })).resolves.toEqual({
+        contentItems: [{ type: 'inputText', text: 'Stopped.' }],
+        success: true,
+      });
+      await expect(callTool({ sessionId: 'other' })).resolves.toEqual({
+        contentItems: [{ type: 'inputText', text: 'Not a child session.' }],
+        success: false,
+      });
+      await expect(callTool({})).resolves.toMatchObject({ success: false });
+      expect(requestSessionTool.mock.calls).toEqual([
+        ['StopTimSession', { sessionId: 'mine' }],
+        ['StopTimSession', { sessionId: 'other' }],
+      ]);
+
+      const endHandler = harness.loggerAdapter?.setEndSessionHandler?.mock.calls[0]?.[0] as
+        | (() => void)
+        | undefined;
+      endHandler?.();
+      await expect(result).resolves.toBe('final agent message');
+    });
+
+    test('a child session gets only the message tool', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const { result } = await startHeadlessChat(harness, {
+        endSessionTool: undefined,
+        sessionManagementTools: 'child',
+      });
+      expect(endSessionDefinitionNames(harness)).toEqual(['SendTimSessionMessage']);
 
       const endHandler = harness.loggerAdapter?.setEndSessionHandler?.mock.calls[0]?.[0] as
         | (() => void)

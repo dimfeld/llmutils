@@ -1,0 +1,487 @@
+import type * as z from 'zod/v4';
+
+import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
+import { formatMessageAsMarkdown } from '$lib/utils/session_export.js';
+import { getHost, resolveHostReference } from '$tim/db/host.js';
+import {
+  getLaunchedChat,
+  listChildLaunchedChats,
+  type LaunchedChatRow,
+} from '$tim/db/launched_chat.js';
+import { getProjectById, type Project } from '$tim/db/project.js';
+import {
+  isSessionManagementToolName,
+  runSessionManagementTool,
+  SESSION_TOOL_LIMITS,
+  type listSessionsArgumentsSchema,
+  type readSessionArgumentsSchema,
+  type sendParentMessageArgumentsSchema,
+  type sendSessionMessageArgumentsSchema,
+  type SessionManagementToolName,
+  type startSessionArgumentsSchema,
+  type stopSessionArgumentsSchema,
+} from '$tim/executors/shared/session_management_tools.js';
+import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
+
+import { ChatLaunchError, launchChat, type ChatLaunchDeps } from './chat_launch.js';
+import { loadChatExecutorOptionsForProject } from './plans_browser.js';
+import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
+import { getSessionLastActivityMs } from './session_retention.js';
+import {
+  canReceiveInput,
+  cutTextStart,
+  deriveSessionState,
+  describePrompts,
+  isChatSession,
+  LaunchedChatLookup,
+  OTHER_AGENT_TEXT_NOTE,
+  readTurnHistory,
+  sessionDisplayName,
+  sessionHostName,
+  type SessionToolState,
+  type SessionToolTarget,
+} from './session_tool_state.js';
+import {
+  formatSessionTargets,
+  projectLabel,
+  resolveProjectReference,
+} from './session_tool_targets.js';
+
+export interface SessionToolServiceDeps extends ChatLaunchDeps {
+  manager: SessionManager;
+  /** Called after a start, also when the start is not confirmed. */
+  onSessionStarted?: (hostId: string | null) => void;
+  now?: () => number;
+}
+
+/** The session that sent a request, with the record that authorizes it. */
+interface Caller {
+  connectionId: string;
+  session: Readonly<SessionData>;
+  row: LaunchedChatRow;
+}
+
+const NO_PERMISSION_ERROR = 'This session does not have permission to use the session tools.';
+
+/**
+ * Runs the session tools of authorized chats and of child sessions. The `launched_chat` record of
+ * the connection that sent a request is the only authorization. A chat ID in `session_info` is a
+ * claim, so the session must also be on the host of the record.
+ */
+export class SessionToolService {
+  private readonly lookup: LaunchedChatLookup;
+  /** Connections that got `session_tools_granted`. */
+  private readonly granted = new Set<string>();
+  private unsubscribers: Array<() => void> = [];
+
+  constructor(private readonly deps: SessionToolServiceDeps) {
+    this.lookup = new LaunchedChatLookup(
+      deps.db,
+      deps.manager,
+      () => deps.hub?.getServerHostId() ?? null
+    );
+  }
+
+  start(): void {
+    if (this.unsubscribers.length > 0) return;
+    const { manager } = this.deps;
+    const forget = (connectionId: string): void => {
+      this.granted.delete(connectionId);
+    };
+    this.unsubscribers = [
+      manager.subscribe('session:new', ({ session }) => forget(session.connectionId)),
+      manager.subscribe('session:disconnect', ({ session }) => forget(session.connectionId)),
+      manager.subscribe('session:dismissed', ({ connectionId }) => forget(connectionId)),
+      manager.subscribe('session:update', ({ session }) => this.grant(session)),
+      manager.subscribe('session:tool-request', (request) => void this.handleRequest(request)),
+    ];
+    for (const session of manager.getStoredSessions()) {
+      this.grant(session);
+    }
+  }
+
+  stop(): void {
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers = [];
+    this.granted.clear();
+  }
+
+  private grant(session: Readonly<SessionData>): void {
+    if (session.status !== 'active') {
+      this.granted.delete(session.connectionId);
+      return;
+    }
+    if (this.granted.has(session.connectionId) || !this.authorizedRow(session)) return;
+    if (this.deps.manager.sendSessionToolsGranted(session.connectionId)) {
+      this.granted.add(session.connectionId);
+    }
+  }
+
+  private authorizedRow(session: Readonly<SessionData>): LaunchedChatRow | null {
+    const row = this.lookup.rowForSession(session);
+    return row && (row.session_access || row.parent_chat_id) ? row : null;
+  }
+
+  private async handleRequest(request: SessionToolRequestEvent): Promise<void> {
+    let outcome: SessionToolOutcome;
+    try {
+      outcome = { ok: true, result: await this.runTool(request) };
+    } catch (err) {
+      outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    this.deps.manager.sendSessionToolResponse(request.connectionId, request.requestId, outcome);
+  }
+
+  private async runTool(request: SessionToolRequestEvent): Promise<string> {
+    const session = this.deps.manager.getStoredSession(request.connectionId);
+    const row = session ? this.authorizedRow(session) : null;
+    if (!session || !row) throw new Error(NO_PERMISSION_ERROR);
+    if (!isSessionManagementToolName(request.tool)) {
+      throw new Error(`Unknown session tool: ${request.tool}`);
+    }
+    const caller: Caller = { connectionId: request.connectionId, session, row };
+    return runSessionManagementTool(
+      {
+        toolSet: row.session_access ? 'manager' : 'child',
+        handler: (tool, args) => this.dispatch(caller, tool, args),
+      },
+      request.tool,
+      request.input
+    );
+  }
+
+  /** `runSessionManagementTool()` validated the arguments with the schema of the tool. */
+  private async dispatch(
+    caller: Caller,
+    tool: SessionManagementToolName,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    switch (tool) {
+      case 'ListTimSessionTargets':
+        return formatSessionTargets(this.deps.db, (hostId) => this.isHostOnline(hostId));
+      case 'StartTimSession':
+        return this.startSession(caller, args as z.infer<typeof startSessionArgumentsSchema>);
+      case 'ListTimSessions':
+        return this.listSessions(caller, args as z.infer<typeof listSessionsArgumentsSchema>);
+      case 'ReadTimSession':
+        return this.readSession(args as z.infer<typeof readSessionArgumentsSchema>);
+      case 'SendTimSessionMessage':
+        return caller.row.session_access
+          ? this.sendMessage(caller, args as z.infer<typeof sendSessionMessageArgumentsSchema>)
+          : this.sendParentMessage(
+              caller,
+              args as z.infer<typeof sendParentMessageArgumentsSchema>
+            );
+      case 'StopTimSession':
+        return this.stopSession(caller, args as z.infer<typeof stopSessionArgumentsSchema>);
+    }
+  }
+
+  private async startSession(
+    caller: Caller,
+    args: z.infer<typeof startSessionArgumentsSchema>
+  ): Promise<string> {
+    const { db } = this.deps;
+    if (args.project && args.directory) {
+      throw new Error('Give a project or a directory, not both.');
+    }
+    const project = args.directory ? null : this.resolveStartProject(caller, args.project);
+    const hostId = args.host ? resolveHostReference(db, args.host).host_id : null;
+
+    const options = await loadChatExecutorOptionsForProject(db, project?.id ?? 'all');
+    const executorName =
+      args.executor && (args.executor === 'claude' ? ClaudeCodeExecutorName : CodexCliExecutorName);
+    const candidates = options.filter((o) => !executorName || o.executor === executorName);
+    const option = candidates.find((o) => args.model && o.model === args.model) ?? candidates[0];
+    const model = args.model ?? option?.model;
+
+    let chatId: string;
+    let startHostId = hostId;
+    let status = 'The session started.';
+    try {
+      const result = await launchChat(
+        {
+          hostId,
+          ...(project ? { projectId: project.id } : { directory: args.directory }),
+          executor: executorName ?? option?.executor ?? ClaudeCodeExecutorName,
+          ...(model ? { model } : {}),
+          initialPrompt: args.prompt,
+          ...(args.title ? { title: args.title } : {}),
+          origin: { parentChatId: caller.row.chat_id },
+        },
+        this.deps
+      );
+      chatId = result.chatId;
+      startHostId = result.hostId;
+    } catch (err) {
+      if (!(err instanceof ChatLaunchError && err.unconfirmedChatId)) throw err;
+      chatId = err.unconfirmedChatId;
+      startHostId = getLaunchedChat(db, chatId)?.host_id ?? hostId;
+      status = `The start is not confirmed: ${err.message} The session can still appear. Do not start it again before you check its state with ListTimSessions.`;
+    }
+    this.deps.onSessionStarted?.(startHostId);
+
+    return [
+      status,
+      `Session ID: ${chatId}`,
+      `Host: ${startHostId ? (getHost(db, startHostId)?.name ?? startHostId) : 'the server'}`,
+      project ? `Project: ${projectLabel(project)}` : `Directory: ${args.directory}`,
+      'You automatically get a message when the session ends a turn, needs input, or ends.',
+    ].join('\n');
+  }
+
+  private resolveStartProject(caller: Caller, reference: string | undefined): Project {
+    if (reference) return resolveProjectReference(this.deps.db, reference);
+    const projectId = caller.row.project_id ?? caller.session.projectId;
+    const project = projectId === null ? null : getProjectById(this.deps.db, projectId);
+    if (!project) {
+      throw new Error('This session has no project. Give a project or a directory.');
+    }
+    return project;
+  }
+
+  private listSessions(caller: Caller, args: z.infer<typeof listSessionsArgumentsSchema>): string {
+    const targets = new Map<string, SessionToolTarget>();
+    for (const row of listChildLaunchedChats(this.deps.db, caller.row.chat_id)) {
+      targets.set(row.chat_id, { id: row.chat_id, row, session: this.lookup.sessionForRow(row) });
+    }
+    if (args.scope === 'all') {
+      for (const session of this.deps.manager.getStoredSessions()) {
+        if (session.status === 'notification' || session.connectionId === caller.connectionId) {
+          continue;
+        }
+        const id = this.lookup.toolSessionId(session);
+        const existing = targets.get(id);
+        if (!existing || (existing.row === null && session.status !== 'offline')) {
+          targets.set(id, { id, session, row: this.lookup.rowForSession(session) });
+        }
+      }
+    }
+
+    const sorted = [...targets.values()]
+      .map((target) => ({ target, activityMs: this.lastActivityMs(target) }))
+      .toSorted((a, b) => b.activityMs - a.activityMs);
+    if (sorted.length === 0) {
+      return args.scope === 'all'
+        ? 'There are no other sessions.'
+        : 'This session did not start any sessions.';
+    }
+    const shown = sorted.slice(0, SESSION_TOOL_LIMITS.listedSessions);
+    const header =
+      shown.length < sorted.length
+        ? `The list is cut. It shows ${shown.length} of ${sorted.length} sessions, newest activity first:`
+        : `${sorted.length} ${sorted.length === 1 ? 'session' : 'sessions'}, newest activity first:`;
+    const lines = shown.map(({ target, activityMs }) => {
+      const started = target.session?.connectedAt ?? target.row?.created_at;
+      const isChild = target.row?.parent_chat_id === caller.row.chat_id;
+      return [
+        `- ${sessionDisplayName(target)}`,
+        `  Session ID: ${target.id}`,
+        `  State: ${this.stateOf(target)}`,
+        ...(target.session && !isChatSession(target.session)
+          ? [`  Command: ${target.session.sessionInfo.command}`]
+          : []),
+        `  Project: ${this.projectName(target)}`,
+        `  Host: ${sessionHostName(this.deps.db, target)}`,
+        `  Started: ${started}`,
+        `  Last activity: ${new Date(activityMs).toISOString()}`,
+        `  Started by this session: ${isChild ? 'yes' : 'no'}`,
+      ].join('\n');
+    });
+    return [header, ...lines].join('\n');
+  }
+
+  private readSession(args: z.infer<typeof readSessionArgumentsSchema>): string {
+    const target = this.requireTarget(args.sessionId);
+    const limit = args.maxCharacters ?? SESSION_TOOL_LIMITS.readDefaultCharacters;
+    const prompts = target.session ? describePrompts(target.session) : [];
+    return [
+      `Session: ${sessionDisplayName(target)} (ID: ${target.id})`,
+      `State: ${this.stateOf(target)}`,
+      ...(prompts.length > 0
+        ? [
+            'The session waits for input. The user answers it in the web interface:',
+            ...prompts.map((prompt) => `- ${prompt}`),
+          ]
+        : []),
+      '',
+      ...(args.view === 'recent' ? this.readRecent(target, limit) : this.readResult(target, limit)),
+    ].join('\n');
+  }
+
+  private readResult(target: SessionToolTarget, limit: number): string[] {
+    const turns = target.session ? readTurnHistory(target.session.messages) : null;
+    const running = target.session?.status === 'active' && turns?.current;
+    const note = running
+      ? ['A turn is in progress. This is the result of the turn before it.', '']
+      : [];
+    const last = turns?.completed.at(-1);
+    if (last) {
+      return [
+        ...note,
+        ...(last.success ? [] : ['The turn did not complete successfully.']),
+        ...(last.result
+          ? [OTHER_AGENT_TEXT_NOTE, '', cutTextStart(last.result, limit)]
+          : ['The last completed turn has no message.']),
+      ];
+    }
+    const row = target.row;
+    if (row?.last_result) {
+      return [
+        ...note,
+        OTHER_AGENT_TEXT_NOTE,
+        '',
+        cutTextStart(row.last_result, limit, row.last_result_characters ?? undefined),
+      ];
+    }
+    return [
+      running
+        ? 'The first turn is in progress. There is no result yet.'
+        : 'There is no result. No turn is complete.',
+    ];
+  }
+
+  private readRecent(target: SessionToolTarget, limit: number): string[] {
+    const messages = target.session?.messages ?? [];
+    if (messages.length === 0) {
+      return ['The transcript of this session is not available. The view "result" can have text.'];
+    }
+    const text = messages.map((message) => formatMessageAsMarkdown(message)).join('\n\n');
+    return [OTHER_AGENT_TEXT_NOTE, '', cutTextStart(text, limit)];
+  }
+
+  private sendMessage(
+    caller: Caller,
+    args: z.infer<typeof sendSessionMessageArgumentsSchema>
+  ): string {
+    const target = this.requireControlledTarget(caller, args.sessionId);
+    const turn = target.session ? readTurnHistory(target.session.messages).current : null;
+    this.deliverMessage(caller, target, args.message);
+    const sent = `The message was sent to session ${target.id}.`;
+    if (target.row?.parent_chat_id !== caller.row.chat_id) {
+      return `${sent} You did not start this session, so you get no automatic message from it. Use ReadTimSession later.`;
+    }
+    return turn?.startedByUser
+      ? `${sent} The user started the turn that is now in progress in that session, so you possibly get no automatic message when it ends. Use ReadTimSession later.`
+      : `${sent} You automatically get a message when the session ends the turn.`;
+  }
+
+  private sendParentMessage(
+    caller: Caller,
+    args: z.infer<typeof sendParentMessageArgumentsSchema>
+  ): string {
+    const parentId = caller.row.parent_chat_id;
+    const target = parentId ? this.lookup.find(parentId) : null;
+    if (!target) throw new Error('The session that started this session ended.');
+    this.deliverMessage(caller, target, args.message);
+    return 'The message was sent to the session that started this session.';
+  }
+
+  private deliverMessage(caller: Caller, target: SessionToolTarget, message: string): void {
+    const state = this.stateOf(target);
+    if (state === 'ended') throw new Error(`Session ${target.id} ended. The message was not sent.`);
+    if (state === 'host_offline') {
+      throw new Error(
+        `The host of session ${target.id} is offline. The message was not sent. Try again when the host is online.`
+      );
+    }
+    // Input before the agent runs is lost, also when the session shows a prompt.
+    if (!target.session || !canReceiveInput(target.session)) {
+      throw new Error(
+        `The agent of session ${target.id} has not started yet. The message was not sent. Try again later.`
+      );
+    }
+    const sender: SessionToolTarget = {
+      id: caller.row.chat_id,
+      session: caller.session,
+      row: caller.row,
+    };
+    const name = sessionDisplayName(sender);
+    const content = `[Message from the agent of session "${name}" (ID: ${sender.id}). The user did not write it.]\n\n${message}`;
+    if (!this.deps.manager.sendInputFromSession(target.session.connectionId, content, name)) {
+      throw new Error(
+        `The connection to session ${target.id} is closed. The message was not sent.`
+      );
+    }
+  }
+
+  private stopSession(caller: Caller, args: z.infer<typeof stopSessionArgumentsSchema>): string {
+    const target = this.requireControlledTarget(caller, args.sessionId);
+    const state = this.stateOf(target);
+    if (state === 'ended') throw new Error(`Session ${target.id} already ended.`);
+    if (state === 'host_offline') {
+      throw new Error(`The host of session ${target.id} is offline. The session cannot stop now.`);
+    }
+    if (!target.session) {
+      throw new Error(`Session ${target.id} is not connected yet. Try again later.`);
+    }
+    const { manager } = this.deps;
+    const { connectionId } = target.session;
+    const sent = args.force
+      ? manager.forceEndSession(connectionId)
+      : manager.endSession(connectionId);
+    if (!sent) {
+      throw new Error(`The connection to session ${target.id} is closed. Try again later.`);
+    }
+    return `The ${args.force ? 'forced stop' : 'stop'} of session ${target.id} was requested.`;
+  }
+
+  private requireTarget(sessionId: string): SessionToolTarget {
+    const target = this.lookup.find(sessionId);
+    if (!target) {
+      throw new Error(`Session ${sessionId} not found. Use ListTimSessions to see the sessions.`);
+    }
+    return target;
+  }
+
+  /** The target of a message or a stop. Refuses a target that the access level does not permit. */
+  private requireControlledTarget(caller: Caller, sessionId: string): SessionToolTarget {
+    const target = this.requireTarget(sessionId);
+    if (
+      target.session?.connectionId === caller.connectionId ||
+      target.row?.chat_id === caller.row.chat_id
+    ) {
+      throw new Error('The target is this session. Select a different session.');
+    }
+    if (caller.row.session_access !== 'all') {
+      if (target.row?.parent_chat_id !== caller.row.chat_id) {
+        throw new Error(
+          `This session did not start session ${target.id}, so it can only read it. It cannot send messages to it or stop it.`
+        );
+      }
+    } else if (!target.row && target.session && !isChatSession(target.session)) {
+      throw new Error(
+        `Session ${target.id} runs "tim ${target.session.sessionInfo.command}". Only chat sessions accept messages and stops.`
+      );
+    }
+    return target;
+  }
+
+  private stateOf(target: SessionToolTarget): SessionToolState {
+    return deriveSessionState({
+      session: target.session,
+      row: target.row,
+      hostOnline: this.isHostOnline(target.row?.host_id ?? null),
+      nowMs: this.nowMs(),
+    });
+  }
+
+  private isHostOnline(hostId: string | null): boolean {
+    return this.lookup.isSameHost(hostId, null) || (this.deps.hub?.isOnline(hostId!) ?? false);
+  }
+
+  private lastActivityMs(target: SessionToolTarget): number {
+    if (target.session) return getSessionLastActivityMs(target.session);
+    return target.row ? Date.parse(target.row.ended_at ?? target.row.created_at) : 0;
+  }
+
+  private projectName(target: SessionToolTarget): string {
+    const projectId = target.session?.projectId ?? target.row?.project_id ?? null;
+    const project = projectId === null ? null : getProjectById(this.deps.db, projectId);
+    return project ? projectLabel(project) : 'none';
+  }
+
+  private nowMs(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+}

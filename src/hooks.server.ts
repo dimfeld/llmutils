@@ -37,6 +37,9 @@ import {
   getBoardflowInboxRunner,
   getBoardflowKbRunner,
   getScheduledTaskRunner,
+  getSessionToolService,
+  getChildSessionNotices,
+  getRemoteLaunchClient,
   getRunnerHub,
   getSessionDiscoveryClient,
   getSessionInitPromise,
@@ -59,6 +62,8 @@ import {
   setBoardflowInboxRunner,
   setBoardflowKbRunner,
   setScheduledTaskRunner,
+  setSessionToolService,
+  setChildSessionNotices,
   setRunnerHub,
   setSessionInitPromise,
   setSessionManager,
@@ -70,6 +75,8 @@ import {
 import { shouldStartSlackNotifier, startSlackNotifier } from '$lib/server/slack_notifier.js';
 import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
 import { SessionManager } from '$lib/server/session_manager.js';
+import { ChildSessionNotices } from '$lib/server/child_session_notices.js';
+import { SessionToolService } from '$lib/server/session_tools.js';
 import { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
 import { RemoteLaunchClient } from '$lib/server/remote_launch.js';
 import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
@@ -131,6 +138,9 @@ function registerCurrentShutdownHandlers(): void {
     getDailyDigestScheduler()?.stop();
     getSlackNotifier()?.stop();
     getWebhookPoller()?.stop();
+    // Before discovery, which disconnects each session when it stops. The sessions still run.
+    getChildSessionNotices()?.stop();
+    getSessionToolService()?.stop();
     getSessionDiscoveryClient()?.stop();
     getRunnerHub()?.stop();
     getWebSocketServerHandle()?.stop();
@@ -293,14 +303,22 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
       }
     },
   });
-  const relay = new RemoteSessionRelay(hub, db, () => {
-    try {
-      return getSessionManager();
-    } catch {
-      // The session manager may not be initialized yet.
-      return null;
+  const relay = new RemoteSessionRelay(
+    hub,
+    db,
+    () => {
+      try {
+        return getSessionManager();
+      } catch {
+        // The session manager may not be initialized yet.
+        return null;
+      }
+    },
+    {
+      onSessionSync: (hostId, sessionIds) =>
+        getChildSessionNotices()?.hostSynced(hostId, sessionIds),
     }
-  });
+  );
   hub.setSessionHandler(relay);
   const launchClient = new RemoteLaunchClient(hub);
   hub.setLaunchHandler(launchClient);
@@ -329,6 +347,35 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
   return true;
 }
 
+/** Needs the session manager and the runner hub. */
+function ensureSessionToolService(db: Database): boolean {
+  if (getSessionToolService()) return false;
+  const service = new SessionToolService({
+    db,
+    hub: getRunnerHub(),
+    remoteLaunchClient: getRemoteLaunchClient(),
+    manager: getSessionManager(),
+    onSessionStarted: (hostId) => getChildSessionNotices()?.sessionStarted(hostId),
+  });
+  service.start();
+  setSessionToolService(service);
+  return true;
+}
+
+/** Needs the session manager and the runner hub. */
+function ensureChildSessionNotices(db: Database): boolean {
+  if (getChildSessionNotices()) return false;
+  const notices = new ChildSessionNotices({
+    db,
+    hub: getRunnerHub(),
+    manager: getSessionManager(),
+    getTrackedSessionIds: () => getSessionDiscoveryClient()?.getTrackedSessionIds() ?? [],
+  });
+  notices.start();
+  setChildSessionNotices(notices);
+  return true;
+}
+
 function ensureOperationLogPruner(db: Database): boolean {
   if (getOperationLogPruner()) return false;
   setOperationLogPruner(startOperationLogPruner({ db }));
@@ -351,6 +398,8 @@ export const init: ServerInit = async () => {
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
     await ensureRunnerHub(db, config);
+    ensureSessionToolService(db);
+    if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -405,6 +454,8 @@ export const init: ServerInit = async () => {
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
     await ensureRunnerHub(db, config);
+    ensureSessionToolService(db);
+    if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
       if (slackNotifier) {
@@ -439,6 +490,8 @@ export const init: ServerInit = async () => {
     scheduledTaskRunner: false,
     operationLogPruner: false,
     runnerHub: false,
+    sessionToolService: false,
+    childSessionNotices: false,
   };
 
   const initPromise = (async () => {
@@ -456,7 +509,10 @@ export const init: ServerInit = async () => {
     createdResources.runnerHub = await ensureRunnerHub(db, config);
     const sessionManager = existingServer
       ? getSessionManager()
-      : new SessionManager(db, { retention: config.headless?.sessionRetention });
+      : new SessionManager(db, {
+          retention: config.headless?.sessionRetention,
+          getServerHostId: () => getRunnerHub()?.getServerHostId() ?? null,
+        });
     const serverHandle =
       existingServer ??
       startWebSocketServer(sessionManager, config, {
@@ -527,13 +583,26 @@ export const init: ServerInit = async () => {
       setDailyDigestScheduler(dailyDigestScheduler);
     }
 
+    // Before discovery, so that they see each session that connects.
+    createdResources.childSessionNotices = ensureChildSessionNotices(db);
+    createdResources.sessionToolService = ensureSessionToolService(db);
+
     await discoveryClient.start();
+    getChildSessionNotices()?.localDiscoveryComplete();
 
     registerCurrentShutdownHandlers();
 
     return sessionManager;
   })().catch((error) => {
     // Clean up only resources created during this failed init attempt.
+    if (createdResources.childSessionNotices) {
+      getChildSessionNotices()?.stop();
+      setChildSessionNotices(null);
+    }
+    if (createdResources.sessionToolService) {
+      getSessionToolService()?.stop();
+      setSessionToolService(null);
+    }
     if (createdResources.autoRunScheduler) {
       getAutoRunScheduler()?.stop();
       setAutoRunScheduler(null);

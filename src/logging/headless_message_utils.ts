@@ -1,4 +1,5 @@
 import type { HeadlessMessage, HeadlessServerMessage } from './headless_protocol.js';
+import { isRecord } from '../common/type_guards.js';
 import {
   isProcessId,
   isValidSessionProcessNode,
@@ -17,6 +18,7 @@ export const VALID_HEADLESS_TYPES = new Set<HeadlessMessage['type']>([
   'process_tree_snapshot',
   'process_tree_update',
   'executor_termination_result',
+  'session_tool_request',
 ]);
 
 export const VALID_HEADLESS_SERVER_TYPES = new Set<HeadlessServerMessage['type']>([
@@ -29,6 +31,8 @@ export const VALID_HEADLESS_SERVER_TYPES = new Set<HeadlessServerMessage['type']
   'terminate_executor',
   'set_session_title',
   'notification_subscribers_changed',
+  'session_tools_granted',
+  'session_tool_response',
 ]);
 
 function parseJsonRecord(payload: string): Record<string, unknown> | null {
@@ -71,6 +75,10 @@ function isStrictBase64(value: unknown): value is string {
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256;
 }
 
 function isProcessTree(value: unknown): value is SessionProcessNode[] {
@@ -137,6 +145,13 @@ export function parseHeadlessMessage(payload: string): HeadlessMessage | null {
     }
   }
 
+  if (
+    parsed.type === 'session_tool_request' &&
+    (!isRequestId(parsed.requestId) || typeof parsed.tool !== 'string' || !isRecord(parsed.input))
+  ) {
+    return null;
+  }
+
   return parsed as unknown as HeadlessMessage;
 }
 
@@ -163,7 +178,11 @@ export function parseHeadlessServerMessage(payload: string): HeadlessServerMessa
       }
       return parsed as unknown as HeadlessServerMessage;
     case 'user_input':
-      if (typeof parsed.content !== 'string') {
+      if (
+        typeof parsed.content !== 'string' ||
+        (parsed.source !== undefined && parsed.source !== 'session') ||
+        (parsed.sourceName !== undefined && typeof parsed.sourceName !== 'string')
+      ) {
         return null;
       }
       return parsed as unknown as HeadlessServerMessage;
@@ -183,9 +202,7 @@ export function parseHeadlessServerMessage(payload: string): HeadlessServerMessa
       return parsed as unknown as HeadlessServerMessage;
     case 'terminate_executor':
       if (
-        typeof parsed.requestId !== 'string' ||
-        parsed.requestId.length === 0 ||
-        parsed.requestId.length > 256 ||
+        !isRequestId(parsed.requestId) ||
         !isProcessId(parsed.executorId) ||
         (parsed.action !== undefined && parsed.action !== 'terminate' && parsed.action !== 'end')
       ) {
@@ -199,6 +216,17 @@ export function parseHeadlessServerMessage(payload: string): HeadlessServerMessa
       return parsed as unknown as HeadlessServerMessage;
     case 'notification_subscribers_changed':
       if (typeof parsed.hasSubscribers !== 'boolean') {
+        return null;
+      }
+      return parsed as unknown as HeadlessServerMessage;
+    case 'session_tools_granted':
+      return parsed as unknown as HeadlessServerMessage;
+    case 'session_tool_response':
+      if (
+        !isRequestId(parsed.requestId) ||
+        typeof parsed.ok !== 'boolean' ||
+        typeof (parsed.ok ? parsed.result : parsed.error) !== 'string'
+      ) {
         return null;
       }
       return parsed as unknown as HeadlessServerMessage;

@@ -12,6 +12,7 @@ import {
   type SpawnTargetProcessResult,
 } from '$tim/launch/spawn_process.js';
 import type { ProjectKind } from '$tim/db/project.js';
+import type { SessionToolSet } from '$tim/executors/shared/session_management_tools.js';
 import { buildProjectChatArgs } from '$tim/launch/launch_request.js';
 
 export type {
@@ -34,12 +35,27 @@ export const CHAT_WAIT_INSTRUCTION =
 
 const CHAT_INITIAL_PROMPT_INSTRUCTION = 'This is an interactive chat session.';
 
+const CHILD_CHAT_INSTRUCTION =
+  'An agent in another session started this chat and wrote the first request. That agent automatically gets the last message of each turn that it starts, and no other output. Thus the last message of each turn must contain the complete result. Use SendTimSessionMessage to send a different message to that agent, for example to ask a question or to report a change that the user asked for in this chat. The user can also type in this chat.';
+
+export interface ChatPromptOptions {
+  /** The agent of another session starts the chat, and gets the results. */
+  startedBySession?: boolean;
+}
+
 /**
  * Build a chat prompt. Without an initial prompt, the model waits for the user's first
  * question. With one, the model gets the user's first request immediately.
  */
-function buildChatPrompt(context: string, initialPrompt: string | undefined): string {
+function buildChatPrompt(
+  context: string,
+  initialPrompt: string | undefined,
+  options: ChatPromptOptions = {}
+): string {
   const trimmed = initialPrompt?.trim();
+  if (options.startedBySession && trimmed) {
+    return `${CHAT_INITIAL_PROMPT_INSTRUCTION} ${context}\n\n${CHILD_CHAT_INSTRUCTION}\n\nThe first request:\n\n${trimmed}`;
+  }
   if (!trimmed) {
     return `${CHAT_WAIT_INSTRUCTION} ${context}`;
   }
@@ -69,18 +85,23 @@ export function buildPrChatPrompt(
   );
 }
 
-export function buildTrunkChatPrompt(initialPrompt?: string): string {
+export function buildTrunkChatPrompt(initialPrompt?: string, options?: ChatPromptOptions): string {
   return buildChatPrompt(
     'This chat is about the current project and runs in a workspace on the trunk branch. Use the repository context as needed for the user’s request.',
-    initialPrompt
+    initialPrompt,
+    options
   );
 }
 
 /** The first message of a chat in the directory of a directory project, which has no Git repository. */
-export function buildProjectDirectoryChatPrompt(initialPrompt?: string): string {
+export function buildProjectDirectoryChatPrompt(
+  initialPrompt?: string,
+  options?: ChatPromptOptions
+): string {
   return buildChatPrompt(
     'This chat is about the current project and runs in the project directory. The project has no Git repository. Use the files in this directory as needed for the user’s request.',
-    initialPrompt
+    initialPrompt,
+    options
   );
 }
 
@@ -88,11 +109,13 @@ export function buildProjectDirectoryChatPrompt(initialPrompt?: string): string 
 export function buildDirectoryChatPrompt(
   directory: string,
   hostName: string,
-  initialPrompt?: string
+  initialPrompt?: string,
+  options?: ChatPromptOptions
 ): string {
   return buildChatPrompt(
     `This chat runs in directory ${directory} on host ${hostName}. It is not linked to a project. Use the files in this directory as needed for the user’s request.`,
-    initialPrompt
+    initialPrompt,
+    options
   );
 }
 
@@ -241,6 +264,8 @@ export interface ProjectChatLaunch {
   prompt: string;
   /** Custom session title. */
   title?: string;
+  /** The session tools to install. The server still decides if the chat can use them. */
+  sessionTools?: SessionToolSet;
   /** Run on the head branch of this pull request. Without it, the chat runs on trunk. */
   pullRequest?: { number: number; headBranch: string } | null;
   /** A `directory` project chat runs in `cwd` with no trunk or workspace setup. */

@@ -109,9 +109,10 @@ Tim fails before the first turn with a compatibility error:
 > Codex app-server does not support experimental dynamic tools. Update Codex CLI or disable experimental.agentMessaging.
 
 Tim does not retry the unsupported thread without tools. Existing connection and
-resource cleanup still runs. The one exception is the runner-owned
-`EndTimSession` tool (see below): when it is the only installed tool, Tim logs a
-warning and starts again without dynamic tools, so the session runs without it.
+resource cleanup still runs. The one exception is the runner-owned tools
+(`EndTimSession`, `ShowImage`, and the session management tools): when no other
+tools are installed, Tim logs a warning and starts again without dynamic tools,
+so the session runs without them.
 
 The compatibility message covers only the two wire points that establish
 support: `initialize` and the first `thread/start`. Process spawn, socket,
@@ -153,6 +154,25 @@ is in `src/tim/executors/shared/end_session_tool.ts`; the Codex provider is in
   queue. The chat loop then exits and returns the final agent message. User
   input that arrives during the turn is steered into that turn as usual; input
   that is still queued when the turn completes is discarded.
+
+### Runner-owned session management tools
+
+`CodexStepOptions.sessionManagementTools` (set from
+`ExecutorCommonOptions.sessionManagementTools` and passed through bare/planning
+mode) installs the tools that start and manage independent sessions. The value
+`manager` installs all six tools. The value `child` installs only
+`SendTimSessionMessage`, for messages to the parent session.
+`tim chat --session-tools <manager|child>` sets it.
+
+The names, descriptions, and schemas are in
+`src/tim/executors/shared/session_management_tools.ts`. One provider
+(`session_management_dynamic_tools.ts`) has all definitions and one handler. The
+handler validates the arguments and sends the request to the tim server over the
+connection of the session. The server decides if the session can use the tool. An
+error comes back to the agent as a `success: false` result.
+
+When Codex does not support dynamic tools, Tim logs a warning and the session
+runs without these tools, as for the other runner-owned tools.
 
 ### Dynamic call dispatch and results
 

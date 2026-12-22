@@ -80,6 +80,7 @@ export class CodexCliExecutor implements Executor {
           timEnvironment: this.sharedOptions.timEnvironment,
           endSessionTool: this.sharedOptions.endSessionTool,
           showImageTool: this.sharedOptions.showImageTool,
+          sessionManagementTools: this.sharedOptions.sessionManagementTools,
           readOnly: planInfo.readOnly,
           reasoningLevel:
             planInfo.executionMode === 'planning'

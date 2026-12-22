@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { RemoteSessionRelay } from '../../lib/server/remote_sessions.js';
 import { RunnerHub } from '../../lib/server/runner_hub.js';
-import { SessionManager, type SessionData } from '../../lib/server/session_manager.js';
+import {
+  SessionManager,
+  subscribeToAllSessionEvents,
+  type SessionData,
+  type SessionToolRequestEvent,
+} from '../../lib/server/session_manager.js';
 import { startWebSocketServer, type WebSocketServerHandle } from '../../lib/server/ws_server.js';
 import type { HeadlessMessage, HeadlessServerMessage } from '../../logging/headless_protocol.js';
 import { openDatabase } from '../db/database.js';
@@ -227,6 +232,48 @@ describe('SessionRelay with a real session, runner client, and server', () => {
       'pty_input',
       'end_session',
     ]);
+  });
+
+  test('relays a session tool grant, request, and response', async () => {
+    const requests: SessionToolRequestEvent[] = [];
+    manager.subscribe('session:tool-request', (event) => requests.push(event));
+    const webEvents: string[] = [];
+    const unsubscribe = subscribeToAllSessionEvents(manager, (name) => webEvents.push(name));
+    await startAndWaitForSession();
+
+    expect(manager.sendSessionToolsGranted('laptop:session-1')).toBe(true);
+    await waitUntil(() => sessionReceived.some((m) => m.type === 'session_tools_granted'));
+
+    session.broadcast({
+      type: 'session_tool_request',
+      requestId: 'request-1',
+      tool: 'ListTimSessions',
+      input: { scope: 'all' },
+    });
+    await waitUntil(() => requests.length === 1);
+    expect(requests).toEqual([
+      {
+        connectionId: 'laptop:session-1',
+        requestId: 'request-1',
+        tool: 'ListTimSessions',
+        input: { scope: 'all' },
+      },
+    ]);
+
+    manager.sendSessionToolResponse('laptop:session-1', 'request-1', { ok: true, result: 'none' });
+    manager.sendSessionToolResponse('laptop:session-1', 'request-2', { ok: false, error: 'no' });
+    await waitUntil(
+      () => sessionReceived.filter((m) => m.type === 'session_tool_response').length === 2
+    );
+    expect(sessionReceived.filter((m) => m.type === 'session_tool_response')).toEqual([
+      { type: 'session_tool_response', requestId: 'request-1', ok: true, result: 'none' },
+      { type: 'session_tool_response', requestId: 'request-2', ok: false, error: 'no' },
+    ]);
+
+    // The request does not go to the web clients.
+    expect(webEvents).toContain('session:update');
+    expect(webEvents).not.toContain('session:tool-request');
+    unsubscribe();
   });
 
   test('after the runner reconnects, the session is synced and replayed without duplicates', async () => {

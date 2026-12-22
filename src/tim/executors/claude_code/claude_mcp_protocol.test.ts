@@ -1,3 +1,7 @@
+import {
+  getSessionManagementTools,
+  SESSION_MANAGEMENT_TOOL_NAMES,
+} from '../shared/session_management_tools.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as net from 'node:net';
 import * as fs from 'node:fs/promises';
@@ -652,6 +656,62 @@ describe('Claude tim MCP child server', () => {
         isError: true,
       });
       expect(paths).toEqual(['/tmp/a.png']);
+    } finally {
+      socket.destroy();
+      await closeClaudeMcpParentServer(resources);
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('advertises only the session management tools of the tool set', () => {
+    const options = { interactiveApprovalEnabled: false, showImageToolEnabled: true };
+    expect(createClaudeMcpServer(options).toolNames).toEqual([SHOW_IMAGE_TOOL_NAME]);
+    expect(createClaudeMcpServer({ ...options, sessionToolSet: 'manager' }).toolNames).toEqual([
+      SHOW_IMAGE_TOOL_NAME,
+      ...SESSION_MANAGEMENT_TOOL_NAMES,
+    ]);
+    const child = createClaudeMcpServer({ ...options, sessionToolSet: 'child' });
+    expect(child.toolNames).toEqual([SHOW_IMAGE_TOOL_NAME, 'SendTimSessionMessage']);
+    expect(child.toolDescriptions.get('SendTimSessionMessage')).toBe(
+      getSessionManagementTools('child')[0].description
+    );
+  });
+
+  test('round-trips session management tools through the real parent router', async () => {
+    const child = createClaudeMcpServer({
+      interactiveApprovalEnabled: false,
+      sessionToolSet: 'manager',
+    });
+    const calls: unknown[] = [];
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-session-tools-test-'));
+    const resources = await createClaudeMcpParentServer(path.join(tempDir, 'parent.sock'), {
+      allowedToolsMap: new Map(),
+      interactiveApprovalEnabled: false,
+      sessionManagementTools: {
+        toolSet: 'manager',
+        handler: async (tool, args) => {
+          if (tool === 'StopTimSession') throw new Error('This session is not a child session.');
+          calls.push([tool, args]);
+          return 'No sessions.';
+        },
+      },
+      handlePermissionRequest: async () => {},
+    });
+    const socket = net.createConnection(path.join(tempDir, 'parent.sock'));
+    try {
+      await onceConnected(socket);
+      setParentSocket(socket);
+
+      await expect(child.toolExecutors.get('ListTimSessions')!({ scope: 'all' })).resolves.toEqual({
+        content: [{ type: 'text', text: 'No sessions.' }],
+      });
+      await expect(child.toolExecutors.get('StopTimSession')!({ sessionId: 'x' })).resolves.toEqual(
+        {
+          content: [{ type: 'text', text: 'This session is not a child session.' }],
+          isError: true,
+        }
+      );
+      expect(calls).toEqual([['ListTimSessions', { scope: 'all' }]]);
     } finally {
       socket.destroy();
       await closeClaudeMcpParentServer(resources);

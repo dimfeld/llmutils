@@ -48,6 +48,24 @@ function createSession(overrides: Partial<SessionData> = {}): SessionData {
 }
 
 describe('SessionRow', () => {
+  test('indents a child session and always shows its host', () => {
+    const renderRow = (session: SessionData, nestingLevel?: number): string =>
+      render(SessionRow, { props: { session, href: '/s', nestingLevel } }).body;
+    const host = /data-testid="session-host-badge"[^>]*>([^<]*)</;
+
+    const normal = renderRow(createSession());
+    expect(normal).not.toContain('margin-left');
+    expect(normal).not.toMatch(host);
+
+    const local = renderRow(createSession(), 1);
+    expect(local).toContain('margin-left: 1rem');
+    expect(local.match(host)?.[1]).toBe('Server');
+
+    const remote = renderRow(createSession({ hostId: 'h1', hostName: 'Laptop' }), 2);
+    expect(remote).toContain('margin-left: 2rem');
+    expect(remote.match(host)?.[1]).toBe('Laptop');
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-18T10:05:00.000Z'));

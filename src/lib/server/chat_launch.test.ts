@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost, deleteHost, revokeHost } from '$tim/db/host.js';
+import { getLaunchedChat, listChildLaunchedChats } from '$tim/db/launched_chat.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -597,6 +598,128 @@ describe('chat launch service', () => {
       hub.disconnectHost('desk', 'revoked');
       await expect(removed).rejects.toThrow('removed or its token was revoked');
       await expect(revoked).rejects.toThrow('removed or its token was revoked');
+    });
+  });
+
+  describe('launch records', () => {
+    function countRecords(): number {
+      return db.query<{ n: number }, []>('SELECT count(*) AS n FROM launched_chat').get()!.n;
+    }
+
+    test('a chat without an origin gets no record', async () => {
+      startServer();
+      await launchChat({ executor: 'claude', directory: tempDir }, deps());
+      await launchChat({ executor: 'claude', directory: tempDir, origin: {} }, deps());
+      expect(countRecords()).toBe(0);
+    });
+
+    test('the record of a project chat exists before the process starts', async () => {
+      startServer();
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+      let recordsAtStart = 0;
+      serverSpawn.mockImplementationOnce(async () => {
+        recordsAtStart = countRecords();
+        return { success: true };
+      });
+
+      const result = await launchChat(
+        {
+          executor: 'claude',
+          projectId: project.id,
+          title: 'Child',
+          origin: { parentChatId: 'parent' },
+        },
+        deps()
+      );
+      expect(recordsAtStart).toBe(1);
+      expect(getLaunchedChat(db, result.chatId)).toMatchObject({
+        parent_chat_id: 'parent',
+        host_id: 'server-node',
+        project_id: project.id,
+        title: 'Child',
+        session_access: null,
+      });
+    });
+
+    test('the origin selects the session tools on the server and on a runner host', async () => {
+      startServer();
+      addHost('laptop');
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+      const cases = [
+        [{ sessionAccess: 'children' }, 'manager'],
+        [{ parentChatId: 'parent', sessionAccess: 'all' }, 'manager'],
+        [{ parentChatId: 'parent' }, 'child'],
+        [undefined, undefined],
+      ] as const;
+      for (const [origin, expected] of cases) {
+        for (const [hostId, spawn] of [
+          ['server-node', serverSpawn],
+          ['laptop', runnerSpawn],
+        ] as const) {
+          await launchChat({ executor: 'claude', hostId, directory: tempDir, origin }, deps());
+          const { args } = spawn.mock.lastCall![0];
+          const index = args.indexOf('--session-tools');
+          expect(index === -1 ? undefined : args[index + 1]).toBe(expected);
+        }
+      }
+    });
+
+    test('a refused request and a failed start leave no record', async () => {
+      startServer();
+      addHost('laptop');
+      const origin = { parentChatId: 'parent' };
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', directory: tempDir, origin }, deps())
+      ).rejects.toThrow('Host laptop is offline.');
+      await expect(
+        launchChat({ executor: 'claude', directory: path.join(tempDir, 'missing'), origin }, deps())
+      ).rejects.toThrow('The directory does not exist');
+
+      serverSpawn.mockResolvedValueOnce({ success: false, error: 'boom' });
+      const error = await launchChat(
+        { executor: 'claude', directory: tempDir, origin },
+        deps()
+      ).catch((err: unknown) => err);
+      expect((error as ChatLaunchError).message).toBe('boom');
+      expect((error as ChatLaunchError).unconfirmedChatId).toBeUndefined();
+
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({
+        success: false,
+        error: 'no executor',
+      }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+      await expect(
+        launchChat({ executor: 'claude', hostId: 'laptop', directory: tempDir, origin }, deps())
+      ).rejects.toThrow('no executor');
+      expect(countRecords()).toBe(0);
+    });
+
+    test('a timeout keeps the record and tells the caller the chat ID', async () => {
+      startServer({ launchTimeoutMs: 50 });
+      addHost('laptop');
+      await connectRunner('laptop');
+      const error = await launchChat(
+        {
+          executor: 'claude',
+          hostId: 'laptop',
+          directory: tempDir,
+          origin: { parentChatId: 'parent', sessionAccess: 'children' },
+        },
+        deps()
+      ).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(ChatLaunchError);
+      expect((error as Error).message).toContain(LAUNCH_TIMEOUT_ERROR);
+      const children = listChildLaunchedChats(db, 'parent');
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({ host_id: 'laptop', session_access: 'children' });
+      expect((error as ChatLaunchError).unconfirmedChatId).toBe(children[0].chat_id);
     });
   });
 

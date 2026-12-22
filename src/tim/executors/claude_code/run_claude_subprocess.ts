@@ -380,6 +380,7 @@ export async function runClaudeSubprocess(
         showImageToolEnabled: false,
         internalMcpNeeded: false,
         agentToolIds: [],
+        sessionManagementToolIds: [],
       },
       allowedTools: baseAllowedTools,
     };

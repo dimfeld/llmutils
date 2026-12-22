@@ -153,6 +153,48 @@ describe('SessionManager.sessionGroups', () => {
     expect(groups).toContainEqual({ label: 'repo', sessions: ['desktop:s2', 'laptop:s2'] });
   });
 
+  test('puts a child of another project in the group of its parent, and back after a dismiss', () => {
+    const manager = new SessionManager();
+    manager.setProjects([
+      { id: 1, displayName: 'z parent' },
+      { id: 2, displayName: 'a child' },
+    ]);
+    manager.currentProjectId = '2';
+    const add = (connectionId: string, projectId: number, parentChatId: string | null): void => {
+      manager.sessions.set(connectionId, {
+        ...createSession({
+          connectionId,
+          projectId,
+          groupKey: `github.com/a/${projectId}`,
+          sessionInfo: { command: 'chat', projectChatId: `${connectionId}-chat` },
+        }),
+        parentChatId,
+      });
+    };
+    const rows = (): Array<[string, string[]]> =>
+      manager.sessionGroups.map((group) => [
+        group.label,
+        group.sessions.map((session) => session.connectionId),
+      ]);
+    add('parent', 1, null);
+    add('child', 2, 'parent-chat');
+    expect(rows()).toEqual([['z parent', ['parent', 'child']]]);
+    expect(manager.sessionGroups[0].nestingLevels).toEqual(new Map([['child', 1]]));
+
+    // The current project stays first when it has a session of its own.
+    add('other', 2, null);
+    expect(rows()).toEqual([
+      ['a child', ['other']],
+      ['z parent', ['parent', 'child']],
+    ]);
+
+    manager.sessions.delete('parent');
+    expect(rows().flatMap(([label, ids]) => [label, ids.sort()])).toEqual([
+      'a child',
+      ['child', 'other'],
+    ]);
+  });
+
   test('groups sessions from the same remote together across workspaces', () => {
     const manager = new SessionManager();
 

@@ -521,6 +521,7 @@ describe('lib/server/plan_actions', () => {
       executor: 'claude',
       model: 'opus',
       prompt: buildTrunkChatPrompt('Rebase plan 12'),
+      sessionTools: 'manager',
     });
     await vi.advanceTimersByTimeAsync(2000);
     expect(await resultPromise).toEqual({ success: true });
@@ -536,6 +537,8 @@ describe('lib/server/plan_actions', () => {
       chatId,
       '--model',
       'opus',
+      '--session-tools',
+      'manager',
       '--no-terminal-input',
     ]);
     expect(workerCommand[2]).toContain('Rebase plan 12');

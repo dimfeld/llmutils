@@ -15,6 +15,7 @@ import { startSessionTitleGeneration } from '../session_title.js';
 import * as z from 'zod';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
+import type { SessionToolSet } from '../executors/shared/session_management_tools.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../executors/schemas.js';
 import { buildInteractiveExecutorOptions } from '../executors/shared/interactive_options.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
@@ -74,6 +75,8 @@ export interface ChatCommandOptions {
   /** Custom session title that the web interface shows instead of the default. */
   title?: string;
   trunk?: boolean;
+  /** Install the session tools of this set. The server decides if the session can use them. */
+  sessionTools?: SessionToolSet;
 }
 
 export interface ChatGlobalOptions {
@@ -437,6 +440,7 @@ export async function handleChatCommand(
             ...sharedExecutorOptions,
             baseDir: currentBaseDir,
             showImageTool: true,
+            sessionManagementTools: options.sessionTools,
             timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
               workspaceConfig,
               currentBaseDir,

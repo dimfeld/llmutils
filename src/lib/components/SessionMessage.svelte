@@ -6,6 +6,7 @@
     getDisplayCategory,
     formatStructuredMessage,
     formatMessageTimestamp,
+    getSessionInputSource,
     getTimAgentToolPresentation,
     type DisplayCategory,
   } from '$lib/utils/message_formatting.js';
@@ -144,6 +145,10 @@
         message.body.message.type === 'llm_response' &&
         message.body.message.isUserRequest === true)
   );
+  /** Set when an agent or the server sent this input for another session, not the user. */
+  let sessionInputSource = $derived(
+    message.body.type === 'structured' ? getSessionInputSource(message.body.message) : null
+  );
   let isThinking = $derived(message.rawType === 'llm_thinking');
   /** Conversation text uses the normal font. Everything else is compact, monospaced log output. */
   let isConversation = $derived(
@@ -161,6 +166,13 @@
       class="font-medium text-cyan-800 dark:text-cyan-300"
       aria-label={`Message source: ${message.agentName}`}
       title={`Message source: ${message.agentName}`}>{message.agentName}</span
+    >
+  {/if}
+  {#if sessionInputSource}
+    <span
+      class="min-w-0 truncate font-medium text-violet-800 dark:text-violet-300"
+      title="Message from session: {sessionInputSource}"
+      data-testid="session-input-source">From session: {sessionInputSource}</span
     >
   {/if}
 {/snippet}
@@ -345,9 +357,11 @@
       <div
         class={[
           'min-w-0',
-          isUserMessage
-            ? 'max-w-[min(85%,42rem)] rounded-2xl rounded-tr-md bg-primary/10 px-4 py-2.5 dark:bg-primary/35'
-            : 'w-full',
+          isUserMessage ? 'max-w-[min(85%,42rem)] rounded-2xl rounded-tr-md px-4 py-2.5' : 'w-full',
+          isUserMessage &&
+            (sessionInputSource
+              ? 'bg-violet-500/10 dark:bg-violet-500/25'
+              : 'bg-primary/10 dark:bg-primary/35'),
         ]}
       >
         {@render content()}

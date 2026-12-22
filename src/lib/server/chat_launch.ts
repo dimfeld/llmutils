@@ -2,8 +2,17 @@ import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
 import type { HostRow } from '$tim/db/host.js';
+import {
+  deleteLaunchedChat,
+  insertLaunchedChat,
+  type SessionAccess,
+} from '$tim/db/launched_chat.js';
 import { getProjectById } from '$tim/db/project.js';
 import { recordRecentDirectory } from '$tim/db/recent_directory.js';
+import {
+  SESSION_TOOL_LIMITS,
+  type SessionToolSet,
+} from '$tim/executors/shared/session_management_tools.js';
 import {
   CHAT_LAUNCH_EXECUTORS,
   executeLaunch,
@@ -24,6 +33,14 @@ import { LaunchHostError, resolveLaunchHostRow, selectLaunchHost } from './launc
 
 export type ChatLaunchExecutor = (typeof CHAT_LAUNCH_EXECUTORS)[number];
 
+/** Who started a chat, and what it can do with other sessions. Only server code sets this. */
+export interface ChatLaunchOrigin {
+  /** The chat ID of the session whose agent started this chat. */
+  parentChatId?: string;
+  /** Permits the chat to use the session tools. */
+  sessionAccess?: SessionAccess;
+}
+
 export interface LaunchChatRequest {
   /** The host to start the chat on. Null or omitted means the policy host. */
   hostId?: string | null;
@@ -38,6 +55,8 @@ export interface LaunchChatRequest {
   model?: string;
   initialPrompt?: string;
   title?: string;
+  /** When set, the chat gets a `launched_chat` record. */
+  origin?: ChatLaunchOrigin;
 }
 
 export interface LaunchChatResult {
@@ -58,14 +77,35 @@ export interface ChatLaunchDeps {
 /**
  * A chat launch that failed. `status` is 400 when the request is not valid (nothing was started),
  * and 500 when the start itself failed.
+ *
+ * `unconfirmedChatId` is set when the host did not answer in time. The chat with this ID may have
+ * started and can still appear, so the caller must not assume that nothing runs.
  */
 export class ChatLaunchError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 500
+    readonly status: 400 | 500,
+    readonly unconfirmedChatId?: string
   ) {
     super(message);
     this.name = 'ChatLaunchError';
+  }
+}
+
+/** The tools that the chat gets. A chat without an origin gets none. */
+function getSessionToolSet(origin: ChatLaunchOrigin | undefined): SessionToolSet | undefined {
+  if (origin?.sessionAccess) return 'manager';
+  return origin?.parentChatId ? 'child' : undefined;
+}
+
+/** The limit of the launch spec applies to the request together with the chat introduction. */
+function assertPromptLength(prompt: string): void {
+  const limit = SESSION_TOOL_LIMITS.messageCharacters;
+  if (prompt.length > limit) {
+    throw new ChatLaunchError(
+      `The prompt is too long. With the chat introduction it has ${prompt.length} characters, and the limit is ${limit}.`,
+      400
+    );
   }
 }
 
@@ -98,11 +138,14 @@ export async function launchChat(
   }
 
   const chatId = randomUUID();
+  const sessionTools = getSessionToolSet(request.origin);
+  const promptOptions = { startedBySession: request.origin?.parentChatId !== undefined };
   const common = {
     chatId,
     executor: request.executor,
     ...(request.model ? { model: request.model } : {}),
     ...(request.title ? { title: request.title } : {}),
+    ...(sessionTools ? { sessionTools } : {}),
   };
 
   if (request.projectId !== undefined) {
@@ -125,34 +168,39 @@ export async function launchChat(
     // trunk setup.
     const isDirectoryProject = project.kind === 'directory';
     const prompt = isDirectoryProject
-      ? buildProjectDirectoryChatPrompt(request.initialPrompt)
-      : buildTrunkChatPrompt(request.initialPrompt);
+      ? buildProjectDirectoryChatPrompt(request.initialPrompt, promptOptions)
+      : buildTrunkChatPrompt(request.initialPrompt, promptOptions);
+    assertPromptLength(prompt);
 
     if (selected.kind === 'server') {
-      const result = await spawnProjectChatProcess(
-        { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
-        deps.spawn
-      );
-      if (!result.success) {
-        throw new ChatLaunchError(result.error, 500);
-      }
+      await startWithRecord(request, { chatId, hostId }, deps, async () => {
+        const result = await spawnProjectChatProcess(
+          { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
+          deps.spawn
+        );
+        if (!result.success) {
+          throw new ChatLaunchError(result.error, 500);
+        }
+      });
       return { status: 'started', chatId, hostId };
     }
 
     if (!deps.remoteLaunchClient) {
       throw new ChatLaunchError(`Host ${selected.host!.name} is offline.`, 400);
     }
-    await runRemoteLaunch(selected.host!, deps, {
-      kind: 'chat',
-      target: {
-        type: 'project',
-        repositoryId: project.repository_id,
-        path: selected.path,
-        projectKind: selected.projectKind,
-      },
-      prompt,
-      ...common,
-    });
+    await startWithRecord(request, { chatId, hostId }, deps, () =>
+      runRemoteLaunch(selected.host!, deps, {
+        kind: 'chat',
+        target: {
+          type: 'project',
+          repositoryId: project.repository_id,
+          path: selected.path,
+          projectKind: selected.projectKind,
+        },
+        prompt,
+        ...common,
+      })
+    );
     return { status: 'started', chatId, hostId };
   }
 
@@ -166,28 +214,68 @@ export async function launchChat(
   }
   const hostId = resolved.host?.host_id ?? null;
   const hostName = resolved.host?.name ?? 'the server';
+  const prompt = buildDirectoryChatPrompt(
+    directory!,
+    hostName,
+    request.initialPrompt,
+    promptOptions
+  );
+  assertPromptLength(prompt);
   const spec: ChatLaunchSpec = {
     kind: 'chat',
     target: { type: 'directory', path: directory! },
-    prompt: buildDirectoryChatPrompt(directory!, hostName, request.initialPrompt),
+    prompt,
     ...common,
   };
 
-  let cwd: string;
-  if (resolved.kind === 'server') {
+  const cwd = await startWithRecord(request, { chatId, hostId }, deps, async () => {
+    if (resolved.kind === 'runner') {
+      return (await runRemoteLaunch(resolved.host, deps, spec)) ?? directory!;
+    }
     const result = await executeLaunch(spec, deps.db, { spawn: deps.spawn, logPrefix: '[web-ui]' });
     if (!result.success) {
       throw new ChatLaunchError(result.error, 500);
     }
-    cwd = result.cwd;
-  } else {
-    cwd = (await runRemoteLaunch(resolved.host, deps, spec)) ?? directory!;
-  }
+    return result.cwd;
+  });
 
   if (hostId) {
     recordRecentDirectory(deps.db, hostId, cwd);
   }
   return { status: 'started', chatId, hostId };
+}
+
+/**
+ * Run `start`. A chat with an origin gets its `launched_chat` record before the start, because the
+ * session can connect before the start returns. The record is deleted when the start fails, but not
+ * when the chat may still appear.
+ */
+async function startWithRecord<T>(
+  request: LaunchChatRequest,
+  chat: { chatId: string; hostId: string | null },
+  deps: ChatLaunchDeps,
+  start: () => Promise<T>
+): Promise<T> {
+  const { origin } = request;
+  if (!origin || !getSessionToolSet(origin)) {
+    return start();
+  }
+
+  insertLaunchedChat(deps.db, {
+    ...chat,
+    parentChatId: origin.parentChatId,
+    sessionAccess: origin.sessionAccess,
+    projectId: request.projectId,
+    title: request.title,
+  });
+  try {
+    return await start();
+  } catch (err) {
+    if (!(err instanceof ChatLaunchError && err.unconfirmedChatId)) {
+      deleteLaunchedChat(deps.db, chat.chatId);
+    }
+    throw err;
+  }
 }
 
 /** Send a launch to a runner host and wait. Returns the directory that the host used. */
@@ -198,7 +286,11 @@ async function runRemoteLaunch(
 ): Promise<string | undefined> {
   const result = await deps.remoteLaunchClient!.requestLaunch(host.host_id, spec);
   if (!result.ok) {
-    throw new ChatLaunchError(`Host ${host.name}: ${result.error}`, 500);
+    throw new ChatLaunchError(
+      `Host ${host.name}: ${result.error}`,
+      500,
+      result.timedOut ? spec.chatId : undefined
+    );
   }
   return result.cwd;
 }

@@ -1,0 +1,87 @@
+import type { Database } from 'bun:sqlite';
+
+import {
+  getProject,
+  getProjectById,
+  getProjectByName,
+  listProjects,
+  type Project,
+} from '$tim/db/project.js';
+import type { HostPolicy } from '$tim/projects/host_policy.js';
+
+import { listChatLaunchHosts } from './chat_launch_hosts.js';
+
+/** The hosts and projects on which `StartTimSession` can start a session. */
+
+const MAX_LISTED_NAMES = 50;
+
+/** The projects that the user added. The database also has projects that a command only found. */
+function listAvailableProjects(db: Database): Project[] {
+  return listProjects(db).filter(
+    (project) => project.origin !== 'discovered' && !project.archived_at
+  );
+}
+
+export function projectLabel(project: Project): string {
+  return project.name ?? project.repository_id;
+}
+
+/** Finds a project by its ID, then its name, then its repository ID. */
+export function resolveProjectReference(db: Database, reference: string): Project {
+  const project =
+    (/^\d+$/.test(reference) ? getProjectById(db, Number(reference)) : null) ??
+    getProjectByName(db, reference) ??
+    getProject(db, reference);
+  if (project) return project;
+
+  const names = listAvailableProjects(db).map(projectLabel);
+  const shown = names.slice(0, MAX_LISTED_NAMES);
+  const cut =
+    shown.length < names.length ? ` (${shown.length} of ${names.length} projects shown)` : '';
+  throw new Error(
+    `Project "${reference}" not found. Possible projects${cut}: ${shown.join(', ') || 'none'}.`
+  );
+}
+
+export function formatSessionTargets(db: Database, isOnline: (hostId: string) => boolean): string {
+  const hosts = listChatLaunchHosts(db, isOnline).hosts;
+  const hostNames = new Map(hosts.map((host) => [host.hostId, host.name]));
+  const describePolicy = (policy: HostPolicy | null): string =>
+    !policy || policy.mode === 'any'
+      ? 'any host'
+      : `${policy.mode} ${hostNames.get(policy.hostId) ?? policy.hostId}`;
+
+  const hostLines = hosts.map((host) => {
+    const id = host.hostId ? `ID: ${host.hostId}, ` : '';
+    const state = host.available ? 'online' : (host.unavailableReason ?? 'not available');
+    return `- ${host.name} (${id}${host.kind}): ${state}`;
+  });
+
+  const projectLines = listAvailableProjects(db).map((project) => {
+    const options = listChatLaunchHosts(db, isOnline, project.id);
+    const available = options.hosts.filter((host) => host.projectAvailable);
+    const unavailable = options.hosts.filter((host) => !host.projectAvailable);
+    return [
+      `- ${projectLabel(project)} (ID: ${project.id}, repository ID: ${project.repository_id})`,
+      `  Host policy: ${describePolicy(options.policy)}`,
+      `  Can run on: ${available.map((host) => host.name).join(', ') || 'no host'}`,
+      ...(unavailable.length > 0
+        ? [
+            `  Cannot run on: ${unavailable
+              .map((host) => `${host.name} (${host.projectUnavailableReason ?? 'not available'})`)
+              .join(', ')}`,
+          ]
+        : []),
+    ].join('\n');
+  });
+
+  return [
+    'Hosts:',
+    ...hostLines,
+    '',
+    'Projects:',
+    ...(projectLines.length > 0 ? projectLines : ['none']),
+    '',
+    'A session without a project can start in each directory on an online host.',
+  ].join('\n');
+}

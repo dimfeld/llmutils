@@ -255,6 +255,12 @@ export function getDisplayCategory(message: StructuredMessagePayload): DisplayCa
   }
 }
 
+/** The name of the session that sent this input, or null for other messages and for user input. */
+export function getSessionInputSource(message: StructuredMessagePayload): string | null {
+  if (message.type !== 'user_terminal_input' || message.source !== 'session') return null;
+  return message.sourceName || 'Another session';
+}
+
 /**
  * Format a structured message into a DisplayMessageBody for default rendering.
  * Returns null for message types that have dedicated rich components (e.g. review_result).

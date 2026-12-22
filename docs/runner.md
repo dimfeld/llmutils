@@ -209,7 +209,11 @@ The relay and the launch operation add these messages. The messages for project 
 | `launch_request`   | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
 | `list_directories` | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
 
-The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, and `notification_subscribers_changed`. The runner ignores other commands and logs a warning.
+The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, `notification_subscribers_changed`, `session_tools_granted`, and `session_tool_response`. The runner ignores other commands and logs a warning.
+
+The session tools use the relay without new runner messages. The server sends `session_tools_granted` to a session with authorization. The session sends `session_tool_request` (`requestId`, `tool`, `input`) in a `session_frame`, and the server answers with `session_tool_response` (`requestId`, `ok`, and `result` or `error`). When the relay replaces the connection to a session, a request that is in progress fails, and its result is not known.
+
+A runner with an older tim version starts a chat without the session tools, because it removes the unknown `sessionTools` field of the launch spec. It also does not forward the two new commands. A tool call then fails after 10 seconds with an error that the session has no permission or no connection. Update tim on the host and restart the runner.
 
 The server sends each command on the connection that the host has at that time. When the host has no connection, the send fails, and the control in the web interface reports the failure.
 

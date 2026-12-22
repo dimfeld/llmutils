@@ -2,12 +2,14 @@ import * as path from 'node:path';
 
 import { setupPermissionsMcp } from './permissions_mcp_setup.js';
 import type { EndSessionToolHandler } from '../shared/end_session_tool.js';
+import type { SessionManagementTools, SessionToolSet } from '../shared/session_management_tools.js';
 import type { ShowImageToolHandler } from '../shared/show_image_tool.js';
 import {
   CLAUDE_APPROVAL_MCP_TOOL_ID,
   CLAUDE_END_SESSION_MCP_TOOL_ID,
   CLAUDE_SHOW_IMAGE_MCP_TOOL_ID,
   getClaudeAgentMcpToolId,
+  getClaudeSessionManagementMcpToolIds,
   type ClaudeAgentToolContext,
   type ClaudePermissionPromptCoordinator,
 } from './claude_mcp_protocol.js';
@@ -38,6 +40,11 @@ export interface ClaudeMcpLaunchOptions {
    * allow-all and noninteractive runs) and the tool is allowed.
    */
   readonly showImageHandler?: ShowImageToolHandler;
+  /**
+   * Session management tools with their trusted handler. When set, the bridge is installed (also in
+   * allow-all and noninteractive runs) and the tools of the set are allowed.
+   */
+  readonly sessionManagementTools?: SessionManagementTools;
 }
 
 export interface ClaudeMcpCapabilities {
@@ -47,6 +54,7 @@ export interface ClaudeMcpCapabilities {
   readonly showImageToolEnabled: boolean;
   readonly internalMcpNeeded: boolean;
   readonly agentToolIds: string[];
+  readonly sessionManagementToolIds: string[];
 }
 
 export interface ClaudeMcpLaunchResult {
@@ -83,6 +91,7 @@ export function resolveClaudeMcpCapabilities(options: {
   readonly disallowedTools: readonly string[] | undefined;
   readonly endSessionToolEnabled?: boolean;
   readonly showImageToolEnabled?: boolean;
+  readonly sessionToolSet?: SessionToolSet;
 }): ClaudeMcpCapabilities {
   const interactiveApprovalEnabled =
     options.interactiveApprovalRequested && !options.allowAllTools && !options.noninteractive;
@@ -91,6 +100,7 @@ export function resolveClaudeMcpCapabilities(options: {
   validateAgentToolDisallowConflict(options.agentToolContext, options.disallowedTools);
   const endSessionToolEnabled = options.endSessionToolEnabled === true;
   const showImageToolEnabled = options.showImageToolEnabled === true;
+  const sessionManagementToolIds = getClaudeSessionManagementMcpToolIds(options.sessionToolSet);
   return {
     interactiveApprovalEnabled,
     agentToolsEnabled,
@@ -100,8 +110,10 @@ export function resolveClaudeMcpCapabilities(options: {
       interactiveApprovalEnabled ||
       agentToolsEnabled ||
       endSessionToolEnabled ||
-      showImageToolEnabled,
+      showImageToolEnabled ||
+      sessionManagementToolIds.length > 0,
     agentToolIds,
+    sessionManagementToolIds,
   };
 }
 
@@ -117,12 +129,14 @@ export async function prepareClaudeMcpLaunch(
     disallowedTools: options.disallowedTools,
     endSessionToolEnabled: options.endSessionHandler !== undefined,
     showImageToolEnabled: options.showImageHandler !== undefined,
+    sessionToolSet: options.sessionManagementTools?.toolSet,
   });
   const allowedTools = [
     ...options.allowedTools,
     ...capabilities.agentToolIds,
     ...(capabilities.endSessionToolEnabled ? [CLAUDE_END_SESSION_MCP_TOOL_ID] : []),
     ...(capabilities.showImageToolEnabled ? [CLAUDE_SHOW_IMAGE_MCP_TOOL_ID] : []),
+    ...capabilities.sessionManagementToolIds,
   ];
 
   if (!capabilities.internalMcpNeeded) {
@@ -145,6 +159,7 @@ export async function prepareClaudeMcpLaunch(
     permissionPromptCoordinator: options.permissionPromptCoordinator,
     endSessionHandler: options.endSessionHandler,
     showImageHandler: options.showImageHandler,
+    sessionManagementTools: options.sessionManagementTools,
   });
 
   return {

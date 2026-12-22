@@ -126,6 +126,7 @@
                 {session}
                 selected={session.connectionId === selectedSessionId}
                 href={sessionHref(session.connectionId)}
+                nestingLevel={group.nestingLevels.get(session.connectionId)}
               />
             {/each}
           </div>

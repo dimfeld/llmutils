@@ -7,6 +7,7 @@ import type {
   HeadlessMessage,
   HeadlessServerMessage,
   HeadlessSessionInfo,
+  SessionToolOutcome,
 } from '../../logging/headless_protocol.js';
 import {
   toProcessId,
@@ -35,6 +36,7 @@ import {
   extractCodexRateLimit,
 } from './rate_limit_store.js';
 import type { RateLimitState } from './rate_limit_store.js';
+import { LaunchedChatLookup } from './session_tool_state.js';
 import {
   ACTIVE_SESSION_MESSAGE_LIMITS,
   compactSessionMessages,
@@ -149,6 +151,8 @@ export interface SessionData {
   hostId: string | null;
   /** The display name of `hostId`. Null for a session on the server machine. */
   hostName: string | null;
+  /** The chat ID of the session that started this one, from the server's record of the launch. */
+  parentChatId: string | null;
   projectId: number | null;
   planContent: string | null;
   planTasks: SessionPlanTask[];
@@ -205,6 +209,16 @@ export interface SessionManagerEvents {
   'rate-limit:updated': { state: RateLimitState };
   /** The state of a host changed (connection, report, error, revoke, or removal). */
   'host:updated': { hostId: string };
+  /** Only for the server. It is not in `SESSION_EVENT_NAMES`, so web clients do not get it. */
+  'session:tool-request': SessionToolRequestEvent;
+}
+
+/** A session asks the server to run a session tool. The request is only a claim: check it. */
+export interface SessionToolRequestEvent {
+  connectionId: string;
+  requestId: string;
+  tool: string;
+  input: Record<string, unknown>;
 }
 
 type SessionEventName = keyof SessionManagerEvents;
@@ -225,6 +239,7 @@ interface PendingExecutorTermination {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** The events that go to the web clients. */
 const SESSION_EVENT_NAMES: SessionEventName[] = [
   'session:new',
   'session:update',
@@ -490,6 +505,7 @@ export class SessionManager {
   private sseSubscriberCount = 0;
   private readonly retentionConfig: SessionRetentionConfig;
   private readonly now: () => number;
+  private readonly launchedChats: LaunchedChatLookup;
   private readonly pruneTimer: ReturnType<typeof setInterval> | null;
 
   constructor(
@@ -498,11 +514,18 @@ export class SessionManager {
       retention?: SessionRetentionConfigInput;
       now?: () => number;
       autoPruneIntervalMs?: number;
+      /** The ID of the server host. Launch records use it for chats on the server machine. */
+      getServerHostId?: () => string | null;
     } = {}
   ) {
     this.eventEmitter.setMaxListeners(0);
     this.retentionConfig = resolveSessionRetentionConfig(options.retention);
     this.now = options.now ?? Date.now;
+    this.launchedChats = new LaunchedChatLookup(
+      db,
+      this,
+      options.getServerHostId ?? ((): null => null)
+    );
     const autoPruneIntervalMs = options.autoPruneIntervalMs ?? 60_000;
     this.pruneTimer =
       autoPruneIntervalMs > 0
@@ -549,6 +572,7 @@ export class SessionManager {
       status: 'active',
       hostId,
       hostName: host ? host.hostName : null,
+      parentChatId: null,
       projectId: null,
       planContent: null,
       planTasks: [],
@@ -697,6 +721,8 @@ export class SessionManager {
           session.hostId
         );
         session.projectId = this.resolveProjectId(message.gitRemote, message.repositoryId);
+        // The session can only claim a chat ID. The record of the launch gives the parent.
+        session.parentChatId = this.launchedChats.rowForSession(session)?.parent_chat_id ?? null;
 
         this.syncSessionPlanIndex(session, previousPlanUuid);
         this.syncSessionPrIndex(session, previousPrUrl);
@@ -807,6 +833,14 @@ export class SessionManager {
           this.broadcastPtyOutput(connectionId, message.data);
         }
         return;
+      case 'session_tool_request':
+        this.emit('session:tool-request', {
+          connectionId,
+          requestId: message.requestId,
+          tool: message.tool,
+          input: message.input,
+        });
+        return;
       case 'session_ended':
         // The agent is shutting down gracefully. This message confirms all prior
         // messages have been sent. The actual disconnect event will follow shortly.
@@ -845,6 +879,7 @@ export class SessionManager {
         status: 'notification',
         hostId: null,
         hostName: null,
+        parentChatId: null,
         projectId: this.resolveProjectId(payload.gitRemote),
         planContent: null,
         planTasks: [],
@@ -952,6 +987,16 @@ export class SessionManager {
     });
   }
 
+  /** Sends text from another session to the agent. The transcript shows `sourceName`. */
+  sendInputFromSession(connectionId: string, content: string, sourceName: string): boolean {
+    return this.trySend(connectionId, {
+      type: 'user_input',
+      content,
+      source: 'session',
+      sourceName,
+    });
+  }
+
   async terminateExecutor(
     connectionId: string,
     executorId: string
@@ -1043,6 +1088,19 @@ export class SessionManager {
 
   forceEndSession(connectionId: string): boolean {
     return this.trySend(connectionId, { type: 'force_end_session' });
+  }
+
+  /** Tells a session that this server accepts its session tool requests. */
+  sendSessionToolsGranted(connectionId: string): boolean {
+    return this.trySend(connectionId, { type: 'session_tools_granted' });
+  }
+
+  sendSessionToolResponse(
+    connectionId: string,
+    requestId: string,
+    outcome: SessionToolOutcome
+  ): boolean {
+    return this.trySend(connectionId, { type: 'session_tool_response', requestId, ...outcome });
   }
 
   /**
@@ -1287,6 +1345,16 @@ export class SessionManager {
   getSessionTranscript(connectionId: string): SessionData | null {
     const session = this.sessions.get(connectionId);
     return session ? this.cloneSession(session, MAX_SNAPSHOT_MESSAGES) : null;
+  }
+
+  /** The stored sessions, without a copy. Only for server code that reads them immediately. */
+  getStoredSessions(): Iterable<Readonly<SessionData>> {
+    return this.sessions.values();
+  }
+
+  /** One stored session, without a copy. See `getStoredSessions()`. */
+  getStoredSession(connectionId: string): Readonly<SessionData> | null {
+    return this.sessions.get(connectionId) ?? null;
   }
 
   hasSession(connectionId: string): boolean {

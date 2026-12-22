@@ -212,6 +212,8 @@ export interface SessionData {
   hostId: string | null;
   /** The display name of `hostId`. Null for a session on the server machine. */
   hostName: string | null;
+  /** The chat ID of the session that started this one, from the server's record of the launch. */
+  parentChatId: string | null;
   projectId: number | null;
   planContent: string | null;
   planTasks: SessionPlanTask[];
@@ -229,7 +231,10 @@ export interface SessionGroup {
   groupKey: string;
   label: string;
   projectId: number | null;
+  /** In display order: each child session is directly below its parent. */
   sessions: SessionData[];
+  /** The nesting level of the child sessions, by connection ID. Other sessions have no entry. */
+  nestingLevels: ReadonlyMap<string, number>;
 }
 
 /** SSE event payloads */

@@ -8,6 +8,10 @@ import * as z from 'zod/v4';
 
 import { getProject, type ProjectKind } from '../db/project.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
+import {
+  SESSION_TOOL_SETS,
+  type SessionToolSet,
+} from '../executors/shared/session_management_tools.js';
 import { scheduledTaskAgentInputSchema } from '../scheduled_tasks/agent_input.js';
 import { TIM_PROJECT_REPOSITORY_ID_ENV } from '../session_environment.js';
 import { expandLeadingTilde } from './paths.js';
@@ -40,6 +44,8 @@ export const chatLaunchSpecSchema = z.object({
   executor: z.enum(CHAT_LAUNCH_EXECUTORS),
   model: z.string().min(1).optional(),
   title: z.string().max(200).optional(),
+  /** The session tools to install. The server decides if the session can use them. */
+  sessionTools: z.enum(SESSION_TOOL_SETS).optional(),
 });
 
 /** The agent part of a scheduled task run. The server keeps the run and stores its result. */
@@ -78,6 +84,8 @@ export interface ProjectChatArgsInput {
   /** The complete first message. */
   prompt: string;
   title?: string;
+  /** The session tools to install. */
+  sessionTools?: SessionToolSet;
   /** Run on the head branch of this pull request. Without it, the chat runs on trunk. */
   pullRequest?: { number: number; headBranch: string } | null;
   /**
@@ -93,7 +101,7 @@ export interface ProjectChatArgsInput {
  * directory of a directory project.
  */
 export function buildProjectChatArgs(input: ProjectChatArgsInput): string[] {
-  const { chatId, executor, model, prompt, title, pullRequest, projectKind } = input;
+  const { chatId, executor, model, prompt, title, pullRequest, projectKind, sessionTools } = input;
   const args = ['chat', prompt, '--executor', executor];
   if (projectKind === 'directory') {
     // No workspace flags: the chat runs in its cwd.
@@ -111,6 +119,7 @@ export function buildProjectChatArgs(input: ProjectChatArgsInput): string[] {
   args.push('--project-chat-id', chatId);
   if (model !== undefined) args.push('--model', model);
   if (title) args.push('--title', title);
+  if (sessionTools) args.push('--session-tools', sessionTools);
   args.push('--no-terminal-input');
   return args;
 }
@@ -129,6 +138,7 @@ export function buildChatLaunchArgs(
   const args = ['chat', spec.prompt, '--executor', spec.executor, '--project-chat-id', spec.chatId];
   if (spec.model !== undefined) args.push('--model', spec.model);
   if (spec.title) args.push('--title', spec.title);
+  if (spec.sessionTools) args.push('--session-tools', spec.sessionTools);
   args.push('--no-terminal-input');
   return args;
 }

@@ -225,7 +225,10 @@ export interface InputRequiredMessage extends StructuredMessageBase {
 export interface UserTerminalInputMessage extends StructuredMessageBase {
   type: 'user_terminal_input';
   content: string;
-  source?: 'terminal' | 'gui';
+  /** `session` is text from another session. The initial prompt of a chat has no source. */
+  source?: 'terminal' | 'gui' | 'session';
+  /** The name of the other session, with the source `session`. */
+  sourceName?: string;
 }
 
 export type PromptType = 'input' | 'confirm' | 'select' | 'checkbox' | 'prefix_select';

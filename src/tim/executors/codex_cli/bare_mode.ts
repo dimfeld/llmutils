@@ -1,3 +1,4 @@
+import type { SessionToolSet } from '../shared/session_management_tools.js';
 import type { ExecutePlanInfo, ExecutorOutput } from '../types.js';
 import type { TimConfig } from '../../configSchema.js';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.js';
@@ -28,6 +29,8 @@ export async function executeBareMode(
     endSessionTool?: boolean;
     /** Offer the ShowImage tool. */
     showImageTool?: boolean;
+    /** Offer the session management tools of this set. */
+    sessionManagementTools?: SessionToolSet;
     /** Run in the read-only sandbox, and decline all approval requests. */
     readOnly?: boolean;
   }
@@ -49,6 +52,9 @@ export async function executeBareMode(
     // The app-server runner offers the tool only in an interactive chat session.
     ...(options?.endSessionTool === true ? { endSessionTool: true } : {}),
     ...(options?.showImageTool === true ? { showImageTool: true } : {}),
+    ...(options?.sessionManagementTools
+      ? { sessionManagementTools: options.sessionManagementTools }
+      : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
   } as const;
 

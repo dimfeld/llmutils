@@ -32,6 +32,12 @@ import {
   showImageToolArgumentsSchema,
 } from '../shared/show_image_tool.js';
 import {
+  getSessionManagementTools,
+  SESSION_TOOL_SETS,
+  type SessionManagementToolName,
+  type SessionToolSet,
+} from '../shared/session_management_tools.js';
+import {
   AGENT_TOOL_DESCRIPTIONS,
   finishAgentArgumentsSchema,
   listAgentsArgumentsSchema,
@@ -60,6 +66,8 @@ export interface ClaudeMcpServerOptions {
   readonly endSessionToolEnabled?: boolean;
   /** Whether the `ShowImage` tool should be advertised. */
   readonly showImageToolEnabled?: boolean;
+  /** The set of session management tools that should be advertised. */
+  readonly sessionToolSet?: SessionToolSet;
 }
 
 export interface ClaudeMcpServerHandle {
@@ -345,6 +353,13 @@ async function requestShowImageFromParent(input: unknown): Promise<SessionToolRe
   return requestParent({ type: 'session_tool_request', tool_name: SHOW_IMAGE_TOOL_NAME, input });
 }
 
+async function requestSessionManagementToolFromParent(
+  tool_name: SessionManagementToolName,
+  input: unknown
+): Promise<SessionToolResponse> {
+  return requestParent({ type: 'session_tool_request', tool_name, input });
+}
+
 function modelVisibleSessionToolResult(response: SessionToolResponse): {
   content: [{ type: 'text'; text: string }];
   isError?: boolean;
@@ -555,6 +570,32 @@ export function createClaudeMcpServer(options: ClaudeMcpServerOptions = {}): Cla
     toolExecutors.set(SHOW_IMAGE_TOOL_NAME, executeShowImage);
   }
 
+  const sessionManagementTools = options.sessionToolSet
+    ? getSessionManagementTools(options.sessionToolSet)
+    : [];
+  for (const { name, description, schema } of sessionManagementTools) {
+    const execute = async (
+      input: unknown
+    ): Promise<{ content: [{ type: 'text'; text: string }]; isError?: boolean }> => {
+      try {
+        return modelVisibleSessionToolResult(
+          await requestSessionManagementToolFromParent(name, input)
+        );
+      } catch (error) {
+        writeLog(`${name} request failed:`, error);
+        const reason = error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: 'text', text: `${name} request failed: ${reason}` }],
+          isError: true,
+        };
+      }
+    };
+    server.addTool({ name, description, parameters: schema, execute });
+    toolNames.push(name);
+    toolDescriptions.set(name, description);
+    toolExecutors.set(name, execute);
+  }
+
   return {
     server,
     toolNames: Object.freeze(toolNames),
@@ -584,6 +625,7 @@ function parseServerOptions(value: string | undefined): ClaudeMcpServerOptions {
       agentToolNames,
       endSessionToolEnabled: record.endSessionToolEnabled === true,
       showImageToolEnabled: record.showImageToolEnabled === true,
+      sessionToolSet: SESSION_TOOL_SETS.find((toolSet) => toolSet === record.sessionToolSet),
     };
   } catch {
     return {};

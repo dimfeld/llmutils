@@ -979,6 +979,12 @@ program
   )
   .option('--title <title>', 'Custom title for the chat session in the web interface')
   .option('--trunk', 'Run the chat in an auto-selected workspace on the trunk branch')
+  .addOption(
+    new Option(
+      '--session-tools <set>',
+      'Install the tools to manage other sessions (manager), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
+    ).choices(['manager', 'child'])
+  )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')
   .option(

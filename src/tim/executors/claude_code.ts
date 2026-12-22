@@ -42,6 +42,7 @@ import {
 } from './claude_code/claude_mcp_launch.js';
 import { executeWithTerminalInput } from './claude_code/terminal_input_lifecycle.ts';
 import type { EndSessionToolHandler } from './shared/end_session_tool.ts';
+import { createSessionManagementTools } from './shared/session_management_handler.ts';
 import { showImage, type ShowImageToolHandler } from './shared/show_image_tool.ts';
 import { createOrderedClaudeCleanup } from './claude_code/claude_execution_cleanup.js';
 import { loadClaudeProjectPermissionSettings } from './claude_code/project_permission_settings.js';
@@ -675,6 +676,9 @@ export class ClaudeCodeExecutor implements Executor {
       permissionPromptCoordinator: this.sharedOptions.claudePermissionPromptCoordinator,
       endSessionHandler,
       showImageHandler,
+      sessionManagementTools: createSessionManagementTools(
+        this.sharedOptions.sessionManagementTools
+      ),
     });
     interactiveApprovalEnabled = mcpLaunch.capabilities.interactiveApprovalEnabled;
     const tempMcpConfigDir = mcpLaunch.tempDir;

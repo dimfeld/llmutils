@@ -1003,6 +1003,44 @@ describe('Claude MCP parent ShowImage router', () => {
     client.socket.destroy();
   });
 
+  test('a child tool set runs only the message tool, without a session ID', async () => {
+    const handler = vi.fn(async () => 'sent');
+    const result = await setupPermissionsMcp({
+      allowedTools: [],
+      interactiveApprovalEnabled: false,
+      sessionManagementTools: { toolSet: 'child', handler },
+    });
+    cleanups.push(result.cleanup);
+    expect(await readChildManifest(result.tempDir)).toEqual({
+      interactiveApprovalEnabled: false,
+      agentToolNames: [],
+      sessionToolSet: 'child',
+    });
+
+    const request = (requestId: string, tool_name: string, input: unknown) => ({
+      type: 'session_tool_request',
+      requestId,
+      tool_name,
+      input,
+    });
+    const client = await connectAndSend(pathFor(result), [
+      request('message', 'SendTimSessionMessage', { message: 'Done' }),
+      request('other-target', 'SendTimSessionMessage', { sessionId: 'x', message: 'Hi' }),
+      request('start', 'StartTimSession', { prompt: 'Hi' }),
+      request('unknown', 'DeleteTimSession', {}),
+    ]);
+    const responseById = new Map(
+      (await client.responses).map((response) => [response.requestId, response])
+    );
+    client.socket.destroy();
+    expect(responseById.get('message')).toMatchObject({ success: true, result: 'sent' });
+    expect(responseById.get('other-target')?.error).toContain('Invalid SendTimSessionMessage');
+    expect(responseById.get('start')?.error).toContain('StartTimSession is not available');
+    expect(responseById.get('unknown')).toMatchObject({ success: false });
+    expect(handler).toHaveBeenCalledOnce();
+    expect(handler).toHaveBeenCalledWith('SendTimSessionMessage', { message: 'Done' });
+  });
+
   test('returns handler errors and the unconfigured case as correlated errors', async () => {
     const withHandler = await setupPermissionsMcp({
       allowedTools: [],

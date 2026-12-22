@@ -11,10 +11,13 @@
     session,
     selected = false,
     href,
+    nestingLevel = 0,
   }: {
     session: SessionData;
     selected?: boolean;
     href: string;
+    /** More than 0 for a child session that shows below its parent. */
+    nestingLevel?: number;
   } = $props();
   const sessionManager = useSessionManager();
 
@@ -34,7 +37,12 @@
   let elapsedTime = $derived(formatCompactRelativeTime(session.connectedAt));
   let relativeTime = $derived(formatRelativeTime(lastUpdatedAt));
   let canDismiss = $derived(isSessionDismissable(session.status));
-  let hostLabel = $derived(session.hostId ? session.hostName || session.hostId : null);
+  // A child can run on a different host than its parent, so its row always names the host.
+  let hostLabel = $derived(
+    session.hostId ? session.hostName || session.hostId : nestingLevel > 0 ? 'Server' : null
+  );
+  // A deep chain must not use the full width of the list.
+  let indentLevel = $derived(Math.min(nestingLevel, 3));
   let needsAttention = $derived(sessionManager.hasSessionAttention(session));
   let planUuid = $derived(session.sessionInfo.planUuid);
   // The live follow-up items from the session stream take precedence over the query.
@@ -98,7 +106,9 @@
   {href}
   data-list-item-id={session.connectionId}
   class="group block rounded-lg px-3 py-2.5 transition-colors
-    {selected ? 'bg-muted' : 'hover:bg-muted/50'}"
+    {selected ? 'bg-muted' : 'hover:bg-muted/50'}
+    {indentLevel > 0 ? 'rounded-l-none border-l-2 border-border' : ''}"
+  style:margin-left={indentLevel > 0 ? `${indentLevel}rem` : undefined}
 >
   <div class="flex items-center gap-2">
     <span class="h-2 w-2 shrink-0 rounded-full {statusDotClass}"></span>

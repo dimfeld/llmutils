@@ -789,6 +789,18 @@ The `hostPolicy` project setting is JSON `{ mode: 'any' }`, `{ mode: 'default', 
 
 The host policy is the only source for the host of automatic plan execution. The `autoRun` project setting is `{ enabled, maxConcurrent }` and has no `runnerNodeId`. tim ignores a `runnerNodeId` in an old stored value, and removes it at the next save of the setting.
 
+### Launched Chats
+
+Migration v101 added the `launched_chat` table. It has one row for each chat that the agent of another session started, and for each chat that has permission to use the session tools. `src/tim/db/launched_chat.ts` is the only module that writes to it. A normal chat has no row.
+
+- `chat_id` (primary key) is the `projectChatId` of the session. `parent_chat_id` is the chat ID of the session that started it, or null. `host_id` is the host where the chat runs; null means the server when it is not registered. It has no foreign key, so `deleteHost()` keeps the rows. `project_id` becomes null when the project is deleted.
+- `session_access` is null, `children`, or `all`. The insert helper validates it. This column is the authorization: a session process cannot give itself permission.
+- `launchChat()` inserts the row before the start, only when the request has an `origin`. It deletes the row when the start fails. It keeps the row when a host does not answer in time, because the chat can still appear. `ChatLaunchError.unconfirmedChatId` tells the caller about this case.
+- `last_result` and `last_result_seq` hold the last assistant text of the last completed turn and its output sequence number. Only the last 50,000 characters are stored. `last_result_characters` is the length of the complete text.
+- `notified_seq`, `notified_prompts`, and `end_notified` record the notices that the parent session got. `notified_prompts` is a JSON array of the last 50 prompt request IDs. `claimTurnNotice()`, `claimPromptNotice()`, and `claimEndNotice()` return `true` only when they changed the row. Thus each notice is sent one time, also after a reconnect or a server restart. When a send fails, `restoreTurnNotice()`, `restorePromptNotice()`, and `restoreEndNotice()` undo the claim.
+- `markLaunchedChatEnded()` sets `ended_at`. `clearLaunchedChatEnded()` removes it and the end notice claim when the session connects again.
+- Each insert deletes the rows that ended more than 30 days ago.
+
 ### Testing
 
 - Use `openDatabase(':memory:')` for isolated test databases

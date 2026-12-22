@@ -1,3 +1,4 @@
+import type { SessionToolSet } from '../shared/session_management_tools.js';
 import type { TimConfig } from '../../configSchema';
 import type { CodexReasoningLevel } from '../schemas.js';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.js';
@@ -50,6 +51,8 @@ export interface CodexStepOptions {
   endSessionTool?: boolean;
   /** Offer the `ShowImage` dynamic tool. */
   showImageTool?: boolean;
+  /** Offer the session management dynamic tools of this set. */
+  sessionManagementTools?: SessionToolSet;
   /**
    * Run in the read-only sandbox, also when ALLOW_ALL_TOOLS is set. Codex does not ask for more
    * access, and a request that it makes is declined.

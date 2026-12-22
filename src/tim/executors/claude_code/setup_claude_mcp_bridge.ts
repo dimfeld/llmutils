@@ -8,6 +8,7 @@ import type {
   ClaudePermissionPromptCoordinator,
 } from './claude_mcp_protocol.js';
 import type { EndSessionToolHandler } from '../shared/end_session_tool.js';
+import type { SessionManagementTools } from '../shared/session_management_tools.js';
 import type { ShowImageToolHandler } from '../shared/show_image_tool.js';
 import {
   assertClaudeMcpServerNameAvailable,
@@ -33,6 +34,8 @@ export interface ClaudeMcpBridgeSetupOptions {
   readonly endSessionHandler?: EndSessionToolHandler;
   /** Trusted handler that installs the `ShowImage` tool when set. */
   readonly showImageHandler?: ShowImageToolHandler;
+  /** Session management tools to install, with their trusted handler. */
+  readonly sessionManagementTools?: SessionManagementTools;
   readonly handlePermissionRequest: (
     rawMessage: unknown,
     socket: net.Socket,
@@ -123,6 +126,7 @@ export async function setupClaudeMcpBridge(
       permissionPromptCoordinator: options.permissionPromptCoordinator,
       endSessionHandler: options.endSessionHandler,
       showImageHandler: options.showImageHandler,
+      sessionManagementTools: options.sessionManagementTools,
       handlePermissionRequest: options.handlePermissionRequest,
     });
 
@@ -130,11 +134,13 @@ export async function setupClaudeMcpBridge(
     const childArgs = [timMcpPath, socketPath, logFile];
     const endSessionToolEnabled = options.endSessionHandler !== undefined;
     const showImageToolEnabled = options.showImageHandler !== undefined;
+    const sessionToolSet = options.sessionManagementTools?.toolSet;
     if (
       options.agentToolContext !== undefined ||
       options.interactiveApprovalEnabled === false ||
       endSessionToolEnabled ||
-      showImageToolEnabled
+      showImageToolEnabled ||
+      sessionToolSet !== undefined
     ) {
       childArgs.push(
         JSON.stringify({
@@ -144,6 +150,7 @@ export async function setupClaudeMcpBridge(
             : [],
           ...(endSessionToolEnabled ? { endSessionToolEnabled: true } : {}),
           ...(showImageToolEnabled ? { showImageToolEnabled: true } : {}),
+          ...(sessionToolSet !== undefined ? { sessionToolSet } : {}),
         })
       );
     }

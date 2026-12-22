@@ -1,7 +1,7 @@
 # Claude `tim` MCP Bridge
 
 The Claude executor installs one internal MCP server, named `tim`, into each
-Claude process it launches. That server carries three independent capabilities:
+Claude process it launches. That server carries these independent capabilities:
 
 - **Interactive permission approval** (`approval_prompt`), the legacy behavior
   described in [tutorials/claude-permissions-mcp.md](tutorials/claude-permissions-mcp.md).
@@ -17,6 +17,11 @@ Claude process it launches. That server carries three independent capabilities:
   `src/tim/executors/shared/show_image_tool.ts` and are shared with Codex
   (`codex_cli/show_image_dynamic_tool.ts`). `tim chat` and `tim proof` enable it
   with `ExecutorCommonOptions.showImageTool`.
+- **Session management** (`StartTimSession`, `SendTimSessionMessage`, and
+  others), which lets the agent start and manage independent sessions. The
+  contract is in `src/tim/executors/shared/session_management_tools.ts` and is
+  shared with Codex. `tim chat --session-tools` enables it with
+  `ExecutorCommonOptions.sessionManagementTools`.
 
 The bridge is transport only. It does not define naming, capacity, delivery, or
 lifecycle policy; those belong to [agent-messaging.md](agent-messaging.md) and
@@ -60,6 +65,8 @@ resolves them with `resolveClaudeMcpCapabilities()`:
   executor supplies it only when `ExecutorCommonOptions.endSessionTool` is true.
 - `showImageToolEnabled` = a trusted `showImageHandler` was supplied. The main
   executor supplies it only when `ExecutorCommonOptions.showImageTool` is true.
+- `sessionManagementToolIds` = the Claude tool IDs of the installed set of
+  session tools. The list is empty when `sessionManagementTools` is not set.
 - `internalMcpNeeded` = any capability.
 
 That gives these states (session control can be added to any of them):
@@ -118,6 +125,24 @@ The image copy is the source of truth for the web UI. It is named
 Validation (absolute path, regular file, supported extension, 25 MiB limit)
 runs before the cache directory is touched.
 
+### Session management tools
+
+These tools also use the `session_tool_request` frame, with the tool name in
+`tool_name`. The manifest field `sessionToolSet` selects the tools:
+
+- `manager`: `ListTimSessionTargets`, `StartTimSession`, `ListTimSessions`,
+  `ReadTimSession`, `SendTimSessionMessage`, and `StopTimSession`.
+- `child`: only `SendTimSessionMessage`. Its arguments have no `sessionId`,
+  because the target is always the parent session.
+
+`getSessionManagementTools()` is the only list of the tools. The child process
+installs each tool from it, and `claude_mcp_launch.ts` uses it for the allowed
+tools. The parent calls `runSessionManagementTool()`, which refuses a tool that
+is not in the installed set and validates the arguments again. The default
+handler (`session_management_handler.ts`) sends the request to the tim server
+with `HeadlessAdapter.requestSessionTool()`. The server decides if the session
+can use the tool; an installed tool gives no permission.
+
 ## Trusted context and role scoping
 
 `ClaudeAgentToolContext` is parent-only state, bound once when the bridge is
@@ -166,7 +191,7 @@ bridge temp directory. Both directions use discriminated unions
 - `permission_request` / `permission_response`
 - `agent_tool_request` / `agent_tool_response` (`success: true` with `result`,
   or `success: false` with `error`)
-- `session_tool_request` (`tool_name: 'EndTimSession' | 'ShowImage'`, `input`) /
+- `session_tool_request` (`tool_name`: `EndTimSession`, `ShowImage`, or a session management tool; `input`) /
   `session_tool_response` (`success: true` with the `result` text, or
   `success: false` with `error`)
 
@@ -217,7 +242,7 @@ required agent tool, `validateAgentToolDisallowConflict()` throws before any
 resource is allocated, rather than advertising a tool the CLI would block.
 When session control is enabled, `mcp__tim__EndTimSession` is appended to the
 allowed tools in the same way, and so is `mcp__tim__ShowImage` when image display
-is enabled.
+is enabled. The tools of the installed session tool set are appended too.
 
 Setup failure is treated differently by capability: when an `agentToolContext`
 (or a user MCP config) is present, `runClaudeSubprocess()` rethrows so the

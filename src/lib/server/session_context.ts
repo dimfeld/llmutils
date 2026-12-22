@@ -15,6 +15,8 @@ import type { RunnerHub } from './runner_hub.js';
 import type { RemoteSessionRelay } from './remote_sessions.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RemoteResultCommandClient } from './remote_result_command.js';
+import type { ChildSessionNotices } from './child_session_notices.js';
+import type { SessionToolService } from './session_tools.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -51,6 +53,8 @@ interface SessionContextState {
   remoteSessionRelay: RemoteSessionRelay | null;
   remoteLaunchClient: RemoteLaunchClient | null;
   remoteResultCommandClient: RemoteResultCommandClient | null;
+  sessionToolService: SessionToolService | null;
+  childSessionNotices: ChildSessionNotices | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -82,6 +86,8 @@ function getState(): SessionContextState {
     remoteSessionRelay: null,
     remoteLaunchClient: null,
     remoteResultCommandClient: null,
+    sessionToolService: null,
+    childSessionNotices: null,
     initPromise: null,
   };
 
@@ -238,6 +244,24 @@ export function getRemoteSessionRelay(): RemoteSessionRelay | null {
 
 export function setRemoteSessionRelay(relay: RemoteSessionRelay | null): void {
   getState().remoteSessionRelay = relay;
+}
+
+/** Runs the session tools of authorized chats and child sessions. */
+export function getSessionToolService(): SessionToolService | null {
+  return getState().sessionToolService ?? null;
+}
+
+export function setSessionToolService(service: SessionToolService | null): void {
+  getState().sessionToolService = service;
+}
+
+/** Tells parent sessions about their child sessions. */
+export function getChildSessionNotices(): ChildSessionNotices | null {
+  return getState().childSessionNotices ?? null;
+}
+
+export function setChildSessionNotices(notices: ChildSessionNotices | null): void {
+  getState().childSessionNotices = notices;
 }
 
 /** Sends launch and directory listing requests to runner hosts. Set together with the hub. */

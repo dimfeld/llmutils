@@ -611,6 +611,8 @@ The web UI discovers running agent processes through session files in `~/.cache/
 
 To rename a session, click the pencil icon next to its name in Session Detail. Press Enter to save or Escape to cancel. Save an empty name to go back to the default name. The running `tim` process keeps the name, so the name stays when the web server restarts. The session list, floating windows, and command bar show the new name.
 
+A chat that has permission can start other chats, on the server or on a different host (see [docs/session-tools.md](docs/session-tools.md)). A chat that started another one is its parent session. The session list shows a child session with an indent, directly below its parent, also when it is in a different project. The page of a child has a **Started by** link, and the page of a parent lists its children with their state. A message that came from a different session shows the name of that session. A child is a normal session: you can open it, write to it, and end it, and it continues when its parent ends. A chat that you start in the web interface does not have this permission.
+
 When tool calls are hidden, Session Detail shows a count in place of each consecutive group.
 Tool results do not add to the call count. Tim agent calls remain visible.
 

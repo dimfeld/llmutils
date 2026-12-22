@@ -20,6 +20,11 @@ import type {
 } from '../../agent_messaging/agent_manager_types.js';
 import type { AgentManager } from '../../agent_messaging/agent_manager.js';
 import { END_SESSION_TOOL_NAME } from '../shared/end_session_tool.js';
+import {
+  getSessionManagementTools,
+  SESSION_MANAGEMENT_TOOL_NAMES,
+  type SessionToolSet,
+} from '../shared/session_management_tools.js';
 import { SHOW_IMAGE_TOOL_NAME } from '../shared/show_image_tool.js';
 
 export const CLAUDE_MCP_SERVER_NAME = 'tim';
@@ -49,6 +54,17 @@ export const CLAUDE_END_SESSION_MCP_TOOL_ID = `mcp__${CLAUDE_MCP_SERVER_NAME}__$
 /** Full Claude tool id for the `ShowImage` tool. */
 export const CLAUDE_SHOW_IMAGE_MCP_TOOL_ID = `mcp__${CLAUDE_MCP_SERVER_NAME}__${SHOW_IMAGE_TOOL_NAME}`;
 
+/** Full Claude tool ids for the session tools of a tool set. */
+export function getClaudeSessionManagementMcpToolIds(
+  toolSet: SessionToolSet | undefined
+): string[] {
+  return toolSet === undefined
+    ? []
+    : getSessionManagementTools(toolSet).map(
+        (tool) => `mcp__${CLAUDE_MCP_SERVER_NAME}__${tool.name}`
+      );
+}
+
 export const claudeRequestIdSchema = z.string().min(1).max(200);
 const unknownObjectSchema = z.object({}).passthrough();
 
@@ -73,14 +89,18 @@ export const agentToolRequestSchema = z
 export type AgentToolRequest = z.infer<typeof agentToolRequestSchema>;
 
 /**
- * Session-control tool call. The parent validates `input` again with the shared tool schema
+ * Session-control, image, or session management tool call. The parent validates `input` again with the shared tool schema
  * and calls its trusted executor-side handler.
  */
 export const sessionToolRequestSchema = z
   .object({
     type: z.literal('session_tool_request'),
     requestId: claudeRequestIdSchema,
-    tool_name: z.enum([END_SESSION_TOOL_NAME, SHOW_IMAGE_TOOL_NAME]),
+    tool_name: z.enum([
+      END_SESSION_TOOL_NAME,
+      SHOW_IMAGE_TOOL_NAME,
+      ...SESSION_MANAGEMENT_TOOL_NAMES,
+    ]),
     input: z.unknown(),
   })
   .strict();

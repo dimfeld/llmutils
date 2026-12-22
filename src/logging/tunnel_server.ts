@@ -218,8 +218,8 @@ function isOptionalNumberField(message: Record<string, unknown>, key: string): b
   return message[key] == null || typeof message[key] === 'number';
 }
 
-function isUserTerminalInputSource(value: unknown): value is 'terminal' | 'gui' {
-  return value === 'terminal' || value === 'gui';
+function isUserTerminalInputSource(value: unknown): value is 'terminal' | 'gui' | 'session' {
+  return value === 'terminal' || value === 'gui' || value === 'session';
 }
 
 function isValidStructuredMessagePayload(message: unknown): message is StructuredMessage {

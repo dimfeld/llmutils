@@ -24,6 +24,8 @@ interface PendingImageRequest {
 export interface RemoteSessionRelayOptions {
   /** How long `requestImage()` waits for the runner. Default 15 s. */
   imageTimeoutMs?: number;
+  /** Called after a `session_sync`, with the sessions that run on the host. */
+  onSessionSync?: (hostId: string, sessionIds: readonly string[]) => void;
 }
 
 /** The connection ID of a relayed session. Host IDs cannot contain `:`. */
@@ -59,7 +61,7 @@ export class RemoteSessionRelay implements RunnerSessionHandler {
     private readonly hub: RunnerHub,
     private readonly db: Database,
     private readonly getSessionManager: () => SessionManager | null,
-    options: RemoteSessionRelayOptions = {}
+    private readonly options: RemoteSessionRelayOptions = {}
   ) {
     this.imageTimeoutMs = options.imageTimeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   }
@@ -120,6 +122,7 @@ export class RemoteSessionRelay implements RunnerSessionHandler {
             manager.handleWebSocketDisconnect(remoteConnectionId(hostId, sessionId));
           }
         }
+        this.options.onSessionSync?.(hostId, message.sessionIds);
         return;
       }
     }

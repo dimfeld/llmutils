@@ -1,0 +1,119 @@
+# Session Tools
+
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host.
+
+## Terms
+
+- **Session**: one running tim command that the web interface shows. The session tools start only `tim chat` sessions.
+- **Parent session**: a session that started another session with the session tools.
+- **Child session**: a session that a parent session started. It is a normal, independent chat. It continues when its parent ends.
+- **Authorized session**: a chat that the server started with permission to use the session tools.
+- **Turn**: the work of an agent from one input until it waits for the next input. A chat stays open after a turn.
+
+The session list shows a child below its parent. See [Parent and Child Sessions](web-interface.md#parent-and-child-sessions).
+
+These tools are not the `*TimAgent` tools, which control agents inside one session. See [agent-messaging.md](agent-messaging.md).
+
+## Tools
+
+| Tool                    | Use                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ListTimSessionTargets` | List the hosts with their state, and the projects with their host policy and the hosts on which they can run         |
+| `StartTimSession`       | Start a child session in a project or a directory. Without both, tim uses the project of the parent                  |
+| `ListTimSessions`       | List the child sessions (`children`, the default) or each session (`all`)                                            |
+| `ReadTimSession`        | Read the state, the prompts that wait, and the last result (`result`) or the end of the transcript (`recent`)        |
+| `SendTimSessionMessage` | Send a message to the agent of a session. In a child session, it has no `sessionId`: the target is always the parent |
+| `StopTimSession`        | End a session. `force` stops the process immediately                                                                 |
+
+The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
+
+`StartTimSession` finds a project by ID, then by name, then by repository ID, and a host by ID or name. Without an executor, it uses the first chat executor option of the project. It starts the chat with `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host.
+
+A host can fail to confirm a start in time. The tool then returns the session ID and says that the start is not confirmed, because the session can still appear.
+
+The tools get their arguments from `src/tim/executors/shared/session_management_tools.ts`. The Claude and Codex adapters and the server use the same schemas.
+
+## Authorization
+
+The `launched_chat` table is the only authorization (see [database.md](database.md)). The server creates each chat ID, and the row has the host of the chat. A session gets a permission only when its chat ID has a row and it runs on the host of that row. The chat ID in `session_info` is only a claim. The server does this check for the grant and again for each request.
+
+| Row                     | Start, list, read | Send a message and stop      |
+| ----------------------- | ----------------- | ---------------------------- |
+| Access level `children` | Yes               | Only its own child sessions  |
+| Access level `all`      | Yes               | Each chat session but itself |
+| Only a parent           | No                | Only a message to the parent |
+| No row                  | No                | No                           |
+
+A child session never gets an access level from `StartTimSession`. An existing session cannot get or lose permission.
+
+### Start an authorized chat from a feature
+
+Call `launchChat()` with `origin: { sessionAccess: 'children' }` or `'all'`, or call the remote function `startChatOnHost` with `sessionAccess`. `launchChat()` writes the row and installs the tools. No control in the web interface sends `sessionAccess`. Only the session tools set `origin.parentChatId`.
+
+## States
+
+| State          | Meaning                                                            | Accepts a message |
+| -------------- | ------------------------------------------------------------------ | ----------------- |
+| `starting`     | The launch succeeded, but the agent has not started yet            | No                |
+| `working`      | A turn is in progress                                              | Yes               |
+| `needs_input`  | A prompt waits for an answer                                       | Yes               |
+| `idle`         | The last turn ended, and the session waits for a message           | Yes               |
+| `host_offline` | The runner of the host is not connected. The session can still run | No                |
+| `ended`        | The session ended                                                  | No                |
+
+`deriveSessionState()` in `src/lib/server/session_tool_state.ts` finds the state from the session and its row. A row that has no session is `starting` for two minutes, and then `ended`. The server never sends input before the first output of the agent, because the session would lose that input. This is also true when the session already shows a prompt.
+
+`readTurnHistory()` divides a transcript into turns. A turn ends with an `agent_session_end` of the main agent (`triggersNotification`). A nested tim command does not end the turn.
+
+## Output limits
+
+`SESSION_TOOL_LIMITS` has all limits:
+
+- A prompt or a message: 100,000 characters. For a start, the limit applies to the prompt together with the chat introduction.
+- `ReadTimSession`: 20,000 characters by default, 50,000 at most.
+- `ListTimSessions`: 50 sessions, newest activity first.
+- The stored last result: 50,000 characters.
+
+Text is cut at the start, because the end of an agent message has the conclusion. Each output that is cut says so, and gives the shown and the total count.
+
+## Notices to the parent
+
+`ChildSessionNotices` (`src/lib/server/child_session_notices.ts`) sends a message to the parent when a child:
+
+- **ends a turn**. The notice has the last 8,000 characters of the result. Turn ends in the same two seconds give one notice with the last result.
+- **needs input**. There is one notice for each prompt request ID. The user answers the prompt in the web interface.
+- **ends**. A session counts as ended when it is disconnected for ten seconds. A launched chat that never connects counts as ended after two minutes.
+
+Notices for one child keep this order. Only the parent gets notices. An agent that sends a message to a session that it did not start gets none.
+
+The first input of a turn decides who started it. A turn that the user started gives no notice, also when the parent sent a message during that turn. `SendTimSessionMessage` tells the agent about this case. The initial prompt and each message from another session count as an input from an agent. When Claude continues with a queued message in a new turn, the last input before that turn decides.
+
+There is one exception. When a notice for an earlier turn still waits, for example because the host of the parent is offline, a later turn of the user replaces its result. The parent then gets one notice with the result of the last turn.
+
+The `launched_chat` row decides which notices are necessary, and events only cause a check. The coordinator claims a notice in the database before it sends the notice, and restores the claim when the send fails. Thus a notice waits when the parent is starting or its host is offline, and it arrives one time after a reconnect or a server restart. A parent that ended gets no notices.
+
+The coordinator also records the results and the end of launched chats:
+
+- After the first local discovery, a chat of the server ended if it has no session and no running process.
+- After a `session_sync` of a host, it waits until each session in the list has sent its `session_info`. Then a chat of that host without a session ended.
+- Discovery disconnects all sessions when the server stops. Stop the coordinator before discovery. Otherwise it can record sessions as ended that still run.
+
+A Codex chat turn ends with the first of `turn/completed` and the thread status `idle`. The second one gives no second `agent_session_end`, also when the next turn already started.
+
+A session with an older tim version ignores `source` and records a message from the parent as a message from the user. The parent then gets no notice for that turn. Update tim on the host.
+
+## Messages between sessions
+
+A message arrives as `user_input` with `source: 'session'` and `sourceName`. The session writes the same values in its `user_terminal_input` message, so the transcript shows who sent it. The text starts with a line that has the name and ID of the sender and says that the user did not write it.
+
+## Protocol
+
+The messages use the connection between the server and the embedded server of the session, also through the runner relay:
+
+1. The server sends `session_tools_granted` after `session_info`, one time for each connection.
+2. The session sends `session_tool_request` (`requestId`, `tool`, `input`) to one granted connection.
+3. The server answers with `session_tool_response` (`requestId`, `ok`, and `result` or `error`).
+
+When the connection closes, or no answer comes in 90 seconds, the tool call fails with an unknown result. tim does not send the request again, because the server possibly completed it.
+
+`SessionManager` gives the request to `SessionToolService` (`src/lib/server/session_tools.ts`) with the server-only event `session:tool-request`. See [runner.md](runner.md) for the relay and for hosts with an older tim version.

@@ -2602,6 +2602,31 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 101,
+    // Chats that an agent started, or that can use the session tools. `host_id` has no foreign key:
+    // the record must stay when the host is removed. `last_result_seq` and `notified_seq` are
+    // output sequence numbers of the session.
+    up: `
+      CREATE TABLE IF NOT EXISTS launched_chat (
+        chat_id TEXT PRIMARY KEY,
+        parent_chat_id TEXT,
+        host_id TEXT,
+        project_id INTEGER REFERENCES project(id) ON DELETE SET NULL,
+        title TEXT,
+        session_access TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        ended_at TEXT,
+        last_result TEXT,
+        last_result_characters INTEGER,
+        last_result_seq INTEGER,
+        notified_seq INTEGER NOT NULL DEFAULT 0,
+        notified_prompts TEXT NOT NULL DEFAULT '[]',
+        end_notified INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_launched_chat_parent ON launched_chat(parent_chat_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

@@ -29,6 +29,7 @@ import {
   type SessionProcessControlOperation,
   type SessionProcessChange,
 } from '../common/session_process.js';
+import { SessionToolRequests, type SessionToolRequestTimeouts } from './session_tool_requests.js';
 import type { StructuredMessage } from './structured_messages.js';
 import {
   startEmbeddedServer,
@@ -51,6 +52,8 @@ interface HeadlessAdapterOptions {
   serverPort?: number;
   serverHostname?: string;
   bearerToken?: string;
+  /** Delays of the session tool requests, for tests. */
+  sessionToolTimeouts?: SessionToolRequestTimeouts;
   /**
    * Invoked exactly once when the adapter is torn down (via `destroy()` or
    * `destroySync()`). Used to record the end of a tracked session/job. Errors
@@ -97,6 +100,7 @@ export class HeadlessAdapter implements LoggerAdapter {
   private latestPlanContent: string | null = null;
   private latestPlanTasks: HeadlessPlanTask[] = [];
   private pendingPrompts: Map<string, PendingPromptRequest> = new Map();
+  private readonly sessionToolRequests: SessionToolRequests;
   private userInputHandler?: (content: string) => void;
   private ptyInputHandler?: (bytes: Uint8Array) => void;
   private ptyResizeHandler?: (cols: number, rows: number) => void;
@@ -125,6 +129,10 @@ export class HeadlessAdapter implements LoggerAdapter {
     this.bearerToken = options?.bearerToken;
     this.serverHostname = options?.serverHostname;
     this.onDestroy = options?.onDestroy;
+    this.sessionToolRequests = new SessionToolRequests(
+      (connectionId, message) => this.sessionServer?.sendTo(connectionId, message) ?? false,
+      options?.sessionToolTimeouts
+    );
     this.agentName = process.env.TIM_AGENT_NAME ?? 'orchestrator';
 
     if (options && 'serverPort' in options && options.serverPort != null) {
@@ -177,6 +185,7 @@ export class HeadlessAdapter implements LoggerAdapter {
           onMessage: (connectionId, message) => this.handleServerMessage(connectionId, message),
           onDisconnect: (connectionId) => {
             this.clearPendingTerminationRequests(connectionId);
+            this.sessionToolRequests.handleDisconnect(connectionId);
             if (!this.hasConnectedClients()) {
               this.hasBrowserNotificationSubscribers = false;
             }
@@ -389,7 +398,9 @@ export class HeadlessAdapter implements LoggerAdapter {
         this.sendStructured({
           type: 'user_terminal_input',
           content: message.content,
-          source: 'gui',
+          ...(message.source === 'session'
+            ? { source: 'session', sourceName: message.sourceName }
+            : { source: 'gui' }),
           timestamp: new Date().toISOString(),
         });
         try {
@@ -436,6 +447,12 @@ export class HeadlessAdapter implements LoggerAdapter {
         break;
       case 'notification_subscribers_changed':
         this.hasBrowserNotificationSubscribers = message.hasSubscribers;
+        break;
+      case 'session_tools_granted':
+        this.sessionToolRequests.handleGrant(connectionId);
+        break;
+      case 'session_tool_response':
+        this.sessionToolRequests.handleResponse(connectionId, message);
         break;
       case 'terminate_executor': {
         const result = this.requestExecutorTermination(
@@ -715,12 +732,24 @@ export class HeadlessAdapter implements LoggerAdapter {
     return { promise, cancel };
   }
 
+  /**
+   * Ask the tim server to run a session tool. Rejects with an error text for the agent when the
+   * server refuses the request, does not permit this session to use the tools, or does not answer.
+   */
+  requestSessionTool(tool: string, input: Record<string, unknown>): Promise<string> {
+    if (this.destroyed) {
+      return Promise.reject(new Error('The session ended.'));
+    }
+    return this.sessionToolRequests.request(tool, input);
+  }
+
   private rejectAllPending(reason = 'HeadlessAdapter destroyed'): void {
     const error = new Error(reason);
     for (const [requestId, pending] of this.pendingPrompts) {
       pending.reject(error);
       this.pendingPrompts.delete(requestId);
     }
+    this.sessionToolRequests.rejectAll('The session ended.');
   }
 
   private enqueueTunnelMessage(message: TunnelMessage): void {

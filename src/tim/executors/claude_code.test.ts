@@ -1058,6 +1058,44 @@ describe('ClaudeCodeExecutor subprocess monitor wiring', () => {
     expect(args.join(' ')).not.toContain('mcp__tim__EndTimSession');
   });
 
+  test.each([
+    {
+      toolSet: 'manager',
+      expected: [
+        'mcp__tim__ListTimSessionTargets',
+        'mcp__tim__StartTimSession',
+        'mcp__tim__ListTimSessions',
+        'mcp__tim__ReadTimSession',
+        'mcp__tim__SendTimSessionMessage',
+        'mcp__tim__StopTimSession',
+      ],
+    },
+    { toolSet: 'child', expected: ['mcp__tim__SendTimSessionMessage'] },
+    { toolSet: undefined, expected: [] },
+  ] as const)(
+    'allows exactly the session tools of the tool set: $toolSet',
+    async ({ toolSet, expected }) => {
+      const harness = await setupHarness({
+        sharedOptions: {
+          noninteractive: true,
+          showImageTool: true,
+          sessionManagementTools: toolSet,
+        },
+        executionMode: 'planning',
+      });
+
+      await harness.execute();
+
+      const setupOptions = (harness.setupPermissionsMcpMock.mock.calls[0] as unknown[])[0] as {
+        sessionManagementTools?: { toolSet: string };
+      };
+      expect(setupOptions.sessionManagementTools?.toolSet).toBe(toolSet);
+      const args = harness.spawnWithStreamingIOMock.mock.calls[0]?.[0] as string[];
+      const allowed = args[args.indexOf('--allowedTools') + 1].split(',');
+      expect(allowed.filter((tool) => /TimSession/.test(tool))).toEqual(expected);
+    }
+  );
+
   test('passes the original user MCP config directly when no internal bridge is needed', async () => {
     const harness = await setupHarness({
       claudeOptions: { mcpConfigFile: '/path/to/user-mcp-config.json' },

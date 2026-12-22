@@ -23,6 +23,17 @@ For lower-level internals, see these companion documents:
 - [persistent-codex-agent.md](persistent-codex-agent.md) — persistent Codex
   provider sessions.
 
+## Agents and sessions
+
+An agent and a session are different. An agent of this document is a worker of
+`AgentManager` inside one session. The `*TimAgent` tools start and control
+agents, and all agents stop when their session ends. A session is one tim
+command that the web interface shows. An authorized chat uses the `*TimSession`
+tools to start and control other chat sessions, also on other hosts. Such a
+child session is independent and continues when its parent session ends. The two
+systems do not share messages, names, or capacity. See
+[session-tools.md](session-tools.md).
+
 ## Activated collaborative orchestration
 
 When `experimental.agentMessaging` is `true` for a newly started `tim agent`
