@@ -147,8 +147,8 @@ afterEach(() => {
 
 describe('PrDecisionsSection', () => {
   const section = page.getByRole('region', { name: 'Decisions' });
-  const decideRoot = page.getByRole('button', { name: 'Decide 1', exact: true });
-  const decideTip = page.getByRole('button', { name: 'Decide 2 (from root)' });
+  const decideStack = page.getByRole('button', { name: 'Decide 2', exact: true });
+  const starting = page.getByRole('button', { name: 'Starting...' });
 
   function renderSection(): void {
     unmount = render(PrDecisionsSection, { props: { projectId: '7' } }).unmount;
@@ -178,33 +178,33 @@ describe('PrDecisionsSection', () => {
     await expect.element(page.getByText('Nothing to decide.')).not.toBeInTheDocument();
   });
 
-  test('shows the details of each decision under the PR that gets the change', async () => {
+  test('shows PRs, branches, and counts in the stack, and item details in the dialog', async () => {
     state.stacks = [makeStack()];
     renderSection();
-    await expect.element(section).toBeVisible();
 
-    const root = section.getByRole('listitem').filter({ hasText: 'PR number 1' }).first();
-    await expect.element(root).toHaveTextContent('Choose the limit');
-    await expect.element(root).toHaveTextContent('src/limit.ts:12');
-    await expect.element(root).toHaveTextContent('Feedback on #2');
-    await expect.element(root).toHaveTextContent('B: Use 5');
-    await expect.element(root).toHaveTextContent('A, because it is the limit of the API.');
+    const root = section.getByRole('listitem').filter({ hasText: 'PR number 1' });
+    await expect.element(root).toHaveTextContent('feature-1');
+    await expect.element(root).toHaveTextContent('1 item');
+    await expect.element(root.getByRole('button')).not.toBeInTheDocument();
+    await expect.element(section.getByText('Choose the limit')).not.toBeInTheDocument();
+
+    await decideStack.click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).toHaveTextContent('src/limit.ts:12');
+    await expect.element(dialog).toHaveTextContent('Feedback on #2');
+    await expect.element(dialog).toHaveTextContent('B: Use 5');
+    await expect.element(dialog).toHaveTextContent('A, because it is the limit of the API.');
     await expect
-      .element(root.getByRole('link', { name: 'View "Choose the limit" in GitHub' }))
+      .element(dialog.getByRole('link', { name: 'View "Choose the limit" in GitHub' }))
       .toHaveAttribute('href', `${prUrl(1)}#discussion_r100`);
-
-    const original = root.getByText('The original comment');
-    await expect.element(original).not.toBeVisible();
-    await root.getByText('Original text').click();
-    await expect.element(original).toBeVisible();
   });
 
-  test('starts a session for the selected PR, and blocks the other buttons of the stack', async () => {
+  test('starts a session for the stack and disables its button while it starts', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
     state.stacks = [makeStack()];
     renderSection();
 
-    await decideTip.click();
+    await decideStack.click();
     await expect.element(dialog).toHaveTextContent('Choose the limit');
     await expect.element(dialog).toHaveTextContent('Choose a name');
     expect(mocks.startPrDecide).not.toHaveBeenCalled();
@@ -215,24 +215,23 @@ describe('PrDecisionsSection', () => {
       message: undefined,
     });
     await expect.element(dialog).not.toBeInTheDocument();
-    await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeDisabled();
-    await expect.element(decideRoot).toBeDisabled();
+    await expect.element(starting).toBeDisabled();
 
     // A session of a different stack does not change the state.
     emitSession('session:disconnect', 9);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    await expect.element(decideRoot).toBeDisabled();
+    await expect.element(starting).toBeDisabled();
 
     emitSession('session:disconnect');
-    await expect.element(decideTip).toBeEnabled();
+    await expect.element(decideStack).toBeEnabled();
     expect(mocks.goto).not.toHaveBeenCalled();
   });
 
-  test('Decide stack shows all items and opens the session that it starts', async () => {
+  test('Decide 2 shows both items and opens the session that it starts', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
     state.stacks = [makeStack()];
     renderSection();
-    await page.getByRole('button', { name: 'Decide stack' }).click();
+    await decideStack.click();
     await expect.element(dialog).toHaveTextContent('Choose the limit');
     await expect.element(dialog).toHaveTextContent('Choose a name');
     await startSession.click();
@@ -246,11 +245,25 @@ describe('PrDecisionsSection', () => {
     await expect.poll(() => mocks.goto.mock.calls).toEqual([['/projects/7/sessions/conn%201']]);
   });
 
+  test('counts only the items on the selected path of a forked stack', async () => {
+    const stack = makeStack();
+    stack.stackPrUrls.push(prUrl(3));
+    stack.prs.push(makePr(3, [makeDecision('Choose a color', 3)], 2, [1, 3]));
+    state.stacks = [stack];
+    renderSection();
+
+    await expect.element(section.getByRole('heading', { name: /3 decisions/ })).toBeVisible();
+    await decideStack.click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).toHaveTextContent('Choose a color');
+    await expect.element(dialog).not.toHaveTextContent('Choose a name');
+  });
+
   test('does not open a session after the component is removed', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
     state.stacks = [makeStack()];
     renderSection();
-    await decideTip.click();
+    await decideStack.click();
     await startSession.click();
     await expect.element(page.getByRole('button', { name: 'Starting...' })).toBeVisible();
     unmount?.();
@@ -267,15 +280,15 @@ describe('PrDecisionsSection', () => {
       mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
       state.stacks = [makeStack()];
       renderSection();
-      await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
-      (decideTip.element() as HTMLButtonElement).click();
+      await vi.waitFor(() => expect(decideStack.element()).toBeEnabled());
+      (decideStack.element() as HTMLButtonElement).click();
       await vi.waitFor(() => (startSession.element() as HTMLButtonElement).click());
       await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
       await vi.advanceTimersByTimeAsync(30_000);
-      await vi.waitFor(() => expect(decideTip.element()).toBeEnabled());
+      await vi.waitFor(() => expect(decideStack.element()).toBeEnabled());
 
       state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
-      await vi.waitFor(() => expect(decideTip.element()).toBeDisabled());
+      await expect.element(decideStack).not.toBeInTheDocument();
       expect(mocks.goto).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -290,18 +303,15 @@ describe('PrDecisionsSection', () => {
     // A stack with an active session starts collapsed.
     const toggle = page.getByRole('button', { name: /Stack · 2 PRs/ });
     await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect.element(decideRoot).not.toBeInTheDocument();
+    await expect.element(decideStack).not.toBeInTheDocument();
     await toggle.click();
-
-    await expect.element(decideRoot).toBeDisabled();
-    await expect.element(decideTip).toBeDisabled();
     await expect
       .element(page.getByRole('link', { name: 'Session Active' }))
       .toHaveAttribute('href', '/projects/7/sessions/conn-1');
     expect(mocks.goto).not.toHaveBeenCalled();
 
     state.activeSession = null;
-    await expect.element(decideRoot).toBeEnabled();
+    await expect.element(decideStack).toBeEnabled();
   });
 
   test('Decide all starts one session per stack without a session, on the PR nearest the tip', async () => {
@@ -366,27 +376,29 @@ describe('PrDecisionsSection', () => {
 
     const toggle = page.getByRole('button', { name: 'Stack · 2 PRs · 2 decisions' });
     await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect.element(page.getByText('Choose the limit')).toBeVisible();
+    await expect.element(section.getByRole('link', { name: '#1 PR number 1' })).toBeVisible();
 
     await toggle.click();
     await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect.element(page.getByText('Choose the limit')).not.toBeInTheDocument();
-    await expect.element(decideRoot).not.toBeInTheDocument();
+    await expect
+      .element(section.getByRole('link', { name: '#1 PR number 1' }))
+      .not.toBeInTheDocument();
+    await expect.element(decideStack).toBeEnabled();
 
     // A session that starts later does not change the choice of the user.
     state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
     await expect.element(page.getByRole('link', { name: 'Session Active' })).toBeVisible();
     await toggle.click();
-    await expect.element(page.getByText('Choose the limit')).toBeVisible();
+    await expect.element(section.getByRole('link', { name: '#1 PR number 1' })).toBeVisible();
   });
 
   test('sends the text of the user, and shows only the items of the session', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(1) });
-    state.stacks = [makeStack()];
+    const stack = makeStack();
+    state.stacks = [{ ...stack, stackPrUrls: [prUrl(1)], prs: [stack.prs[0]] }];
     renderSection();
-    await decideRoot.click();
+    await page.getByRole('button', { name: 'Decide 1', exact: true }).click();
     await expect.element(dialog).toHaveTextContent('Choose the limit');
-    await expect.element(dialog).not.toHaveTextContent('Choose a name');
 
     await expect.element(decisionText).toHaveFocus();
     await userEvent.keyboard('  Use 5  {Control>}{Enter}{/Control}');
@@ -402,21 +414,26 @@ describe('PrDecisionsSection', () => {
     const [first, second] = stack.prs.map((pr) => pr.decisions[0]);
     state.stacks = [stack];
     renderSection();
-    await decideTip.click();
+    await decideStack.click();
     await expect.element(dialog).toHaveTextContent(/1\.\s*Choose the limit/);
     await expect.element(dialog).toHaveTextContent(/2\.\s*Choose a name/);
     await decisionText.fill('2. do option A');
 
     // The first item closes and a new one opens while the dialog is open.
     const added = makeDecision('Choose a color', 1);
-    state.stacks = [{ ...stack, prs: [{ ...stack.prs[0], decisions: [added] }, stack.prs[1]] }];
+    state.stacks = [
+      {
+        ...stack,
+        prs: [{ ...stack.prs[0], branch: 'updated-branch', decisions: [added] }, stack.prs[1]],
+      },
+    ];
     emitSession('session:disconnect');
-    await expect.element(section).toHaveTextContent('Choose a color');
+    await expect.element(section).toHaveTextContent('updated-branch');
     await expect.element(dialog).toHaveTextContent(/1\.\s*Choose the limit/);
     await expect.element(dialog).not.toHaveTextContent('Choose a color');
 
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await decideTip.click();
+    await decideStack.click();
     await expect.element(dialog).toHaveTextContent(/3\.\s*Choose a color/);
     await expect.element(dialog).toHaveTextContent(/2\.\s*Choose a name/);
     await startSession.click();
@@ -437,26 +454,22 @@ describe('PrDecisionsSection', () => {
   test('does not start a session when the user cancels, and keeps the text', async () => {
     state.stacks = [makeStack()];
     renderSection();
-    await decideRoot.click();
+    await decideStack.click();
     await decisionText.fill('Use 5');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect.element(dialog).not.toBeInTheDocument();
     expect(mocks.startPrDecide).not.toHaveBeenCalled();
 
-    await decideRoot.click();
+    await decideStack.click();
     await expect.element(decisionText).toHaveValue('Use 5');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-
-    // The text was for PR 1.
-    await decideTip.click();
-    await expect.element(decisionText).toHaveValue('');
   });
 
   test('shows why a session did not start, and keeps the text', async () => {
     mocks.startPrDecide.mockResolvedValue({ status: 'already_running', connectionId: 'conn-1' });
     state.stacks = [makeStack()];
     renderSection();
-    await decideRoot.click();
+    await decideStack.click();
     await decisionText.fill('Use 5');
     await startSession.click();
     await expect

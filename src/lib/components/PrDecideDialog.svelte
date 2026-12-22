@@ -57,7 +57,20 @@
           <ul class="space-y-2">
             {#each pr.decisions as decision (decision.id)}
               <li class="rounded-md bg-gray-50 px-3 py-2 dark:bg-gray-900/40">
-                <PrFixItemText item={decision} number={launcher.itemNumbers.get(decision.id)} />
+                <PrFixItemText item={decision} number={launcher.itemNumbers.get(decision.id)}>
+                  {#snippet source()}
+                    {#if decision.feedbackPrNumber !== null && decision.feedbackPrNumber !== pr.prNumber}
+                      <span>Feedback on #{decision.feedbackPrNumber}</span>
+                    {/if}
+                    {#if decision.duplicateCount > 0}
+                      <span>
+                        {decision.duplicateCount} duplicate{decision.duplicateCount === 1
+                          ? ''
+                          : 's'}
+                      </span>
+                    {/if}
+                  {/snippet}
+                </PrFixItemText>
               </li>
             {/each}
           </ul>
