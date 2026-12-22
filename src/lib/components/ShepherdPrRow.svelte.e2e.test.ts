@@ -152,7 +152,7 @@ describe('ShepherdPrRow draft preparation', () => {
       .toHaveAttribute('href', '/projects/7/plans/plan-uuid/artifacts');
     await expect.element(proof).toHaveTextContent('2 hours ago');
     await expect.element(proof).toHaveTextContent('2 open gaps');
-    await expect.element(page.getByTestId('proof-stale-files')).toHaveTextContent('src/a.ts');
+    await expect.element(page.getByTestId('proof-stale-files')).toHaveTextContent('(1 changed)');
   });
 
   test('shows no proof line for a PR without a proof result', async () => {

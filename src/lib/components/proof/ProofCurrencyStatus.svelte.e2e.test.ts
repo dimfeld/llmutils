@@ -61,7 +61,7 @@ describe('ProofCurrencyStatus (browser)', () => {
     });
   });
 
-  test('a stale result names the files and can run proof again', async () => {
+  test('a stale result shows the changed file count and can run proof again', async () => {
     mocks.startProof.mockResolvedValue({ status: 'started', planId: 4 });
     renderStatus({
       state: 'stale',
@@ -72,9 +72,7 @@ describe('ProofCurrencyStatus (browser)', () => {
     const label = page.getByTestId('proof-result-label');
     await expect.element(label).toHaveTextContent('Proof: Passed · stale');
     await expect.element(label).toHaveClass('border-dashed');
-    await expect
-      .element(page.getByTestId('proof-stale-files'))
-      .toHaveTextContent('Changed after proof: src/a.ts, bun.lock');
+    await expect.element(page.getByTestId('proof-stale-files')).toHaveTextContent('(2 changed)');
 
     await page.getByRole('button', { name: 'Run proof again' }).click();
     expect(mocks.startProof).toHaveBeenCalledWith({ planUuid: 'plan-1' });
@@ -109,11 +107,9 @@ describe('ProofCurrencyStatus (browser)', () => {
       reason: 'Relevant files changed after proof.',
     });
     const files = page.getByTestId('proof-stale-files');
-    await expect
-      .element(files)
-      .toHaveTextContent('Changed after proof: a.ts, b.ts, c.ts, and 2 more');
+    await expect.element(files).toHaveTextContent('(5 changed)');
     await expect.element(files).not.toHaveTextContent('d.ts');
-    await page.getByRole('button', { name: 'and 2 more' }).click();
+    await page.getByRole('button', { name: '5 changed files after proof' }).click();
     await expect.element(page.getByRole('list')).toHaveTextContent('a.ts');
     await expect.element(page.getByRole('list')).toHaveTextContent('e.ts');
   });
@@ -129,6 +125,8 @@ describe('ProofCurrencyStatus (browser)', () => {
   test('hides the button when the plan cannot run proof', async () => {
     renderStatus({ state: 'stale', changedFiles: ['src/a.ts'], baseMoved: 0, reason: '' }, false);
     await expect.element(page.getByTestId('proof-stale-files')).toBeInTheDocument();
-    await expect.element(page.getByRole('button')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', { name: 'Run proof again' }))
+      .not.toBeInTheDocument();
   });
 });

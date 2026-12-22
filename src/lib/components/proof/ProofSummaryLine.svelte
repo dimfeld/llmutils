@@ -22,6 +22,26 @@
 
 <span class="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
   <ProofResultLabel {summary} {href} {title} />
+  {#if summary.kind === 'result' && summary.currency?.state === 'stale' && summary.currency.changedFiles.length > 0}
+    {@const files = summary.currency.changedFiles}
+    <Popover.Root>
+      <Popover.Trigger
+        class="shrink-0 text-xs text-amber-700 underline hover:no-underline dark:text-amber-300"
+        data-testid="proof-stale-files"
+        aria-label={`${files.length} changed ${files.length === 1 ? 'file' : 'files'} after proof`}
+      >
+        ({files.length} changed)
+      </Popover.Trigger>
+      <Popover.Content align="start" class="w-80 max-w-[calc(100vw-2rem)]">
+        <div class="mb-2 font-medium">Changed after proof</div>
+        <ul class="max-h-64 space-y-1 overflow-auto text-xs">
+          {#each files as file (file)}
+            <li class="break-all">{file}</li>
+          {/each}
+        </ul>
+      </Popover.Content>
+    </Popover.Root>
+  {/if}
   {#if summary.kind !== 'old_artifacts'}
     <span
       class="text-xs text-muted-foreground"
@@ -35,27 +55,7 @@
     </span>
   {/if}
 </span>
-{#if summary.kind === 'result' && summary.currency?.state === 'stale'}
-  <p class="mt-1 text-xs text-amber-700 dark:text-amber-300" data-testid="proof-stale-files">
-    Changed after proof: {summary.currency.changedFiles
-      .slice(0, 3)
-      .join(', ')}{#if summary.currency.changedFiles.length > 3},
-      <Popover.Root>
-        <Popover.Trigger class="underline hover:no-underline">
-          and {summary.currency.changedFiles.length - 3} more
-        </Popover.Trigger>
-        <Popover.Content align="start" class="w-80 max-w-[calc(100vw-2rem)]">
-          <div class="mb-2 font-medium">Changed after proof</div>
-          <ul class="max-h-64 space-y-1 overflow-auto text-xs">
-            {#each summary.currency.changedFiles as file, index (index)}
-              <li class="break-all">{file}</li>
-            {/each}
-          </ul>
-        </Popover.Content>
-      </Popover.Root>
-    {/if}
-  </p>
-{:else if summary.kind === 'result' && summary.currency?.state === 'unknown' && !compact}
+{#if summary.kind === 'result' && summary.currency?.state === 'unknown' && !compact}
   <p class="mt-1 text-xs text-muted-foreground" data-testid="proof-currency-reason">
     tim cannot tell if the result is current. {summary.currency.reason}
   </p>
