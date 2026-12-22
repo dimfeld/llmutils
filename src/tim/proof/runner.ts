@@ -11,6 +11,7 @@ import {
   getUsingJj,
 } from '../../common/git.js';
 import type { LoggerAdapter } from '../../logging/adapter.js';
+import { PlanServerUnavailableError } from '../plan_server/client.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { buildProofArtifactMessage, isProofArtifact } from '../artifacts/proof.js';
 import {
@@ -482,6 +483,7 @@ export async function updateStoredProofResult(options: {
   proofRun: ProofRun;
   result: StoredProofResult;
   config: TimConfig;
+  logger: Pick<LoggerAdapter, 'warn'>;
   /** The proof directory with the files of the run. Absent when this workspace does not have it. */
   artifactsDir?: string;
 }): Promise<ProofRun> {
@@ -505,20 +507,35 @@ export async function updateStoredProofResult(options: {
       result,
       artifacts.filter((artifact) => !isDocument(artifact)).map((artifact) => artifact.filename)
     );
-    await attachProofFiles({
-      proofDir,
-      filenames: PROOF_DOCUMENTS,
-      planUuid: proofRun.planUuid,
-      runId: proofRun.runId,
-      config,
-    });
+    try {
+      await attachProofFiles({
+        proofDir,
+        filenames: PROOF_DOCUMENTS,
+        planUuid: proofRun.planUuid,
+        runId: proofRun.runId,
+        config,
+      });
+    } catch (err) {
+      if (!(err instanceof PlanServerUnavailableError)) throw err;
+      options.logger.warn(
+        `The proof result is saved on this machine, but its updated documents were not uploaded because the tim server is not available. tim does not queue artifact uploads.`
+      );
+      return proofRun;
+    }
   } finally {
     if (temporaryDir) {
       await fs.rm(temporaryDir, { recursive: true, force: true });
     }
   }
-  for (const artifact of artifacts.filter(isDocument)) {
-    await softDeleteArtifact(artifact.uuid, { config });
+  try {
+    for (const artifact of artifacts.filter(isDocument)) {
+      await softDeleteArtifact(artifact.uuid, { config });
+    }
+  } catch (err) {
+    if (!(err instanceof PlanServerUnavailableError)) throw err;
+    options.logger.warn(
+      `The proof result is saved on this machine, but the tim server is not available to remove its earlier proof documents. The new documents are attached; some earlier documents may remain.`
+    );
   }
   return proofRun;
 }
@@ -813,20 +830,35 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
     return proofResult;
   }
 
-  proofResult.attachedArtifactUuids = await attachProofFiles({
-    proofDir: absoluteArtifactsDir,
-    filenames: [...agentFiles, ...PROOF_DOCUMENTS],
-    planUuid: options.planUuid,
-    runId: options.runId,
-    config: options.config,
-  });
+  try {
+    proofResult.attachedArtifactUuids = await attachProofFiles({
+      proofDir: absoluteArtifactsDir,
+      filenames: [...agentFiles, ...PROOF_DOCUMENTS],
+      planUuid: options.planUuid,
+      runId: options.runId,
+      config: options.config,
+    });
+  } catch (err) {
+    if (!(err instanceof PlanServerUnavailableError)) throw err;
+    options.logger.warn(
+      `The proof result is saved on this machine, but its evidence files were not uploaded because the tim server is not available. The files stay in ${absoluteArtifactsDir}; tim does not queue artifact uploads.`
+    );
+    return proofResult;
+  }
 
   // Delete the earlier artifacts last, so that a crash does not lose proof.
   const retainedUuids = new Set(retainedArtifacts.map((artifact) => artifact.uuid));
-  for (const artifact of priorArtifacts) {
-    if (!retainedUuids.has(artifact.uuid)) {
-      await softDeleteArtifact(artifact.uuid, { config: options.config });
+  try {
+    for (const artifact of priorArtifacts) {
+      if (!retainedUuids.has(artifact.uuid)) {
+        await softDeleteArtifact(artifact.uuid, { config: options.config });
+      }
     }
+  } catch (err) {
+    if (!(err instanceof PlanServerUnavailableError)) throw err;
+    options.logger.warn(
+      `The proof result is saved on this machine, but the tim server is not available to remove its earlier proof artifacts. The new artifacts are attached; some earlier artifacts may remain.`
+    );
   }
 
   return proofResult;

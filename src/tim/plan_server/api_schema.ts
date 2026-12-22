@@ -17,6 +17,7 @@ import {
 } from '../db/review.js';
 import { REVIEW_FILE_KINDS } from '../db/review_file.js';
 import { planTimestampSchema } from '../planSchema.js';
+import { storedProofResultSchema } from '../proof/results_schema.js';
 import { REVIEW_GUIDE_SELECTIONS, type ReviewGuideLookup } from '../review_guides/lookup.js';
 import { RUNNER_API_PATH_PREFIX } from '../runner/protocol.js';
 import { syncWriteErrorDataSchema } from '../sync/errors.js';
@@ -32,7 +33,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 4;
+export const PLAN_API_VERSION = 5;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -244,10 +245,25 @@ export const reviewResultRecordSchema = z.strictObject({
     .nullable(),
 });
 
+/** The complete state of a proof run, with commit identity and the host's clock time. */
+export const proofRunResultRecordSchema = z.strictObject({
+  kind: z.literal('proof-run'),
+  runId: z.uuid(),
+  planUuid: z.string().min(1),
+  projectUuid: z.string().min(1),
+  overall: z.enum(['failed', 'not_verified', 'passed_with_gaps', 'passed']),
+  result: storedProofResultSchema,
+  checkedCommit: z.string().nullable(),
+  baseCommit: z.string().nullable(),
+  patchFiles: z.record(z.string(), z.string()).nullable(),
+  createdAt: planTimestampSchema,
+});
+
 /** The result records that a host can send. All their times are from the clock of the host. */
 export const resultRecordSchema = z.discriminatedUnion('kind', [
   jobResultRecordSchema,
   reviewResultRecordSchema,
+  proofRunResultRecordSchema,
 ]);
 
 export const resultWriteRequestSchema = z.strictObject({
@@ -347,6 +363,7 @@ export type ReservePlanIdsRequest = z.infer<typeof reservePlanIdsRequestSchema>;
 export type ReservePlanIdsResponse = z.infer<typeof reservePlanIdsResponseSchema>;
 export type JobResultRecord = z.infer<typeof jobResultRecordSchema>;
 export type ReviewResultRecord = z.infer<typeof reviewResultRecordSchema>;
+export type ProofRunResultRecord = z.infer<typeof proofRunResultRecordSchema>;
 export type ResultRecord = z.infer<typeof resultRecordSchema>;
 export type ResultWriteRequest = z.infer<typeof resultWriteRequestSchema>;
 export type ResultWriteResponse = z.infer<typeof resultWriteResponseSchema>;

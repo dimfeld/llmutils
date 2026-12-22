@@ -2703,6 +2703,11 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 105,
+    // A proof run UUID names the same run on a remote host and on the server.
+    up: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_proof_run_run_id_unique ON proof_run(run_id);',
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

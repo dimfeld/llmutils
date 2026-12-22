@@ -11,6 +11,7 @@ import { storeRemoteJob } from '$tim/db/job.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getPrStatusByUrl } from '$tim/db/pr_status.js';
 import { getProjectByUuid } from '$tim/db/project.js';
+import { storeRemoteProofRun } from '$tim/db/proof_run.js';
 import {
   createReview,
   getReviewByUuid,
@@ -21,6 +22,7 @@ import {
 import { replaceReviewFiles } from '$tim/db/review_file.js';
 import type {
   JobResultRecord,
+  ProofRunResultRecord,
   ResultWriteRequest,
   ResultWriteResponse,
   ReviewIssueResolveRequest,
@@ -66,10 +68,37 @@ export function writeResult(
           return writeJob(context, record, toServerTime);
         case 'review':
           return writeReview(context, record, toServerTime);
+        case 'proof-run':
+          return writeProofRun(context, record, toServerTime);
       }
     })
     .immediate();
   return { ok: true };
+}
+
+function writeProofRun(
+  { db }: RunnerApiContext,
+  record: ProofRunResultRecord,
+  toServerTime: ToServerTime
+): void {
+  const project = getProjectByUuid(db, record.projectUuid);
+  if (!project) {
+    throw new RunnerApiError(404, `The project of proof run ${record.runId} is not on the server.`);
+  }
+  const stored = storeRemoteProofRun(db, {
+    runId: record.runId,
+    planUuid: record.planUuid,
+    projectId: project.id,
+    overall: record.overall,
+    result: record.result,
+    checkedCommit: record.checkedCommit,
+    baseCommit: record.baseCommit,
+    patchFiles: record.patchFiles,
+    createdAt: toServerTime(record.createdAt),
+  });
+  if (!stored) {
+    throw new RunnerApiError(409, `Proof run ${record.runId} belongs to a different plan.`);
+  }
 }
 
 function writeJob(

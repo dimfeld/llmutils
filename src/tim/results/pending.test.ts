@@ -46,6 +46,18 @@ describe('the pending results', () => {
     expect(listPendingResults(db, [])).toEqual([]);
   });
 
+  test('proof run changes are queued only on a remote host', () => {
+    queueResult(db, 'proof-run', 'proof-run-1');
+    expect(listPendingResults(db)).toEqual([]);
+
+    server.attach(db);
+    queueResult(db, 'proof-run', 'proof-run-1');
+    queueResult(db, 'proof-run', 'proof-run-1');
+    expect(listPendingResults(db)).toMatchObject([
+      { kind: 'proof-run', record_uuid: 'proof-run-1', version: 2 },
+    ]);
+  });
+
   test('an entry that changed is not deleted and gets no error', () => {
     server.attach(db);
     queueResult(db, 'job', 'a');

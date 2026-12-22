@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 
 import { clearAllTimCaches } from '../../testing.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { getLatestProofRun } from '../db/proof_run.js';
 import { upsertProofManualCheck } from '../db/proof_manual_check.js';
@@ -12,6 +13,7 @@ import type { PlanSchemaInput } from '../planSchema.js';
 import { resolvePlanByUuid, writePlanToDb } from '../plans.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
+import { sendPendingResults } from '../results/send.js';
 import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
@@ -23,6 +25,7 @@ import {
   ProofNotConfiguredError,
   ProofRunError,
   runProofGeneration,
+  updateStoredProofResult,
   type ProofResult,
 } from './runner.js';
 
@@ -418,6 +421,92 @@ describe('runProofGeneration', () => {
       expect(artifact.message).toBe(`tim-proof:${runId}`);
     }
   });
+
+  test('sends a remote proof result with its evidence and fix-loop result', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const db = getDatabase();
+      await server.adoptLocalData(db);
+      runWith(async () => {
+        await writeProofFile('evidence.png', 'proof evidence');
+        await writeResults([scenario('RB-1', [{ ...PASS, evidence: ['evidence.png'] }])]);
+        return undefined;
+      });
+
+      const runId = crypto.randomUUID();
+      const proof = await runProofGeneration({ ...makeOptions(), runId });
+      const result = {
+        ...proof.proofRun.result,
+        fixLoop: { sessions: 2, stopReason: 'no_change' as const },
+      };
+      await updateStoredProofResult({
+        proofRun: proof.proofRun,
+        result,
+        config: makeConfig(),
+        logger: makeLogger(),
+        artifactsDir: proof.artifactsDir,
+      });
+
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 0 });
+      const remoteRun = getLatestProofRun(server.db, PLAN_UUID)!;
+      expect(remoteRun.result.fixLoop).toEqual({ sessions: 2, stopReason: 'no_change' });
+      expect(remoteRun.result.scenarios[0]?.checks[0]?.evidence).toEqual(['evidence.png']);
+      const artifacts = await listArtifactsForPlanUuid({ db: server.db, planUuid: PLAN_UUID });
+      expect(artifacts.map((artifact) => artifact.filename)).toEqual(
+        expect.arrayContaining(['evidence.png', 'report.md', 'results.json'])
+      );
+      expect(artifacts.every((artifact) => artifact.fileExists)).toBe(true);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('keeps the local result pending when artifact upload is unavailable, then sends it later', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const db = getDatabase();
+      await server.adoptLocalData(db);
+      runWith(async () => {
+        await writeProofFile('evidence.png', 'proof evidence');
+        await writeResults([scenario('RB-1', [{ ...PASS, evidence: ['evidence.png'] }])]);
+        return undefined;
+      });
+
+      const first = await runProofGeneration({ ...makeOptions(), runId: crypto.randomUUID() });
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 0 });
+      const priorArtifacts = await listArtifactsForPlanUuid({ db: server.db, planUuid: PLAN_UUID });
+      expect(priorArtifacts.length).toBeGreaterThan(0);
+
+      server.mode = 'down';
+      const logger = makeLogger();
+      const secondRunId = crypto.randomUUID();
+      const second = await runProofGeneration({ ...makeOptions(), runId: secondRunId, logger });
+      expect(second.proofRun.runId).toBe(secondRunId);
+      expect(second.attachedArtifactUuids).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('its evidence files were not uploaded')
+      );
+      expect(await sendPendingResults(db, { retry: false })).toEqual({
+        sent: 0,
+        pending: 1,
+        refused: 0,
+      });
+      expect(getLatestProofRun(server.db, PLAN_UUID)?.runId).toBe(first.runId);
+
+      server.mode = 'normal';
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 0 });
+      expect(getLatestProofRun(server.db, PLAN_UUID)?.runId).toBe(secondRunId);
+      const artifactsAfter = await listArtifactsForPlanUuid({ db: server.db, planUuid: PLAN_UUID });
+      expect(artifactsAfter.filter((artifact) => !artifact.deletedAt).length).toBeGreaterThan(0);
+      for (const prior of priorArtifacts) {
+        expect(
+          artifactsAfter.find((artifact) => artifact.uuid === prior.uuid)?.deletedAt
+        ).toBeNull();
+      }
+    } finally {
+      server.close();
+    }
+  }, 30_000);
 
   describe('with commits', () => {
     async function git(...args: string[]): Promise<string> {

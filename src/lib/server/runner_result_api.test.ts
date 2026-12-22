@@ -8,6 +8,7 @@ import {
   recordJobStart,
   type JobRow,
 } from '$tim/db/job.js';
+import { getLatestProofRun } from '$tim/db/proof_run.js';
 import type { Project } from '$tim/db/project.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import {
@@ -24,6 +25,7 @@ import { getReviewFiles, replaceReviewFiles } from '$tim/db/review_file.js';
 import {
   PLAN_API_VERSION,
   type JobResultRecord,
+  type ProofRunResultRecord,
   type ReviewResultRecord,
   type ResultRecord,
   type ReviewTarget,
@@ -107,6 +109,88 @@ describe('result-write', () => {
   function expectNear(time: string | null, expectedMs: number): void {
     expect(Math.abs(Date.parse(time!) - expectedMs)).toBeLessThan(2000);
   }
+
+  function proofRecord(values: Partial<ProofRunResultRecord> = {}): ProofRunResultRecord {
+    return {
+      kind: 'proof-run',
+      runId: '44444444-4444-4444-8444-444444444444',
+      planUuid: '55555555-5555-4555-8555-555555555555',
+      projectUuid: project.uuid,
+      overall: 'failed',
+      result: { scenarios: [], runError: 'executor stopped' },
+      checkedCommit: 'checked-sha',
+      baseCommit: 'base-sha',
+      patchFiles: { 'src/a.ts': 'patch-hash' },
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+      ...values,
+    };
+  }
+
+  test('stores and updates a proof run by UUID, without changing its time or adding a row', async () => {
+    const original = proofRecord();
+    expect(await post(original)).toMatchObject({ status: 200 });
+    const first = getLatestProofRun(server.db, original.planUuid)!;
+    expect(first).toMatchObject({
+      runId: original.runId,
+      planUuid: original.planUuid,
+      projectId: project.id,
+      overall: original.overall,
+      result: original.result,
+      runError: 'executor stopped',
+      checkedCommit: original.checkedCommit,
+      baseCommit: original.baseCommit,
+      patchFiles: original.patchFiles,
+    });
+    expectNear(first.createdAt, Date.parse(original.createdAt));
+
+    await Bun.sleep(5);
+    const updated = proofRecord({
+      result: {
+        scenarios: [],
+        fixedFailures: [],
+        fixLoop: { sessions: 3, stopReason: 'not_a_defect' },
+      },
+      overall: 'passed_with_gaps',
+      createdAt: new Date(Date.now() + HOUR_MS).toISOString(),
+    });
+    expect(await post(updated)).toMatchObject({ status: 200 });
+    expect(getLatestProofRun(server.db, original.planUuid)).toEqual({
+      ...first,
+      overall: updated.overall,
+      result: updated.result,
+      runError: null,
+    });
+    expect(server.db.prepare('SELECT count(*) AS count FROM proof_run').get()).toEqual({
+      count: 1,
+    });
+  });
+
+  test('corrects a fast host clock for a proof run', async () => {
+    const now = Date.now();
+    const actualCreatedAt = now - 90_000;
+    const skew = 60 * 60_000;
+    const sentAt = new Date(now + skew);
+    const record = proofRecord({ createdAt: new Date(actualCreatedAt + skew).toISOString() });
+    expect(await post(record, { sentAt })).toMatchObject({ status: 200 });
+    expectNear(getLatestProofRun(server.db, record.planUuid)!.createdAt, actualCreatedAt);
+  });
+
+  test('accepts a deleted plan, refuses an unknown project, and refuses a run on another plan', async () => {
+    expect(await post(proofRecord({ planUuid: 'deleted-plan-uuid' }))).toMatchObject({
+      status: 200,
+    });
+    const unknownProject = '66666666-6666-4666-8666-666666666666';
+    expect(
+      await post(proofRecord({ runId: crypto.randomUUID(), projectUuid: unknownProject }))
+    ).toMatchObject({ status: 404, error: expect.stringContaining('project of proof run') });
+    expect(await post(proofRecord({ planUuid: 'different-plan-uuid' }))).toMatchObject({
+      status: 409,
+      error: expect.stringContaining('different plan'),
+    });
+    expect(server.db.prepare('SELECT count(*) AS count FROM proof_run').get()).toEqual({
+      count: 1,
+    });
+  });
 
   test('stores the start, an update, and the end of a job', async () => {
     const client = createPlanServerClient(server.runner);

@@ -394,6 +394,7 @@ export async function runProofWithFixes(
           fixLoop: { sessions: fixSessions, stopReason: outcome.stopReason },
         },
         config,
+        logger,
         artifactsDir: lastProof?.artifactsDir,
       });
     } catch (err) {

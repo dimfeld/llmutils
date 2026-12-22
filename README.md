@@ -1649,6 +1649,8 @@ The scenarios come from the `## Acceptance Scenarios` section of the plan. The e
 
 The overall result is **Failed**, **Not verified**, **Passed with gaps**, or **Passed**. A crashed run or an invalid results file never gives a pass. An earlier failure stays in the result until a later run checks it again and it passes.
 
+On a remote host, tim also sends the proof result and its evidence to the server. If the server is not available, tim shows a warning and sends the result later. It does not send the evidence files later. Run proof again to get them on the server.
+
 The `instructions` field is **prompt material, not a command**. The executor reads the plan, the changed-file list, and your `instructions`, and then uses the tools that make sense (Playwright, curl, scripts, dev server, …). It writes its files in `.tim/proofs`.
 
 ```yaml

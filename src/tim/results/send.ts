@@ -8,7 +8,12 @@ import type { Database } from 'bun:sqlite';
 import { debugLog, warn } from '../../logging.js';
 import { getJobByUuid } from '../db/job.js';
 import { getProjectById } from '../db/project.js';
-import type { JobResultRecord, ResultRecord } from '../plan_server/api_schema.js';
+import { readProofRunByRunId } from '../db/proof_run.js';
+import type {
+  JobResultRecord,
+  ProofRunResultRecord,
+  ResultRecord,
+} from '../plan_server/api_schema.js';
 import {
   PlanServerUnavailableError,
   type PlanServerClient,
@@ -40,7 +45,28 @@ const RESULT_SENDERS: Record<ResultKind, ResultSender> = {
     read: readReviewRecord,
     retry: { timeoutMs: 5 * 60_000, attemptCanExceedTotal: true },
   },
+  'proof-run': { read: readProofRunRecord },
 };
+
+function readProofRunRecord(db: Database, runId: string): ProofRunResultRecord | null {
+  const read = readProofRunByRunId(db, runId);
+  if (!read) return null;
+  if ('error' in read) throw new Error(`Cannot send proof run ${runId}: ${read.error}`);
+  const project = getProjectById(db, read.run.projectId);
+  if (!project) return null;
+  return {
+    kind: 'proof-run',
+    runId: read.run.runId,
+    planUuid: read.run.planUuid,
+    projectUuid: project.uuid,
+    overall: read.run.overall,
+    result: read.run.result,
+    checkedCommit: read.run.checkedCommit,
+    baseCommit: read.run.baseCommit,
+    patchFiles: read.run.patchFiles,
+    createdAt: read.run.createdAt,
+  };
+}
 
 function readJobRecord(db: Database, uuid: string): JobResultRecord | null {
   const job = getJobByUuid(db, uuid);

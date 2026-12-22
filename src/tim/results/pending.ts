@@ -8,7 +8,7 @@ import { getPlanServer } from '../plan_server/mode.js';
 import { sqlPlaceholders } from '../db/sql_utils.js';
 
 /** A result record has one writer: the process that made it. */
-export type ResultKind = 'job' | 'review';
+export type ResultKind = 'job' | 'review' | 'proof-run';
 
 export interface PendingResult {
   kind: ResultKind;

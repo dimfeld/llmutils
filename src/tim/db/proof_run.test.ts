@@ -8,9 +8,11 @@ import {
   insertProofRun,
   readLatestProofRun,
   readLatestProofRuns,
+  updateProofRunResult,
   type ProofRun,
 } from './proof_run.js';
 import { getOrCreateProject } from './project.js';
+import { listPendingResults } from '../results/pending.js';
 
 let db: Database;
 let projectId: number;
@@ -51,6 +53,35 @@ test('returns the stored fields, for a plan UUID that has no plan row', () => {
   });
   expect(getLatestProofRun(db, 'plan-1')).toEqual(run);
   expect(getLatestProofRun(db, 'plan-2')).toBeNull();
+});
+
+test('run_id is unique, and an update changes only the named run', () => {
+  const first = insert('same-run');
+  const second = insert('other-run');
+  expect(() => insert('same-run')).toThrow();
+  db.run("UPDATE proof_run SET created_at = '2026-01-01T00:00:00.000Z'");
+
+  const updated = updateProofRunResult(db, second, 'failed', {
+    scenarios: [],
+    runError: 'fix loop stopped',
+    fixLoop: { sessions: 2, stopReason: 'no_change' },
+  });
+
+  expect(getPreviousProofRun(db, updated)).toEqual({ ...first, createdAt: updated.createdAt });
+  expect(getLatestProofRun(db, 'plan-1')).toEqual({
+    ...second,
+    createdAt: updated.createdAt,
+    overall: 'failed',
+    result: {
+      scenarios: [],
+      runError: 'fix loop stopped',
+      fixLoop: { sessions: 2, stopReason: 'no_change' },
+    },
+  });
+  expect(listPendingResults(db)).toEqual([]);
+  expect(() =>
+    updateProofRunResult(db, { runId: 'missing-run' }, 'passed', { scenarios: [] })
+  ).toThrow('Proof run missing-run does not exist');
 });
 
 test('uses the insert order for runs with the same time', () => {

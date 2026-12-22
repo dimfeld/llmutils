@@ -18,6 +18,14 @@ Proof generation is an optional phase that finds out if a completed plan works. 
 
 The executor can show important screenshots in the session transcript with the `ShowImage` tool. This does not replace the evidence files.
 
+### On a remote host
+
+On a [remote host](runner.md#results-of-a-remote-host), tim saves each change of the result locally and then sends it to the server. This includes the reasons and the fix history that the fix loop adds. The server keeps one row for each run and the time of the run, so a repeated or late send does not change which run is the newest.
+
+- **Server not available.** The proof run still succeeds, and tim shows a warning. The result stays pending, and tim sends it later. The evidence files have no such queue: they stay in `.tim/proofs` of the workspace until the next proof run clears it, and the earlier artifacts stay on the server. To get the evidence on the server, run proof again.
+- **Cleanup not complete.** When the server stops after tim attached the new files, some earlier proof artifacts can remain. When two files have the same name, the proof page uses the file of the newest run.
+- **Local history only.** A run joins its result only with the earlier runs in the database of the host. The host does not get manual checks or the runs of other machines.
+
 ## Scenarios
 
 The scenarios come from the plan:

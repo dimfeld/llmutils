@@ -493,7 +493,7 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `plan-snapshots`       | `apiVersion`, `projectUuid`, `planUuids`                                                                                        | `plans`, `missingPlanUuids`: the complete data of at most 100 plans. See [Plan data](#plan-data).                                               |
 | `plan-write`           | `apiVersion`, `batch`, `applyOptions?`                                                                                          | `results`, `project`, `plans`, `deletedPlanUuids`, `settings`: the state after the write. See [Plan writes](#plan-writes).                      |
 | `reserve-plan-ids`     | `apiVersion`, `projectUuid`, `count`                                                                                            | `startId`, `endId`: a range of plan IDs that no other plan gets. See [Plan IDs and projects](#plan-ids-and-projects).                           |
-| `result-write`         | `apiVersion`, `sentAt`, `record`                                                                                                | Only `ok`. Stores one result record: a job or a review guide. See [Result records](#result-records).                                            |
+| `result-write`         | `apiVersion`, `sentAt`, `record`                                                                                                | Only `ok`. Stores one result record: a job, review guide, or proof run. See [Result records](#result-records).                                  |
 | `review-list`          | `apiVersion`, `target`, `selection`                                                                                             | `result`: one review guide with its issues and the paths of its changed files. See [Review guides of the server](#review-guides-of-the-server). |
 | `review-issue-resolve` | `apiVersion`, `issueId`, `resolved`, `target?`                                                                                  | `issue`: the new state of the issue. See [Review guides of the server](#review-guides-of-the-server).                                           |
 
@@ -622,11 +622,12 @@ When a download fails, `tim pr upload-artifacts` stops, because a PR comment wit
 
 ### Result records
 
-`result-write` stores the newest state of one result record. `record` has a `kind` (`job` or `review`), the UUID of the record, and its complete data. It has no integer ID of the host and no `pid`. The server inserts the record one time and then updates it, so a repeated request is harmless. See [Results of a remote host](database.md#results-of-a-remote-host) for the rules.
+`result-write` stores the newest state of one result record. `record` has a `kind` (`job`, `review`, or `proof-run`), the UUID of the record, and its complete data. It has no integer ID of the host and no `pid`. The server inserts the record one time and then updates it, so a repeated request is harmless. See [Results of a remote host](database.md#results-of-a-remote-host) for the rules.
 
 - **Jobs.** The server stores the host of the token with the job. When the job belongs to the server or to a different host, the status is 409, and nothing changes. An unknown project is not an error. The job then has no project.
 - **Times.** `sentAt` is the clock of the host. The client sets it again for each attempt. The server moves each time of the record by the difference between its own clock and `sentAt`. Thus the times are correct when the clock of the host is wrong, and when the host sends the record hours later.
 - **Reviews.** The record has the data of the review, and `content` with the guide text, the issues, and the files with their patches and contents. `content` is null until the review ended. The server stores it only one time, so a repeated request does not undo changes of the user.
+- **Proof runs.** A later request changes only the result, and keeps the time of the run. The status is 404 when the server does not have the project, and 409 when the run belongs to a different plan. A plan that is not on the server is not an error, because the results of deleted plans also stay.
 - **Refused reviews.** The status is 404 when the server does not have the project, or when the review has no PR and the server does not have its plan. A PR review with an unknown plan is stored without the plan. The server does not need to know the PR. The status is 409 for the UUID of a manual review.
 - **Limits of a review.** One attempt can take 5 minutes, and an attempt that is in progress can continue after the 30 seconds of the normal write retry. When the record has more than 100 MB, the host sends the files with their patches but without their contents, and shows a warning. The guide then has no expandable context.
 
@@ -731,7 +732,7 @@ Two processes can write the copy at the same time. When a different process stor
 
 ## Results of a remote host
 
-The jobs and the review guides of a [remote host](#plan-data-on-a-remote-host) also show on the server. The host writes a result to its own database first, and then sends it. The table `pending_result` names each result that the server does not have in its newest state.
+The jobs, the review guides, and the proof results of a [remote host](#plan-data-on-a-remote-host) also show on the server. The host writes a result to its own database first, and then sends it. The table `pending_result` names each result that the server does not have in its newest state.
 
 **Send times.** `sendPendingResults()` in `src/tim/results/send.ts` sends all pending results of the machine, also those of earlier commands. `sendResultsInBackground()` does the same, but makes only one attempt, and nothing waits for it.
 
@@ -745,6 +746,8 @@ The jobs and the review guides of a [remote host](#plan-data-on-a-remote-host) a
 | `tim runner refresh`                                                      | The command waits for one attempt                                                                               |
 
 **When the server is not available,** the results stay on the host. At the end of a recorded command or a review guide, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits have no offline queue.
+
+**Proof runs.** tim queues each change of a proof result, and sends it at the times in the table. A new proof result does not start a send. Runs from before tim had this function are not sent, unless a fix loop changes their result later. Only the web interface writes manual checks, and a host does not send or get them. The evidence files are not result records and are not queued. See [Proof Generation](proof-generation.md#on-a-remote-host).
 
 **Review guides.** `tim pr review-guide` and `tim review-guide generate` show on the server as `in_progress` at their start, and completely at their end. A failed run shows its error. After the end, the server owns the review: resolve and edit its issues there. Reviews from before tim had this function are not sent. A killed command leaves its review as `in_progress` on both machines. For a plan review, the web interface of the server then refuses to start a new guide for this plan (see [Plan Review Guides](web-interface.md#plan-review-guides-on-the-plan-detail-page)). Nothing clears this state automatically. Run `tim review-guide generate` in a terminal instead. The web interface has no live updates for reviews.
 

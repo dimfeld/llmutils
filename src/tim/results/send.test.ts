@@ -16,6 +16,12 @@ import {
 import { nonSyncedUpsertPlan } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
 import {
+  insertProofRun,
+  readLatestProofRun,
+  readProofRunByRunId,
+  updateProofRunResult,
+} from '../db/proof_run.js';
+import {
   createReview,
   getReviewByUuid,
   getReviewIssues,
@@ -66,6 +72,147 @@ describe('the send of pending results', () => {
   function warnings(): string[] {
     return vi.mocked(warn).mock.calls.map((call) => call.join(' '));
   }
+
+  describe('proof runs', () => {
+    let projectId: number;
+    let projectUuid: string;
+
+    beforeEach(async () => {
+      const serverProject = server.addProject('github.com__acme__proof', 'Proof');
+      const localProject = getOrCreateProject(db, serverProject.repository_id, {
+        origin: 'created',
+        uuid: serverProject.uuid,
+      });
+      projectId = localProject.id;
+      projectUuid = serverProject.uuid;
+      await server.adoptLocalData(db);
+    });
+
+    test('sends inserts and updates, with one server row and its original time', async () => {
+      const runId = crypto.randomUUID();
+      const planUuid = crypto.randomUUID();
+      const run = insertProofRun(db, {
+        runId,
+        planUuid,
+        projectId,
+        overall: 'failed',
+        result: {
+          scenarios: [{ id: 'AS-1', source: 'acceptance', title: 'Scenario', checks: [] }],
+        },
+        checkedCommit: 'checked-sha',
+        baseCommit: 'base-sha',
+        patchFiles: { 'src/a.ts': 'patch-hash' },
+      });
+      expect(getPendingResult(db, 'proof-run', runId)?.version).toBe(1);
+      const result = {
+        scenarios: [{ id: 'AS-1', source: 'acceptance' as const, title: 'Scenario', checks: [] }],
+        fixedFailures: [],
+        fixLoop: { sessions: 2, stopReason: 'no_change' as const },
+      };
+      updateProofRunResult(db, run, 'passed', result);
+      expect(getPendingResult(db, 'proof-run', runId)?.version).toBe(2);
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 0 });
+
+      const stored = readLatestProofRun(server.db, planUuid);
+      expect(stored).toMatchObject({
+        run: {
+          runId,
+          planUuid,
+          projectId: expect.any(Number),
+          overall: 'passed',
+          result,
+          checkedCommit: 'checked-sha',
+          baseCommit: 'base-sha',
+          patchFiles: { 'src/a.ts': 'patch-hash' },
+        },
+      });
+      expect(stored?.run?.createdAt).toBeTruthy();
+      const firstServerTime = stored?.run?.createdAt;
+      expect(Math.abs(Date.parse(firstServerTime!) - Date.parse(run.createdAt))).toBeLessThan(2000);
+
+      updateProofRunResult(db, run, 'passed', result);
+      expect(await sendPendingResults(db)).toEqual({ sent: 1, pending: 0, refused: 0 });
+      expect(readLatestProofRun(server.db, planUuid)?.run?.createdAt).toBe(firstServerTime);
+      expect(server.db.prepare('SELECT count(*) AS count FROM proof_run').get()).toEqual({
+        count: 1,
+      });
+      expect(server.requests.filter((action) => action === 'result-write')).toHaveLength(2);
+    });
+
+    test('corrects a fast host clock so a late run does not become newest', async () => {
+      const planUuid = crypto.randomUUID();
+      const serverRun = insertProofRun(server.db, {
+        runId: crypto.randomUUID(),
+        planUuid,
+        projectId: getOrCreateProject(server.db, 'github.com__acme__proof', { origin: 'created' })
+          .id,
+        overall: 'passed',
+        result: { scenarios: [] },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      const actualCreatedAt = new Date(Date.now() - 6 * 60_000).toISOString();
+      const run = insertProofRun(db, {
+        runId: crypto.randomUUID(),
+        planUuid,
+        projectId,
+        overall: 'failed',
+        result: { scenarios: [] },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      db.prepare('UPDATE proof_run SET created_at = ? WHERE run_id = ?').run(
+        actualCreatedAt,
+        run.runId
+      );
+      const hostNow = new Date(Date.now() + 60 * 60_000);
+      // The send uses sentAt from the host clock; skew the row by the same amount.
+      db.prepare('UPDATE proof_run SET created_at = ? WHERE run_id = ?').run(
+        new Date(Date.parse(actualCreatedAt) + 60 * 60_000).toISOString(),
+        run.runId
+      );
+      const client = createPlanServerClient(server.runner, async (url, init) => {
+        const body = JSON.parse(String(init?.body)) as { sentAt: string };
+        body.sentAt = hostNow.toISOString();
+        return fetch(url, { ...init, body: JSON.stringify(body) });
+      });
+      attachPlanServer(db, client);
+      expect(await sendPendingResults(db)).toMatchObject({ sent: 1 });
+      expect(readLatestProofRun(server.db, planUuid)?.run?.runId).toBe(serverRun.runId);
+      const corrected = readProofRunByRunId(server.db, run.runId);
+      expect(corrected && 'run' in corrected ? corrected.run.createdAt : null).toBeTruthy();
+      expect(
+        Math.abs(
+          Date.parse(corrected && 'run' in corrected ? corrected.run.createdAt : '') -
+            Date.parse(actualCreatedAt)
+        )
+      ).toBeLessThan(2000);
+    });
+
+    test('keeps a refused unknown project pending with the server error', async () => {
+      const unknownProjectId = getOrCreateProject(db, 'github.com__acme__unknown-proof', {
+        origin: 'created',
+      }).id;
+      const run = insertProofRun(db, {
+        runId: crypto.randomUUID(),
+        planUuid: crypto.randomUUID(),
+        projectId: unknownProjectId,
+        overall: 'passed',
+        result: { scenarios: [] },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      expect(await sendPendingResults(db, { retry: false })).toEqual({
+        sent: 0,
+        pending: 0,
+        refused: 1,
+      });
+      expect(getPendingResult(db, 'proof-run', run.runId)?.last_error).toContain(
+        'The project of proof run'
+      );
+      expect(warnings()).toEqual([expect.stringContaining(run.runId)]);
+    });
+  });
 
   test('sends the start and the end of a job', async () => {
     const { id, uuid } = startJob();
