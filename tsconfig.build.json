@@ -7,15 +7,7 @@
     "scripts/**/*.ts",
     "vite.config.ts",
     "test-preload.ts",
-    "svelte.config.js",
-    "eslint.config.js"
+    "svelte.config.js"
   ],
-  "exclude": [
-    "**/*.test.ts",
-    "vite.config.ts",
-    "eslint.config.js",
-    "svelte.config.js",
-    "src/lib/**",
-    "src/routes/**"
-  ]
+  "exclude": ["**/*.test.ts", "vite.config.ts", "svelte.config.js", "src/lib/**", "src/routes/**"]
 }

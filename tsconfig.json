@@ -35,12 +35,10 @@
     "src/**/*.svelte",
     "vite.config.ts",
     "test-preload.ts",
-    "svelte.config.js",
-    "eslint.config.js"
+    "svelte.config.js"
   ],
   "exclude": [
     "node_modules/**",
-    "eslint.config.js",
     "src/service-worker.js",
     "src/service-worker/**/*.js",
     "src/service-worker.ts",

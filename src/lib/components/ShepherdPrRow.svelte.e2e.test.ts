@@ -2,10 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type {
-  EnrichedProjectPr,
-  PrDraftPreparationSummary,
-} from '$lib/remote/project_prs.remote.js';
+import type { PrDraftPreparationSummary, ShepherdOpenPr } from '$lib/remote/project_prs.remote.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const mocks = vi.hoisted(() => ({ prepareDraftPr: vi.fn(), retryPrDraftPreparation: vi.fn() }));
@@ -34,7 +31,7 @@ import ShepherdPrRow from './ShepherdPrRow.svelte';
 function makePr(
   draftPreparation: PrDraftPreparationSummary | null,
   proof?: ProofResultSummary
-): EnrichedProjectPr {
+): ShepherdOpenPr {
   return {
     projectId: 7,
     status: {
@@ -45,19 +42,20 @@ function makePr(
       title: 'Draft PR',
       state: 'open',
       draft: 1,
-      mergeable: 'MERGEABLE',
-      check_rollup_state: 'success',
+      base_branch: 'main',
       head_branch: null,
+      merge_queue_enqueued_at: null,
+      auto_merge_enabled_at: null,
+      auto_merge_method: null,
     },
-    checks: [],
-    reviews: [],
-    reviewThreads: [],
-    requiredCheckNames: [],
+    evaluation: { status: 'paused', attention: [] },
+    approved: false,
     linkedPlans: proof ? [{ planUuid: 'plan-uuid', planId: 12, title: 'Plan', proof }] : [],
-    ignoredCheckPatterns: [],
+    currentUserNeedsReviewRequest: false,
+    canRequestDraftPreparation: false,
     shepherd: { source: 'auto', enrolledAt: '', botEnabled: false },
     draftPreparation,
-  } as unknown as EnrichedProjectPr;
+  };
 }
 
 function preparation(

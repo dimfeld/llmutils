@@ -17,7 +17,6 @@
   "exclude": [
     "**/*.test.ts",
     "vite.config.ts",
-    "eslint.config.js",
     "src/service-worker.js",
     "src/service-worker/**/*.js",
     "src/service-worker.ts",

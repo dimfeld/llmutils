@@ -15,6 +15,8 @@ bun --version
 
 For global CLI installation from this repo, `bun run dev-install` currently uses `pnpm add -g file://...`, so make sure `pnpm` is also available.
 
+For development, `bun run check` uses the type checker in Bun 1.5 or later. `bun run check-web` also needs Node.js on your PATH.
+
 Long-running `tim` workflows call an executor such as Claude Code or Codex CLI. Install and authenticate whichever executor your project config uses.
 
 ### Recommended Codex configuration
