@@ -41,6 +41,7 @@ import {
   type ShepherdBotTriggerRow,
 } from '$tim/db/shepherd_bot.js';
 import { resolveShepherdBotSettings } from '$tim/shepherd_bot/settings.js';
+import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import { getActiveMergeQueueRemoval } from '$tim/shepherd_bot/snapshot.js';
 import { SHEPHERD_BOT_FIX_COMMANDS } from '$tim/shepherd_bot/fix_commands.js';
 import {
@@ -152,7 +153,7 @@ async function defaultLaunchFix(
     case 'ci_fix':
       return spawnCiFixForPrProcess(prUrl, cwd);
     case 'pr_fix':
-      return spawnPrFixForPrProcess(prUrl, cwd, { unattended: true });
+      return spawnPrFixForPrProcess(prUrl, cwd, { unattended: true, stack: true });
     case 'pr_rebase':
       return spawnPrRebaseForPrProcess(prUrl, cwd);
     default: {
@@ -171,8 +172,9 @@ function isFixKind(kind: string): kind is ShepherdBotFixKind {
  * decision of the user are not in the key. A new comment on a thread that a session handled
  * before gives a new key, so that the thread can be handled again.
  */
-function actionableThreadKey(db: Database, detail: PrStatusDetail): string {
-  return getUnresolvedPrFixThreadStates(db, detail)
+function actionableThreadKey(db: Database, stack: readonly PrStatusDetail[]): string {
+  return stack
+    .flatMap((detail) => getUnresolvedPrFixThreadStates(db, detail))
     .filter((state) => !state.held)
     .map((state) =>
       state.newCommentAt ? `${state.threadId}@${state.newCommentAt}` : state.threadId
@@ -685,24 +687,30 @@ export class ShepherdBotRunner {
         }
         break;
       }
-      case 'pr_fix':
-        if (!detail.reviewThreads?.some((thread) => !thread.thread.is_resolved)) {
+      case 'pr_fix': {
+        const stack = findOpenStackForPr(this.db, detail.status).map(({ pr }) => pr);
+        if (!stack.some((pr) => pr.reviewThreads?.some((thread) => !thread.thread.is_resolved))) {
           return reject('The PR has no unresolved review threads');
         }
-        dedupeKey = actionableThreadKey(this.db, detail);
-        if (!dedupeKey) {
+        const threadKey = actionableThreadKey(this.db, stack);
+        dedupeKey = threadKey;
+        if (!threadKey) {
           return reject('All unresolved review threads wait for a decision of the user');
         }
         if (
-          countLaunchedShepherdBotActions(this.db, {
-            prStatusId: detail.status.id,
-            kind: 'pr_fix',
-            dedupeKey,
-          }) > 0
+          stack.some(
+            ({ status }) =>
+              countLaunchedShepherdBotActions(this.db, {
+                prStatusId: status.id,
+                kind: 'pr_fix',
+                dedupeKey: threadKey,
+              }) > 0
+          )
         ) {
           return reject('A PR fix was already started for the same unresolved threads');
         }
         break;
+      }
     }
 
     const prUrl = detail.status.pr_url;

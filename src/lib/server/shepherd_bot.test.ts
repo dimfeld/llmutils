@@ -662,6 +662,30 @@ describe('lib/server/shepherd_bot', () => {
       expect(actionStatus(newThreads)[0]).toBe('launched');
     });
 
+    test('starts a review fix for threads on another PR and deduplicates across targets', async () => {
+      addWatchedStack();
+      addFixturePr(db, 3, {
+        base: 'stack-2',
+        head: 'stack-3',
+        reviewThreads: [unresolvedThread('tip-thread')],
+      });
+      const runner = createRunner();
+
+      const first = requestAction('pr_fix', 1);
+      await runner.tick();
+      expect(actionStatus(first)[0]).toBe('launched');
+      expect(launchFix).toHaveBeenCalledWith('pr_fix', fixturePrUrl(1), '/tmp/workspace');
+
+      endSessions();
+      const repeat = requestAction('pr_fix', 3);
+      await runner.tick();
+      expect(actionStatus(repeat)).toEqual([
+        'rejected',
+        'A PR fix was already started for the same unresolved threads',
+      ]);
+      expect(launchFix).toHaveBeenCalledTimes(1);
+    });
+
     test('does not start a PR fix for threads that wait for a decision of the user', async () => {
       const thread = (
         threadId: string,

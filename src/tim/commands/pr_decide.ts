@@ -11,14 +11,12 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
-import { listRunningJobsForPrUrls } from '../db/job.js';
 import {
   getLinkedPlansByPrUrl,
   getPrStatusByUrl,
   type PrReviewThreadDetail,
   type PrStatusDetail,
 } from '../db/pr_status.js';
-import { isProcessAlive } from '../db/workspace_lock.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getCurrentHeadlessJobId, runWithHeadlessAdapterIfEnabled } from '../headless.js';
@@ -30,7 +28,6 @@ import {
   loadDecisionPath,
   type PrDecisionsEntry,
 } from '../shepherd_bot/decisions.js';
-import { SHEPHERD_BOT_FIX_COMMANDS } from '../shepherd_bot/fix_commands.js';
 import {
   findOpenStackForPr,
   getStackedBranchesOutsidePath,
@@ -48,6 +45,7 @@ import {
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { updateCiFixHeadlessSessionInfo } from './ci_fix.js';
 import {
+  assertStackNotBusy,
   buildPrFixExecutorOptions,
   ensurePrFixHeadBranchPushableOnOrigin,
   fetchPrFixBaseBranch,
@@ -185,7 +183,8 @@ async function loadFreshDecisionPath(db: Database, pr: DecidePr): Promise<PrDeci
   const stack = findOpenStackForPr(db, status);
   assertStackNotBusy(
     db,
-    stack.map((entry) => entry.pr.status.pr_url)
+    stack.map((entry) => entry.pr.status.pr_url),
+    COMMAND_NAME
   );
 
   const prRef = { owner: status.owner, repo: status.repo, prNumber: status.pr_number };
@@ -212,20 +211,6 @@ async function refreshPrs(db: Database, urls: readonly string[]): Promise<void> 
 
 function getFeedbackPrUrls(path: readonly PrDecisionsEntry[]): string[] {
   return [...new Set(path.flatMap((entry) => entry.decisions.map(({ item }) => item.pr_url)))];
-}
-
-/** Two sessions that change the same stack at the same time would make its branches diverge. */
-function assertStackNotBusy(db: Database, stackUrls: readonly string[]): void {
-  const ownJobId = getCurrentHeadlessJobId();
-  const job = listRunningJobsForPrUrls(db, stackUrls, SHEPHERD_BOT_FIX_COMMANDS).find(
-    (candidate) =>
-      candidate.id !== ownJobId && candidate.pid !== null && isProcessAlive(candidate.pid)
-  );
-  if (job) {
-    throw new Error(
-      `A ${job.job_type} session for ${job.pr_url} already runs in this stack. End that session first, and then run ${COMMAND_NAME} again.`
-    );
-  }
 }
 
 function toFixTarget(detail: PrStatusDetail, repoRoot: string): PullRequestFixTarget {

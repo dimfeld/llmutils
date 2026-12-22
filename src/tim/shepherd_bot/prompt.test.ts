@@ -408,7 +408,8 @@ describe('shepherd bot prompt', () => {
     expect(prompt).toContain('Unresolved review threads: 2 (1 open for a decision of the user)');
     expect(prompt.match(/- \[open decision\] src\/index\.ts:10/g)).toHaveLength(1);
     expect(prompt).toContain('- src/index.ts:10 (reviewer');
-    expect(prompt).toContain('do not start `pr_fix` for it');
+    expect(prompt).toContain('When all unresolved threads in the stack have this mark');
+    expect(prompt).toContain('do not start a fix session for the stack');
     expect(prompt).toContain('Do not `notify` the user about open decisions.');
     expect(prompt).not.toContain('asks the user to decide');
   });

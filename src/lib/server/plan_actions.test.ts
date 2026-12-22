@@ -919,13 +919,14 @@ describe('lib/server/plan_actions', () => {
     expect(filename).toBe('189-2026-04-19T00-00-00-000Z-generate.log');
   });
 
-  test('spawnPrFixForPrProcess spawns tim pr fix --pr with the PR URL and auto-workspace flags', async () => {
+  test('spawnPrFixForPrProcess passes the PR URL and stack flags', async () => {
     const proc = createFakeProcess({ exitCode: null });
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
 
     const prUrl = 'https://github.com/owner/repo/pull/5';
     const resultPromise = spawnPrFixForPrProcess(prUrl, '/tmp/primary-workspace', {
       unattended: true,
+      stack: true,
     });
     await vi.advanceTimersByTimeAsync(2000);
     const result = await resultPromise;
@@ -940,6 +941,7 @@ describe('lib/server/plan_actions', () => {
       '--pr',
       prUrl,
       '--unattended',
+      '--stack',
       '--auto-workspace',
       '--no-terminal-input',
     ]);

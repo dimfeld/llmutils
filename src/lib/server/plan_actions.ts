@@ -311,12 +311,14 @@ export async function spawnMergeProcess(planId: number, cwd: string): Promise<Sp
 export interface PrFixSpawnOptions {
   /** End without user input, and record the items that need a decision of the user. */
   unattended: boolean;
+  stack?: boolean;
   executor?: string;
   model?: string;
 }
 
 function prFixArgs(selection: PrFixSpawnOptions): string[] {
   const args: string[] = selection.unattended ? ['--unattended'] : [];
+  if (selection.stack) args.push('--stack');
   if (selection.executor !== undefined) args.push('--executor', selection.executor);
   if (selection.model !== undefined) args.push('--model', selection.model);
   return args;

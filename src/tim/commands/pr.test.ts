@@ -145,6 +145,7 @@ vi.mock('../../common/github/identifiers.js', () => ({
 
 vi.mock('../../common/git.js', () => ({
   fetchRemoteBranch: vi.fn(async () => true),
+  ensureLocalJjBookmark: vi.fn(async () => undefined),
   trackJjStackBookmarks: vi.fn(),
   getGitRepository: vi.fn(async () => 'example/repo'),
   getGitRoot: vi.fn(async () => process.cwd()),
@@ -349,6 +350,7 @@ import {
   getGitRepository as mockGetGitRepositoryFn,
   isBranchBehindRemoteBase as mockIsBranchBehindRemoteBaseFn,
   remoteBranchExists as mockRemoteBranchExistsFn,
+  getUsingJj as mockGetUsingJj,
 } from '../../common/git.js';
 import { getRepositoryIdentity as mockGetRepositoryIdentityFn } from '../assignments/workspace_identifier.js';
 import {
@@ -1841,6 +1843,70 @@ describe('tim/commands/pr', () => {
     expect(context).toContain('Add a null check.');
     expect(context).toContain('Handle the empty state.');
     expect(context).toContain('tim pr resolve <PRRT thread ID>');
+  });
+
+  test('pr fix --stack runs one session with feedback from the root and sibling branches', async () => {
+    const openPrs = [
+      { number: 703, headRefName: 'sibling', baseRefName: 'root' },
+      { number: 702, headRefName: 'child', baseRefName: 'root' },
+      { number: 701, headRefName: 'root', baseRefName: 'main' },
+      { number: 704, headRefName: 'unrelated', baseRefName: 'main' },
+    ].map((pr) => ({
+      ...pr,
+      title: pr.headRefName,
+      html_url: `https://github.com/example/repo/pull/${pr.number}`,
+      user: null,
+    }));
+    for (const pr of openPrs) {
+      const detail = createPrDetail(pr.number, pr.title, 'success');
+      detail.status.head_branch = pr.headRefName;
+      detail.status.base_branch = pr.baseRefName;
+      detail.reviewThreads =
+        pr.number === 702 ? [] : [createReviewThreadDetail({ threadId: `thread-${pr.number}` })];
+      currentRefreshedStatuses.set(pr.html_url, detail);
+    }
+    currentCachedDetail = currentRefreshedStatuses.get(openPrs[1].html_url)!;
+    mockGatherPrContext.mockResolvedValueOnce({
+      prUrl: openPrs[1].html_url,
+      prNumber: 702,
+      owner: 'example',
+      repo: 'repo',
+      headBranch: 'child',
+      baseBranch: 'root',
+      headSha: 'sha',
+    });
+    mockGetRepositoryIdentity.mockResolvedValueOnce({
+      repositoryId: 'example/repo',
+      remoteUrl: 'https://github.com/example/repo.git',
+      gitRoot: '/tmp/example-repo',
+    });
+    mockFetchOpenPullRequests.mockResolvedValueOnce(openPrs);
+    vi.mocked(mockGetUsingJj).mockResolvedValueOnce(true);
+
+    await handlePrFixCommand(
+      undefined,
+      { pr: '702', stack: true, unattended: true },
+      createNestedCommand()
+    );
+
+    expect(mockSetupWorkspaceFn).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutBranch: 'root', autoWorkspace: true }),
+      expect.any(String),
+      undefined,
+      expect.any(Object),
+      'tim pr fix'
+    );
+    expect(mockFetchRemoteBranch.mock.calls.map(([, branch]) => branch)).toEqual([
+      'main',
+      'child',
+      'sibling',
+    ]);
+    expect(mockExecutorExecute).toHaveBeenCalledTimes(1);
+    const prompt = String(mockExecutorExecute.mock.calls[0]?.[0]);
+    expect(prompt).toContain('thread-701');
+    expect(prompt).toContain('thread-703');
+    expect(prompt).toContain('pr-fix-items-703-');
+    expect(prompt).not.toContain('thread-704');
   });
 
   test('pr fix uses all unresolved threads without prompting in non-interactive mode', async () => {

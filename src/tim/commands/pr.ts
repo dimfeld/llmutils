@@ -10,6 +10,7 @@ import {
   fetchRemoteBranch,
   getCurrentBranchName,
   getGitRepository,
+  getUsingJj,
   remoteBranchExists,
   trackJjStackBookmarks,
 } from '../../common/git.js';
@@ -31,6 +32,7 @@ import {
   isChangesRequested,
   isPrApproved,
 } from '../../common/github/review_requests.js';
+import { groupPrsIntoStacks } from '../../lib/utils/pr_shepherd.js';
 import { ingestWebhookEventsWithInbox } from '../../lib/server/webhook_ingest_orchestrator.js';
 import { error, log, warn } from '../../logging.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
@@ -38,6 +40,10 @@ import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
+import type { Database } from 'bun:sqlite';
+import { listRunningJobsForPrUrls } from '../db/job.js';
+import { isProcessAlive } from '../db/workspace_lock.js';
+import { SHEPHERD_BOT_FIX_COMMANDS } from '../shepherd_bot/fix_commands.js';
 import { getDatabase } from '../db/database.js';
 import { getProject, getProjectById, listProjects, type Project } from '../db/project.js';
 import {
@@ -129,6 +135,7 @@ import {
   buildReviewReplyInstructions,
   type PrFixRecordTarget,
 } from './pr_fix_mode_prompt.js';
+import { prepareStackedBranches } from './pr_rebase.js';
 import type { StackedBranch } from '../shepherd_bot/stack.js';
 
 interface RootCommandLike {
@@ -144,6 +151,7 @@ interface PrStatusCommandOptions {
 
 export interface PrFixCommandOptions {
   pr?: string;
+  stack?: boolean;
   plan?: string | number;
   current?: boolean;
   branch?: string;
@@ -1216,7 +1224,9 @@ export function buildReviewThreadFixPrompt(
   const prompt = [
     '# Address Pull Request Review Comments',
     '',
-    'You are addressing review comments on a pull request for the current branch.',
+    options.stack
+      ? 'You are addressing review comments across an open pull request stack.'
+      : 'You are addressing review comments on a pull request for the current branch.',
     '',
     'The PR branch, PR URLs, unresolved review threads, related review-thread comments, review summaries, and conversation comments are already provided below; do not spend time auto-discovering or re-fetching them before starting.',
     '',
@@ -1265,7 +1275,9 @@ export function buildPrReviewThreadFixPrompt(
   const prompt = [
     '# Address Pull Request Review Comments',
     '',
-    'You are addressing review comments on a pull request for the current branch.',
+    options.stack
+      ? 'You are addressing review comments across an open pull request stack.'
+      : 'You are addressing review comments on a pull request for the current branch.',
     '',
     'The PR branch, PR URLs, unresolved review threads, related review-thread comments, review summaries, and conversation comments are already provided below; do not spend time auto-discovering or re-fetching them before starting.',
     '',
@@ -1304,6 +1316,7 @@ export function buildPrReviewThreadFixPrompt(
 }
 
 export interface ReviewThreadFixPromptOptions {
+  stack?: PrFixStack;
   /** Default: `interactive`. */
   mode?: PrFixMode;
   /** Feedback that the agent must not handle. */
@@ -1461,6 +1474,25 @@ export function buildReviewThreadFixInstructions(
     'Do not use standalone PR comments for review-thread replies. Use GraphQL review-thread replies for review threads, and `tim pr comment` only for feedback that is not represented as a review thread.',
     ''
   );
+
+  if (options.stack) {
+    const { branches } = options.stack;
+    prompt.push(
+      '## Pull Request Stack',
+      '',
+      `The workspace starts on the root branch \`${branches[0].headBranch}\`. The list gives each PR, its branch, and its base in order from the root up:`,
+      '',
+      ...branches.map(
+        ({ headBranch, baseBranch, prUrl }) =>
+          `- ${prUrl} — \`${headBranch}\` (based on \`${baseBranch}\`)`
+      ),
+      '',
+      'Evaluate the feedback against the branch of its source PR. Apply each fix on the branch that owns the code, then restack its descendants, including sibling paths above a changed ancestor. Apply changes from the root up so later fixes use the updated code. For each restack, preserve the old base so that you replay only the commits belonging to that branch.',
+      'Publish all changed branches together. With Git, use one atomic push with explicit branch refs and force-with-lease for rewritten branches. With jj, use one push with an explicit list of changed bookmarks. If a conflict blocks a restack, keep the affected branches local and report the conflict.',
+      'Group replies, resolutions, and item records by the source PR even when a fix belongs on another branch. Before posting replies or marking items fixed, publish the corresponding branch changes.',
+      ''
+    );
+  }
 
   if (rebaseStatus) {
     prompt.push(...buildRebaseInstructions(rebaseStatus, 'review', mode));
@@ -1752,6 +1784,98 @@ export async function resolvePrFixTarget(
   };
 }
 
+/** Two sessions that change the same stack at the same time would make its branches diverge. */
+export function assertStackNotBusy(
+  db: Database,
+  stackUrls: readonly string[],
+  commandName: string
+): void {
+  const ownJobId = getCurrentHeadlessJobId();
+  const job = listRunningJobsForPrUrls(db, stackUrls, SHEPHERD_BOT_FIX_COMMANDS).find(
+    (candidate) =>
+      candidate.id !== ownJobId && candidate.pid !== null && isProcessAlive(candidate.pid)
+  );
+  if (job) {
+    throw new Error(
+      `A ${job.job_type} session for ${job.pr_url} already runs in this stack. End that session first, and then run ${commandName} again.`
+    );
+  }
+}
+
+interface PrFixStack {
+  prs: PrStatusDetail[];
+  branches: (StackedBranch & { prUrl: string })[];
+}
+
+async function loadPrFixStack(target: PrFixTarget): Promise<PrFixStack> {
+  const linked = target.kind === 'pr' ? [target.prStatus] : target.prStatuses;
+  const anchors = linked.filter(({ status }) => status.state === 'open');
+  if (anchors.length === 0) {
+    throw new Error('tim pr fix --stack requires an open PR.');
+  }
+  const { owner, repo, pr_number } = anchors[0].status;
+  const openPrs = await fetchOpenPullRequests(owner, repo);
+  const stacks = groupPrsIntoStacks(
+    openPrs.map((pr) => ({
+      url: pr.html_url,
+      isCrossRepository: pr.isCrossRepository,
+      status: {
+        owner,
+        repo,
+        pr_number: pr.number,
+        head_branch: pr.headRefName,
+        base_branch: pr.baseRefName ?? null,
+      },
+    }))
+  );
+  const stack = stacks.find((group) => group.some(({ pr }) => pr.status.pr_number === pr_number));
+  if (!stack) {
+    throw new Error(`PR #${pr_number} is no longer open.`);
+  }
+  const urls = new Set(stack.map(({ pr }) => pr.url.toLowerCase()));
+  if (anchors.some(({ status }) => !urls.has(status.pr_url.toLowerCase()))) {
+    throw new Error(
+      'The open PRs linked to the plan must belong to one stack. Select a PR with --pr.'
+    );
+  }
+
+  const db = getDatabase();
+  const prs: PrStatusDetail[] = [];
+  const branches: PrFixStack['branches'] = [];
+  for (const { pr } of stack) {
+    if (pr.isCrossRepository) {
+      throw new Error(`tim pr fix --stack cannot update the fork PR ${pr.url}.`);
+    }
+    const detail = await refreshPrStatus(db, pr.url);
+    const { state, head_branch: headBranch, base_branch: baseBranch } = detail.status;
+    if (
+      state !== 'open' ||
+      !headBranch ||
+      !baseBranch ||
+      headBranch !== pr.status.head_branch ||
+      baseBranch !== pr.status.base_branch
+    ) {
+      throw new Error(
+        `The branch data for ${pr.url} changed or is incomplete. Run tim pr fix --stack again.`
+      );
+    }
+    if (!detail.reviewThreads) {
+      throw new Error(`Could not refresh review threads for ${pr.url}.`);
+    }
+    prs.push(detail);
+    branches.push({ headBranch, baseBranch, prUrl: detail.status.pr_url });
+  }
+  if (
+    new Set(branches.map(({ headBranch }) => headBranch)).size !== branches.length ||
+    branches.some(({ baseBranch }, index) =>
+      branches.slice(index).some(({ headBranch }) => headBranch === baseBranch)
+    )
+  ) {
+    throw new Error('The open PRs do not have a valid stack order.');
+  }
+  return { prs, branches };
+}
+
 export async function handlePrFixCommand(
   positionalArg: string | number | undefined,
   options: PrFixCommandOptions,
@@ -1795,9 +1919,26 @@ export async function handlePrFixCommand(
           }
         : undefined,
     callback: async () => {
+      const stack = options.stack ? await loadPrFixStack(target) : undefined;
+      if (stack) {
+        if (target.kind === 'plan') {
+          const { status } = stack.prs[0];
+          updateHeadlessSessionInfo({
+            linkedPrUrl: status.pr_url,
+            linkedPrNumber: status.pr_number,
+            linkedPrTitle: status.title ?? undefined,
+          });
+        }
+        assertStackNotBusy(
+          getDatabase(),
+          stack.branches.map(({ prUrl }) => prUrl),
+          'tim pr fix --stack'
+        );
+      }
       const startedAt = new Date();
       try {
         await executePrFixCommand({
+          stack,
           target,
           options,
           config,
@@ -1808,7 +1949,10 @@ export async function handlePrFixCommand(
       } finally {
         // Do this also after an error, because the session can fail after it recorded items.
         if (unattended) {
-          await refreshDecisionsAfterSession(target, startedAt);
+          await refreshDecisionsAfterSession(
+            stack?.prs ?? (target.kind === 'plan' ? target.prStatuses : [target.prStatus]),
+            startedAt
+          );
         }
       }
     },
@@ -1816,8 +1960,10 @@ export async function handlePrFixCommand(
 }
 
 /** Refresh PRs with new open decisions. A failure must not hide the result of the session. */
-async function refreshDecisionsAfterSession(target: PrFixTarget, startedAt: Date): Promise<void> {
-  const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
+async function refreshDecisionsAfterSession(
+  prStatuses: PrStatusDetail[],
+  startedAt: Date
+): Promise<void> {
   try {
     await refreshPrsWithNewDecisions(
       getDatabase(),
@@ -1914,6 +2060,7 @@ export function resolvePrFixExecutorSettings(
 }
 
 async function executePrFixCommand({
+  stack,
   target,
   options,
   config,
@@ -1921,6 +2068,7 @@ async function executePrFixCommand({
   noninteractive,
   terminalInputEnabled,
 }: {
+  stack?: PrFixStack;
   target: PrFixTarget;
   options: PrFixCommandOptions;
   config: Awaited<ReturnType<typeof loadEffectiveConfig>>;
@@ -1928,7 +2076,7 @@ async function executePrFixCommand({
   noninteractive: boolean;
   terminalInputEnabled: boolean;
 }): Promise<void> {
-  const prStatuses = target.kind === 'plan' ? target.prStatuses : [target.prStatus];
+  const prStatuses = stack?.prs ?? (target.kind === 'plan' ? target.prStatuses : [target.prStatus]);
   const hasUnresolvedThreads = prStatuses.some((detail) =>
     detail.reviewThreads?.some((thread) => !thread.thread.is_resolved)
   );
@@ -1955,8 +2103,20 @@ async function executePrFixCommand({
     );
   }
 
-  if (target.kind === 'pr') {
+  const stackRoot = stack?.branches[0];
+  if (stack) {
+    for (const branch of stack.branches) {
+      await ensurePrFixHeadBranchPushableOnOrigin({
+        repoRoot: target.repoRoot,
+        canonicalPrUrl: branch.prUrl,
+        headBranch: branch.headBranch,
+      });
+    }
+  } else if (target.kind === 'pr') {
     await ensurePrFixHeadBranchPushableOnOrigin(target);
+  }
+
+  if (target.kind === 'pr') {
     // Patch PR identity into the headless session as early as possible (before
     // workspace setup) so `hasActiveSessionForPr` can detect this run immediately.
     // Otherwise a slow workspace setup could outlast the launch lock and let a
@@ -1986,7 +2146,7 @@ async function executePrFixCommand({
       options.workspace !== undefined ||
       options.autoWorkspace === true ||
       options.newWorkspace === true;
-    const shouldUseWorkspace = target.kind === 'pr' || workspaceMode;
+    const shouldUseWorkspace = target.kind === 'pr' || stack !== undefined || workspaceMode;
 
     if (target.kind === 'pr' && !workspaceMode) {
       log(
@@ -1999,12 +2159,16 @@ async function executePrFixCommand({
         target.kind === 'plan'
           ? {
               workspace: resolveStringOption(options.workspace),
-              autoWorkspace: options.autoWorkspace === true,
+              autoWorkspace:
+                (stack !== undefined && resolveStringOption(options.workspace) === undefined) ||
+                options.autoWorkspace === true,
               newWorkspace: options.newWorkspace === true,
               nonInteractive: noninteractive,
               planId: target.plan.id,
               planUuid: target.plan.uuid,
-              checkoutBranch: target.plan.branch,
+              branchName: stackRoot?.headBranch,
+              skipBaseTracking: stack !== undefined,
+              checkoutBranch: stackRoot?.headBranch ?? target.plan.branch,
               createBranch: false,
               allowPrimaryWorkspaceWhenLocked: true,
             }
@@ -2021,8 +2185,8 @@ async function executePrFixCommand({
                   : options.autoWorkspace === true,
               newWorkspace: options.newWorkspace === true,
               nonInteractive: noninteractive,
-              branchName: target.headBranch,
-              checkoutBranch: target.headBranch,
+              branchName: stackRoot?.headBranch ?? target.headBranch,
+              checkoutBranch: stackRoot?.headBranch ?? target.headBranch,
               createBranch: false,
               allowPrimaryWorkspaceWhenLocked: true,
             },
@@ -2036,8 +2200,12 @@ async function executePrFixCommand({
       currentPlanFile = workspaceResult.planFile;
       touchedWorkspacePath = currentBaseDir;
 
-      if (target.kind === 'pr') {
+      if (stackRoot) {
+        await fetchPrFixBaseBranch(currentBaseDir, stackRoot.baseBranch);
+      } else if (target.kind === 'pr') {
         await fetchPrFixBaseBranch(currentBaseDir, target.baseBranch);
+      }
+      if (target.kind === 'pr') {
         updatePrFixHeadlessSessionInfo(getDatabase(), target, currentBaseDir);
       }
 
@@ -2064,9 +2232,21 @@ async function executePrFixCommand({
       }
     }
 
+    if (stack) {
+      const descendants = stack.branches.slice(1);
+      const prepared = await prepareStackedBranches(
+        currentBaseDir,
+        descendants,
+        await getUsingJj(currentBaseDir),
+        { createGitBranches: true }
+      );
+      if (prepared.length !== descendants.length) {
+        throw new Error('Could not prepare all branches in the PR stack. See the warnings above.');
+      }
+    }
     await trackJjStackBookmarks(
       currentBaseDir,
-      target.kind === 'pr' ? target.headBranch : target.plan.branch
+      stackRoot?.headBranch ?? (target.kind === 'pr' ? target.headBranch : target.plan.branch)
     );
 
     const timEnvironment = buildTimWorkspaceCommandEnvironmentOptionsForPath(
@@ -2126,7 +2306,9 @@ async function executePrFixCommand({
       [...work.threads, ...work.feedback.filter(hasFeedback)].map(({ prUrl }) => prUrl)
     );
     let rebaseStatus: PrFixRebaseStatus | undefined;
-    if (target.kind === 'pr') {
+    if (stackRoot) {
+      rebaseStatus = await detectPrFixRebaseStatus(currentBaseDir, stackRoot.baseBranch);
+    } else if (target.kind === 'pr') {
       // The base branch was already fetched during workspace setup.
       rebaseStatus = await detectPrFixRebaseStatus(currentBaseDir, target.baseBranch);
     } else {
@@ -2136,10 +2318,12 @@ async function executePrFixCommand({
       }
     }
 
-    const knownStackedBranches = findKnownStackedBranches(
-      getDatabase(),
-      target.kind === 'plan' ? target.prStatuses : [target.prStatus]
-    );
+    const knownStackedBranches =
+      stack?.branches.slice(1) ??
+      findKnownStackedBranches(
+        getDatabase(),
+        target.kind === 'plan' ? target.prStatuses : [target.prStatus]
+      );
     if (!shouldUseWorkspace) {
       // Workspace setup does this for workspaces. It keeps the record files out of commits.
       await ensureMaterializeDir(currentBaseDir);
@@ -2147,6 +2331,7 @@ async function executePrFixCommand({
     const jobId = getCurrentHeadlessJobId();
     const promptOptions: ReviewThreadFixPromptOptions = {
       mode,
+      stack,
       context: work.context,
       recordTargets: prStatuses.map(({ status }) => ({
         prUrl: status.pr_url,

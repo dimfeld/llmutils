@@ -47,6 +47,7 @@ export interface OpenPullRequest {
   title: string;
   headRefName: string;
   baseRefName?: string;
+  isCrossRepository?: boolean;
   html_url: string;
   user: { login: string } | null;
 }
@@ -116,18 +117,19 @@ export async function fetchOpenPullRequests(
   const octokit = getOctokit();
 
   try {
-    const response = await octokit.rest.pulls.list({
+    const prs = await octokit.paginate(octokit.rest.pulls.list, {
       owner,
       repo,
       state: 'open',
       per_page: 100,
     });
 
-    return response.data.map((pr) => ({
+    return prs.map((pr) => ({
       number: pr.number,
       title: pr.title,
       headRefName: pr.head.ref,
       baseRefName: pr.base?.ref,
+      isCrossRepository: pr.head.repo?.id !== pr.base.repo?.id,
       html_url: pr.html_url,
       user: pr.user ? { login: pr.user.login } : null,
     }));

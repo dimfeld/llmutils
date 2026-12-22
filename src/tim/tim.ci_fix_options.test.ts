@@ -42,13 +42,14 @@ describe('tim pr fix-ci Commander registration', () => {
     const ciFix = findCommand('pr', 'fix-ci');
 
     expect(ciFix.options.map((option) => option.flags).sort()).toEqual(
-      // Only pr fix has the hidden unattended mode.
+      // Stack scope and unattended mode are specific to review fixes.
       prFix.options
-        .filter((option) => option.long !== '--unattended')
+        .filter((option) => !['--stack', '--unattended'].includes(option.long))
         .map((option) => option.flags)
         .sort()
     );
     expect(prFix.options.find((option) => option.long === '--unattended')?.hidden).toBe(true);
+    expect(prFix.options.some((option) => option.long === '--stack')).toBe(true);
 
     await runTimCli([
       'pr',

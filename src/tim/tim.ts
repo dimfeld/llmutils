@@ -2414,6 +2414,7 @@ prCommand
     'Fix unresolved PR review threads using an AI agent. Without unresolved threads, address changes that a reviewer still requests.'
   )
   .option('--pr <pr-url-or-number>', 'Fix unresolved review threads for a PR without a plan')
+  .option('--stack', 'Fix review feedback across the entire open PR stack')
   .option('--plan <planId>', 'Fix unresolved review threads for a plan-linked PR')
   .option('--current', 'Unsupported for pr fix; use tim review --current')
   .option('--branch <branch>', 'Unsupported for pr fix; use tim review --branch')
