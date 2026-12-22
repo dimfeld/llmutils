@@ -29,6 +29,7 @@ import {
   type ProofRun,
 } from '../db/proof_run.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
+import { refreshProofState } from '../results/proof_state.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import {
   buildExecutorAndLog,
@@ -193,6 +194,7 @@ export async function decideAutomaticProof(options: {
   gitRoot: string;
   config: TimConfig;
 }): Promise<AutomaticProofDecision> {
+  await refreshProofState(options.planUuid);
   let run: ProofRun | null;
   try {
     run = getLatestProofRun(getDatabase(), options.planUuid);

@@ -8,7 +8,8 @@ import {
   recordJobStart,
   type JobRow,
 } from '$tim/db/job.js';
-import { getLatestProofRun } from '$tim/db/proof_run.js';
+import { getLatestProofRun, insertProofRun } from '$tim/db/proof_run.js';
+import { upsertProofManualCheck } from '$tim/db/proof_manual_check.js';
 import type { Project } from '$tim/db/project.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import {
@@ -702,6 +703,133 @@ describe('result-write', () => {
       const invalid = { ...complete(), content: { ...CONTENT, issues: [issue] } };
       expect(await post(invalid)).toMatchObject({ status: 400 });
       expect(reviewCount()).toBe(1);
+    });
+  });
+});
+
+describe('proof-state', () => {
+  let server: PlanServerFixture;
+  let client: PlanServerClient;
+  let project: Project;
+  let planUuid: string;
+
+  beforeEach(async () => {
+    server = new PlanServerFixture();
+    client = createPlanServerClient(server.runner);
+    project = server.addProject('github.com__acme__proof-state', 'Proof state');
+    planUuid = await server.addPlan(project, 1);
+  });
+
+  afterEach(() => {
+    server.close();
+  });
+
+  test('returns the newest run, every run time, and manual checks in one answer', async () => {
+    const older = insertProofRun(server.db, {
+      runId: '11111111-1111-4111-8111-111111111111',
+      planUuid,
+      projectId: project.id,
+      overall: 'failed',
+      result: { scenarios: [], runError: 'older run' },
+      checkedCommit: 'old',
+      baseCommit: 'base',
+      patchFiles: { 'src/old.ts': 'old-hash' },
+    });
+    const newer = insertProofRun(server.db, {
+      runId: '22222222-2222-4222-8222-222222222222',
+      planUuid,
+      projectId: project.id,
+      overall: 'passed',
+      result: { scenarios: [] },
+      checkedCommit: 'new',
+      baseCommit: 'base',
+      patchFiles: null,
+    });
+    server.db
+      .prepare('UPDATE proof_run SET created_at = ? WHERE run_id = ?')
+      .run('2026-01-01T00:00:00.000Z', older.runId);
+    server.db
+      .prepare('UPDATE proof_run SET created_at = ? WHERE run_id = ?')
+      .run('2026-01-02T00:00:00.000Z', newer.runId);
+    upsertProofManualCheck(server.db, {
+      planUuid,
+      projectId: project.id,
+      scenarioId: 'AS-1',
+      checkTitle: 'Accepted failure',
+      kind: 'accepted',
+      note: 'Known issue',
+      runId: older.runId,
+      scenarioCheckedByRunId: older.runId,
+      headCommit: 'old',
+      baseCommit: 'base',
+      patchFiles: null,
+    });
+    server.db
+      .prepare('UPDATE proof_manual_check SET created_at = ? WHERE plan_uuid = ?')
+      .run('2026-01-03T00:00:00.000Z', planUuid);
+
+    await expect(client.getProofState({ planUuid })).resolves.toEqual({
+      ok: true,
+      run: {
+        runId: newer.runId,
+        overall: 'passed',
+        result: { scenarios: [] },
+        runError: null,
+        checkedCommit: 'new',
+        baseCommit: 'base',
+        patchFiles: null,
+        createdAt: '2026-01-02T00:00:00.000Z',
+      },
+      runTimes: [
+        { runId: older.runId, createdAt: '2026-01-01T00:00:00.000Z' },
+        { runId: newer.runId, createdAt: '2026-01-02T00:00:00.000Z' },
+      ],
+      manualChecks: [
+        {
+          planUuid,
+          scenarioId: 'AS-1',
+          checkTitle: 'Accepted failure',
+          kind: 'accepted',
+          note: 'Known issue',
+          runId: older.runId,
+          scenarioCheckedByRunId: older.runId,
+          headCommit: 'old',
+          baseCommit: 'base',
+          patchFiles: null,
+          createdAt: '2026-01-03T00:00:00.000Z',
+        },
+      ],
+    });
+  });
+
+  test('returns empty state for a plan without data and an unknown plan', async () => {
+    const emptyPlanUuid = await server.addPlan(project, 2);
+    await expect(client.getProofState({ planUuid: emptyPlanUuid })).resolves.toEqual({
+      ok: true,
+      run: null,
+      runTimes: [],
+      manualChecks: [],
+    });
+    await expect(client.getProofState({ planUuid: 'missing-plan' })).resolves.toEqual({
+      ok: true,
+      run: null,
+      runTimes: [],
+      manualChecks: [],
+    });
+  });
+
+  test('refuses a different plan API version', async () => {
+    const response = await fetch(
+      `${server.runner.serverUrl.replace('ws:', 'http:')}/tim-runner/api/proof-state`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${server.runner.token}` },
+        body: JSON.stringify({ apiVersion: PLAN_API_VERSION - 1, planUuid }),
+      }
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: expect.stringContaining('The plan API versions are different'),
     });
   });
 });

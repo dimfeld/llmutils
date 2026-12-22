@@ -43,6 +43,7 @@ export interface ProofManualCheck {
 }
 
 export type UpsertProofManualCheckInput = Omit<ProofManualCheck, 'id' | 'createdAt'>;
+export type StoredProofManualCheckInput = Omit<ProofManualCheck, 'id' | 'projectId'>;
 
 function toManualCheck(row: ProofManualCheckRow): ProofManualCheck {
   return {
@@ -123,4 +124,36 @@ export function listProofManualChecks(db: Database, planUuid: string): ProofManu
     .prepare('SELECT * FROM proof_manual_check WHERE plan_uuid = ? ORDER BY created_at, id')
     .all(planUuid) as ProofManualCheckRow[];
   return rows.map(toManualCheck);
+}
+
+/** Replaces the local copy of the server's manual checks without queuing a result write. */
+export function replaceProofManualChecks(
+  db: Database,
+  planUuid: string,
+  projectId: number,
+  checks: readonly StoredProofManualCheckInput[]
+): void {
+  db.prepare('DELETE FROM proof_manual_check WHERE plan_uuid = ?').run(planUuid);
+  const insert = db.prepare(
+    `INSERT INTO proof_manual_check
+       (plan_uuid, project_id, scenario_id, check_title, kind, note, run_id,
+        scenario_checked_by_run_id, head_commit, base_commit, patch_files_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const check of checks) {
+    insert.run(
+      planUuid,
+      projectId,
+      check.scenarioId,
+      check.checkTitle,
+      check.kind,
+      check.note,
+      check.runId,
+      check.scenarioCheckedByRunId,
+      check.headCommit,
+      check.baseCommit,
+      check.patchFiles ? JSON.stringify(check.patchFiles) : null,
+      check.createdAt
+    );
+  }
 }

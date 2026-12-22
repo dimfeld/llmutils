@@ -26,6 +26,7 @@ import {
 } from '../executors/index.js';
 import { ensureMaterializeDir, TMP_DIR } from '../plan_materialize.js';
 import { refreshBeforeRead } from '../plan_server/activation.js';
+import { refreshProofState } from '../results/proof_state.js';
 import { resolvePlanByUuid } from '../plans.js';
 import { applyNotDefectReasons, buildProofFixPrompt, type ProofFixStack } from './fix_prompt.js';
 import { listProofManualChecks } from '../db/proof_manual_check.js';
@@ -225,6 +226,7 @@ export async function runProofWithFixes(
 
   const runProof = async (runSelection?: ProofScenarioSelection): Promise<ProofResult> => {
     await refreshBeforeRead();
+    await refreshProofState(options.planUuid);
     return await runProofGeneration({
       ...proofOptions,
       runId: randomUUID(),
@@ -252,6 +254,7 @@ export async function runProofWithFixes(
   let lastProof: ProofResult | undefined;
   let run: ProofRun;
   if (startFromStoredResult) {
+    await refreshProofState(options.planUuid);
     const stored = getLatestProofRun(getDatabase(), options.planUuid);
     if (!stored) {
       throw new Error('The plan has no stored proof result.');
@@ -267,6 +270,7 @@ export async function runProofWithFixes(
 
   /** The result with the manual checks that are valid for the committed code of the workspace. */
   const withManualChecks = async (current: ProofRun): Promise<StoredProofResult> => {
+    await refreshProofState(options.planUuid);
     const db = getDatabase();
     if (listProofManualChecks(db, options.planUuid).length === 0) {
       return current.result;

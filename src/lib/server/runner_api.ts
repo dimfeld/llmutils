@@ -22,6 +22,7 @@ import {
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
   planWriteRequestSchema,
+  proofStateRequestSchema,
   reservePlanIdsRequestSchema,
   resultWriteRequestSchema,
   reviewIssueResolveRequestSchema,
@@ -65,7 +66,12 @@ import {
   reservePlanIds,
   writePlanData,
 } from './runner_plan_api.js';
-import { getReviewGuide, setReviewIssueResolved, writeResult } from './runner_result_api.js';
+import {
+  getProofState,
+  getReviewGuide,
+  setReviewIssueResolved,
+  writeResult,
+} from './runner_result_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -125,6 +131,7 @@ const actions = new Map<string, RunnerApiAction>([
   ['plan-write', definePlanAction(planWriteRequestSchema, writePlanData)],
   ['reserve-plan-ids', definePlanAction(reservePlanIdsRequestSchema, reservePlanIds)],
   ['result-write', definePlanAction(resultWriteRequestSchema, writeResult)],
+  ['proof-state', definePlanAction(proofStateRequestSchema, getProofState)],
   ['review-list', definePlanAction(reviewListRequestSchema, getReviewGuide)],
   [
     'review-issue-resolve',

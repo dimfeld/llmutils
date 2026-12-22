@@ -6,6 +6,7 @@ import { getDatabase } from '../db/database.js';
 import type { PrStatusRow } from '../db/pr_status.js';
 import { setPrBody } from '../db/pr_status_content.js';
 import { getLatestProofRun } from '../db/proof_run.js';
+import { refreshProofState } from '../results/proof_state.js';
 import type { PlanSchema } from '../planSchema.js';
 import { loadProofDisplay } from './display.js';
 import { removeProofBlocks, setProofBlocks } from './pr_body.js';
@@ -40,6 +41,7 @@ export async function updateProofResultInPr(
 ): Promise<void> {
   try {
     const db = getDatabase();
+    if (plan.uuid) await refreshProofState(plan.uuid);
     const run = plan.uuid ? getLatestProofRun(db, plan.uuid) : null;
     const stack = run ? findPlanPrStack(db, plan) : undefined;
     if (!run || !stack || !plan.uuid) {

@@ -5,13 +5,16 @@ import * as path from 'node:path';
 
 import { getOctokit } from '../../common/github/octokit.js';
 import { clearAllTimCaches } from '../../testing.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { log } from '../../logging.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getLatestProofRun } from '../db/proof_run.js';
+import { getLatestProofRun, insertProofRun } from '../db/proof_run.js';
+import { upsertProofManualCheck } from '../db/proof_manual_check.js';
 import { linkPlanToPrs, upsertPrStatus } from '../db/pr_status.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import type { Executor } from '../executors/types.js';
 import { resolvePlanByUuid, writePlanToDb } from '../plans.js';
+import { sendPendingResults } from '../results/send.js';
 import { handleProofCommand } from './proof.js';
 
 vi.mock('../executors/index.js', () => ({
@@ -216,6 +219,80 @@ describe('tim proof --fix and --only-failed', () => {
     expect(sessions).toEqual(['proof', 'proof']);
     expect(prompts[1]).toContain('AS-1: One [optional]');
     expect(prompts[1]).toContain('AS-2: Two [necessary]');
+  });
+
+  test('--only-failed finds a failure that is only stored on the server', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const db = getDatabase();
+      await server.adoptLocalData(db);
+      const plan = server.readPlan(PLAN_UUID);
+      insertProofRun(server.db, {
+        runId: '77777777-7777-4777-8777-777777777777',
+        planUuid: PLAN_UUID,
+        projectId: plan.project_id,
+        overall: 'failed',
+        result: {
+          scenarios: [
+            {
+              id: 'AS-2',
+              source: 'acceptance',
+              title: 'Two',
+              checks: [{ title: 'Works', state: 'fail' }],
+            },
+          ],
+        },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      proofStates = [['pass', 'pass']];
+
+      await runProof({ onlyFailed: true });
+
+      expect(prompts[0]).toContain('AS-1: One [optional]');
+      expect(prompts[0]).toContain('AS-2: Two [necessary]');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('an acceptance made during a fix session stops the next session and updates the plan note', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const db = getDatabase();
+      await server.adoptLocalData(db);
+      proofStates = [['fail', 'pass']];
+      await runProof();
+      await sendPendingResults(db);
+      const serverRun = getLatestProofRun(server.db, PLAN_UUID)!;
+
+      fix = async () => {
+        const scenario = serverRun.result.scenarios.find((item) => item.id === 'AS-1')!;
+        upsertProofManualCheck(server.db, {
+          planUuid: PLAN_UUID,
+          projectId: serverRun.projectId,
+          scenarioId: 'AS-1',
+          checkTitle: 'Works',
+          kind: 'accepted',
+          note: 'This failure is accepted for now.',
+          runId: serverRun.runId,
+          scenarioCheckedByRunId: scenario.checkedByRunId ?? null,
+          headCommit: serverRun.checkedCommit,
+          baseCommit: serverRun.baseCommit,
+          patchFiles: serverRun.patchFiles,
+        });
+      };
+
+      await runProof({ onlyFailed: true, fix: true });
+
+      expect(sessions).toEqual(['proof', 'fix']);
+      expect(getLatestProofRun(db, PLAN_UUID)?.result.fixLoop?.stopReason).toBe('not_a_defect');
+      const { plan } = await resolvePlanByUuid(PLAN_UUID, repo);
+      expect(plan.note ?? '').not.toContain('AS-1: One');
+      expect(plan.note ?? '').not.toContain('Proof result: Failed');
+    } finally {
+      server.close();
+    }
   });
 
   test('--only-failed --fix starts with a fix session, and does not push without a PR', async () => {

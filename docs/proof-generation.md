@@ -24,7 +24,10 @@ On a [remote host](runner.md#results-of-a-remote-host), tim saves each change of
 
 - **Server not available.** The proof run still succeeds, and tim shows a warning. The result stays pending, and tim sends it later. The evidence files have no such queue: they stay in `.tim/proofs` of the workspace until the next proof run clears it, and the earlier artifacts stay on the server. To get the evidence on the server, run proof again.
 - **Cleanup not complete.** When the server stops after tim attached the new files, some earlier proof artifacts can remain. When two files have the same name, the proof page uses the file of the newest run.
-- **Local history only.** A run joins its result only with the earlier runs in the database of the host. The host does not get manual checks or the runs of other machines.
+- **Proof state from the server.** Before a proof command reads a stored run or manual checks, it sends pending local runs and gets the newest run and all manual checks from the server. This lets the fix loop, `--only-failed`, the automatic proof decision, the review prompt, the plan note, and the PR description use changes made on another machine or in the web interface. A new run then joins its result with the server's newest run.
+- **Server not available for a read.** tim warns and uses the local rows. It does not repeat the warning until a request succeeds and a later one fails. The run continues, and any pending result stays on the host for a later send. Without a plan server, tim makes no proof-state request and keeps its existing local behavior.
+- **Pending local run.** A run that the server does not have yet keeps its local content and its time from the clock of the host. All sent runs use the times of the server. Thus the newest run is correct when the clock of the host is wrong, but only after the run is sent.
+- **Parallel runs.** Two machines that run proof for the same plan at the same time each join their result with the newest run at their start. The later result can miss a result of the other machine.
 
 ## Scenarios
 

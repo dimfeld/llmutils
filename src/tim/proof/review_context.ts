@@ -2,6 +2,7 @@ import { warn } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
 import type { TimConfig } from '../configSchema.js';
 import { getLatestProofRun, type ProofRun } from '../db/proof_run.js';
+import { refreshProofState } from '../results/proof_state.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getWorkspaceProofCurrency, type ProofCurrency } from './currency.js';
 import { loadWorkspaceProofDisplay } from './display.js';
@@ -112,6 +113,7 @@ export async function loadProofReviewContext(
   if (!plan.uuid) {
     return undefined;
   }
+  await refreshProofState(plan.uuid);
   let run: ProofRun | null;
   try {
     run = getLatestProofRun(getDatabase(), plan.uuid);

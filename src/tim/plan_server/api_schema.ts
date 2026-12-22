@@ -1,6 +1,6 @@
 // The requests and answers of the plan actions of the runner HTTP API
 // (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, `reserve-plan-ids`,
-// `result-write`, `review-list`, and `review-issue-resolve`). The server and the CLI on a remote host
+// `result-write`, `proof-state`, `review-list`, and `review-issue-resolve`). The server and the CLI on a remote host
 // both use this module, so it must use relative imports only.
 
 import * as z from 'zod/v4';
@@ -33,7 +33,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 5;
+export const PLAN_API_VERSION = 6;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
@@ -275,6 +275,38 @@ export const resultWriteRequestSchema = z.strictObject({
 
 export const resultWriteResponseSchema = z.object({ ok: z.literal(true) });
 
+export const proofStateRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  planUuid: z.string().min(1),
+});
+
+const proofRunServerStateSchema = proofRunResultRecordSchema
+  .omit({ kind: true, planUuid: true, projectUuid: true })
+  .extend({ runError: z.string().nullable() });
+const proofStateRunSchema = proofRunServerStateSchema;
+const proofStateRunTimeSchema = proofRunServerStateSchema.pick({ runId: true, createdAt: true });
+
+const proofStateManualCheckSchema = z.strictObject({
+  planUuid: z.string(),
+  scenarioId: z.string(),
+  checkTitle: z.string(),
+  kind: z.enum(['checked', 'accepted']),
+  note: z.string(),
+  runId: z.string(),
+  scenarioCheckedByRunId: z.string().nullable(),
+  headCommit: z.string().nullable(),
+  baseCommit: z.string().nullable(),
+  patchFiles: z.record(z.string(), z.string()).nullable(),
+  createdAt: planTimestampSchema,
+});
+
+export const proofStateResponseSchema = z.strictObject({
+  ok: z.literal(true),
+  run: proofStateRunSchema.nullable(),
+  runTimes: z.array(proofStateRunTimeSchema),
+  manualChecks: z.array(proofStateManualCheckSchema),
+});
+
 /** The server finds the target in its own database, because a host can have no data of the PR. */
 const reviewTargetSchema = z.union(
   [
@@ -367,6 +399,8 @@ export type ProofRunResultRecord = z.infer<typeof proofRunResultRecordSchema>;
 export type ResultRecord = z.infer<typeof resultRecordSchema>;
 export type ResultWriteRequest = z.infer<typeof resultWriteRequestSchema>;
 export type ResultWriteResponse = z.infer<typeof resultWriteResponseSchema>;
+export type ProofStateRequest = z.infer<typeof proofStateRequestSchema>;
+export type ProofStateResponse = z.infer<typeof proofStateResponseSchema>;
 export type ReviewTarget = z.infer<typeof reviewTargetSchema>;
 export type ReviewListRequest = z.infer<typeof reviewListRequestSchema>;
 export type ReviewListResponse = z.infer<typeof reviewListResponseSchema>;

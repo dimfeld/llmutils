@@ -29,6 +29,7 @@ import {
   planSnapshotsResponseSchema,
   planWriteErrorSchema,
   planWriteResponseSchema,
+  proofStateResponseSchema,
   reservePlanIdsResponseSchema,
   resultWriteResponseSchema,
   reviewIssueResolveResponseSchema,
@@ -39,6 +40,8 @@ import {
   type PlanSnapshotsResponse,
   type PlanWriteRequest,
   type PlanWriteResponse,
+  type ProofStateRequest,
+  type ProofStateResponse,
   type ReservePlanIdsRequest,
   type ReservePlanIdsResponse,
   type ResultRecord,
@@ -168,6 +171,11 @@ export interface PlanServerClient {
     request: Omit<PlanSnapshotsRequest, 'apiVersion'>,
     options?: PlanServerRequestOptions
   ) => Promise<PlanSnapshotsResponse>;
+  /** Gets the newest proof run and manual checks of a plan. */
+  getProofState: (
+    request: Omit<ProofStateRequest, 'apiVersion'>,
+    options?: PlanServerRequestOptions
+  ) => Promise<ProofStateResponse>;
   /**
    * Sends one batch of operations, and tries again when the server is not available. Each attempt
    * sends the same operation UUIDs, so the server applies the batch only one time.
@@ -512,6 +520,8 @@ export function createPlanServerClient(
     getSnapshots: async (request, requestOptions) =>
       (await post('plan-snapshots', () => request, planSnapshotsResponseSchema, requestOptions))
         .data,
+    getProofState: async (request, requestOptions) =>
+      (await post('proof-state', () => request, proofStateResponseSchema, requestOptions)).data,
     writePlans: async (request) => {
       const { data, attempts } = await postWrite(
         'plan-write',

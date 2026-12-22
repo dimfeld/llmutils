@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getOctokit } from '../../common/github/octokit.js';
+import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { warn } from '../../logging.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
@@ -135,6 +136,32 @@ describe('updateProofResultInPr', () => {
     addPr(1, PLAN.branch, 'main');
     await updateProofResultInPr(PLAN);
     expect(getOctokit).not.toHaveBeenCalled();
+  });
+
+  test('uses a proof result that only exists on the server', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const prNumber = 1;
+      addPr(prNumber, PLAN.branch, 'main');
+      await server.adoptLocalData(getDatabase());
+      const plan = server.readPlan(PLAN.uuid);
+      insertProofRun(server.db, {
+        runId: '77777777-7777-4777-8777-777777777777',
+        planUuid: PLAN.uuid,
+        projectId: plan.project_id,
+        overall: 'failed',
+        result: RESULT,
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      bodies[prNumber] = 'Summary';
+
+      await updateProofResultInPr(PLAN);
+
+      expect(bodies[prNumber]).toBe(setProofBlocks('Summary', RESULT));
+    } finally {
+      server.close();
+    }
   });
 
   test('sends no request without an open PR', async () => {

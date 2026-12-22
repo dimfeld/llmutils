@@ -10,8 +10,9 @@
 import { storeRemoteJob } from '$tim/db/job.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getPrStatusByUrl } from '$tim/db/pr_status.js';
+import { listProofManualChecks } from '$tim/db/proof_manual_check.js';
 import { getProjectByUuid } from '$tim/db/project.js';
-import { storeRemoteProofRun } from '$tim/db/proof_run.js';
+import { getLatestProofRun, storeRemoteProofRun } from '$tim/db/proof_run.js';
 import {
   createReview,
   getReviewByUuid,
@@ -23,6 +24,8 @@ import { replaceReviewFiles } from '$tim/db/review_file.js';
 import type {
   JobResultRecord,
   ProofRunResultRecord,
+  ProofStateRequest,
+  ProofStateResponse,
   ResultWriteRequest,
   ResultWriteResponse,
   ReviewIssueResolveRequest,
@@ -42,6 +45,11 @@ import { enqueueShepherdBotTriggerForRemoteJob } from '$tim/shepherd_bot/trigger
 
 import type { RunnerApiContext } from './runner_api.js';
 import { RunnerApiError } from './runner_api_error.js';
+
+interface ProofRunTimeRow {
+  run_id: string;
+  created_at: string;
+}
 
 type ToServerTime = (hostTime: string) => string;
 
@@ -74,6 +82,46 @@ export function writeResult(
     })
     .immediate();
   return { ok: true };
+}
+
+/** Reads the newest proof state in one database snapshot. */
+export function getProofState(
+  { db }: RunnerApiContext,
+  { planUuid }: ProofStateRequest
+): ProofStateResponse {
+  return db.transaction((): ProofStateResponse => {
+    const plan = getPlanByUuid(db, planUuid);
+    if (!plan) return { ok: true, run: null, runTimes: [], manualChecks: [] };
+
+    const run = getLatestProofRun(db, planUuid);
+    const runTimes = db
+      .prepare(
+        'SELECT run_id, created_at FROM proof_run WHERE plan_uuid = ? ORDER BY created_at, id'
+      )
+      .all(planUuid) as ProofRunTimeRow[];
+    const manualChecks = listProofManualChecks(db, planUuid).map(
+      ({ id: _id, projectId: _projectId, ...check }) => check
+    );
+
+    return {
+      ok: true,
+      run: run && {
+        runId: run.runId,
+        overall: run.overall,
+        result: run.result,
+        runError: run.runError,
+        checkedCommit: run.checkedCommit,
+        baseCommit: run.baseCommit,
+        patchFiles: run.patchFiles,
+        createdAt: run.createdAt,
+      },
+      runTimes: runTimes.map(({ run_id, created_at }) => ({
+        runId: run_id,
+        createdAt: created_at,
+      })),
+      manualChecks,
+    };
+  })();
 }
 
 function writeProofRun(

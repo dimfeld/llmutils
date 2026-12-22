@@ -59,6 +59,10 @@ export interface RemoteProofRunInput {
   createdAt: string;
 }
 
+export interface ServerProofRunInput extends RemoteProofRunInput {
+  runError: string | null;
+}
+
 function toProofRun(row: ProofRunRow): ProofRun {
   return {
     id: row.id,
@@ -168,6 +172,40 @@ export function storeRemoteProofRun(db: Database, input: RemoteProofRunInput): b
     input.createdAt
   );
   return true;
+}
+
+/** Stores a proof run from the server without adding it to this database's pending list. */
+export function storeServerProofRun(db: Database, input: ServerProofRunInput): boolean {
+  const result = db
+    .prepare(
+      `INSERT INTO proof_run
+         (run_id, plan_uuid, project_id, overall, result_json, run_error, checked_commit, base_commit,
+          patch_files_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run_id) DO UPDATE SET
+         project_id = excluded.project_id,
+         overall = excluded.overall,
+         result_json = excluded.result_json,
+         run_error = excluded.run_error,
+         checked_commit = excluded.checked_commit,
+         base_commit = excluded.base_commit,
+         patch_files_json = excluded.patch_files_json,
+         created_at = excluded.created_at
+       WHERE proof_run.plan_uuid = excluded.plan_uuid`
+    )
+    .run(
+      input.runId,
+      input.planUuid,
+      input.projectId,
+      input.overall,
+      JSON.stringify(input.result),
+      input.runError,
+      input.checkedCommit,
+      input.baseCommit,
+      input.patchFiles ? JSON.stringify(input.patchFiles) : null,
+      input.createdAt
+    );
+  return result.changes > 0;
 }
 
 /** A stored run, or the error when its stored result is not readable. */

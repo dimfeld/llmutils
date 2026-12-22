@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import { clearAllTimCaches } from '../../testing.js';
 import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
-import { getLatestProofRun } from '../db/proof_run.js';
+import { getLatestProofRun, insertProofRun } from '../db/proof_run.js';
 import { upsertProofManualCheck } from '../db/proof_manual_check.js';
 import { getDefaultConfig } from '../configSchema.js';
 import type { PlanSchemaInput } from '../planSchema.js';
@@ -14,6 +14,8 @@ import { resolvePlanByUuid, writePlanToDb } from '../plans.js';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { listArtifactsForPlanUuid } from '../artifacts/service.js';
 import { sendPendingResults } from '../results/send.js';
+import { runProofWithFixes } from './fix_loop.js';
+import { loadProofReviewContext } from './review_context.js';
 import type { Executor } from '../executors/types.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getChangedFilesOnBranch } from '../../common/git.js';
@@ -461,6 +463,54 @@ describe('runProofGeneration', () => {
     }
   });
 
+  test('a proof run keeps an earlier failure that is only stored on the server', async () => {
+    const server = new PlanServerFixture();
+    try {
+      const db = getDatabase();
+      await server.adoptLocalData(db);
+      const plan = server.readPlan(PLAN_UUID);
+      insertProofRun(server.db, {
+        runId: crypto.randomUUID(),
+        planUuid: PLAN_UUID,
+        projectId: plan.project_id,
+        overall: 'failed',
+        result: {
+          scenarios: [
+            {
+              id: 'RB-1',
+              source: 'added',
+              title: 'Earlier failure',
+              checks: [{ title: 'Fails', state: 'fail' }],
+            },
+          ],
+        },
+        checkedCommit: null,
+        baseCommit: null,
+      });
+      runWith(async () => {
+        await writeResults([scenario('RB-2', [PASS])]);
+        return undefined;
+      });
+
+      const result = await runProofWithFixes(makeOptions());
+
+      expect(result.run.result.scenarios).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'RB-1',
+            checks: [expect.objectContaining({ title: 'Fails', state: 'fail' })],
+          }),
+          expect.objectContaining({
+            id: 'RB-2',
+            checks: [expect.objectContaining({ title: PASS.title, state: 'pass' })],
+          }),
+        ])
+      );
+    } finally {
+      server.close();
+    }
+  });
+
   test('keeps the local result pending when artifact upload is unavailable, then sends it later', async () => {
     const server = new PlanServerFixture();
     try {
@@ -582,6 +632,70 @@ describe('runProofGeneration', () => {
         skip: false,
         reason: 'the result is stale: src/widget.ts',
       });
+    });
+
+    test('the automatic proof phase gets a current result that only exists on the server', async () => {
+      const server = new PlanServerFixture();
+      try {
+        const db = getDatabase();
+        await server.adoptLocalData(db);
+        await commitFile('src/widget.ts', 'widget\n');
+        runWith(async () => {
+          await writeResults([scenario('RB-1', [PASS])]);
+          return undefined;
+        });
+        const run = await runProofGeneration({ ...makeOptions(), runId: crypto.randomUUID() });
+        expect(await sendPendingResults(db)).toMatchObject({ sent: 1, pending: 0 });
+        db.prepare('DELETE FROM proof_run WHERE run_id = ?').run(run.proofRun.runId);
+
+        await expect(
+          decideAutomaticProof({ planUuid: PLAN_UUID, gitRoot: tempDir, config: makeConfig() })
+        ).resolves.toEqual({ skip: true, reason: 'the result is current and not Failed' });
+        expect(getLatestProofRun(db, PLAN_UUID)?.runId).toBe(run.proofRun.runId);
+      } finally {
+        server.close();
+      }
+    });
+
+    test('the review context gets an accepted failure from the server', async () => {
+      const server = new PlanServerFixture();
+      try {
+        const db = getDatabase();
+        await server.adoptLocalData(db);
+        await commitFile('src/widget.ts', 'widget\n');
+        runWith(async () => {
+          await writeResults([scenario('RB-1', [FAIL])]);
+          return undefined;
+        });
+        const result = await runProofGeneration({ ...makeOptions(), runId: crypto.randomUUID() });
+        expect(await sendPendingResults(db)).toMatchObject({ sent: 1, pending: 0 });
+        const serverPlan = server.readPlan(PLAN_UUID);
+        upsertProofManualCheck(server.db, {
+          planUuid: PLAN_UUID,
+          projectId: serverPlan.project_id,
+          scenarioId: 'RB-1',
+          checkTitle: FAIL.title,
+          kind: 'accepted',
+          note: 'This failure is accepted for this release.',
+          runId: result.proofRun.runId,
+          scenarioCheckedByRunId: result.proofRun.result.scenarios[0]?.checkedByRunId ?? null,
+          headCommit: result.proofRun.checkedCommit,
+          baseCommit: result.proofRun.baseCommit,
+          patchFiles: result.proofRun.patchFiles,
+        });
+        db.prepare('DELETE FROM proof_run WHERE run_id = ?').run(result.proofRun.runId);
+
+        const { plan } = await resolvePlanByUuid(PLAN_UUID, tempDir);
+        const context = await loadProofReviewContext(plan, {
+          gitRoot: tempDir,
+          config: makeConfig(),
+        });
+
+        expect(context).toContain('Accepted by hand');
+        expect(context).toContain('This failure is accepted for this release.');
+      } finally {
+        server.close();
+      }
     });
 
     test('the automatic proof phase skips a current result when the user accepted each failure', async () => {

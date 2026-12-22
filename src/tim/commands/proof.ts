@@ -31,6 +31,7 @@ import {
   listProofFailures,
 } from '../proof/outcome.js';
 import { updateProofResultInPr } from '../proof/pr_body_update.js';
+import { refreshProofState } from '../results/proof_state.js';
 import { findProofPushTarget, type ProofPushTarget } from '../proof/push_target.js';
 import { ProofNotConfiguredError } from '../proof/runner.js';
 import { isShuttingDown } from '../shutdown_state.js';
@@ -143,6 +144,7 @@ export async function handleProofCommand(
     throw new Error(`Plan not found: ${planId}`);
   }
 
+  if (options.onlyFailed) await refreshProofState(planUuid);
   const storedRun = options.onlyFailed ? getLatestProofRun(getDatabase(), planUuid) : null;
   const storedFailures = storedRun ? listProofFailures(storedRun.result) : [];
   if (options.onlyFailed && storedFailures.length === 0) {
