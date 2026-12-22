@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { toast } from 'svelte-sonner';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+  import type { PrFixMode } from '$tim/commands/pr_fix_items.js';
+  import ActiveSessionLink from '$lib/components/ActiveSessionLink.svelte';
   import PrDecisionsSection from '$lib/components/PrDecisionsSection.svelte';
   import PrMergedBadge from '$lib/components/PrMergedBadge.svelte';
   import ShepherdBotActivity from '$lib/components/ShepherdBotActivity.svelte';
@@ -7,6 +13,8 @@
   import ShepherdPrRow from '$lib/components/ShepherdPrRow.svelte';
   import StackMergeDialog from '$lib/components/StackMergeDialog.svelte';
   import { removePrStackFromShepherdBot } from '$lib/remote/pr_shepherd.remote.js';
+  import { startFixPrThreads } from '$lib/remote/review_thread_actions.remote.js';
+  import { findActiveStackSession } from '$lib/utils/pr_decide_target.js';
   import { getShepherdPrs, refreshProjectPrs } from '$lib/remote/project_prs.remote.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { isPrFixSessionChange } from '$lib/utils/pr_fix_events.js';
@@ -43,6 +51,31 @@
   let refreshing = $state(false);
   let refreshError = $state<string | null>(null);
   let removingStackUrl = $state<string | null>(null);
+
+  const startingStacks = new SvelteSet<string>();
+
+  async function handleFixStack(rootPr: ShepherdOpenPr, mode: PrFixMode): Promise<void> {
+    const prUrl = rootPr.status.pr_url;
+    if (startingStacks.has(prUrl)) return;
+    startingStacks.add(prUrl);
+    try {
+      const result = await startFixPrThreads({
+        projectId: rootPr.projectId,
+        prNumber: rootPr.status.pr_number,
+        stack: true,
+        mode,
+      });
+      if (result.status === 'started') {
+        toast.success(`Started an ${mode} stack review fix`);
+      } else {
+        toast.info('A session is already running in this stack');
+      }
+    } catch (err) {
+      toast.error(extractRemoteErrorMessage(err));
+    } finally {
+      startingStacks.delete(prUrl);
+    }
+  }
 
   async function handleRemoveStackFromBot(rootPr: ShepherdOpenPr): Promise<void> {
     if (removingStackUrl) return;
@@ -154,6 +187,48 @@
                   </h2>
                   <div class="flex items-center gap-1">
                     {#if data.tokenConfigured}
+                      {@const busy = findActiveStackSession(
+                        { stackPrUrls: group.map(({ pr }) => pr.status.pr_url) },
+                        (url, commands) => sessionManager.hasActiveSessionForPr(url, commands)
+                      )}
+                      {#if busy?.connectionId}
+                        <ActiveSessionLink
+                          projectId={String(group[0].pr.projectId)}
+                          connectionId={busy.connectionId}
+                          class="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
+                        />
+                      {:else if group.some( ({ pr }) => pr.evaluation.attention.some(({ kind }) => kind === 'unresolved_threads' || kind === 'changes_requested') )}
+                        {@const starting = startingStacks.has(group[0].pr.status.pr_url)}
+                        <DropdownMenu.Root>
+                          <DropdownMenu.Trigger disabled={starting || !!busy}>
+                            {#snippet child({ props })}
+                              <button
+                                {...props}
+                                type="button"
+                                class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-gray-100 hover:text-foreground disabled:opacity-50 dark:hover:bg-gray-800"
+                                title={busy
+                                  ? 'A session is running in this stack'
+                                  : 'Fix review feedback across the stack'}
+                              >
+                                {starting ? 'Starting…' : 'Fix stack'}
+                                <ChevronDown class="size-3" />
+                              </button>
+                            {/snippet}
+                          </DropdownMenu.Trigger>
+                          <DropdownMenu.Content align="end" sideOffset={4}>
+                            <DropdownMenu.Item
+                              onclick={() => handleFixStack(group[0].pr, 'interactive')}
+                            >
+                              Interactive
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              onclick={() => handleFixStack(group[0].pr, 'unattended')}
+                            >
+                              Unattended
+                            </DropdownMenu.Item>
+                          </DropdownMenu.Content>
+                        </DropdownMenu.Root>
+                      {/if}
                       <StackMergeDialog
                         projectId={group[0].pr.projectId}
                         prNumbers={group.map((entry) => entry.pr.status.pr_number)}

@@ -30,6 +30,8 @@ import {
   spawnPrReviewGuideProcess,
   spawnShellForPrProcess,
 } from '$lib/server/plan_actions.js';
+import { getStackActivity } from '$lib/server/stack_sessions.js';
+import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import { getSessionManager } from '$lib/server/session_context.js';
 import { launchPrTimCommand } from '$lib/server/pr_tim_launch.js';
 import { isChangesRequested } from '$common/github/review_requests.js';
@@ -482,11 +484,13 @@ export const startCiFix = command(startCiFixSchema, async ({ planUuid }) => {
 const startFixPrThreadsSchema = prFixExecutorSelectionSchema.extend({
   projectId: z.number().int(),
   prNumber: z.number().int(),
+  stack: z.boolean().optional(),
+  mode: z.enum(['interactive', 'unattended']).default('unattended'),
 });
 
 export const startFixPrThreads = command(
   startFixPrThreadsSchema,
-  async ({ projectId, prNumber, executor, model }) => {
+  async ({ projectId, prNumber, executor, model, stack, mode }) => {
     const { db } = await getServerContext();
 
     const prStatus = getPrStatusByProjectAndNumber(db, projectId, prNumber, {
@@ -501,14 +505,31 @@ export const startFixPrThreads = command(
       error(404, 'PR not found');
     }
 
-    const hasUnresolvedThreads = prStatus.reviewThreads?.some((rt) => !rt.thread.is_resolved);
-    // A PR that still has a change request can be fixed too: `tim pr fix` then uses the
-    // resolved threads and the reviews to find what is left.
-    if (!hasUnresolvedThreads && !isChangesRequested(prStatus)) {
+    const prs = stack ? findOpenStackForPr(db, prStatus.status).map(({ pr }) => pr) : [prStatus];
+    if (stack && prs.length === 0) {
+      error(400, 'Select an open PR to fix its stack');
+    }
+    // A change request can also be fixed after its review threads are resolved.
+    if (
+      !prs.some(
+        (pr) => pr.reviewThreads?.some((rt) => !rt.thread.is_resolved) || isChangesRequested(pr)
+      )
+    ) {
       error(400, 'No unresolved review threads or requested changes to fix');
     }
 
-    const activeSession = getSessionManager().hasActiveSessionForPr(canonicalPrUrl);
+    const sessionManager = getSessionManager();
+    if (stack) {
+      const activity = getStackActivity(
+        prs.map(({ status }) => status.pr_url),
+        sessionManager
+      );
+      if (activity.busy) {
+        return { status: 'already_running' as const, connectionId: activity.connectionId };
+      }
+    }
+
+    const activeSession = sessionManager.hasActiveSessionForPr(canonicalPrUrl);
     if (activeSession.active) {
       return { status: 'already_running' as const, connectionId: activeSession.connectionId };
     }
@@ -524,7 +545,8 @@ export const startFixPrThreads = command(
     let result;
     try {
       result = await spawnPrFixForPrProcess(canonicalPrUrl, primaryWorkspacePath, {
-        unattended: true,
+        unattended: mode === 'unattended',
+        ...(stack ? { stack: true } : {}),
         executor,
         model,
       });

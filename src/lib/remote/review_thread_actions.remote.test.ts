@@ -1539,7 +1539,7 @@ describe('startFixPrThreads', () => {
   function seedPrStatusWithUnresolvedThread(
     db: ReturnType<typeof openDatabase>,
     prNumber = 42,
-    options: { headBranch?: string } = {}
+    options: { headBranch?: string; baseBranch?: string; hasThreads?: boolean } = {}
   ) {
     const thread: StoredPrReviewThreadInput = {
       threadId: `PRRT_pr_fix_${prNumber}`,
@@ -1560,11 +1560,12 @@ describe('startFixPrThreads', () => {
       owner: 'owner',
       repo: 'repo',
       prNumber,
-      state: 'OPEN',
+      state: 'open',
       draft: false,
-      ...(options.headBranch ? { headBranch: options.headBranch } : {}),
+      headBranch: options.headBranch,
+      baseBranch: options.baseBranch,
       lastFetchedAt: new Date().toISOString(),
-      reviewThreads: [thread],
+      reviewThreads: options.hasThreads === false ? [] : [thread],
     });
   }
 
@@ -1619,6 +1620,43 @@ describe('startFixPrThreads', () => {
     );
     expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
   });
+
+  test.each(['interactive', 'unattended'] as const)(
+    'launches a %s stack review fix when only a child has feedback',
+    async (mode) => {
+      const projectId = getProjectId();
+      seedPrStatusWithUnresolvedThread(currentDb, 42, {
+        headBranch: 'root',
+        baseBranch: 'main',
+        hasThreads: false,
+      });
+      seedPrStatusWithUnresolvedThread(currentDb, 43, {
+        headBranch: 'child',
+        baseBranch: 'root',
+      });
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/pr-primary-workspace',
+        workspaceType: 'primary',
+      });
+      spawnPrFixForPrProcessMock.mockResolvedValue({ success: true });
+
+      await invokeCommand(startFixPrThreads, { projectId, prNumber: 42, stack: true, mode });
+
+      expect(spawnPrFixForPrProcessMock).toHaveBeenCalledWith(
+        CANONICAL_PR_URL,
+        '/tmp/pr-primary-workspace',
+        { unattended: mode === 'unattended', stack: true, executor: undefined, model: undefined }
+      );
+      const result = await invokeCommand(startFixPrThreads, {
+        projectId,
+        prNumber: 43,
+        stack: true,
+      });
+      expect(result.status).toBe('already_running');
+      expect(spawnPrFixForPrProcessMock).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test('passes the selected executor and model to spawnPrFixForPrProcess', async () => {
     const projectId = getProjectId();

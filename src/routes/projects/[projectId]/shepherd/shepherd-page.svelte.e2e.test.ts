@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
   const listeners: Array<(eventName: string, event: unknown) => void> = [];
   return {
     setPrShepherded: vi.fn(),
+    startFixPrThreads: vi.fn(),
     markPrReadyForReview: vi.fn(),
     listeners,
     sessionManager: {
@@ -68,7 +69,7 @@ vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
 }));
 
 vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
-  startFixPrThreads: vi.fn(),
+  startFixPrThreads: mocks.startFixPrThreads,
   startPrCiFix: vi.fn(),
   startPrRebase: vi.fn(),
 }));
@@ -140,6 +141,44 @@ afterEach(() => {
 });
 
 describe('shepherd page', () => {
+  test.each([
+    ['Interactive', 'interactive'],
+    ['Unattended', 'unattended'],
+  ])('Fix stack starts a %s session from the root', async (label, mode) => {
+    const root = makePr(1, { shepherded: true });
+    const child = makePr(2, { base: 'feature-1' });
+    child.evaluation.attention.push({
+      kind: 'unresolved_threads',
+      label: '1 unresolved thread',
+      blocking: true,
+    });
+    setPrs([root, child]);
+    mocks.startFixPrThreads.mockResolvedValue({ status: 'started' });
+
+    unmount = render(ShepherdPage, {
+      props: {
+        data: {
+          projectId: '7',
+          projects: [],
+          currentUsername: 'me',
+          prFixExecutorOptions: [],
+          tokenConfigured: true,
+        },
+      } as never,
+    }).unmount;
+
+    await page.getByRole('button', { name: 'Fix stack' }).click();
+
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+
+    expect(mocks.startFixPrThreads).toHaveBeenCalledExactlyOnceWith({
+      projectId: 7,
+      prNumber: 1,
+      stack: true,
+      mode,
+    });
+  });
+
   test('a PR moves out of the other PRs section after Watch', async () => {
     setPrs([makePr(1, { shepherded: true }), makePr(2)]);
     const others = Array.from({ length: 40 }, (_, i) => makePr(100 + i));
