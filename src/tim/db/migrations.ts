@@ -2627,6 +2627,25 @@ const migrations: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_launched_chat_parent ON launched_chat(parent_chat_id);
     `,
   },
+  {
+    version: 102,
+    // The state of the plan data that a remote host copied from the server. `project_uuid` has no
+    // foreign key, because the merge of a project snapshot can change the UUID of a project.
+    up: `
+      CREATE TABLE IF NOT EXISTS plan_copy_project (
+        project_uuid TEXT PRIMARY KEY,
+        version TEXT,
+        generation INTEGER NOT NULL DEFAULT 0,
+        last_refreshed_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS plan_copy_plan (
+        plan_uuid TEXT PRIMARY KEY REFERENCES plan(uuid) ON DELETE CASCADE,
+        project_uuid TEXT NOT NULL,
+        version_token TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_plan_copy_plan_project ON plan_copy_plan(project_uuid);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

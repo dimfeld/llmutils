@@ -68,6 +68,8 @@ import { createBatchEnvelope } from './types.js';
  * - removeUuidlessLegacyPlanRows in src/tim/commands/import/import_helpers.ts: old rows with
  *   an empty UUID, as the precondition of the import batch.
  * - the `tim sync backfill-uuids` command in src/tim/commands/backfill-uuids.ts: missing UUIDs.
+ * - refreshPlanData in src/tim/plan_server/refresh.ts: the copy of the server data on a remote
+ *   host. It uses mergeSnapshot, and direct SQL for project rows and old plan tombstones.
  *
  * docs/plan-operations-guide.md has the same list.
  */

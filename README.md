@@ -682,6 +682,8 @@ Another machine, such as a laptop, can connect to the web server as a host. The 
 2. On the laptop, run the printed `tim runner configure --server ... --host-id ... --token ...` command.
 3. On the laptop, run `tim runner`. It reconnects automatically after sleep or a network loss.
 
+To get the plans of the server on the laptop, run `tim runner refresh`. It replaces the local plan data of the projects that the laptop uses with the server data, so local plan changes are lost. `--full` gets all plans again. `tim` still writes plans only to the local database, so changes that you make on the laptop do not go to the server (see [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host)).
+
 Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
 
 The runner path always needs the host token. A host token gives no access to the other paths. A revoked token or an incompatible version stops the runner with a clear error and exit code 78. See [`docs/runner.md`](docs/runner.md) for the Tailscale setup, the host commands, and launchd and systemd service examples.

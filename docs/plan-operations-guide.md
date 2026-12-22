@@ -58,13 +58,16 @@ These places change plan state without an operation. Do not add more. The commen
 
 A direct SQL change of data that is in a plan snapshot must also change `plan.revision` or `plan.updated_at`. The version tokens of the [plan API](runner.md#plan-data) depend on these two columns. Without a new value, a remote host does not find the change.
 
-| Code                                                                                                                                                   | Change                                   | Reason                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------- |
-| `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`          | Operations do not carry these columns.      |
-| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order and plan revision             | No operation moves a task.                  |
-| `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                             | The `preserveUpdatedAt` option.             |
-| `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID | It is the precondition of the import batch. |
-| `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                            | An operation needs a UUID.                  |
+| Code                                                                                                                                                   | Change                                       | Reason                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------- |
+| `setPlanBaseTracking()` and `clearPlanBaseTracking()` in `db/plan.ts`, and `updatePlanBaseTrackingLocalOnly()` in `plans.ts` and `plan_materialize.ts` | `base_commit`, `base_change_id`              | Operations do not carry these columns.      |
+| `alignTaskOrderWithMaterializedFileLocalOnly()` in `plan_materialize.ts`                                                                               | Task order and plan revision                 | No operation moves a task.                  |
+| `syncMaterializedPlan()` and `syncMaterializedPlanFromDbBaseline()` in `plan_materialize.ts`                                                           | `updated_at`                                 | The `preserveUpdatedAt` option.             |
+| `removeUuidlessLegacyPlanRows()` in `commands/import/import_helpers.ts`                                                                                | Deletes old rows that have an empty UUID     | It is the precondition of the import batch. |
+| `tim sync backfill-uuids` in `commands/backfill-uuids.ts`                                                                                              | Missing UUIDs                                | An operation needs a UUID.                  |
+| `refreshPlanData()` in `plan_server/refresh.ts`                                                                                                        | The copy of the server data on a remote host | The server is the authority.                |
+
+`refreshPlanData()` uses `mergeSnapshot()`. It uses direct SQL only for the name, repository ID, and origin of a project, and to remove old plan tombstones.
 
 ## Add A New Operation
 

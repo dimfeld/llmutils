@@ -37,6 +37,61 @@ export function runnerApiBaseUrl(serverUrl: string): string {
 
 export type FetchFunction = (url: string, init: RequestInit) => Promise<Response>;
 
+/** The server URL that messages show: without the path of the API. */
+export function runnerServerHttpUrl(serverUrl: string): string {
+  return runnerApiBaseUrl(serverUrl).slice(0, -RUNNER_API_PATH_PREFIX.length);
+}
+
+export interface RunnerApiAnswer {
+  status: number;
+  /** Undefined when the answer is not JSON, for example from an older server or a proxy. */
+  body: unknown;
+}
+
+/**
+ * Sends one request to the API. Throws only when there is no complete answer: a connection error
+ * or a timeout. The caller must check the status and the body.
+ */
+export async function postRunnerApi(
+  runner: Pick<CompleteRunnerConfig, 'serverUrl' | 'token'>,
+  action: string,
+  body: object,
+  options: { timeoutMs?: number; fetchImpl?: FetchFunction } = {}
+): Promise<RunnerApiAnswer> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = fetch } = options;
+  let status: number;
+  let text: string;
+  try {
+    const response = await fetchImpl(runnerApiBaseUrl(runner.serverUrl) + action, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${runner.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    status = response.status;
+    text = await response.text();
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Cannot reach the tim server at ${runnerServerHttpUrl(runner.serverUrl)}: ${reason}`,
+      { cause: err }
+    );
+  }
+  try {
+    return { status, body: JSON.parse(text) };
+  } catch {
+    return { status, body: undefined };
+  }
+}
+
+/** The message for an answer that is not from the API, or that has a different shape. */
+export function unexpectedAnswerMessage(serverUrl: string, status: number): string {
+  return `The server at ${serverUrl} gave an unexpected answer (HTTP ${status}). Check the server URL, and that tim on the server is up to date.`;
+}
+
 export interface RunnerServerApi {
   listProjects: () => Promise<ListedServerProject[]>;
   addProjectLocation: (body: ProjectLocationRequest) => Promise<ProjectLocationResponse>;
@@ -52,43 +107,14 @@ export function createRunnerServerApi(
   runner: CompleteRunnerConfig,
   fetchImpl: FetchFunction = fetch
 ): RunnerServerApi {
-  const baseUrl = runnerApiBaseUrl(runner.serverUrl);
-  const serverUrl = baseUrl.slice(0, -RUNNER_API_PATH_PREFIX.length);
+  const serverUrl = runnerServerHttpUrl(runner.serverUrl);
 
   async function post<T>(action: string, body: object, schema: z.ZodType<T>): Promise<T> {
-    let status: number;
-    let text: string;
-    try {
-      const response = await fetchImpl(baseUrl + action, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${runner.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      status = response.status;
-      text = await response.text();
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(`Cannot reach the tim server at ${serverUrl}: ${reason}`, { cause: err });
-    }
-
-    let answer: unknown;
-    try {
-      answer = JSON.parse(text);
-    } catch {
-      // An older server, or a different service, answers with text. The checks below refuse it.
-    }
-    const refusal = runnerApiErrorSchema.safeParse(answer);
+    const answer = await postRunnerApi(runner, action, body, { fetchImpl });
+    const refusal = runnerApiErrorSchema.safeParse(answer.body);
     if (refusal.success) throw new Error(refusal.data.error);
-    const parsed = schema.safeParse(answer);
-    if (!parsed.success) {
-      throw new Error(
-        `The server at ${serverUrl} gave an unexpected answer (HTTP ${status}). Check the server URL, and that tim on the server is up to date.`
-      );
-    }
+    const parsed = schema.safeParse(answer.body);
+    if (!parsed.success) throw new Error(unexpectedAnswerMessage(serverUrl, answer.status));
     return parsed.data;
   }
 

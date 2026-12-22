@@ -1435,6 +1435,20 @@ runnerCommand
     await handleRunnerConfigureCommand(options).catch(handleCommandError);
   });
 
+runnerCommand
+  .command('refresh')
+  .description(
+    'Replace the local plan data on this machine with the plan data of the tim server. Local plan changes are lost'
+  )
+  .option(
+    '--full',
+    'Get all plans of the projects that this machine uses again, also the plans without changes'
+  )
+  .action(async (options, command) => {
+    const { handleRunnerRefreshCommand } = await import('./commands/runner.js');
+    await handleRunnerRefreshCommand(options, command).catch(handleCommandError);
+  });
+
 const hostCommand = program
   .command('host')
   .description('Register and manage remote runner hosts (run on the server machine)');

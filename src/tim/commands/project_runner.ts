@@ -8,7 +8,6 @@ import { parseGitRemoteUrl } from '../../common/git_url_parser.js';
 import { promptConfirm, promptSelect } from '../../common/input.js';
 import { getProjectDisplayName } from '../../common/project_display.js';
 import { log } from '../../logging.js';
-import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import { expandLeadingTilde } from '../launch/paths.js';
 import { defaultCloneTarget, isNonEmptyDirectoryOrFile } from '../projects/clone_repository.js';
@@ -24,11 +23,6 @@ import {
   type SourceFacts,
   type SourceHost,
 } from '../projects/source_facts.js';
-import {
-  requireRunnerConfig,
-  resolveRunnerConfig,
-  type CompleteRunnerConfig,
-} from '../runner/config.js';
 import { createRunnerServerApi } from '../runner/server_api.js';
 import {
   runnerHostPolicyModeSchema,
@@ -39,18 +33,11 @@ import {
 } from '../runner/server_api_schema.js';
 import {
   ACTION_DESCRIPTIONS,
-  getRootCommand,
   logDetection,
   logRows,
   type ProjectCreateOptions,
 } from './project_create_shared.js';
-
-/** Throws an error that shows the configure command when this machine has no runner config. */
-async function loadRunnerConfig(command: any): Promise<CompleteRunnerConfig> {
-  const globalOptions = getRootCommand(command).opts();
-  const config = await loadEffectiveConfig(globalOptions.config, { quiet: true });
-  return requireRunnerConfig(resolveRunnerConfig(config));
-}
+import { loadRunnerConfig } from './runner.js';
 
 function resolveLocalPath(input: string): string {
   return path.resolve(expandLeadingTilde(input));

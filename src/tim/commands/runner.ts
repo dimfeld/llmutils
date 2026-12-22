@@ -1,11 +1,19 @@
 import * as os from 'node:os';
 
 import { CleanupRegistry } from '../../common/cleanup_registry.js';
+import { getProjectDisplayName } from '../../common/project_display.js';
 import { error, log, writeStderr } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { runnerConfigSchema, type RunnerConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
 import { readGlobalConfigFile, writeGlobalConfigFile } from '../global_config_file.js';
+import { createPlanServerClient } from '../plan_server/client.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import {
+  PlanRefreshInterruptedError,
+  refreshPlanData,
+  type ProjectRefreshResult,
+} from '../plan_server/refresh.js';
 import {
   RunnerClient,
   type RunnerClientOptions,
@@ -13,7 +21,11 @@ import {
   type RunnerClientState,
 } from '../runner/client.js';
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
-import { requireRunnerConfig, resolveRunnerConfig } from '../runner/config.js';
+import {
+  requireRunnerConfig,
+  resolveRunnerConfig,
+  type CompleteRunnerConfig,
+} from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
 import { RunnerResultCommandHandler } from '../runner/result_command_handler.js';
 import {
@@ -22,6 +34,14 @@ import {
 } from '../runner/scheduled_task_runs.js';
 import { RunnerSetupHandler } from '../runner/setup_handler.js';
 import { SessionRelay, type SessionRelayOptions } from '../runner/session_relay.js';
+import { getRootCommand } from './project_create_shared.js';
+
+/** Throws an error that shows the configure command when this machine has no runner config. */
+export async function loadRunnerConfig(command: any): Promise<CompleteRunnerConfig> {
+  const globalOptions = getRootCommand(command).opts();
+  const config = await loadEffectiveConfig(globalOptions.config, { quiet: true });
+  return requireRunnerConfig(resolveRunnerConfig(config));
+}
 
 export interface RunnerConfigureOptions {
   server: string;
@@ -202,5 +222,54 @@ export async function handleRunnerCommand(
     resultCommandHandler.stop();
     relay.stop();
     unregister();
+  }
+}
+
+function formatPlanCount(count: number): string {
+  return `${count} ${count === 1 ? 'plan' : 'plans'}`;
+}
+
+function formatRefreshResult(result: ProjectRefreshResult): string {
+  const id = result.repositoryId ?? result.projectUuid ?? 'unknown project';
+  const name = getProjectDisplayName({ name: result.name, repository_id: id });
+  const stored = `stored ${formatPlanCount(result.storedPlans)}`;
+  const deleted = `deleted ${formatPlanCount(result.deletedPlans)}`;
+  switch (result.state) {
+    case 'unchanged':
+      return `${name}: no changes`;
+    case 'updated':
+      return `${name}: ${stored}, ${deleted}`;
+    case 'partial':
+      return `${name}: ${stored}. The copy is not complete, because other processes changed it during the refresh. Run the command again.`;
+    case 'missing':
+      return `${name}: not on the server. Its local plans were removed (${deleted}). To create the project on the server, run \`tim project create --server\`.`;
+  }
+}
+
+/** Makes the plan data of this machine equal to the data of the server. */
+export async function handleRunnerRefreshCommand(
+  options: { full?: boolean },
+  command: any
+): Promise<void> {
+  const runner = await loadRunnerConfig(command);
+  const db = getDatabase();
+  attachPlanServer(db, createPlanServerClient(runner));
+
+  log(
+    `Refreshing from ${runner.serverUrl}. This replaces the local plan data on this machine with the data of the server. Local changes are lost.`
+  );
+  let results: ProjectRefreshResult[];
+  try {
+    results = await refreshPlanData(db, { cwd: process.cwd(), full: options.full });
+  } catch (err) {
+    if (!(err instanceof PlanRefreshInterruptedError)) throw err;
+    const refreshCommand = `tim runner refresh${options.full ? ' --full' : ''}`;
+    throw new Error(`${err.message}\nRun \`${refreshCommand}\` again to complete it.`, {
+      cause: err,
+    });
+  }
+  for (const result of results) log(formatRefreshResult(result));
+  if (results.length === 0) {
+    log('This machine uses no project, so no plans were copied.');
   }
 }

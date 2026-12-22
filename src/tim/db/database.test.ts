@@ -439,7 +439,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(101);
+    expect(version?.version).toBe(102);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -745,7 +745,7 @@ describe('tim db/database', () => {
         revision: 7,
       });
       expect(db.query<{ version: number }, []>('SELECT version FROM schema_version').get()).toEqual(
-        { version: 101 }
+        { version: 102 }
       );
       expect(
         db
@@ -880,7 +880,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(101);
+    expect(version?.version).toBe(102);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2
@@ -1012,7 +1012,7 @@ describe('tim db/database', () => {
       const schemaVersion = db
         .query<{ version: number }, []>('SELECT version FROM schema_version')
         .get();
-      expect(schemaVersion?.version).toBe(101);
+      expect(schemaVersion?.version).toBe(102);
 
       const planColumns = db
         .query<{ name: string }, []>("PRAGMA table_info('plan')")
@@ -1163,7 +1163,7 @@ describe('tim db/database', () => {
           'SELECT version FROM schema_version ORDER BY rowid DESC LIMIT 1'
         )
         .get();
-      expect(schemaVersion?.version).toBe(101);
+      expect(schemaVersion?.version).toBe(102);
 
       const checkRows = db
         .query<{ count: number }, []>(
@@ -1484,7 +1484,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(101);
+      ).toBe(102);
       expect(db.query<{ uuid: string }, []>('SELECT uuid FROM project').get()?.uuid).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
       );
@@ -1722,7 +1722,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
       const tables = db
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
@@ -1803,7 +1803,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
       expect(
         db
           .query(
@@ -1933,7 +1933,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
       expect(
         db
           .query('SELECT id, name, description, kind, origin, archived_at FROM project ORDER BY id')
@@ -2033,7 +2033,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
       expect(projectColumns()).toEqual(columns);
       expect(schemaObjects()).toEqual(objects);
       expect(db.query('SELECT uuid, highest_plan_id FROM project').all()).toEqual([
@@ -2084,7 +2084,7 @@ describe('tim db/database', () => {
 
       runMigrations(db);
 
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
       expect(schemaNames()).toEqual([]);
       expect(db.query('SELECT uuid FROM plan').all()).toEqual([{ uuid: 'plan-1' }]);
     } finally {
@@ -2159,7 +2159,7 @@ describe('tim db/database', () => {
 
         runMigrations(db);
 
-        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+        expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
         expect(readKeptTables()).toEqual(kept);
         const common = {
           project_uuid: projectUuid,
@@ -2251,7 +2251,7 @@ describe('tim db/database', () => {
         const db = openDatabase(dbPath);
         try {
           expect(readPlanTables(db)).toEqual(before);
-          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+          expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
           expect(
             db.query("SELECT name FROM sqlite_master WHERE name LIKE '%canonical%'").all()
           ).toEqual([]);
@@ -2386,7 +2386,7 @@ describe('tim db/database', () => {
       runMigrations(db);
 
       expect(getTables()).toEqual(tables);
-      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 101 }]);
+      expect(db.query('SELECT version FROM schema_version').all()).toEqual([{ version: 102 }]);
     } finally {
       db.close(false);
     }
@@ -2758,7 +2758,7 @@ describe('tim db/database', () => {
 
       expect(
         db.query<{ version: number }, []>('SELECT version FROM schema_version').get()?.version
-      ).toBe(101);
+      ).toBe(102);
 
       expect(
         db.query('SELECT operation_uuid, operation_type FROM sync_operation ORDER BY rowid').all()

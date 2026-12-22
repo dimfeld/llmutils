@@ -802,6 +802,28 @@ Migration v101 added the `launched_chat` table. It has one row for each chat tha
 - `markLaunchedChatEnded()` sets `ended_at`. `clearLaunchedChatEnded()` removes it and the end notice claim when the session connects again.
 - Each insert deletes the rows that ended more than 30 days ago.
 
+### Plan Data Copy
+
+Migration v102 added the state of the plan data that a remote host copies from the server (see [Plan data on a remote host](runner.md#plan-data-on-a-remote-host)). `src/tim/db/plan_copy.ts` is the only module that writes to these tables. On the server, they are empty.
+
+- `plan_copy_project`: One row for each project that this host copied, or started to copy. Columns: `project_uuid` (primary key), `version` (the project version of the last complete refresh), `generation`, and `last_refreshed_at`. `last_refreshed_at` is null until the first refresh ends without an error. A refresh that other processes disturbed too often sets `last_refreshed_at`, but clears `version`, so that the next refresh gets the plan list again. Thus a time without a version means that the copy is possibly not complete. There is no foreign key, because the merge of a project snapshot can change the UUID of a project.
+- `plan_copy_plan`: The version token of each stored plan. Columns: `plan_uuid` (primary key, FK to `plan(uuid)` with `ON DELETE CASCADE`), `project_uuid`, and `version_token`. When a plan row is deleted, its token goes too, so a refresh gets the plan again if the server still has it.
+
+Compare versions and tokens only for equality.
+
+**Generation.** Each transaction that merges plan data of a project must call `increasePlanCopyGeneration()`. A refresh reads the generation before it requests the plan list, and merges the list only when the generation is still the same. Otherwise a refresh with an older list could delete a plan that a different process just stored. The functions of the module do not open a transaction. Call them in the transaction that writes the data.
+
+**Server data and machine-local data.** On a remote host, a refresh replaces the server data and keeps the machine-local data:
+
+| Server data (replaced)                                                                              | Machine-local data (kept)                                                           |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `project`: UUID, repository ID, remote URL and label, name, description, kind, origin, archive time | `project`: `last_git_root`, `external_config_path`, `external_tasks_dir`            |
+| `plan` with `plan_task`, `plan_dependency`, and `plan_tag`                                          | `plan`: `base_commit`, `base_change_id`, and the review issues with severity `note` |
+| `plan_artifact` rows (not the files)                                                                | `workspace`, `workspace_lock`, and all other tables                                 |
+| `project_setting`                                                                                   |                                                                                     |
+
+`project.highest_plan_id` becomes the higher one of the two values. A delete of a plan also deletes the rows that refer to it, for example its plan reviews.
+
 ### Testing
 
 - Use `openDatabase(':memory:')` for isolated test databases
