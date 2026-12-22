@@ -34,12 +34,14 @@ Older plans have a `## Manual Testing Runbooks` section instead. When a plan has
 
 `tim generate` does not write structured tasks. The planner writes research, an `## Implementation Guide` with an ordered list of steps and an acceptance criteria checklist, and an `## Acceptance Scenarios` section. The prompts are in `src/tim/mcp/generate_mode.ts` (research flow and simple flow). The last planning step ("Finalize the Plan") checks the implementation guide and runs `tim set <id> --planned`. When the planner splits the plan, each child plan subagent runs `tim set <child-id> --planned` for its child plan.
 
-After the executor run, `tim generate` reads the plan file and decides the result:
+After the executor run, `tim generate` merges the edits of the plan file into the database, and decides the result from the merged plan:
 
 - The plan is planned (`isPlanPlanned`): success.
 - The plan is not planned, but the details gained an `## Implementation Guide` or `## Acceptance Scenarios` heading: tim sets `planGeneratedAt` and reports that it marked the plan planned.
 - The plan became an epic: tim reports this.
 - Other cases: tim warns that the plan is not planned and tells the user to check the plan and run `tim set <id> --planned`.
+
+When the executor fails, tim still saves the edits of the plan file, but it does not mark the plan as planned. If the save fails, see [Conflicts At The End Of A Run](plan-operations-guide.md#conflicts-at-the-end-of-a-run).
 
 `tim generate --queue` (or `generate.queueWhenDone`) queues the plan only when it is runnable (planned or simple). For an epic, it queues the runnable child plans that are not epics and have the status `pending` or `in_progress`.
 

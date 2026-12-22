@@ -183,6 +183,36 @@ The user has three options:
   file.
 - Run `tim materialize <planId>` to discard the edits of the file.
 
+#### Conflicts At The End Of A Run
+
+`tim agent`, `tim chat`, `tim generate`, and `tim review --autofix` save the plan
+file after the coding agent stops. They use `savePlanFileAfterRun()` in
+`src/tim/plan_run_save.ts`. If the save fails, for a conflict or for a different
+reason, no edit is applied and the command fails. The code changes are not
+affected: commands that commit and push at the end of a run still do so.
+
+When the coding agent itself fails, `tim agent`, `tim chat`, and `tim generate`
+still save the plan file. The command then fails with the error of the coding
+agent, and prints the save error if there is one. Review autofix saves the file
+only after a successful run. After Ctrl-C, `tim agent` does not save or copy the
+file.
+
+The workspace cleanup deletes the plan file, so tim first copies two files to
+`unsaved-plans/<planId>-<timestamp>/` in the tim data directory
+(`~/.local/share/tim` by default):
+
+- `<planId>.plan.md`: the plan file with the edits.
+- `<planId>.before-edits.plan.md`: the text before the edits. The difference
+  between the two files is the edits that were not saved.
+
+To apply the edits:
+
+1. Run `tim materialize <planId>`.
+2. Make the edits from the copy in the materialized file.
+3. Run `tim sync <planId>`.
+
+tim does not delete the copies automatically.
+
 ## Operation Log Retention
 
 The table `sync_operation` has one row for each applied operation. The log is for replay and for diagnosis. It is not the source of the plan data.

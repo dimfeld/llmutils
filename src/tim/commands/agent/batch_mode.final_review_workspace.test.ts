@@ -44,27 +44,27 @@ vi.mock('../../plans.js', () => ({
     const content = await fs.readFile(filePath, 'utf-8');
     return yaml.parse(content);
   }),
-  setPlanStatusById: vi.fn(
-    async (_planId: number, status: string, _repoRoot: string, filePath?: string | null) => {
-      if (!filePath) {
-        throw new Error('Expected file path');
-      }
-      const content = await fs.readFile(filePath, 'utf-8');
-      const data = yaml.parse(content);
-      data.status = status;
-      data.updatedAt = new Date().toISOString();
-      await fs.writeFile(filePath, yaml.stringify(data));
-    }
-  ),
+  setPlanStatusById: vi.fn(async (_planId: number, status: string) => {
+    const content = await fs.readFile(planFile, 'utf-8');
+    const data = yaml.parse(content);
+    data.status = status;
+    data.updatedAt = new Date().toISOString();
+    await fs.writeFile(planFile, yaml.stringify(data));
+  }),
   writePlanFile: vi.fn(async (filePath: string, data: any) => {
     await fs.writeFile(filePath, yaml.stringify(data));
   }),
   generatePlanFileContent: vi.fn(() => ''),
 }));
 
+vi.mock('../../plan_run_save.js', () => ({
+  setPlanFieldAfterRun: vi.fn(async () => {}),
+}));
+
 vi.mock('../../plan_materialize.js', () => ({
   materializePlan: vi.fn(async () => {}),
   syncMaterializedPlan: vi.fn(async () => {}),
+  withPlanAutoSync: vi.fn(async (_id: any, _root: any, fn: () => any) => fn()),
 }));
 
 vi.mock('../../plans/find_next.js', () => ({
@@ -100,10 +100,10 @@ vi.mock('../review.js', () => ({
   handleReviewCommand: handleReviewCommandSpy,
 }));
 
-describe('executeBatchMode final review workspace', () => {
-  let tempDir: string;
-  let planFile: string;
+let tempDir: string;
+let planFile: string;
 
+describe('executeBatchMode final review workspace', () => {
   beforeEach(async () => {
     handleReviewCommandSpy.mockClear();
     executorExecuteSpy.mockClear();

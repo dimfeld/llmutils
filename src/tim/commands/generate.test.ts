@@ -25,9 +25,13 @@ vi.mock('../plans.js', async (importOriginal) => {
     ...actual,
     resolvePlanByNumericId: vi.fn(),
     setPlanStatusById: vi.fn(),
-    writePlanToDb: vi.fn(),
   };
 });
+
+vi.mock('../plan_run_save.js', () => ({
+  savePlanFileAfterRun: vi.fn(),
+  setPlanFieldAfterRun: vi.fn(),
+}));
 
 vi.mock('../plan_materialize.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../plan_materialize.js')>();
@@ -107,7 +111,8 @@ import { detailsGainedPlanSections, handleGenerateCommand } from './generate.js'
 import { resolveProjectContext } from '../plan_materialize.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { generateResearchPhaseInstructions } from '../prompt.js';
-import { readPlanFile, setPlanStatusById, writePlanFile, writePlanToDb } from '../plans.js';
+import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../plan_run_save.js';
+import { readPlanFile, setPlanStatusById, writePlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { log, warn } from '../../logging.js';
 import { buildExecutorAndLog, defaultModelForExecutor } from '../executors/index.js';
@@ -136,7 +141,8 @@ import { findNextReadyDependencyFromDb, findLatestPlanFromDb } from './plan_disc
 
 const isTunnelActiveSpy = vi.mocked(isTunnelActive);
 const runWithHeadlessAdapterIfEnabledSpy = vi.mocked(runWithHeadlessAdapterIfEnabled);
-const writePlanToDbSpy = vi.mocked(writePlanToDb);
+const savePlanFileAfterRunSpy = vi.mocked(savePlanFileAfterRun);
+const setPlanFieldAfterRunSpy = vi.mocked(setPlanFieldAfterRun);
 const setPlanStatusByIdSpy = vi.mocked(setPlanStatusById);
 const watchPlanFileSpy = vi.mocked(watchPlanFile);
 const resolveProjectContextSpy = vi.mocked(resolveProjectContext);
@@ -208,7 +214,9 @@ describe('handleGenerateCommand', () => {
         planPath,
       };
     });
-    writePlanToDbSpy.mockResolvedValue({} as any);
+    savePlanFileAfterRunSpy.mockImplementation(
+      async (planId: number) => (await resolvePlanByNumericIdSpy(planId, tempDir)).plan
+    );
     setPlanStatusByIdSpy.mockResolvedValue(undefined);
     watchPlanFileSpy.mockReturnValue({ close: vi.fn(), closeAndFlush: vi.fn() });
     trackedWorkspacePath = undefined;
@@ -292,13 +300,7 @@ describe('handleGenerateCommand', () => {
       planId: '101',
       executionMode: 'planning',
     });
-    expect(writePlanToDbSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 101 }),
-      expect.objectContaining({
-        cwdForIdentity: tempDir,
-        config: loadedConfig,
-      })
-    );
+    expect(savePlanFileAfterRunSpy).toHaveBeenCalledWith(101, tempDir, { config: loadedConfig });
   });
 
   test('uses generate-plan-simple prompt when --simple flag is set', async () => {
@@ -343,7 +345,7 @@ describe('handleGenerateCommand', () => {
     expect(logMessages.some((msg) => msg.includes('already contains tasks'))).toBe(false);
     expect(warnSpy).not.toHaveBeenCalled();
     // The existing tasks are not changed.
-    expect(writePlanToDbSpy.mock.calls[0][0].tasks).toEqual([
+    expect((await readPlanFile(planPath)).tasks).toEqual([
       expect.objectContaining({ title: 'Existing Task', done: false }),
     ]);
   });
@@ -359,7 +361,7 @@ describe('handleGenerateCommand', () => {
     expect(logMessages.some((msg) => msg.includes('Re-planning'))).toBe(true);
     expect(logMessages.some((msg) => msg.includes('Plan 115 is planned'))).toBe(true);
     expect(warnSpy).not.toHaveBeenCalled();
-    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBe(plannedAt);
+    expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
   test('warns about done plan status', async () => {
@@ -394,10 +396,8 @@ describe('handleGenerateCommand', () => {
     expect(logMessages.some((msg) => msg.includes('Generating plan details for:'))).toBe(true);
     expect(logMessages.some((msg) => msg.includes('Plan 106 is planned'))).toBe(true);
     expect(warnSpy).not.toHaveBeenCalled();
-    expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
-    const writtenPlan = writePlanToDbSpy.mock.calls[0][0];
-    expect(writtenPlan.planGeneratedAt).toBe(plannedAt);
-    expect(writtenPlan.tasks).toEqual([]);
+    expect(savePlanFileAfterRunSpy).toHaveBeenCalledTimes(1);
+    expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
   test('marks the plan planned when the details gained an implementation guide', async () => {
@@ -416,11 +416,12 @@ describe('handleGenerateCommand', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
     expect(logMessages.some((msg) => msg.includes('tim marked it planned'))).toBe(true);
-    expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
-    const writtenPlan = writePlanToDbSpy.mock.calls[0][0];
-    expect(writtenPlan.planGeneratedAt).toBeDefined();
-    expect(Date.parse(writtenPlan.planGeneratedAt!)).toBeGreaterThanOrEqual(before - 1000);
-    expect(writtenPlan.planGeneratedAt).toBe(new Date(writtenPlan.planGeneratedAt!).toISOString());
+    expect(setPlanFieldAfterRunSpy).toHaveBeenCalledTimes(1);
+    const [planUuid, field, plannedAt] = setPlanFieldAfterRunSpy.mock.calls[0];
+    expect(planUuid).toBe((await readPlanFile(planPath)).uuid);
+    expect(field).toBe('plan_generated_at');
+    expect(Date.parse(plannedAt as string)).toBeGreaterThanOrEqual(before - 1000);
+    expect(plannedAt).toBe(new Date(plannedAt as string).toISOString());
   });
 
   test('does not mark the plan planned when the guide heading was already there', async () => {
@@ -432,7 +433,7 @@ describe('handleGenerateCommand', () => {
 
     const warnMessages = warnSpy.mock.calls.map((args) => String(args[0]));
     expect(warnMessages.some((msg) => msg.includes('was not marked planned'))).toBe(true);
-    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBeUndefined();
+    expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
   test('warns when the plan is not planned after generation', async () => {
@@ -450,7 +451,7 @@ describe('handleGenerateCommand', () => {
       )
     ).toBe(true);
     expect(warnMessages.some((msg) => msg.includes('update-plan-tasks'))).toBe(false);
-    expect(writePlanToDbSpy.mock.calls[0][0].planGeneratedAt).toBeUndefined();
+    expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
   test('logs epic creation when the plan became an epic without the planned flag', async () => {
@@ -597,7 +598,7 @@ describe('handleGenerateCommand', () => {
     await handleGenerateCommand(undefined, { plan: planPath, queue: true }, buildCommand());
 
     expect(setPlanStatusByIdSpy).toHaveBeenCalledWith(111, 'queued', tempDir);
-    expect(writePlanToDbSpy).toHaveBeenCalledTimes(1);
+    expect(savePlanFileAfterRunSpy).toHaveBeenCalledTimes(1);
   });
 
   test('queues a simple plan that is not planned', async () => {
@@ -1114,7 +1115,9 @@ describe('handleGenerateCommand with --next-ready flag', () => {
     runWithHeadlessAdapterIfEnabledSpy.mockImplementation(async (options: any) =>
       options.callback()
     );
-    writePlanToDbSpy.mockResolvedValue({} as any);
+    savePlanFileAfterRunSpy.mockImplementation(
+      async (planId: number) => (await resolvePlanByNumericIdSpy(planId, tempDir)).plan
+    );
     vi.mocked(commitAll).mockResolvedValue(0);
     vi.mocked(getCurrentBranchName).mockResolvedValue('main');
     vi.mocked(getTrunkBranch).mockResolvedValue('main');

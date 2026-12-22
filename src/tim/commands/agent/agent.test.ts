@@ -1888,9 +1888,8 @@ describe('timAgent - whole-plan execution', () => {
 
     expect(testBatchExecutor.executeCalls).toBe(1);
 
-    const plan = await readPlanFile(batchPlanFile);
-    expect(plan.tasks).toEqual([]);
-    expect(plan.status).toBe('needs_attention');
+    const plan = getPlanByPlanId(getDatabase(), 1, 200);
+    expect(plan?.status).toBe('needs_attention');
   });
 
   test.each(['pending', 'needs_attention'] as const)(

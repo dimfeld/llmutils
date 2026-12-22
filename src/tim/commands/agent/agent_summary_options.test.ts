@@ -122,6 +122,13 @@ vi.mock('../../plans.js', () => {
   };
 });
 
+vi.mock('../../plan_run_save.js', () => ({
+  savePlanFileAfterRun: vi.fn(async () =>
+    yaml.parse((await fs.readFile(planFile, 'utf-8')).replace(/^#.*\n/, ''))
+  ),
+  setPlanFieldAfterRun: vi.fn(async () => {}),
+}));
+
 vi.mock('../../prompt_builder.js', () => ({
   buildExecutionPromptWithoutSteps: vi.fn(async () => 'batch-context'),
 }));

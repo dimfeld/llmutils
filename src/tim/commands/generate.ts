@@ -13,13 +13,12 @@ import {
   getChildPlans,
   resolvePlanByNumericId,
   setPlanStatusById,
-  writePlanToDb,
   writePlanFile,
 } from '../plans.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { resolvePlanPathContext } from '../path_resolver.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { readPlanFile } from '../plans.js';
+import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../plan_run_save.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
   buildDescriptionFromPlan,
@@ -205,6 +204,7 @@ export async function handleGenerateCommand(
   let touchedWorkspacePath: string | null = null;
   let roundTripContext: Awaited<ReturnType<typeof prepareWorkspaceRoundTrip>> = null;
   let generationError: unknown;
+  let planSavePending = false;
   let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
 
   await runWithHeadlessAdapterIfEnabled({
@@ -364,6 +364,7 @@ export async function handleGenerateCommand(
         }
 
         // Execute the prompt
+        planSavePending = currentPlanFile !== '';
         await executor.execute(singlePrompt, {
           planId: String(currentPlanId ?? 'generate'),
           planTitle: parsedPlan.title || 'Generate Plan',
@@ -371,19 +372,32 @@ export async function handleGenerateCommand(
           executionMode: 'planning',
         });
 
-        // Report generation result
+        // Commit before the plan save, so that a conflict in the plan does not stop the commit.
+        if (options.commit && !options.queue) {
+          const planTitle = parsedPlan.title || parsedPlan.goal || 'plan';
+          await commitAll(`Add plan: ${planTitle}`, currentBaseDir);
+          log(chalk.green('✓ Committed changes'));
+        }
+
         if (!currentPlanFile) {
           throw new Error('Plan file not materialized');
         }
-        const updatedPlan = await readPlanFile(currentPlanFile);
+        planSavePending = false;
+        const updatedPlan = await savePlanFileAfterRun(currentPlanId, currentBaseDir, { config });
 
+        // Report generation result
         const updatedPlanId = updatedPlan.id ?? currentPlanId;
         if (isPlanPlanned(updatedPlan)) {
           log(chalk.green(`✓ Plan ${updatedPlanId} is planned`));
         } else if (detailsGainedPlanSections(parsedPlan.details, updatedPlan.details)) {
-          // The planner wrote the plan but did not mark it planned. Set the flag on the
-          // plan object so that writePlanToDb below stores it.
-          updatedPlan.planGeneratedAt = new Date().toISOString();
+          // The planner wrote the plan but did not mark it planned.
+          const planUuid = updatedPlan.uuid;
+          if (!planUuid) {
+            throw new Error(`Plan ${updatedPlanId} is missing a UUID`);
+          }
+          await withPlanAutoSync(currentPlanId, currentBaseDir, () =>
+            setPlanFieldAfterRun(planUuid, 'plan_generated_at', new Date().toISOString(), config)
+          );
           log(
             chalk.green(
               `✓ Plan ${updatedPlanId} has new plan details; tim marked it planned because the planner did not`
@@ -398,23 +412,22 @@ export async function handleGenerateCommand(
             )
           );
         }
-
-        if (options.commit && !options.queue) {
-          const planTitle = parsedPlan.title || parsedPlan.goal || 'plan';
-          await commitAll(`Add plan: ${planTitle}`, currentBaseDir);
-          log(chalk.green('✓ Committed changes'));
-        }
-
-        await writePlanToDb(updatedPlan, {
-          cwdForIdentity: currentBaseDir,
-          config,
-        });
       } catch (err) {
         generationError = err;
         error(err);
       } finally {
         await planWatcher?.closeAndFlush();
         planWatcher = undefined;
+
+        // The generation failed, but the planner can have edited the plan file. Save the edits before
+        // the workspace sync deletes the file.
+        if (planSavePending) {
+          try {
+            await savePlanFileAfterRun(currentPlanId, currentBaseDir, { config });
+          } catch (err) {
+            error((err as Error).message);
+          }
+        }
 
         let roundTripError: unknown;
         if (roundTripContext) {

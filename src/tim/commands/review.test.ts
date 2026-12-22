@@ -1,5 +1,5 @@
 import { vi, expect, test, beforeEach, afterEach, describe } from 'vitest';
-import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -30,6 +30,7 @@ import type { ReviewIssue } from '../formatters/review_formatter.js';
 import { planSchema } from '../planSchema.js';
 import type { PlanWithFilename } from '../utils/hierarchy.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile, writePlanToDb } from '../plans.js';
+import { materializePlan, syncMaterializedPlan } from '../plan_materialize.js';
 import * as plansModule from '../plans.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import { insertProofRun } from '../db/proof_run.js';
@@ -5259,7 +5260,7 @@ describe('Autofix functionality', () => {
         expect(metadata.executionMode).toBe('normal');
         expect(metadata.planFilePath).toBe(materializedPlanPath);
         expect(prompt).toContain('Autofix Request');
-        await writePlanFile(materializedPlanPath, {
+        const editedPlan = {
           id: 123,
           title: 'DB-only Autofix Plan',
           goal: 'Verify review/autofix materialization',
@@ -5271,7 +5272,9 @@ describe('Autofix functionality', () => {
               done: true,
             },
           ],
-        });
+        };
+        // A coding agent edits only the file.
+        await writePlanFile(materializedPlanPath, editedPlan, { skipDb: true });
         return 'Autofix completed successfully';
       }),
     };
@@ -5334,6 +5337,130 @@ describe('Autofix functionality', () => {
     const updatedPlan = (await resolvePlanByNumericId(123, testDir)).plan;
     expect(updatedPlan.details).toBe('Updated by autofix');
     expect(updatedPlan.tasks?.[0]?.done).toBe(true);
+  });
+
+  describe('plan changes made elsewhere during the autofix', () => {
+    const savedIssue = {
+      id: 'open-finding',
+      severity: 'major',
+      category: 'bug',
+      content: 'Missing authorization check',
+      file: 'src/auth.ts',
+      line: 12,
+    } as const;
+    const details =
+      'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n\nFourth paragraph.';
+    let planFile: string;
+    let originalXdgDataHome: string | undefined;
+
+    beforeEach(async () => {
+      process.chdir(testDir);
+      originalXdgDataHome = process.env.XDG_DATA_HOME;
+      process.env.XDG_DATA_HOME = join(testDir, 'data');
+      planFile = join(testDir, '.tim', 'plans', '123.plan.md');
+      await writePlanToDb(
+        {
+          id: 123,
+          title: 'Concurrent plan',
+          goal: 'Keep concurrent changes',
+          details,
+          reviewIssues: [savedIssue],
+          tasks: [],
+        },
+        { cwdForIdentity: testDir }
+      );
+      vi.mocked(configLoaderModule.loadEffectiveConfig).mockResolvedValue({
+        defaultExecutor: 'claude-code',
+      } as any);
+    });
+
+    afterEach(() => {
+      if (originalXdgDataHome === undefined) {
+        delete process.env.XDG_DATA_HOME;
+      } else {
+        process.env.XDG_DATA_HOME = originalXdgDataHome;
+      }
+    });
+
+    async function readDbPlan(): Promise<PlanSchema> {
+      return (await resolvePlanByNumericId(123, testDir)).plan;
+    }
+
+    async function runAutofix(
+      resolvedPlanFile: string,
+      userChange: (plan: PlanSchema) => void
+    ): Promise<void> {
+      vi.mocked(contextGatheringModule.gatherPlanContext).mockResolvedValue(
+        createMockPlanContext({
+          resolvedPlanFile,
+          planData: await readDbPlan(),
+          parentChain: [],
+          completedChildren: [],
+          diffResult: {
+            hasChanges: true,
+            changedFiles: ['src/auth.ts'],
+            baseBranch: 'main',
+            diffContent: 'diff content',
+          },
+          incrementalSummary: null,
+          noChangesDetected: false,
+        }) as any
+      );
+      vi.mocked(executorsModule.buildExecutorAndLog).mockReturnValue({
+        execute: vi.fn(async () => {
+          const content = await readFile(planFile, 'utf8');
+          await writeFile(planFile, content.replace('Second paragraph.', 'Agent paragraph.'));
+          const plan = await readDbPlan();
+          userChange(plan);
+          await writePlanToDb(plan, { cwdForIdentity: testDir });
+        }),
+      } as any);
+
+      await handleReviewCommand(
+        123,
+        { issues: true, autofixAll: true },
+        { parent: { opts: () => ({}) } }
+      );
+    }
+
+    test.each([true, false])('stay when the plan file existed before: %s', async (existed) => {
+      if (existed) {
+        await materializePlan(123, testDir);
+      }
+
+      await runAutofix(existed ? planFile : '123', (plan) => {
+        plan.note = 'User note';
+        plan.details = plan.details?.replace('Fourth paragraph.', 'User paragraph.');
+      });
+
+      const plan = await readDbPlan();
+      expect(plan.note).toBe('User note');
+      expect(plan.details).toBe(
+        'First paragraph.\n\nAgent paragraph.\n\nThird paragraph.\n\nUser paragraph.'
+      );
+      expect(plan.reviewIssues ?? []).toEqual([]);
+    });
+
+    test('a conflict fails the review, and the selected findings are still stored', async () => {
+      await expect(
+        runAutofix('123', (plan) => {
+          plan.details = plan.details?.replace('Second paragraph.', 'User paragraph.');
+        })
+      ).rejects.toThrow('The details of plan 123 changed in the same place');
+
+      const plan = await readDbPlan();
+      expect(plan.details).toContain('User paragraph.');
+      expect(plan.reviewIssues ?? []).toEqual([]);
+
+      const copiesDir = join(testDir, 'data', 'tim', 'unsaved-plans');
+      const [copyDir] = await readdir(copiesDir);
+      expect(await readFile(join(copiesDir, copyDir, '123.plan.md'), 'utf8')).toContain(
+        'Agent paragraph.'
+      );
+      // The file and its shadow file agree with the database, so a sync changes nothing.
+      await syncMaterializedPlan(123, testDir);
+      expect((await readDbPlan()).details).toContain('User paragraph.');
+    });
   });
 
   test('autofix flag executes review then autofix when issues found', async () => {

@@ -8,7 +8,9 @@ import { executePostApplyCommand } from '../../actions.js';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.js';
 import { type TimConfig } from '../../configSchema.js';
 import type { Executor, ExecutorOutput } from '../../executors/types.js';
-import { readPlanFile, setPlanStatusById, writePlanFile } from '../../plans.js';
+import type { PlanSchema } from '../../planSchema.js';
+import { setPlanFieldAfterRun } from '../../plan_run_save.js';
+import { readPlanFile, resolvePlanByNumericId, setPlanStatusById } from '../../plans.js';
 import { getAllIncompleteTasks, type IncompleteTaskResult } from '../../plans/find_next.js';
 import { buildExecutionPromptWithoutSteps } from '../../prompt_builder.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../../reference_artifacts.js';
@@ -26,31 +28,36 @@ import {
   type AutomaticProofDecision,
 } from '../../proof/runner.js';
 import { isShuttingDown } from '../../shutdown_state.js';
-import { materializePlan, syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
+import { syncMaterializedPlan, withPlanAutoSync } from '../../plan_materialize.js';
 import { isReopenableCompletedStatus } from '../../plans/plan_state_utils.js';
 
 const FAST_NOOP_BATCH_RETRY_MS = 5 * 60 * 1000;
 const MAX_CONSECUTIVE_FAST_NOOP_BATCH_ITERATIONS = 3;
 const SESSION_LIMIT_MESSAGE = "You've hit your session limit";
 
-async function updatePlanTimestampWithAutoSync(
-  currentPlanFile: string,
-  repoRoot: string,
-  config: TimConfig,
-  update: (plan: Awaited<ReturnType<typeof readPlanFile>>) => void
+/**
+ * Sets the plan status. This first saves the edits of the plan file, and then updates the plan file
+ * and its shadow file from the database.
+ */
+async function setPlanStatusWithAutoSync(
+  planId: number,
+  status: PlanSchema['status'],
+  repoRoot: string
 ): Promise<void> {
-  const initialPlan = await readPlanFile(currentPlanFile);
-  const planId = initialPlan.id;
-  if (typeof planId !== 'number') {
-    update(initialPlan);
-    await writePlanFile(currentPlanFile, initialPlan, { cwdForIdentity: repoRoot, config });
-    return;
-  }
+  await withPlanAutoSync(planId, repoRoot, () => setPlanStatusById(planId, status, repoRoot));
+}
 
+async function setDocsUpdatedAtWithAutoSync(
+  planId: number,
+  repoRoot: string,
+  config: TimConfig
+): Promise<void> {
   await withPlanAutoSync(planId, repoRoot, async () => {
-    const updatedPlan = await readPlanFile(currentPlanFile);
-    update(updatedPlan);
-    await writePlanFile(currentPlanFile, updatedPlan, { cwdForIdentity: repoRoot, config });
+    const { plan } = await resolvePlanByNumericId(planId, repoRoot);
+    if (!plan.uuid) {
+      throw new Error(`Plan ${planId} is missing a UUID`);
+    }
+    await setPlanFieldAfterRun(plan.uuid, 'docs_updated_at', new Date().toISOString(), config);
   });
 }
 
@@ -286,12 +293,8 @@ export async function executeBatchMode(
           isReopenableCompletedStatus(planData.status)) &&
         !isShuttingDown()
       ) {
-        planData.status = 'in_progress';
-        planData.updatedAt = new Date().toISOString();
-        if (isShuttingDown()) {
-          break;
-        }
-        await writePlanFile(currentPlanFile, planData);
+        await setPlanStatusWithAutoSync(planId, 'in_progress', baseDir);
+        planData = await readPlanFile(currentPlanFile);
 
         // If this plan has a parent, mark it as in_progress too
         if (planData.parent && !isShuttingDown()) {
@@ -501,9 +504,7 @@ export async function executeBatchMode(
             iterationChanges: true,
             terminalInput,
           });
-          await updatePlanTimestampWithAutoSync(currentPlanFile, baseDir, config, (plan) => {
-            plan.docsUpdatedAt = new Date().toISOString();
-          });
+          await setDocsUpdatedAtWithAutoSync(planId, baseDir, config);
         } catch (err) {
           error('Failed to update documentation:', err);
           // Don't stop execution for documentation update failures
@@ -553,9 +554,7 @@ export async function executeBatchMode(
               baseDir,
               terminalInput,
             });
-            await updatePlanTimestampWithAutoSync(currentPlanFile, baseDir, config, (plan) => {
-              plan.docsUpdatedAt = new Date().toISOString();
-            });
+            await setDocsUpdatedAtWithAutoSync(planId, baseDir, config);
           } catch (err) {
             error('Failed to update documentation:', err);
             // Don't stop execution for documentation update failures
@@ -681,7 +680,7 @@ export async function executeBatchMode(
                 warn(`Proof generation failed: ${proof.error.message}`);
               }
               if (proofFailuresRemain) {
-                await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
+                await setPlanStatusWithAutoSync(planId, 'needs_review', baseDir);
               }
               if (proof.fixSessions > 0) {
                 updatedPlanData = await readPlanFile(currentPlanFile);
@@ -722,6 +721,10 @@ export async function executeBatchMode(
             message: 'Running final review',
           });
           try {
+            // The review writes its findings to the plan file from the database, so save the edits
+            // of the file first.
+            await syncMaterializedPlan(planId, baseDir);
+
             // blockingIssuesOnlyAppendTasks keeps cosmetic findings from becoming follow-up items
             // that re-enter the iteration loop. It is inert on the non-interactive path, which reaches no
             // append action at all and saves every finding through saveIssues instead; it is
@@ -744,13 +747,12 @@ export async function executeBatchMode(
             if (isNonInteractiveReview && (reviewResult?.issuesSaved ?? 0) > 0) {
               finalReviewSavedIssues = true;
               planStillCompleteAfterReview = false;
-              await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
+              await setPlanStatusWithAutoSync(planId, 'needs_review', baseDir);
             } else if (reviewResult?.tasksAppended && reviewResult.tasksAppended > 0) {
               // If follow-up items were appended, ask if user wants to continue
 
-              // The user may edit the plan during the prompt below, so make sure the DB is up to date here.
-              // The review command handles this properly; this is just a safeguard.
-              await syncMaterializedPlan(planId, baseDir, { skipRematerialize: true });
+              // The user may edit the plan file during the prompt below, so give them the current plan.
+              await syncMaterializedPlan(planId, baseDir);
 
               let shouldContinue = false;
               if (!isShuttingDown()) {
@@ -760,8 +762,8 @@ export async function executeBatchMode(
                 });
               }
 
-              // Rematerialize in case the user edited the plan while the prompt was open.
-              await materializePlan(planId, baseDir);
+              // Save the edits that the user made while the prompt was open.
+              await syncMaterializedPlan(planId, baseDir);
 
               if (shouldContinue) {
                 // Run another iteration that addresses the new follow-up items.
@@ -773,7 +775,7 @@ export async function executeBatchMode(
               // so the plan is no longer complete.
               planStillCompleteAfterReview = false;
               finalReviewFollowUpsRemain = true;
-              await setPlanStatusById(planId, 'in_progress', baseDir, currentPlanFile);
+              await setPlanStatusWithAutoSync(planId, 'in_progress', baseDir);
             }
           } catch (err) {
             warn(`Final review failed: ${err as Error}`);
@@ -783,7 +785,7 @@ export async function executeBatchMode(
 
         if (proofFailuresRemain && !shouldSkipFinalReview) {
           // The review can set a different status, for example when it adds follow-up items.
-          await setPlanStatusById(planId, 'needs_review', baseDir, currentPlanFile);
+          await setPlanStatusWithAutoSync(planId, 'needs_review', baseDir);
         }
 
         if (isShuttingDown()) {
@@ -806,9 +808,7 @@ export async function executeBatchMode(
               baseDir,
               terminalInput,
             });
-            await updatePlanTimestampWithAutoSync(currentPlanFile, baseDir, config, (plan) => {
-              plan.docsUpdatedAt = new Date().toISOString();
-            });
+            await setDocsUpdatedAtWithAutoSync(planId, baseDir, config);
           } catch (err) {
             error('Failed to update documentation:', err);
             // Don't stop execution for documentation update failures

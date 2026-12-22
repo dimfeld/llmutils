@@ -91,6 +91,10 @@ vi.mock('../utils/cleanup_plan_creator.js', () => ({
   createCleanupPlan: vi.fn(),
 }));
 
+vi.mock('../plan_run_save.js', () => ({
+  savePlanFileAfterRun: vi.fn(async () => ({})),
+}));
+
 vi.mock('../plans.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../plans.js')>();
   return {

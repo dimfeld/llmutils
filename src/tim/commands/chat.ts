@@ -3,11 +3,12 @@ import { getGitRoot, remoteBranchExists } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
-import { log, sendStructured, warn } from '../../logging.js';
+import { error, log, sendStructured, warn } from '../../logging.js';
 import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
-import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { resolvePlanByNumericId } from '../plans.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
@@ -19,7 +20,6 @@ import type { SessionToolSet } from '../executors/shared/session_management_tool
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../executors/schemas.js';
 import { buildInteractiveExecutorOptions } from '../executors/shared/interactive_options.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { readPlanFile } from '../plans.js';
 import type { PlanSchema } from '../planSchema.js';
 import { resolveOptionalPromptInput, type PromptResolverDeps } from './prompt_input.js';
 import {
@@ -285,6 +285,7 @@ export async function handleChatCommand(
   let touchedWorkspacePath: string | null = null;
   let roundTripContext: Awaited<ReturnType<typeof prepareWorkspaceRoundTrip>> = null;
   let executionError: unknown;
+  let executorStarted = false;
   let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
   let referenceArtifactPaths: string[] = [];
 
@@ -487,6 +488,7 @@ export async function handleChatCommand(
           });
         }
 
+        executorStarted = true;
         await executor.execute(promptForExecution, {
           planId: currentPlanData?.id ? String(currentPlanData.id) : 'chat',
           planTitle: currentPlanData?.title || 'Chat Session',
@@ -494,14 +496,6 @@ export async function handleChatCommand(
           executionMode: 'bare',
           interactiveSession: true,
         });
-
-        if (currentPlanFile) {
-          const updatedPlan = await readPlanFile(currentPlanFile);
-          await writePlanToDb(updatedPlan, {
-            cwdForIdentity: currentBaseDir,
-            config,
-          });
-        }
 
         if (options.commit) {
           await commitAll('workspace chat session', currentBaseDir);
@@ -512,6 +506,16 @@ export async function handleChatCommand(
         stopTitleGeneration?.();
         await planWatcher?.closeAndFlush();
         planWatcher = undefined;
+
+        // Save the plan file before the workspace sync deletes it, also when the executor failed.
+        let planSaveError: unknown;
+        if (executorStarted && currentPlanFile && currentPlanData) {
+          try {
+            await savePlanFileAfterRun(currentPlanData.id, currentBaseDir, { config });
+          } catch (err) {
+            planSaveError = err;
+          }
+        }
 
         let roundTripError: unknown;
         // Post-sync always runs when workspace roundtrip is active (matching generate/agent).
@@ -537,10 +541,20 @@ export async function handleChatCommand(
         }
 
         if (executionError) {
+          if (planSaveError) {
+            error((planSaveError as Error).message);
+          }
           if (roundTripError) {
             warn(`Workspace sync failed after chat error: ${roundTripError as Error}`);
           }
           throw executionError;
+        }
+
+        if (planSaveError) {
+          if (roundTripError) {
+            warn(`Workspace sync failed after plan save error: ${roundTripError as Error}`);
+          }
+          throw planSaveError;
         }
 
         if (roundTripError) {

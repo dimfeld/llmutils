@@ -19,7 +19,7 @@ import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '../../con
 import { getDefaultConfig, type TimConfig } from '../../configSchema.js';
 import { getDatabase } from '../../db/database.js';
 import { getPlanByUuid } from '../../db/plan.js';
-import { retryOnSqliteBusy } from '../../db/sqlite_retry.js';
+import { SyncWriteConflictError } from '../../sync/errors.js';
 import { getProjectUuidForId, writePlanSetScalar } from '../../sync/write_router.js';
 import { getCombinedTitleFromSummary } from '../../display_utils.js';
 import {
@@ -31,7 +31,9 @@ import type { ClaudeCodeReasoningEffort, CodexReasoningLevel } from '../../execu
 import type { Executor, ExecutorCommonOptions } from '../../executors/types.js';
 import { DEFAULT_ORCHESTRATOR_INSTRUCTION_MODE } from '../../executors/shared/orchestrator_instruction_mode.js';
 import type { PlanSchema } from '../../planSchema.js';
-import { readPlanFile, resolvePlanByNumericId, writePlanToDb, writePlanFile } from '../../plans.js';
+import { materializePlan } from '../../plan_materialize.js';
+import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../../plan_run_save.js';
+import { readPlanFile, resolvePlanByNumericId } from '../../plans.js';
 import {
   getCompletionStatus,
   isWorkComplete,
@@ -403,6 +405,7 @@ export async function timAgent(
   let unregisterAgentMessagingCleanup: (() => void) | undefined;
   let collaborativeAgentSession: CollaborativeAgentSession | undefined;
   let agentMessagingShutdownError: Error | undefined;
+  let planSaveError: Error | undefined;
 
   try {
     // Enable deferred signal exit so lifecycle shutdown can run asynchronously
@@ -732,8 +735,8 @@ export async function timAgent(
     }
   } catch (err) {
     hadExecutionFailure = true;
+    // Thrown after the cleanup below.
     executionError = err instanceof Error ? err : new Error(String(err));
-    throw err;
   } finally {
     await planWatcher?.closeAndFlush();
     planWatcher = undefined;
@@ -760,32 +763,28 @@ export async function timAgent(
     let workspaceSyncError: Error | undefined;
     if (currentPlanFile && !isShuttingDown()) {
       try {
-        const updatedPlan = await readPlanFile(currentPlanFile);
-        // Preserve the branch recorded earlier — the plan file may not have it
-        // if the branch was recorded after materialization on the first agent run.
-        if (!updatedPlan.branch && recordedBranch) {
-          updatedPlan.branch = recordedBranch;
-        }
-        if (hadExecutionFailure && !isWorkComplete(updatedPlan) && !isPlanComplete(updatedPlan)) {
-          updatedPlan.status = 'needs_attention';
-          updatedPlan.updatedAt = new Date().toISOString();
-          await writePlanFile(currentPlanFile, updatedPlan, { skipDb: true });
-        }
-        lastKnownPlan = updatedPlan;
-        await retryOnSqliteBusy(
-          () =>
-            writePlanToDb(updatedPlan, {
-              cwdForIdentity: currentBaseDir,
-              config,
-            }),
-          { label: 'post-execution plan sync' }
-        );
+        lastKnownPlan = await savePlanFileAfterRun(planId, currentBaseDir, { config });
       } catch (err) {
-        const syncError = err instanceof Error ? err : new Error(String(err));
-        if (!executionError) {
-          executionError = syncError;
+        planSaveError = err instanceof Error ? err : new Error(String(err));
+        if (hadExecutionFailure && !isSamePlanConflict(executionError, planSaveError)) {
+          error(planSaveError.message);
         } else {
-          warn(`Plan sync failed after execution error: ${syncError}`);
+          // An error that is replaced here must still be visible. The conflict of the run is not:
+          // it is the same conflict, and its message names files that the workspace sync deletes.
+          if (!hadExecutionFailure && executionError) {
+            error(`Agent messaging shutdown failed: ${executionError}`);
+          }
+          executionError = planSaveError;
+        }
+      }
+
+      if (hadExecutionFailure) {
+        try {
+          lastKnownPlan = await markPlanNeedsAttention(planId, currentBaseDir, config, {
+            updatePlanFile: !planSaveError,
+          });
+        } catch (err) {
+          warn(`Failed to set the plan status after the execution error: ${err as Error}`);
         }
       }
     }
@@ -1002,14 +1001,13 @@ export async function timAgent(
       warn(`Failed to send notification: ${err as Error}`);
     }
 
-    if (!hadExecutionFailure && workspaceSyncError) {
-      postExecutionError = workspaceSyncError;
-    }
-    if (!hadExecutionFailure && !postExecutionError && lifecycleShutdownError) {
-      postExecutionError = lifecycleShutdownError;
-    }
-    if (!hadExecutionFailure && !postExecutionError && agentMessagingShutdownError) {
-      postExecutionError = agentMessagingShutdownError;
+    if (!hadExecutionFailure) {
+      postExecutionError =
+        planSaveError ??
+        workspaceSyncError ??
+        postExecutionError ??
+        lifecycleShutdownError ??
+        agentMessagingShutdownError;
     }
 
     // Disable deferred exit — no more async cleanup to do
@@ -1020,9 +1018,41 @@ export async function timAgent(
     }
   }
 
-  if (postExecutionError) {
-    throw postExecutionError;
+  const failure = hadExecutionFailure ? executionError : postExecutionError;
+  if (failure) {
+    throw failure;
   }
+}
+
+/**
+ * Sets `needs_attention` after a failed run, unless the plan is complete, cancelled, or deferred.
+ * This uses the status in the database, because the user can change it during the run.
+ */
+async function markPlanNeedsAttention(
+  planId: number,
+  repoRoot: string,
+  config: TimConfig,
+  options: { updatePlanFile: boolean }
+): Promise<PlanSchema> {
+  const { plan } = await resolvePlanByNumericId(planId, repoRoot);
+  if (isWorkComplete(plan) || isPlanComplete(plan) || !plan.uuid) {
+    return plan;
+  }
+
+  await setPlanFieldAfterRun(plan.uuid, 'status', 'needs_attention', config);
+  if (options.updatePlanFile) {
+    await materializePlan(planId, repoRoot);
+  }
+  return (await resolvePlanByNumericId(planId, repoRoot)).plan;
+}
+
+/** Checks if the run stopped because of the same conflict that then stopped the final plan save. */
+function isSamePlanConflict(executionError: Error | undefined, planSaveError: Error): boolean {
+  return (
+    executionError instanceof SyncWriteConflictError &&
+    planSaveError.cause instanceof SyncWriteConflictError &&
+    executionError.targetKey === planSaveError.cause.targetKey
+  );
 }
 
 /**

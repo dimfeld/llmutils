@@ -28,6 +28,7 @@ vi.mock('../../common/process.js', () => ({
 }));
 
 vi.mock('../../logging.js', () => ({
+  error: vi.fn(),
   log: vi.fn(),
   sendStructured: vi.fn(),
   warn: vi.fn(),
@@ -48,9 +49,12 @@ vi.mock('../plans.js', async (importOriginal) => {
     ...actual,
     readPlanFile: vi.fn(),
     resolvePlanByNumericId: vi.fn(),
-    writePlanToDb: vi.fn(),
   };
 });
+
+vi.mock('../plan_run_save.js', () => ({
+  savePlanFileAfterRun: vi.fn(async () => ({})),
+}));
 
 vi.mock('../db/database.js', () => ({
   getDatabase: vi.fn(),
@@ -106,7 +110,8 @@ import {
   runPreExecutionWorkspaceSync,
   runPostExecutionWorkspaceSync,
 } from '../workspace/workspace_roundtrip.js';
-import { readPlanFile, resolvePlanByNumericId, writePlanToDb } from '../plans.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { readPlanFile, resolvePlanByNumericId } from '../plans.js';
 import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
 import {
   getWorkspaceInfoByPath,
@@ -181,7 +186,6 @@ describe('handleChatCommand', () => {
       projectId: 1,
     } as any);
     vi.mocked(warnFn).mockReturnValue(undefined);
-    vi.mocked(writePlanToDb).mockResolvedValue({} as any);
     watchPlanFileSpy.mockReturnValue({ close: vi.fn(), closeAndFlush: vi.fn() });
 
     Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
@@ -598,12 +602,10 @@ describe('handleChatCommand', () => {
       planTitle: 'Combined test plan',
       issueUrls: ['https://example.com/issues/42'],
     });
-    expect(vi.mocked(writePlanToDb)).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 123 }),
-      expect.objectContaining({
-        cwdForIdentity: '/repo-root/workspaces/task-123',
-        config: expect.any(Object),
-      })
+    expect(vi.mocked(savePlanFileAfterRun)).toHaveBeenCalledWith(
+      123,
+      '/repo-root/workspaces/task-123',
+      { config: expect.any(Object) }
     );
   });
 

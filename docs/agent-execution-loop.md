@@ -51,6 +51,12 @@ The final review appends only blocking findings to the plan as follow-up items. 
 
 `tim mark-complete` runs the parent cascade before the final review. If the final review then adds follow-up items, the parent can already be marked complete.
 
+## End of the run
+
+After the loop, also when the run failed, tim merges the edits of the plan file into the database. Changes that were made elsewhere during the run stay. If this save fails, the command fails and no pull request steps run, but the workspace sync still runs. See [Conflicts At The End Of A Run](plan-operations-guide.md#conflicts-at-the-end-of-a-run).
+
+After a failed run, tim sets the plan to `needs_attention`. It uses the status in the database, so it does not replace a completion status, or a `deferred` or `cancelled` that the user set during the run.
+
 ## Squash-rebase
 
 With `developmentWorkflow: squash-rebase`, the branch is squashed and rebased only when the plan ends in `done` or `needs_review` and has no open follow-up items.

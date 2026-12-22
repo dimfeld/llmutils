@@ -77,23 +77,19 @@ vi.mock('../../plans.js', () => {
       const yaml = await import('yaml');
       return yaml.default.parse(content.replace(/^#.*\n/, ''));
     }),
-    setPlanStatusById: vi.fn(
-      async (_planId: number, status: string, _repoRoot: string, filePath?: string | null) => {
-        if (!filePath) {
-          throw new Error('Expected file path');
-        }
-        const { readFile } = await import('node:fs/promises');
-        const content = await readFile(filePath, 'utf8');
-        const yaml = await import('yaml');
-        const data = yaml.default.parse(content.replace(/^#.*\n/, ''));
-        data.status = status;
-        data.updatedAt = new Date().toISOString();
-        const schemaComment =
-          '# yaml-language-server: $schema=https://raw.githubusercontent.com/dimfeld/llmutils/main/schema/tim-plan-schema.json\n';
-        const { writeFile } = await import('node:fs/promises');
-        await writeFile(filePath, schemaComment + yaml.default.stringify(data));
-      }
-    ),
+    setPlanStatusById: vi.fn(async (_planId: number, status: string) => {
+      const filePath = planFile;
+      const { readFile } = await import('node:fs/promises');
+      const content = await readFile(filePath, 'utf8');
+      const yaml = await import('yaml');
+      const data = yaml.default.parse(content.replace(/^#.*\n/, ''));
+      data.status = status;
+      data.updatedAt = new Date().toISOString();
+      const schemaComment =
+        '# yaml-language-server: $schema=https://raw.githubusercontent.com/dimfeld/llmutils/main/schema/tim-plan-schema.json\n';
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(filePath, schemaComment + yaml.default.stringify(data));
+    }),
     writePlanFile: vi.fn(async (filePath: string, data: any) => {
       const schemaComment =
         '# yaml-language-server: $schema=https://raw.githubusercontent.com/dimfeld/llmutils/main/schema/tim-plan-schema.json\n';

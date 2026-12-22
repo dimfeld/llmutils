@@ -13,7 +13,8 @@ import {
 } from '../../common/git.js';
 import { stripReviewFeedbackPrompt } from '../../common/github/review_feedback.js';
 import { promptCheckbox, promptSelect } from '../../common/input.js';
-import { readPlanFile, resolvePlanByNumericId, writePlanFile, writePlanToDb } from '../plans.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
+import { readPlanFile, resolvePlanByNumericId, writePlanFile } from '../plans.js';
 import { log, warn, runWithLogger, sendStructured } from '../../logging.js';
 import { getLoggerAdapter, type LoggerAdapter } from '../../logging/adapter.js';
 import type { StructuredMessage } from '../../logging/structured_messages.js';
@@ -1879,6 +1880,11 @@ export async function persistReviewIssueDisposition(
 
   if (planChanged) {
     await writePlanFile(planPath, latestPlan, { cwdForIdentity: repoRoot });
+    if (planPath === getMaterializedPlanPath(repoRoot, planId)) {
+      // Update the shadow file too. Otherwise the next sync sends these changes again as edits of
+      // the file, and it fails for a task that is already in the database.
+      await materializePlan(planId, repoRoot);
+    }
   }
 
   return { appendedTaskCount, issuesSavedCount, issuesResolvedCount };
@@ -1891,8 +1897,8 @@ async function handleReviewIssueActions(params: {
   planData: PlanSchema;
   diffResult: DiffResult;
   planRefForWrite: number;
-  planFileForWrite: string;
   executionPlanFile: string;
+  repoRoot: string;
   options: ReviewCommandOptions;
   isInteractiveEnv: boolean;
   isPrintMode: boolean;
@@ -1908,8 +1914,8 @@ async function handleReviewIssueActions(params: {
     planData,
     diffResult,
     planRefForWrite,
-    planFileForWrite,
     executionPlanFile,
+    repoRoot,
     options,
     isInteractiveEnv,
     isPrintMode,
@@ -2119,6 +2125,7 @@ async function handleReviewIssueActions(params: {
     );
   }
 
+  let planSaveError: unknown;
   if (performAutofix && !isPrintMode) {
     sendStructured({
       type: 'workflow_progress',
@@ -2141,18 +2148,13 @@ async function handleReviewIssueActions(params: {
       captureOutput: 'none',
       executionMode: 'normal',
     });
-    const materializedPlanPath =
-      planData.id != null
-        ? getMaterializedPlanPath(sharedExecutorOptions.baseDir, planData.id)
-        : null;
-    const shouldSyncEditedPlan =
-      executionPlanFile !== planFileForWrite || executionPlanFile === materializedPlanPath;
-    if (shouldSyncEditedPlan) {
-      const updatedPlan = await readPlanFile(executionPlanFile);
-      await writePlanToDb(updatedPlan, {
-        cwdForIdentity: sharedExecutorOptions.baseDir,
-        config,
-      });
+    try {
+      await savePlanFileAfterRun(planRefForWrite, repoRoot, { config });
+    } catch (err) {
+      // Store the findings first, and then throw this error. The edits are in the copy, so the plan
+      // file and its shadow file can agree with the database again.
+      planSaveError = err;
+      await materializePlan(planRefForWrite, repoRoot);
     }
 
     log(chalk.green('Autofix execution completed successfully!'));
@@ -2273,6 +2275,10 @@ async function handleReviewIssueActions(params: {
         `Marked ${persistenceResult.issuesResolvedCount} saved review issue${persistenceResult.issuesResolvedCount === 1 ? '' : 's'} resolved.`
       )
     );
+  }
+
+  if (planSaveError) {
+    throw planSaveError;
   }
 
   return {
@@ -2821,8 +2827,8 @@ export async function handleReviewCommand(
           planData,
           diffResult,
           planRefForWrite: contextPlanId,
-          planFileForWrite: contextPlanFile,
           executionPlanFile: executablePlanFile,
+          repoRoot,
           options,
           isInteractiveEnv,
           isPrintMode,
@@ -3076,8 +3082,8 @@ export async function handleReviewCommand(
             planData,
             diffResult,
             planRefForWrite: contextPlanId,
-            planFileForWrite: contextPlanFile,
             executionPlanFile: executablePlanFile,
+            repoRoot,
             options,
             isInteractiveEnv,
             isPrintMode,

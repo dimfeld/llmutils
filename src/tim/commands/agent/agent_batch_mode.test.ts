@@ -248,21 +248,19 @@ vi.mock('../../plans.js', () => {
     setPlanStatus: vi.fn(async (filePath: string, status: string) => {
       await setPlanStatusSpy(filePath, status);
     }),
-    setPlanStatusById: vi.fn(
-      async (_planId: number, status: string, _repoRoot: string, filePath?: string | null) => {
-        if (!filePath) {
-          throw new Error('Expected file path for setPlanStatusById test mock');
-        }
-        await setPlanStatusSpy(filePath, status);
-      }
-    ),
+    setPlanStatusById: vi.fn(async (_planId: number, status: string) => {
+      await setPlanStatusSpy(planFile, status);
+    }),
     generatePlanFileContent: vi.fn(() => ''),
     resolvePlanByNumericId: vi.fn(async () => {
       const { readFile } = await import('node:fs/promises');
       const yaml = await import('yaml');
       const content = await readFile(planFile, 'utf-8');
       return {
-        plan: yaml.default.parse(content.replace(/^#.*\n/, '')),
+        plan: {
+          uuid: 'b4e6a1a8-6f0c-4c1e-9d52-0b6f6f3c7a10',
+          ...yaml.default.parse(content.replace(/^#.*\n/, '')),
+        },
         planPath: planFile,
       };
     }),
@@ -283,6 +281,20 @@ vi.mock('../../plans.js', () => {
     isPlanReady: vi.fn(() => true),
     collectDependenciesInOrder: vi.fn(async () => []),
     generateSuggestedFilename: vi.fn(async () => 'plan.yml'),
+  };
+});
+
+// The database write of one field, applied to the plan file that these tests read.
+vi.mock('../../plan_run_save.js', () => {
+  const readPlan = async (): Promise<any> =>
+    yaml.parse((await fs.readFile(planFile, 'utf-8')).replace(/^#.*\n/, ''));
+  return {
+    savePlanFileAfterRun: vi.fn(readPlan),
+    setPlanFieldAfterRun: vi.fn(async (_uuid: string, field: string, value: unknown) => {
+      const plan = await readPlan();
+      plan[field === 'docs_updated_at' ? 'docsUpdatedAt' : field] = value;
+      await fs.writeFile(planFile, yaml.stringify(plan));
+    }),
   };
 });
 
