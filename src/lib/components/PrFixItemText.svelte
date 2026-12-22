@@ -5,10 +5,13 @@
 
   let {
     item,
+    number,
     showOptions = true,
     source,
   }: {
     item: PrFixItemSummary;
+    /** The number that the user can use to refer to the item. */
+    number?: number;
     /** Show the options and the recommendation. They are not useful after the decision. */
     showOptions?: boolean;
     /** More information for the line with the location and the author. */
@@ -20,7 +23,10 @@
 
 <div class="space-y-1 text-sm">
   <div class="flex items-baseline justify-between gap-2">
-    <p class="min-w-0 font-medium break-words text-foreground">{item.title}</p>
+    <p class="min-w-0 font-medium break-words text-foreground">
+      {#if number !== undefined}{number}.{/if}
+      {item.title}
+    </p>
     <a
       href={item.sourceUrl}
       target="_blank"

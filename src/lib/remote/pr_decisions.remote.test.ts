@@ -181,8 +181,12 @@ describe('PR decision remote functions', () => {
   });
 
   describe('startPrDecide', () => {
-    const start = (prNumber: number, message?: string): ReturnType<typeof startPrDecide> =>
-      invokeCommand(startPrDecide, { projectId, prNumber, message }) as ReturnType<
+    const start = (
+      prNumber: number,
+      message?: string,
+      itemIds?: number[]
+    ): ReturnType<typeof startPrDecide> =>
+      invokeCommand(startPrDecide, { projectId, prNumber, message, itemIds }) as ReturnType<
         typeof startPrDecide
       >;
 
@@ -193,6 +197,7 @@ describe('PR decision remote functions', () => {
       expect(spawnPrDecideProcess).toHaveBeenCalledWith(
         fixturePrUrl(2),
         '/tmp/primary-workspace',
+        undefined,
         undefined
       );
 
@@ -203,17 +208,19 @@ describe('PR decision remote functions', () => {
     test('gives the text of the user to the command, but not an empty text', async () => {
       addStack();
       addDecision(1);
-      await start(1, '  Use 3\n');
+      await start(1, '  Use 3\n', [12, 7]);
       expect(spawnPrDecideProcess).toHaveBeenLastCalledWith(
         fixturePrUrl(1),
         '/tmp/primary-workspace',
-        'Use 3'
+        'Use 3',
+        [12, 7]
       );
       resetLaunchLockState();
       await start(1, '  ');
       expect(spawnPrDecideProcess).toHaveBeenLastCalledWith(
         fixturePrUrl(1),
         '/tmp/primary-workspace',
+        undefined,
         undefined
       );
     });

@@ -42,8 +42,10 @@ export const startPrDecide = command(
     prNumber: z.number().int().positive(),
     /** Decisions or instructions of the user for the session. */
     message: z.string().trim().max(PR_DECIDE_MESSAGE_MAX_LENGTH).optional(),
+    /** The items in the order of the dialog. The numbers in `message` refer to this order. */
+    itemIds: z.array(z.number().int().positive()).max(1000).optional(),
   }),
-  async ({ projectId, prNumber, message }): Promise<PrTimCommandLaunchResult> => {
+  async ({ projectId, prNumber, message, itemIds }): Promise<PrTimCommandLaunchResult> => {
     const { db } = await getServerContext();
     const status = getPrStatusByProjectAndNumber(db, projectId, prNumber)?.status;
     if (!status) {
@@ -61,7 +63,7 @@ export const startPrDecide = command(
       return { status: 'already_running', connectionId: activity.connectionId };
     }
     return launchPrTimCommand('pr-decide', projectId, prNumber, (prUrl, cwd) =>
-      spawnPrDecideProcess(prUrl, cwd, message || undefined)
+      spawnPrDecideProcess(prUrl, cwd, message || undefined, itemIds)
     );
   }
 );

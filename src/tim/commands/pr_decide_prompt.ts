@@ -5,6 +5,7 @@ import {
   type PrFixItem,
 } from '../db/pr_fix_item.js';
 import type { PrReviewThreadDetail, PrStatusRow } from '../db/pr_status.js';
+import { numberDecisions } from '../shepherd_bot/decision_numbers.js';
 import { countDecisions, type PrDecisionsEntry } from '../shepherd_bot/decisions.js';
 import type { StackedBranch } from '../shepherd_bot/stack.js';
 import { formatNullableLine, indentBlock } from './pr.js';
@@ -36,6 +37,11 @@ export interface PrDecidePromptInput {
   usingJj: boolean;
   /** The text that the user gave at the start of the session. */
   userMessage?: string;
+  /**
+   * The database IDs of the items in the order that the user saw. The numbers in the message of the
+   * user refer to this order.
+   */
+  itemIds?: readonly number[];
 }
 
 /** The PRs from the root to the selected PR as branches, each after its base branch. */
@@ -53,6 +59,10 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
   const selected = path[path.length - 1].pr.status;
   const pathBranches = getPathBranches(path);
   const allBranches = [...pathBranches, ...otherBranches];
+  const numbers = numberDecisions(
+    input.itemIds ?? [],
+    path.flatMap(({ decisions }) => decisions.map(({ item }) => item.id))
+  );
 
   return [
     '# Decide the Open Review Items of a Pull Request Stack',
@@ -82,14 +92,16 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     '',
     '## Open Items',
     '',
-    'The items are grouped by the PR where the change must go, from the bottom of the stack to the top. The options and the recommendation are from the earlier session.',
+    'The items are grouped by the PR where the change must go, from the bottom of the stack to the top. The options and the recommendation are from the earlier session. The number in the heading of an item identifies that item for the whole session. The user can use these numbers. A number that is missing belongs to an item that is closed now.',
     '',
     ...path
       .filter(({ decisions }) => decisions.length > 0)
       .flatMap(({ pr, decisions }) => [
         `### ${formatPr(pr.status)}, branch \`${pr.status.head_branch}\``,
         '',
-        ...decisions.flatMap((decision) => formatDecision(decision, pr.status, input.threads)),
+        ...decisions.flatMap((decision) =>
+          formatDecision(decision, numbers.get(decision.item.id), pr.status, input.threads)
+        ),
       ]),
     ...(userMessage ? buildUserMessageSection(userMessage) : []),
     '## Examine the Items',
@@ -106,7 +118,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     'Write one report for all items, in the same order as above. Do not ask about the items one at a time.',
     '',
     ...buildNeedsDecisionReport('[`<fix branch>`] <short title>'),
-    'Number the items from 1 for the whole report, not for each PR. When the feedback is on a different PR than the fix branch, name that PR too.',
+    'Use the item numbers from "Open Items". Do not number the items again, also when the report does not include all of them. When the feedback is on a different PR than the fix branch, name that PR too.',
     '',
     'At the end of the report, tell the user that they can reply "lgtm" to accept all of your recommendations, or give an answer for each item by its number. Then stop and wait for the answer.',
     '',
@@ -160,6 +172,7 @@ function buildUserMessageSection(userMessage: string): string[] {
     '',
     'An answer in this message is a decision of the user. This changes the steps below:',
     '',
+    '- The numbers in this message are the item numbers from "Open Items". For example, "2. do option A" selects option A for item 2. When the message gives an answer for a number that is not in the list, that item is closed now. Do not use the answer for a different item. Tell the user about it.',
     '- When the message decides all items, do not write the report and do not wait. Examine the items, and then apply the decisions. A message such as "lgtm" accepts the recommendations above.',
     '- When the message decides only some of the items, write the report for the other items only, and wait for those decisions. List the items that the message decides, with the decision that you understood.',
     '- When it is not clear which item an answer is for, or when the code shows that a decision is not correct or not possible now, include that item in the report and say why.',
@@ -185,12 +198,13 @@ function formatAuthor(item: PrFixItem): string {
 
 function formatDecision(
   { item, duplicates }: PrFixDecision,
+  number: number | undefined,
   fixPr: PrStatusRow,
   threads: ReadonlyMap<string, PrReviewThreadDetail>
 ): string[] {
   const location = item.path && (item.line ? `${item.path}:${item.line}` : item.path);
   const lines = [
-    `#### ${item.title}`,
+    `#### ${number}. ${item.title}`,
     '',
     formatNullableLine('Fix PR', fixPr.pr_url),
     formatNullableLine('Fix branch', `\`${fixPr.head_branch}\``),
@@ -208,7 +222,7 @@ function formatDecision(
         : `${item.pr_url} (different from the fix PR; reply, resolve, and record there)`
     ),
     formatNullableLine('Source key', item.source_key),
-    formatNullableLine('Item number', item.item_number),
+    formatNullableLine('Record item number', item.item_number),
     formatThreadId(item),
     formatAuthor(item),
     formatNullableLine('Location', location),
@@ -290,7 +304,7 @@ function buildRecordInstructions(targets: readonly PrFixRecordTarget[]): string[
     JSON.stringify(RECORD_FILE_EXAMPLE, null, 2),
     '```',
     '',
-    '- `sourceKey` and `itemNumber`: copy them from the item above. They are not the numbers in your report.',
+    '- `sourceKey` and `itemNumber`: copy the source key and the record item number from the item above. The record item number is not the number in the heading of the item.',
     '- `outcome`: `fixed` when you changed the code, or `declined` when you changed nothing. Do not use other values.',
     '- `action`: what you changed, or the reason for no change. It is always necessary.',
     '- `behaviorChange`: `true` for a fix that changes what the code does at runtime.',

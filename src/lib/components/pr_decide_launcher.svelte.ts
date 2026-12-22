@@ -4,8 +4,9 @@ import { startPrDecide } from '$lib/remote/pr_decisions.remote.js';
 import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
 import { useSessionManager } from '$lib/stores/session_state.svelte.js';
 import type { SessionData } from '$lib/types/session.js';
-import { findActiveStackSession } from '$lib/utils/pr_decide_target.js';
+import { findActiveStackSession, getDecideScope } from '$lib/utils/pr_decide_target.js';
 import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+import { numberDecisions } from '$tim/shepherd_bot/decision_numbers.js';
 
 /** After this time without a session, the user can try again. */
 const LAUNCH_TIMEOUT_MS = 30_000;
@@ -22,6 +23,13 @@ export class PrDecideLauncher {
   dialogOpen = $state(false);
   /** The PR of the dialog. It stays set while the dialog closes. */
   target = $state.raw<PrDecisionsSummary | null>(null);
+  /**
+   * The items that the dialog shows. They do not change while the dialog is open, so that the
+   * numbers in the text stay correct.
+   */
+  scope = $state.raw<PrDecisionsSummary[]>([]);
+  /** The number of each item in the dialog, by item ID. */
+  itemNumbers = $state.raw<ReadonlyMap<number, number>>(new Map());
   /** The text for the session. It stays when the start fails, or when the user closes the dialog. */
   text = $state('');
   launch = $state.raw<{ prUrl: string; started: boolean } | null>(null);
@@ -78,9 +86,16 @@ export class PrDecideLauncher {
   }
 
   openDialog(pr: PrDecisionsSummary): void {
-    if (this.disabled) return;
+    const stack = this.#getStack();
+    if (this.disabled || !stack) return;
     if (this.target?.prUrl !== pr.prUrl) this.text = '';
     this.target = pr;
+    this.scope = getDecideScope(stack, pr);
+    // A text that stayed from before can contain numbers, so those items must keep their numbers.
+    this.itemNumbers = numberDecisions(
+      this.text.trim() ? [...this.itemNumbers.keys()] : [],
+      this.scope.flatMap((entry) => entry.decisions.map((decision) => decision.id))
+    );
     this.#clearMessage();
     this.dialogOpen = true;
   }
@@ -90,13 +105,15 @@ export class PrDecideLauncher {
     const stack = this.#getStack();
     const pr = this.target;
     if (!stack || !pr || !this.dialogOpen || this.disabled) return;
+    const message = this.text.trim() || undefined;
     this.#clearMessage();
     this.launch = { prUrl: pr.prUrl, started: false };
     try {
       const result = await startPrDecide({
         projectId: stack.projectId,
         prNumber: pr.prNumber,
-        message: this.text.trim() || undefined,
+        message,
+        itemIds: message ? [...this.itemNumbers.keys()] : undefined,
       });
       if (result.status === 'already_running') {
         this.#clearLaunch();

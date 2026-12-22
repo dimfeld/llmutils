@@ -976,7 +976,12 @@ describe('lib/server/plan_actions', () => {
     const spawnSpy = vi.spyOn(Bun, 'spawn').mockReturnValue(proc as never);
 
     const prUrl = 'https://github.com/owner/repo/pull/5';
-    const resultPromise = spawnPrDecideProcess(prUrl, '/tmp/primary-workspace', '- 1: A\n- 2: B');
+    const resultPromise = spawnPrDecideProcess(
+      prUrl,
+      '/tmp/primary-workspace',
+      '- 1: A\n- 2: B',
+      [12, 7]
+    );
     await vi.advanceTimersByTimeAsync(2000);
     await resultPromise;
 
@@ -986,6 +991,7 @@ describe('lib/server/plan_actions', () => {
       'decide',
       prUrl,
       '--message=- 1: A\n- 2: B',
+      '--item-ids=12,7',
       '--auto-workspace',
       '--no-terminal-input',
     ]);

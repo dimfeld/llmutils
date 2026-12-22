@@ -389,7 +389,9 @@ export async function spawnCiFixForPrProcess(
 export async function spawnPrDecideProcess(
   prUrl: string,
   cwd: string,
-  message?: string
+  message?: string,
+  /** The items in the order that the user saw. The numbers in `message` refer to this order. */
+  itemIds: readonly number[] = []
 ): Promise<SpawnTargetProcessResult> {
   return spawnTimProcess(
     describeTarget('pr', prUrl),
@@ -400,6 +402,7 @@ export async function spawnPrDecideProcess(
       prUrl,
       // One argument, so that a text that starts with a dash is not read as an option.
       ...(message ? [`--message=${message}`] : []),
+      ...(message && itemIds.length > 0 ? [`--item-ids=${itemIds.join(',')}`] : []),
       '--auto-workspace',
       '--no-terminal-input',
     ],

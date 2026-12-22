@@ -72,6 +72,8 @@ export interface PrDecideCommandOptions {
   effort?: string;
   /** What the user already decided, or other instructions for the session. */
   message?: string;
+  /** The database IDs of the items in the order that the user saw, for the numbers in `message`. */
+  itemIds?: number[];
   autoWorkspace?: boolean;
   workspace?: string;
   newWorkspace?: boolean;
@@ -381,6 +383,7 @@ async function executePrDecideCommand({
       })),
       usingJj,
       userMessage: options.message?.trim() || undefined,
+      itemIds: options.itemIds,
     });
     await executor.execute(prompt, {
       planId: `pr-${pr.number}-decide`,

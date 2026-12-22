@@ -4,7 +4,6 @@
   import type { StackDecisionsSummary } from '$lib/server/pr_decisions.js';
   import {
     getDecideDescription,
-    getDecideScope,
     PR_DECIDE_MESSAGE_MAX_LENGTH,
   } from '$lib/utils/pr_decide_target.js';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
@@ -20,7 +19,6 @@
   } = $props();
 
   let textRef = $state<HTMLTextAreaElement | null>(null);
-  let scope = $derived(launcher.target ? getDecideScope(stack, launcher.target) : []);
   let starting = $derived(launcher.launch !== null);
   let sessionId = $derived(launcher.activeSession?.connectionId ?? launcher.blockingConnectionId);
 
@@ -50,7 +48,7 @@
     </Dialog.Header>
 
     <div class="min-h-0 space-y-3 overflow-y-auto">
-      {#each scope as pr (pr.prUrl)}
+      {#each launcher.scope as pr (pr.prUrl)}
         <section aria-label={`PR #${pr.prNumber}`} class="space-y-2">
           <h3 class="truncate text-xs text-muted-foreground">
             #{pr.prNumber}
@@ -59,7 +57,7 @@
           <ul class="space-y-2">
             {#each pr.decisions as decision (decision.id)}
               <li class="rounded-md bg-gray-50 px-3 py-2 dark:bg-gray-900/40">
-                <PrFixItemText item={decision} />
+                <PrFixItemText item={decision} number={launcher.itemNumbers.get(decision.id)} />
               </li>
             {/each}
           </ul>
@@ -71,7 +69,8 @@
       <span class="font-medium">Your decision (optional)</span>
       <span class="text-xs text-muted-foreground">
         The session applies what you decide here, and asks you about the other items. Without text,
-        it examines the items and asks you about all of them.
+        it examines the items and asks you about all of them. Use the item numbers, for example "1.
+        update the dependency 2. do option A".
       </span>
       <Textarea
         bind:ref={textRef}

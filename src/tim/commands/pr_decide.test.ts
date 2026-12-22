@@ -149,8 +149,8 @@ describe('tim pr decide', () => {
     }
 
     const prompt = await runDecide(2);
-    expect(section(prompt, '#### Decision of PR 1')).toContain('- Fix branch: `feature-1`');
-    expect(section(prompt, '#### Decision of PR 2')).toContain('- Fix branch: `feature-2`');
+    expect(section(prompt, '#### 1. Decision of PR 1')).toContain('- Fix branch: `feature-1`');
+    expect(section(prompt, '#### 2. Decision of PR 2')).toContain('- Fix branch: `feature-2`');
     expect(prompt).not.toContain('Decision of PR 3');
     expect(prompt).toContain('left 2 items that need a decision');
     expect(section(prompt, '## Stack')).toContain('- `feature-3` (based on `feature-2`)');
@@ -162,7 +162,7 @@ describe('tim pr decide', () => {
     expect(prompt).toContain('--update-items');
 
     const tipPrompt = await runDecide(3);
-    expect(tipPrompt).toContain('#### Decision of PR 3');
+    expect(tipPrompt).toContain('#### 3. Decision of PR 3');
     expect(tipPrompt).toContain('No other open PRs are stacked on these PRs.');
   });
 
@@ -172,6 +172,27 @@ describe('tim pr decide', () => {
     const prompt = await runDecide(1, { message: '  Use 3\n\nBut only for the API  ' });
     expect(section(prompt, '## Message From the User')).toContain('But only for the API\n');
     expect(await runDecide(1, { message: '  ' })).not.toContain('## Message From the User');
+  });
+
+  test('keeps the numbers that the user saw when the list of items changed', async () => {
+    addStack();
+    for (const prNumber of [1, 2, 3]) {
+      addDecision(prNumber);
+    }
+    const [first, second, third] = loadDecisionPath(db, {
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 3,
+    }).flatMap(({ decisions }) => decisions.map(({ item }) => item.id));
+
+    // The user saw a closed item (999) as item 2, and did not see the decision of PR 1.
+    const prompt = await runDecide(3, { message: '3. A', itemIds: [second, 999, third] });
+    expect(first).toBeDefined();
+    expect(prompt.match(/^#### \d+\. Decision of PR \d$/gm)).toEqual([
+      '#### 4. Decision of PR 1',
+      '#### 1. Decision of PR 2',
+      '#### 3. Decision of PR 3',
+    ]);
   });
 
   test('prepares the branches of the whole stack and starts an interactive session', async () => {
@@ -280,7 +301,7 @@ describe('tim pr decide', () => {
       fixtureDecision('t2b', { outcome: 'duplicate', duplicateOf: 'thread:t2#1' }),
     ]);
 
-    const item = section(await runDecide(1), '#### Shared limit');
+    const item = section(await runDecide(1), '#### 1. Shared limit');
     expect(item).toContain(`- Fix PR: ${fixturePrUrl(1)}`);
     expect(item).toContain(`- Feedback PR: ${fixturePrUrl(2)} (different from the fix PR`);
     expect(item).toContain('- Author: bot[bot] (bot)');
@@ -298,7 +319,7 @@ describe('tim pr decide', () => {
   test('tells the agent when the recorded fix branch has no open PR', async () => {
     addStack();
     addDecision(2, { fixBranch: 'merged-branch' });
-    const item = section(await runDecide(2), '#### Decision of PR 2');
+    const item = section(await runDecide(2), '#### 1. Decision of PR 2');
     expect(item).toContain('- Fix branch: `feature-2`');
     expect(item).toContain('the recorded fix branch was `merged-branch`');
   });
@@ -328,7 +349,7 @@ describe('tim pr decide', () => {
     });
     addDecision(1, { sourceUpdatedAt: '2026-01-01T00:00:00.000Z' });
 
-    const item = section(await runDecide(1), '#### Decision of PR 1');
+    const item = section(await runDecide(1), '#### 1. Decision of PR 1');
     expect(item).toContain('New comments after the record:');
     expect(item).toContain(
       '- alice (person), 2026-01-04T00:00:00.000Z:\n      Use option B.\n      It is simpler.'

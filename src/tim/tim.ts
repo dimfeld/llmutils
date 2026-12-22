@@ -33,7 +33,7 @@
  * ```
  */
 
-import { Command, Option } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 import * as z from 'zod/v4';
 import { loadEnv } from '../common/env.js';
 import { applyTimBoardflowEnvFile } from '../common/boardflow/credentials.js';
@@ -2468,6 +2468,21 @@ prCommand
   .option(
     '--message <text>',
     'Your decisions or instructions. The agent applies the items that the text decides without a question'
+  )
+  .addOption(
+    new Option(
+      '--item-ids <ids>',
+      'Comma-separated database IDs of the items, in the order of the numbers in --message'
+    )
+      .argParser((value) =>
+        value.split(',').map((id) => {
+          if (!/^[1-9]\d*$/.test(id)) {
+            throw new InvalidArgumentError('Give positive integers with commas between them.');
+          }
+          return Number(id);
+        })
+      )
+      .hideHelp()
   )
   .option('--aw, --auto-workspace', 'Auto-select or create a workspace')
   .option('-w, --workspace <name>', 'Use a specific workspace')

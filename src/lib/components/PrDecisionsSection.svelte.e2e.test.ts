@@ -387,8 +387,46 @@ describe('PrDecisionsSection', () => {
     await userEvent.keyboard('  Use 5  {Control>}{Enter}{/Control}');
     await expect
       .poll(() => mocks.startPrDecide.mock.calls)
-      .toEqual([[{ projectId: 7, prNumber: 1, message: 'Use 5' }]]);
+      .toEqual([[{ projectId: 7, prNumber: 1, message: 'Use 5', itemIds: [expect.any(Number)] }]]);
     await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  test('numbers the items, and keeps the numbers while the text stays', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+    const stack = makeStack();
+    const [first, second] = stack.prs.map((pr) => pr.decisions[0]);
+    state.stacks = [stack];
+    renderSection();
+    await decideTip.click();
+    await expect.element(dialog).toHaveTextContent(/1\.\s*Choose the limit/);
+    await expect.element(dialog).toHaveTextContent(/2\.\s*Choose a name/);
+    await decisionText.fill('2. do option A');
+
+    // The first item closes and a new one opens while the dialog is open.
+    const added = makeDecision('Choose a color', 1);
+    state.stacks = [{ ...stack, prs: [{ ...stack.prs[0], decisions: [added] }, stack.prs[1]] }];
+    emitSession('session:disconnect');
+    await expect.element(section).toHaveTextContent('Choose a color');
+    await expect.element(dialog).toHaveTextContent(/1\.\s*Choose the limit/);
+    await expect.element(dialog).not.toHaveTextContent('Choose a color');
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await decideTip.click();
+    await expect.element(dialog).toHaveTextContent(/3\.\s*Choose a color/);
+    await expect.element(dialog).toHaveTextContent(/2\.\s*Choose a name/);
+    await startSession.click();
+    await expect
+      .poll(() => mocks.startPrDecide.mock.calls)
+      .toEqual([
+        [
+          {
+            projectId: 7,
+            prNumber: 2,
+            message: '2. do option A',
+            itemIds: [first.id, second.id, added.id],
+          },
+        ],
+      ]);
   });
 
   test('does not start a session when the user cancels, and keeps the text', async () => {
@@ -450,7 +488,16 @@ describe('PrDecideAction', () => {
     await startSession.click();
     await expect
       .poll(() => mocks.startPrDecide.mock.calls)
-      .toEqual([[{ projectId: 7, prNumber: 2, message: 'lgtm' }]]);
+      .toEqual([
+        [
+          {
+            projectId: 7,
+            prNumber: 2,
+            message: 'lgtm',
+            itemIds: [expect.any(Number), expect.any(Number)],
+          },
+        ],
+      ]);
 
     state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
     await expect.poll(() => mocks.goto.mock.calls).toEqual([['/projects/7/sessions/conn-1']]);
