@@ -432,6 +432,20 @@ export function storeRemoteJob(
   return { job, justEnded: job.status !== 'running' };
 }
 
+/**
+ * Marks the running jobs of a remote host as `failed`. Use it when the host is removed, because no
+ * process can report the end of these jobs after that.
+ */
+export function failRunningJobsOfHost(db: Database, hostId: string): void {
+  db.prepare(
+    `
+      UPDATE job
+      SET status = 'failed', finished_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
+      WHERE host_id = ? AND status = 'running'
+    `
+  ).run(hostId);
+}
+
 /** Jobs for the given PR URLs that started at or after `sinceIso`, most recent first. */
 export function listJobsForPrUrls(
   db: Database,

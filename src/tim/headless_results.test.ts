@@ -17,8 +17,10 @@ import {
   updateHeadlessSessionInfo,
   type HeadlessCommand,
 } from './headless.js';
+import { listPendingShepherdBotTriggers } from './db/shepherd_bot.js';
 import { listPendingResults } from './results/pending.js';
 import { sendPendingResults } from './results/send.js';
+import { addWatchedFixturePr, fixturePrUrl } from './shepherd_bot/test_fixtures.js';
 
 vi.mock('../logging.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../logging.js')>()),
@@ -144,6 +146,43 @@ describe('the job of a command on a remote host', () => {
     server.attach(getDatabase());
     await run(async () => undefined, 'chat');
     expect(server.requests).toEqual([]);
+  });
+
+  function runFixSession(): Promise<void> {
+    return runWithHeadlessAdapterIfEnabled({
+      enabled: true,
+      command: 'pr-fix',
+      interactive: false,
+      sessionInfo: { linkedPrUrl: fixturePrUrl(1), linkedPrNumber: 1 },
+      callback: async () => undefined,
+    });
+  }
+
+  // AS-3 of plan 497
+  test('the end of a fix session adds a trigger on the server and not on the host', async () => {
+    const db = getDatabase();
+    // The bot of the host also watches the PR, so a trigger there is possible.
+    const hostProjectId = addWatchedFixturePr(db, 1);
+    await server.adoptLocalData(db);
+    const serverProjectId = addWatchedFixturePr(server.db, 1);
+
+    await runFixSession();
+
+    expect(jobsAtClose).toMatchObject([{ job_type: 'pr-fix', status: 'completed' }]);
+    expect(listPendingShepherdBotTriggers(server.db, serverProjectId)).toMatchObject([
+      { kind: 'session_ended', pr_url: fixturePrUrl(1) },
+    ]);
+    expect(listPendingShepherdBotTriggers(db, hostProjectId)).toEqual([]);
+  });
+
+  // AS-7 of plan 497
+  test('without a plan server, the command adds the trigger to the local database', async () => {
+    const projectId = addWatchedFixturePr(getDatabase(), 1);
+    await runFixSession();
+    const triggers = listPendingShepherdBotTriggers(getDatabase(), projectId);
+    expect(triggers.map(({ details }) => JSON.parse(details!))).toMatchObject([
+      { command: 'pr-fix', outcome: 'completed' },
+    ]);
   });
 
   // AS-8

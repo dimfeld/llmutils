@@ -9,6 +9,7 @@ import type {
   ResultWriteRequest,
   ResultWriteResponse,
 } from '$tim/plan_server/api_schema.js';
+import { enqueueShepherdBotTriggerForRemoteJob } from '$tim/shepherd_bot/triggers.js';
 
 import type { RunnerApiContext } from './runner_api.js';
 import { RunnerApiError } from './runner_api_error.js';
@@ -54,5 +55,15 @@ function writeJob(
   });
   if (!stored) {
     throw new RunnerApiError(409, `Job ${record.uuid} belongs to a different machine.`);
+  }
+  if (!stored.justEnded) return;
+  // The job is more important than the trigger, so an error here must not reject the request.
+  try {
+    enqueueShepherdBotTriggerForRemoteJob(db, stored.job);
+  } catch (err) {
+    console.warn(
+      `[runner_api] Failed to queue a shepherd bot trigger for job ${stored.job.id}`,
+      err
+    );
   }
 }

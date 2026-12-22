@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { hashToken } from '../../common/token_hash.js';
 import type { RunnerReport } from '../runner/protocol.js';
 import { openDatabase } from './database.js';
+import { getJobById, recordJobStart, storeRemoteJob } from './job.js';
 import {
   createRunnerHost,
   deleteHost,
@@ -111,6 +112,47 @@ describe('host DB helpers', () => {
 
     const second = createRunnerHost(db, { name: 'Laptop', hostId: 'laptop' });
     expect(second.host.revoked_at).toBeNull();
+  });
+
+  // AS-6 of plan 497
+  test('the removal of a host ends only its running jobs', () => {
+    createRunnerHost(db, { name: 'Laptop', hostId: 'laptop' });
+    createRunnerHost(db, { name: 'Desktop', hostId: 'desktop' });
+    const addJob = (hostId: string, status: 'running' | 'completed'): number =>
+      storeRemoteJob(db, hostId, {
+        uuid: crypto.randomUUID(),
+        projectUuid: null,
+        jobType: 'agent',
+        planId: null,
+        planUuid: null,
+        planTitle: null,
+        prUrl: null,
+        prNumber: null,
+        workspacePath: '/work/app',
+        gitRemote: null,
+        buildSha: null,
+        buildTime: null,
+        binaryPath: null,
+        status,
+        startedAt: '2026-01-01T10:00:00.000Z',
+        finishedAt: status === 'running' ? null : '2026-01-01T11:00:00.000Z',
+      })!.job.id;
+    const running = addJob('laptop', 'running');
+    const others = [
+      addJob('laptop', 'completed'),
+      addJob('desktop', 'running'),
+      recordJobStart(db, { jobType: 'agent', pid: process.pid }),
+    ];
+    const before = others.map((id) => getJobById(db, id));
+
+    expect(deleteHost(db, 'laptop')).toBe(true);
+
+    expect(getJobById(db, running)).toMatchObject({
+      status: 'failed',
+      host_id: 'laptop',
+      finished_at: expect.any(String),
+    });
+    expect(others.map((id) => getJobById(db, id))).toEqual(before);
   });
 
   test('the server host is upserted and cannot be revoked or removed', () => {

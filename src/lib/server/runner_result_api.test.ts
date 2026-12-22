@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { PlanServerFixture } from '$lib/test-utils/plan_server_fixture.js';
 import {
@@ -15,8 +15,19 @@ import {
   type ResultRecord,
 } from '$tim/plan_server/api_schema.js';
 import { createPlanServerClient } from '$tim/plan_server/client.js';
+import {
+  listPendingShepherdBotTriggers,
+  startShepherdBotRun,
+  type ShepherdBotTriggerRow,
+} from '$tim/db/shepherd_bot.js';
+import {
+  addFixturePr,
+  addWatchedFixturePr,
+  fixturePrUrl,
+} from '$tim/shepherd_bot/test_fixtures.js';
 
 import { createServerTimeConverter } from './runner_result_api.js';
+import { ShepherdBotRunner } from './shepherd_bot.js';
 
 const JOB = '11111111-1111-4111-8111-111111111111';
 const HOUR_MS = 60 * 60 * 1000;
@@ -30,7 +41,10 @@ describe('result-write', () => {
     project = server.addProject('github.com__acme__app', 'App');
   });
 
-  afterEach(() => server.close());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    server.close();
+  });
 
   /** Sends a request at `sentAt`, which can be from a wrong clock. */
   async function post(
@@ -217,5 +231,110 @@ describe('result-write', () => {
     expect(await post({ ...record(), pid: 5 })).toMatchObject({ status: 400 });
     expect(await post({ ...record(), kind: 'other' })).toMatchObject({ status: 400 });
     expect(listRecentJobs(server.db)).toEqual([]);
+  });
+
+  // The acceptance scenarios here are those of plan 497.
+  describe('shepherd bot trigger', () => {
+    let botProjectId: number;
+
+    beforeEach(() => {
+      botProjectId = addWatchedFixturePr(server.db, 1);
+    });
+
+    function fixJob(values: Partial<JobResultRecord> = {}): JobResultRecord {
+      return record({ jobType: 'pr-fix', prUrl: fixturePrUrl(1), prNumber: 1, ...values });
+    }
+
+    function endedFixJob(values: Partial<JobResultRecord> = {}): JobResultRecord {
+      return fixJob({ status: 'completed', finishedAt: new Date().toISOString(), ...values });
+    }
+
+    async function send(value: JobResultRecord): Promise<void> {
+      expect(await post(value)).toMatchObject({ status: 200 });
+    }
+
+    function pending(): ShepherdBotTriggerRow[] {
+      return listPendingShepherdBotTriggers(server.db, botProjectId);
+    }
+
+    function disconnect(): void {
+      new ShepherdBotRunner(server.db, {
+        config: {},
+        getSessionManager: () => null,
+      }).handleSessionDisconnect({
+        sessionInfo: { command: 'pr-fix', linkedPrUrl: fixturePrUrl(1), interactive: false },
+      });
+    }
+
+    // AS-3
+    test('adds one trigger for an end that arrives two times before the disconnect', async () => {
+      await send(fixJob());
+      expect(pending()).toEqual([]);
+      await send(endedFixJob());
+      await send(endedFixJob());
+      disconnect();
+
+      const triggers = pending();
+      expect(triggers).toHaveLength(1);
+      expect(triggers[0]).toMatchObject({ kind: 'session_ended', pr_url: fixturePrUrl(1) });
+      expect(JSON.parse(triggers[0].details!)).toMatchObject({
+        command: 'pr-fix',
+        outcome: 'completed',
+        jobId: stored().id,
+      });
+    });
+
+    test('adds a trigger when the first request already has the end', async () => {
+      await send(endedFixJob({ status: 'failed' }));
+      expect(pending().map(({ details }) => JSON.parse(details!))).toMatchObject([
+        { outcome: 'failed' },
+      ]);
+    });
+
+    // AS-4
+    test('a late result adds no second trigger while the first one is pending', async () => {
+      await send(fixJob());
+      disconnect();
+      expect(pending()).toHaveLength(1);
+      await send(endedFixJob({ prUrl: `${fixturePrUrl(1)}/files` }));
+      expect(pending()).toHaveLength(1);
+      expect(stored().status).toBe('completed');
+    });
+
+    test('a late result adds a trigger when a run already took the first one', async () => {
+      await send(fixJob());
+      disconnect();
+      const runId = startShepherdBotRun(
+        server.db,
+        botProjectId,
+        pending().map(({ id }) => id)
+      );
+      expect(runId).not.toBeNull();
+      expect(pending()).toEqual([]);
+
+      await send(endedFixJob());
+      expect(pending()).toHaveLength(1);
+      await send(endedFixJob());
+      expect(pending()).toHaveLength(1);
+    });
+
+    // AS-5
+    test('adds no trigger for a PR that the bot does not watch', async () => {
+      addFixturePr(server.db, 2);
+      await send(endedFixJob({ prUrl: fixturePrUrl(2), prNumber: 2 }));
+      expect(stored().status).toBe('completed');
+      expect(pending()).toEqual([]);
+    });
+
+    test('an error of the trigger does not reject the job', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      server.db.run('DROP TABLE shepherd_bot_trigger');
+      await send(endedFixJob());
+      expect(stored().status).toBe('completed');
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to queue a shepherd bot trigger'),
+        expect.any(Error)
+      );
+    });
   });
 });

@@ -2,48 +2,56 @@ import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
 import ActivityPage from './+page.svelte';
+import { activityJob, activityPageData } from './activity_test_data';
+import type { ActivityJob } from './+page.server';
 
-describe('activity page CI fix jobs', () => {
+async function renderPage(...jobs: Array<Partial<ActivityJob>>): Promise<string> {
+  const data = activityPageData(jobs.map((job, index) => activityJob({ id: index + 1, ...job })));
+  return (await render(ActivityPage, { props: { data } as never })).body;
+}
+
+describe('activity page', () => {
   test('labels ci-fix jobs and prefers their pull request target', async () => {
-    const { body } = await render(ActivityPage, {
-      props: {
-        data: {
-          currentUsername: 'owner',
-          projects: [{ id: 7, repository_id: 'owner__repo', displayName: 'repo' }],
-          activity: [
-            {
-              id: 1,
-              uuid: '11111111-1111-4111-8111-111111111111',
-              host_id: null,
-              project_id: 7,
-              job_type: 'ci-fix',
-              plan_id: 42,
-              plan_uuid: 'plan-42',
-              plan_title: 'Repair CI',
-              pr_url: 'https://github.com/owner/repo/pull/42',
-              pr_number: 42,
-              workspace_path: '/tmp/workspace',
-              git_remote: null,
-              status: 'completed',
-              started_at: '2026-08-06T10:00:00.000Z',
-              finished_at: '2026-08-06T10:05:00.000Z',
-              created_at: '2026-08-06T10:00:00.000Z',
-              updated_at: '2026-08-06T10:05:00.000Z',
-              build_sha: null,
-              build_time: null,
-              binary_path: null,
-              outputHref: '/projects/7/prs/42',
-              outputExternal: false,
-            },
-          ],
-        },
-      } as never,
+    const body = await renderPage({
+      job_type: 'ci-fix',
+      plan_id: 42,
+      plan_uuid: 'plan-42',
+      plan_title: 'Repair CI',
+      pr_url: 'https://github.com/owner/repo/pull/42',
+      pr_number: 42,
     });
-
-    expect(body).toContain('Fix CI');
-    expect(body).toMatch(/>\s*Fix CI\s*<\/td>/);
-    expect(body).not.toContain('>ci-fix</td>');
+    expect(body).toMatch(/>\s*Fix CI\s*</);
+    expect(body).not.toMatch(/>\s*ci-fix\s*</);
     expect(body).toContain('PR #42');
     expect(body).toContain('Plan #42: Repair CI');
+  });
+
+  test.each([
+    ['pr-rebase', 'Rebase PR'],
+    ['pr-split', 'Split PR'],
+    ['pr-stack', 'Split PR'],
+    ['upload-artifacts', 'Upload artifacts'],
+  ])('labels %s jobs', async (jobType, label) => {
+    const body = await renderPage({ job_type: jobType });
+    expect(body).toMatch(new RegExp(`>\\s*${label}\\s*<`));
+  });
+
+  test('shows the host only for a remote job', async () => {
+    expect(await renderPage({ hostName: 'My laptop' })).toMatch(/>\s*on My laptop\s*</);
+    expect(await renderPage({})).not.toMatch(/>\s*on /);
+  });
+
+  test('shows the offline note and keeps the running status', async () => {
+    const offline = await renderPage({
+      status: 'running',
+      finished_at: null,
+      hostName: 'My laptop',
+      hostOffline: true,
+    });
+    expect(offline).toMatch(/>\s*Running\s*</);
+    expect(offline).toContain('Host offline. Status from the last contact.');
+    expect(await renderPage({ status: 'running', hostName: 'My laptop' })).not.toContain(
+      'Host offline'
+    );
   });
 });

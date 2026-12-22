@@ -11,7 +11,11 @@ import {
 } from '../db/pr_shepherd.js';
 import { getPrStatusByUrl, type PrStatusRow } from '../db/pr_status.js';
 import { getProject } from '../db/project.js';
-import { insertShepherdBotTrigger, isShepherdBotRunning } from '../db/shepherd_bot.js';
+import {
+  hasShepherdBotTriggerSince,
+  insertShepherdBotTrigger,
+  isShepherdBotRunning,
+} from '../db/shepherd_bot.js';
 import { SHEPHERD_BOT_FIX_COMMANDS } from './fix_commands.js';
 import {
   buildShepherdBotSnapshot,
@@ -24,6 +28,11 @@ import {
 export const SHEPHERD_BOT_PR_CHANGE_DEBOUNCE_MS = 60_000;
 /** A short wait so that webhooks from the session's last push can arrive first. */
 export const SHEPHERD_BOT_SESSION_END_DEBOUNCE_MS = 10_000;
+/**
+ * The end of one session can arrive two times: from the job log and from the closed session. Two
+ * ends for the same PR within this time count as the same end.
+ */
+export const SESSION_END_BACKUP_WINDOW_MS = 2 * 60 * 1000;
 
 export function getProjectIdForPrStatus(
   db: Database,
@@ -188,4 +197,26 @@ export function enqueueShepherdBotTriggerForJob(db: Database, job: JobRow): bool
     startedAt: job.started_at,
     finishedAt: job.finished_at,
   });
+}
+
+/**
+ * Add a `session_ended` trigger on the server for a job of a remote host that just ended.
+ *
+ * The session of the job can close before its result arrives, and then the backup for closed
+ * sessions already added a trigger. When that trigger is still pending, it is sufficient, because
+ * the next run reads the outcome from the job table. A run that already took it possibly saw the
+ * job as running, so that case needs a new trigger.
+ */
+export function enqueueShepherdBotTriggerForRemoteJob(db: Database, job: JobRow): boolean {
+  const prUrl = job.pr_url && tryCanonicalizePrUrl(job.pr_url);
+  if (!prUrl) {
+    return false;
+  }
+  const sinceIso = new Date(Date.now() - SESSION_END_BACKUP_WINDOW_MS).toISOString();
+  if (
+    hasShepherdBotTriggerSince(db, { prUrl, kind: 'session_ended', sinceIso, pendingOnly: true })
+  ) {
+    return false;
+  }
+  return enqueueShepherdBotTriggerForJob(db, job);
 }

@@ -46,6 +46,7 @@ import { SHEPHERD_BOT_FIX_COMMANDS } from '$tim/shepherd_bot/fix_commands.js';
 import {
   enqueueShepherdBotSessionEnded,
   enqueueShepherdBotTriggerForJob,
+  SESSION_END_BACKUP_WINDOW_MS,
   getProjectIdForPrStatus,
 } from '$tim/shepherd_bot/triggers.js';
 import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
@@ -78,8 +79,6 @@ const STALE_HEARTBEAT_MS = 3 * 60 * 1000;
 const MAX_RUN_DURATION_MS = 30 * 60 * 1000;
 /** Debounced triggers never wait longer than this before a run. */
 const MAX_TRIGGER_WAIT_MS = 10 * 60 * 1000;
-/** Do not add a backup session-end trigger when the job log already added one this recently. */
-const SESSION_END_BACKUP_WINDOW_MS = 2 * 60 * 1000;
 /** A fix of the same kind for the same head SHA is started at most this many times. */
 const MAX_FIX_ATTEMPTS_PER_SHA = 2;
 const TRIGGER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;

@@ -170,16 +170,25 @@ export function listShepherdBotTriggersForRun(
     .all(runId) as ShepherdBotTriggerRow[];
 }
 
-/** True when a trigger of this kind was added for the PR at or after `sinceIso`. */
+/**
+ * True when a trigger of this kind was added for the PR at or after `sinceIso`. With `pendingOnly`,
+ * a trigger that a run already took does not count.
+ */
 export function hasShepherdBotTriggerSince(
   db: Database,
-  params: { prUrl: string; kind: ShepherdBotTriggerKind; sinceIso: string }
+  params: {
+    prUrl: string;
+    kind: ShepherdBotTriggerKind;
+    sinceIso: string;
+    pendingOnly?: boolean;
+  }
 ): boolean {
   const row = db
     .prepare(
       `
         SELECT 1 FROM shepherd_bot_trigger
         WHERE pr_url = ? AND kind = ? AND created_at >= ?
+          ${params.pendingOnly ? 'AND run_id IS NULL' : ''}
         LIMIT 1
       `
     )

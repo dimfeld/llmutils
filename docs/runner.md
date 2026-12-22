@@ -77,7 +77,7 @@ Other commands:
 
 - `tim host list` shows each host with its state, platform, version, last contact, and last error. The command cannot see which runners are connected now, because only the web server knows this. It shows `registered` for a runner host that connected at least one time. The Hosts page shows `online` or `offline`.
 - `tim host revoke <hostId>` revokes the token of a host.
-- `tim host remove <hostId>` (or `tim host rm`) removes a host.
+- `tim host remove <hostId>` (or `tim host rm`) removes a host. Its running jobs become `failed`.
 
 You cannot revoke or remove the server host.
 
@@ -731,14 +731,15 @@ The jobs of a [remote host](#plan-data-on-a-remote-host) also show on the server
 
 **When the server refuses a result,** tim stores the error in `pending_result.last_error` and shows one warning for each result in each process. It continues with the next result, and tries the refused one again at the next send.
 
-**Killed commands.** A killed process cannot record the end of its job. `tim runner` looks for such jobs in the local database at each connection and every 30 seconds. It marks them as `failed` and sends them. A job from before the machine became a remote host, or from before tim had this function, becomes `failed` only on the host and is never sent. If `tim runner` does not run, the job stays `running` on the server until a later start of the runner. The jobs of an offline host also stay `running`. There is no time limit.
+**Killed commands.** A killed process cannot record the end of its job. `tim runner` looks for such jobs in the local database at each connection and every 30 seconds. It marks them as `failed` and sends them. A job from before the machine became a remote host, or from before tim had this function, becomes `failed` only on the host and is never sent. If `tim runner` does not run, the job stays `running` on the server until a later start of the runner. The jobs of an offline host also stay `running`. There is no time limit, until the host is removed (see "Removed hosts" below).
 
 A machine that is not a remote host sends nothing and has no pending results.
 
-**Current limits.**
+**Activity tab.** The **Activity** tab shows the host of each remote job, and its workspace path on that host. When the host of a running job is not connected, the job stays "Running" with a note that the host is offline and that the status is from the last contact. A host is connected only while `tim runner` runs. A command can also send its result without it, so an offline host does not mean that the job stopped. The page has no live updates. Load it again to see changes.
 
-- The **Activity** tab shows the jobs of all hosts, but not the host of each job.
-- The record of a remote job adds no `session_ended` trigger for the [shepherd bot](database.md#pr-shepherd-bot). Only the backup for closed sessions can add one, and its outcome is `unknown`.
+**Shepherd bot.** When the server gets the end of a job for the first time, it adds a `session_ended` trigger for the [shepherd bot](database.md#pr-shepherd-bot), with the same rules as for a local job. A repeated request adds no trigger. The remote host does not add a trigger to its own database.
+
+**Removed hosts.** When you remove a host, its running jobs become `failed`, because no process can report their end. The host name of its jobs then shows as the host ID. This also applies to the automatic removal of [ephemeral hosts](#ephemeral-hosts). Only a connection of `tim runner` counts as contact there, so a job on an ephemeral host without `tim runner` can become `failed` while it still runs.
 
 ## Fatal errors
 

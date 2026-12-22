@@ -599,7 +599,7 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 - **Active** - dashboard for plans needing attention, running sessions, and ready work
 - **Sessions** - live transcripts for `generate`, `agent`, `chat`, `update-docs`, and review sessions
 - **Pull Requests** - PR status and review threads
-- **Activity** - log of recently run jobs (agents, review guides, proofs, plan generation, PR creation, and more), each linking to its primary output (review guide, plan artifacts, PR, or plan)
+- **Activity** - log of recently run jobs (agents, review guides, proofs, plan generation, PR creation, and more), each linking to its primary output (review guide, plan artifacts, PR, or plan). A job of a remote host shows the name of its host
 - **Inbox** - a global toolbar bell for recent PR notifications across projects, with an unread count, popup links, and read controls; plus a full inbox page (per-project or all-project) with a button that starts a PR fix session for comments on your PRs
 - **Plans** - searchable plan browser and plan detail pages
 - **Settings** - sub-tabs: **Project** (name, description, archive, delete, and per-project settings such as branch prefix, project color, and sidebar visibility), **Global** (settings saved in this browser), **Projects** (active, discovered, and archived projects), and **Hosts** (remote runner hosts). The all-projects context has Settings too, without the Project sub-tab.
@@ -693,7 +693,7 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 
 - **The first connection replaces the local plan data of the laptop** with the data of the server. Local plans that are not on the server are deleted, without a backup or a question.
 - When the server is not available, commands that only read use the local copy and show a warning with the time of the last refresh. A change fails after about 30 seconds. Before the first complete refresh, all plan commands stop with an error.
-- The jobs of commands on the laptop also show on the **Activity** tab of the server. When the server is not available at the end of a command, tim shows a warning, saves the result on the laptop, and sends it later. When a command is killed, `tim runner` reports its job as failed.
+- The jobs of commands on the laptop also show on the **Activity** tab of the server, with the name of the host. When the laptop is offline, a running job stays "Running" with a note. When the server is not available at the end of a command, tim shows a warning, saves the result on the laptop, and sends it later. When a command is killed, `tim runner` reports its job as failed.
 - `tim runner refresh --full` gets all plans again. Normally, this is not necessary.
 - Commands that use data of the server only, such as `tim host`, `tim correct`, and `tim scheduled-task`, stop with an error on the laptop. Run them on the server.
 

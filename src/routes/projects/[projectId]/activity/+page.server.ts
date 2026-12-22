@@ -1,6 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import { getServerContext } from '$lib/server/init.js';
+import { getRunnerHub } from '$lib/server/session_context.js';
 import { planHref, prHref } from '$lib/server/object_hrefs.js';
+import { getHost } from '$tim/db/host.js';
 import { getLatestReviewByPlanUuid, getLatestReviewByPrUrl } from '$tim/db/review.js';
 import { listRecentJobs, type JobRow } from '$tim/db/job.js';
 import type { PageServerLoad } from './$types';
@@ -10,6 +12,10 @@ export interface ActivityJob extends JobRow {
   outputHref: string | null;
   /** True when {@link outputHref} points off-site (e.g. a GitHub PR). */
   outputExternal: boolean;
+  /** The remote host of the job, or null for a job of the server. The ID when the host was removed. */
+  hostName: string | null;
+  /** True for a running job whose host is not connected. Its status is from the last contact. */
+  hostOffline: boolean;
 }
 
 /** Job types whose natural output is a generated review guide. */
@@ -91,6 +97,16 @@ function resolveOutput(db: Database, job: JobRow): { href: string | null; extern
   return { href: null, external: false };
 }
 
+/** Returns a function that reads each host only one time. */
+function createHostNameLookup(db: Database): (hostId: string) => string {
+  const names = new Map<string, string>();
+  return (hostId) => {
+    const name = names.get(hostId) ?? getHost(db, hostId)?.name ?? hostId;
+    names.set(hostId, name);
+    return name;
+  };
+}
+
 export const load: PageServerLoad = async ({ parent }) => {
   const { projectId } = await parent();
   const { db } = await getServerContext();
@@ -99,9 +115,18 @@ export const load: PageServerLoad = async ({ parent }) => {
     projectId: projectId === 'all' ? 'all' : Number(projectId),
   });
 
+  const hub = getRunnerHub();
+  const hostName = createHostNameLookup(db);
   const activity: ActivityJob[] = jobs.map((job) => {
     const output = resolveOutput(db, job);
-    return { ...job, outputHref: output.href, outputExternal: output.external };
+    return {
+      ...job,
+      outputHref: output.href,
+      outputExternal: output.external,
+      hostName: job.host_id === null ? null : hostName(job.host_id),
+      hostOffline:
+        job.host_id !== null && job.status === 'running' && !(hub?.isOnline(job.host_id) ?? false),
+    };
   });
 
   return { activity };

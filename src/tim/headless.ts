@@ -8,6 +8,7 @@ import { describeRemoteForLogging } from './external_storage_utils.js';
 import { getDatabase } from './db/database.js';
 import { getProject } from './db/project.js';
 import { getJobById, markJobFinished, recordJobStart, updateJobFromSessionInfo } from './db/job.js';
+import { getPlanServer } from './plan_server/mode.js';
 import { sendPendingResults, sendResultsInBackground } from './results/send.js';
 import { enqueueShepherdBotTriggerForJob } from './shepherd_bot/triggers.js';
 import { getBinaryRealPath, getBuildSha, getBuildTime } from './build_info.js';
@@ -273,8 +274,9 @@ function markJobFinishedSafely(jobId: number, status: 'completed' | 'failed'): v
   }
 
   // The job log is in the shared DB, so this reaches the shepherd bot even when the web
-  // server is not running now.
+  // server is not running now. On a remote host, the server adds the trigger when it gets the job.
   try {
+    if (getPlanServer(db)) return;
     const job = getJobById(db, jobId);
     if (job) {
       enqueueShepherdBotTriggerForJob(db, job);

@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 import { hashToken } from '../../common/token_hash.js';
 import { HOST_ID_PATTERN, runnerReportSchema, type RunnerReport } from '../runner/protocol.js';
+import { failRunningJobsOfHost } from './job.js';
 import { deleteRecentDirectoriesForHost } from './recent_directory.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
@@ -198,7 +199,7 @@ export function revokeHost(db: Database, hostId: string): HostRow {
     .immediate();
 }
 
-/** Deletes a runner host. Returns false when the host does not exist. */
+/** Deletes a runner host, and marks its running jobs as failed. Returns false when the host does not exist. */
 export function deleteHost(db: Database, hostId: string): boolean {
   return db
     .transaction((): boolean => {
@@ -212,6 +213,7 @@ export function deleteHost(db: Database, hostId: string): boolean {
       db.prepare('DELETE FROM project_host_location WHERE host_id = ?').run(hostId);
       db.prepare('DELETE FROM host WHERE host_id = ?').run(hostId);
       deleteRecentDirectoriesForHost(db, hostId);
+      failRunningJobsOfHost(db, hostId);
       return true;
     })
     .immediate();

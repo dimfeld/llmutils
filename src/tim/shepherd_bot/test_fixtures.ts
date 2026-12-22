@@ -1,7 +1,11 @@
 import type { Database } from 'bun:sqlite';
 
+import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { formatPrFixSourceKey, type PrFixItemInput } from '../db/pr_fix_item.js';
+import { setPrShepherdBotEnabled } from '../db/pr_shepherd.js';
 import { upsertPrStatus, type UpsertPrStatusInput } from '../db/pr_status.js';
+import { getOrCreateProject } from '../db/project.js';
+import { setShepherdBotRunning } from '../db/shepherd_bot.js';
 
 export const FIXTURE_OWNER = 'example';
 export const FIXTURE_REPO = 'repo';
@@ -44,6 +48,16 @@ export function addFixturePr(
     reviewThreads: [],
     ...overrides,
   }).status.id;
+}
+
+/** Add a PR that the running shepherd bot of its project watches. Returns the project ID. */
+export function addWatchedFixturePr(db: Database, prNumber: number): number {
+  const project = getOrCreateProject(db, constructGitHubRepositoryId(FIXTURE_OWNER, FIXTURE_REPO), {
+    origin: 'created',
+  });
+  setPrShepherdBotEnabled(db, addFixturePr(db, prNumber), true, null);
+  setShepherdBotRunning(db, project.id, true);
+  return project.id;
 }
 
 export const FAILING_CHECKS: Pick<UpsertPrStatusInput, 'checkRollupState' | 'checks'> = {

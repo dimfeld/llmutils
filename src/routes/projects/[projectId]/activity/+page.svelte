@@ -30,6 +30,10 @@
     'pr-fix': 'Fix PR',
     'pr-decide': 'Decide review items',
     'ci-fix': 'Fix CI',
+    'pr-rebase': 'Rebase PR',
+    'pr-split': 'Split PR',
+    'pr-stack': 'Split PR',
+    'upload-artifacts': 'Upload artifacts',
     'run-prompt': 'Run prompt',
     shell: 'Shell',
   };
@@ -125,6 +129,14 @@
               <tr class="hover:bg-muted/40">
                 <td class="px-4 py-3 font-medium text-foreground">
                   {jobTypeLabel(job.job_type)}
+                  {#if job.hostName}
+                    <span
+                      class="mt-0.5 block max-w-40 truncate text-xs font-normal text-muted-foreground"
+                      title={job.hostName}
+                    >
+                      on {job.hostName}
+                    </span>
+                  {/if}
                 </td>
                 <td class="max-w-md px-4 py-3">
                   <span class="block min-w-0">
@@ -154,6 +166,11 @@
                   >
                     {statusLabel(job.status)}
                   </span>
+                  {#if job.hostOffline}
+                    <span class="mt-1 block max-w-40 text-xs text-muted-foreground">
+                      Host offline. Status from the last contact.
+                    </span>
+                  {/if}
                 </td>
                 <td class="px-4 py-3 text-muted-foreground">
                   <Popover>
@@ -177,6 +194,14 @@
                               ? 'Still running'
                               : '—'}
                         </dd>
+                        {#if job.hostName}
+                          <dt class="text-muted-foreground">Host</dt>
+                          <dd class="min-w-0 break-words text-foreground">{job.hostName}</dd>
+                        {/if}
+                        {#if job.workspace_path}
+                          <dt class="text-muted-foreground">Workspace</dt>
+                          <dd class="break-all text-foreground">{job.workspace_path}</dd>
+                        {/if}
                         <dt class="text-muted-foreground">Build</dt>
                         <dd class="text-foreground">
                           {job.build_sha ?? 'Unknown'}{job.build_time
