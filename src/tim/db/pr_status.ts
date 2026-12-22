@@ -528,7 +528,7 @@ export type IncludeReviewThreadsOption = boolean | 'withoutComments';
 function getDetailById(
   db: Database,
   prStatusId: number,
-  options?: { includeReviewThreads?: IncludeReviewThreadsOption }
+  options?: { includeReviewThreads?: IncludeReviewThreadsOption; omitReviewBodies?: boolean }
 ): PrStatusDetail | null {
   const status =
     (db.prepare('SELECT * FROM pr_status WHERE id = ?').get(prStatusId) as PrStatusRow | null) ??
@@ -551,7 +551,8 @@ function getDetailById(
   const reviews = db
     .prepare(
       `
-        SELECT *
+        SELECT id, pr_status_id, author, state, submitted_at,
+          ${options?.omitReviewBodies ? 'NULL AS body' : 'body'}
         FROM pr_review
         WHERE pr_status_id = ?
         ORDER BY submitted_at, author, id
@@ -1550,7 +1551,11 @@ export function getPrStatusesForRepo(
   db: Database,
   owner: string,
   repo: string,
-  options?: { includeReviewThreads?: IncludeReviewThreadsOption }
+  options?: {
+    includeReviewThreads?: IncludeReviewThreadsOption;
+    author?: string | null;
+    omitReviewBodies?: boolean;
+  }
 ): PrStatusDetail[] {
   const rows = db
     .prepare(
@@ -1560,10 +1565,13 @@ export function getPrStatusesForRepo(
         WHERE ps.owner = ?
           AND ps.repo = ?
           AND ps.state = 'open'
+          AND (? IS NULL OR LOWER(ps.author) = ?)
         ORDER BY ps.pr_number, ps.id
       `
     )
-    .all(owner, repo) as Array<{ id: number }>;
+    .all(owner, repo, options?.author ?? null, options?.author?.toLowerCase() ?? null) as Array<{
+    id: number;
+  }>;
 
   return rows
     .map((row) => getDetailById(db, row.id, options))
@@ -1942,25 +1950,37 @@ export function getRecentlyMergedPrStatusesForRepo(
   repo: string,
   options?: { includeReviewThreads?: IncludeReviewThreadsOption; now?: Date }
 ): PrStatusDetail[] {
+  return getRecentlyMergedPrRowsForRepo(db, owner, repo, options)
+    .map((row) => getDetailById(db, row.id, options))
+    .filter((detail): detail is PrStatusDetail => detail !== null);
+}
+
+export function getRecentlyMergedPrRowsForRepo(
+  db: Database,
+  owner: string,
+  repo: string,
+  options?: { now?: Date; author?: string | null }
+): Pick<PrStatusRow, 'id' | 'pr_url' | 'pr_number' | 'title' | 'merged_at'>[] {
   const nowMs = (options?.now ?? new Date()).getTime();
   const rows = db
     .prepare(
       `
-        SELECT ps.id, ps.merged_at
+        SELECT ps.id, ps.pr_url, ps.pr_number, ps.title, ps.merged_at
         FROM pr_status ps
         WHERE ps.owner = ?
           AND ps.repo = ?
           AND ps.state = 'merged'
           AND ps.merged_at IS NOT NULL
+          AND (? IS NULL OR LOWER(ps.author) = ?)
       `
     )
-    .all(owner, repo) as Array<{ id: number; merged_at: string }>;
+    .all(owner, repo, options?.author ?? null, options?.author?.toLowerCase() ?? null) as Array<
+    Pick<PrStatusRow, 'id' | 'pr_url' | 'pr_number' | 'title'> & { merged_at: string }
+  >;
 
   return rows
     .filter((row) => isWithinMergedRetention(row.merged_at, nowMs))
-    .toSorted((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))
-    .map((row) => getDetailById(db, row.id, options))
-    .filter((detail): detail is PrStatusDetail => detail !== null);
+    .toSorted((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at));
 }
 
 /**

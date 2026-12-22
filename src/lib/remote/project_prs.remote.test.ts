@@ -759,9 +759,18 @@ describe('project_prs remote functions', () => {
         draft: false,
         author: options.author,
         mergedAt: options.mergedAt ?? null,
+        reviewDecision: 'APPROVED',
+        reviews: [
+          {
+            author: 'reviewer',
+            state: 'APPROVED',
+            submittedAt: mergedAt,
+            body: 'a'.repeat(450_000),
+          },
+        ],
         lastFetchedAt: '2026-03-30T10:00:00.000Z',
       });
-    insert(40, { state: 'open', author: 'dimfeld' });
+    insert(40, { state: 'open', author: 'Dimfeld' });
     const reviewing = insert(41, { state: 'open', author: 'alice' });
     upsertPrReviewRequestByReviewer(currentDb, reviewing.status.id, {
       reviewer: 'dimfeld',
@@ -776,6 +785,8 @@ describe('project_prs remote functions', () => {
       const result = await invokeQuery(getShepherdPrs, { projectId: id });
       expect(Object.keys(result).toSorted()).toEqual(['authored', 'recentlyMerged']);
       expect(result.authored.map((pr) => pr.status.pr_number)).toEqual([40]);
+      expect(result.authored[0]).toMatchObject({ approved: true, evaluation: { status: 'ready' } });
+      expect(JSON.stringify(result).length).toBeLessThan(2_000);
       expect(result.recentlyMerged).toEqual([
         {
           projectId,

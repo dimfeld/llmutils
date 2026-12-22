@@ -8,6 +8,10 @@
 - All DB imports must be in `$lib/server/` or `+page.server.ts` files — `bun:sqlite` cannot be imported client-side.
 - The server context (`src/lib/server/init.ts`) is lazily initialized because SvelteKit may import server modules during `svelte-kit sync` or type checking without a running server.
 
+The Shepherd list reads cached PRs by author before it loads their details. Its query returns
+row summaries and the results of the Shepherd status checks. It loads merged rows without
+review or check records. The PR detail view loads the review text and threads on demand.
+
 ### HMR-Safe Server State
 
 Module-scoped state in SvelteKit server modules is **not** HMR-safe — dev-server reloads re-execute the module and reset the state. For any server-side state that must survive HMR (singletons, locks, caches), store it on `globalThis` using `Symbol.for()` keys. See `src/lib/server/session_context.ts` and `src/lib/server/launch_lock.ts` for the canonical pattern.

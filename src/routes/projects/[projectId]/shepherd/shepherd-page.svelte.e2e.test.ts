@@ -3,7 +3,7 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type {
-  EnrichedProjectPr,
+  ShepherdOpenPr,
   ShepherdMergedPr,
   ShepherdPrsData,
 } from '$lib/remote/project_prs.remote.js';
@@ -86,80 +86,38 @@ import ShepherdPage from './+page.svelte';
 
 function makePr(
   prNumber: number,
-  options: {
-    shepherded?: boolean;
-    base?: string;
-    head?: string;
-    mergedAt?: string;
-    draft?: boolean;
-  } = {}
-) {
+  options: { shepherded?: boolean; base?: string; head?: string; draft?: boolean } = {}
+): ShepherdOpenPr {
   return {
     status: {
-      id: prNumber,
       pr_url: `https://github.com/example/repo/pull/${prNumber}`,
       owner: 'example',
       repo: 'repo',
       pr_number: prNumber,
-      author: 'me',
       title: `PR number ${prNumber}`,
-      state: options.mergedAt ? 'merged' : 'open',
+      state: 'open',
       draft: options.draft ? 1 : 0,
-      mergeable: 'MERGEABLE',
-      head_sha: 'sha',
-      base_sha: 'base',
       base_branch: options.base ?? 'main',
       head_branch: options.head ?? `feature-${prNumber}`,
-      requested_reviewers: null,
-      review_decision: null,
-      check_rollup_state: 'success',
-      merged_at: options.mergedAt ?? null,
-      additions: null,
-      deletions: null,
-      changed_files: null,
-      pr_updated_at: null,
-      latest_commit_pushed_at: null,
-      ready_at: null,
-      behind_by: null,
       merge_queue_enqueued_at: null,
-      last_fetched_at: '2026-01-01T00:00:00.000Z',
-      created_at: '2026-01-01T00:00:00.000Z',
-      updated_at: '2026-01-01T00:00:00.000Z',
+      auto_merge_enabled_at: null,
+      auto_merge_method: null,
     },
-    checks: [],
-    reviews: [],
-    reviewRequests: [],
-    labels: [],
-    reviewThreads: [],
+    evaluation: { status: options.draft ? 'paused' : 'waiting_review', attention: [] },
+    approved: false,
     linkedPlans: [],
     projectId: 7,
-    currentUserReviewRequestLabel: null,
-    currentUserReviewRequestedAt: null,
-    currentUserPushedAfterReview: false,
-    currentUserReviewRequestStacked: false,
-    isStackedOnOpenPr: false,
     currentUserNeedsReviewRequest: false,
     shepherd: options.shepherded
       ? { source: 'auto', enrolledAt: '2026-01-01T00:00:00.000Z', botEnabled: false }
       : null,
-  } as unknown as EnrichedProjectPr;
+    draftPreparation: null,
+    canRequestDraftPreparation: false,
+  };
 }
 
-function setPrs(prs: EnrichedProjectPr[], mergedPrs: EnrichedProjectPr[] = []): void {
-  const data: ShepherdPrsData = {
-    authored: prs,
-    recentlyMerged: mergedPrs.map(
-      (pr): ShepherdMergedPr => ({
-        projectId: pr.projectId,
-        status: {
-          pr_url: pr.status.pr_url,
-          pr_number: pr.status.pr_number,
-          title: pr.status.title,
-          merged_at: pr.status.merged_at,
-        },
-      })
-    ),
-  };
+function setPrs(prs: ShepherdOpenPr[], mergedPrs: ShepherdMergedPr[] = []): void {
+  const data: ShepherdPrsData = { authored: prs, recentlyMerged: mergedPrs };
   shepherdPageTestState.value = data;
 }
 
@@ -235,16 +193,17 @@ describe('shepherd page', () => {
   });
 
   test('approved PRs show an Approved badge even when they cannot merge yet', async () => {
-    const approve = (pr: EnrichedProjectPr): EnrichedProjectPr => {
-      pr.status.review_decision = 'APPROVED';
-      pr.reviews = [{ author: 'reviewer', state: 'APPROVED' }] as EnrichedProjectPr['reviews'];
-      return pr;
-    };
-    const pending = approve(makePr(1, { shepherded: true }));
-    pending.status.check_rollup_state = 'pending';
-    const conflicting = approve(makePr(2, { shepherded: true }));
-    conflicting.status.mergeable = 'CONFLICTING';
-    const ready = approve(makePr(3, { shepherded: true }));
+    const approve = (
+      prNumber: number,
+      status: ShepherdOpenPr['evaluation']['status']
+    ): ShepherdOpenPr => ({
+      ...makePr(prNumber, { shepherded: true }),
+      approved: true,
+      evaluation: { status, attention: [] },
+    });
+    const pending = approve(1, 'waiting_checks');
+    const conflicting = approve(2, 'needs_attention');
+    const ready = approve(3, 'ready');
     const unapproved = makePr(4, { shepherded: true });
     setPrs([pending, conflicting, ready, unapproved]);
 
@@ -390,13 +349,21 @@ describe('shepherd page', () => {
     const now = new Date();
     const at = (daysBack: number, hour: number): string =>
       new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack, hour).toISOString();
+    const merged = (prNumber: number, mergedAt: string): ShepherdMergedPr => {
+      const { projectId, status } = makePr(prNumber);
+      return {
+        projectId,
+        status: {
+          pr_number: status.pr_number,
+          pr_url: status.pr_url,
+          title: status.title,
+          merged_at: mergedAt,
+        },
+      };
+    };
     setPrs(
       [makePr(1, { shepherded: true })],
-      [
-        makePr(50, { mergedAt: at(0, 0) }),
-        makePr(51, { mergedAt: at(1, 10) }),
-        makePr(52, { mergedAt: at(1, 11) }),
-      ]
+      [merged(50, at(0, 0)), merged(51, at(1, 10)), merged(52, at(1, 11))]
     );
 
     unmount = render(ShepherdPage, {

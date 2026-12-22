@@ -28,6 +28,7 @@ import { getServerContext } from '$lib/server/init.js';
 import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
+import { evaluatePrShepherd, type PrShepherdEvaluation } from '$lib/utils/pr_shepherd.js';
 import { withListProofStatus } from '$lib/server/proof_currency.js';
 import { projectSupportsManualDraftPreparation } from '$lib/server/draft_preparation.js';
 import { canPrepareDraft } from '$tim/draft_preparation/request.js';
@@ -39,6 +40,7 @@ import {
   getPrStatusByUrl,
   getPrStatusesForRepo,
   getRecentlyMergedPrStatusesForRepo,
+  getRecentlyMergedPrRowsForRepo,
   type LinkedPlanSummary,
   type PrReviewThreadDetail,
   type PrStatusDetail,
@@ -480,7 +482,7 @@ async function getAllProjectPrsData() {
   };
 }
 
-function sortByMergedAtDesc(prs: EnrichedProjectPr[]): EnrichedProjectPr[] {
+function sortByMergedAtDesc<T extends ShepherdMergedPr>(prs: T[]): T[] {
   return prs.toSorted(
     (left, right) =>
       Date.parse(right.status.merged_at ?? '') - Date.parse(left.status.merged_at ?? '') ||
@@ -627,33 +629,132 @@ export interface ShepherdMergedPr {
   status: Pick<PrStatusRow, 'pr_url' | 'pr_number' | 'title' | 'merged_at'>;
 }
 
+export interface ShepherdOpenPr extends Pick<
+  EnrichedProjectPr,
+  | 'projectId'
+  | 'shepherd'
+  | 'draftPreparation'
+  | 'canRequestDraftPreparation'
+  | 'currentUserNeedsReviewRequest'
+  | 'linkedPlans'
+> {
+  status: Pick<
+    PrStatusRow,
+    | 'pr_url'
+    | 'pr_number'
+    | 'title'
+    | 'state'
+    | 'draft'
+    | 'owner'
+    | 'repo'
+    | 'base_branch'
+    | 'head_branch'
+    | 'merge_queue_enqueued_at'
+    | 'auto_merge_enabled_at'
+    | 'auto_merge_method'
+  >;
+  evaluation: PrShepherdEvaluation;
+  approved: boolean;
+}
+
 export interface ShepherdPrsData {
-  /** The current user's open PRs. */
-  authored: EnrichedProjectPr[];
-  /** The current user's recently merged PRs, most recently merged first. */
+  authored: ShepherdOpenPr[];
   recentlyMerged: ShepherdMergedPr[];
 }
 
-/**
- * The data for the PR shepherd page. It has only the current user's own PRs, and only a few
- * fields of the recently merged PRs.
- */
+function toShepherdOpenPr(pr: EnrichedProjectPr): ShepherdOpenPr {
+  const { status } = pr;
+  return {
+    projectId: pr.projectId,
+    status: {
+      pr_url: status.pr_url,
+      pr_number: status.pr_number,
+      title: status.title,
+      state: status.state,
+      draft: status.draft,
+      owner: status.owner,
+      repo: status.repo,
+      base_branch: status.base_branch,
+      head_branch: status.head_branch,
+      merge_queue_enqueued_at: status.merge_queue_enqueued_at,
+      auto_merge_enabled_at: status.auto_merge_enabled_at,
+      auto_merge_method: status.auto_merge_method,
+    },
+    evaluation: evaluatePrShepherd(pr),
+    approved: isPrApproved(pr),
+    linkedPlans: pr.linkedPlans,
+    currentUserNeedsReviewRequest: pr.currentUserNeedsReviewRequest,
+    shepherd: pr.shepherd,
+    draftPreparation: pr.draftPreparation,
+    canRequestDraftPreparation: pr.canRequestDraftPreparation,
+  };
+}
+
 export const getShepherdPrs = query(
   projectIdSchema,
   async ({ projectId }): Promise<ShepherdPrsData> => {
-    const data = await loadProjectPrsData(projectId);
-    const { db } = await getServerContext();
+    const { db, config } = await getServerContext();
+    const project = projectId === 'all' ? null : getProjectById(db, Number(projectId));
+    if (projectId !== 'all' && !project) {
+      error(404, 'Project not found');
+    }
+
+    const username = await getGitHubUsername({ githubUsername: config.githubUsername });
+    const tokenConfigured = !!resolveGitHubToken();
+    const authored: EnrichedProjectPr[] = [];
+    const recentlyMerged: ShepherdMergedPr[] = [];
+
+    for (const current of project ? [project] : listProjects(db)) {
+      const repoInfo = parseOwnerRepoFromRepositoryId(current.repository_id);
+      if (!repoInfo) {
+        continue;
+      }
+      const { owner, repo } = repoInfo;
+      for (const { id: _id, ...status } of getRecentlyMergedPrRowsForRepo(db, owner, repo, {
+        author: username || null,
+      })) {
+        recentlyMerged.push({ projectId: current.id, status });
+      }
+
+      const prs = withRequiredCheckRollupStates(
+        db,
+        getPrStatusesForRepo(db, owner, repo, {
+          author: username || null,
+          includeReviewThreads: LIST_REVIEW_THREADS,
+          omitReviewBodies: true,
+        })
+      );
+      if (prs.length === 0) {
+        continue;
+      }
+      const [ignoredCheckPatterns, supportsManualPreparation] = await Promise.all([
+        loadIgnoredCheckPatterns(db, current.id),
+        tokenConfigured && supportsManualDraftPreparation(db, current.id, prs, username),
+      ]);
+      authored.push(
+        ...enrichProjectPrs(
+          db,
+          current.id,
+          prs,
+          new Map(),
+          username,
+          ignoredCheckPatterns,
+          supportsManualPreparation
+        )
+      );
+    }
+
+    const linkedPlans = getLinkedPlansByPrUrl(
+      db,
+      authored.map((pr) => pr.status.pr_url)
+    );
+    const sorted = sortProjectPrsByPrNumberDesc(authored).map((pr) => ({
+      ...toShepherdOpenPr(pr),
+      linkedPlans: linkedPlans.get(pr.status.pr_url) ?? [],
+    }));
     return {
-      authored: await withListProofStatus(db, data.authored),
-      recentlyMerged: data.recentlyMerged.authored.map((pr) => ({
-        projectId: pr.projectId,
-        status: {
-          pr_url: pr.status.pr_url,
-          pr_number: pr.status.pr_number,
-          title: pr.status.title,
-          merged_at: pr.status.merged_at,
-        },
-      })),
+      authored: await withListProofStatus(db, sorted),
+      recentlyMerged: sortByMergedAtDesc(recentlyMerged),
     };
   }
 );

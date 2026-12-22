@@ -9,7 +9,7 @@
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import type {
-    EnrichedProjectPr,
+    ShepherdOpenPr,
     PrDraftPreparationSummary,
   } from '$lib/remote/project_prs.remote.js';
   import {
@@ -30,7 +30,6 @@
   import { getFixButtonState, getFixStartResultState } from './pr_fix_launch_state.js';
   import { useSessionManager } from '$lib/stores/session_state.svelte.js';
   import { tryCanonicalizePrUrl } from '$common/github/identifier_urls.js';
-  import { isPrApproved } from '$common/github/review_requests.js';
   import type { ChatExecutorOption } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
@@ -39,7 +38,6 @@
   import {
     PR_DRAFT_PREPARATION_LABELS,
     PR_SHEPHERD_STATUS_LABELS,
-    evaluatePrShepherd,
     type PrShepherdStatus,
   } from '$lib/utils/pr_shepherd.js';
 
@@ -52,7 +50,7 @@
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     inStack = false,
   }: {
-    pr: EnrichedProjectPr;
+    pr: ShepherdOpenPr;
     depth?: number;
     projectName?: string | null;
     prFixExecutorOptions?: ChatExecutorOption[];
@@ -69,14 +67,14 @@
   let highlightWatch = $derived(
     inStack && !shepherded && pr.status.state === 'open' && !pr.status.draft
   );
-  let evaluation = $derived(evaluatePrShepherd(pr));
+  let evaluation = $derived(pr.evaluation);
   let preparation = $derived(pr.draftPreparation);
   let openDecisionCount = $derived(preparation?.openDecisionCount ?? 0);
   let attentionKinds = $derived(new Set(evaluation.attention.map((item) => item.kind)));
   // Show approval even when checks, conflicts, or other problems block the merge. The
   // "Ready to merge" status already includes approval, so skip the badge there.
   let showApprovedBadge = $derived(
-    pr.status.state === 'open' && evaluation.status !== 'ready' && isPrApproved(pr)
+    pr.status.state === 'open' && evaluation.status !== 'ready' && pr.approved
   );
   let projectIdParam = $derived(String(pr.projectId));
   let canonicalPrUrl = $derived(tryCanonicalizePrUrl(pr.status.pr_url));

@@ -372,10 +372,10 @@ export function groupPrsIntoStacks<T extends StackablePr>(prs: readonly T[]): Pr
   return groups;
 }
 
-export type ShepherdListPr = StackablePr &
-  PrShepherdInput & {
-    shepherd: unknown;
-  };
+export type ShepherdListPr = StackablePr & {
+  status: Pick<PrStatusDetail['status'], 'state'>;
+  shepherd: unknown;
+};
 
 export interface ShepherdList<T extends ShepherdListPr> {
   /** Stacks that contain at least one shepherded PR, ordered by root PR number. */

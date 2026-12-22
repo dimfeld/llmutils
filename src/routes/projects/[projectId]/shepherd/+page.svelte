@@ -13,7 +13,7 @@
   import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
   import { buildShepherdList, groupPrsByMergedDay } from '$lib/utils/pr_shepherd.js';
   import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+  import type { ShepherdOpenPr } from '$lib/remote/project_prs.remote.js';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -44,7 +44,7 @@
   let refreshError = $state<string | null>(null);
   let removingStackUrl = $state<string | null>(null);
 
-  async function handleRemoveStackFromBot(rootPr: EnrichedProjectPr): Promise<void> {
+  async function handleRemoveStackFromBot(rootPr: ShepherdOpenPr): Promise<void> {
     if (removingStackUrl) return;
     removingStackUrl = rootPr.status.pr_url;
     refreshError = null;
