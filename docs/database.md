@@ -161,7 +161,7 @@ The plan system uses DB-first access: the SQLite database is the source of truth
 
 **ID generation** (`src/tim/id_utils.ts`):
 
-- `generateNumericPlanId(tasksDir, options?)`: Uses `resolveProjectContext().maxNumericId` from the DB. The `tasksDir` parameter is a legacy artifact that will be removed in a future cleanup.
+- `generateNumericPlanId(tasksDir, options?)`: Reserves the ID with `reservePlanIds()` (see [Plan IDs](plan-operations-guide.md#plan-ids)). An error of the reservation goes to the caller; there is no fallback to a local ID. The `tasksDir` parameter is a legacy artifact that will be removed in a future cleanup.
 
 ### Plan Loading from DB
 
@@ -200,7 +200,7 @@ MCP tools that modify plans follow a consistent DB-first pattern using `withPlan
 **Create tool** (`create_plan`):
 
 - Writes new plan directly to DB via atomic transaction (`nonSyncedUpsertPlan` + `upsertPlanTasks` + parent update in single `db.transaction().immediate()`)
-- Generates numeric ID from `reserveNextPlanId()` (DB-backed), and reports the ID that the plan has in the database after the write
+- Generates numeric ID from `reservePlanIds()` (from the database, or from the server on a remote host), and reports the ID that the plan has in the database after the write
 - Syncs parent materialized file before transaction, re-materializes after (async I/O outside synchronous transaction)
 - No tasks directory required
 
@@ -635,7 +635,8 @@ Rules:
 
 - The migration sets `origin = 'created'` for each project that has a plan, a primary workspace (`workspace_type = 1`), or a `project_setting` row, and `discovered` for all others. Each `created` project gets the name that the web interface showed before. Discovered projects keep `name = NULL`.
 - `getOrCreateProject(db, repositoryId, { origin })` needs an origin; there is no default. A new row gets that origin, and `kind` is `repository` when no kind is given. `origin: 'created'` changes a `discovered` row to `created`. A `discovered` origin never changes a `created` row back. A new or promoted `created` row with no name gets the derived name.
-- Plan writes (`writeValidatedPlanToDb`, `reserveNextPlanId`, `resolveOrCreateProjectContext`), `tim init`, `tim workspace register`, and the legacy JSON import pass `created`. Other write callers (workspace locks and records, permission saves, review creation, `github_app`) pass `discovered`.
+- Plan writes (`resolveProjectForPlanWrite`, `reserveNextPlanId`), `tim init`, `tim workspace register`, and the legacy JSON import pass `created`. Other write callers (workspace locks and records, permission saves, review creation, `github_app`) pass `discovered`.
+- When the database is a copy of the server data (`getPlanServer(db)` returns a client), only the server promotes a project. Plan writes then need a project that is on the server and never create a row, and `tim init` and `tim workspace register` pass `discovered`. See [Plan IDs and projects](runner.md#plan-ids-and-projects).
 - Read-only paths never create a project. Config loading (`RepositoryConfigResolver`), the plan resolvers in `src/tim/plans.ts`, `resolveProjectContext()`, `loadSharedPermissions()`, `cleanup-temp`, review guide reads, and the `tim project` management commands use `getProject()` or `resolveProjectReference()` and treat a missing project as empty. `resolveProjectContext()` then returns `projectId: null` with no plans; flows that change an existing plan use `requireExistingProjectContext()`.
 - The derived name comes from `deriveProjectNameFromRepositoryId()` in `src/common/project_display.ts`: `owner/repo`, or only `repo` when the owner is the OS user (`getProjectNameUsername()`: `$USER`, else `os.userInfo().username`). An ID with no `__` is used as it is. Use `getProjectDisplayName(project)` to show a project name: it gives the stored name, or the derived name when there is none.
 - When a name is taken, `pickUniqueProjectName()` adds ` 2`, ` 3`, and so on. The migration and the promotion both use it.
@@ -663,7 +664,7 @@ Rules:
 
 A filesystem-path origin remote (for example a workspace clone of a checkout without a remote) first tries the `local__` workspace-path lookup, then falls back to the remote-based ID. Paths are compared after `realpathWorkspacePath()` (`src/tim/assignments/workspace_path.ts`), the same normalization as stored workspace rows. `isGitRepository` tells a Git/jj root (`.git` or `.jj` at the root) from a plain directory.
 
-Write callers use `getOrCreateProjectForIdentity(db, identity, { origin })` in `src/tim/db/project.ts`, never `getOrCreateProject(db, identity.repositoryId)`. For an `unregistered` identity, one transaction makes a project with `repository_id = 'local__' || uuid`, `kind` `repository` (Git root) or `directory` (plain directory), a unique name from the folder name, and a primary workspace row at the location. It looks up the location again first, so a stale identity finds a project that was made in the meantime. It refuses a path that is a workspace of another project. `reserveNextPlanId(db, identity, ...)` takes an identity; `reserveNextPlanIdForProject()` is for callers that already have the project.
+Callers that create plans use `resolveProjectForPlanWrite(db, identity)` and `reservePlanIds(db, identity, ...)` in `src/tim/plan_server/project.ts`. Other write callers use `getOrCreateProjectForIdentity(db, identity, { origin })` in `src/tim/db/project.ts`, never `getOrCreateProject(db, identity.repositoryId)`. For an `unregistered` identity, one transaction makes a project with `repository_id = 'local__' || uuid`, `kind` `repository` (Git root) or `directory` (plain directory), a unique name from the folder name, and a primary workspace row at the location. It looks up the location again first, so a stale identity finds a project that was made in the meantime. It refuses a path that is a workspace of another project. `reserveNextPlanId(db, identity, ...)` takes an identity; `reserveNextPlanIdForProject()` is for callers that already have the project.
 
 Other rules:
 
@@ -674,7 +675,7 @@ Other rules:
 - `src/tim/projects/create_project.ts` is the create service for `tim project create` and the web interface. `detectProjectSource(db, input)` only reads; it returns the detected values, the existing project, the action (`create`, `adopt`, `convert`, `refuse`), and the problems. `createProject(db, config, input)` runs detection again and validates the name before any clone, `mkdir`, or database write. New rows come from `getOrCreateProject()` (remote ID) or `getOrCreateProjectForIdentity()` (`local__` ID). The name, description, kind, and origin go through `writeProjectUpdate()`. The target becomes the only primary workspace of the project: an existing row at the path changes to primary, and other primary rows of the project change to standard.
 - A project that was created on a runner host has no `workspace` row, and its `last_git_root` is null. Its path is only in `project_host_location`. Never write a runner path to `workspace` or `last_git_root`: server code uses these paths on the server file system. The runner create (see [Project create](runner.md#project-create)) shares the project row write with the server create through `writeCreatedProjectRecord()`, which writes no path.
 - `convertLocalProjectToRemote()` gives a `local__` project the remote-based ID and `remote_url` through `writeProjectUpsert()` (the upsert finds the row by UUID). The UUID, plans, settings, and name stay. It refuses when another project already has the remote-based ID.
-- `tim init` uses `getOrCreateProjectForIdentity(..., { origin: 'created' })`, so a repository without an origin remote also gets a project (`local__<uuid>`, kind `repository`) and a primary workspace.
+- `tim init` and `tim workspace register` use `ensureProjectForWorkspace()` in `src/tim/plan_server/project.ts`. Without a plan server, the origin is `created`. With a plan server, it is `discovered`, and no project write goes to the server. In the two cases, a repository without an origin remote also gets a project (`local__<uuid>`, kind `repository`) and a primary workspace.
 - Session info carries `repositoryId` (only for a non-`unregistered` identity). `SessionManager.resolveProjectId()` matches it first, then the Git remote, so sessions of projects without a remote link to their project.
 
 ### Project Settings

@@ -6,8 +6,10 @@ import chalk from 'chalk';
 import { log } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { getDatabase } from '../db/database.js';
 import { generateNumericPlanId, slugify } from '../id_utils.js';
 import { writePlanFile } from '../plans.js';
+import { ensureProjectCopied } from '../plan_server/project.js';
 import { findPlanFileOnDisk } from '../plans/find_plan_file.js';
 import type { PlanSchema } from '../planSchema.js';
 import { loadPlansFromDb } from '../plans_db.js';
@@ -53,6 +55,7 @@ export async function createCleanupPlan(
 
   // Determine the target directory for the new plan file
   const { gitRoot, configBaseDir } = await resolvePlanPathContext(config);
+  await ensureProjectCopied(getDatabase(), gitRoot);
   const { repositoryId } = await getRepositoryIdentity({ cwd: gitRoot });
   const planDir = getPlanStorageDir(gitRoot);
 
@@ -108,27 +111,25 @@ export async function createCleanupPlan(
   await writePlanFile(filePath, plan, { skipDb: true });
 
   // Update parent plan dependencies
-  if (!referencedPlan.dependencies) {
-    referencedPlan.dependencies = [];
-  }
-  if (!referencedPlan.dependencies.includes(planId)) {
-    referencedPlan.dependencies.push(planId);
-    referencedPlan.updatedAt = new Date().toISOString();
+  if (!referencedPlan.dependencies?.includes(planId)) {
+    // On a remote host, the first write can bring a newer state of the parent into the local copy.
+    // Read the parent again, so that this write does not put the old state back.
+    const parentPlan =
+      loadPlansFromDb(planDir, repositoryId).plans.get(referencedPlan.id) ?? referencedPlan;
+    parentPlan.dependencies = [...new Set([...(parentPlan.dependencies ?? []), planId])];
+    parentPlan.updatedAt = new Date().toISOString();
 
-    if (isReopenableCompletedStatus(referencedPlan.status)) {
-      referencedPlan.status = 'in_progress';
-      log(chalk.yellow(`  Parent plan "${referencedPlan.title}" marked as in_progress`));
+    if (isReopenableCompletedStatus(parentPlan.status)) {
+      parentPlan.status = 'in_progress';
+      log(chalk.yellow(`  Parent plan "${parentPlan.title}" marked as in_progress`));
     }
     // Update the existing parent file when present; otherwise fall back to the
     // canonical materialized location for DB-first plans.
     await writePlanFile(
-      findPlanFileOnDisk(referencedPlan.id, gitRoot) ||
-        path.join(planDir, `${referencedPlan.id}.plan.md`),
-      referencedPlan
+      findPlanFileOnDisk(parentPlan.id, gitRoot) || path.join(planDir, `${parentPlan.id}.plan.md`),
+      parentPlan
     );
-    log(
-      chalk.gray(`  Updated parent plan ${referencedPlan.id} to include dependency on ${planId}`)
-    );
+    log(chalk.gray(`  Updated parent plan ${parentPlan.id} to include dependency on ${planId}`));
   }
 
   return {

@@ -9,7 +9,12 @@ import {
   type PlanRow,
 } from '$tim/db/plan.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
-import { getProjectById, reserveNextPlanIdForProject, type Project } from '$tim/db/project.js';
+import {
+  getProjectById,
+  getProjectMaxPlanId,
+  reserveNextPlanIdForProject,
+  type Project,
+} from '$tim/db/project.js';
 import { prioritySchema, statusSchema, type Priority } from '$tim/planSchema.js';
 import {
   isPlanRowRunnable,
@@ -350,15 +355,6 @@ export async function normalizeWebPlanMetadataInput(
       references.basePlan === undefined ? undefined : (references.basePlan?.uuid ?? null),
     dependencyUuids: references.dependencies?.map((dependency) => dependency.uuid),
   };
-}
-
-function getProjectMaxPlanId(db: Database, projectId: number): number {
-  const row = db
-    .query<{ maxPlanId: number | null }, [number]>(
-      'SELECT MAX(plan_id) AS maxPlanId FROM plan WHERE project_id = ?'
-    )
-    .get(projectId);
-  return row?.maxPlanId ?? 0;
 }
 
 function allocateNextPlanId(db: Database, project: Project): number {

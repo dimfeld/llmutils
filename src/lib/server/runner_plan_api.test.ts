@@ -23,12 +23,14 @@ import {
   planSnapshotsResponseSchema,
   planWriteErrorSchema,
   planWriteResponseSchema,
+  reservePlanIdsResponseSchema,
   type PlanManifestRequest,
   type PlanManifestResponse,
   type PlanSnapshotsResponse,
   type PlanWriteError,
   type PlanWriteRequest,
   type PlanWriteResponse,
+  type ReservePlanIdsResponse,
   type TrackedProjectResult,
 } from '$tim/plan_server/api_schema.js';
 import { runnerApiBaseUrl } from '$tim/runner/server_api.js';
@@ -907,60 +909,125 @@ describe('plan actions of the runner HTTP API', () => {
     });
   });
 
-  describe.each(['plan-manifest', 'plan-snapshots'])('request checks of %s', (action) => {
-    // The body is valid for no version, so the version check must come first.
-    const unknownBody = { newField: true };
+  describe('reserve-plan-ids', () => {
+    function send(projectUuid: string, count: unknown): Promise<{ status: number; body: unknown }> {
+      return post('reserve-plan-ids', { apiVersion: PLAN_API_VERSION, projectUuid, count });
+    }
 
-    test('refuses a different API version and names the machine to update', async () => {
-      const older = PLAN_API_VERSION - 1;
-      const newer = PLAN_API_VERSION + 1;
-      expect(await post(action, { apiVersion: older, ...unknownBody })).toEqual({
-        status: 400,
-        body: {
-          ok: false,
-          error: `The plan API versions are different: the host has version ${older}, and the server has version ${PLAN_API_VERSION}. Update tim on host Laptop.`,
-        },
+    async function reserve(count: number, projectUuid = project.uuid): Promise<number[]> {
+      const { status, body } = await send(projectUuid, count);
+      expect(status).toBe(200);
+      const parsed = reservePlanIdsResponseSchema.parse(body);
+      expect(parsed).toEqual(body as ReservePlanIdsResponse);
+      return [parsed.startId, parsed.endId];
+    }
+
+    function dumpProjects(): unknown {
+      return db.prepare('SELECT * FROM project ORDER BY id').all();
+    }
+
+    test('the ranges start after the highest plan ID and do not overlap', async () => {
+      // A plan can have a higher ID than the counter.
+      nonSyncedUpsertPlan(db, project.id, { uuid: OTHER_PLAN, planId: 40, title: 'High' });
+      db.prepare('UPDATE project SET highest_plan_id = 5 WHERE id = ?').run(project.id);
+
+      expect(await reserve(1)).toEqual([41, 41]);
+      expect(await reserve(3)).toEqual([42, 44]);
+      expect(await reserve(1)).toEqual([45, 45]);
+      expect(getProjectByUuid(db, project.uuid)?.highest_plan_id).toBe(45);
+    });
+
+    test('promotes a discovered project and gives it a name', async () => {
+      const discovered = getOrCreateProject(db, 'github.com__acme__tool', {
+        origin: 'discovered',
       });
-      expect(await post(action, { apiVersion: newer, ...unknownBody })).toEqual({
-        status: 400,
-        body: {
-          ok: false,
-          error: `The plan API versions are different: the host has version ${newer}, and the server has version ${PLAN_API_VERSION}. Update tim on the server.`,
-        },
+      expect(await reserve(2, discovered.uuid)).toEqual([1, 2]);
+      expect(getProjectByUuid(db, discovered.uuid)).toMatchObject({
+        id: discovered.id,
+        origin: 'created',
+        name: 'acme/tool',
+        highest_plan_id: 2,
       });
     });
 
-    test.each([{}, { apiVersion: '1' }, { apiVersion: 1.5 }])(
-      'refuses the invalid version of %j as an invalid request',
-      async (version) => {
-        expect(await post(action, version)).toEqual({
-          status: 400,
-          body: { ok: false, error: expect.stringContaining('Invalid request: apiVersion: ') },
-        });
-      }
-    );
+    test('refuses an unknown project and writes nothing', async () => {
+      const before = dumpProjects();
+      expect(await send(UNKNOWN_UUID, 1)).toEqual({
+        status: 404,
+        body: { ok: false, error: expect.stringContaining('`tim project create --server`') },
+      });
+      expect(dumpProjects()).toEqual(before);
+    });
 
-    test('refuses a revoked and an unknown token', async () => {
-      revokeHost(db, 'laptop');
-      const body = {
-        apiVersion: PLAN_API_VERSION,
-        ...(action === 'plan-manifest'
-          ? { trackedProjects: [{ projectUuid: project.uuid, knownVersion: null }] }
-          : { projectUuid: project.uuid, planUuids: [PLAN_A] }),
-      };
-      expect(await post(action, body)).toEqual({
-        status: 403,
-        body: {
-          ok: false,
-          error: expect.stringContaining('The token of host Laptop was revoked.'),
-        },
+    test.each([0, -1, 1.5, 1001, '1'])('refuses the count %j', async (count) => {
+      const before = dumpProjects();
+      expect(await send(project.uuid, count)).toEqual({
+        status: 400,
+        body: { ok: false, error: expect.stringContaining('Invalid request: count: ') },
       });
-      expect(await post(action, body, 'timh_wrong')).toEqual({
-        status: 401,
-        body: { ok: false, error: expect.stringContaining('The host token is not valid.') },
-      });
+      expect(dumpProjects()).toEqual(before);
     });
   });
+
+  describe.each(['plan-manifest', 'plan-snapshots', 'reserve-plan-ids'])(
+    'request checks of %s',
+    (action) => {
+      // The body is valid for no version, so the version check must come first.
+      const unknownBody = { newField: true };
+
+      test('refuses a different API version and names the machine to update', async () => {
+        const older = PLAN_API_VERSION - 1;
+        const newer = PLAN_API_VERSION + 1;
+        expect(await post(action, { apiVersion: older, ...unknownBody })).toEqual({
+          status: 400,
+          body: {
+            ok: false,
+            error: `The plan API versions are different: the host has version ${older}, and the server has version ${PLAN_API_VERSION}. Update tim on host Laptop.`,
+          },
+        });
+        expect(await post(action, { apiVersion: newer, ...unknownBody })).toEqual({
+          status: 400,
+          body: {
+            ok: false,
+            error: `The plan API versions are different: the host has version ${newer}, and the server has version ${PLAN_API_VERSION}. Update tim on the server.`,
+          },
+        });
+      });
+
+      test.each([{}, { apiVersion: '1' }, { apiVersion: 1.5 }])(
+        'refuses the invalid version of %j as an invalid request',
+        async (version) => {
+          expect(await post(action, version)).toEqual({
+            status: 400,
+            body: { ok: false, error: expect.stringContaining('Invalid request: apiVersion: ') },
+          });
+        }
+      );
+
+      test('refuses a revoked and an unknown token', async () => {
+        revokeHost(db, 'laptop');
+        const body = {
+          apiVersion: PLAN_API_VERSION,
+          ...(action === 'plan-manifest'
+            ? { trackedProjects: [{ projectUuid: project.uuid, knownVersion: null }] }
+            : action === 'plan-snapshots'
+              ? { projectUuid: project.uuid, planUuids: [PLAN_A] }
+              : { projectUuid: project.uuid, count: 1 }),
+        };
+        expect(await post(action, body)).toEqual({
+          status: 403,
+          body: {
+            ok: false,
+            error: expect.stringContaining('The token of host Laptop was revoked.'),
+          },
+        });
+        expect(await post(action, body, 'timh_wrong')).toEqual({
+          status: 401,
+          body: { ok: false, error: expect.stringContaining('The host token is not valid.') },
+        });
+      });
+    }
+  );
 
   describe('compression', () => {
     let server: RunnerTestServer;

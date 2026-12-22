@@ -27,7 +27,6 @@ import {
   runWorkspaceUpdateCommands,
 } from '../workspace/workspace_manager.js';
 import { deleteWorkspace, recordWorkspace } from '../db/workspace.js';
-import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { getDatabase } from '../db/database.js';
 import {
   formatWorkspacePath,
@@ -75,7 +74,7 @@ import {
   resolveProjectContext,
 } from '../plan_materialize.js';
 import { getLegacyAwareSearchDir } from '../path_resolver.js';
-import { writeProjectUpsert } from '../sync/write_router.js';
+import { ensureProjectForWorkspace } from '../plan_server/project.js';
 
 const PRIMARY_REMOTE_NAME = 'primary';
 
@@ -2071,14 +2070,7 @@ export async function handleWorkspaceRegisterCommand(
   const branch = await getCurrentBranchName(workspacePath);
 
   const db = getDatabase();
-  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
-  await writeProjectUpsert(db, config, {
-    projectUuid: project.uuid,
-    repositoryId: project.repository_id,
-    remoteUrl: project.remote_url,
-    remoteLabel: project.remote_label,
-    highestPlanId: project.highest_plan_id,
-  });
+  const project = await ensureProjectForWorkspace(db, config, identity);
 
   const taskId = options.name ?? generateAlphanumericId();
 

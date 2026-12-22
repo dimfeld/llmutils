@@ -1,9 +1,9 @@
 import * as path from 'node:path';
 import { getDatabase } from '../../db/database.js';
 import { getPlanByUuid, type PlanRow } from '../../db/plan.js';
-import { reserveNextPlanId } from '../../db/project.js';
 import { ensureReferences } from '../../utils/references.js';
 import { resolveOrCreateProjectContext, resolveProjectContext } from '../../plan_materialize.js';
+import { reservePlanIds } from '../../plan_server/project.js';
 import { needArrayOrUndefined } from '../../../common/cli.js';
 import type { PlanSchema } from '../../planSchema.js';
 import type { LinkedIssueRef } from '../../../common/issue_tracker/types.js';
@@ -237,7 +237,7 @@ export async function reserveImportedPlanStartId(
 
   const db = getDatabase();
   const baselineMaxId = Math.max(context.maxNumericId, planMapMaxId);
-  const result = reserveNextPlanId(db, context.repository, baselineMaxId, count);
+  const result = await reservePlanIds(db, context.repository, baselineMaxId, count);
   return result.startId;
 }
 

@@ -232,8 +232,9 @@ describe('createPlanServerClient', () => {
       );
       expect(err).toBeInstanceOf(PlanServerUnavailableError);
       expect(err).toMatchObject({ mayHaveBeenSaved: true });
+      // On a slow machine, the last attempt can stop at the total limit.
       expect(err.message).toMatch(
-        /The socket was closed\. The server can have saved the change\. .* Check the plan on the server/
+        /(The socket was closed|The operation timed out)\. The server can have saved the change\. .* Check the plan on the server/
       );
       expect(requests).toBeGreaterThan(1);
       expect(getPlanByUuid(db, PLAN)).toMatchObject({ title: 'New', revision: 2 });
@@ -345,6 +346,27 @@ describe('createPlanServerClient', () => {
       expect(elapsed).toBeGreaterThan(1400);
       expect(elapsed).toBeLessThan(1950);
     });
+  });
+
+  test('a failed reservation names the server and says that no plan was created', async () => {
+    const client = server.createPlanClient('laptop', {
+      writeRetry: { totalMs: 1500, retryDelaysMs: [200] },
+    });
+    expect(
+      await createClient().reservePlanIds({ projectUuid: project.uuid, count: 2 })
+    ).toMatchObject({
+      startId: 2,
+      endId: 3,
+    });
+    server.stop();
+    const err = await client
+      .reservePlanIds({ projectUuid: project.uuid, count: 1 })
+      .catch((error: unknown) => error as Error);
+    expect(err).toBeInstanceOf(PlanServerUnavailableError);
+    const { message } = err as Error;
+    expect(message).toContain(`Cannot reach the tim server at ${client.serverUrl}`);
+    expect(message).toMatch(/tim got no ID for the new plan, so it did not create the plan\.$/);
+    expect(message).not.toContain('can have saved');
   });
 
   test('an attached client belongs to one database handle', () => {

@@ -12,12 +12,11 @@ import { DEFAULT_EXECUTOR } from '../constants.js';
 import type { TimConfigInput } from '../configSchema.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { getDatabase } from '../db/database.js';
-import { getOrCreateProjectForIdentity } from '../db/project.js';
 import { recordWorkspace } from '../db/workspace.js';
 import { getWorkspaceInfoByPath } from '../workspace/workspace_info.js';
 import { generateAlphanumericId } from '../id_utils.js';
 import { loadEffectiveConfig } from '../configLoader.js';
-import { writeProjectUpsert } from '../sync/write_router.js';
+import { ensureProjectForWorkspace } from '../plan_server/project.js';
 
 interface InitOptions {
   force?: boolean;
@@ -116,14 +115,7 @@ async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
   // With a remote, this creates or promotes the remote-based project. Without a remote, it creates
   // a `local__<uuid>` project (kind `repository`) with the Git root as primary workspace.
   const db = getDatabase();
-  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
-  await writeProjectUpsert(db, await loadEffectiveConfig(), {
-    projectUuid: project.uuid,
-    repositoryId: project.repository_id,
-    remoteUrl: project.remote_url,
-    remoteLabel: project.remote_label,
-    highestPlanId: project.highest_plan_id,
-  });
+  const project = await ensureProjectForWorkspace(db, await loadEffectiveConfig(), identity);
 
   if (existing?.workspaceType === 'primary') {
     log(chalk.green('✓ Primary workspace already registered:'), identity.gitRoot);

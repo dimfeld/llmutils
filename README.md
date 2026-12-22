@@ -288,7 +288,7 @@ In the web interface, select **+** below the project list in the sidebar (or **N
 
 To create a project that is on a different machine, select a connected runner host in the **Host** field. The page then checks the path on that host, and tim clones a Git URL on that host, not on the server. Leave the target directory empty to use the default directory on the host. Before the create, choose the host policy; **Required** is preselected, so that chats and scheduled tasks always use this host. Such a project has no location on the server. For now, only chats and scheduled tasks can run for it. Plan and PR actions and automatic execution need a location on the server.
 
-On a runner machine (see [docs/runner.md](docs/runner.md#runner-http-api-and-cli)), `--server` creates the project on the tim server, with its location on this machine. A Git URL is cloned on this machine. The server checks the create before the clone. The default host policy is `required` with this host.
+On a runner machine (see [docs/runner.md](docs/runner.md#runner-http-api-and-cli)), `--server` creates the project on the tim server, with its location on this machine. A Git URL is cloned on this machine. The server checks the create before the clone. The default host policy is `required` with this host. Without `--server`, the project is only in the local database of this machine. When `tim` uses the plan data of the server directly (not active yet), `--server` is mandatory and the command stops without it.
 
 ```bash
 tim project create --server                                    # the repository of the current directory

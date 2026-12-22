@@ -438,7 +438,7 @@ A project that has no location on the server can run only project chats and sche
 
 Two `tim` commands on the runner machine change projects on the server. They use the server URL and the token of the [runner config](#configure-the-runner). `tim runner` does not have to run. When the config is not complete, the commands stop with an error that shows the `tim runner configure` command.
 
-These two commands never write to the local database of the runner machine. They only read it to find the identity of a repository. `tim runner refresh` uses the same API, but it replaces local plan data (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
+These two commands read the local database of the runner machine to find the identity of a repository. They write to it only when it has an attached plan server: after the change on the server, they then refresh the copy of the project, so that the next plan command finds it. If this refresh fails, the command shows a warning and still succeeds, because the server has the change. No normal `tim` command attaches a plan server yet. `tim runner refresh` uses the same API, but it replaces local plan data (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
 
 ### Add a location
 
@@ -467,7 +467,7 @@ tim project create --server --url git@github.com:acme/app.git     # clone on thi
 tim project create --server --host-policy default --name "App"
 ```
 
-With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command uses the local database, also on a runner machine.
+With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command uses the local database. If that database has an attached plan server, the command stops and shows `--server`, because the server would not have the project.
 
 1. The command checks the source on this machine.
 2. It asks the server to check the create. The server writes nothing.
@@ -492,6 +492,7 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `plan-manifest`    | `apiVersion`, `trackedProjects`                                                                                                 | `projects`, `trackedProjects`: which tracked projects changed, with their settings and plan versions. See [Plan data](#plan-data).    |
 | `plan-snapshots`   | `apiVersion`, `projectUuid`, `planUuids`                                                                                        | `plans`, `missingPlanUuids`: the complete data of at most 100 plans. See [Plan data](#plan-data).                                     |
 | `plan-write`       | `apiVersion`, `batch`, `applyOptions?`                                                                                          | `results`, `project`, `plans`, `deletedPlanUuids`, `settings`: the state after the write. See [Plan writes](#plan-writes).            |
+| `reserve-plan-ids` | `apiVersion`, `projectUuid`, `count`                                                                                            | `startId`, `endId`: a range of plan IDs that no other plan gets. See [Plan IDs and projects](#plan-ids-and-projects).                 |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
@@ -568,6 +569,19 @@ The response has the state after the write:
 **New attempts.** The client tries again after a connection error, a timeout, and the statuses 502, 503, and 504. All attempts together have a limit of about 30 seconds, and one attempt has a limit of 10 seconds. Each attempt sends the same operation UUIDs, so the server applies the batch one time. The client does not try again after a conflict or a refusal.
 
 **Was the change saved?** After the statuses 500 and 503, and when the client could not connect, the server saved nothing. After a timeout, a lost connection, and the statuses 502 and 504, the server can have saved the change. This is also true for an answer with the status 200 that the client cannot read; the client does not try again then. The error message says that the change can have been saved. Check the plan on the server before you do the change again.
+
+### Plan IDs and projects
+
+`reserve-plan-ids` reserves from 1 to 1000 plan IDs of a project. `reservePlanIds()` in `src/tim/plan_server/project.ts` sends it when a database handle has a plan server.
+
+- The range starts after the highest plan ID and the counter of the server. The request has no maximum ID of the host, because the copy of a host can be old.
+- A `discovered` project becomes `created` and gets a name, because it now gets plans. Only the server promotes a project. The host gets the new origin and name with the response of the plan write.
+- A project that the server does not have gives the status 404.
+- The client tries again in the same way as for a plan write. After a lost answer, the server can reserve a second range. This only makes a gap in the IDs. When all attempts fail, the plan is not created. There is no local ID as a replacement.
+
+**The project must be on the server.** Before a host creates a plan, `resolveProjectForPlanWrite()` looks for the project in the copy. If the copy does not have it, or if its first refresh is not complete, the function refreshes the copy one time. If the server does not have the project, the command stops. The error shows the two solutions: `tim project create --server` creates the project, and `tim project location add` connects the directory to a project that is already on the server.
+
+**`tim init` and `tim workspace register`** do not contact the server when there is a plan server. They record the workspace with the project of the copy. If the copy does not have the project, they make a local `discovered` project. When the server gets a project with the same repository ID, or with this directory as its location, the next refresh connects the workspace to it.
 
 ## Plan data on a remote host
 
@@ -731,6 +745,6 @@ sudo loginctl enable-linger "$USER"
 - Result commands: `src/tim/runner/result_command_handler.ts` (runner), `src/lib/server/scheduled_task_remote_command.ts` and `remote_result_command.ts` (server)
 - Project setup: `src/lib/server/project_host_setup.ts` (server), `src/tim/runner/setup_handler.ts` (runner), `src/lib/remote/project_hosts.remote.ts` (remote functions); project create on a host: `src/lib/server/project_host_create.ts`; clone helpers that the runner shares with project create: `src/tim/projects/clone_repository.ts`; directory check and clone on a host: `src/tim/projects/host_directory.ts`; source rules: `src/tim/projects/source_facts.ts`
 - Runner HTTP API: `src/lib/server/runner_api.ts` (server), `src/tim/runner/server_api.ts` (client), `src/tim/runner/server_api_schema.ts` (requests and answers); commands: `src/tim/commands/project_runner.ts`
-- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
+- Plan data of the runner HTTP API: `src/lib/server/runner_plan_api.ts` (server), `src/tim/plan_server/api_schema.ts` (requests and responses, `PLAN_API_VERSION`), `src/tim/plan_server/client.ts` (client); refresh of the local copy: `src/tim/plan_server/refresh.ts`, `src/tim/db/plan_copy.ts`; writes to the server: `src/tim/plan_server/write.ts`; project lookup and plan IDs for new plans: `src/tim/plan_server/project.ts`; the plan server of a database handle: `src/tim/plan_server/mode.ts`
 - Server launch service (`launchChat()`, `listHostDirectories()`): `src/lib/server/chat_launch.ts`; pending remote requests: `src/lib/server/remote_launch.ts` and `host_requests.ts`; host availability for the New Chat dialog: `src/lib/server/chat_launch_hosts.ts`
 - New Chat remote functions: `src/lib/remote/chat_launch.remote.ts`

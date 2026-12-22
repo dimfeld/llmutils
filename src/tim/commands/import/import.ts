@@ -15,6 +15,7 @@ import type {
 import { getRepositoryIdentity } from '../../assignments/workspace_identifier.js';
 import { writePlanFile } from '../../plans.js';
 import { loadEffectiveConfig } from '../../configLoader.js';
+import { getDatabase } from '../../db/database.js';
 import { getPlanStorageDir, resolvePlanPathContext } from '../../path_resolver.js';
 import {
   createStubPlanFromIssue,
@@ -36,6 +37,7 @@ import { singleLineWithPrefix, limitLines } from '../../../common/formatting.js'
 import * as clipboard from '../../../common/clipboard.js';
 import { loadPlansFromDb } from '../../plans_db.js';
 import { ensureMaterializeDir, resolveProjectContext } from '../../plan_materialize.js';
+import { ensureProjectCopied } from '../../plan_server/project.js';
 import { resolvePlanByNumericId } from '../../plans.js';
 import { isReopenableCompletedStatus } from '../../plans/plan_state_utils.js';
 import { editMaterializedPlan } from '../materialized_edit.js';
@@ -877,6 +879,9 @@ export async function handleImportCommand(
   const { gitRoot } = await resolvePlanPathContext(config);
   const planDir = getPlanStorageDir(gitRoot);
   await ensureMaterializeDir(gitRoot);
+
+  // The clipboard mode writes no plan, so it does not need a project.
+  if (!options.clipboard) await ensureProjectCopied(getDatabase(), gitRoot);
 
   // Load all plans upfront for validation and dependency updates
   const repository = await getRepositoryIdentity({ cwd: gitRoot });

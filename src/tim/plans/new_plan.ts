@@ -2,20 +2,20 @@ import type { Database } from 'bun:sqlite';
 
 import type { TimConfig } from '../configSchema.js';
 import { getPlanByUuid } from '../db/plan.js';
-import { reserveNextPlanId } from '../db/project.js';
 import type { ProjectContext } from '../plan_materialize.js';
+import { reservePlanIds } from '../plan_server/project.js';
 import type { PlanSchema } from '../planSchema.js';
 import { preparePlanForWrite, writePlanFile } from '../plans.js';
 import { ensureReferences } from '../utils/references.js';
 
 /** Reserve the ID for a new plan, and make a plan object with the usual defaults. This writes no plan. */
-export function createPlanStub(
+export async function createPlanStub(
   db: Database,
   projectContext: ProjectContext,
   fields: Partial<Omit<PlanSchema, 'id'>>
-): PlanSchema {
+): Promise<PlanSchema> {
   const { repository, maxNumericId } = projectContext;
-  const { startId } = reserveNextPlanId(db, repository, maxNumericId);
+  const { startId } = await reservePlanIds(db, repository, maxNumericId);
   const now = new Date().toISOString();
   return {
     id: startId,

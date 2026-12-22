@@ -1,6 +1,6 @@
 // The requests and answers of the plan actions of the runner HTTP API
-// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, and `plan-write`). The server and the CLI
-// on a remote host both use this module, so it must use relative imports only.
+// (`POST /tim-runner/api/plan-manifest`, `plan-snapshots`, `plan-write`, and `reserve-plan-ids`). The
+// server and the CLI on a remote host both use this module, so it must use relative imports only.
 
 import * as z from 'zod/v4';
 
@@ -23,6 +23,9 @@ export const PLAN_API_VERSION = 1;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;
+
+/** The maximum number of IDs in one `reserve-plan-ids` request. */
+export const MAX_RESERVED_PLAN_IDS = 1000;
 
 /** The project version of the last complete refresh. `null` asks for the full list. */
 const knownVersionSchema = z.string().nullable();
@@ -124,6 +127,19 @@ export const planWriteErrorSchema = z.object({
   writeError: syncWriteErrorDataSchema,
 });
 
+export const reservePlanIdsRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  projectUuid: z.string().min(1),
+  count: z.int().min(1).max(MAX_RESERVED_PLAN_IDS),
+});
+
+/** The first and the last ID of the reserved range. */
+export const reservePlanIdsResponseSchema = z.object({
+  ok: z.literal(true),
+  startId: z.number(),
+  endId: z.number(),
+});
+
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
 export type ManifestProject = z.infer<typeof manifestProjectSchema>;
@@ -136,3 +152,5 @@ export type VersionedPlanSnapshot = z.infer<typeof versionedPlanSnapshotSchema>;
 export type PlanWriteRequest = z.infer<typeof planWriteRequestSchema>;
 export type PlanWriteResponse = z.infer<typeof planWriteResponseSchema>;
 export type PlanWriteError = z.infer<typeof planWriteErrorSchema>;
+export type ReservePlanIdsRequest = z.infer<typeof reservePlanIdsRequestSchema>;
+export type ReservePlanIdsResponse = z.infer<typeof reservePlanIdsResponseSchema>;

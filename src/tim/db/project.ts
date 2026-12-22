@@ -280,6 +280,19 @@ export function updateProject(
   return updateAndFetch.immediate(projectId, updates);
 }
 
+/**
+ * Finds the project at the location of an identity that has no remote-based ID. The identity can be
+ * old: another process, or a refresh of a plan data copy, can connect the location to a project.
+ */
+export function findProjectAtIdentityLocation(
+  db: Database,
+  { gitRoot, isGitRepository }: Pick<RepositoryIdentity, 'gitRoot' | 'isGitRepository'>
+): Project | null {
+  return isGitRepository
+    ? findLocalProjectByWorkspacePath(db, gitRoot)
+    : (findDirectoryProjectForPath(db, gitRoot)?.project ?? null);
+}
+
 /** Options for `getOrCreateProjectForIdentity`. Location fields come from the identity. */
 export type ProjectForIdentityOptions = Omit<
   CreateProjectOptions,
@@ -312,9 +325,7 @@ export function getOrCreateProjectForIdentity(
   const createLocal = db.transaction((): Project => {
     const location = identity.gitRoot;
     // The identity can be stale: look again inside the write transaction.
-    const existing = identity.isGitRepository
-      ? findLocalProjectByWorkspacePath(db, location)
-      : (findDirectoryProjectForPath(db, location)?.project ?? null);
+    const existing = findProjectAtIdentityLocation(db, identity);
     if (existing) {
       return getOrCreateProject(db, existing.repository_id, options);
     }
@@ -378,6 +389,16 @@ export function reserveNextPlanIdForProject(
     reservePlanIdsInProject(db, projectId, localMaxId, count)
   );
   return reserveInTransaction.immediate();
+}
+
+/** The highest plan ID in the database, or 0 for a project without plans. */
+export function getProjectMaxPlanId(db: Database, projectId: number): number {
+  const row = db
+    .query<{ maxPlanId: number | null }, [number]>(
+      'SELECT MAX(plan_id) AS maxPlanId FROM plan WHERE project_id = ?'
+    )
+    .get(projectId);
+  return row?.maxPlanId ?? 0;
 }
 
 function validateReservationCount(count: number): void {

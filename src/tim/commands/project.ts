@@ -41,6 +41,7 @@ import {
 } from '../projects/project_management.js';
 import { formatProjectDeleteSummary, getProjectDeleteSummary } from '../sync/project_delete.js';
 import type { TimConfig } from '../configSchema.js';
+import { getPlanServer } from '../plan_server/mode.js';
 import {
   ACTION_DESCRIPTIONS,
   getRootCommand,
@@ -457,7 +458,8 @@ function hostPolicyFromOptions(db: Database, options: ProjectCreateOptions): Hos
 /**
  * Creates a project from a local repository, a Git URL, or a plain directory. Shows the detected
  * values first and asks for confirmation unless `--yes` is given. With `--server`, the project is
- * created on the tim server of the runner config, not in the local database.
+ * created on the tim server of the runner config, not in the local database. A remote host must use
+ * `--server`.
  */
 export async function handleProjectCreateCommand(
   pathArg: string | undefined,
@@ -470,6 +472,12 @@ export async function handleProjectCreateCommand(
     return;
   }
   const db = getDatabase();
+  const planServer = getPlanServer(db);
+  if (planServer) {
+    throw new Error(
+      `This machine uses the plan data of the tim server at ${planServer.serverUrl}, so projects are created on the server. Use \`tim project create --server\`.`
+    );
+  }
   // Check the policy before the detection and the clone, so that a bad host creates nothing.
   const hostPolicy = hostPolicyFromOptions(db, options);
   const hostPolicyText = hostPolicy ? formatHostPolicy(db, hostPolicy) : null;

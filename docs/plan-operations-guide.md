@@ -12,7 +12,7 @@ The code is in `src/tim/sync/`, and many names contain `sync`. The names are old
 
 ### Remote Mode
 
-A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. Only `routeSyncOperation()` and the `commit()` of a batch look at it. No normal command attaches a client yet.
+A database handle is in the remote mode when `getPlanServer(db)` in `src/tim/plan_server/mode.ts` returns a client. The mode belongs to the handle, not to the process and not to the config. For plan operations, only `routeSyncOperation()` and the `commit()` of a batch look at it. The project lookup and the ID reservation in `src/tim/plan_server/project.ts` also look at it (see [Plan IDs](#plan-ids)), so creators do not need their own check. No normal command attaches a client yet.
 
 `sendPlanWrite()` in `src/tim/plan_server/write.ts` does these steps:
 
@@ -80,9 +80,11 @@ The remote mode depends on this. If the answer of the server is lost, the router
 
 ### Plan IDs
 
-1. A creator gets the ID from `reserveNextPlanId()`, which increases `project.highest_plan_id` at once. Two processes thus get different IDs.
+1. A creator gets the ID from `reservePlanIds()` in `src/tim/plan_server/project.ts`. In the remote mode, the [server reserves the ID](runner.md#plan-ids-and-projects). Otherwise the function calls `reserveNextPlanId()`. The two ways increase `project.highest_plan_id` at once, so two processes or two hosts get different IDs. An error of the reservation must stop the creator. Do not use the local maximum plus one.
 2. The engine keeps the requested ID. If a different plan already has this ID, the engine uses `max(MAX(plan_id), highest_plan_id) + 1`.
 3. Because of step 2, a creator must report the ID from the database, not the ID that it reserved. Use `getCreatedPlanId()`, the plan that `writePlanFile()` returns, or the writes that `writeImportedPlansToDbTransactionally()` returns.
+
+A creator gets its project from `resolveProjectForPlanWrite()` or `resolveOrCreateProjectContext()`, not from `getOrCreateProjectForIdentity()`. In the remote mode, these functions can refresh the copy. The refresh can add plans and give the location a different project, so read plans and project IDs after the call. A command that reads plans before it reserves an ID must first call `ensureProjectCopied()`, as `tim promote` and `tim import` do.
 
 ### Permitted Direct SQL
 

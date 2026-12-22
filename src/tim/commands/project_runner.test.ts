@@ -8,14 +8,21 @@ import { deriveRepositoryName, parseGitRemoteUrl } from '../../common/git_url_pa
 import { promptConfirm, promptSelect } from '../../common/input.js';
 import { createBareRepository, createCheckout } from '../../lib/test-utils/git_remote.js';
 import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
-import { log } from '../../logging.js';
+import { log, warn } from '../../logging.js';
 import { clearAllTimCaches } from '../../testing.js';
 import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { getHost, revokeHost } from '../db/host.js';
 import { getProjectHostLocation, listProjectHostLocations } from '../db/project_host_location.js';
 import { getOrCreateProject, listProjects, type Project } from '../db/project.js';
+import { getPlansByProject } from '../db/plan.js';
 import { getProjectSetting } from '../db/project_settings.js';
 import { findWorkspacesByProjectId, listAllWorkspaces } from '../db/workspace.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import { resolvePlanByNumericId } from '../plans.js';
+import { writePlanCreate } from '../sync/write_router.js';
+import { getDefaultConfig } from '../configSchema.js';
+import { handleAddCommand } from './add.js';
+import { handleInitCommand } from './init.js';
 import { handleProjectCreateCommand } from './project.js';
 import type { ProjectCreateOptions } from './project_create_shared.js';
 import { handleProjectLocationAddCommand } from './project_runner.js';
@@ -23,7 +30,7 @@ import { writeRunnerConfig } from './runner.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../logging.js')>();
-  return { ...actual, log: vi.fn() };
+  return { ...actual, log: vi.fn(), warn: vi.fn() };
 });
 
 vi.mock('../../common/input.js', async (importOriginal) => {
@@ -363,5 +370,141 @@ describe('tim project commands on a runner machine', () => {
       await expect(create('full', {})).rejects.toThrow('is not inside a Git or jj repository');
       expect(listProjects(serverDb)).toEqual([]);
     });
+  });
+});
+
+describe('tim project commands with a copy of the server data', () => {
+  let tempDir: string;
+  let serverDb: Database;
+  let server: RunnerTestServer;
+  let originalCwd: string;
+  /** Makes the plan actions of the server fail. */
+  let failPlanActions: boolean;
+
+  beforeEach(async () => {
+    clearAllTimCaches();
+    closeDatabaseForTesting();
+    tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-project-copy-')));
+    vi.stubEnv('HOME', tempDir);
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
+    vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
+    vi.stubEnv('TIM_LOAD_GLOBAL_CONFIG', '1');
+    vi.stubEnv('TIM_RUNNER_SERVER_URL', '');
+    vi.stubEnv('TIM_RUNNER_TOKEN', '');
+    serverDb = openDatabase(':memory:');
+    server = new RunnerTestServer(serverDb);
+    const token = server.addHost('laptop', 'Laptop');
+    await writeRunnerConfig({ server: server.url, hostId: 'laptop', token, name: 'Laptop' });
+    clearAllTimCaches();
+    failPlanActions = false;
+    const client = server.createPlanClient('laptop', {
+      fetchImpl: async (url, init) => {
+        if (failPlanActions) throw new Error('Connection lost');
+        return fetch(url, init);
+      },
+    });
+    attachPlanServer(getDatabase(), client);
+    originalCwd = process.cwd();
+    process.chdir(tempDir);
+  });
+
+  afterEach(async () => {
+    process.chdir(originalCwd);
+    vi.mocked(log).mockClear();
+    vi.mocked(warn).mockClear();
+    server.stop();
+    serverDb.close(false);
+    clearAllTimCaches();
+    closeDatabaseForTesting();
+    vi.unstubAllEnvs();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  function create(directory: string | undefined, options: ProjectCreateOptions): Promise<void> {
+    return handleProjectCreateCommand(directory, { yes: true, ...options }, command);
+  }
+
+  /** Adds a plan in a directory. The plan must be in the one project of the two machines. */
+  async function expectAddWorksIn(directory: string): Promise<void> {
+    process.chdir(directory);
+    await handleAddCommand(['First plan'], {}, { parent: command });
+    const [project, ...others] = listProjects(serverDb);
+    expect(others).toEqual([]);
+    expect(getPlansByProject(serverDb, project.id)).toMatchObject([
+      { plan_id: 1, title: 'First plan' },
+    ]);
+    const [copy, ...otherCopies] = listProjects(getDatabase());
+    expect(otherCopies).toEqual([]);
+    expect(copy.uuid).toBe(project.uuid);
+    expect(findWorkspacesByProjectId(getDatabase(), copy.id)).toMatchObject([
+      { workspace_path: directory },
+    ]);
+  }
+
+  test('create without --server is refused and makes nothing', async () => {
+    const bare = await createBareRepository(tempDir, 'tool');
+    const message = 'Use `tim project create --server`.';
+    await expect(create('clone', { url: bare })).rejects.toThrow(message);
+    await expect(create('notes', { directory: true, createDir: true })).rejects.toThrow(message);
+    for (const name of ['clone', 'notes']) {
+      await expect(fs.stat(path.join(tempDir, name))).rejects.toThrow('ENOENT');
+    }
+    expect(listProjects(serverDb)).toEqual([]);
+    expect(listProjects(getDatabase())).toEqual([]);
+  });
+
+  test('create --server in a repository after tim init: plans can be added at once', async () => {
+    const checkout = await createCheckout(path.join(tempDir, 'app'), ORIGIN);
+    process.chdir(checkout);
+    await handleInitCommand({ yes: true }, command);
+    expect(listProjects(serverDb)).toEqual([]);
+    expect(listAllWorkspaces(getDatabase())).toHaveLength(1);
+
+    await create(checkout, { server: true });
+    await expectAddWorksIn(checkout);
+  });
+
+  test('create --server for a plain directory: plans can be added at once', async () => {
+    const notes = path.join(tempDir, 'notes');
+    await create(notes, { server: true, directory: true, createDir: true });
+    await expectAddWorksIn(notes);
+  });
+
+  test('location add: the plans of a project without a remote are found', async () => {
+    const uuid = crypto.randomUUID();
+    getOrCreateProject(serverDb, `local__${uuid}`, {
+      origin: 'created',
+      name: 'Notes',
+      kind: 'directory',
+      uuid,
+    });
+    await writePlanCreate(serverDb, getDefaultConfig(), {
+      projectUuid: uuid,
+      planUuid: crypto.randomUUID(),
+      numericPlanId: 1,
+      title: 'Plan of the server',
+      tasks: [],
+      issue: [],
+      pullRequest: [],
+      docs: [],
+      changedFiles: [],
+      reviewIssues: [],
+      tags: [],
+      dependencies: [],
+    });
+    const notes = path.join(tempDir, 'notes');
+    await fs.mkdir(notes);
+    await handleProjectLocationAddCommand('Notes', notes, { yes: true }, command);
+    expect((await resolvePlanByNumericId(1, notes)).plan.title).toBe('Plan of the server');
+  });
+
+  test('a failed refresh after a create gives one warning and no error', async () => {
+    failPlanActions = true;
+    const notes = path.join(tempDir, 'notes');
+    await create(notes, { server: true, directory: true, createDir: true });
+    expect(listProjects(serverDb)).toHaveLength(1);
+    expect(vi.mocked(warn).mock.calls).toEqual([
+      [expect.stringMatching(/^The server saved the change, but .*Connection lost/)],
+    ]);
   });
 });

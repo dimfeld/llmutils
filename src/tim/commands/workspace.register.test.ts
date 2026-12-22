@@ -1,14 +1,18 @@
 import { $ } from 'bun';
+import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Command } from 'commander';
 
+import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
 import { clearAllTimCaches } from '../../testing.js';
-import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { getOrCreateProject, listProjects } from '../db/project.js';
 import { findWorkspacesByProjectId } from '../db/workspace.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import { refreshPlanData } from '../plan_server/refresh.js';
 import { handleWorkspaceRegisterCommand } from './workspace.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
@@ -89,5 +93,55 @@ describe('tim workspace register', () => {
         .map((workspace) => workspace.workspace_path)
         .toSorted()
     ).toEqual([repoDir, secondDir]);
+  });
+
+  describe('on a remote host', () => {
+    const repositoryId = 'github.com__example__register-repo';
+    let serverDb: Database;
+    let server: RunnerTestServer;
+
+    beforeEach(() => {
+      serverDb = openDatabase(':memory:');
+      server = new RunnerTestServer(serverDb);
+      attachPlanServer(getDatabase(), server.createPlanClient('laptop'));
+    });
+
+    afterEach(() => {
+      server.stop();
+      serverDb.close(false);
+    });
+
+    function workspacePaths(projectId: number): string[] {
+      return findWorkspacesByProjectId(getDatabase(), projectId).map((row) => row.workspace_path);
+    }
+
+    test('uses the server project and does not change the server', async () => {
+      getOrCreateProject(serverDb, repositoryId, { origin: 'created', name: 'App' });
+      const before = listProjects(serverDb);
+      await refreshPlanData(getDatabase(), { projects: [{ repositoryId }] });
+
+      await handleWorkspaceRegisterCommand(repoDir, {}, {} as Command);
+
+      expect(listProjects(serverDb)).toEqual(before);
+      const [project, ...others] = listProjects(getDatabase());
+      expect(others).toEqual([]);
+      expect(project.uuid).toBe(before[0].uuid);
+      expect(workspacePaths(project.id)).toEqual([repoDir]);
+    });
+
+    test('an unknown repository stays local until the server has the project', async () => {
+      await handleWorkspaceRegisterCommand(repoDir, {}, {} as Command);
+      expect(listProjects(serverDb)).toEqual([]);
+      const [local] = listProjects(getDatabase());
+      expect(local.origin).toBe('discovered');
+      expect(workspacePaths(local.id)).toEqual([repoDir]);
+
+      const created = getOrCreateProject(serverDb, repositoryId, { origin: 'created' });
+      await refreshPlanData(getDatabase());
+      const [project, ...others] = listProjects(getDatabase());
+      expect(others).toEqual([]);
+      expect(project.uuid).toBe(created.uuid);
+      expect(workspacePaths(project.id)).toEqual([repoDir]);
+    });
   });
 });

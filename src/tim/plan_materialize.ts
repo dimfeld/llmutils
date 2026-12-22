@@ -20,8 +20,9 @@ import {
   getPlanTasksByUuid,
   type PlanRow,
 } from './db/plan.js';
-import { getOrCreateProjectForIdentity, getProject } from './db/project.js';
+import { getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
+import { resolveProjectForPlanWrite } from './plan_server/project.js';
 import { generatePlanFileContent, PlanNotFoundError, readPlanFile } from './plans.js';
 import {
   normalizeContainerToEpic,
@@ -251,7 +252,8 @@ export function requireExistingProjectContext(context: ProjectContext): Existing
 
 /**
  * Loads the project context for a flow that creates plans. Creates the project when it does
- * not exist, and promotes a discovered project, because the project now has plans.
+ * not exist, and promotes a discovered project, because the project now has plans. On a remote
+ * host, the project must be on the server (see `resolveProjectForPlanWrite()`).
  */
 export async function resolveOrCreateProjectContext(
   repoRoot: string,
@@ -259,9 +261,14 @@ export async function resolveOrCreateProjectContext(
 ): Promise<ExistingProjectContext> {
   const resolvedRepository = repository ?? (await getRepositoryIdentity({ cwd: repoRoot }));
   const db = getDatabase();
-  const project = getOrCreateProjectForIdentity(db, resolvedRepository, { origin: 'created' });
+  const project = await resolveProjectForPlanWrite(db, resolvedRepository);
+  // Without a remote, the location can now belong to a different project than before.
+  const currentRepository =
+    project.repository_id === resolvedRepository.repositoryId
+      ? resolvedRepository
+      : await getRepositoryIdentity({ cwd: repoRoot });
   return buildProjectContext(
-    resolvedRepository,
+    currentRepository,
     project.id,
     getPlansByProject(db, project.id)
   ) as ExistingProjectContext;

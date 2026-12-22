@@ -1,5 +1,6 @@
 // `tim project` commands for a runner machine. They change projects on the tim server of the runner
-// config, through its HTTP API. The local database is only read, to find a repository identity.
+// config, through its HTTP API. They read the local database to find a repository identity. If it is
+// a copy of the server data, they also refresh the copy after the change.
 
 import chalk from 'chalk';
 import * as path from 'node:path';
@@ -7,9 +8,11 @@ import * as path from 'node:path';
 import { parseGitRemoteUrl } from '../../common/git_url_parser.js';
 import { promptConfirm, promptSelect } from '../../common/input.js';
 import { getProjectDisplayName } from '../../common/project_display.js';
-import { log } from '../../logging.js';
+import { log, warn } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
 import { expandLeadingTilde } from '../launch/paths.js';
+import { getPlanServer } from '../plan_server/mode.js';
+import { refreshPlanData } from '../plan_server/refresh.js';
 import { defaultCloneTarget, isNonEmptyDirectoryOrFile } from '../projects/clone_repository.js';
 import type { ProjectSourceInput } from '../projects/create_project.js';
 import {
@@ -46,6 +49,23 @@ function resolveLocalPath(input: string): string {
 function projectLabel(project: ServerProject): string {
   const name = getProjectDisplayName({ name: project.name, repository_id: project.repositoryId });
   return `${name} (${project.repositoryId})`;
+}
+
+/**
+ * Gets a changed project from the server, so that the next command finds it. This never attaches a
+ * plan server: without one, plan writes go to the local database, and a refresh would replace them.
+ */
+async function refreshCopyOfProject(projectUuid: string): Promise<void> {
+  const db = getDatabase();
+  if (!getPlanServer(db)) return;
+  try {
+    await refreshPlanData(db, { projects: [{ projectUuid }] });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    warn(
+      `The server saved the change, but the refresh of the local copy failed: ${reason.replace(/\.$/, '')}. The next command tries again.`
+    );
+  }
 }
 
 /** The same order as `resolveProjectReference()` on the server. */
@@ -150,6 +170,7 @@ export async function handleProjectLocationAddCommand(
     log(`This replaced the location ${result.previousPath}.`);
   }
   if (result.note) log(result.note);
+  await refreshCopyOfProject(result.project.uuid);
 }
 
 function hostPolicyModeFromOptions(options: ProjectCreateOptions): RunnerHostPolicyMode {
@@ -262,6 +283,7 @@ export async function handleRunnerProjectCreate(
     return;
   }
 
+  let createdProject: ServerProject;
   try {
     const finalFacts = await prepareSource(thisHost, source, facts);
     // Send the name that the user confirmed, so that the server does not select a different one.
@@ -272,6 +294,7 @@ export async function handleRunnerProjectCreate(
     } = await api.createProject(
       createRequest(source.source, finalFacts, mode, { ...options, name: check.name })
     );
+    createdProject = project;
     const verb = action === 'adopt' ? 'Adopted' : 'Created';
     log(chalk.green(`${verb} project ${project.id} on the server: ${project.name}`));
     log(`  Repository ID: ${project.repositoryId}`);
@@ -282,4 +305,5 @@ export async function handleRunnerProjectCreate(
     if (leftover) log(chalk.yellow(leftover));
     throw err;
   }
+  await refreshCopyOfProject(createdProject.uuid);
 }

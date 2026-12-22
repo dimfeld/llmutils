@@ -21,6 +21,7 @@ import {
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
   planWriteRequestSchema,
+  reservePlanIdsRequestSchema,
   type PlanWriteError,
 } from '$tim/plan_server/api_schema.js';
 import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
@@ -50,8 +51,14 @@ import {
 import { getBearerToken } from '../../webhooks/security.js';
 import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
 import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
+import { RunnerApiError } from './runner_api_error.js';
 import type { RunnerHub } from './runner_hub.js';
-import { getPlanManifest, getPlanSnapshots, writePlanData } from './runner_plan_api.js';
+import {
+  getPlanManifest,
+  getPlanSnapshots,
+  reservePlanIds,
+  writePlanData,
+} from './runner_plan_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -59,17 +66,6 @@ export interface RunnerApiDeps {
   hub: RunnerHub;
   /** Called after a change of a host or its locations, so that open pages can refresh. */
   onHostUpdated?: (hostId: string) => void;
-}
-
-/** A refused request. The message is for the user of the CLI. */
-export class RunnerApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
-    super(message);
-    this.name = 'RunnerApiError';
-  }
 }
 
 export interface RunnerApiContext extends RunnerApiDeps {
@@ -129,6 +125,7 @@ const actions = new Map<string, RunnerApiAction>([
   ['plan-manifest', definePlanAction(planManifestRequestSchema, getPlanManifest)],
   ['plan-snapshots', definePlanAction(planSnapshotsRequestSchema, getPlanSnapshots)],
   ['plan-write', definePlanAction(planWriteRequestSchema, writePlanData)],
+  ['reserve-plan-ids', definePlanAction(reservePlanIdsRequestSchema, reservePlanIds)],
 ]);
 
 /** Longer response texts are compressed, if the client accepts gzip. */

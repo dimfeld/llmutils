@@ -7,9 +7,9 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { getDefaultConfig } from '../configSchema.js';
 import type { PlanSchema } from '../planSchema.js';
 import { getDatabase } from '../db/database.js';
-import { reserveNextPlanId } from '../db/project.js';
 import { getPlanByPlanId } from '../db/plan.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
+import { ensureProjectCopied, reservePlanIds } from '../plan_server/project.js';
 import { requireExistingProjectContext, resolveProjectContext } from '../plan_materialize.js';
 import {
   applyPlanWritePostCommitUpdates,
@@ -54,6 +54,7 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
   const config = (await loadEffectiveConfig(options.config)) ?? getDefaultConfig();
   const repoRoot = await resolveRepoRoot(options.config, process.cwd());
   const db = getDatabase();
+  await ensureProjectCopied(db, repoRoot);
   // Promote needs existing plans, so it does not create a project.
   let context = requireExistingProjectContext(await resolveProjectContext(repoRoot));
 
@@ -77,7 +78,7 @@ export async function handlePromoteCommand(taskIds: string[], options: any) {
     }
 
     const allTasksPromoted = sortedTaskInfo.length === originalPlan.tasks.length;
-    const { startId } = reserveNextPlanId(
+    const { startId } = await reservePlanIds(
       db,
       context.repository,
       context.maxNumericId,

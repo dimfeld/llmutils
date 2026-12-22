@@ -16,7 +16,7 @@ import { validateTags } from '../utils/tags.js';
 import { ensureReferences } from '../utils/references.js';
 import { getDatabase } from '../db/database.js';
 import { getPlanByUuid, type PlanRow } from '../db/plan.js';
-import { reserveNextPlanId } from '../db/project.js';
+import { reservePlanIds } from '../plan_server/project.js';
 import { invertPlanIdToUuidMap, planRowForTransaction } from '../plans_db.js';
 import { getCreatedPlanId } from '../plans/new_plan.js';
 import { isReopenableCompletedStatus } from '../plans/plan_state_utils.js';
@@ -45,7 +45,7 @@ export async function createPlanTool(
 
   const projectContext = await resolveOrCreateProjectContext(context.gitRoot);
   const db = getDatabase();
-  const { startId: nextId } = reserveNextPlanId(
+  const { startId: nextId } = await reservePlanIds(
     db,
     projectContext.repository,
     projectContext.maxNumericId

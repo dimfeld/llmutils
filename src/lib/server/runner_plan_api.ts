@@ -8,7 +8,15 @@ import { createHash } from 'node:crypto';
 
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { listLocationsForHost } from '$tim/db/project_host_location.js';
-import { getProject, getProjectByUuid, listProjects, type Project } from '$tim/db/project.js';
+import {
+  getOrCreateProject,
+  getProject,
+  getProjectByUuid,
+  getProjectMaxPlanId,
+  listProjects,
+  reserveNextPlanIdForProject,
+  type Project,
+} from '$tim/db/project.js';
 import {
   getProjectSettingsWithMetadata,
   getProjectSettingWithMetadata,
@@ -22,6 +30,8 @@ import {
   type PlanWriteRequest,
   type PlanWriteResponse,
   type ProjectSettingSetSnapshot,
+  type ReservePlanIdsRequest,
+  type ReservePlanIdsResponse,
   type TrackedProject,
   type TrackedProjectResult,
   type VersionedPlanSnapshot,
@@ -41,6 +51,7 @@ import {
 } from '$tim/sync/types.js';
 
 import type { RunnerApiContext } from './runner_api.js';
+import { RunnerApiError } from './runner_api_error.js';
 
 export interface ProjectState {
   project: ProjectSnapshot;
@@ -226,6 +237,10 @@ export function getPlanSnapshots(
   })();
 }
 
+function projectNotFoundMessage(projectUuid: string): string {
+  return `The server does not have the project ${projectUuid}. To create the project on the server, use \`tim project create --server\`.`;
+}
+
 /** The operations that a host cannot send, with the reason. */
 const REFUSED_OPERATIONS: Partial<Record<SyncOperationPayload['type'], string>> = {
   'project.delete':
@@ -284,10 +299,7 @@ export function writePlanData(
     .transaction((): PlanWriteResponse => {
       const project = getProjectByUuid(db, projectUuid);
       if (!project) {
-        return rejectOperation(
-          operations[0],
-          `The server does not have the project ${projectUuid}. To create the project on the server, use \`tim project create --server\`.`
-        );
+        return rejectOperation(operations[0], projectNotFoundMessage(projectUuid));
       }
       const before = loadPlanVersions(db, project.id);
       const { results } = applyBatch(db, batch, applyOptions);
@@ -311,6 +323,27 @@ export function writePlanData(
         ],
         settings: loadNamedSettings(db, project, operations),
       };
+    })
+    .immediate();
+}
+
+/**
+ * Reserves plan IDs for new plans of a host. A discovered project becomes a created project, because
+ * it now gets plans. The highest plan ID comes only from this database: the copy of a host can be old.
+ */
+export function reservePlanIds(
+  { db }: RunnerApiContext,
+  { projectUuid, count }: ReservePlanIdsRequest
+): ReservePlanIdsResponse {
+  return db
+    .transaction((): ReservePlanIdsResponse => {
+      const project = getProjectByUuid(db, projectUuid);
+      if (!project) throw new RunnerApiError(404, projectNotFoundMessage(projectUuid));
+      if (project.origin !== 'created') {
+        getOrCreateProject(db, project.repository_id, { origin: 'created' });
+      }
+      const maxPlanId = getProjectMaxPlanId(db, project.id);
+      return { ok: true, ...reserveNextPlanIdForProject(db, project.id, maxPlanId, count) };
     })
     .immediate();
 }

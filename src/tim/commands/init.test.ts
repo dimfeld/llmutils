@@ -3,9 +3,17 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'path';
 import yaml from 'yaml';
-import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { RunnerTestServer } from '../../lib/test-utils/runner_connection.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
-import { getOrCreateProject, getProjectById } from '../db/project.js';
+import {
+  getOrCreateProject,
+  getProjectById,
+  getProjectByUuid,
+  listProjects,
+} from '../db/project.js';
+import { attachPlanServer } from '../plan_server/mode.js';
+import { refreshPlanData } from '../plan_server/refresh.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../logging.js')>();
@@ -119,6 +127,43 @@ describe('tim init command', () => {
 
     // Should not have optional fields like postApplyCommands
     expect(config).not.toHaveProperty('postApplyCommands');
+  });
+
+  test('on a remote host, keeps the server project and never writes to the server', async () => {
+    const repositoryId = 'github.com__test__repository';
+    const serverDb = openDatabase(':memory:');
+    const server = new RunnerTestServer(serverDb);
+    try {
+      const db = getDatabase();
+      attachPlanServer(db, server.createPlanClient('laptop'));
+      const init = (): Promise<void> => handleInitCommand({ yes: true, force: true }, {});
+      const workspaceProject = (): string | undefined =>
+        getProjectById(db, getWorkspaceByPath(db, tempDir)!.project_id)?.uuid;
+
+      // The server does not have the project, so it is only a local record.
+      await init();
+      expect(listProjects(serverDb)).toEqual([]);
+      expect(listProjects(db)).toMatchObject([
+        { repository_id: repositoryId, origin: 'discovered' },
+      ]);
+      expect(getWorkspaceByPath(db, tempDir)?.workspace_type).toBe(1);
+
+      const created = getOrCreateProject(serverDb, repositoryId, {
+        origin: 'created',
+        name: 'App',
+      });
+      await refreshPlanData(db);
+      expect(workspaceProject()).toBe(created.uuid);
+
+      const before = getProjectByUuid(serverDb, created.uuid);
+      await init();
+      expect(workspaceProject()).toBe(created.uuid);
+      expect(listProjects(db)).toMatchObject([{ uuid: created.uuid, origin: 'created' }]);
+      expect(listProjects(serverDb)).toEqual([before]);
+    } finally {
+      server.stop();
+      serverDb.close(false);
+    }
   });
 
   test('registers a created local__ project when the repository has no origin remote', async () => {

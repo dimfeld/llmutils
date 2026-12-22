@@ -20,12 +20,15 @@ import {
   planSnapshotsResponseSchema,
   planWriteErrorSchema,
   planWriteResponseSchema,
+  reservePlanIdsResponseSchema,
   type PlanManifestRequest,
   type PlanManifestResponse,
   type PlanSnapshotsRequest,
   type PlanSnapshotsResponse,
   type PlanWriteRequest,
   type PlanWriteResponse,
+  type ReservePlanIdsRequest,
+  type ReservePlanIdsResponse,
 } from './api_schema.js';
 
 const UNAVAILABLE_STATUSES = [502, 503, 504];
@@ -115,6 +118,13 @@ export interface PlanServerClient {
    * Throws the error class of the operation engine when the engine refuses the batch.
    */
   writePlans: (request: Omit<PlanWriteRequest, 'apiVersion'>) => Promise<PlanWriteAnswer>;
+  /**
+   * Reserves plan IDs of a project, and tries again when the server is not available. After a lost
+   * answer, the new attempt reserves a second range. This only makes a gap in the IDs.
+   */
+  reservePlanIds: (
+    request: Omit<ReservePlanIdsRequest, 'apiVersion'>
+  ) => Promise<ReservePlanIdsResponse>;
 }
 
 /** `fetch` errors are the cause of the error that `postRunnerApi()` throws. */
@@ -139,6 +149,15 @@ function describeWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknown 
   return isUnavailable
     ? new PlanServerUnavailableError(message, { cause: err, mayHaveBeenSaved })
     : new PlanServerRefusedError(err.status, message);
+}
+
+/** A failed reservation never changes a plan, also when the server reserved the IDs. */
+function describeReservationFailure(err: unknown, mayHaveBeenSaved: boolean): unknown {
+  if (!(err instanceof PlanServerUnavailableError)) return err;
+  return new PlanServerUnavailableError(
+    `${err.message.replace(/\.$/, '')}. tim got no ID for the new plan, so it did not create the plan.`,
+    { cause: err, mayHaveBeenSaved }
+  );
 }
 
 export function createPlanServerClient(
@@ -230,8 +249,13 @@ export function createPlanServerClient(
   }
 
   /** For each action that changes server data. */
-  function postWrite<T>(action: string, request: object, schema: z.ZodType<T>): Promise<Answer<T>> {
-    return post(action, request, schema, writeRetry, describeWriteFailure);
+  function postWrite<T>(
+    action: string,
+    request: object,
+    schema: z.ZodType<T>,
+    describeFailure: (err: unknown, mayHaveBeenSaved: boolean) => unknown
+  ): Promise<Answer<T>> {
+    return post(action, request, schema, writeRetry, describeFailure);
   }
 
   return {
@@ -241,8 +265,22 @@ export function createPlanServerClient(
     getSnapshots: async (request, requestOptions) =>
       (await post('plan-snapshots', request, planSnapshotsResponseSchema, requestOptions)).data,
     writePlans: async (request) => {
-      const { data, attempts } = await postWrite('plan-write', request, planWriteResponseSchema);
+      const { data, attempts } = await postWrite(
+        'plan-write',
+        request,
+        planWriteResponseSchema,
+        describeWriteFailure
+      );
       return { response: data, attempts };
     },
+    reservePlanIds: async (request) =>
+      (
+        await postWrite(
+          'reserve-plan-ids',
+          request,
+          reservePlanIdsResponseSchema,
+          describeReservationFailure
+        )
+      ).data,
   };
 }

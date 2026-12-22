@@ -142,7 +142,7 @@ export async function handleAddCommand(
     }
   }
 
-  const plan = createPlanStub(db, projectContext, {
+  const plan = await createPlanStub(db, projectContext, {
     title: planTitle,
     status: options.status || 'pending',
     priority: (options.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium',

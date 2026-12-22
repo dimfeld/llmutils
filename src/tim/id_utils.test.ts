@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, test, expect, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { slugify, timestamp } from './id_utils.js';
-import { closeDatabaseForTesting } from './db/database.js';
+import { closeDatabaseForTesting, getDatabase } from './db/database.js';
+import { getOrCreateProject } from './db/project.js';
+import { recordWorkspace } from './db/workspace.js';
 import { stringifyPlanWithFrontmatter } from '../testing.js';
 import { writePlanFile } from './plans.js';
 
@@ -90,6 +92,18 @@ describe('generateNumericPlanId with shared storage', () => {
     const nextId = await generateNumericPlanId(planDir);
 
     expect(nextId).toBe(101);
+  });
+
+  test('an error of the reservation goes to the caller', async () => {
+    const db = getDatabase();
+    const owner = getOrCreateProject(db, 'github.com__acme__other', { origin: 'created' });
+    // The directory belongs to a different project, so it cannot get its own project.
+    recordWorkspace(db, { projectId: owner.id, workspacePath: await fs.realpath(tempDir) });
+
+    const { generateNumericPlanId } = await import('./id_utils.js');
+    await expect(generateNumericPlanId(tempDir, { repoRoot: tempDir })).rejects.toThrow(
+      'the path is already a workspace of project github.com__acme__other'
+    );
   });
 
   test('should return 1 for empty directory', async () => {

@@ -14,11 +14,12 @@ import {
 import { getDatabase } from './db/database.js';
 import type { Database } from 'bun:sqlite';
 import { toPlanUpsertInput } from './db/plan_sync.js';
-import { getOrCreateProjectForIdentity, getProject } from './db/project.js';
+import { getProject } from './db/project.js';
 import { SQL_NOW_ISO_UTC } from './db/sql_utils.js';
 import { normalizePlanDetails } from './plan_details.js';
 import { resolveProjectContext } from './plan_materialize.js';
 import type { ProjectContext } from './plan_materialize.js';
+import { resolveProjectForPlanWrite } from './plan_server/project.js';
 import {
   normalizeContainerToEpic,
   phaseSchema,
@@ -1179,17 +1180,18 @@ async function writeValidatedPlanToDb(
   }
 ): Promise<PlanSchema> {
   const db = getDatabase();
-  const projectContext = options?.context;
-  const repository =
-    projectContext?.repository ??
-    (await getRepositoryIdentity({ cwd: options?.cwdForIdentity ?? process.cwd() }));
-  const projectId =
-    projectContext?.projectId ??
-    getOrCreateProjectForIdentity(db, repository, { origin: 'created' }).id;
+  const context = options?.context;
+  let projectId = context?.projectId ?? null;
+  let rows = context?.rows ?? [];
+  if (projectId === null) {
+    const repository =
+      context?.repository ??
+      (await getRepositoryIdentity({ cwd: options?.cwdForIdentity ?? process.cwd() }));
+    projectId = (await resolveProjectForPlanWrite(db, repository)).id;
+    rows = getPlansByProject(db, projectId);
+  }
 
-  const idToUuid = new Map(
-    (projectContext?.rows ?? getPlansByProject(db, projectId)).map((row) => [row.plan_id, row.uuid])
-  );
+  const idToUuid = new Map(rows.map((row) => [row.plan_id, row.uuid]));
   if (!plan.uuid) {
     throw new Error('Plan must have a UUID before writing to DB');
   }
