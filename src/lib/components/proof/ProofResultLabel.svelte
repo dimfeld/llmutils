@@ -29,10 +29,11 @@
     unknown: 'currency unknown',
   } as const;
 
+  let failuresDismissed = $derived(summary.kind === 'result' && summary.allFailuresDismissed);
   let text = $derived(
     summary.kind === 'result'
       ? [
-          `Proof: ${PROOF_OVERALL_LABELS[summary.overall]}`,
+          `Proof: ${failuresDismissed ? 'Failures dismissed' : PROOF_OVERALL_LABELS[summary.overall]}`,
           summary.manualChecks > 0 ? `${summary.manualChecks} by hand` : undefined,
           summary.currency ? CURRENCY_TEXT[summary.currency.state] : undefined,
         ]
@@ -43,7 +44,9 @@
         : 'Proof: No structured result'
   );
   let colorClass = $derived(
-    summary.kind === 'result' ? RESULT_CLASSES[summary.overall] : NEUTRAL_CLASSES
+    summary.kind === 'result'
+      ? RESULT_CLASSES[failuresDismissed ? 'passed_with_gaps' : summary.overall]
+      : NEUTRAL_CLASSES
   );
   let classes = $derived([
     'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium',

@@ -9,6 +9,7 @@ import {
   isProofScopeFixable,
   listFixableProofFailures,
   listOpenProofFailures,
+  listProofFailures,
   type ProofCheckCounts,
   type ProofDisplayResult,
 } from './outcome.js';
@@ -26,6 +27,8 @@ export interface ProofResultSummary {
   fixSessions: number;
   /** What occurred to the failures. Absent when no check failed. */
   failureSentence?: string;
+  /** True when the fix agent gave a not-a-defect reason for each failed check. */
+  allFailuresDismissed?: true;
   /** The failures that a fix session can work on. 0 when tim cannot fix the code of an epic. */
   fixableFailures: number;
   /** The failures that the user did not accept by hand. */
@@ -56,14 +59,19 @@ export function summarizeProofRun(
   run: Pick<ProofRun, 'runId' | 'result' | 'createdAt'>
 ): ProofResultSummary {
   const failureSentence = getProofFailureSentence(run.result);
+  const overall = getProofDisplayResult(run.result);
+  const allFailuresDismissed =
+    overall === 'failed' &&
+    listProofFailures(run.result).every(({ check }) => Boolean(check.notDefectReason));
   return {
     kind: 'result',
     runId: run.runId,
-    overall: getProofDisplayResult(run.result),
+    overall,
     counts: countProofChecks(run.result),
     createdAt: run.createdAt,
     fixSessions: run.result.fixLoop?.sessions ?? 0,
     ...(failureSentence ? { failureSentence } : {}),
+    ...(allFailuresDismissed ? { allFailuresDismissed } : {}),
     fixableFailures: isProofScopeFixable(run.result.scope)
       ? listFixableProofFailures(run.result).length
       : 0,

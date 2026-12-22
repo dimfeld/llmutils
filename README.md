@@ -1672,7 +1672,7 @@ When a check failed, the fix loop starts a fix session with the failed checks an
 
 - `proofGeneration.maxFixRounds` is the maximum number of fix sessions. The default is 2. The value 0 starts no fix session.
 - The fix session uses `defaultExecutor` and the normal execution model. `proofGeneration.executor` and `proofGeneration.model` apply only to the proof agent.
-- The fix agent can conclude that a failure is not a defect. It must give a reason. tim then stops and shows the reason, and the result stays **Failed**.
+- The fix agent can conclude that a failure is not a defect. It must give a reason. When it gives a reason for each failed check, the proof badge shows **Failures dismissed** in yellow. The stored result stays **Failed**, and the proof page shows each reason.
 - If a `postApplyCommands` command fails after a fix, the loop stops. `tim agent` and `tim proof --fix` then stop with an error.
 
 ```bash

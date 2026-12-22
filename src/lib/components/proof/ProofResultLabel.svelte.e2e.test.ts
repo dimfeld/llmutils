@@ -3,7 +3,7 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type { ProofDisplayResult } from '$tim/proof/outcome.js';
-import type { ProofResultSummary } from '$tim/proof/summary.js';
+import { summarizeProofRun, type ProofResultSummary } from '$tim/proof/summary.js';
 import ProofResultLabel from './ProofResultLabel.svelte';
 import ProofSummaryLine from './ProofSummaryLine.svelte';
 
@@ -44,6 +44,46 @@ describe('ProofResultLabel (browser)', () => {
     await expect.element(label).toHaveTextContent('Proof: Accepted by hand · 2 by hand');
     await expect.element(label).toHaveClass('bg-blue-100');
   });
+
+  test.each([
+    [true, 'Proof: Failures dismissed', 'bg-amber-100'],
+    [false, 'Proof: Failed', 'bg-red-100'],
+  ] as const)(
+    'uses the dismissal badge when all failures have reasons (%s)',
+    async (all, text, color) => {
+      const summary = summarizeProofRun({
+        runId: 'run-1',
+        createdAt: new Date().toISOString(),
+        result: {
+          scenarios: [
+            {
+              id: 'AS-1',
+              source: 'acceptance',
+              title: 'Save a draft',
+              checks: [
+                {
+                  title: 'Save button',
+                  state: 'fail',
+                  notDefectReason: 'The button is disabled for an empty draft.',
+                },
+                {
+                  title: 'Save status',
+                  state: 'fail',
+                  notDefectReason: all ? 'The status appears after saving.' : undefined,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(summary.overall).toBe('failed');
+      render(ProofResultLabel, { props: { summary } });
+      const label = page.getByTestId('proof-result-label');
+      await expect.element(label).toHaveTextContent(text);
+      await expect.element(label).toHaveClass(color);
+    }
+  );
 
   test('shows the manual checks of a result with gaps, and not a pass', async () => {
     render(ProofResultLabel, { props: { summary: resultSummary('passed_with_gaps', 1) } });
