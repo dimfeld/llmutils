@@ -8,7 +8,7 @@ import type {
   PrFixItemGroups,
   PrFixItemSummary,
   StackDecisionsSummary,
-} from '$lib/server/pr_decisions.js';
+} from '#lib/server/pr_decisions.js';
 import { prDecisionsTestState as state } from './pr_decisions_test_state.svelte.js';
 
 const mocks = vi.hoisted(() => ({
@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
 
-vi.mock('$lib/remote/pr_decisions.remote.js', async () => {
+vi.mock('#lib/remote/pr_decisions.remote.js', async () => {
   const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
   // Like a SvelteKit query: refresh() loads the data again.
   const query = (read: () => unknown) => () => {
@@ -39,7 +39,7 @@ vi.mock('$lib/remote/pr_decisions.remote.js', async () => {
   };
 });
 
-vi.mock('$lib/stores/session_state.svelte.js', async () => {
+vi.mock('#lib/stores/session_state.svelte.js', async () => {
   const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
   return {
     useSessionManager: () => ({

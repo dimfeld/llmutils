@@ -2,7 +2,7 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   getReviewById,
   getReviewIssueById,

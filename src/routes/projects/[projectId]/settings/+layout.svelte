@@ -5,7 +5,7 @@
     activeSettingsTab,
     settingsTabsForProject,
     settingsTabUrl,
-  } from '$lib/utils/settings_tabs.js';
+  } from '#lib/utils/settings_tabs.js';
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();

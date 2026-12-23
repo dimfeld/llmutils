@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
-import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_provider.js';
+import { renderWithTooltipProvider } from '#lib/test-utils/render_with_tooltip_provider.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import type { PrReviewSubmissionRow, ReviewIssueRow, ReviewRow } from '$tim/db/review.js';
 import ReviewGuideView from './ReviewGuideView.svelte';

@@ -2,10 +2,28 @@
 
 ## SvelteKit Conventions
 
+### Configuration and Imports (SvelteKit 3)
+
+- All SvelteKit and Svelte options are in the `sveltekit({...})` plugin call in `vite.config.ts`. There is no `svelte.config.js`.
+- Import from `src/lib` with `#lib/...` (the `imports` field in `package.json`). Include the extension: `#lib/utils.js`, `#lib/components/ui/button/index.js`, `#lib/components/PlanRow.svelte`, `#lib/stores/session_state.svelte.js`. The CLI can use these imports under Bun too.
+- `$tim` and `$common` are Kit `alias` entries. Kit 3 deprecates `alias`, so each build shows a warning. The same aliases are in `paths` in `tsconfig.json`, because Bun does not follow `extends: "$app/tsconfig"`. Keep the two lists the same. After a change to them, run `./build.ts`: the type checks do not find aliases that Bun cannot resolve.
+- The project has two TypeScript packages. `typescript` (version 6) supplies the JavaScript compiler API for Kit and `svelte-check`. `@typescript/native` (version 7) supplies `tsc` and the native type checker that `svelte-check` uses. Version 7 cannot be the only package yet: its API fails when Kit runs under Bun (`stdout._handle.fd` in `syncChannel.js`), which stops `build-web` and the tests.
+- The built server serves only the static files that existed at build time. After a change in `static/`, build again and restart the server.
+- A `server` or `remote` segment in a file or directory name (for example `remote.ts` or `x.server.test.ts`) makes a server-only or remote module.
+- `handleError` receives all errors. The `kind` argument separates expected `error(...)` calls (`app`) from unexpected errors.
+- `error()` takes a string message. Extra properties are the third argument.
+
+### Navigation
+
+- Use `refreshAll()` to run `load` functions and queries again.
+- `goto` options: `replace: true`, `reset: false` (keeps scroll and focus; links use `data-sveltekit-reset="false"`).
+- `goto(href, { shallow: true })` runs the navigation hooks, and discards the result of a `refreshAll()` or navigation that is in progress. For a background URL update, use `replaceState`.
+- A click on a link to the current page refreshes the page data.
+
 ### Data Loading
 
 - Child layouts should use `await parent()` to access data already loaded by parent layouts instead of re-querying the database. This avoids duplicate work and keeps data consistent.
-- All DB imports must be in `$lib/server/` or `+page.server.ts` files — `bun:sqlite` cannot be imported client-side.
+- All DB imports must be in `#lib/server/` or `+page.server.ts` files — `bun:sqlite` cannot be imported client-side.
 - The server context (`src/lib/server/init.ts`) is lazily initialized because SvelteKit may import server modules during `svelte-kit sync` or type checking without a running server.
 
 The Shepherd list reads cached PRs by author before it loads their details. Its query returns
@@ -56,7 +74,7 @@ When reusing code originally written for CLI (same `process.cwd()` as the projec
 ### Remote Function Error Shapes
 
 - SvelteKit's `error(status, body)` accepts a structured body. Use it to tag distinct failure modes (e.g. `{ kind: 'persistence-failed', message, githubReviewUrl }`) and surface enough context for the UI to render a safe recovery path. Generic string errors force the UI to regex-match the message, and "Retry" on an already-completed remote side-effect causes duplicates. Augment `App.Error` in `src/app.d.ts` to type the extra fields.
-- In the client, unwrap remote-function errors with `extractRemoteErrorMessage` from `$lib/utils/remote_error.ts` — it reads `err.body.message` → string body → `err.message` → `String(err)`. Raw `String(err)` at DOM error sites renders `[object Object]`.
+- In the client, unwrap remote-function errors with `extractRemoteErrorMessage` from `#lib/utils/remote_error.ts` — it reads `err.body.message` → string body → `err.message` → `String(err)`. Raw `String(err)` at DOM error sites renders `[object Object]`.
 - Separate remote side-effects from local DB persistence in catch blocks with nested try/catches. Conflating them either (a) records a synthetic failure row for a remote call that actually succeeded or (b) masks the real error when persistence also throws.
 - Validate user-supplied ids at the remote boundary **before** making external API calls. Silently filtering unknown/duplicate/cross-entity ids inside the pipeline turns "invalid selection" into "partial success" — the worst kind of bug to debug. Share the validation between any preview/partition query and the commit command so they can't drift.
 - **Do not collapse a picker/search remote error into empty results.** "No matches found" and "the search failed" are distinct UX states — keep the query's error (`.error`) separate from an empty `.current` and render each differently (empty state vs. error state with retry). Swallowing the error into an empty list hides failures from the user and will be flagged in review.
@@ -80,7 +98,7 @@ A `directory` project (`project.kind === 'directory'`) has no Git repository. A 
 
 ### Routing Gotchas
 
-- SvelteKit's `resolve()` from `$app/paths` enforces typed route parameters — it won't accept dynamic/computed path segments. Use `base` from `$app/paths` + template literals for dynamic paths.
+- `resolve()` from `$app/paths` takes a route ID with parameters (starts with `/`) or a pathname (no leading `/`, for example ``resolve(`projects/${id}/sessions`)``). Both add the base path. `base` no longer exists.
 - SvelteKit reserves filenames starting with `+` in route directories (e.g., `+page.svelte`, `+server.ts`). Test files must not use the `+` prefix — name them without it (e.g., `page.server.test.ts` instead of `+page.server.test.ts`).
 - **Handle parent layout null fallbacks in child routes**: When a parent layout has a documented fallback path (e.g., DB lookup returning `currentProject = null`), child routes that depend on that data must handle the null case with their own DB lookup rather than assuming the parent always provides it. This commonly arises with `currentProject` in project-scoped routes.
 
@@ -130,7 +148,7 @@ Shared rendering behavior:
 - **Code excerpts**: ` ```code-excerpt file="..." start="N" end="M" rev="head|base" ` blocks (from `<excerpt>` tags) render as diffs of unchanged lines, expandable when the file contents are stored.
 - **Sections**: The guide is parsed with `splitSections`, so each heading is its own segment and every segment knows its enclosing headings. A `<!-- priority: careful|skim|mechanical -->` comment under a heading sets the section priority, which shows as a badge and a TOC dot. `skim` and `mechanical` sections, and sections marked viewed, start collapsed. Top-level sections have a **Viewed** checkbox, stored with `setReviewGuideItemViewed`; the header shows section and file progress.
 - **Files tab**: When the review has stored files, a **Files** tab (`ReviewGuideFilesView.svelte`) lists every changed file with its full diff, **Viewed** checkboxes, links to the guide sections that show it, and markers for changed lines that no guide diff shows (`computeGuideCoverage`). While this tab is open, the left sidebar shows a file tree, with added and deleted line counts, instead of the section list. `buildReviewFileTree` (`src/lib/utils/review_file_tree.ts`) puts the files into Implementation, Documentation, and Tests groups from file names (`*.test.ts`, `*_test.go`, `*.md`) and directory names (`tests/`, `__tests__/`, `testing/`, `docs/`). Clicking a file scrolls to it, and opens it when a filter hides it. Each file header stays at the top of the Files view while its diff scrolls. On the Files tab, **Jump to diff** on an issue scrolls to the issue in the file's full diff; when that diff does not show the issue, it switches to the guide.
-- **URL state**: The query string records the tab (`tab=files`), and the section (`section=<slug>`) or file (`file=<path>`) at the top of the view (`readReviewGuideLocation` / `writeReviewGuideLocation` in `review_guide_view_utils.ts`). Changes replace the current history entry with SvelteKit shallow routing (`replaceState`) and never add one. They are debounced, because browsers limit how often a page can change history. On load, the view reads `window.location` (shallow routing does not update `page.url`) and restores the tab, section, or file.
+- **URL state**: The query string records the tab (`tab=files`), and the section (`section=<slug>`) or file (`file=<path>`) at the top of the view (`readReviewGuideLocation` / `writeReviewGuideLocation` in `review_guide_view_utils.ts`). Changes replace the current history entry with SvelteKit shallow routing (`replaceState`) and never add one. `replaceState` is deprecated in Kit 3, but a shallow `goto` discards the result of a `refreshAll()` or navigation that is in progress. They are debounced, because browsers limit how often a page can change history. On load, the view reads `window.location` (shallow routing does not update `page.url`) and restores the tab, section, or file.
 - **File links**: Inline code in the prose that names a stored file (`src/foo.ts`, `src/foo.ts:42`, or a unique path suffix) gets the `guide-file-link` class. Clicking it opens `ReviewFilePanel.svelte`, a side panel with the whole file (its full diff for a changed file) scrolled to the line.
 
 PR-only (gated by `allowGithubSubmission`):
@@ -150,7 +168,7 @@ Concurrency is layered: a per-plan launch lock is acquired BEFORE the DB pending
 
 Review history is rendered below the button: `#{review.id} - relative time`, status label, unresolved/total issue counts for complete reviews, with the latest first and a "No review guides yet" empty state. Each entry links to the plan review viewer route above.
 
-Optimistic UI lifecycle: after the remote command succeeds, the page calls `invalidateAll()` and a 15s safety-net timer unconditionally clears `reviewGuideRunning` — do not gate that reset on `hasInProgressReview`, since the row may have already transitioned to `complete`/`error` and would leave the button stuck.
+Optimistic UI lifecycle: after the remote command succeeds, the page calls `refreshAll()` and a 15s safety-net timer unconditionally clears `reviewGuideRunning` — do not gate that reset on `hasInProgressReview`, since the row may have already transitioned to `complete`/`error` and would leave the button stuck.
 
 ### Upload Artifacts to PR Action
 
@@ -162,7 +180,7 @@ Gating follows the affordance-equals-eligibility rule: the action is shown **onl
 - `hasUploadableArtifacts(plan)` lives in `src/lib/utils/artifact_upload_eligibility.ts` — a pure helper returning true when the plan has any non-deleted artifact (`deletedAt === null`). It is the single source of truth shared by client button visibility and the remote eligibility check.
 - `hasLinkedPr` is derived from the plan's linked PRs (`plan.pullRequests.length > 0`).
 
-After a successful launch the handler shows a success toast and calls `invalidateAll()`; structured remote errors surface as an error toast.
+After a successful launch the handler shows a success toast and calls `refreshAll()`; structured remote errors surface as an error toast.
 
 ### Proof Results
 
@@ -206,7 +224,7 @@ On the proof page, the user can check a gap by hand or accept a failure. The rul
   - The note must not be empty after trim. The newest result must have the check with the state of the kind (`fail` for `accepted`, `not_verified` for `checked`). Else the command fails with 400. An unknown plan or manual check gives 404.
   - tim computes the checked patch with `computeTargetPatch()` for the comparison target. When tim cannot compute it, the patch is NULL, and the manual check shows as unknown.
   - After a change, tim writes the proof block of the plan note with `updatePlanMetadataFromWeb()` (the web write path), and updates the PR description with `updateProofResultInPr()`. An error in these steps is a warning and does not fail the command.
-  - The page calls `invalidateAll()` after each command.
+  - The page calls `refreshAll()` after each command.
 
 ## Deferred Review
 
@@ -365,7 +383,7 @@ The Shepherd tab (`src/routes/projects/[projectId]/shepherd/`) lists the user's 
 - **Decisions**: `PrDecisionsSection.svelte` is in the right column of the page on large screens, and comes first on small screens. It has `id="decisions"` for links. Without open decisions, the Shepherd page shows its `emptyMessage`; without that prop the section shows nothing. **Decide all** calls `startPrDecide` one stack after the other, for each stack without a running fix session (`findActiveStackSession()`), on the PR that `getStackDecideTarget()` picks (`src/lib/utils/pr_decide_target.ts`): the PR with the largest scope count, and on a tie the one nearer the tip. It does not go to the session pages. Data comes from the `getStackDecisions` query (`src/lib/remote/pr_decisions.remote.ts`, with the logic in `src/lib/server/pr_decisions.ts`). The query refreshes on `pr:updated`, and when a `pr-fix` or `pr-decide` session starts or ends (`isPrFixSessionChange()` in `src/lib/utils/pr_fix_events.ts`). `PrDecisionStack.svelte` shows one stack and its **Decide** buttons. A button opens `PrDecideDialog.svelte`, which shows the items of the session (`getDecideScope()`, from `scopePrNumbers`) and an optional text field. The items have numbers that the user can write in the text. The list stays the same while the dialog is open. `numberDecisions()` (`src/tim/shepherd_bot/decision_numbers.ts`) makes the numbers for the dialog and for the prompt. `PrDecideLauncher` (`src/lib/components/pr_decide_launcher.svelte.ts`) has the state of the dialog and of the launch, one for each stack. `PrDecideAction.svelte` is the same button and dialog for one PR, on `PrDetail.svelte` and on the PR cards of `PrStatusSection.svelte`. It reads `getStackDecisions().current`, so the page does not wait for it, and it shows nothing without decisions in the scope of the PR. Each stack can collapse. A stack with an active session starts collapsed, after `sessionManager.initialized` is true. After that, only the user changes it. `startPrDecide` refuses when a session runs or starts in the stack (`getStackActivity()` in `src/lib/server/stack_sessions.ts`), and then spawns `tim pr decide <url> --auto-workspace --no-terminal-input`, with `--message=<text>` and `--item-ids=<ids>` when the user wrote a text. The IDs give the order of the items in the dialog, so the numbers in the prompt stay the same when the items change before the agent starts. The prompt tells the agent to apply the decisions in the text and to ask only about the other items. When the session that the dialog started connects, the launcher goes to its session page. It does not do this for other sessions, or after a launch timeout of 30 seconds. The scope count comes from the same functions that the command uses. See `pr_fix_item` in [the database guide](database.md).
 - **Stack merge**: `StackMergeDialog.svelte` is the **Merge…** button in the header of each stack group (shown when `GITHUB_TOKEN` is set; the page load returns `tokenConfigured`). It passes the PR numbers of the tim stack, bottom first, to `getStackMergeInfo` (`src/lib/remote/pr_stack_merge.remote.ts`), which loads the live state with one GraphQL query (`fetchStackMergeInfo` in `src/common/github/stack_merge.ts`), including the native GitHub stack (`PullRequest.stack`) of the first PR that is in one. `buildStackMergeModel()` and `getStackMergeSelection()` (`src/lib/utils/pr_stack_merge.ts`) are pure: native stacks let any open PR be the top of the merge; inferred stacks only the bottom PR. `startStackMerge` calls `PUT /pulls/{n}/merge-async` (the only merge API that can merge a native stack) and `getStackMergeResult` polls it; `setStackAutoMerge` calls `enablePullRequestAutoMerge` / `disablePullRequestAutoMerge` with `includeStack` for native stacks. The server re-checks the target on GitHub and refuses a PR whose base branch is the head of another open PR when it is not in a native stack. `runStackMergeInBackground()` and `runStackAutoMergeInBackground()` (`src/lib/utils/run_stack_merge.ts`) run after the dialog closes and report in toasts. When a merge is final, the server refreshes the covered PRs and sends `pr:updated`.
 - `PrDetail.svelte` has a **Watched** badge (a link to the shepherd page) and a "N behind base" badge when `behind_by` is set. It has no Watch button; add or remove PRs on the shepherd page.
-- `PrReviewActionsMenu.svelte` is the **Review** popover on `PrDetail.svelte`. It combines mark ready for review (`togglePrDraftStatus`), the `tim-review` label (`requestTimReviewLabel`), and the reviewer picker (`requestPrReviewers`) into one submit, which runs the steps in that order. The submit does not wait: `runPrReviewActionsInBackground()` (`$lib/utils/run_pr_review_actions.ts`) runs the steps after the popover closes and reports the results in toasts, so the user can go to another PR and submit again. The component takes a `target` and optional `stackTargets` (the other open PRs in the `PrDetail` stack chain, same repo). `planPrReviewActions()` (`$lib/utils/pr_review_actions.ts`) finds the actions that apply to each selected PR. PRs run in parallel; the steps of one PR run in order. The server commands send a `pr:updated` event after they refresh the PR, so pages update without `location.reload()`. **Convert to draft** is a separate button in the same popover and also runs in the background.
+- `PrReviewActionsMenu.svelte` is the **Review** popover on `PrDetail.svelte`. It combines mark ready for review (`togglePrDraftStatus`), the `tim-review` label (`requestTimReviewLabel`), and the reviewer picker (`requestPrReviewers`) into one submit, which runs the steps in that order. The submit does not wait: `runPrReviewActionsInBackground()` (`#lib/utils/run_pr_review_actions.ts`) runs the steps after the popover closes and reports the results in toasts, so the user can go to another PR and submit again. The component takes a `target` and optional `stackTargets` (the other open PRs in the `PrDetail` stack chain, same repo). `planPrReviewActions()` (`#lib/utils/pr_review_actions.ts`) finds the actions that apply to each selected PR. PRs run in parallel; the steps of one PR run in order. The server commands send a `pr:updated` event after they refresh the PR, so pages update without `location.reload()`. **Convert to draft** is a separate button in the same popover and also runs in the background.
 - **Shepherd bot**: `ShepherdBotPanel.svelte` shows on numeric project pages. It reads `getShepherdBotStatus` (polled every 10 seconds) and toggles the bot with `setShepherdBotRunning`. `PrShepherdSummary.botEnabled` drives the **Bot** badge and the **Add to Bot** / **Remove from Bot** row buttons (`addPrStackToShepherdBot`, `removePrStackFromShepherdBot`). In a stack, the stack header has **Remove Stack from Bot** and the rows only offer **Add to Bot (from root)**. See [PR Shepherd Bot](database.md#pr-shepherd-bot) for the server side.
 
 ## Triage
@@ -507,7 +525,7 @@ The `tasks` array of a plan (stored in `plan_task`) holds follow-up items from r
 
 - **Entry points**: the "+" link under the project list in `ProjectSidebar`, the **New project** entry in `MobileProjectSwitcher`, and the **New project** button on `/projects/all/settings/projects`.
 - **Route**: the static `projects/new` route has priority over `projects/[projectId]`, so the `[projectId]` layout does not run. The page renders `ProjectSidebar` itself with `selectedProjectId="new"`, so no project avatar is selected and the "+" link is current. The root layout uses `projectId = 'all'` on this route (tab bar, mobile switcher, New Chat), so `new` is never used as a project ID, and the last-project cookie does not change.
-- **Steps** (`NewProjectForm.svelte`): step 1 chooses the host and the source (local repository, Git URL with an optional target directory, or directory with "Create the directory if it does not exist") and calls `detectNewProject`. Step 2 shows the detected values (`detectionRows()`), the problems, the adopt or convert notice, and a link to an existing user-created project. The user edits the name (prefilled with the suggested name) and the description. For a Git URL, the target directory is editable; a changed target needs **Check again** before the create. The create button is disabled when the action is `refuse`. After the create, the page calls `goto('/projects/<id>/sessions', { invalidateAll: true })`, so that the root layout reloads the project list. A create error shows on step 2.
+- **Steps** (`NewProjectForm.svelte`): step 1 chooses the host and the source (local repository, Git URL with an optional target directory, or directory with "Create the directory if it does not exist") and calls `detectNewProject`. Step 2 shows the detected values (`detectionRows()`), the problems, the adopt or convert notice, and a link to an existing user-created project. The user edits the name (prefilled with the suggested name) and the description. For a Git URL, the target directory is editable; a changed target needs **Check again** before the create. The create button is disabled when the action is `refuse`. After the create, the page calls `goto('/projects/<id>/sessions', { refreshAll: true })`, so that the root layout reloads the project list. A create error shows on step 2.
 - **Host select**: the server is always first and preselected, also when the host list does not load. A host that is not online shows its state and cannot be selected. When the selected host goes offline, it stays selected, the page shows the reason, and **Check** is disabled. The page never changes to a different host. The directory fields list the directories of the selected host.
 - **Runner host**: the check asks the host and writes nothing. An empty clone target means the default directory on the host. In step 2, a change of the target needs **Check again**, also when the user clears it. Step 2 also shows the **Host policy**: `Required` (preselected), `Default`, or `Any`. A new check from step 1 sets it to `Required`; **Check again** keeps the choice. The new project has no location on the server, so for now only chats and scheduled tasks run for it.
 - **Helpers**: `src/lib/utils/new_project.ts` builds the host list, the detect and create requests, and the display rows. The create request pins the Git URL clone target to the detected target directory, when there is one.
@@ -539,16 +557,16 @@ The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+lay
   - **Location** shows the primary workspace path (read-only, from the `getProjectHosts` query).
   - **Archive** / **Unarchive**, and **Adopt** for a discovered project.
   - **Delete project** opens `ProjectDeleteDialog.svelte`.
-- `ProjectDeleteDialog.svelte` is used by both sub-tabs. While it is open it loads `getProjectDeleteSummary` and shows the counts of the records that the delete removes, and that files on disk are kept. **Cancel** changes nothing. **Delete** calls `deleteProject`, closes the dialog, and then calls `ondeleted`. The Project sub-tab goes to `/projects/all/sessions` with `goto(..., { invalidateAll: true })`, before anything reloads the deleted project's data. The Projects sub-tab calls `invalidateAll()`.
+- `ProjectDeleteDialog.svelte` is used by both sub-tabs. While it is open it loads `getProjectDeleteSummary` and shows the counts of the records that the delete removes, and that files on disk are kept. **Cancel** changes nothing. **Delete** calls `deleteProject`, closes the dialog, and then calls `ondeleted`. The Project sub-tab goes to `/projects/all/sessions` with `goto(..., { refreshAll: true })`, before anything reloads the deleted project's data. The Projects sub-tab calls `refreshAll()`.
 - A delete removes only database records. It never removes checkouts, plan files, or project directories.
-- Every other action calls `invalidateAll()` after it, so that the sidebar and every name site reload from the root layout data.
+- Every other action calls `refreshAll()` after it, so that the sidebar and every name site reload from the root layout data.
 - An archived project is hidden from the sidebar, the mobile project switcher, and the Ctrl+Shift+number shortcuts (`isProjectShownInSidebar()` returns false before it checks `sidebarVisibility`). Its pages still open by URL, and a chat can still start there.
 
 ### Route Structure
 
 - `settings/+page.server.ts`: Loads the current settings with `getProjectSettingsWithMetadata()` and the host policy. The hosts, the locations, and the primary workspace path come from the `getProjectHosts` query. It redirects the `all` context to the Global sub-tab.
 - `settings/+page.svelte`: Form with controls for each known setting. Tracks dirty state and submits changed settings with the `updateProjectSettings` remote command.
-- `settings/projects/+page.server.ts`: Loads the `sidebarVisibility` revision of each project (`sidebarVisibilityRevisions`). The project list comes from the root layout data. Each visibility change in `ProjectsManager` saves at once with `updateProjectSetting` and then calls `invalidateAll()`.
+- `settings/projects/+page.server.ts`: Loads the `sidebarVisibility` revision of each project (`sidebarVisibilityRevisions`). The project list comes from the root layout data. Each visibility change in `ProjectsManager` saves at once with `updateProjectSetting` and then calls `refreshAll()`.
 - `settings/global/+page.svelte`: Reads the browser setting in `onMount` and writes it in a function binding of the switch.
 
 ### Remote Functions
@@ -1001,7 +1019,7 @@ Browser clients receive real-time updates via SSE and interact with sessions thr
 - **Derived**: `sessionGroups` — sessions grouped by `groupKey`, with the current project's group sorted to top. Group labels resolved from project display name (when `projectId` matches a known project) or workspace path (last 2 components). A child session is in the group of its parent.
 - **Actions**: `sendPromptResponse(connectionId, requestId, value)`, `sendUserInput(connectionId, content)`, `dismissSession(connectionId)`, `endSession(connectionId)` — all call remote `command()` functions from `src/lib/remote/session_actions.remote.ts`.
 - **SvelteMap reactivity**: SvelteMap only tracks `.set()`/`.delete()`/`.clear()` — after mutating nested properties on stored objects, the entry must be re-set to trigger reactivity.
-- **Per-project session memory**: `lastSelectedSessionIds` tracks the last-viewed session per project route. When the user navigates away from a session detail and returns to the Sessions tab, the empty-state page (`sessions/+page.svelte`) redirects to the remembered session if it still exists. Uses `replaceState: true` to avoid back-button loops. On session dismissal or SSE reconnect, falls back to the most recently connected remaining session via `findMostRecentSessionId()`. Stale entries (sessions no longer in the sessions map) are pruned during fallback.
+- **Per-project session memory**: `lastSelectedSessionIds` tracks the last-viewed session per project route. When the user navigates away from a session detail and returns to the Sessions tab, the empty-state page (`sessions/+page.svelte`) redirects to the remembered session if it still exists. Uses `replace: true` to avoid back-button loops. On session dismissal or SSE reconnect, falls back to the most recently connected remaining session via `findMostRecentSessionId()`. Stale entries (sessions no longer in the sessions map) are pruned during fallback.
 
 ### UI State Store
 
@@ -1306,7 +1324,7 @@ src/routes/projects/[projectId]/plans/new/
 
 The server load calls `await parent()` and **redirects to `/projects/all/plans`** when `projectId === 'all'` or the id isn't finite — plan creation requires a concrete project/repository context (the backend rejects all-project creation as defense in depth). For concrete projects it returns `{ numericProjectId }`. Route code stays thin: `+page.svelte` owns only `submitting` / `errorMessage` state and the submit handler, while the form owns all field state.
 
-On submit, `+page.svelte` normalizes the form value into the `createPlan` payload (referenced plans by UUID; empty optionals dropped), then on success calls `invalidateAll()` and `goto('/projects/{projectId}/plans/{result.planUuid}')`. On failure it keeps the form mounted, preserves input, and renders the structured remote error via a local `extractErrorMessage` helper (`err.body.message` → string body → `err.message` → `String(err)`).
+On submit, `+page.svelte` normalizes the form value into the `createPlan` payload (referenced plans by UUID; empty optionals dropped), then on success calls `refreshAll()` and `goto('/projects/{projectId}/plans/{result.planUuid}')`. On failure it keeps the form mounted, preserves input, and renders the structured remote error via a local `extractErrorMessage` helper (`err.body.message` → string body → `err.message` → `String(err)`).
 
 ### Shared Metadata Form (`src/lib/components/PlanMetadataForm.svelte`)
 
@@ -1359,7 +1377,7 @@ The edit route renders under `/projects/all/plans/[planId]/edit` because the pla
 
 ### Submit & Navigation
 
-`+page.svelte` owns only `submitting` / `errorMessage` state. On submit it calls `updatePlanMetadata` with the plan UUID and the normalized field values (referenced plans by UUID; empty optionals sent as `null`), then on success calls `invalidateAll()` and `goto(cancelHref)` to return to the plan detail page. On failure it keeps the form mounted with the user's current values and renders the structured remote error via `extractPlanMetadataErrorMessage`. The form is wrapped in `{#key data.planUuid}` so navigating between plans remounts it with fresh initial values.
+`+page.svelte` owns only `submitting` / `errorMessage` state. On submit it calls `updatePlanMetadata` with the plan UUID and the normalized field values (referenced plans by UUID; empty optionals sent as `null`), then on success calls `refreshAll()` and `goto(cancelHref)` to return to the plan detail page. On failure it keeps the form mounted with the user's current values and renders the structured remote error via `extractPlanMetadataErrorMessage`. The form is wrapped in `{#key data.planUuid}` so navigating between plans remounts it with fresh initial values.
 
 ### Detail-Page Edit Affordance
 
@@ -1451,7 +1469,7 @@ The `PlanDetail` component displays review issues with per-issue action buttons 
 - **→ Follow-up** (arrow button): Converts the issue into a follow-up item (using `createTaskFromIssue` from review.ts) and removes it from `reviewIssues`, setting plan status to `in_progress` via `convertReviewIssueToTask`
 - **Clear All** (header button): Removes all review issues via `clearReviewIssues`, with a confirmation dialog. This is a full clear: unlike the CLI's `tim review-issues clear`, it also removes rejected entries (the rejected-findings ledger described in `docs/review-iteration-policy.md`), so it behaves like `tim review-issues clear --all`.
 
-All mutations use `invalidateAll()` to refresh the page after completion.
+All mutations use `refreshAll()` to refresh the page after completion.
 
 - **Remote commands** (`src/lib/remote/review_issue_actions.remote.ts`): `removeReviewIssue`, `convertReviewIssueToTask`, `convertAllReviewIssuesToTasks`, and `clearReviewIssues` are `command()` exports. Each reads the plan by UUID, parses `reviewIssues` JSON, and writes plan mutations through the batch write path. Conversion actions append new follow-up items (stored as tasks) and set `status = 'in_progress'`. The function names keep "Task" because follow-up items are stored in the `tasks` array.
 
@@ -1517,7 +1535,7 @@ The web interface is installable as a Progressive Web App, allowing it to run as
 ### Key Files
 
 - `static/manifest.webmanifest` — App metadata (name, icons, display mode, theme color). Uses relative URLs and `start_url: "."` for base-path compatibility.
-- `src/service-worker.ts` — SvelteKit built-in service worker using `$service-worker` module (`build`, `files`, `version`)
+- `src/service-worker/index.ts` — SvelteKit service worker. It reads `version` from `$app/env` and `immutable`/`assets` from `$app/manifest`. It has its own `tsconfig.json`, which `check-web` checks.
 - `src/app.html` — PWA meta tags (manifest link, theme-color, apple-mobile-web-app-capable, apple-touch-icon). Uses `%sveltekit.assets%` for base-path safety.
 - `src/routes/+layout.svelte` — Service worker registration in `onMount`, badge effect reacting to `sessionManager.needsAttention`
 - `src/lib/utils/pwa_badge.ts` — Feature-detecting wrappers for `navigator.setAppBadge()` / `navigator.clearAppBadge()`
@@ -1525,12 +1543,13 @@ The web interface is installable as a Progressive Web App, allowing it to run as
 
 ### Service Worker Caching Strategy
 
-- **Static assets** (`build` + `files` arrays from `$service-worker`): Cache-first with versioned cache name (`cache-${version}`). These include hashed JS/CSS bundles and static directory contents.
+- **Static assets** (`immutable` + `assets` lists from `$app/manifest`): Cache-first with versioned cache name (`cache-${version}`). These include hashed JS/CSS bundles and static directory contents.
 - **API routes** (`/api/`): Network-only — never cached. SSE streams and REST endpoints must always hit the server.
 - **Everything else** (navigation, external): Not intercepted — browser handles normally.
 
 ### Update Behavior
 
+- Kit registers the worker as a module. The registration in the root layout must also use `type: 'module'`, or the two registrations replace each other.
 - Install event calls `self.skipWaiting()` for immediate activation of new versions
 - Activate event deletes old versioned caches and calls `clients.claim()`
 - Root layout listens for `controllerchange` and calls `location.reload()` to pick up new assets

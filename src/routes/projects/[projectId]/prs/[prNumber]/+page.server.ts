@@ -1,10 +1,10 @@
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
   loadPrFixExecutorOptionsForProject,
   parseRouteProjectId,
-} from '$lib/server/plans_browser.js';
+} from '#lib/server/plans_browser.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {

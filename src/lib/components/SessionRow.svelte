@@ -1,11 +1,11 @@
 <script lang="ts">
-  import type { SessionData } from '$lib/types/session.js';
-  import { getPlanOpenFollowUpCount } from '$lib/remote/plan_task_counts.remote.js';
+  import type { SessionData } from '#lib/types/session.js';
+  import { getPlanOpenFollowUpCount } from '#lib/remote/plan_task_counts.remote.js';
   import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { formatCompactRelativeTime, formatRelativeTime } from '$lib/utils/time.js';
-  import { projectChatLabel } from '$lib/utils/session_window_title.js';
-  import { isSessionDismissable } from '$lib/utils/session_status.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { formatCompactRelativeTime, formatRelativeTime } from '#lib/utils/time.js';
+  import { projectChatLabel } from '#lib/utils/session_window_title.js';
+  import { isSessionDismissable } from '#lib/utils/session_status.js';
 
   let {
     session,

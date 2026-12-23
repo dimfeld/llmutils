@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import type { PageProps } from './$types';
 
   /**
@@ -20,7 +20,7 @@
   $effect(() => {
     if (connectionId) {
       void goto(`/projects/${params.projectId}/sessions/${encodeURIComponent(connectionId)}`, {
-        replaceState: true,
+        replace: true,
       });
     }
   });

@@ -3,13 +3,13 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import type { IssueWithComments } from '$common/issue_tracker/types.js';
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   createPlansFromIssue as createPlansFromIssueOnServer,
   fetchIssueForImport as fetchIssueForImportOnServer,
   getIssueTrackerStatus as getIssueTrackerStatusOnServer,
   type IssueImportMode,
-} from '$lib/server/issue_import.js';
+} from '#lib/server/issue_import.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info';
 

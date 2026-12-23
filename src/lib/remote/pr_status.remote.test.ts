@@ -11,8 +11,8 @@ import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { createReview } from '$tim/db/review.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
-import { clearRepoAssigneesCache } from '$lib/server/repo_assignees_cache.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { clearRepoAssigneesCache } from '#lib/server/repo_assignees_cache.js';
 
 let currentDb: Database;
 let currentWebhookServerUrl: string | null = null;
@@ -34,7 +34,7 @@ const {
   fetchRepositoryAssignableUsers: vi.fn(),
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,
@@ -70,16 +70,16 @@ vi.mock('$common/github/webhook_ingest.js', () => ({
     errors.length > 0 ? `Webhook ingestion had issues: ${errors.join('; ')}` : undefined,
 }));
 
-vi.mock('$lib/server/webhook_ingest_orchestrator.js', () => ({
+vi.mock('#lib/server/webhook_ingest_orchestrator.js', () => ({
   ingestWebhookEventsWithInbox: ingestWebhookEvents,
 }));
 
-vi.mock('$lib/server/pr_event_utils.js', () => ({
+vi.mock('#lib/server/pr_event_utils.js', () => ({
   emitPrUpdatesForIngestResult: mockEmitPrUpdatesForIngestResult,
   getProjectIdsForPrUrls: () => [7],
 }));
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => mockSessionManager,
 }));
 
@@ -409,7 +409,7 @@ describe('pr_status remote functions', () => {
         prUrl: 'https://github.com/example/repo/pull/1',
         reviewers: ['not a login'],
       })
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ name: 'ValidationError' });
     await expect(
       invokeCommand(requestPrReviewers, {
         owner: 'example',
@@ -418,7 +418,7 @@ describe('pr_status remote functions', () => {
         prUrl: 'https://github.com/example/repo/pull/1',
         reviewers: [],
       })
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ name: 'ValidationError' });
     expect(requestPullRequestReviewers).not.toHaveBeenCalled();
   });
 

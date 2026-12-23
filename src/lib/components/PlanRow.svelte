@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PlanListItem } from '$lib/server/db_queries.js';
+  import type { PlanListItem } from '#lib/server/db_queries.js';
   import StatusBadge from './StatusBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
   import PrStatusIndicator from './PrStatusIndicator.svelte';

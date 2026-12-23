@@ -3,7 +3,7 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 vi.mock('$app/navigation', () => ({
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
 vi.mock('svelte-sonner', () => ({

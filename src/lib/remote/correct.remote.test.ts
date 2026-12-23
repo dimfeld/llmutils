@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { completeCorrectRun, finishCorrectRun, startCorrectRun } from '$tim/db/correct.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -9,16 +9,16 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {}, db: currentDb }),
 }));
 // These start real processes.
-vi.mock('$lib/server/plan_actions.js', () => ({
+vi.mock('#lib/server/plan_actions.js', () => ({
   spawnCorrectRunProcess: vi.fn(async () => ({ success: true })),
   spawnProjectChatProcess: vi.fn(async () => ({ success: true })),
 }));
 
-import { spawnCorrectRunProcess, spawnProjectChatProcess } from '$lib/server/plan_actions.js';
+import { spawnCorrectRunProcess, spawnProjectChatProcess } from '#lib/server/plan_actions.js';
 import {
   getCorrectOverview,
   getCorrectReport,

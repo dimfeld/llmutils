@@ -1,4 +1,4 @@
-import type { PlanListItem } from '$lib/server/db_queries.js';
+import type { PlanListItem } from '#lib/server/db_queries.js';
 
 export function planMatchesSearch(
   plan: Pick<PlanListItem, 'planId' | 'title' | 'goal'>,

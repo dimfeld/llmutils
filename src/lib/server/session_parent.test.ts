@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 
-import { TestSession } from '$lib/test-utils/test_session.js';
+import { TestSession } from '#lib/test-utils/test_session.js';
 import { openDatabase } from '$tim/db/database.js';
 import { insertLaunchedChat } from '$tim/db/launched_chat.js';
 

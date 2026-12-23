@@ -3,11 +3,11 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadPlanSchemaFromRow,
   writeSinglePlanMutationViaBatch,
-} from '$lib/server/plan_batch_write.js';
+} from '#lib/server/plan_batch_write.js';
 import { createTaskFromIssue } from '$tim/commands/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { isReopenableCompletedStatus } from '$tim/plans/plan_state_utils.js';

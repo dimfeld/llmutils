@@ -3,7 +3,7 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 import os from 'node:os';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { getWorkspaceById } from '$tim/db/workspace.js';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from '$tim/db/workspace_lock.js';
 

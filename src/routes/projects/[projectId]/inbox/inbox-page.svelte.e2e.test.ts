@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { EnrichedInboxItem, InboxItemsResponse } from '$lib/remote/inbox.remote.js';
+import type { EnrichedInboxItem, InboxItemsResponse } from '#lib/remote/inbox.remote.js';
 
 const mocks = vi.hoisted(() => {
   const sessionCallbacks: Array<(eventName: string) => void> = [];
@@ -47,19 +47,21 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('$app/navigation', () => ({
   goto: mocks.goto,
+  // SvelteKit's client runtime also imports this.
+  afterNavigate: vi.fn(),
 }));
 
 vi.mock('$app/state', () => ({
   page: mocks.pageState,
 }));
 
-vi.mock('$lib/remote/inbox.remote.js', () => ({
+vi.mock('#lib/remote/inbox.remote.js', () => ({
   getInboxItems: mocks.getInboxItems,
   markInboxItemsRead: mocks.markInboxItemsRead,
   markAllInboxItemsRead: mocks.markAllInboxItemsRead,
 }));
 
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   startPrReviewGuide: mocks.startPrReviewGuide,
   startFixPrThreads: mocks.startFixPrThreads,
   startFixThreads: mocks.startFixThreads,
@@ -69,21 +71,21 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   startPrChat: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startChat: vi.fn(),
   startAgent: vi.fn(),
   startGenerate: vi.fn(),
 }));
-vi.mock('$lib/remote/triage_bot.remote.js', () => ({
+vi.mock('#lib/remote/triage_bot.remote.js', () => ({
   getTriageItemDetail: vi.fn(),
   prepareTriageItemWork: vi.fn(),
 }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({
   startTrunkChat: vi.fn(),
   getTrunkChatOptions: vi.fn(),
 }));
 // There are no proposals in these tests, so the section renders nothing.
-vi.mock('$lib/remote/scheduled_tasks.remote.js', () => ({
+vi.mock('#lib/remote/scheduled_tasks.remote.js', () => ({
   getScheduledTaskProposals: () => ({
     current: [],
     refresh: async (): Promise<void> => undefined,
@@ -94,16 +96,16 @@ vi.mock('$lib/remote/scheduled_tasks.remote.js', () => ({
   getBoardflowLists: vi.fn(),
   runScheduledTaskResultCommand: vi.fn(),
 }));
-vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => mocks.sessionManager,
 }));
 
 // The Boardflow section is not configured in these tests, so it renders nothing.
-vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({
+vi.mock('#lib/remote/boardflow_inbox.remote.js', () => ({
   getBoardflowInbox: () => ({
     current: mocks.boardflowInbox,
     refresh: async (): Promise<void> => undefined,
@@ -691,7 +693,7 @@ describe('inbox full page', () => {
       await vi.waitFor(() => expect(mocks.goto).toHaveBeenCalled());
       const [url, options] = mocks.goto.mock.calls[0] as unknown as [URL, unknown];
       expect(url.search).toBe('?x=1');
-      expect(options).toMatchObject({ replaceState: true });
+      expect(options).toMatchObject({ replace: true });
       // The thread is not in the inbox any more.
       expect(mocks.toast.info).toHaveBeenCalled();
     } finally {

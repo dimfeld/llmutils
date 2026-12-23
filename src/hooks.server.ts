@@ -3,32 +3,32 @@ import process from 'node:process';
 import type { Database } from 'bun:sqlite';
 import type { TimConfig } from '$tim/configSchema.js';
 
-import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit';
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
 
 import {
   shouldStartDailyDigest,
   startDailyDigestScheduler,
   updateDailyDigestMessagesForPrUrls,
-} from '$lib/server/daily_digest.js';
-import { getServerContext } from '$lib/server/init.js';
-import { AutoRunScheduler } from '$lib/server/auto_run.js';
-import { PrShepherdMonitor } from '$lib/server/pr_shepherd.js';
-import { ShepherdBotRunner } from '$lib/server/shepherd_bot.js';
-import { DraftPreparationRunner } from '$lib/server/draft_preparation.js';
-import { TriageBotRunner } from '$lib/server/triage_bot.js';
-import { CorrectRunner } from '$lib/server/correct.js';
-import { BoardflowInboxRunner } from '$lib/server/boardflow_inbox.js';
-import { BoardflowKbRunner } from '$lib/server/boardflow_kb.js';
-import { RemoteScheduledTaskRuns } from '$lib/server/scheduled_task_remote_runs.js';
-import { ScheduledTaskRunner } from '$lib/server/scheduled_tasks.js';
-import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
-import { RunnerHub } from '$lib/server/runner_hub.js';
+} from '#lib/server/daily_digest.js';
+import { getServerContext } from '#lib/server/init.js';
+import { AutoRunScheduler } from '#lib/server/auto_run.js';
+import { PrShepherdMonitor } from '#lib/server/pr_shepherd.js';
+import { ShepherdBotRunner } from '#lib/server/shepherd_bot.js';
+import { DraftPreparationRunner } from '#lib/server/draft_preparation.js';
+import { TriageBotRunner } from '#lib/server/triage_bot.js';
+import { CorrectRunner } from '#lib/server/correct.js';
+import { BoardflowInboxRunner } from '#lib/server/boardflow_inbox.js';
+import { BoardflowKbRunner } from '#lib/server/boardflow_kb.js';
+import { RemoteScheduledTaskRuns } from '#lib/server/scheduled_task_remote_runs.js';
+import { ScheduledTaskRunner } from '#lib/server/scheduled_tasks.js';
+import { handleRunnerApiRequest } from '#lib/server/runner_api.js';
+import { RunnerHub } from '#lib/server/runner_hub.js';
 import { getVersionString } from '$tim/build_info.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 import {
   emitPrUpdatesForIngestResult,
   getProjectIdsForPrUrls,
-} from '$lib/server/pr_event_utils.js';
+} from '#lib/server/pr_event_utils.js';
 import {
   getDailyDigestScheduler,
   getAutoRunScheduler,
@@ -74,17 +74,17 @@ import {
   setOperationLogPruner,
   setWebSocketServerHandle,
   setWebhookPoller,
-} from '$lib/server/session_context.js';
-import { shouldStartSlackNotifier, startSlackNotifier } from '$lib/server/slack_notifier.js';
-import { SessionDiscoveryClient } from '$lib/server/session_discovery.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { ChildSessionNotices } from '$lib/server/child_session_notices.js';
-import { SessionToolService } from '$lib/server/session_tools.js';
-import { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
-import { RemoteLaunchClient } from '$lib/server/remote_launch.js';
-import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
-import { isWebhookPollingEnabled, startWebhookPoller } from '$lib/server/webhook_poller.js';
-import { startWebSocketServer } from '$lib/server/ws_server.js';
+} from '#lib/server/session_context.js';
+import { shouldStartSlackNotifier, startSlackNotifier } from '#lib/server/slack_notifier.js';
+import { SessionDiscoveryClient } from '#lib/server/session_discovery.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
+import { SessionToolService } from '#lib/server/session_tools.js';
+import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
+import { RemoteLaunchClient } from '#lib/server/remote_launch.js';
+import { RemoteResultCommandClient } from '#lib/server/remote_result_command.js';
+import { isWebhookPollingEnabled, startWebhookPoller } from '#lib/server/webhook_poller.js';
+import { startWebSocketServer } from '#lib/server/ws_server.js';
 import { startOperationLogPruner } from '$tim/sync/retention.js';
 
 interface SessionShutdownState {
@@ -703,6 +703,13 @@ export const init: ServerInit = async () => {
 
 export const handle: Handle = async ({ event, resolve }) => resolve(event);
 
-export const handleError: HandleServerError = ({ error }) => {
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+  // Expected `error(...)` and validation failures are normal responses, so do not log them.
+  if (kind === 'app' || kind === 'validation') return;
+  if (kind === 'framework') {
+    // The error does not name the request. Do not log the query string.
+    console.error(`${event.request.method} ${event.url.pathname}`, error);
+    return;
+  }
   console.error(error);
 };

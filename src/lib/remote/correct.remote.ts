@@ -9,8 +9,8 @@ import {
   startCorrectRunForProject,
   type StartCorrectReviewResult,
   type StartCorrectRunResult,
-} from '$lib/server/correct.js';
-import { getServerContext } from '$lib/server/init.js';
+} from '#lib/server/correct.js';
+import { getServerContext } from '#lib/server/init.js';
 import { CORRECT_SETTING_KEY } from '$tim/correct/settings.js';
 import {
   getCorrectRun,

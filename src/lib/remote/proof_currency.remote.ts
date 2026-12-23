@@ -2,13 +2,13 @@ import { query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   findProofComparisonTarget,
   loadProofChanges,
   loadProofStatus,
   type ProofChanges,
-} from '$lib/server/proof_currency.js';
+} from '#lib/server/proof_currency.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const proofTargetSchema = z.object({

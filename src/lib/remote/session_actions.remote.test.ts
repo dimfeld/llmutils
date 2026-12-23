@@ -7,14 +7,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 
 import type { HeadlessServerMessage } from '$common/../logging/headless_protocol.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { startWebSocketServer, type WebSocketServerHandle } from '$lib/server/ws_server.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { startWebSocketServer, type WebSocketServerHandle } from '#lib/server/ws_server.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 
 let currentManager: SessionManager;
 let currentServer: WebSocketServerHandle | null = null;
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => currentManager,
   getWebSocketServerHandle: () => currentServer,
 }));

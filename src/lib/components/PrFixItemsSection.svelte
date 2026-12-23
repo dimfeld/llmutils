@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import PrFixItemText from './PrFixItemText.svelte';
-  import { getPrFixItems } from '$lib/remote/pr_decisions.remote.js';
-  import type { PrFixItemSummary } from '$lib/server/pr_decisions.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { isPrFixSessionChange } from '$lib/utils/pr_fix_events.js';
-  import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
+  import { getPrFixItems } from '#lib/remote/pr_decisions.remote.js';
+  import type { PrFixItemSummary } from '#lib/server/pr_decisions.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { isPrFixSessionChange } from '#lib/utils/pr_fix_events.js';
+  import { hasRelevantPrUpdate } from '#lib/utils/pr_update_events.js';
 
   let {
     prUrl,

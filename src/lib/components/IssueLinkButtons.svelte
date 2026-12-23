@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getIssueLinkLabel, type IssueLink } from '$lib/utils/issue_links.js';
+  import { getIssueLinkLabel, type IssueLink } from '#lib/utils/issue_links.js';
 
   let {
     links,

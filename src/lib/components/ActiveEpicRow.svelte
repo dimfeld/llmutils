@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DashboardPlan } from '$lib/utils/dashboard_attention.js';
+  import type { DashboardPlan } from '#lib/utils/dashboard_attention.js';
   import StatusBadge from './StatusBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
 

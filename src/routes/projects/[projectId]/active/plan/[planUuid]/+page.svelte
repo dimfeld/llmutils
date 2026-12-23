@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import PlanDetail from '$lib/components/PlanDetail.svelte';
-  import { getPlanDetail } from '$lib/remote/plan_detail.remote.js';
+  import PlanDetail from '#lib/components/PlanDetail.svelte';
+  import { getPlanDetail } from '#lib/remote/plan_detail.remote.js';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();

@@ -1,4 +1,4 @@
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => {

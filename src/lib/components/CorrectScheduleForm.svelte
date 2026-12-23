@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { updateProjectSetting } from '$lib/remote/project_settings.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { updateProjectSetting } from '#lib/remote/project_settings.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import {
     CORRECT_SETTING_KEY,
     MAX_REFRESH_INTERVAL_DAYS,

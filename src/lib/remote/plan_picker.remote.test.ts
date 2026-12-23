@@ -1,14 +1,14 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,

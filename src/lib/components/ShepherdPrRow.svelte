@@ -11,7 +11,7 @@
   import type {
     ShepherdOpenPr,
     PrDraftPreparationSummary,
-  } from '$lib/remote/project_prs.remote.js';
+  } from '#lib/remote/project_prs.remote.js';
   import {
     addPrStackToShepherdBot,
     markPrReadyForReview,
@@ -21,25 +21,25 @@
     retryPrDraftPreparation,
     setPrShepherded,
     updateShepherdedPrBranch,
-  } from '$lib/remote/pr_shepherd.remote.js';
+  } from '#lib/remote/pr_shepherd.remote.js';
   import {
     startFixPrThreads,
     startPrCiFix,
     startPrRebase,
-  } from '$lib/remote/review_thread_actions.remote.js';
+  } from '#lib/remote/review_thread_actions.remote.js';
   import { getFixButtonState, getFixStartResultState } from './pr_fix_launch_state.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { tryCanonicalizePrUrl } from '$common/github/identifier_urls.js';
   import type { ChatExecutorOption } from '$tim/configSchema.js';
-  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
-  import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
+  import { getLinkedPlanIssueLinks } from '#lib/utils/issue_links.js';
   import {
     PR_DRAFT_PREPARATION_LABELS,
     PR_SHEPHERD_STATUS_LABELS,
     type PrShepherdStatus,
-  } from '$lib/utils/pr_shepherd.js';
+  } from '#lib/utils/pr_shepherd.js';
 
   type LaunchAction = 'fix' | 'ci' | 'rebase';
 

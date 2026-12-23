@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { clearConfigCache } from '$tim/configLoader.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
@@ -19,7 +19,7 @@ import { getOrCreateProject } from '$tim/db/project.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,
@@ -339,7 +339,7 @@ describe('plan metadata remote commands', () => {
 
   test('returns structured sync conflict errors from remote commands', async () => {
     vi.resetModules();
-    vi.doMock('$lib/server/plan_metadata.js', async () => {
+    vi.doMock('#lib/server/plan_metadata.js', async () => {
       const { SyncWriteConflictError } = await import('$tim/sync/errors.js');
       return {
         createPlanFromWeb: async () => {
@@ -374,7 +374,7 @@ describe('plan metadata remote commands', () => {
         },
       });
     } finally {
-      vi.doUnmock('$lib/server/plan_metadata.js');
+      vi.doUnmock('#lib/server/plan_metadata.js');
       vi.resetModules();
     }
   });

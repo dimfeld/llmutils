@@ -1,8 +1,8 @@
 <script lang="ts">
   import { formatProofCheckCounts } from '$tim/proof/outcome.js';
   import type { ProofSummary } from '$tim/proof/summary.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import * as Popover from '$lib/components/ui/popover/index.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
   import ProofResultLabel from './ProofResultLabel.svelte';
 
   let {

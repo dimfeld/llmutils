@@ -4,7 +4,7 @@ import type {
   ProjectHostLocationView,
   ProjectHosts,
   ProjectSetupInfo,
-} from '$lib/types/project_hosts.js';
+} from '#lib/types/project_hosts.js';
 import { listHosts } from '$tim/db/host.js';
 import {
   listProjectHostLocations,

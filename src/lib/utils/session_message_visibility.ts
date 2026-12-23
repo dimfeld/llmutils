@@ -1,4 +1,4 @@
-import type { DisplayMessage } from '$lib/types/session.js';
+import type { DisplayMessage } from '#lib/types/session.js';
 import { formatStructuredMessage, getTimAgentToolPresentation } from './message_formatting.js';
 
 export function filterSessionMessages(

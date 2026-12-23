@@ -1,4 +1,4 @@
-import type { HeadlessSessionInfo } from '$lib/types/session.js';
+import type { HeadlessSessionInfo } from '#lib/types/session.js';
 
 type SessionWindowTitleInfo = Pick<
   HeadlessSessionInfo,

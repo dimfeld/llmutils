@@ -11,11 +11,11 @@ import {
   type ScheduledTaskOverview,
   type ScheduledTaskRunSummary,
   type ScheduledTaskSummary,
-} from '$lib/remote/scheduled_tasks.remote.js';
+} from '#lib/remote/scheduled_tasks.remote.js';
 import ScheduledPage from './+page.svelte';
 import { scheduledTestState as state } from './scheduled_test_state.svelte.js';
 
-vi.mock('$lib/remote/scheduled_tasks.remote.js', async () => {
+vi.mock('#lib/remote/scheduled_tasks.remote.js', async () => {
   const { scheduledTestState } = await import('./scheduled_test_state.svelte.js');
   return {
     getScheduledTasks: () => scheduledTestState.overview,

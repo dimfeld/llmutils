@@ -1,13 +1,13 @@
 import { render } from 'svelte/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { RunningSession } from '$lib/utils/dashboard_attention.js';
+import type { RunningSession } from '#lib/utils/dashboard_attention.js';
 
 const sessionManager = {
   selectSession: vi.fn(),
 };
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 

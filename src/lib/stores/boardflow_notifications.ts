@@ -1,8 +1,8 @@
 import { resolve } from '$app/paths';
 import { toast } from 'svelte-sonner';
 
-import type { BoardflowPreparationFinishedEvent } from '$lib/types/session.js';
-import { showBrowserNotification } from '$lib/utils/browser_notifications.js';
+import type { BoardflowPreparationFinishedEvent } from '#lib/types/session.js';
+import { showBrowserNotification } from '#lib/utils/browser_notifications.js';
 import type { SessionManager } from './session_state.svelte.js';
 
 /** The query parameter of the Inbox page that names the Boardflow thread to show. */
@@ -11,7 +11,7 @@ export const BOARDFLOW_INBOX_THREAD_PARAM = 'thread';
 const TOAST_MS = 15_000;
 
 export function boardflowInboxThreadUrl(projectId: number, threadId: number): string {
-  return `${resolve(`/projects/${projectId}/inbox`)}?${BOARDFLOW_INBOX_THREAD_PARAM}=${threadId}`;
+  return `${resolve(`projects/${projectId}/inbox`)}?${BOARDFLOW_INBOX_THREAD_PARAM}=${threadId}`;
 }
 
 /**

@@ -2,18 +2,18 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
-import { spawnPrDecideProcess } from '$lib/server/plan_actions.js';
+import { getServerContext } from '#lib/server/init.js';
+import { spawnPrDecideProcess } from '#lib/server/plan_actions.js';
 import {
   getPrFixItemGroups,
   listStackDecisions,
   type PrFixItemGroups,
   type StackDecisionsSummary,
-} from '$lib/server/pr_decisions.js';
-import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
-import { getSessionManager } from '$lib/server/session_context.js';
-import { getStackActivity, stackUrlsForPr } from '$lib/server/stack_sessions.js';
-import { PR_DECIDE_MESSAGE_MAX_LENGTH } from '$lib/utils/pr_decide_target.js';
+} from '#lib/server/pr_decisions.js';
+import { launchPrTimCommand, type PrTimCommandLaunchResult } from '#lib/server/pr_tim_launch.js';
+import { getSessionManager } from '#lib/server/session_context.js';
+import { getStackActivity, stackUrlsForPr } from '#lib/server/stack_sessions.js';
+import { PR_DECIDE_MESSAGE_MAX_LENGTH } from '#lib/utils/pr_decide_target.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { countDecisions, loadDecisionPath } from '$tim/shepherd_bot/decisions.js';
 

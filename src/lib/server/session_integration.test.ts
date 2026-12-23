@@ -13,8 +13,8 @@ import {
   dismissSession,
   sendSessionPromptResponse,
   sendSessionUserInput,
-} from '$lib/remote/session_actions.remote.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+} from '#lib/remote/session_actions.remote.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { createSessionEventsResponse } from './session_routes.js';
 import {
   type SessionManagerEvents,

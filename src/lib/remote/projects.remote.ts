@@ -3,10 +3,10 @@ import { error, isHttpError } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { getProjectDisplayName } from '$common/project_display.js';
-import { getServerContext } from '$lib/server/init.js';
-import { LaunchHostError, resolveLaunchHostRow } from '$lib/server/launch_host.js';
-import { createProjectOnHost, detectProjectOnHost } from '$lib/server/project_host_create.js';
-import { getProjectHostSetupDeps } from '$lib/server/project_host_setup.js';
+import { getServerContext } from '#lib/server/init.js';
+import { LaunchHostError, resolveLaunchHostRow } from '#lib/server/launch_host.js';
+import { createProjectOnHost, detectProjectOnHost } from '#lib/server/project_host_create.js';
+import { getProjectHostSetupDeps } from '#lib/server/project_host_setup.js';
 import { getProjectById, getProjectNameUsername, type Project } from '$tim/db/project.js';
 import {
   createProject as createProjectOnServer,

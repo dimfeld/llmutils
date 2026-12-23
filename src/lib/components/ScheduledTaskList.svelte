@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Switch } from '$lib/components/ui/switch/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Switch } from '#lib/components/ui/switch/index.js';
   import {
     deleteScheduledTask,
     getScheduledTaskRuns,
@@ -11,9 +11,9 @@
     runScheduledTask,
     toggleScheduledTask,
     type ScheduledTaskSummary,
-  } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { formatTimeInZone } from '$lib/utils/scheduled_task_display.js';
+  } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { formatTimeInZone } from '#lib/utils/scheduled_task_display.js';
   import { getScheduledTaskRunPath } from '$tim/scheduled_tasks/run_path.js';
   import ScheduledTaskForm from './ScheduledTaskForm.svelte';
   import ScheduledTaskHistory from './ScheduledTaskHistory.svelte';

@@ -4,9 +4,9 @@ import { render } from 'vitest-browser-svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { goto } from '$app/navigation';
-import { getChatLaunchOptions, startChatOnHost } from '$lib/remote/chat_launch.remote.js';
-import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
-import type { SessionData } from '$lib/types/session.js';
+import { getChatLaunchOptions, startChatOnHost } from '#lib/remote/chat_launch.remote.js';
+import type { ChatLaunchHost, ChatLaunchHostOptions } from '#lib/types/chat_launch.js';
+import type { SessionData } from '#lib/types/session.js';
 import NewChatButton from './NewChatButton.svelte';
 
 const sessions = {
@@ -20,21 +20,22 @@ const sessions = {
   },
 };
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   getChatLaunchOptions: vi.fn(),
   startChatOnHost: vi.fn(),
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
-vi.mock('$lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
-vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+vi.mock('#lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({ useSessionManager: () => sessions }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({ useSessionManager: () => sessions }));
 
 const button = page.getByRole('button', { name: 'New Chat' });
 

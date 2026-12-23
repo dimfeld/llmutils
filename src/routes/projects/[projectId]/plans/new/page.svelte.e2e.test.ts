@@ -5,7 +5,7 @@ import { render } from 'vitest-browser-svelte';
 vi.mock('$app/navigation', () => ({
   beforeNavigate: vi.fn(),
   goto: vi.fn(),
-  invalidateAll: vi.fn(() => Promise.resolve()),
+  refreshAll: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('$app/state', () => ({
@@ -14,17 +14,17 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
+vi.mock('#lib/remote/plan_metadata.remote.js', () => ({
   createPlan: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_picker.remote.js', () => ({
+vi.mock('#lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(() => ({ current: null, error: null, loading: false })),
 }));
 
-import { goto, invalidateAll } from '$app/navigation';
-import { createPlan } from '$lib/remote/plan_metadata.remote.js';
-import { searchPlanPicker } from '$lib/remote/plan_picker.remote.js';
+import { goto, refreshAll } from '$app/navigation';
+import { createPlan } from '#lib/remote/plan_metadata.remote.js';
+import { searchPlanPicker } from '#lib/remote/plan_picker.remote.js';
 import NewPlanPage from './+page.svelte';
 
 function renderPage() {
@@ -89,7 +89,7 @@ describe('new plan page interaction', () => {
       projectId: 7,
       planId: 42,
     });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage();
@@ -110,7 +110,7 @@ describe('new plan page interaction', () => {
     });
 
     await vi.waitFor(() => {
-      expect(invalidateAll).toHaveBeenCalled();
+      expect(refreshAll).toHaveBeenCalled();
       expect(goto).toHaveBeenCalledWith(`/projects/7/plans/${createdUuid}`);
     });
   });
@@ -155,7 +155,7 @@ describe('new plan page interaction', () => {
       projectId: 7,
       planId: 43,
     });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage();
@@ -189,7 +189,7 @@ describe('new plan page interaction', () => {
       projectId: 7,
       planId: 44,
     });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage();

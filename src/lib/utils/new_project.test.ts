@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { NewProjectDetection } from '$lib/remote/projects.remote.js';
+import type { NewProjectDetection } from '#lib/remote/projects.remote.js';
 import {
   buildCreateRequest,
   buildDetectRequest,

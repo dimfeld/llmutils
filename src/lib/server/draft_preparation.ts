@@ -58,7 +58,7 @@ import {
 } from './review_guide_comment_trigger.js';
 import type { SessionManager } from './session_manager.js';
 import { isStackBusy, stackUrlsForPr } from './stack_sessions.js';
-import { isProofConfigured } from '$lib/utils/proof_eligibility.js';
+import { isProofConfigured } from '#lib/utils/proof_eligibility.js';
 
 const TICK_INTERVAL_MS = 15_000;
 const INITIAL_DELAY_MS = 10_000;

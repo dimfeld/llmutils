@@ -4,13 +4,13 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import { goto } from '$app/navigation';
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 import ChatLinkPage from './+page.svelte';
 
 const sessions = new SvelteMap<string, Partial<SessionData>>();
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sessions }),
 }));
 
@@ -30,5 +30,5 @@ test('waits for the session of the chat, and then opens it', async () => {
   addChat('conn-2', 'c1');
   await expect
     .poll(() => vi.mocked(goto).mock.calls)
-    .toEqual([['/projects/7/sessions/conn-2', { replaceState: true }]]);
+    .toEqual([['/projects/7/sessions/conn-2', { replace: true }]]);
 });

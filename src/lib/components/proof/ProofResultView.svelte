@@ -3,8 +3,8 @@
     createArtifactImageUrlResolver,
     createArtifactUrlResolver,
     type MarkdownImageArtifact,
-  } from '$lib/utils/artifact_markdown_images.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
+  } from '#lib/utils/artifact_markdown_images.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
   import { PROOF_GAP_REASON_LABELS, scenarioLabel } from '$tim/proof/report.js';
   import type {
     ProofCheckState,
@@ -15,9 +15,9 @@
   import type { ProofResultSummary } from '$tim/proof/summary.js';
   import { MANUAL_CHECK_LABELS, type ManualCheckInfo } from '$tim/proof/manual_checks.js';
   import type { ProofManualCheckKind } from '$tim/db/proof_manual_check.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import ProofSummaryLine from './ProofSummaryLine.svelte';
 
   export interface ManualCheckActions {

@@ -74,8 +74,8 @@ export async function uploadArtifact(input: UploadArtifactInput): Promise<Upload
   return { ok: true, status: response.status };
 }
 
-export function buildShowDeletedUrl(currentUrl: URL, show: boolean): string {
-  const url = new URL(currentUrl);
+export function buildShowDeletedUrl(currentUrl: Pick<URL, 'href'>, show: boolean): string {
+  const url = new URL(currentUrl.href);
   if (show) {
     url.searchParams.set('includeDeletedArtifacts', '1');
   } else {

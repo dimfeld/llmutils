@@ -3,13 +3,13 @@ import * as fs from 'node:fs/promises';
 import { error, redirect } from '@sveltejs/kit';
 
 import { compareArtifactsByFilename } from '$common/artifact_sort.js';
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   getPlanDetailRouteData,
   loadProofConfiguredForProject,
-} from '$lib/server/plans_browser.js';
-import { loadProofPageResult } from '$lib/server/proof_currency.js';
-import { classifyArtifactPreview, type ArtifactViewKind } from '$lib/utils/artifact_preview.js';
+} from '#lib/server/plans_browser.js';
+import { loadProofPageResult } from '#lib/server/proof_currency.js';
+import { classifyArtifactPreview, type ArtifactViewKind } from '#lib/utils/artifact_preview.js';
 import { isProofArtifact, PROOF_ARTIFACT_PREFIX } from '$tim/artifacts/proof.js';
 import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';

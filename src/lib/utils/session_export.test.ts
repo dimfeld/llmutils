@@ -10,7 +10,7 @@ import type {
   SessionData,
   HeadlessSessionInfo,
   StructuredMessagePayload,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 
 function makeMessage(
   overrides: Partial<DisplayMessage> & Pick<DisplayMessage, 'body'>

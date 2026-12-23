@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { PrFixItemSummary } from '$lib/server/pr_decisions.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
+  import type { PrFixItemSummary } from '#lib/server/pr_decisions.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
 
   let {
     item,

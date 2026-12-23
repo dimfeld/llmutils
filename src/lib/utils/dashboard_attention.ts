@@ -1,6 +1,6 @@
-import type { SessionData } from '$lib/types/session.js';
-import { isSessionRunning } from '$lib/utils/session_status.js';
-import type { EnrichedPlan } from '$lib/server/db_queries.js';
+import type { SessionData } from '#lib/types/session.js';
+import { isSessionRunning } from '#lib/utils/session_status.js';
+import type { EnrichedPlan } from '#lib/server/db_queries.js';
 
 export interface DashboardPlan {
   uuid: string;

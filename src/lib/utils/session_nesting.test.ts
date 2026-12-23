@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { SessionData, SessionGroup, SessionStatus } from '$lib/types/session.js';
+import type { SessionData, SessionGroup, SessionStatus } from '#lib/types/session.js';
 
 import { findParentSession, listChildSessions, nestChildSessions } from './session_nesting.js';
 

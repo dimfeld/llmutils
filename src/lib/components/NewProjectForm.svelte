@@ -2,20 +2,20 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { toast } from 'svelte-sonner';
-  import DirectoryInput from '$lib/components/DirectoryInput.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { RadioGroup, RadioGroupItem } from '$lib/components/ui/radio-group/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import { listHostsWithStatus } from '$lib/remote/hosts.remote.js';
+  import DirectoryInput from '#lib/components/DirectoryInput.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { RadioGroup, RadioGroupItem } from '#lib/components/ui/radio-group/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import { listHostsWithStatus } from '#lib/remote/hosts.remote.js';
   import {
     createProject,
     detectNewProject,
     type NewProjectDetection,
-  } from '$lib/remote/projects.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/remote/projects.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import {
     buildCreateRequest,
     buildDetectRequest,
@@ -27,8 +27,8 @@
     type NewProjectHost,
     type NewProjectSource,
     type NewProjectSourceRequest,
-  } from '$lib/utils/new_project.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/utils/new_project.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { HostPolicy } from '$tim/projects/host_policy.js';
 
   const SOURCES: Array<{
@@ -204,7 +204,7 @@
         buildCreateRequest(detectedRequest, detection, { name, description, hostPolicy })
       );
       toast.success(`Project "${result.displayName}" is ready`);
-      await goto(`/projects/${result.projectId}/sessions`, { invalidateAll: true });
+      await goto(`/projects/${result.projectId}/sessions`, { refreshAll: true });
     } catch (err) {
       createError = extractRemoteErrorMessage(err) || 'Failed to create the project';
     } finally {

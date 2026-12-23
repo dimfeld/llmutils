@@ -15,7 +15,7 @@ import {
 // We capture the context lazily so we can set it per test in beforeEach.
 let ctx: ArtifactCommandTestContext;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: ctx?.db ? { nodeId: '00000000-0000-4000-8000-000000000001' } : {},
     db: ctx?.db,

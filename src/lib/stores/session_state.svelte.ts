@@ -1,4 +1,4 @@
-import { base } from '$app/paths';
+import { resolve } from '$app/paths';
 import {
   dismissInactiveSessions,
   dismissSession,
@@ -9,7 +9,7 @@ import {
   sendSessionPromptResponse,
   sendSessionUserInput,
   terminateExecutor as terminateExecutorRemote,
-} from '$lib/remote/session_actions.remote.js';
+} from '#lib/remote/session_actions.remote.js';
 import type {
   SessionClientEvent,
   SessionClientEventMap,
@@ -18,7 +18,7 @@ import type {
   SessionExecutorTerminationResult,
   SessionGroup,
   RateLimitState,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 import { createContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -27,8 +27,8 @@ import {
   type SessionStoreMutableState,
 } from './session_state_events.js';
 import { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
-import { nestChildSessions } from '$lib/utils/session_nesting.js';
-import { isSessionRunning } from '$lib/utils/session_status.js';
+import { nestChildSessions } from '#lib/utils/session_nesting.js';
+import { isSessionRunning } from '#lib/utils/session_status.js';
 
 export { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
 
@@ -401,7 +401,7 @@ export class SessionManager {
 
     this.initialized = false;
 
-    const url = `${base}/api/sessions/events`;
+    const url = resolve('api/sessions/events');
     const es = new EventSource(url);
     this.eventSource = es;
 
@@ -462,7 +462,7 @@ export class SessionManager {
     );
     if (!this.transcriptSources.has(connectionId)) {
       const source = new EventSource(
-        `${base}/api/sessions/events?connectionId=${encodeURIComponent(connectionId)}`
+        resolve(`api/sessions/events?connectionId=${encodeURIComponent(connectionId)}`)
       );
       this.transcriptSources.set(connectionId, source);
       source.addEventListener('session:transcript', (event: MessageEvent) => {

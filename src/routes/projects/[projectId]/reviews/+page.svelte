@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();

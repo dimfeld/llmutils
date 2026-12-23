@@ -3,9 +3,9 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
   import UserRound from '@lucide/svelte/icons/user-round';
-  import type { PrAttentionItem } from '$lib/utils/dashboard_attention.js';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
-  import { formatCompactRelativeTime } from '$lib/utils/time.js';
+  import type { PrAttentionItem } from '#lib/utils/dashboard_attention.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
+  import { formatCompactRelativeTime } from '#lib/utils/time.js';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrConflictsBadge from './PrConflictsBadge.svelte';
 

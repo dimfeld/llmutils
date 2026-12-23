@@ -4,13 +4,13 @@ import {
   requestPrReviewers,
   requestTimReviewLabel,
   togglePrDraftStatus,
-} from '$lib/remote/pr_status.remote.js';
-import { getProjectPrs } from '$lib/remote/project_prs.remote.js';
-import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+} from '#lib/remote/pr_status.remote.js';
+import { getProjectPrs } from '#lib/remote/project_prs.remote.js';
+import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 import {
   describePrReviewActionPlan,
   type PrReviewActionPlan,
-} from '$lib/utils/pr_review_actions.js';
+} from '#lib/utils/pr_review_actions.js';
 
 async function runPlan(plan: PrReviewActionPlan): Promise<void> {
   const { owner, repo, prNumber, prUrl } = plan.target;

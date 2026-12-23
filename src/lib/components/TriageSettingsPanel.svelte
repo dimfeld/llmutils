@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import { updateProjectSetting } from '$lib/remote/project_settings.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import { updateProjectSetting } from '#lib/remote/project_settings.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { TriageBotSetting } from '$tim/triage_bot/settings.js';
 
   let {

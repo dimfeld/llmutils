@@ -15,7 +15,7 @@ The `src/common/github/` modules contain no CLI code and no web UI code; the com
 
 `src/lib/server/required_check_rollup.ts` stays as a re-export shim. The rollup module was moved
 into `src/common/` because the CLI must not import from `src/lib`. Web code can continue to import
-from `$lib/server/required_check_rollup`; new code should import from `src/common/github/`.
+from `#lib/server/required_check_rollup`; new code should import from `src/common/github/`.
 
 ## Check classification
 

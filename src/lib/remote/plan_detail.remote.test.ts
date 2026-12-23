@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
@@ -13,15 +13,15 @@ import { createReview } from '$tim/db/review.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,
   }),
 }));
 
-vi.mock('$lib/server/plans_browser.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/server/plans_browser.js')>()),
+vi.mock('#lib/server/plans_browser.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/server/plans_browser.js')>()),
   loadFinishConfigForProject: vi.fn(async () => ({
     updateDocsMode: 'after-completion',
     applyLessons: true,

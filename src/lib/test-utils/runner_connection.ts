@@ -1,12 +1,12 @@
 import type { Database } from 'bun:sqlite';
 
-import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '$lib/server/remote_launch.js';
-import { RemoteResultCommandClient } from '$lib/server/remote_result_command.js';
-import { handleRunnerApiRequest } from '$lib/server/runner_api.js';
-import { RemoteSessionRelay, type RemoteSessionRelayOptions } from '$lib/server/remote_sessions.js';
-import { RunnerHub } from '$lib/server/runner_hub.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { startWebSocketServer } from '$lib/server/ws_server.js';
+import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '#lib/server/remote_launch.js';
+import { RemoteResultCommandClient } from '#lib/server/remote_result_command.js';
+import { handleRunnerApiRequest } from '#lib/server/runner_api.js';
+import { RemoteSessionRelay, type RemoteSessionRelayOptions } from '#lib/server/remote_sessions.js';
+import { RunnerHub } from '#lib/server/runner_hub.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { startWebSocketServer } from '#lib/server/ws_server.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { createRunnerHost } from '$tim/db/host.js';
 import {

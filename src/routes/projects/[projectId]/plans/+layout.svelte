@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import PlansList from '$lib/components/PlansList.svelte';
-  import CollapsibleItemSidebar from '$lib/components/CollapsibleItemSidebar.svelte';
+  import PlansList from '#lib/components/PlansList.svelte';
+  import CollapsibleItemSidebar from '#lib/components/CollapsibleItemSidebar.svelte';
   import type { Snippet } from 'svelte';
   import type { LayoutData } from './$types';
 

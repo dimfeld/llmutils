@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { projectUrl } from '$lib/stores/project.svelte.js';
-  import type { HostView } from '$lib/types/host.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { projectUrl } from '#lib/stores/project.svelte.js';
+  import type { HostView } from '#lib/types/host.js';
   import {
     HOST_STATE_CLASSES,
     HOST_STATE_LABELS,
     workspaceTypeLabel,
-  } from '$lib/utils/host_display.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  } from '#lib/utils/host_display.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
 
   let {
     host,

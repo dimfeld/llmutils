@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import * as path from 'node:path';
 
-import type { ProjectHostSetupResult } from '$lib/types/project_hosts.js';
+import type { ProjectHostSetupResult } from '#lib/types/project_hosts.js';
 import { getHost, type HostRow } from '$tim/db/host.js';
 import {
   deleteProjectHostLocation,

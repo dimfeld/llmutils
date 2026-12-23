@@ -1,42 +1,42 @@
 <script lang="ts">
-  import SessionWindows from '$lib/components/SessionWindows.svelte';
-  import { setSessionWindows } from '$lib/stores/session_windows.svelte.js';
+  import SessionWindows from '#lib/components/SessionWindows.svelte';
+  import { setSessionWindows } from '#lib/stores/session_windows.svelte.js';
   import { onMount } from 'svelte';
   import './layout.css';
-  import TabNav from '$lib/components/TabNav.svelte';
-  import MobileNav from '$lib/components/MobileNav.svelte';
-  import MobileProjectSwitcher from '$lib/components/MobileProjectSwitcher.svelte';
+  import TabNav from '#lib/components/TabNav.svelte';
+  import MobileNav from '#lib/components/MobileNav.svelte';
+  import MobileProjectSwitcher from '#lib/components/MobileProjectSwitcher.svelte';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { goto } from '$app/navigation';
-  import { setSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { setUIState } from '$lib/stores/ui_state.svelte.js';
-  import { initSessionNotifications } from '$lib/stores/session_notifications.js';
-  import { initBoardflowNotifications } from '$lib/stores/boardflow_notifications.js';
-  import { requestNotificationPermission } from '$lib/utils/browser_notifications.js';
-  import { clearAppBadge, setAppBadge } from '$lib/utils/pwa_badge.js';
-  import { handleGlobalShortcuts } from '$lib/utils/keyboard_shortcuts.js';
-  import { trackOnScreenKeyboard } from '$lib/utils/on_screen_keyboard.js';
-  import { registerMermaidDiagramElement } from '$lib/utils/mermaid_diagram.js';
+  import { setSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { setUIState } from '#lib/stores/ui_state.svelte.js';
+  import { initSessionNotifications } from '#lib/stores/session_notifications.js';
+  import { initBoardflowNotifications } from '#lib/stores/boardflow_notifications.js';
+  import { requestNotificationPermission } from '#lib/utils/browser_notifications.js';
+  import { clearAppBadge, setAppBadge } from '#lib/utils/pwa_badge.js';
+  import { handleGlobalShortcuts } from '#lib/utils/keyboard_shortcuts.js';
+  import { trackOnScreenKeyboard } from '#lib/utils/on_screen_keyboard.js';
+  import { registerMermaidDiagramElement } from '#lib/utils/mermaid_diagram.js';
   import {
     resolveTabSlugForIndex,
     resolvePreservedTabForProjectSwitch,
-  } from '$lib/utils/tab_navigation.js';
-  import { getSidebarOrderedProjects, projectUrl } from '$lib/stores/project.svelte.js';
-  import { registerDismissedSessionCleanup } from '$lib/stores/ui_state_cleanup.js';
-  import CommandBar from '$lib/components/CommandBar.svelte';
-  import InboxIndicator from '$lib/components/InboxIndicator.svelte';
-  import { getBoardflowInboxDot } from '$lib/remote/boardflow_inbox.remote.js';
-  import RateLimitIndicator from '$lib/components/RateLimitIndicator.svelte';
-  import NewChatButton from '$lib/components/NewChatButton.svelte';
+  } from '#lib/utils/tab_navigation.js';
+  import { getSidebarOrderedProjects, projectUrl } from '#lib/stores/project.svelte.js';
+  import { registerDismissedSessionCleanup } from '#lib/stores/ui_state_cleanup.js';
+  import CommandBar from '#lib/components/CommandBar.svelte';
+  import InboxIndicator from '#lib/components/InboxIndicator.svelte';
+  import { getBoardflowInboxDot } from '#lib/remote/boardflow_inbox.remote.js';
+  import RateLimitIndicator from '#lib/components/RateLimitIndicator.svelte';
+  import NewChatButton from '#lib/components/NewChatButton.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Search from '@lucide/svelte/icons/search';
   import Sun from '@lucide/svelte/icons/sun';
   import Moon from '@lucide/svelte/icons/moon';
   import Monitor from '@lucide/svelte/icons/monitor';
-  import * as Tooltip from '$lib/components/ui/tooltip/index.js';
-  import { Toaster } from '$lib/components/ui/sonner/index.js';
+  import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+  import { Toaster } from '#lib/components/ui/sonner/index.js';
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
@@ -197,7 +197,7 @@
     if ('serviceWorker' in navigator) {
       const hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker
-        .register('/service-worker.js')
+        .register('/service-worker.js', { type: 'module' })
         .catch((err) => console.warn('Service worker registration failed:', err));
       const onControllerChange = () => {
         if (hadController) location.reload();

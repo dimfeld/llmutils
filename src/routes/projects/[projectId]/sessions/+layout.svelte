@@ -1,11 +1,11 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import SessionList from '$lib/components/SessionList.svelte';
-  import CollapsibleItemSidebar from '$lib/components/CollapsibleItemSidebar.svelte';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import SessionList from '#lib/components/SessionList.svelte';
+  import CollapsibleItemSidebar from '#lib/components/CollapsibleItemSidebar.svelte';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import type { Snippet } from 'svelte';
-  import { isClearInactiveSessionsShortcut } from '$lib/utils/keyboard_shortcuts.js';
-  import { isSessionDismissable } from '$lib/utils/session_status.js';
+  import { isClearInactiveSessionsShortcut } from '#lib/utils/keyboard_shortcuts.js';
+  import { isSessionDismissable } from '#lib/utils/session_status.js';
 
   let { children }: { children: Snippet } = $props();
 

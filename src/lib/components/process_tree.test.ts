@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { SessionProcessNode } from '$lib/types/session.js';
+import type { SessionProcessNode } from '#lib/types/session.js';
 import {
   buildProcessTree,
   flattenTree,

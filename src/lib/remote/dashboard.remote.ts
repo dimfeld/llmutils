@@ -4,12 +4,12 @@ import * as z from 'zod';
 import { parseOwnerRepoFromRepositoryId } from '$common/github/pull_requests.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
 import { getGitHubUsername } from '$common/github/user.js';
-import { listEpicsReadyForProof } from '$lib/server/epic_proof_queue.js';
-import { getServerContext } from '$lib/server/init.js';
-import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
-import type { ActionablePr } from '$lib/utils/dashboard_attention.js';
-import type { EpicReadyForProof } from '$lib/utils/epic_proof.js';
-import { buildActionablePrsForRepo } from '$lib/utils/pr_actionability.js';
+import { listEpicsReadyForProof } from '#lib/server/epic_proof_queue.js';
+import { getServerContext } from '#lib/server/init.js';
+import { withRequiredCheckRollupStates } from '#lib/server/required_check_rollup.js';
+import type { ActionablePr } from '#lib/utils/dashboard_attention.js';
+import type { EpicReadyForProof } from '#lib/utils/epic_proof.js';
+import { buildActionablePrsForRepo } from '#lib/utils/pr_actionability.js';
 import { getProjectById, listProjects } from '$tim/db/project.js';
 import { getLinkedPlansByPrUrl, getPrStatusesForRepo } from '$tim/db/pr_status.js';
 

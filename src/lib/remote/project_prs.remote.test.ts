@@ -10,7 +10,7 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import { enrollPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
 import { upsertBranchMergeRequirements } from '$tim/db/branch_merge_requirements.js';
 import { upsertPrReviewRequestByReviewer, upsertPrStatus } from '$tim/db/pr_status.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import {
   requestPrDraftPreparations,
   updatePrDraftPreparation,
@@ -38,7 +38,7 @@ const { ingestWebhookEvents, refreshProjectPrsService, getGitHubUsername, resolv
 const mockEmitPrUpdatesForIngestResult = vi.fn();
 const mockSessionManager = { emitPrUpdate: vi.fn() };
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig as never,
     db: currentDb,
@@ -54,7 +54,7 @@ vi.mock('$common/github/webhook_ingest.js', () => ({
     errors.length > 0 ? `Webhook ingestion had issues: ${errors.join('; ')}` : undefined,
 }));
 
-vi.mock('$lib/server/webhook_ingest_orchestrator.js', () => ({
+vi.mock('#lib/server/webhook_ingest_orchestrator.js', () => ({
   ingestWebhookEventsWithInbox: ingestWebhookEvents,
 }));
 
@@ -62,11 +62,11 @@ vi.mock('$common/github/project_pr_service.js', () => ({
   refreshProjectPrs: refreshProjectPrsService,
 }));
 
-vi.mock('$lib/server/pr_event_utils.js', () => ({
+vi.mock('#lib/server/pr_event_utils.js', () => ({
   emitPrUpdatesForIngestResult: mockEmitPrUpdatesForIngestResult,
 }));
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => mockSessionManager,
 }));
 

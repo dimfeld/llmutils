@@ -6,7 +6,7 @@ import NewReviewIssueModal from './NewReviewIssueModal.svelte';
 import { buildCreateReviewIssueInput } from './new_issue_modal_utils.js';
 
 const createReviewIssueMock = vi.fn();
-vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+vi.mock('#lib/remote/pr_review_submission.remote.js', () => ({
   createReviewIssue: (...args: unknown[]) => createReviewIssueMock(...args),
 }));
 

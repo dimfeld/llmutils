@@ -2,33 +2,33 @@
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { toast } from 'svelte-sonner';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import {
     fullRefreshPrStatus,
     getPrStatus,
     refreshPrStatus,
     requestTimReviewLabel,
     togglePrDraftStatus,
-  } from '$lib/remote/pr_status.remote.js';
+  } from '#lib/remote/pr_status.remote.js';
   import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
-  import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
+  import { isPrRebaseEligible } from '#lib/utils/pr_rebase_eligibility.js';
   import type { PrStatusRow } from '$tim/db/pr_status.js';
   import {
     startFixThreads,
     startCiFix,
     startPrAutoreview,
     startPrRebase,
-  } from '$lib/remote/review_thread_actions.remote.js';
+  } from '#lib/remote/review_thread_actions.remote.js';
   import {
     getFixButtonState,
     getFixStartResultState,
-  } from '$lib/components/pr_fix_launch_state.js';
+  } from '#lib/components/pr_fix_launch_state.js';
   import { normalizeGitHubUsername } from '$common/github/username.js';
   import { getEffectiveReviewDecision } from '$common/github/review_requests.js';
-  import { canFixCi } from '$lib/utils/ci_fix_eligibility.js';
-  import { hasFixableCiFailure } from '$lib/utils/pr_shepherd.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
+  import { canFixCi } from '#lib/utils/ci_fix_eligibility.js';
+  import { hasFixableCiFailure } from '#lib/utils/pr_shepherd.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { hasRelevantPrUpdate } from '#lib/utils/pr_update_events.js';
   import {
     stateBadgeColor,
     stateLabel,
@@ -37,7 +37,7 @@
     labelStyle,
     reviewDecisionBadgeColor,
     reviewDecisionLabel,
-  } from '$lib/utils/pr_display.js';
+  } from '#lib/utils/pr_display.js';
 
   import CopyButton from './CopyButton.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
@@ -46,11 +46,11 @@
   import PrDecideAction from './PrDecideAction.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import type { ChatExecutorOption } from '$tim/configSchema.js';
-  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
   import PrCheckRunList from './PrCheckRunList.svelte';
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
-  import { isSessionRunning } from '$lib/utils/session_status.js';
+  import { isSessionRunning } from '#lib/utils/session_status.js';
 
   let {
     planUuid,

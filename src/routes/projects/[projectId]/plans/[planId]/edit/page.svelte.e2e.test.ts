@@ -6,19 +6,19 @@ import { error as svelteKitError } from '@sveltejs/kit';
 vi.mock('$app/navigation', () => ({
   beforeNavigate: vi.fn(),
   goto: vi.fn(),
-  invalidateAll: vi.fn(() => Promise.resolve()),
+  refreshAll: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
+vi.mock('#lib/remote/plan_metadata.remote.js', () => ({
   updatePlanMetadata: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_picker.remote.js', () => ({
+vi.mock('#lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(() => ({ current: null, error: null, loading: false })),
 }));
 
-import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
-import { updatePlanMetadata } from '$lib/remote/plan_metadata.remote.js';
+import { beforeNavigate, goto, refreshAll } from '$app/navigation';
+import { updatePlanMetadata } from '#lib/remote/plan_metadata.remote.js';
 import EditPlanPage from './+page.svelte';
 
 function makeInitialValue() {
@@ -84,7 +84,7 @@ describe('edit plan page interaction', () => {
 
   test('successful submission calls updatePlanMetadata, invalidates, and returns to detail', async () => {
     (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'target-plan-uuid' });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage();
@@ -112,14 +112,14 @@ describe('edit plan page interaction', () => {
       );
     });
     await vi.waitFor(() => {
-      expect(invalidateAll).toHaveBeenCalled();
+      expect(refreshAll).toHaveBeenCalled();
       expect(goto).toHaveBeenCalledWith('/projects/7/plans/target-plan-uuid');
     });
   });
 
   test('Cmd+Enter submits while focus is in a textarea', async () => {
     (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'target-plan-uuid' });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage();
@@ -142,7 +142,7 @@ describe('edit plan page interaction', () => {
 
   test('uses the actual project id for all-project edit writes while returning to all-project detail', async () => {
     (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'target-plan-uuid' });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
     (goto as Mock).mockResolvedValueOnce(undefined);
 
     renderPage({

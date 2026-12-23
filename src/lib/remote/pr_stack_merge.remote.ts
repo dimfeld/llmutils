@@ -17,10 +17,10 @@ import {
   type StackMergePrInfo,
 } from '$common/github/stack_merge.js';
 import { resolveGitHubToken } from '$common/github/token.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
-import { getStackMembershipOptions } from '$lib/utils/pr_stack_merge.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getProjectIdsForPrUrls } from '#lib/server/pr_event_utils.js';
+import { getStackMembershipOptions } from '#lib/utils/pr_stack_merge.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
 
 const prNumberSchema = z.number().int().positive();

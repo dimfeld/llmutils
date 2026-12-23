@@ -10,7 +10,7 @@ import type {
   DisplayMessage,
   SessionData,
   SessionProcessNode,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 
 function createMessage(overrides: Partial<DisplayMessage> = {}): DisplayMessage {
   const seq = overrides.seq ?? 0;

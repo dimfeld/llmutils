@@ -10,22 +10,22 @@
   import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 
-  import ProofResultLabel from '$lib/components/proof/ProofResultLabel.svelte';
-  import ProofResultView from '$lib/components/proof/ProofResultView.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { startProofFix } from '$lib/remote/plan_actions.remote.js';
+  import ProofResultLabel from '#lib/components/proof/ProofResultLabel.svelte';
+  import ProofResultView from '#lib/components/proof/ProofResultView.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { startProofFix } from '#lib/remote/plan_actions.remote.js';
   import {
     addProofManualCheck,
     removeProofManualCheck,
-  } from '$lib/remote/proof_manual_checks.remote.js';
-  import { canFixProofFailures } from '$lib/utils/proof_eligibility.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { afterNavigate, invalidateAll } from '$app/navigation';
+  } from '#lib/remote/proof_manual_checks.remote.js';
+  import { canFixProofFailures } from '#lib/utils/proof_eligibility.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { afterNavigate, refreshAll } from '$app/navigation';
   import {
     createArtifactImageUrlResolver,
     createArtifactUrlResolver,
-  } from '$lib/utils/artifact_markdown_images.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
+  } from '#lib/utils/artifact_markdown_images.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -50,11 +50,11 @@
       note: string;
     }): Promise<void> => {
       await addProofManualCheck({ planUuid: data.plan.uuid, ...input });
-      await invalidateAll();
+      await refreshAll();
     },
     remove: async (input: { scenarioId: string; checkTitle: string }): Promise<void> => {
       await removeProofManualCheck({ planUuid: data.plan.uuid, ...input });
-      await invalidateAll();
+      await refreshAll();
     },
   };
 
@@ -114,7 +114,7 @@
               connectionId: result.connectionId,
             }
           : { text: 'The fix session started' };
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       fixMessage = { text: extractRemoteErrorMessage(err), error: true };
     } finally {

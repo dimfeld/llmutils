@@ -7,7 +7,7 @@ import {
   splitContentLines,
   type PatchFile,
 } from '$common/review_guide_patch.js';
-import type { MarkdownSegment, CodeExcerptSegment } from '$lib/utils/markdown_parser.js';
+import type { MarkdownSegment, CodeExcerptSegment } from '#lib/utils/markdown_parser.js';
 import type { ReviewFileRow } from '$tim/db/review_file.js';
 
 export interface ReviewFileEntry {

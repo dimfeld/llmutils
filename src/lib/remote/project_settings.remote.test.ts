@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { createRunnerHost } from '$tim/db/host.js';
@@ -14,7 +14,7 @@ import { getProjectSetting, setProjectSetting } from '$tim/db/project_settings.j
 let currentDb: Database;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig,
     db: currentDb,
@@ -280,8 +280,8 @@ describe('project settings remote actions', () => {
         baseRevision: 0,
       })
     ).rejects.toMatchObject({
-      status: 400,
-      body: [
+      name: 'ValidationError',
+      issues: [
         expect.objectContaining({
           message: 'Value must not be undefined',
           path: ['value'],

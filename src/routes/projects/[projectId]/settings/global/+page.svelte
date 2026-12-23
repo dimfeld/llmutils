@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Switch } from '$lib/components/ui/switch/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Switch } from '#lib/components/ui/switch/index.js';
   import {
     readReviewGuideVirtualizationPreference,
     writeReviewGuideVirtualizationPreference,
-  } from '$lib/utils/review_guide_preferences.js';
+  } from '#lib/utils/review_guide_preferences.js';
 
   let virtualizeReviewGuideDiffs = $state(true);
 

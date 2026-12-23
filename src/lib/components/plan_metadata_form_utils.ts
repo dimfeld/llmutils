@@ -1,4 +1,4 @@
-import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
+import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
 
 export interface PlanMetadataFormState {
   title: string;

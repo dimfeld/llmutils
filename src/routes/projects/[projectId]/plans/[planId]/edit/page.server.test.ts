@@ -9,7 +9,7 @@ const testContext = vi.hoisted(() => ({
   db: null as Database | null,
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => {
     if (!testContext.db) {
       throw new Error('Test database was not initialized');

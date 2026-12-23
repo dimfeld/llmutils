@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 import {
   deriveActiveEpics,
   deriveAttentionItems,

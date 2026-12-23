@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
+  import { goto, refreshAll } from '$app/navigation';
   import { page } from '$app/state';
   import { SvelteSet } from 'svelte/reactivity';
   import { toast } from 'svelte-sonner';
@@ -13,15 +13,15 @@
   import Undo2 from '@lucide/svelte/icons/undo-2';
 
   import { compareArtifactsByFilename } from '$common/artifact_sort.js';
-  import type { PlanDetailArtifact } from '$lib/server/db_queries.js';
+  import type { PlanDetailArtifact } from '#lib/server/db_queries.js';
   import {
     isReferenceArtifact,
     parseReferenceArtifactDescription,
   } from '$tim/artifacts/reference.js';
-  import { softDeleteArtifact, restoreArtifact } from '$lib/remote/artifact_actions.remote.js';
-  import { canPreviewArtifactAsText } from '$lib/utils/artifact_preview.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import * as Collapsible from '$lib/components/ui/collapsible/index.js';
+  import { softDeleteArtifact, restoreArtifact } from '#lib/remote/artifact_actions.remote.js';
+  import { canPreviewArtifactAsText } from '#lib/utils/artifact_preview.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import * as Collapsible from '#lib/components/ui/collapsible/index.js';
   import { buildShowDeletedUrl } from './plan_artifact_upload.js';
 
   let {
@@ -79,7 +79,7 @@
 
   async function toggleShowDeleted() {
     const target = buildShowDeletedUrl(page.url, !showDeleted);
-    await goto(target, { keepFocus: true, noScroll: true });
+    await goto(target, { reset: false });
   }
 
   async function handleSoftDelete(uuid: string) {
@@ -87,7 +87,7 @@
     pendingUuids.add(uuid);
     try {
       await softDeleteArtifact({ uuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to delete artifact: ${(err as Error).message}`);
     } finally {
@@ -100,7 +100,7 @@
     pendingUuids.add(uuid);
     try {
       await restoreArtifact({ uuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to restore artifact: ${(err as Error).message}`);
     } finally {

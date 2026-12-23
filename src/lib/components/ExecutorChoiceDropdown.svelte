@@ -4,8 +4,8 @@
     DEFAULT_CHAT_EXECUTOR_OPTIONS,
     chatExecutorLabel,
     chatOptionKey,
-  } from '$lib/utils/chat_executor_options.js';
-  import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+  } from '#lib/utils/chat_executor_options.js';
+  import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 
   let {

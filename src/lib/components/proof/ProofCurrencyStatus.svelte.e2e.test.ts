@@ -10,11 +10,11 @@ const mocks = vi.hoisted(() => ({
   startProof: vi.fn(),
 }));
 
-vi.mock('$lib/remote/proof_currency.remote.js', () => ({
+vi.mock('#lib/remote/proof_currency.remote.js', () => ({
   getProofStatus: mocks.getProofStatus,
   getProofChanges: vi.fn(),
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
 
 import ProofCurrencyStatus from './ProofCurrencyStatus.svelte';
 

@@ -6,10 +6,13 @@
   },
   "type": "module",
   "module": "src/index.ts",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "check": "bun check --no-script -p tsconfig.build.json",
-    "check-web": "svelte-kit sync && svelte-check --tsgo-experimental-api --tsconfig ./tsconfig.check-web.json",
-    "check-web:watch": "svelte-kit sync && svelte-check --tsgo-experimental-api --tsconfig ./tsconfig.check-web.json --watch",
+    "check-web": "svelte-kit sync && tsc -p src/service-worker/tsconfig.json && svelte-check --tsgo-experimental-api --tsconfig ./tsconfig.check-web.json",
+    "check-web:watch": "svelte-kit sync && tsc -p src/service-worker/tsconfig.json && svelte-check --tsgo-experimental-api --tsconfig ./tsconfig.check-web.json --watch",
     "dev": "bun --env-file .env --bun vite dev",
     "build": "./build.ts",
     "build-web": "bun --bun vite build",
@@ -83,8 +86,9 @@
     "@internationalized/date": "^3.12.0",
     "@lucide/svelte": "^1.7.0",
     "@opentelemetry/sdk-trace-base": "^2.6.1",
-    "@sveltejs/adapter-node": "^5.5.8",
-    "@sveltejs/kit": "^2.70.4",
+    "@sveltejs/adapter-node": "^6.0.7",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/table-core": "^8.21.3",
     "@types/bun": "^1.5.0",

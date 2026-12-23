@@ -19,18 +19,18 @@ import {
 } from '$common/github/pull_requests.js';
 import { isBotReviewer } from '$common/github/review_requests.js';
 import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
-import { categorizePrUrls, parseJsonStringArray } from '$lib/server/db_queries.js';
-import { getServerContext } from '$lib/server/init.js';
-import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
-import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
-import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
+import { categorizePrUrls, parseJsonStringArray } from '#lib/server/db_queries.js';
+import { getServerContext } from '#lib/server/init.js';
+import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
+import { withRequiredCheckRollupStates } from '#lib/server/required_check_rollup.js';
+import type { PrStatusDetailWithRequiredChecks } from '#lib/server/required_check_rollup.js';
 import {
   emitPrUpdatesForIngestResult,
   getProjectIdsForPrUrls,
-} from '$lib/server/pr_event_utils.js';
-import { getSessionManager } from '$lib/server/session_context.js';
-import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
-import { getCachedRepoAssignableUsers } from '$lib/server/repo_assignees_cache.js';
+} from '#lib/server/pr_event_utils.js';
+import { getSessionManager } from '#lib/server/session_context.js';
+import { ingestWebhookEventsWithInbox } from '#lib/server/webhook_ingest_orchestrator.js';
+import { getCachedRepoAssignableUsers } from '#lib/server/repo_assignees_cache.js';
 import {
   cleanOrphanedPrStatus,
   getPrStatusByUrl,

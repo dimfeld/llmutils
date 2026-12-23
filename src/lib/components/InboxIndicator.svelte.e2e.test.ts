@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { EnrichedInboxItem, InboxItemsResponse } from '$lib/remote/inbox.remote.js';
+import type { EnrichedInboxItem, InboxItemsResponse } from '#lib/remote/inbox.remote.js';
 
 const mocks = vi.hoisted(() => {
   const sessionCallbacks: Array<(eventName: string) => void> = [];
@@ -42,13 +42,13 @@ vi.mock('$app/state', () => ({
   page: mocks.pageState,
 }));
 
-vi.mock('$lib/remote/inbox.remote.js', () => ({
+vi.mock('#lib/remote/inbox.remote.js', () => ({
   getInboxItems: mocks.getInboxItems,
   markInboxItemsRead: mocks.markInboxItemsRead,
   markAllInboxItemsRead: mocks.markAllInboxItemsRead,
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => mocks.sessionManager,
 }));
 

@@ -1,5 +1,5 @@
 import type { Cookies } from '@sveltejs/kit';
-import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
+import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
 
 const COOKIE_NAME = 'tim_last_project';
 

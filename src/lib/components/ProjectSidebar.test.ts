@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
+import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
 
 const { pageState } = vi.hoisted(() => ({
   pageState: {
@@ -13,11 +13,7 @@ vi.mock('$app/state', () => ({
   page: pageState,
 }));
 
-vi.mock('$app/paths', () => ({
-  resolve: (path: string) => path,
-}));
-
-vi.mock('$lib/stores/project.svelte.js', () => ({
+vi.mock('#lib/stores/project.svelte.js', () => ({
   projectUrl: (id: string | number, slug: string) => `/projects/${id}/${slug}`,
   getProjectAbbreviation: (name: string) => name.slice(0, 2).toUpperCase(),
   getProjectColor: (name: string) => {

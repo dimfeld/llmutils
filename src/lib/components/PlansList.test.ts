@@ -13,7 +13,7 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
   }),

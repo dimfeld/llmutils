@@ -5,7 +5,7 @@ import type {
   ScheduledTaskOverview,
   ScheduledTaskRunDetail,
   ScheduledTaskRunSummary,
-} from '$lib/remote/scheduled_tasks.remote.js';
+} from '#lib/remote/scheduled_tasks.remote.js';
 
 /** Has the parts of a SvelteKit query that the pages use. refresh() reads what is on the server. */
 export class TestQuery<T> {

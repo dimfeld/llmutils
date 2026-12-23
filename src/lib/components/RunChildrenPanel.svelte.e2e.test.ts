@@ -6,19 +6,19 @@ import type {
   ChildExternalDependencyInfo,
   ChildPlanSummary,
   PlanDetail,
-} from '$lib/server/db_queries.js';
-import { invalidateAll } from '$app/navigation';
-import { startAgentMulti } from '$lib/remote/plan_actions.remote.js';
+} from '#lib/server/db_queries.js';
+import { refreshAll } from '$app/navigation';
+import { startAgentMulti } from '#lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 import RunChildrenPanel from './RunChildrenPanel.svelte';
 
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
   goto: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startGenerate: vi.fn(),
   startAgent: vi.fn(),
   startChat: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   startAgentMulti: vi.fn(),
 }));
 
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({
   removeReviewIssue: vi.fn(),
   convertReviewIssueToTask: vi.fn(),
   convertAllReviewIssuesToTasks: vi.fn(),
@@ -52,7 +52,7 @@ vi.mock('./CopyButton.svelte', () => ({
   default: () => '',
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
     onEvent: vi.fn(() => () => {}),
@@ -67,7 +67,7 @@ vi.mock('svelte-sonner', () => ({
 }));
 
 const mockStartAgentMulti = vi.mocked(startAgentMulti);
-const mockInvalidateAll = vi.mocked(invalidateAll);
+const mockInvalidateAll = vi.mocked(refreshAll);
 
 function child(uuid: string, planId: number, overrides: Partial<ChildPlanSummary> = {}) {
   return {

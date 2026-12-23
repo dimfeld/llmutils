@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { getRecentDirectories, listHostDirectories } from '$lib/remote/chat_launch.remote.js';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import { getRecentDirectories, listHostDirectories } from '#lib/remote/chat_launch.remote.js';
+  import { Input } from '#lib/components/ui/input/index.js';
 
   let {
     hostId,

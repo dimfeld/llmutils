@@ -4,8 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { RunnerTestServer, waitUntil } from '$lib/test-utils/runner_connection.js';
-import { TestSession, type TestSessionOptions } from '$lib/test-utils/test_session.js';
+import { RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.js';
+import { TestSession, type TestSessionOptions } from '#lib/test-utils/test_session.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   getLaunchedChat,

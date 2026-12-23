@@ -1,4 +1,4 @@
-import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_provider.js';
+import { renderWithTooltipProvider } from '#lib/test-utils/render_with_tooltip_provider.js';
 import { describe, expect, test } from 'vitest';
 
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';

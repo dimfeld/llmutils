@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
+import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
 import {
   getSidebarOrderedProjects,
   groupProjectsForManagement,

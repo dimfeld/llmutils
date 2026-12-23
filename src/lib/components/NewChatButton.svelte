@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getChatLaunchOptions } from '$lib/remote/chat_launch.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { shouldOpenTrunkChat } from '$lib/utils/keyboard_shortcuts.js';
+  import { getChatLaunchOptions } from '#lib/remote/chat_launch.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { shouldOpenTrunkChat } from '#lib/utils/keyboard_shortcuts.js';
   import SessionChatButton from './SessionChatButton.svelte';
 
   let { projectId }: { projectId: string } = $props();

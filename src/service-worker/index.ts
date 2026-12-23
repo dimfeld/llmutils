@@ -1,15 +1,14 @@
-/// <reference types="@sveltejs/kit" />
-/// <reference no-default-lib="true"/>
-/// <reference lib="esnext" />
-/// <reference lib="webworker" />
+import { version } from '$app/env';
+import { assets, immutable } from '$app/manifest';
+import { self as sw } from '$app/service-worker';
 
-import { build, files, version } from '$service-worker';
-
-const sw = self as unknown as ServiceWorkerGlobalScope;
 const CACHE_NAME = `cache-${version}`;
 
-// Build assets are content-hashed, files are from static/
-const CACHED_ASSETS = new Set([...build, ...files]);
+// Immutable files are content-hashed build output, assets are from static/.
+// Manifest paths are relative to the base path, where this worker also is.
+const CACHED_ASSETS = new Set(
+  [...immutable, ...assets].map(({ path }) => new URL(path, sw.location.href).pathname)
+);
 
 sw.addEventListener('install', (event) => {
   event.waitUntil(

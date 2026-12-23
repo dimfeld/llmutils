@@ -1,9 +1,9 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import type { SessionData } from '$lib/types/session.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { findParentSession, listChildSessions } from '$lib/utils/session_nesting.js';
-  import { sessionDisplayName } from '$lib/utils/session_window_title.js';
+  import type { SessionData } from '#lib/types/session.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { findParentSession, listChildSessions } from '#lib/utils/session_nesting.js';
+  import { sessionDisplayName } from '#lib/utils/session_window_title.js';
 
   let { session }: { session: SessionData } = $props();
   const sessionManager = useSessionManager();
@@ -20,7 +20,7 @@
   /** The target can be in another project than the current page. */
   function sessionLink(target: SessionData): string {
     return resolve(
-      `/projects/${target.projectId ?? 'all'}/sessions/${encodeURIComponent(target.connectionId)}`
+      `projects/${target.projectId ?? 'all'}/sessions/${encodeURIComponent(target.connectionId)}`
     );
   }
 

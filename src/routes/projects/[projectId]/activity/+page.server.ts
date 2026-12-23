@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
-import { getServerContext } from '$lib/server/init.js';
-import { getRunnerHub } from '$lib/server/session_context.js';
-import { planHref, prHref } from '$lib/server/object_hrefs.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getRunnerHub } from '#lib/server/session_context.js';
+import { planHref, prHref } from '#lib/server/object_hrefs.js';
 import { getHost } from '$tim/db/host.js';
 import { getLatestReviewByPlanUuid, getLatestReviewByPrUrl } from '$tim/db/review.js';
 import { listRecentJobs, type JobRow } from '$tim/db/job.js';

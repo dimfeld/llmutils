@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { invalidateAll } from '$app/navigation';
+  import { refreshAll } from '$app/navigation';
   import { toast } from 'svelte-sonner';
   import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
   import {
     convertThreadToTask,
     replyToThread,
     resolveThread,
-  } from '$lib/remote/review_thread_actions.remote.js';
+  } from '#lib/remote/review_thread_actions.remote.js';
   import { normalizeGitHubUsername } from '$common/github/username.js';
   import {
     threadDiffHunk,
@@ -14,11 +14,11 @@
     threadGithubLink,
     threadHasCommentBy,
     threadLocationLabel,
-  } from '$lib/utils/review_threads.js';
-  import { formatReviewCommentForClipboard } from '$lib/utils/pr_display.js';
-  import { getReviewThreadHunkWindow } from '$lib/utils/review_hunk.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  } from '#lib/utils/review_threads.js';
+  import { formatReviewCommentForClipboard } from '#lib/utils/pr_display.js';
+  import { getReviewThreadHunkWindow } from '#lib/utils/review_hunk.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import Diff from './Diff.svelte';
   import CopyButton from './CopyButton.svelte';
 
@@ -141,7 +141,7 @@
         prStatusId: thread.thread.pr_status_id,
         threadId: thread.thread.thread_id,
       });
-      await invalidateAll();
+      await refreshAll();
       toast.success('Thread converted to follow-up item');
     } catch (err) {
       toast.error(`Failed to convert thread to follow-up item: ${(err as Error).message}`);
@@ -169,7 +169,7 @@
         replyingToThreadId = null;
         replyBody = '';
       }
-      await invalidateAll();
+      await refreshAll();
       toast.success('Thread resolved');
     } catch (err) {
       toast.error(`Failed to resolve thread: ${(err as Error).message}`);
@@ -220,7 +220,7 @@
         toast.error('Failed to send reply');
         return;
       }
-      await invalidateAll();
+      await refreshAll();
       toast.success('Reply sent');
       cancelReply();
     } catch (err) {

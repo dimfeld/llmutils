@@ -4,7 +4,7 @@
     type ShepherdBotActionSummary,
     type ShepherdBotHistoryEntrySummary,
     type ShepherdBotRunSummary,
-  } from '$lib/remote/pr_shepherd.remote.js';
+  } from '#lib/remote/pr_shepherd.remote.js';
 
   const HISTORY_PREVIEW_COUNT = 5;
 

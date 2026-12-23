@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ScheduledTaskList from '$lib/components/ScheduledTaskList.svelte';
+  import ScheduledTaskList from '#lib/components/ScheduledTaskList.svelte';
   import type { PageProps } from './$types';
 
   let { params }: PageProps = $props();

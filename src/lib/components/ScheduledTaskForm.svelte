@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
   import {
     createScheduledTask,
     previewSchedule,
@@ -11,9 +11,9 @@
     type ScheduledTaskErrorBody,
     type ScheduledTaskFormSettings,
     type ScheduledTaskSummary,
-  } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { formatTimeInZone } from '$lib/utils/scheduled_task_display.js';
+  } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { formatTimeInZone } from '#lib/utils/scheduled_task_display.js';
   import type { ResultCommandMode } from '$tim/db/scheduled_task.js';
   import {
     DEFAULT_SCHEDULED_TASK_EXECUTOR,

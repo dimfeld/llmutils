@@ -1,4 +1,4 @@
-import type { BoardflowInboxThreadView } from '$lib/remote/boardflow_inbox.remote.js';
+import type { BoardflowInboxThreadView } from '#lib/remote/boardflow_inbox.remote.js';
 import { humanizeBoardflowValue } from '$common/boardflow/inbox_detail.js';
 
 export const BOARDFLOW_KIND_LABELS: Record<BoardflowInboxThreadView['kind'], string> = {

@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { PlanDisplayStatus } from '$lib/server/db_queries.js';
+import type { PlanDisplayStatus } from '#lib/server/db_queries.js';
 import FilterChips from './FilterChips.svelte';
 
 function renderChips(

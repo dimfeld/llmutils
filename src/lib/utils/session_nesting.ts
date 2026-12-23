@@ -1,4 +1,4 @@
-import type { SessionData, SessionGroup } from '$lib/types/session.js';
+import type { SessionData, SessionGroup } from '#lib/types/session.js';
 import { isSessionRunning } from './session_status.js';
 
 /** A chat ID has more than one session when the connection of an earlier process is still in the list. */

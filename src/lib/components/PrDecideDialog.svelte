@@ -1,11 +1,11 @@
 <script lang="ts">
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import type { StackDecisionsSummary } from '$lib/server/pr_decisions.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import type { StackDecisionsSummary } from '#lib/server/pr_decisions.js';
   import {
     getDecideDescription,
     PR_DECIDE_MESSAGE_MAX_LENGTH,
-  } from '$lib/utils/pr_decide_target.js';
+  } from '#lib/utils/pr_decide_target.js';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import PrFixItemText from './PrFixItemText.svelte';
   import type { PrDecideLauncher } from './pr_decide_launcher.svelte.js';

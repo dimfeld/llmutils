@@ -1,16 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { ActivePrompt, DisplayMessage, SessionData } from '$lib/types/session.js';
+import type { ActivePrompt, DisplayMessage, SessionData } from '#lib/types/session.js';
 import {
   closeAllNotifications,
   closeNotification,
   getActiveNotificationTags,
-} from '$lib/utils/browser_notifications.js';
+} from '#lib/utils/browser_notifications.js';
 
-vi.mock('$app/paths', () => ({
-  resolve: (path: string) => path,
-}));
-
-vi.mock('$lib/remote/session_actions.remote.js', () => ({}));
+vi.mock('#lib/remote/session_actions.remote.js', () => ({}));
 
 import { initSessionNotifications } from './session_notifications.js';
 import { SessionManager } from './session_state.svelte.js';

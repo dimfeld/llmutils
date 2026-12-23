@@ -1,4 +1,4 @@
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { listLatestReviewGuideSummaries } from '$tim/db/review.js';
 import type { PageServerLoad } from './$types';
 

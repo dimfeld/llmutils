@@ -8,10 +8,10 @@ import MessageInput from './MessageInput.svelte';
 const sendUserInput = vi.fn<(connectionId: string, content: string) => Promise<boolean>>();
 const drafts = new SvelteMap<string, string>();
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sendUserInput }),
 }));
-vi.mock('$lib/stores/ui_state.svelte.js', () => ({
+vi.mock('#lib/stores/ui_state.svelte.js', () => ({
   useUIState: () => ({
     getSessionState: (id: string) => ({ messageDraft: drafts.get(id) ?? '' }),
     setSessionState: (id: string, patch: { messageDraft: string }) =>

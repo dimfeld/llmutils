@@ -15,15 +15,15 @@ import {
   type EnrichedPlan,
   type PlanListItem,
 } from './db_queries.js';
-import type { DevelopmentWorkflow } from '$lib/utils/merge_eligibility.js';
-import { isProofConfigured } from '$lib/utils/proof_eligibility.js';
+import type { DevelopmentWorkflow } from '#lib/utils/merge_eligibility.js';
+import { isProofConfigured } from '#lib/utils/proof_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
-import type { DashboardPlan } from '$lib/utils/dashboard_attention.js';
-import { hasPlanPrData } from '$lib/utils/plan_pr_presence.js';
+import type { DashboardPlan } from '#lib/utils/dashboard_attention.js';
+import { hasPlanPrData } from '#lib/utils/plan_pr_presence.js';
 import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
-import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
+import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
 
-export { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
+export { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
 
 export async function loadFinishConfigForProject(
   db: Database,

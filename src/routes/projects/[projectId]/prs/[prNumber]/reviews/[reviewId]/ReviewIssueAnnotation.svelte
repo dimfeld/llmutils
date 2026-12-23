@@ -4,8 +4,8 @@
   import Lightbulb from '@lucide/svelte/icons/lightbulb';
   import SearchCheck from '@lucide/svelte/icons/search-check';
   import StickyNote from '@lucide/svelte/icons/sticky-note';
-  import { ANNOTATION_KIND_STYLES, noteKind } from '$lib/utils/annotation_kinds.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
+  import { ANNOTATION_KIND_STYLES, noteKind } from '#lib/utils/annotation_kinds.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
   import type { ReviewAnnotationKind, ReviewSeverity } from '$tim/db/review.js';
 
   interface Props {

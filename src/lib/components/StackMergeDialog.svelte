@@ -1,21 +1,21 @@
 <script lang="ts">
   import GitMerge from '@lucide/svelte/icons/git-merge';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
   import type { StackMergeMethod } from '$common/github/stack_merge.js';
-  import { getStackMergeInfo, updateStackMembership } from '$lib/remote/pr_stack_merge.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getStackMergeInfo, updateStackMembership } from '#lib/remote/pr_stack_merge.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import {
     MERGE_METHOD_LABELS,
     buildStackMergeModel,
     getDefaultTopPr,
     getStackMergeSelection,
     getStackMembershipOptions,
-  } from '$lib/utils/pr_stack_merge.js';
+  } from '#lib/utils/pr_stack_merge.js';
   import {
     runStackAutoMergeInBackground,
     runStackMergeInBackground,
-  } from '$lib/utils/run_stack_merge.js';
+  } from '#lib/utils/run_stack_merge.js';
 
   let {
     projectId,

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { invalidateAll } from '$app/navigation';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { updateProjectSetting } from '$lib/remote/project_settings.remote.js';
-  import { adoptProject, unarchiveProject } from '$lib/remote/projects.remote.js';
-  import type { ProjectSidebarVisibility, ProjectWithMetadata } from '$lib/server/db_queries.js';
+  import { refreshAll } from '$app/navigation';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { updateProjectSetting } from '#lib/remote/project_settings.remote.js';
+  import { adoptProject, unarchiveProject } from '#lib/remote/projects.remote.js';
+  import type { ProjectSidebarVisibility, ProjectWithMetadata } from '#lib/server/db_queries.js';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
@@ -11,8 +11,8 @@
     groupProjectsForManagement,
     isProjectShownInSidebar,
     projectUrl,
-  } from '$lib/stores/project.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/stores/project.svelte.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import ProjectDeleteDialog from './ProjectDeleteDialog.svelte';
   import SidebarVisibilityControl from './SidebarVisibilityControl.svelte';
 
@@ -41,7 +41,7 @@
     errorMessage = null;
     try {
       await action();
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       errorMessage = `Could not update ${project.displayName}: ${extractRemoteErrorMessage(err)}`;
     } finally {
@@ -219,6 +219,6 @@
     projectId={deleteTarget.id}
     displayName={deleteTarget.displayName}
     bind:open={deleteOpen}
-    ondeleted={() => invalidateAll()}
+    ondeleted={() => refreshAll()}
   />
 {/if}

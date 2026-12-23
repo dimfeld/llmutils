@@ -1,15 +1,15 @@
 import { expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { SessionData, SessionGroup } from '$lib/types/session.js';
-import { nestChildSessions } from '$lib/utils/session_nesting.js';
+import type { SessionData, SessionGroup } from '#lib/types/session.js';
+import { nestChildSessions } from '#lib/utils/session_nesting.js';
 import SessionList from './SessionList.svelte';
 
 const { goto } = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 
 vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({ getPlanOpenFollowUpCount: vi.fn() }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({ getPlanOpenFollowUpCount: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ hasSessionAttention: () => false, dismissSession: vi.fn() }),
 }));
 

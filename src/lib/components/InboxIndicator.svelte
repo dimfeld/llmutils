@@ -12,21 +12,21 @@
   import CalendarClock from '@lucide/svelte/icons/calendar-clock';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import ListX from '@lucide/svelte/icons/list-x';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
   import {
     getInboxItems,
     markInboxItemsRead,
     markAllInboxItemsRead,
     type EnrichedInboxItem,
-  } from '$lib/remote/inbox.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  } from '#lib/remote/inbox.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import {
     getInboxIndicatorState,
     getInboxRowDisplay,
     type InboxKindIconKey,
   } from './inbox_indicator_state.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   const sessionManager = useSessionManager();
 

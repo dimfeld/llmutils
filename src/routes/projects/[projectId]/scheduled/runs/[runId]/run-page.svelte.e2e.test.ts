@@ -9,8 +9,8 @@ import {
   type ScheduledTaskProposalView,
   type ScheduledTaskResultCommandView,
   type ScheduledTaskRunDetail,
-} from '$lib/remote/scheduled_tasks.remote.js';
-import type { SessionData } from '$lib/types/session.js';
+} from '#lib/remote/scheduled_tasks.remote.js';
+import type { SessionData } from '#lib/types/session.js';
 import { scheduledTestState } from '../../scheduled_test_state.svelte.js';
 import RunPage from './+page.svelte';
 
@@ -18,7 +18,7 @@ const sessions = new SvelteMap<string, Partial<SessionData>>();
 const query = scheduledTestState.run;
 const eventListeners = new Set<(eventName: string) => void>();
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions,
     onEvent: (listener: (eventName: string) => void) => {
@@ -27,10 +27,10 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
     },
   }),
 }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({
   getTrunkChatOptions: () => ({ current: { available: true, chatExecutorOptions: [] } }),
 }));
-vi.mock('$lib/remote/scheduled_tasks.remote.js', async () => {
+vi.mock('#lib/remote/scheduled_tasks.remote.js', async () => {
   const { scheduledTestState: state } = await import('../../scheduled_test_state.svelte.js');
   return {
     getScheduledTaskRunDetail: () => state.run,

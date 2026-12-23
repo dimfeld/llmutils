@@ -5,9 +5,8 @@ const mocks = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('svelte-sonner', () => ({ toast: mocks.toast }));
-vi.mock('$lib/utils/browser_notifications.js', () => ({
+vi.mock('#lib/utils/browser_notifications.js', () => ({
   showBrowserNotification: mocks.showBrowserNotification,
 }));
 

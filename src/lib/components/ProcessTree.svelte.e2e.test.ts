@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { SessionProcessNode, SessionExecutorTerminationResult } from '$lib/types/session.js';
+import type { SessionProcessNode, SessionExecutorTerminationResult } from '#lib/types/session.js';
 
 const terminateExecutor = vi.fn<[string, string], Promise<SessionExecutorTerminationResult>>();
 const endExecutor = vi.fn<[string, string], Promise<SessionExecutorTerminationResult>>();
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     terminateExecutor,
     endExecutor,

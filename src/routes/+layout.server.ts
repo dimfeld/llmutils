@@ -1,8 +1,8 @@
 import * as os from 'node:os';
-import { getServerContext } from '$lib/server/init.js';
-import { getProjectsWithMetadata } from '$lib/server/db_queries.js';
-import { resolveHeadlessServerConfig } from '$lib/server/ws_server.js';
-import { getLastProjectId } from '$lib/stores/project.svelte.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getProjectsWithMetadata } from '#lib/server/db_queries.js';
+import { resolveHeadlessServerConfig } from '#lib/server/ws_server.js';
+import { getLastProjectId } from '#lib/stores/project.svelte.js';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ cookies }) => {

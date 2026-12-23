@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { setRunnerHub } from '$lib/server/session_context.js';
-import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+import { setRunnerHub } from '#lib/server/session_context.js';
+import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import { openDatabase } from '$tim/db/database.js';
 import { deleteHost } from '$tim/db/host.js';
 import { markJobFinished, recordJobStart, storeRemoteJob } from '$tim/db/job.js';
@@ -10,7 +10,7 @@ import { getOrCreateProject } from '$tim/db/project.js';
 
 const { getServerContextMock } = vi.hoisted(() => ({ getServerContextMock: vi.fn() }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: getServerContextMock,
 }));
 

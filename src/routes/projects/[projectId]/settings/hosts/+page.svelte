@@ -1,21 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import HostCard from '$lib/components/HostCard.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import HostCard from '#lib/components/HostCard.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
   import {
     addHost,
     listHostsWithStatus,
     removeHost,
     revokeHost,
     type AddHostResult,
-  } from '$lib/remote/hosts.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import type { HostView } from '$lib/types/host.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/remote/hosts.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import type { HostView } from '#lib/types/host.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   /** A fallback for missed events, and it keeps the relative times current. */
   const POLL_MS = 30_000;

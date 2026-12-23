@@ -3,7 +3,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import type { FileTreeGroup, FileTreeNode } from '$lib/utils/review_file_tree.js';
+  import type { FileTreeGroup, FileTreeNode } from '#lib/utils/review_file_tree.js';
 
   interface Props {
     groups: FileTreeGroup[];

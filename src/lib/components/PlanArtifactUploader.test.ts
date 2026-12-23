@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import PlanArtifactUploader from './PlanArtifactUploader.svelte';
 
 vi.mock('$app/navigation', () => ({
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
 vi.mock('svelte-sonner', () => ({

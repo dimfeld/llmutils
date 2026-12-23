@@ -1,17 +1,17 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
-  import { startBoardflowInboxChat } from '$lib/remote/boardflow_inbox.remote.js';
-  import { startCorrectReview } from '$lib/remote/correct.remote.js';
-  import { startChat } from '$lib/remote/plan_actions.remote.js';
-  import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
-  import { startChatOnHost } from '$lib/remote/chat_launch.remote.js';
-  import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
-  import { Button, type ButtonVariant } from '$lib/components/ui/button/index.js';
+  import { startBoardflowInboxChat } from '#lib/remote/boardflow_inbox.remote.js';
+  import { startCorrectReview } from '#lib/remote/correct.remote.js';
+  import { startChat } from '#lib/remote/plan_actions.remote.js';
+  import { startPrChat } from '#lib/remote/review_thread_actions.remote.js';
+  import { startChatOnHost } from '#lib/remote/chat_launch.remote.js';
+  import { startTrunkChat } from '#lib/remote/trunk_chat_actions.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
+  import { Button, type ButtonVariant } from '#lib/components/ui/button/index.js';
   import ChatOptionsDialog, {
     type ChatLaunchChoices,
     type ChatPlacement,

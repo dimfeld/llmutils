@@ -11,7 +11,7 @@
   import WorkerUrl from '@pierre/diffs/worker/worker.js?worker&url';
   import { getOrCreateWorkerPoolSingleton } from '@pierre/diffs/worker';
   import { untrack, type Snippet } from 'svelte';
-  import { parsePatchFilename } from '$lib/utils/markdown_parser.js';
+  import { parsePatchFilename } from '#lib/utils/markdown_parser.js';
   import CopyButton from './CopyButton.svelte';
 
   type DiffStyle = 'split' | 'unified';

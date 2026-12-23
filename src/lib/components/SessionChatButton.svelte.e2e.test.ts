@@ -2,23 +2,24 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import type { SessionData } from '$lib/types/session.js';
-import { startBoardflowInboxChat } from '$lib/remote/boardflow_inbox.remote.js';
-import { startChat } from '$lib/remote/plan_actions.remote.js';
-import { startPrChat } from '$lib/remote/review_thread_actions.remote.js';
-import { startTrunkChat } from '$lib/remote/trunk_chat_actions.remote.js';
+import type { SessionData } from '#lib/types/session.js';
+import { startBoardflowInboxChat } from '#lib/remote/boardflow_inbox.remote.js';
+import { startChat } from '#lib/remote/plan_actions.remote.js';
+import { startPrChat } from '#lib/remote/review_thread_actions.remote.js';
+import { startTrunkChat } from '#lib/remote/trunk_chat_actions.remote.js';
 import { goto } from '$app/navigation';
 import SessionChatButton from './SessionChatButton.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({ startBoardflowInboxChat: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
-vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('#lib/remote/boardflow_inbox.remote.js', () => ({ startBoardflowInboxChat: vi.fn() }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open }),
 }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessions,
 }));
 

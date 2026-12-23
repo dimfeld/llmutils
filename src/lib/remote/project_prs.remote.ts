@@ -24,16 +24,16 @@ import {
   type ProjectPrLink,
 } from '$common/github/project_pr_service.js';
 import { getGitHubUsername } from '$common/github/user.js';
-import { getServerContext } from '$lib/server/init.js';
-import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
-import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
-import { emitPrUpdatesForIngestResult } from '$lib/server/pr_event_utils.js';
-import { evaluatePrShepherd, type PrShepherdEvaluation } from '$lib/utils/pr_shepherd.js';
-import { withListProofStatus } from '$lib/server/proof_currency.js';
-import { projectSupportsManualDraftPreparation } from '$lib/server/draft_preparation.js';
+import { getServerContext } from '#lib/server/init.js';
+import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
+import { withRequiredCheckRollupStates } from '#lib/server/required_check_rollup.js';
+import { emitPrUpdatesForIngestResult } from '#lib/server/pr_event_utils.js';
+import { evaluatePrShepherd, type PrShepherdEvaluation } from '#lib/utils/pr_shepherd.js';
+import { withListProofStatus } from '#lib/server/proof_currency.js';
+import { projectSupportsManualDraftPreparation } from '#lib/server/draft_preparation.js';
 import { canPrepareDraft } from '$tim/draft_preparation/request.js';
-import { getSessionManager } from '$lib/server/session_context.js';
-import { ingestWebhookEventsWithInbox } from '$lib/server/webhook_ingest_orchestrator.js';
+import { getSessionManager } from '#lib/server/session_context.js';
+import { ingestWebhookEventsWithInbox } from '#lib/server/webhook_ingest_orchestrator.js';
 import { getProjectById, listProjects } from '$tim/db/project.js';
 import {
   getLinkedPlansByPrUrl,
@@ -61,7 +61,7 @@ import {
 import { getPrStatusContentByUrl } from '$tim/db/pr_status_content.js';
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import { stripReviewGuideCommentMarker } from '$common/github/review_guide_comment_marker.js';
-import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
+import type { PrStatusDetailWithRequiredChecks } from '#lib/server/required_check_rollup.js';
 
 const projectIdSchema = z.object({
   projectId: z.string().regex(/^(\d+|all)$/),

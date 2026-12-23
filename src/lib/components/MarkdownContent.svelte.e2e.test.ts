@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { getReviewGuideDiffId } from '$lib/utils/review_diff_ids.js';
+import { getReviewGuideDiffId } from '#lib/utils/review_diff_ids.js';
 
-vi.mock('$lib/components/Diff.svelte', async () => {
+vi.mock('#lib/components/Diff.svelte', async () => {
   const mod = await import('./__mocks__/DiffStub.svelte');
   return { default: mod.default };
 });

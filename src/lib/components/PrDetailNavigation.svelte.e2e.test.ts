@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
-import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
+import type { PrDiff } from '#lib/remote/pr_diff.remote.js';
 
 const mocks = vi.hoisted(() => ({
   goto: vi.fn(),
@@ -12,56 +12,61 @@ const mocks = vi.hoisted(() => ({
   getPrReviewThreads: vi.fn(),
   prepareDraftPr: vi.fn(),
 }));
-vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
   getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
   startPrDecide: vi.fn(),
 }));
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto, invalidateAll: vi.fn() }));
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({
+  goto: mocks.goto,
+  refreshAll: vi.fn(),
+  afterNavigate: vi.fn(),
+}));
 vi.mock('$app/state', async () => {
   const { SvelteURL } = await import('svelte/reactivity');
   return { page: { url: new SvelteURL('http://localhost/projects/1/prs/1?tab=diff'), params: {} } };
 });
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
     onEvent: () => () => {},
     hasActiveSessionForPr: () => ({ active: false }),
   }),
 }));
-vi.mock('$lib/remote/project_prs.remote.js', () => ({
+vi.mock('#lib/remote/project_prs.remote.js', () => ({
   getProjectPrs: mocks.getProjectPrs,
   getPrReviewThreads: mocks.getPrReviewThreads,
   getPrContent: vi.fn(async () => ({ body: null, reviewGuideComment: null })),
 }));
-vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
+vi.mock('#lib/remote/pr_shepherd.remote.js', () => ({
   prepareDraftPr: mocks.prepareDraftPr,
 }));
-vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+vi.mock('#lib/remote/pr_diff.remote.js', () => ({
   getPrDiff: mocks.getPrDiff,
   getPrDraftReviews: vi.fn(() => ({ current: [] })),
   openPrDraftReview: vi.fn(),
   setPrFileViewed: vi.fn(),
 }));
-vi.mock('$lib/remote/pr_reviews.remote.js', () => ({ getPrReviews: vi.fn(async () => []) }));
-vi.mock('$lib/remote/pr_status.remote.js', () => ({ refreshSinglePrStatus: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn(), startProof: vi.fn() }));
-vi.mock('$lib/remote/proof_currency.remote.js', () => ({
+vi.mock('#lib/remote/pr_reviews.remote.js', () => ({ getPrReviews: vi.fn(async () => []) }));
+vi.mock('#lib/remote/pr_status.remote.js', () => ({ refreshSinglePrStatus: vi.fn() }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn(), startProof: vi.fn() }));
+vi.mock('#lib/remote/proof_currency.remote.js', () => ({
   getProofStatus: vi.fn(() => ({ current: null })),
   getProofChanges: vi.fn(),
 }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
-vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('#lib/remote/pr_review_submission.remote.js', () => ({
   createReviewIssue: vi.fn(),
   getSubmissionPartition: vi.fn(),
   submitReviewToGitHub: vi.fn(),
   updateReviewIssueFields: vi.fn(),
 }));
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
 // A component that shows nothing.
-vi.mock('$lib/components/PrReviewActionsMenu.svelte', () => ({ default: () => {} }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/components/PrReviewActionsMenu.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   convertThreadToTask: vi.fn(),
   replyToThread: vi.fn(),
   resolveThread: vi.fn(),
@@ -75,7 +80,7 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
 }));
 
 import { page as appPage } from '$app/state';
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import PrPage from '../../routes/projects/[projectId]/prs/[prNumber]/+page.svelte';
 
 function makePr(prNumber: number): EnrichedProjectPr {

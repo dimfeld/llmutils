@@ -1,11 +1,11 @@
 <script lang="ts">
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
   import Loader2Icon from '@lucide/svelte/icons/loader-2';
-  import { getTriageItemDetail, prepareTriageItemWork } from '$lib/remote/triage_bot.remote.js';
-  import { startAgent, startGenerate } from '$lib/remote/plan_actions.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import type { TriageCandidateSummary, TriageItemDetail } from '$lib/remote/triage_bot.remote.js';
+  import { getTriageItemDetail, prepareTriageItemWork } from '#lib/remote/triage_bot.remote.js';
+  import { startAgent, startGenerate } from '#lib/remote/plan_actions.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import type { TriageCandidateSummary, TriageItemDetail } from '#lib/remote/triage_bot.remote.js';
 
   let {
     projectId,

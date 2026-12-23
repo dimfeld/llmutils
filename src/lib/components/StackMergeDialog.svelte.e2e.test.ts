@@ -5,21 +5,21 @@ import { render } from 'vitest-browser-svelte';
 
 import type { StackMergeInfo, StackMergePrInfo } from '$common/github/stack_merge.js';
 
-vi.mock('$lib/remote/pr_stack_merge.remote.js', () => ({
+vi.mock('#lib/remote/pr_stack_merge.remote.js', () => ({
   getStackMergeInfo: vi.fn(),
   updateStackMembership: vi.fn(async () => undefined),
 }));
 
-vi.mock('$lib/utils/run_stack_merge.js', () => ({
+vi.mock('#lib/utils/run_stack_merge.js', () => ({
   runStackMergeInBackground: vi.fn(async () => undefined),
   runStackAutoMergeInBackground: vi.fn(async () => undefined),
 }));
 
-import { getStackMergeInfo, updateStackMembership } from '$lib/remote/pr_stack_merge.remote.js';
+import { getStackMergeInfo, updateStackMembership } from '#lib/remote/pr_stack_merge.remote.js';
 import {
   runStackAutoMergeInBackground,
   runStackMergeInBackground,
-} from '$lib/utils/run_stack_merge.js';
+} from '#lib/utils/run_stack_merge.js';
 import StackMergeDialog from './StackMergeDialog.svelte';
 
 function pr(number: number, overrides: Partial<StackMergePrInfo> = {}): StackMergePrInfo {

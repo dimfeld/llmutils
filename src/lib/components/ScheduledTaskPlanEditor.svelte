@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
   import { prioritySchema, type Priority } from '$tim/planSchema.js';
   import type { ProposalEditorProps } from './scheduled_task_proposal_editor.js';
   import ScheduledTaskProposalField from './ScheduledTaskProposalField.svelte';

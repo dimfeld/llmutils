@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Gauge from '@lucide/svelte/icons/gauge';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import type { RateLimitEntry } from '$lib/types/session.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import type { RateLimitEntry } from '#lib/types/session.js';
 
   const sessionManager = useSessionManager();
 

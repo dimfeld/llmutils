@@ -14,7 +14,7 @@ import {
   isPrDiffOpen,
   setPrDiffOpen,
 } from './session_detail_state.js';
-import { UIStateStore } from '$lib/stores/ui_state.svelte.js';
+import { UIStateStore } from '#lib/stores/ui_state.svelte.js';
 
 describe('session_detail_state', () => {
   test('hides tool calls by default and stores visibility per session', () => {
@@ -135,53 +135,53 @@ describe('session_detail_state', () => {
     const sessionManager = {
       endSession: vi.fn(async () => true),
     };
-    const invalidateAll = vi.fn(async () => {});
+    const refreshAll = vi.fn(async () => {});
 
     await expect(
       endSessionAndRefreshPlan({
         connectionId: 'conn-4',
-        invalidateAll,
+        refreshAll,
         sessionManager,
       })
     ).resolves.toBe(true);
 
     expect(sessionManager.endSession).toHaveBeenCalledWith('conn-4');
-    expect(invalidateAll).toHaveBeenCalledTimes(1);
+    expect(refreshAll).toHaveBeenCalledTimes(1);
   });
 
   test('skips plan invalidation when ending the session fails', async () => {
     const sessionManager = {
       endSession: vi.fn(async () => false),
     };
-    const invalidateAll = vi.fn(async () => {});
+    const refreshAll = vi.fn(async () => {});
 
     await expect(
       endSessionAndRefreshPlan({
         connectionId: 'conn-5',
-        invalidateAll,
+        refreshAll,
         sessionManager,
       })
     ).resolves.toBe(false);
 
     expect(sessionManager.endSession).toHaveBeenCalledWith('conn-5');
-    expect(invalidateAll).not.toHaveBeenCalled();
+    expect(refreshAll).not.toHaveBeenCalled();
   });
 
   test('force ends the session and invalidates plan data when SIGTERM succeeds', async () => {
     const sessionManager = {
       forceEndSession: vi.fn(async () => true),
     };
-    const invalidateAll = vi.fn(async () => {});
+    const refreshAll = vi.fn(async () => {});
 
     await expect(
       forceEndSessionAndRefreshPlan({
         connectionId: 'conn-6',
-        invalidateAll,
+        refreshAll,
         sessionManager,
       })
     ).resolves.toBe(true);
 
     expect(sessionManager.forceEndSession).toHaveBeenCalledWith('conn-6');
-    expect(invalidateAll).toHaveBeenCalledTimes(1);
+    expect(refreshAll).toHaveBeenCalledTimes(1);
   });
 });

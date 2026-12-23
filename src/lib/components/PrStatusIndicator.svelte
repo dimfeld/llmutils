@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PrSummaryStatus } from '$lib/server/db_queries.js';
+  import type { PrSummaryStatus } from '#lib/server/db_queries.js';
 
   let { status }: { status: PrSummaryStatus } = $props();
 

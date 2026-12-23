@@ -4,8 +4,8 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { storeSessionImage } from '$common/session_images.js';
-import type { RemoteSessionRelay } from '$lib/server/remote_sessions.js';
-import { setRemoteSessionRelay } from '$lib/server/session_context.js';
+import type { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
+import { setRemoteSessionRelay } from '#lib/server/session_context.js';
 import { GET } from './+server.js';
 
 type GetEvent = Parameters<typeof GET>[0];

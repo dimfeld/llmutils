@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Label } from '$lib/components/ui/label/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
 
   /** A list in a proposal editor, with its error. An empty choice means that there is no value. */
   let {

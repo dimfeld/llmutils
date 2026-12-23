@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { PrDraftPreparationSummary, ShepherdOpenPr } from '$lib/remote/project_prs.remote.js';
+import type { PrDraftPreparationSummary, ShepherdOpenPr } from '#lib/remote/project_prs.remote.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const mocks = vi.hoisted(() => ({ prepareDraftPr: vi.fn(), retryPrDraftPreparation: vi.fn() }));
 
-vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
+vi.mock('#lib/remote/pr_shepherd.remote.js', () => ({
   addPrStackToShepherdBot: vi.fn(),
   markPrReadyForReview: vi.fn(),
   removePrStackFromShepherdBot: vi.fn(),
@@ -17,12 +17,12 @@ vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
   setPrShepherded: vi.fn(),
   updateShepherdedPrBranch: vi.fn(),
 }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   startFixPrThreads: vi.fn(),
   startPrCiFix: vi.fn(),
   startPrRebase: vi.fn(),
 }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ hasActiveSessionForPr: () => ({ active: false }) }),
 }));
 

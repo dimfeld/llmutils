@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
-import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
 import PrRow from './PrRow.svelte';
 
 function createPr(): EnrichedProjectPr {

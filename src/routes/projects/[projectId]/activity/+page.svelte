@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
   import type { PageProps } from './$types';
   import type { ActivityJob } from './+page.server';
 

@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
+import type { ChatLaunchHost, ChatLaunchHostOptions } from '#lib/types/chat_launch.js';
 import { getHost } from '$tim/db/host.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById } from '$tim/db/project.js';

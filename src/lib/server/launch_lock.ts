@@ -1,4 +1,4 @@
-import { getSessionManager } from '$lib/server/session_context.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 
 const LAUNCH_LOCK_TIMEOUT_MS = 30_000;
 

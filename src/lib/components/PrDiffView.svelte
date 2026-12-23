@@ -9,8 +9,8 @@
   import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { Pane, Splitpanes } from 'svelte-splitpanes';
   import { toast } from 'svelte-sonner';
-  import { openPrDraftReview, setPrFileViewed, type PrDiff } from '$lib/remote/pr_diff.remote.js';
-  import { isTypingTarget } from '$lib/utils/keyboard_shortcuts.js';
+  import { openPrDraftReview, setPrFileViewed, type PrDiff } from '#lib/remote/pr_diff.remote.js';
+  import { isTypingTarget } from '#lib/utils/keyboard_shortcuts.js';
   import {
     draftLocationLabel,
     filterReviewThreads,
@@ -20,18 +20,18 @@
     placeReviewThreads,
     type PlacedDraftComment,
     type PrDiffThread,
-  } from '$lib/utils/pr_diff_threads.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { buildReviewFileTree } from '$lib/utils/review_file_tree.js';
-  import { lineStats, ReviewFileIndex } from '$lib/utils/review_guide_files.js';
+  } from '#lib/utils/pr_diff_threads.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { buildReviewFileTree } from '#lib/utils/review_file_tree.js';
+  import { lineStats, ReviewFileIndex } from '#lib/utils/review_guide_files.js';
   import {
     threadDisplayLine,
     threadGithubLink,
     threadHasCommentBy,
     threadLocationLabel,
     threadSummary,
-  } from '$lib/utils/review_threads.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  } from '#lib/utils/review_threads.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
   import type { ReviewIssueRow } from '$tim/db/review.js';
   import {

@@ -14,10 +14,10 @@ vi.mock('$app/navigation', () => ({
   afterNavigate: (callback: (navigation: Navigation) => void) => {
     navigation.callback = callback;
   },
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startProofFix: vi.fn() }));
-vi.mock('$lib/remote/proof_manual_checks.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProofFix: vi.fn() }));
+vi.mock('#lib/remote/proof_manual_checks.remote.js', () => ({
   addProofManualCheck: vi.fn(),
   removeProofManualCheck: vi.fn(),
 }));

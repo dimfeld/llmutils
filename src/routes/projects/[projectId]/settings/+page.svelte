@@ -1,27 +1,27 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invalidateAll, afterNavigate } from '$app/navigation';
-  import { getProjectHosts } from '$lib/remote/project_hosts.remote.js';
-  import { updateProjectSettings } from '$lib/remote/project_settings.remote.js';
+  import { refreshAll, afterNavigate } from '$app/navigation';
+  import { getProjectHosts } from '#lib/remote/project_hosts.remote.js';
+  import { updateProjectSettings } from '#lib/remote/project_settings.remote.js';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
     getProjectColor,
     PROJECT_COLOR_PALETTE,
-  } from '$lib/stores/project.svelte.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { Switch } from '$lib/components/ui/switch/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/stores/project.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { Switch } from '#lib/components/ui/switch/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { PageData } from './$types';
-  import type { ProjectSidebarVisibility } from '$lib/server/db_queries.js';
+  import type { ProjectSidebarVisibility } from '#lib/server/db_queries.js';
   import { isDraftPreparationEnabled } from '$tim/draft_preparation/settings.js';
-  import SidebarVisibilityControl from '$lib/components/SidebarVisibilityControl.svelte';
-  import { settingsTabUrl } from '$lib/utils/settings_tabs.js';
-  import ProjectHostSettings from '$lib/components/ProjectHostSettings.svelte';
-  import ProjectIdentitySettings from '$lib/components/ProjectIdentitySettings.svelte';
+  import SidebarVisibilityControl from '#lib/components/SidebarVisibilityControl.svelte';
+  import { settingsTabUrl } from '#lib/utils/settings_tabs.js';
+  import ProjectHostSettings from '#lib/components/ProjectHostSettings.svelte';
+  import ProjectIdentitySettings from '#lib/components/ProjectIdentitySettings.svelte';
 
   let { data }: { data: PageData } = $props();
 
@@ -199,7 +199,7 @@
       if (updates.length === 0) return;
 
       await updateProjectSettings({ projectId: numericProjectId, settings: updates });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       errorMessage = extractRemoteErrorMessage(err);
     } finally {

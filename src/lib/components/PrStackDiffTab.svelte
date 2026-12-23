@@ -1,8 +1,8 @@
 <script lang="ts">
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import { untrack } from 'svelte';
-  import { getPrStackDiff } from '$lib/remote/pr_diff.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getPrStackDiff } from '#lib/remote/pr_diff.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import PrDiffView from './PrDiffView.svelte';
 
   interface Props {

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
-  import { getShepherdBotStatus, setShepherdBotRunning } from '$lib/remote/pr_shepherd.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getShepherdBotStatus, setShepherdBotRunning } from '#lib/remote/pr_shepherd.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   const STATUS_POLL_MS = 10_000;
 

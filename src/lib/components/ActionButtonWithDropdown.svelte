@@ -9,8 +9,8 @@
 </script>
 
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import Loader2Icon from '@lucide/svelte/icons/loader-2';
 

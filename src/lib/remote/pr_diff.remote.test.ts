@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { upsertPrStatus } from '$tim/db/pr_status.js';
@@ -22,7 +22,7 @@ let currentDb: Database;
 let currentConfig: { githubUsername?: string } = {};
 const { compareCommits } = vi.hoisted(() => ({ compareCommits: vi.fn() }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: currentConfig as never, db: currentDb }),
 }));
 

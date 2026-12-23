@@ -2,9 +2,9 @@ import { query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
-import { toPlanMetadataRemoteError } from '$lib/server/plan_metadata_errors.js';
-import { planPickerRelations, searchPlanPickerOptions } from '$lib/server/plan_picker_queries.js';
+import { getServerContext } from '#lib/server/init.js';
+import { toPlanMetadataRemoteError } from '#lib/server/plan_metadata_errors.js';
+import { planPickerRelations, searchPlanPickerOptions } from '#lib/server/plan_picker_queries.js';
 
 const planPickerSearchSchema = z.object({
   projectId: z.number().int().positive(),

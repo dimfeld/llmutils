@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import {
@@ -15,7 +15,7 @@ import { toggleReviewIssueResolved } from './pr_reviews.remote.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     db: currentDb,
   }),

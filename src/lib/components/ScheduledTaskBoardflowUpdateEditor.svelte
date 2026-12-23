@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { getBoardflowLists } from '$lib/remote/scheduled_tasks.remote.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { getBoardflowLists } from '#lib/remote/scheduled_tasks.remote.js';
   import type { ProposalEditorProps } from './scheduled_task_proposal_editor.js';
   import ScheduledTaskBoardflowStatus from './ScheduledTaskBoardflowStatus.svelte';
   import ScheduledTaskProposalField from './ScheduledTaskProposalField.svelte';

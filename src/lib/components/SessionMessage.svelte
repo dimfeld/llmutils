@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { DisplayMessage, DisplayMessageBody } from '$lib/types/session.js';
+  import type { DisplayMessage, DisplayMessageBody } from '#lib/types/session.js';
   import { getToolResultImages } from '$common/tool_result_images.js';
-  import { categoryColorClass } from '$lib/utils/session_colors.js';
+  import { categoryColorClass } from '#lib/utils/session_colors.js';
   import {
     getDisplayCategory,
     formatStructuredMessage,
@@ -9,7 +9,7 @@
     getSessionInputSource,
     getTimAgentToolPresentation,
     type DisplayCategory,
-  } from '$lib/utils/message_formatting.js';
+  } from '#lib/utils/message_formatting.js';
   import {
     getTextTruncationState,
     KV_VALUE_TRUNCATE_CHARS,
@@ -22,7 +22,7 @@
   import MarkdownContent from './MarkdownContent.svelte';
   import CopyButton from './CopyButton.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import { HIDDEN_TOOL_CALLS_RAW_TYPE } from '$lib/utils/session_message_visibility.js';
+  import { HIDDEN_TOOL_CALLS_RAW_TYPE } from '#lib/utils/session_message_visibility.js';
 
   let {
     message,

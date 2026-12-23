@@ -11,7 +11,7 @@ import {
   type ScheduledTaskProposalGroup,
   type ScheduledTaskProposalView,
   type ScheduledTaskResultCommandView,
-} from '$lib/remote/scheduled_tasks.remote.js';
+} from '#lib/remote/scheduled_tasks.remote.js';
 import { scheduledTestState } from '../../routes/projects/[projectId]/scheduled/scheduled_test_state.svelte.js';
 import ScheduledTaskInboxSection from './ScheduledTaskInboxSection.svelte';
 
@@ -19,7 +19,7 @@ const query = scheduledTestState.proposals;
 const lists = scheduledTestState.boardflowLists;
 const eventListeners = new Set<(eventName: string) => void>();
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     onEvent: (listener: (eventName: string) => void) => {
       eventListeners.add(listener);
@@ -27,7 +27,7 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
     },
   }),
 }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({
   getTrunkChatOptions: ({ projectId }: { projectId: number }) => ({
     current: {
       available: projectId === 7,
@@ -38,7 +38,7 @@ vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({
     },
   }),
 }));
-vi.mock('$lib/remote/scheduled_tasks.remote.js', async () => {
+vi.mock('#lib/remote/scheduled_tasks.remote.js', async () => {
   const { scheduledTestState: state } =
     await import('../../routes/projects/[projectId]/scheduled/scheduled_test_state.svelte.js');
   return {

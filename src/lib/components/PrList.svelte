@@ -1,11 +1,11 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+  import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
   import {
     isListNavEvent,
     getAdjacentItem,
     scrollListItemIntoView,
-  } from '$lib/utils/keyboard_nav.js';
+  } from '#lib/utils/keyboard_nav.js';
   import PrRow from './PrRow.svelte';
 
   let {

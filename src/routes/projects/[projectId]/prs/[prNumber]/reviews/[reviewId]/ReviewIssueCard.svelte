@@ -8,7 +8,7 @@
   import Plus from '@lucide/svelte/icons/plus';
   import Trash from '@lucide/svelte/icons/trash';
   import Send from '@lucide/svelte/icons/send';
-  import { ANNOTATION_KIND_STYLES, noteKind } from '$lib/utils/annotation_kinds.js';
+  import { ANNOTATION_KIND_STYLES, noteKind } from '#lib/utils/annotation_kinds.js';
   import { untrack } from 'svelte';
   import type {
     ReviewIssueRow,
@@ -16,7 +16,7 @@
     ReviewIssueSource,
     PrReviewSubmissionRow,
   } from '$tim/db/review.js';
-  import CopyButton from '$lib/components/CopyButton.svelte';
+  import CopyButton from '#lib/components/CopyButton.svelte';
   import ReviewIssueEditor from './ReviewIssueEditor.svelte';
   import type { ReviewIssuePatch } from './review_issue_editor_utils.js';
 

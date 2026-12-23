@@ -1,4 +1,4 @@
-import type { UIStateStore } from '$lib/stores/ui_state.svelte.js';
+import type { UIStateStore } from '#lib/stores/ui_state.svelte.js';
 
 interface SessionInputSender {
   sendUserInput(connectionId: string, content: string): Promise<boolean>;

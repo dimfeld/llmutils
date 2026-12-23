@@ -14,9 +14,9 @@
   import Tags from '@lucide/svelte/icons/tags';
   import Zap from '@lucide/svelte/icons/zap';
   import { page } from '$app/state';
-  import * as Sheet from '$lib/components/ui/sheet/index.js';
-  import { projectUrl } from '$lib/stores/project.svelte.js';
-  import { splitMobileTabs } from '$lib/utils/tab_navigation.js';
+  import * as Sheet from '#lib/components/ui/sheet/index.js';
+  import { projectUrl } from '#lib/stores/project.svelte.js';
+  import { splitMobileTabs } from '#lib/utils/tab_navigation.js';
   import type { ProjectKind } from '$tim/db/project.js';
 
   let {

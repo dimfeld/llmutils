@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import ReviewGuideView from '$lib/components/ReviewGuideView.svelte';
+  import ReviewGuideView from '#lib/components/ReviewGuideView.svelte';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();

@@ -2,7 +2,7 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   getTriageBotSetting,
   getTriageItemDetail as getTriageItemDetailOnServer,
@@ -10,7 +10,7 @@ import {
   startTriageBotRunForProject,
   type StartTriageWorkResult,
   type TriageItemDetail,
-} from '$lib/server/triage_bot.js';
+} from '#lib/server/triage_bot.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getProjectSettingWithMetadata } from '$tim/db/project_settings.js';
 import {

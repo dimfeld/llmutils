@@ -3,16 +3,16 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { tick, type Snippet } from 'svelte';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import Diff from '$lib/components/Diff.svelte';
-  import type { TocEntry } from '$lib/utils/markdown_parser.js';
-  import type { FileTreeGroup } from '$lib/utils/review_file_tree.js';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import Diff from '#lib/components/Diff.svelte';
+  import type { TocEntry } from '#lib/utils/markdown_parser.js';
+  import type { FileTreeGroup } from '#lib/utils/review_file_tree.js';
   import {
     buildFullFileDiff,
     lineStats,
     type FileCoverage,
     type ReviewFileEntry,
-  } from '$lib/utils/review_guide_files.js';
+  } from '#lib/utils/review_guide_files.js';
   import type { ReviewIssueRow } from '$tim/db/review.js';
   import ReviewIssueAnnotation from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/ReviewIssueAnnotation.svelte';
   import {

@@ -1,6 +1,6 @@
 /**
  * Client-side types for session data, mirroring the server-side types from session_manager.ts.
- * These cannot be imported from $lib/server/ because bun:sqlite is not available client-side.
+ * These cannot be imported from #lib/server/ because bun:sqlite is not available client-side.
  */
 
 import type { StructuredMessage } from '../../logging/structured_messages.js';

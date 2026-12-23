@@ -1,8 +1,8 @@
-import type { SessionUIState, UIStateStore } from '$lib/stores/ui_state.svelte.js';
+import type { SessionUIState, UIStateStore } from '#lib/stores/ui_state.svelte.js';
 
 interface EndSessionAndRefreshPlanDeps {
   connectionId: string;
-  invalidateAll: () => Promise<void> | void;
+  refreshAll: () => Promise<void> | void;
   sessionManager: {
     endSession(connectionId: string): Promise<boolean> | boolean;
   };
@@ -10,7 +10,7 @@ interface EndSessionAndRefreshPlanDeps {
 
 interface ForceEndSessionAndRefreshPlanDeps {
   connectionId: string;
-  invalidateAll: () => Promise<void> | void;
+  refreshAll: () => Promise<void> | void;
   sessionManager: {
     forceEndSession(connectionId: string): Promise<boolean> | boolean;
   };
@@ -80,7 +80,7 @@ export function setPrDiffOpen(uiState: UIStateStore, connectionId: string, open:
 
 export async function endSessionAndRefreshPlan({
   connectionId,
-  invalidateAll,
+  refreshAll,
   sessionManager,
 }: EndSessionAndRefreshPlanDeps): Promise<boolean> {
   const ended = await sessionManager.endSession(connectionId);
@@ -88,13 +88,13 @@ export async function endSessionAndRefreshPlan({
     return false;
   }
 
-  await invalidateAll();
+  await refreshAll();
   return true;
 }
 
 export async function forceEndSessionAndRefreshPlan({
   connectionId,
-  invalidateAll,
+  refreshAll,
   sessionManager,
 }: ForceEndSessionAndRefreshPlanDeps): Promise<boolean> {
   const ended = await sessionManager.forceEndSession(connectionId);
@@ -102,6 +102,6 @@ export async function forceEndSessionAndRefreshPlan({
     return false;
   }
 
-  await invalidateAll();
+  await refreshAll();
   return true;
 }

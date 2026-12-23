@@ -16,14 +16,14 @@ import {
   resolveBoardflowInboxTarget,
   sendBoardflowInboxReply as sendReply,
   startBoardflowInboxChat as startChat,
-} from '$lib/server/boardflow_inbox.js';
-import { getServerContext } from '$lib/server/init.js';
+} from '#lib/server/boardflow_inbox.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
-} from '$lib/server/plans_browser.js';
-import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
-import { getBoardflowInboxRunner, getSessionManager } from '$lib/server/session_context.js';
+} from '#lib/server/plans_browser.js';
+import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
+import { getBoardflowInboxRunner, getSessionManager } from '#lib/server/session_context.js';
 import {
   countOpenBoardflowInboxMessageItems,
   countUnseenBoardflowInboxItems,

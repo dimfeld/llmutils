@@ -9,7 +9,7 @@ import type { StackMergeInfo, StackMergePrInfo } from '$common/github/stack_merg
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { upsertPrStatus } from '$tim/db/pr_status.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 
 let currentDb: Database;
 
@@ -35,7 +35,7 @@ const {
   mockSessionManager: { emitPrUpdate: vi.fn(), hasPrUpdateListeners: vi.fn(() => true) },
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as never, db: currentDb }),
 }));
 
@@ -54,7 +54,7 @@ vi.mock('$common/github/stack_merge.js', () => ({
   writeNativePrStack,
 }));
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => mockSessionManager,
 }));
 

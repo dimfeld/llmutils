@@ -12,18 +12,18 @@ import { getOrCreateProject } from '$tim/db/project.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 
 let currentDb: Database;
 const updatePlanMetadataFromWebMock = vi.fn();
 const updateProofResultInPrMock = vi.fn();
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as never, db: currentDb }),
 }));
 
 // The plan note write path and GitHub are outside this test. They have their own tests.
-vi.mock('$lib/server/plan_metadata.js', () => ({
+vi.mock('#lib/server/plan_metadata.js', () => ({
   updatePlanMetadataFromWeb: (...args: unknown[]) => updatePlanMetadataFromWebMock(...args),
 }));
 vi.mock('$tim/proof/pr_body_update.js', () => ({
@@ -31,7 +31,7 @@ vi.mock('$tim/proof/pr_body_update.js', () => ({
 }));
 
 import { addProofManualCheck, removeProofManualCheck } from './proof_manual_checks.remote.js';
-import { clearProofCurrencyCache, loadProofPageResult } from '$lib/server/proof_currency.js';
+import { clearProofCurrencyCache, loadProofPageResult } from '#lib/server/proof_currency.js';
 
 const PLAN_UUID = '44444444-4444-4444-8444-444444444444';
 const NOTE_BLOCK = '<!-- tim:proof-failures:start -->\nold\n<!-- tim:proof-failures:end -->';

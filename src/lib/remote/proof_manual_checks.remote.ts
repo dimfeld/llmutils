@@ -2,12 +2,12 @@ import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   addProofManualCheck as addManualCheck,
   ProofManualCheckError,
   removeProofManualCheck as removeManualCheck,
-} from '$lib/server/proof_manual_checks.js';
+} from '#lib/server/proof_manual_checks.js';
 
 const checkTargetSchema = z.object({
   planUuid: z.string().min(1),

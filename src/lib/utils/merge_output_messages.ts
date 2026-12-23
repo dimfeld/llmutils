@@ -1,4 +1,4 @@
-import type { DisplayMessage, MonospacedMessageBody } from '$lib/types/session.js';
+import type { DisplayMessage, MonospacedMessageBody } from '#lib/types/session.js';
 
 /**
  * Raw process output (stdout/stderr) arrives in transport-sized chunks, so a

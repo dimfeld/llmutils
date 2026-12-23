@@ -5,7 +5,7 @@ import type {
   SessionClientEventMap,
   SessionClientEventName,
   RateLimitState,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 
 interface SessionMapLike {
   clear(): void;

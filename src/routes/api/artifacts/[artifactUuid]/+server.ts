@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import { Readable } from 'node:stream';
 
-import { error, json } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 import {
@@ -10,9 +10,9 @@ import {
   isArtifactTextLike,
   sourceArtifactExtensions,
   viewInlineArtifactMimeTypes,
-} from '$lib/utils/artifact_preview.js';
-import { getServerContext } from '$lib/server/init.js';
-import { quoteHeaderValue } from '$lib/server/http_headers.js';
+} from '#lib/utils/artifact_preview.js';
+import { getServerContext } from '#lib/server/init.js';
+import { quoteHeaderValue } from '#lib/server/http_headers.js';
 import { getArtifactByUuid } from '$tim/db/artifact.js';
 import { artifactFileExists } from '$tim/artifacts/storage.js';
 
@@ -53,7 +53,7 @@ export const GET: RequestHandler = async ({ params, request, url }) => {
 
   const etag = quoteHeaderValue(artifact.sha256);
   if (!(await artifactFileExists(artifact.storagePath))) {
-    return json({ error: 'file_missing' }, { status: 409 });
+    return Response.json({ error: 'file_missing' }, { status: 409 });
   }
 
   if (request.headers.get('if-none-match') === etag) {

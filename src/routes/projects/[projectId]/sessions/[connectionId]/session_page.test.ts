@@ -1,8 +1,8 @@
 import { render } from 'svelte/server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_provider.js';
-import type { SessionData } from '$lib/types/session.js';
+import { renderWithTooltipProvider } from '#lib/test-utils/render_with_tooltip_provider.js';
+import type { SessionData } from '#lib/types/session.js';
 
 let pageState = {
   params: {
@@ -28,11 +28,11 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
-vi.mock('$lib/stores/ui_state.svelte.js', () => ({
+vi.mock('#lib/stores/ui_state.svelte.js', () => ({
   useUIState: () => ({
     getSessionState: () => ({
       planPaneCollapsed: false,
@@ -43,19 +43,8 @@ vi.mock('$lib/stores/ui_state.svelte.js', () => ({
   }),
 }));
 
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({
   getPlanOpenFollowUpCount: () => Promise.resolve(null),
-}));
-
-vi.mock('$app/paths', () => ({
-  resolve: (_path: string, params?: Record<string, string>) => {
-    if (!params) return _path;
-    let result = _path;
-    for (const [key, value] of Object.entries(params)) {
-      result = result.replace(`[${key}]`, value);
-    }
-    return result;
-  },
 }));
 
 import Page from './+page.svelte';

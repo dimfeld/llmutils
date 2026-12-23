@@ -9,12 +9,12 @@ import { getArtifactByUuid, insertArtifact } from '$tim/db/artifact.js';
 import { upsertPlanInTransaction } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import type { TimConfig } from '$tim/configSchema.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig,
     db: currentDb,

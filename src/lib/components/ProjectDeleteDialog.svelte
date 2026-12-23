@@ -1,8 +1,8 @@
 <script lang="ts">
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { deleteProject, getProjectDeleteSummary } from '$lib/remote/projects.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { deleteProject, getProjectDeleteSummary } from '#lib/remote/projects.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   let {
     projectId,

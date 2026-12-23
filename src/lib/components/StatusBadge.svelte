@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PlanDisplayStatus } from '$lib/server/db_queries.js';
+  import type { PlanDisplayStatus } from '#lib/server/db_queries.js';
   import type { PlanRow } from '$tim/db/plan.js';
 
   let {

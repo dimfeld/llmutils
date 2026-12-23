@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
 import type { LaunchedChatRow } from '$tim/db/launched_chat.js';
-import { TestSession } from '$lib/test-utils/test_session.js';
+import { TestSession } from '#lib/test-utils/test_session.js';
 
 import { SessionManager } from './session_manager.js';
 import {

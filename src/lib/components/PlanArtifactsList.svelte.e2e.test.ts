@@ -16,10 +16,10 @@ vi.mock('$app/state', () => ({
 
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
-vi.mock('$lib/remote/artifact_actions.remote.js', () => ({
+vi.mock('#lib/remote/artifact_actions.remote.js', () => ({
   softDeleteArtifact: vi.fn(),
   restoreArtifact: vi.fn(),
 }));

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Switch } from '$lib/components/ui/switch/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Switch } from '#lib/components/ui/switch/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
   import { normalizePlanMetadataFormPayload } from './plan_metadata_form_utils.js';
   import PlanPicker from './PlanPicker.svelte';
   import PlanPickerMulti from './PlanPickerMulti.svelte';
@@ -24,8 +24,6 @@
     basePlanUuid: string | null;
     dependencyUuids: string[];
   }
-
-  export type { PlanPickerOption };
 
   export interface PlanMetadataFormInitialValue {
     title?: string;

@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
-import { getServerContext } from '$lib/server/init.js';
-import { setLastProjectId } from '$lib/stores/project.svelte.js';
+import { getServerContext } from '#lib/server/init.js';
+import { setLastProjectId } from '#lib/stores/project.svelte.js';
 import { getProjectById } from '$tim/db/project.js';
 import type { LayoutServerLoad } from './$types';
 

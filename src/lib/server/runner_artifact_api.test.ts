@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { ArtifactTestServer, listFiles } from '$lib/test-utils/artifact_server.js';
+import { ArtifactTestServer, listFiles } from '#lib/test-utils/artifact_server.js';
 import { MAX_ARTIFACT_BYTES } from '$tim/artifacts/constants.js';
 import { hardDeleteArtifact, softDeleteArtifact } from '$tim/artifacts/service.js';
 import { resolveArtifactPath } from '$tim/artifacts/storage.js';

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { searchPlanPicker } from '$lib/remote/plan_picker.remote.js';
-  import type { PlanPickerOption, PlanPickerRelation } from '$lib/server/plan_picker_queries.js';
+  import { searchPlanPicker } from '#lib/remote/plan_picker.remote.js';
+  import type { PlanPickerOption, PlanPickerRelation } from '#lib/server/plan_picker_queries.js';
   import { formatStatus } from './command_bar_utils.js';
   import { formatPlanPickerOption } from './plan_picker_utils.js';
 

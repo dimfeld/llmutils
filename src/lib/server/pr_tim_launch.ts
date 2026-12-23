@@ -1,11 +1,11 @@
 import { error } from '@sveltejs/kit';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
-import { getServerContext } from '$lib/server/init.js';
-import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
-import { clearPrLaunchLock, isPrLaunching, setPrLaunchLock } from '$lib/server/launch_lock.js';
-import type { SpawnTargetProcessResult } from '$lib/server/plan_actions.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+import { getServerContext } from '#lib/server/init.js';
+import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
+import { clearPrLaunchLock, isPrLaunching, setPrLaunchLock } from '#lib/server/launch_lock.js';
+import type { SpawnTargetProcessResult } from '#lib/server/plan_actions.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
 
 export type PrTimCommandLaunchResult =

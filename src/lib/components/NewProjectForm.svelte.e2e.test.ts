@@ -6,20 +6,20 @@ vi.mock('$app/navigation', () => ({
   goto: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock('$lib/remote/projects.remote.js', () => ({
+vi.mock('#lib/remote/projects.remote.js', () => ({
   detectNewProject: vi.fn(),
   createProject: vi.fn(),
 }));
 
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: '/', entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
 
-vi.mock('$lib/remote/hosts.remote.js', () => ({ listHostsWithStatus: vi.fn() }));
+vi.mock('#lib/remote/hosts.remote.js', () => ({ listHostsWithStatus: vi.fn() }));
 
 const listeners = new Set<(eventName: string) => void>();
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     onEvent: (listener: (eventName: string) => void) => {
       listeners.add(listener);
@@ -29,11 +29,11 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
 }));
 
 import { goto } from '$app/navigation';
-import { listHostsWithStatus } from '$lib/remote/hosts.remote.js';
-import { listHostDirectories } from '$lib/remote/chat_launch.remote.js';
-import { createProject, detectNewProject } from '$lib/remote/projects.remote.js';
-import type { NewProjectDetection } from '$lib/remote/projects.remote.js';
-import type { HostState } from '$lib/types/host.js';
+import { listHostsWithStatus } from '#lib/remote/hosts.remote.js';
+import { listHostDirectories } from '#lib/remote/chat_launch.remote.js';
+import { createProject, detectNewProject } from '#lib/remote/projects.remote.js';
+import type { NewProjectDetection } from '#lib/remote/projects.remote.js';
+import type { HostState } from '#lib/types/host.js';
 import { SvelteMap } from 'svelte/reactivity';
 import NewProjectForm from './NewProjectForm.svelte';
 
@@ -121,7 +121,7 @@ describe('NewProjectForm', () => {
         path: '/src/app',
         name: 'App',
       });
-      expect(goto).toHaveBeenCalledWith('/projects/12/sessions', { invalidateAll: true });
+      expect(goto).toHaveBeenCalledWith('/projects/12/sessions', { refreshAll: true });
     });
   });
 

@@ -1,14 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import { createReviewIssue } from '$lib/remote/pr_review_submission.remote.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import { createReviewIssue } from '#lib/remote/pr_review_submission.remote.js';
   import type { ReviewIssueRow, ReviewIssueSide } from '$tim/db/review.js';
 
   import { buildCreateReviewIssueInput } from './new_issue_modal_utils.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   interface Props {
     open: boolean;

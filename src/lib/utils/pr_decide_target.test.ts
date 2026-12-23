@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
+import type { PrDecisionsSummary, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
 
 import { findActiveStackSession, getStackDecideTarget } from './pr_decide_target.js';
 

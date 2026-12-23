@@ -2,12 +2,12 @@ import { describe, expect, test, vi, beforeEach, type Mock } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-vi.mock('$lib/remote/plan_picker.remote.js', () => ({
+vi.mock('#lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(() => ({ current: null, error: null, loading: false })),
 }));
 
-import { searchPlanPicker } from '$lib/remote/plan_picker.remote.js';
-import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
+import { searchPlanPicker } from '#lib/remote/plan_picker.remote.js';
+import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
 import PlanPickerMulti from './PlanPickerMulti.svelte';
 
 function pickerOption(

@@ -3,8 +3,8 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
-import { LaunchHostError } from '$lib/server/launch_host.js';
+import { getServerContext } from '#lib/server/init.js';
+import { LaunchHostError } from '#lib/server/launch_host.js';
 import {
   applyProposal,
   dismissProposal,
@@ -13,12 +13,12 @@ import {
   markRunRead,
   ProposalInputError,
   ProposalNotPendingError,
-} from '$lib/server/scheduled_task_proposals.js';
+} from '#lib/server/scheduled_task_proposals.js';
 import {
   startResultCommandManually,
   startScheduledTaskManually,
-} from '$lib/server/scheduled_tasks.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+} from '#lib/server/scheduled_tasks.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 import { getProjectDisplayName } from '$common/project_display.js';
 import { getHost } from '$tim/db/host.js';
 import { getProjectById, getProjectNameUsername } from '$tim/db/project.js';

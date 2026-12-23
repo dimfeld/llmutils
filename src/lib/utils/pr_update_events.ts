@@ -1,4 +1,4 @@
-import type { PrUpdatedEvent } from '$lib/types/session.js';
+import type { PrUpdatedEvent } from '#lib/types/session.js';
 
 function isPrUpdatedEvent(event: unknown): event is PrUpdatedEvent {
   if (!event || typeof event !== 'object') {

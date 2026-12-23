@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { EnrichedInboxItem } from '$lib/remote/inbox.remote.js';
+import type { EnrichedInboxItem } from '#lib/remote/inbox.remote.js';
 import type { InboxItemKind } from '$tim/db/inbox_item.js';
 
 import {

@@ -1,14 +1,14 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { SvelteSet } from 'svelte/reactivity';
-  import type { SessionGroup } from '$lib/types/session.js';
+  import type { SessionGroup } from '#lib/types/session.js';
   import {
     isListNavEvent,
     isMatchingListNavEvent,
     getAdjacentMatchingItem,
     scrollListItemIntoView,
-  } from '$lib/utils/keyboard_nav.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/utils/keyboard_nav.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import SessionRow from './SessionRow.svelte';
 
   let {

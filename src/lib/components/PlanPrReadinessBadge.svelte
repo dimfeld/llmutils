@@ -1,6 +1,6 @@
 <script lang="ts">
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
-  import type { PlanPrReadiness } from '$lib/server/db_queries.js';
+  import type { PlanPrReadiness } from '#lib/server/db_queries.js';
 
   let { readiness }: { readiness: Exclude<PlanPrReadiness, 'none'> } = $props();
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { startProof } from '$lib/remote/plan_actions.remote.js';
-  import { getProofStatus } from '$lib/remote/proof_currency.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { startProof } from '#lib/remote/plan_actions.remote.js';
+  import { getProofStatus } from '#lib/remote/proof_currency.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ProofResultSummary } from '$tim/proof/summary.js';
   import ProofSummaryLine from './ProofSummaryLine.svelte';
 

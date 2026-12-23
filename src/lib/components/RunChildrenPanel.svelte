@@ -1,14 +1,14 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
-  import { invalidateAll } from '$app/navigation';
+  import { refreshAll } from '$app/navigation';
 
   import type {
     ChildExternalDependencyInfo,
     ChildPlanSummary,
     PlanDisplayStatus,
-  } from '$lib/server/db_queries.js';
-  import { startAgentMulti } from '$lib/remote/plan_actions.remote.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  } from '#lib/server/db_queries.js';
+  import { startAgentMulti } from '#lib/remote/plan_actions.remote.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import StatusBadge from './StatusBadge.svelte';
   import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
   import {
@@ -71,7 +71,7 @@
   }
 
   // Prune stale/blocked UUIDs at read time so same-epic data refreshes (e.g.
-  // after invalidateAll() following a launch, or when a child becomes
+  // after refreshAll() following a launch, or when a child becomes
   // deferred) cannot submit a now-invalid selection.
   let validSelectedUuids = $derived(Array.from(selected).filter(uuidIsSelectable));
 
@@ -142,7 +142,7 @@
       } else {
         successMessage = { text: 'Agent-multi started or queued' };
       }
-      await invalidateAll();
+      await refreshAll();
       onLaunched?.(result);
     } catch (err) {
       errorMessage = `${err as Error}`;

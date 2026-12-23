@@ -5,7 +5,7 @@ import {
   needsHumanReviewRequest,
 } from '$common/github/review_requests.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
-import type { ActionablePr } from '$lib/utils/dashboard_attention.js';
+import type { ActionablePr } from '#lib/utils/dashboard_attention.js';
 import type { LinkedPlanSummary, PrReviewRequestRow, PrStatusDetail } from '$tim/db/pr_status.js';
 
 export type ActionReason = ActionablePr['actionReason'];

@@ -1,7 +1,7 @@
 <script lang="ts">
   import '../../routes/layout.css';
   import FloatingWindow from './FloatingWindow.svelte';
-  import { SessionWindows } from '$lib/stores/session_windows.svelte.js';
+  import { SessionWindows } from '#lib/stores/session_windows.svelte.js';
 
   const windows = new SessionWindows();
 </script>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
 
   const sessionManager = useSessionManager();
 
@@ -20,7 +20,7 @@
     const lastId = sessionManager.getLastSelectedSessionId(projectId);
     if (lastId && sessionManager.initialized && sessionManager.sessions.has(lastId)) {
       goto(`/projects/${projectId}/sessions/${encodeURIComponent(lastId)}`, {
-        replaceState: true,
+        replace: true,
       });
     }
   });

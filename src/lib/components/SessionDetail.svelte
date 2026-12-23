@@ -13,23 +13,23 @@
   import { toast } from 'svelte-sonner';
   import { mergeProps } from 'bits-ui';
   import type { HTMLButtonAttributes } from 'svelte/elements';
-  import { exportSessionAsMarkdown, generateExportFilename } from '$lib/utils/session_export.js';
+  import { exportSessionAsMarkdown, generateExportFilename } from '#lib/utils/session_export.js';
 
-  import type { DisplayMessage, SessionData } from '$lib/types/session.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { useUIState } from '$lib/stores/ui_state.svelte.js';
+  import type { DisplayMessage, SessionData } from '#lib/types/session.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { useUIState } from '#lib/stores/ui_state.svelte.js';
   import SessionMessage from './SessionMessage.svelte';
   import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';
-  import { formatMessageTimestamp } from '$lib/utils/message_formatting.js';
-  import { sessionDisplayName } from '$lib/utils/session_window_title.js';
-  import { summarizeHiddenToolCalls } from '$lib/utils/session_message_visibility.js';
-  import { reuseUnchangedMessages } from '$lib/utils/stable_display_messages.js';
-  import { mergeConsecutiveOutputMessages } from '$lib/utils/merge_output_messages.js';
+  import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
+  import { sessionDisplayName } from '#lib/utils/session_window_title.js';
+  import { summarizeHiddenToolCalls } from '#lib/utils/session_message_visibility.js';
+  import { reuseUnchangedMessages } from '#lib/utils/stable_display_messages.js';
+  import { mergeConsecutiveOutputMessages } from '#lib/utils/merge_output_messages.js';
   import {
     isEndSessionShortcut,
     isTypingTarget,
     shouldTogglePrDiff,
-  } from '$lib/utils/keyboard_shortcuts.js';
+  } from '#lib/utils/keyboard_shortcuts.js';
   import PromptRenderer from './PromptRenderer.svelte';
   import MessageInput from './MessageInput.svelte';
   import SessionOverflowMenu from './SessionOverflowMenu.svelte';
@@ -55,21 +55,21 @@
   import ProcessTree from './ProcessTree.svelte';
   import { isLiveProcess } from './process_tree.js';
   import CopyButton from './CopyButton.svelte';
-  import { afterNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, refreshAll } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { getPlanOpenFollowUpCount } from '$lib/remote/plan_task_counts.remote.js';
-  import { getPlanAttentionState } from '$lib/remote/plan_attention_state.remote.js';
-  import { queueOrStartAgent } from '$lib/remote/plan_actions.remote.js';
-  import { createPtyTicket } from '$lib/remote/session_actions.remote.js';
+  import { getPlanOpenFollowUpCount } from '#lib/remote/plan_task_counts.remote.js';
+  import { getPlanAttentionState } from '#lib/remote/plan_attention_state.remote.js';
+  import { queueOrStartAgent } from '#lib/remote/plan_actions.remote.js';
+  import { createPtyTicket } from '#lib/remote/session_actions.remote.js';
   import PlanAttentionActions from './PlanAttentionActions.svelte';
-  import type { PlanAttentionReason } from '$lib/utils/dashboard_attention.js';
+  import type { PlanAttentionReason } from '#lib/utils/dashboard_attention.js';
   import { resolve } from '$app/paths';
-  import * as Tooltip from '$lib/components/ui/tooltip/index.js';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
+  import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
 
-  import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
+  import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
   const windows = useSessionWindows();
   let {
     session,
@@ -450,7 +450,7 @@
   async function handleConfirmEndSession() {
     const ended = await endSessionAndRefreshPlan({
       connectionId: session.connectionId,
-      invalidateAll,
+      refreshAll,
       sessionManager,
     });
     if (ended) confirmingEndSession = false;
@@ -459,7 +459,7 @@
   async function handleForceEndSession() {
     const ended = await forceEndSessionAndRefreshPlan({
       connectionId: session.connectionId,
-      invalidateAll,
+      refreshAll,
       sessionManager,
     });
     if (ended) confirmingEndSession = false;
@@ -492,7 +492,7 @@
         toast.warning('A session is already running for this plan');
       }
 
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to start agent: ${(err as Error).message}`);
     } finally {

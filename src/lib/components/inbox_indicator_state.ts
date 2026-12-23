@@ -1,4 +1,4 @@
-import type { InboxItemsResponse, EnrichedInboxItem } from '$lib/remote/inbox.remote.js';
+import type { InboxItemsResponse, EnrichedInboxItem } from '#lib/remote/inbox.remote.js';
 import type { InboxItemKind } from '$tim/db/inbox_item.js';
 
 export interface InboxIndicatorState {

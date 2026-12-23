@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 
-vi.mock('$app/paths', () => ({
-  base: '',
-}));
-
-vi.mock('$lib/remote/session_actions.remote.js', () => ({
+vi.mock('#lib/remote/session_actions.remote.js', () => ({
   dismissInactiveSessions: vi.fn(),
   dismissSession: vi.fn(),
   endExecutor: vi.fn(),
@@ -25,7 +21,7 @@ import {
   sendSessionPromptResponse,
   sendSessionUserInput,
   terminateExecutor,
-} from '$lib/remote/session_actions.remote.js';
+} from '#lib/remote/session_actions.remote.js';
 import { SessionManager } from './session_state.svelte.js';
 import { getSessionGroupKey, getSessionGroupLabel } from './session_group_utils.js';
 

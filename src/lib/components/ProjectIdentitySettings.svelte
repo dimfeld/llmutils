@@ -10,18 +10,18 @@
 </script>
 
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import { goto, refreshAll } from '$app/navigation';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
   import {
     adoptProject,
     archiveProject,
     unarchiveProject,
     updateProjectMetadata,
-  } from '$lib/remote/projects.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/remote/projects.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import ProjectDeleteDialog from './ProjectDeleteDialog.svelte';
 
   let {
@@ -52,7 +52,7 @@
       if (name.trim() !== serverName) input.name = name;
       if (description.trim() !== serverDescription) input.description = description;
       await updateProjectMetadata(input);
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       saveError = extractRemoteErrorMessage(err);
     } finally {
@@ -65,7 +65,7 @@
     actionError = null;
     try {
       await action();
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       actionError = extractRemoteErrorMessage(err);
     } finally {
@@ -166,5 +166,5 @@
   projectId={project.id}
   displayName={project.displayName}
   bind:open={deleteOpen}
-  ondeleted={() => goto('/projects/all/sessions', { invalidateAll: true })}
+  ondeleted={() => goto('/projects/all/sessions', { refreshAll: true })}
 />

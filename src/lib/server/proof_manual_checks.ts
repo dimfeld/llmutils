@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import { updatePlanMetadataFromWeb } from '$lib/server/plan_metadata.js';
+import { updatePlanMetadataFromWeb } from '#lib/server/plan_metadata.js';
 import { getPlanByUuid, type PlanRow } from '$tim/db/plan.js';
 import {
   deleteProofManualCheck,

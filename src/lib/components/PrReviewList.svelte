@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PrReviewRow } from '$tim/db/pr_status.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
 
   let { reviews }: { reviews: PrReviewRow[] } = $props();
 

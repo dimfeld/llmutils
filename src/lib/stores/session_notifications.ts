@@ -5,14 +5,14 @@ import type {
   SessionClientEventMap,
   SessionClientEventName,
   SessionMessageEvent,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 import {
   showBrowserNotification,
   closeNotification,
   closeAllNotifications,
   getActiveNotificationTags,
-} from '$lib/utils/browser_notifications.js';
-import { formatStructuredMessage } from '$lib/utils/message_formatting.js';
+} from '#lib/utils/browser_notifications.js';
+import { formatStructuredMessage } from '#lib/utils/message_formatting.js';
 import type { SessionManager } from './session_state.svelte.js';
 
 function toSessionClientEvent<TEventName extends SessionClientEventName>(
@@ -60,7 +60,7 @@ function extractMessageText(event: SessionMessageEvent): string | null {
 }
 
 function sessionUrl(projectId: number | null, connectionId: string): string {
-  return resolve(`/projects/${projectId ?? 'all'}/sessions/${encodeURIComponent(connectionId)}`);
+  return resolve(`projects/${projectId ?? 'all'}/sessions/${encodeURIComponent(connectionId)}`);
 }
 
 export function initSessionNotifications(

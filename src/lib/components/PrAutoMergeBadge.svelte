@@ -1,6 +1,6 @@
 <script lang="ts">
   import Zap from '@lucide/svelte/icons/zap';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
 
   let {
     enabledAt,

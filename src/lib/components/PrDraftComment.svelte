@@ -1,11 +1,11 @@
 <script lang="ts">
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash from '@lucide/svelte/icons/trash';
-  import { updateReviewIssueFields } from '$lib/remote/pr_review_submission.remote.js';
-  import { deleteReviewIssue } from '$lib/remote/review_issue_actions.remote.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
-  import { draftLocationLabel } from '$lib/utils/pr_diff_threads.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { updateReviewIssueFields } from '#lib/remote/pr_review_submission.remote.js';
+  import { deleteReviewIssue } from '#lib/remote/review_issue_actions.remote.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
+  import { draftLocationLabel } from '#lib/utils/pr_diff_threads.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ReviewIssueRow } from '$tim/db/review.js';
   import type { ReviewIssuePatch } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/review_issue_editor_utils.js';
   import ReviewIssueEditor from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/ReviewIssueEditor.svelte';

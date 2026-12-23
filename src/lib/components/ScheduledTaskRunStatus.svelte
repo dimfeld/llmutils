@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { ScheduledTaskRunSummary } from '$lib/remote/scheduled_tasks.remote.js';
+  import type { ScheduledTaskRunSummary } from '#lib/remote/scheduled_tasks.remote.js';
   import {
     formatTime,
     RUN_REASON_LABELS,
     RUN_STATUS_DISPLAY,
-  } from '$lib/utils/scheduled_task_display.js';
+  } from '#lib/utils/scheduled_task_display.js';
 
   /** The status, the reason, and the times of a run, in one line. */
   let { run }: { run: ScheduledTaskRunSummary } = $props();

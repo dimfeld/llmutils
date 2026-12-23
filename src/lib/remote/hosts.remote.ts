@@ -4,9 +4,9 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { listHostViews, type HostView } from '$lib/server/hosts.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getRunnerHub } from '$lib/server/session_context.js';
+import { listHostViews, type HostView } from '#lib/server/hosts.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getRunnerHub } from '#lib/server/session_context.js';
 import {
   createRunnerHost,
   deleteHost,

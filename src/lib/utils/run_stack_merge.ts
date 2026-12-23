@@ -5,8 +5,8 @@ import {
   getStackMergeResult,
   setStackAutoMerge,
   startStackMerge,
-} from '$lib/remote/pr_stack_merge.remote.js';
-import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+} from '#lib/remote/pr_stack_merge.remote.js';
+import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
 const POLL_INTERVAL_MS = 3_000;
 const POLL_TIMEOUT_MS = 10 * 60_000;

@@ -7,7 +7,7 @@ import {
   resolveBaseBranchCommit,
   tryEnsureCommits,
 } from '$common/patch_identity.js';
-import { loadDiffFiles, type PrDiffFile } from '$lib/server/pr_diff.js';
+import { loadDiffFiles, type PrDiffFile } from '#lib/server/pr_diff.js';
 import {
   getCachedProofCurrency,
   type ProofComparisonTarget,

@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import { getLastProjectId } from '$lib/stores/project.svelte.js';
+import { getLastProjectId } from '#lib/stores/project.svelte.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, parent }) => {

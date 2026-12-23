@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { StructuredMessagePayload } from '$lib/types/session.js';
+import type { StructuredMessagePayload } from '#lib/types/session.js';
 
 import {
   formatStructuredMessage,

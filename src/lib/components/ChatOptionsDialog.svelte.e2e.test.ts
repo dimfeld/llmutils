@@ -2,16 +2,16 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { ChatLaunchHost, ChatLaunchHostOptions } from '$lib/types/chat_launch.js';
-import { setUpProjectOnHost } from '$lib/remote/project_hosts.remote.js';
+import type { ChatLaunchHost, ChatLaunchHostOptions } from '#lib/types/chat_launch.js';
+import { setUpProjectOnHost } from '#lib/remote/project_hosts.remote.js';
 import ChatOptionsDialog, { type ChatLaunchChoices } from './ChatOptionsDialog.svelte';
 
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
 
-vi.mock('$lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
+vi.mock('#lib/remote/project_hosts.remote.js', () => ({ setUpProjectOnHost: vi.fn() }));
 
 const hosts: ChatLaunchHost[] = [
   {

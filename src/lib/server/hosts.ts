@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import type { HostState, HostView } from '$lib/types/host.js';
+import type { HostState, HostView } from '#lib/types/host.js';
 import { listHosts, type HostRow } from '$tim/db/host.js';
 import { listProjects } from '$tim/db/project.js';
 import { buildRunnerReport } from '$tim/runner/report.js';

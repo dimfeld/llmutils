@@ -1,8 +1,8 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import type { RunningSession } from '$lib/utils/dashboard_attention.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import type { RunningSession } from '#lib/utils/dashboard_attention.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
 
   const sessionManager = useSessionManager();
 

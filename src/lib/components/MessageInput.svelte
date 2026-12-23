@@ -1,8 +1,8 @@
 <script lang="ts">
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { useUIState } from '$lib/stores/ui_state.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { useUIState } from '#lib/stores/ui_state.svelte.js';
   import {
     getMessageDraft,
     isMessageSubmitKey,

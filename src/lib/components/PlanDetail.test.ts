@@ -1,18 +1,18 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { PlanDetail } from '$lib/server/db_queries.js';
+import type { PlanDetail } from '#lib/server/db_queries.js';
 import type { PrStatusRow } from '$tim/db/pr_status.js';
 import type { ReviewWithIssueCounts } from '$tim/db/review.js';
-import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
+import type { PrStatusDetailWithRequiredChecks } from '#lib/server/required_check_rollup.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startGenerate: vi.fn(),
   startAgent: vi.fn(),
   startChat: vi.fn(),
@@ -30,11 +30,11 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   finishPlanQuick: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
+vi.mock('#lib/remote/plan_metadata.remote.js', () => ({
   updatePlanMetadata: vi.fn(),
 }));
 
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({
   removeReviewIssue: vi.fn(),
   convertReviewIssueToTask: vi.fn(),
   convertAllReviewIssuesToTasks: vi.fn(),
@@ -82,7 +82,7 @@ vi.mock('./ActionButtonWithDropdown.svelte', () => ({
   },
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
     onEvent: vi.fn(() => () => {}),

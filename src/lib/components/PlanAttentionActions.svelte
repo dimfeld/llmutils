@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { toast } from 'svelte-sonner';
   import {
     startUpdateDocs,
@@ -9,9 +9,9 @@
     startMerge,
     startReview,
     finishPlanQuick,
-  } from '$lib/remote/plan_actions.remote.js';
-  import { invalidateAll } from '$app/navigation';
-  import type { PlanAttentionReason } from '$lib/utils/dashboard_attention.js';
+  } from '#lib/remote/plan_actions.remote.js';
+  import { refreshAll } from '$app/navigation';
+  import type { PlanAttentionReason } from '#lib/utils/dashboard_attention.js';
   import ActionButtonWithDropdown from './ActionButtonWithDropdown.svelte';
 
   let {
@@ -94,7 +94,7 @@
     startingMerge = true;
     try {
       await startMerge({ planUuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to start merge: ${(err as Error).message}`);
     } finally {
@@ -109,7 +109,7 @@
     startingCreatePr = true;
     try {
       await startCreatePr({ planUuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to create PR: ${(err as Error).message}`);
     } finally {
@@ -124,7 +124,7 @@
     startingPrStack = true;
     try {
       await startPrStack({ planUuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to start PR split: ${(err as Error).message}`);
     } finally {
@@ -139,7 +139,7 @@
     startingReview = true;
     try {
       await startReview({ planUuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to start review: ${(err as Error).message}`);
     } finally {
@@ -158,7 +158,7 @@
       } else {
         await finishPlanQuick({ planUuid });
       }
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(
         `${canUpdateDocs ? 'Failed to update docs' : 'Failed to finish plan'}: ${(err as Error).message}`

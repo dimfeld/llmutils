@@ -3,22 +3,22 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type { ComponentProps } from 'svelte';
-import type { PlanDetail } from '$lib/server/db_queries.js';
+import type { PlanDetail } from '#lib/server/db_queries.js';
 import type { PrStatusRow } from '$tim/db/pr_status.js';
-import type { PrStatusDetailWithRequiredChecks } from '$lib/server/required_check_rollup.js';
-import { invalidateAll } from '$app/navigation';
-import { updatePlanMetadata } from '$lib/remote/plan_metadata.remote.js';
-import { convertAllReviewIssuesToTasks } from '$lib/remote/review_issue_actions.remote.js';
-import { startGenerate, startMerge } from '$lib/remote/plan_actions.remote.js';
+import type { PrStatusDetailWithRequiredChecks } from '#lib/server/required_check_rollup.js';
+import { refreshAll } from '$app/navigation';
+import { updatePlanMetadata } from '#lib/remote/plan_metadata.remote.js';
+import { convertAllReviewIssuesToTasks } from '#lib/remote/review_issue_actions.remote.js';
+import { startGenerate, startMerge } from '#lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
   goto: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startGenerate: vi.fn(),
   startAgent: vi.fn(),
   startChat: vi.fn(),
@@ -37,14 +37,14 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   finishPlanQuick: vi.fn(),
 }));
 
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({
   removeReviewIssue: vi.fn(),
   convertReviewIssueToTask: vi.fn(),
   convertAllReviewIssuesToTasks: vi.fn(),
   clearReviewIssues: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
+vi.mock('#lib/remote/plan_metadata.remote.js', () => ({
   updatePlanMetadata: vi.fn(),
   queuePlanForAutoRun: vi.fn(),
 }));
@@ -65,7 +65,7 @@ vi.mock('./PlanArtifactUploader.svelte', () => ({
   default: () => '',
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
     onEvent: vi.fn(() => () => {}),
@@ -235,7 +235,7 @@ describe('PlanDetail action selection', () => {
 
     await vi.waitFor(() => {
       expect(convertAllReviewIssuesToTasks).toHaveBeenCalledWith({ planUuid: 'plan-1' });
-      expect(invalidateAll).toHaveBeenCalled();
+      expect(refreshAll).toHaveBeenCalled();
     });
   });
 
@@ -628,7 +628,7 @@ describe('PlanDetail action selection', () => {
 describe('PlanDetail note editor', () => {
   test('saves note changes inline through the metadata update command', async () => {
     (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'plan-1' });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
 
     renderPlan(
       makePlanDetail({
@@ -649,13 +649,13 @@ describe('PlanDetail note editor', () => {
       });
     });
     await vi.waitFor(() => {
-      expect(invalidateAll).toHaveBeenCalled();
+      expect(refreshAll).toHaveBeenCalled();
     });
   });
 
   test('submits note changes with command-enter from the textarea', async () => {
     (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'plan-1' });
-    (invalidateAll as Mock).mockResolvedValueOnce(undefined);
+    (refreshAll as Mock).mockResolvedValueOnce(undefined);
 
     renderPlan(
       makePlanDetail({

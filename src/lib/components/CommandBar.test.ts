@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 
 const { goto, sessionManager } = vi.hoisted(() => ({
   goto: vi.fn(),
@@ -15,11 +15,11 @@ vi.mock('$app/navigation', () => ({
   goto,
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
-vi.mock('$lib/remote/command_bar_search.remote.js', () => ({
+vi.mock('#lib/remote/command_bar_search.remote.js', () => ({
   searchCommandBar: vi.fn(async () => ({ plans: [], prs: [] })),
 }));
 

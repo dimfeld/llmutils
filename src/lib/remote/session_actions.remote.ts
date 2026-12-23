@@ -3,7 +3,7 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { isProcessId } from '$common/session_process.js';
-import { getSessionManager, getWebSocketServerHandle } from '$lib/server/session_context.js';
+import { getSessionManager, getWebSocketServerHandle } from '#lib/server/session_context.js';
 
 const sessionTargetSchema = z.object({
   connectionId: z.string(),

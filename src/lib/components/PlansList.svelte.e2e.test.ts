@@ -1,12 +1,12 @@
 import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { PlanListItem } from '$lib/server/db_queries.js';
+import type { PlanListItem } from '#lib/server/db_queries.js';
 import PlansList from './PlansList.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { params: { projectId: '7' } } }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sessions: new Map() }),
 }));
 

@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import { removeProjectHostLocation, setUpProjectOnHost } from '$lib/remote/project_hosts.remote.js';
-import type { ProjectHostLocationView, ProjectHostView } from '$lib/types/project_hosts.js';
+import { removeProjectHostLocation, setUpProjectOnHost } from '#lib/remote/project_hosts.remote.js';
+import type { ProjectHostLocationView, ProjectHostView } from '#lib/types/project_hosts.js';
 import ProjectHostSettings from './ProjectHostSettings.svelte';
 
-vi.mock('$lib/remote/project_hosts.remote.js', () => ({
+vi.mock('#lib/remote/project_hosts.remote.js', () => ({
   removeProjectHostLocation: vi.fn(async () => {}),
   setUpProjectOnHost: vi.fn(),
 }));
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));

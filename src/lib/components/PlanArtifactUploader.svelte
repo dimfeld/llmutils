@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll } from '$app/navigation';
+  import { refreshAll } from '$app/navigation';
   import { toast } from 'svelte-sonner';
   import Upload from '@lucide/svelte/icons/upload';
 
@@ -71,7 +71,7 @@
         message = '';
         reference = true;
       }
-      await invalidateAll();
+      await refreshAll();
     }
   }
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-vi.mock('$lib/remote/pr_status.remote.js', () => ({
+vi.mock('#lib/remote/pr_status.remote.js', () => ({
   getRecentReviewersForRepo: vi.fn(),
   getAssignableReviewersForRepo: vi.fn(),
   requestPrReviewers: vi.fn(),
@@ -10,7 +10,7 @@ vi.mock('$lib/remote/pr_status.remote.js', () => ({
   togglePrDraftStatus: vi.fn(),
 }));
 
-vi.mock('$lib/remote/project_prs.remote.js', () => ({
+vi.mock('#lib/remote/project_prs.remote.js', () => ({
   getProjectPrs: vi.fn(() => ({ refresh: vi.fn(async () => undefined) })),
 }));
 
@@ -29,8 +29,8 @@ import {
   requestPrReviewers,
   requestTimReviewLabel,
   togglePrDraftStatus,
-} from '$lib/remote/pr_status.remote.js';
-import type { PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
+} from '#lib/remote/pr_status.remote.js';
+import type { PrReviewActionTarget } from '#lib/utils/pr_review_actions.js';
 import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
 
 interface FakeResource<T> {

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { StructuredMessagePayload } from '$lib/types/session.js';
-  import { getSessionImageUrl } from '$lib/utils/message_formatting.js';
+  import type { StructuredMessagePayload } from '#lib/types/session.js';
+  import { getSessionImageUrl } from '#lib/utils/message_formatting.js';
   import MarkdownContent from './MarkdownContent.svelte';
 
   let {

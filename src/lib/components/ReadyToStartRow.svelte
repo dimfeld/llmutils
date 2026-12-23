@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import type { DashboardPlan } from '$lib/utils/dashboard_attention.js';
-  import { startAgent } from '$lib/remote/plan_actions.remote.js';
+  import type { DashboardPlan } from '#lib/utils/dashboard_attention.js';
+  import { startAgent } from '#lib/remote/plan_actions.remote.js';
   import StatusBadge from './StatusBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
   import OpenFollowUpsBadge from './OpenFollowUpsBadge.svelte';

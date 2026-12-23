@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { startProof } from '$lib/remote/plan_actions.remote.js';
+  import { startProof } from '#lib/remote/plan_actions.remote.js';
   import {
     EPIC_PROOF_REASON_LABELS,
     getEpicProofHints,
     type EpicReadyForProof,
-  } from '$lib/utils/epic_proof.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/utils/epic_proof.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   let {
     epic,

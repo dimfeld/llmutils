@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { setRunnerHostPolicy, TEST_RUNNER_HOST_ID } from '$lib/server/host_policy.test-helpers.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { setRunnerHostPolicy, TEST_RUNNER_HOST_ID } from '#lib/server/host_policy.test-helpers.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import {
@@ -19,18 +19,18 @@ import { startTitleServer, titleResponse, type TitleServer } from '$tim/test_tit
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: { modelApiKeys: { 'openai/gpt-6-luna': 'TEST_TITLE_KEY' } },
     db: currentDb,
   }),
 }));
 // This starts a real process.
-vi.mock('$lib/server/plan_actions.js', () => ({
+vi.mock('#lib/server/plan_actions.js', () => ({
   spawnScheduledTaskRunProcess: vi.fn(async () => ({ success: true })),
 }));
 
-import { spawnScheduledTaskRunProcess } from '$lib/server/plan_actions.js';
+import { spawnScheduledTaskRunProcess } from '#lib/server/plan_actions.js';
 import {
   createScheduledTask,
   deleteScheduledTask,

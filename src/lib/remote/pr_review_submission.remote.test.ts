@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -24,7 +24,7 @@ const { compareCommitsMock, submitPrReviewMock } = vi.hoisted(() => ({
   submitPrReviewMock: vi.fn(),
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig as never,
     db: currentDb,
@@ -148,8 +148,8 @@ describe('pr_review_submission remote functions', () => {
         },
       })
     ).rejects.toMatchObject({
-      status: 400,
-      body: [
+      name: 'ValidationError',
+      issues: [
         expect.objectContaining({
           path: ['patch', 'severity'],
         }),
@@ -164,8 +164,8 @@ describe('pr_review_submission remote functions', () => {
         },
       })
     ).rejects.toMatchObject({
-      status: 400,
-      body: [
+      name: 'ValidationError',
+      issues: [
         expect.objectContaining({
           path: ['patch', 'side'],
         }),
@@ -264,7 +264,7 @@ describe('pr_review_submission remote functions', () => {
         },
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -275,7 +275,7 @@ describe('pr_review_submission remote functions', () => {
         },
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -286,7 +286,7 @@ describe('pr_review_submission remote functions', () => {
         },
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -332,7 +332,7 @@ describe('pr_review_submission remote functions', () => {
         line: 'abc',
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -342,7 +342,7 @@ describe('pr_review_submission remote functions', () => {
         line: '-5',
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -352,7 +352,7 @@ describe('pr_review_submission remote functions', () => {
         line: '0',
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -363,7 +363,7 @@ describe('pr_review_submission remote functions', () => {
         line: '10',
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
 
     await expect(
@@ -373,7 +373,7 @@ describe('pr_review_submission remote functions', () => {
         startLine: '10',
       })
     ).rejects.toMatchObject({
-      status: 400,
+      name: 'ValidationError',
     });
   });
 
@@ -386,7 +386,7 @@ describe('pr_review_submission remote functions', () => {
         content: 'Line without file',
         line: '10',
       })
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ name: 'ValidationError' });
 
     await expect(
       invokeCommand(createReviewIssue, {
@@ -395,7 +395,7 @@ describe('pr_review_submission remote functions', () => {
         startLine: '10',
         line: '12',
       })
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ name: 'ValidationError' });
   });
 
   test('createReviewIssue accepts side without file or line', async () => {

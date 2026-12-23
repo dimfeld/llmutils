@@ -2,8 +2,8 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy } from 'svelte';
-  import SessionDetail from '$lib/components/SessionDetail.svelte';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import SessionDetail from '#lib/components/SessionDetail.svelte';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
 
   const sessionManager = useSessionManager();
   let connectionId = $derived(page.params.connectionId);
@@ -29,7 +29,7 @@
   // Navigate back to sessions list if this session is dismissed
   $effect(() => {
     if (connectionId && sessionManager.initialized && !sessionManager.sessions.has(connectionId)) {
-      goto(listHref, { replaceState: true });
+      goto(listHref, { replace: true });
     }
   });
 </script>

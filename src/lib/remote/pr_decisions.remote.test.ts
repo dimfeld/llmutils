@@ -1,11 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { PrFixItemGroups, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
-import { resetLaunchLockState } from '$lib/server/launch_lock.js';
-import { setSessionManager } from '$lib/server/session_context.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import type { PrFixItemGroups, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
+import { resetLaunchLockState } from '#lib/server/launch_lock.js';
+import { setSessionManager } from '#lib/server/session_context.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { storePrFixItems } from '$tim/db/pr_fix_item.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -28,12 +28,12 @@ const { spawnPrDecideProcess } = vi.hoisted(() => ({
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as never, db: currentDb }),
 }));
 
-vi.mock('$lib/server/plan_actions.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/server/plan_actions.js')>()),
+vi.mock('#lib/server/plan_actions.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/server/plan_actions.js')>()),
   spawnPrDecideProcess,
 }));
 

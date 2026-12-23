@@ -1,7 +1,14 @@
 {
-  "extends": "./.svelte-kit/tsconfig.json",
+  "extends": "$app/tsconfig",
   "compilerOptions": {
-    "lib": ["ESNext"],
+    // Bun does not follow `extends` to `$app/tsconfig`, and the CLI needs these aliases.
+    // Keep them the same as `alias` in vite.config.ts.
+    "paths": {
+      "$tim": ["./src/tim"],
+      "$tim/*": ["./src/tim/*"],
+      "$common": ["./src/common"],
+      "$common/*": ["./src/common/*"]
+    },
     "target": "ESNext",
     "module": "ESNext",
     "moduleDetection": "force",
@@ -21,8 +28,6 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    ".svelte-kit/ambient.d.ts",
-    ".svelte-kit/non-ambient.d.ts",
     ".svelte-kit/types/**/$types.d.ts",
     "build.ts",
     "src/**/*.ts",
@@ -34,17 +39,8 @@
     "scripts/**/*.ts",
     "src/**/*.svelte",
     "vite.config.ts",
-    "test-preload.ts",
-    "svelte.config.js"
+    "test-preload.ts"
   ],
-  "exclude": [
-    "node_modules/**",
-    "src/service-worker.js",
-    "src/service-worker/**/*.js",
-    "src/service-worker.ts",
-    "src/service-worker/**/*.ts",
-    "src/service-worker.d.ts",
-    "src/service-worker/**/*.d.ts"
-  ]
+  "exclude": ["node_modules/**", "src/service-worker"]
   // Note: tsconfig.build.json excludes test files and config files that cause tsc errors
 }

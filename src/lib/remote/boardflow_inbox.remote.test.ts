@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   getBoardflowInboxThread,
@@ -11,19 +11,19 @@ import {
 import { makeInboxItem } from '$tim/db/boardflow_inbox_test_fixtures.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
-import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
-import { spawnProjectChatProcess } from '$lib/server/plan_actions.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '#lib/server/host_policy.test-helpers.js';
+import { spawnProjectChatProcess } from '#lib/server/plan_actions.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: { boardflowInbox: { project: 'github.com__owner__repo' } },
     db: currentDb,
   }),
 }));
-vi.mock('$lib/server/plan_actions.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/server/plan_actions.js')>()),
+vi.mock('#lib/server/plan_actions.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/server/plan_actions.js')>()),
   spawnProjectChatProcess: vi.fn(async () => ({ success: true })),
 }));
 

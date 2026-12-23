@@ -5,7 +5,7 @@
   import Pencil from '@lucide/svelte/icons/pencil';
   import Square from '@lucide/svelte/icons/square';
   import { tick, type Snippet } from 'svelte';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
 
   /** The session actions that do not fit in a narrow session header. */
   let {

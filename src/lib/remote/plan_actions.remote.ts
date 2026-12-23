@@ -3,21 +3,21 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import { getChildPlansForEpic, getPlanDetail, type FinishConfig } from '$lib/server/db_queries.js';
-import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
-import { getServerContext } from '$lib/server/init.js';
-import { queuePlanForAutoRun } from '$lib/server/plan_metadata.js';
+import { getChildPlansForEpic, getPlanDetail, type FinishConfig } from '#lib/server/db_queries.js';
+import { isLocalReturnPath } from '#lib/utils/local_return_path.js';
+import { getServerContext } from '#lib/server/init.js';
+import { queuePlanForAutoRun } from '#lib/server/plan_metadata.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
-import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
-import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '$lib/server/launch_lock.js';
+import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
+import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '#lib/server/launch_lock.js';
 import {
   launchAgent,
   launchGenerate,
   launchTimCommand,
   type PlanDetail,
   type PlanDetailResult,
-} from '$lib/server/plan_launch.js';
+} from '#lib/server/plan_launch.js';
 import {
   type SpawnProcessResult,
   spawnAgentMultiProcess,
@@ -34,17 +34,17 @@ import {
   spawnUploadArtifactsProcess,
   spawnAutoreviewProcess,
   spawnShellProcess,
-} from '$lib/server/plan_actions.js';
-import { isPlanEligibleForMerge } from '$lib/utils/merge_eligibility.js';
+} from '#lib/server/plan_actions.js';
+import { isPlanEligibleForMerge } from '#lib/utils/merge_eligibility.js';
 import {
   hasFixableProofFailures,
   isPlanEligibleForProof,
   isProofConfigured,
-} from '$lib/utils/proof_eligibility.js';
-import { loadProofStatus } from '$lib/server/proof_currency.js';
-import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
+} from '#lib/utils/proof_eligibility.js';
+import { loadProofStatus } from '#lib/server/proof_currency.js';
+import { hasUploadableArtifacts } from '#lib/utils/artifact_upload_eligibility.js';
 import { isMediaHostConfigured } from '$tim/configSchema.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';

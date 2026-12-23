@@ -5,16 +5,16 @@
   import Upload from '@lucide/svelte/icons/upload';
   import { toast } from 'svelte-sonner';
 
-  import type { PlanDetailView } from '$lib/server/db_queries.js';
+  import type { PlanDetailView } from '#lib/server/db_queries.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
-  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
-  import type { PlanReviewListItem } from '$lib/server/plans_browser.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
+  import type { PlanReviewListItem } from '#lib/server/plans_browser.js';
   import type { PrStatusRow } from '$tim/db/pr_status.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import { onDestroy, untrack } from 'svelte';
-  import { afterNavigate, invalidateAll } from '$app/navigation';
-  import { queuePlanForAutoRun, updatePlanMetadata } from '$lib/remote/plan_metadata.remote.js';
+  import { afterNavigate, refreshAll } from '$app/navigation';
+  import { queuePlanForAutoRun, updatePlanMetadata } from '#lib/remote/plan_metadata.remote.js';
   import { extractPlanMetadataErrorMessage } from './plan_metadata_form_utils.js';
   import {
     startGenerate,
@@ -32,13 +32,13 @@
     startProof,
     startUploadArtifacts,
     finishPlanQuick,
-  } from '$lib/remote/plan_actions.remote.js';
+  } from '#lib/remote/plan_actions.remote.js';
   import {
     isPlanEligibleForMerge,
     type DevelopmentWorkflow,
-  } from '$lib/utils/merge_eligibility.js';
-  import { isPlanEligibleForProofWithConfigured } from '$lib/utils/proof_eligibility.js';
-  import { hasUploadableArtifacts } from '$lib/utils/artifact_upload_eligibility.js';
+  } from '#lib/utils/merge_eligibility.js';
+  import { isPlanEligibleForProofWithConfigured } from '#lib/utils/proof_eligibility.js';
+  import { hasUploadableArtifacts } from '#lib/utils/artifact_upload_eligibility.js';
   import { isProofArtifact } from '$tim/artifacts/proof.js';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import ProofCurrencyStatus from './proof/ProofCurrencyStatus.svelte';
@@ -47,9 +47,9 @@
     convertReviewIssueToTask,
     convertAllReviewIssuesToTasks,
     clearReviewIssues,
-  } from '$lib/remote/review_issue_actions.remote.js';
-  import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/remote/review_issue_actions.remote.js';
+  import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import StatusBadge from './StatusBadge.svelte';
   import PlanPrReadinessBadge from './PlanPrReadinessBadge.svelte';
   import PriorityBadge from './PriorityBadge.svelte';
@@ -58,16 +58,16 @@
   import PrStatusSection from './PrStatusSection.svelte';
   import CopyButton from './CopyButton.svelte';
   import IssueLinkButtons from './IssueLinkButtons.svelte';
-  import { toIssueLinks } from '$lib/utils/issue_links.js';
+  import { toIssueLinks } from '#lib/utils/issue_links.js';
   import PlanArtifactsList from './PlanArtifactsList.svelte';
   import PlanArtifactUploader from './PlanArtifactUploader.svelte';
-  import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
   import ChatOptionsDialog from './ChatOptionsDialog.svelte';
-  import * as Collapsible from '$lib/components/ui/collapsible/index.js';
+  import * as Collapsible from '#lib/components/ui/collapsible/index.js';
   import ActionButtonWithDropdown, { type ActionItem } from './ActionButtonWithDropdown.svelte';
-  import { isSessionRunning } from '$lib/utils/session_status.js';
+  import { isSessionRunning } from '#lib/utils/session_status.js';
 
   let {
     plan,
@@ -454,7 +454,7 @@
       if (actionPlanUuid !== plan.uuid) return;
       successMessage = { text: 'Review guide started' };
       setStartedSuccessfully();
-      await invalidateAll();
+      await refreshAll();
       // After the loader refreshes, hasInProgressReview drives the disabled
       // state. If the new review row materialized, clear the optimistic flag
       // immediately so subsequent transitions (in_progress -> complete) re-enable
@@ -532,7 +532,7 @@
     changingReviewStatus = true;
     try {
       await updatePlanMetadata({ projectId: plan.projectId, planUuid: plan.uuid, status });
-      await invalidateAll();
+      await refreshAll();
       toast.success(status === 'review_deferred' ? 'Review deferred' : 'Review resumed');
     } catch (err) {
       toast.error(extractPlanMetadataErrorMessage(err));
@@ -568,7 +568,7 @@
         planUuid: plan.uuid,
         note: noteDraft || null,
       });
-      await invalidateAll();
+      await refreshAll();
       editingNote = false;
       toast.success('Note saved');
     } catch (err) {
@@ -590,7 +590,7 @@
     reviewIssueSubmitting = index;
     try {
       await removeReviewIssue({ planUuid: plan.uuid, issueIndex: index });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to remove issue: ${(err as Error).message}`);
     } finally {
@@ -603,7 +603,7 @@
     reviewIssueSubmitting = index;
     try {
       await convertReviewIssueToTask({ planUuid: plan.uuid, issueIndex: index });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to convert issue to follow-up item: ${(err as Error).message}`);
     } finally {
@@ -616,7 +616,7 @@
     reviewIssueSubmitting = 'all';
     try {
       await convertAllReviewIssuesToTasks({ planUuid: plan.uuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to convert issues to follow-up items: ${(err as Error).message}`);
     } finally {
@@ -630,7 +630,7 @@
     reviewIssueSubmitting = 'clear';
     try {
       await clearReviewIssues({ planUuid: plan.uuid });
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to clear issues: ${(err as Error).message}`);
     } finally {
@@ -815,7 +815,7 @@
     try {
       await queuePlanForAutoRun({ projectId: plan.projectId, planUuid: plan.uuid });
       toast.success('Plan queued for automatic execution');
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       toast.error(`Failed to queue plan: ${(err as Error).message}`);
     } finally {
@@ -1068,7 +1068,7 @@
     try {
       const result = await startUploadArtifacts({ planUuid: actionPlanUuid });
       applyStartResult(actionPlanUuid, result, 'Artifact upload started');
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       applyStartError(actionPlanUuid, err);
     } finally {
@@ -1091,7 +1091,7 @@
       }
       const result = await startUpdateDocs({ planUuid: actionPlanUuid });
       applyStartResult(actionPlanUuid, result, 'Update Docs started');
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       applyStartError(actionPlanUuid, err);
     } finally {
@@ -1109,7 +1109,7 @@
       if (actionPlanUuid === plan.uuid) {
         successMessage = { text: 'Plan marked as done' };
       }
-      await invalidateAll();
+      await refreshAll();
     } catch (err) {
       applyStartError(actionPlanUuid, err);
     } finally {

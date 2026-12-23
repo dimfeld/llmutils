@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as z from 'zod';
 
 import { BoardflowApiError, type BoardflowApi } from '$common/boardflow/api.js';
-import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 import { markInboxItemReadByKey, scheduledTaskResultDedupeKey } from '$tim/db/inbox_item.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import {

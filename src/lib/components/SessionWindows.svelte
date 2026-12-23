@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { useSessionWindows } from '$lib/stores/session_windows.svelte.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { formatSessionWindowTitle } from '$lib/utils/session_window_title.js';
+  import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { formatSessionWindowTitle } from '#lib/utils/session_window_title.js';
   import FloatingWindow from './FloatingWindow.svelte';
   import SessionDetail from './SessionDetail.svelte';
 

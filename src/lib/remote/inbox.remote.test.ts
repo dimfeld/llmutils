@@ -1,10 +1,10 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
-import { enrichInboxItems } from '$lib/server/inbox_enrichment.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { setSessionManager } from '$lib/server/session_context.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { enrichInboxItems } from '#lib/server/inbox_enrichment.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { setSessionManager } from '#lib/server/session_context.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
   INBOX_ITEM_KINDS,
@@ -54,7 +54,7 @@ vi.mock('$app/server', () => {
   return { command, query };
 });
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,

@@ -1,13 +1,13 @@
 import { query } from '$app/server';
 import * as z from 'zod';
 
-import { getPlanDetail as getPlanDetailFromDb } from '$lib/server/db_queries.js';
-import { getServerContext } from '$lib/server/init.js';
+import { getPlanDetail as getPlanDetailFromDb } from '#lib/server/db_queries.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadFinishConfigForProject,
   toPlanDetailView,
   toPlanReviewListItems,
-} from '$lib/server/plans_browser.js';
+} from '#lib/server/plans_browser.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getReviewsByPlanUuid } from '$tim/db/review.js';
 

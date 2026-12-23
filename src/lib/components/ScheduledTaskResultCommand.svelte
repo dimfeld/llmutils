@@ -10,12 +10,12 @@
 </script>
 
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import {
     runScheduledTaskResultCommand,
     type ScheduledTaskResultCommandView,
-  } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   /** The state of the result command of a completed run, with the button that starts it. */
   let {

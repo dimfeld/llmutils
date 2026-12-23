@@ -1,4 +1,4 @@
-import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_provider.js';
+import { renderWithTooltipProvider } from '#lib/test-utils/render_with_tooltip_provider.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type {
@@ -38,25 +38,25 @@ const sessionManager = {
   >(),
   onEvent: vi.fn(() => () => {}),
 };
-vi.mock('$lib/remote/pr_status.remote.js', () => ({
+vi.mock('#lib/remote/pr_status.remote.js', () => ({
   getPrStatus: (...args: unknown[]) => mockGetPrStatus(...args),
   refreshPrStatus: (...args: unknown[]) => mockRefreshPrStatus(...args),
   fullRefreshPrStatus: (...args: unknown[]) => mockFullRefreshPrStatus(...args),
   togglePrDraftStatus: (...args: unknown[]) => mockTogglePrDraftStatus(...args),
   requestTimReviewLabel: (...args: unknown[]) => mockRequestTimReviewLabel(...args),
 }));
-vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
   startPrDecide: vi.fn(),
 }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   startFixThreads: (...args: unknown[]) => mockStartFixThreads(...args),
   startCiFix: (...args: unknown[]) => mockStartCiFix(...args),
   startPrAutoreview: (...args: unknown[]) => mockStartPrAutoreview(...args),
   startPrRebase: (...args: unknown[]) => mockStartPrRebase(...args),
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 

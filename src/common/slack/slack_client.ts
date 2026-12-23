@@ -156,7 +156,7 @@ export interface PostReviewRequestMessageArgs {
 }
 
 // These types intentionally mirror DigestReviewer/DigestEntry/PrDigest in
-// src/lib/server/pr_digest.ts structurally, so src/common stays free of a $lib/server
+// src/lib/server/pr_digest.ts structurally, so src/common stays free of a #lib/server
 // dependency. Keep them in sync if the pr_digest shapes change.
 export interface DailyDigestReviewer {
   login: string;

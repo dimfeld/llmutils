@@ -6,11 +6,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 
-import { SessionManager } from '$lib/server/session_manager.js';
+import { SessionManager } from '#lib/server/session_manager.js';
 
 let currentManager: SessionManager;
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => currentManager,
 }));
 

@@ -1,5 +1,5 @@
-import { isProjectOnlyTab } from '$lib/utils/tab_navigation.js';
-import type { SessionData } from '$lib/types/session.js';
+import { isProjectOnlyTab } from '#lib/utils/tab_navigation.js';
+import type { SessionData } from '#lib/types/session.js';
 
 export interface NavItem {
   label: string;

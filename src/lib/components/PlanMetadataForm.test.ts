@@ -1,12 +1,12 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
+import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
 import PlanMetadataForm from './PlanMetadataForm.svelte';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
 
-vi.mock('$lib/remote/plan_picker.remote.js', () => ({
+vi.mock('#lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(async () => []),
 }));
 

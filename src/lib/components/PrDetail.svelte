@@ -5,10 +5,10 @@
   import ProofCurrencyStatus from './proof/ProofCurrencyStatus.svelte';
   import SessionChatButton from './SessionChatButton.svelte';
   import IssueLinkButtons from './IssueLinkButtons.svelte';
-  import { getLinkedPlanIssueLinks } from '$lib/utils/issue_links.js';
+  import { getLinkedPlanIssueLinks } from '#lib/utils/issue_links.js';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
-  import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
+  import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
   import {
     stateBadgeColor,
     stateLabel,
@@ -17,7 +17,7 @@
     labelStyle,
     reviewDecisionBadgeColor,
     reviewDecisionLabel,
-  } from '$lib/utils/pr_display.js';
+  } from '#lib/utils/pr_display.js';
   import PrCheckRunList from './PrCheckRunList.svelte';
   import PrReviewList from './PrReviewList.svelte';
   import PrReviewThreadList from './PrReviewThreadList.svelte';
@@ -31,15 +31,15 @@
     isChangesRequested,
     isPrApproved,
   } from '$common/github/review_requests.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import { refreshSinglePrStatus } from '$lib/remote/pr_status.remote.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import { refreshSinglePrStatus } from '#lib/remote/pr_status.remote.js';
   import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
-  import { getPrContent } from '$lib/remote/project_prs.remote.js';
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
-  import { hasRelevantPrUpdate } from '$lib/utils/pr_update_events.js';
+  import { getPrContent } from '#lib/remote/project_prs.remote.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
+  import { hasRelevantPrUpdate } from '#lib/utils/pr_update_events.js';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { isTypingTarget, shouldTogglePrDiff } from '$lib/utils/keyboard_shortcuts.js';
+  import { isTypingTarget, shouldTogglePrDiff } from '#lib/utils/keyboard_shortcuts.js';
   import {
     startPrAutoreview,
     startFixPrThreads,
@@ -47,18 +47,18 @@
     startPrRebase,
     startPrShell,
     startPrReviewGuide,
-  } from '$lib/remote/review_thread_actions.remote.js';
-  import { canFixCi } from '$lib/utils/ci_fix_eligibility.js';
-  import { prepareDraftPr } from '$lib/remote/pr_shepherd.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { hasFixableCiFailure, PR_DRAFT_PREPARATION_LABELS } from '$lib/utils/pr_shepherd.js';
-  import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
-  import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
+  } from '#lib/remote/review_thread_actions.remote.js';
+  import { canFixCi } from '#lib/utils/ci_fix_eligibility.js';
+  import { prepareDraftPr } from '#lib/remote/pr_shepherd.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { hasFixableCiFailure, PR_DRAFT_PREPARATION_LABELS } from '#lib/utils/pr_shepherd.js';
+  import { isPrRebaseEligible } from '#lib/utils/pr_rebase_eligibility.js';
+  import { getPrReviews } from '#lib/remote/pr_reviews.remote.js';
   import {
     getFixButtonState,
     getFixStartResultState,
-  } from '$lib/components/pr_fix_launch_state.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/components/pr_fix_launch_state.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { tryCanonicalizePrUrl } from '$common/github/identifier_urls.js';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import AppWindow from '@lucide/svelte/icons/app-window';
@@ -68,12 +68,12 @@
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import PrMergedBadge from './PrMergedBadge.svelte';
   import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
-  import type { PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
+  import type { PrReviewActionTarget } from '#lib/utils/pr_review_actions.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
-  import type { PrDetailTab } from '$lib/utils/pr_detail_tab.js';
-  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
-  import * as Popover from '$lib/components/ui/popover/index.js';
+  import type { PrDetailTab } from '#lib/utils/pr_detail_tab.js';
+  import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
   import Layers from '@lucide/svelte/icons/layers';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
@@ -118,7 +118,7 @@
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (!shouldTogglePrDiff(event, root) || isTypingTarget(event)) return;
     event.preventDefault();
-    void goto(tab === 'diff' ? '?' : '?tab=diff', { noScroll: true, keepFocus: true });
+    void goto(tab === 'diff' ? '?' : '?tab=diff', { reset: false });
   }
 
   interface ChainEntry {
@@ -896,8 +896,7 @@
       {#each [{ id: 'overview', label: 'Overview', href: '?' }, { id: 'diff', label: pr.status.changed_files != null ? `Diff (${pr.status.changed_files})` : 'Diff', href: '?tab=diff' }] as item (item.id)}
         <a
           href={item.href}
-          data-sveltekit-noscroll
-          data-sveltekit-keepfocus
+          data-sveltekit-reset="false"
           title={item.id === 'diff' ? 'Show or hide the diff (Alt+D)' : undefined}
           aria-current={tab === item.id ? 'page' : undefined}
           class="-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors {tab === item.id

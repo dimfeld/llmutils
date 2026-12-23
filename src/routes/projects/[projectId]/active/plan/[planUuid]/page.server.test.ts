@@ -15,7 +15,7 @@ const testContext = vi.hoisted(() => ({
   loadPrFixExecutorOptionsForProject: vi.fn(),
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => {
     if (!testContext.db) {
       throw new Error('Test database was not initialized');
@@ -24,7 +24,7 @@ vi.mock('$lib/server/init.js', () => ({
   },
 }));
 
-vi.mock('$lib/server/plans_browser.js', () => ({
+vi.mock('#lib/server/plans_browser.js', () => ({
   loadProofConfiguredForProject: testContext.loadProofConfiguredForProject,
   loadMediaHostConfiguredForProject: testContext.loadMediaHostConfiguredForProject,
   loadDevelopmentWorkflowForProject: testContext.loadDevelopmentWorkflowForProject,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { DisplayMessage, StructuredMessagePayload } from '$lib/types/session.js';
+import type { DisplayMessage, StructuredMessagePayload } from '#lib/types/session.js';
 import { filterSessionMessages, summarizeHiddenToolCalls } from './session_message_visibility.js';
 
 function toolMessage(toolName: string, type: 'llm_tool_use' | 'llm_tool_result'): DisplayMessage {

@@ -1,4 +1,4 @@
-import type { PlanDisplayStatus } from '$lib/server/db_queries.js';
+import type { PlanDisplayStatus } from '#lib/server/db_queries.js';
 
 export const STATUS_ORDER: PlanDisplayStatus[] = [
   'needs_attention',

@@ -1,4 +1,4 @@
-import type { CorrectOverview } from '$lib/remote/correct.remote.js';
+import type { CorrectOverview } from '#lib/remote/correct.remote.js';
 
 const EMPTY: CorrectOverview = {
   refreshIntervalDays: null,

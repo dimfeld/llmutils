@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ActivePrompt } from '$lib/types/session.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  import type { ActivePrompt } from '#lib/types/session.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { extractCommandAfterCd } from '$common/prefix_prompt_utils.js';
 
   let {

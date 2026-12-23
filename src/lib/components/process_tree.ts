@@ -2,7 +2,7 @@ import type {
   SessionProcessNode,
   SessionProcessState,
   SessionExecutorTerminationStatus,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 
 export interface ProcessTreeNode {
   process: SessionProcessNode;

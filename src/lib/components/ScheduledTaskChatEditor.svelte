@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { getTrunkChatOptions } from '$lib/remote/trunk_chat_actions.remote.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { getTrunkChatOptions } from '#lib/remote/trunk_chat_actions.remote.js';
   import {
     chatExecutorLabel,
     chatOptionKey,
     DEFAULT_CHAT_EXECUTOR_OPTIONS,
-  } from '$lib/utils/chat_executor_options.js';
+  } from '#lib/utils/chat_executor_options.js';
   import type { ProposalEditorProps } from './scheduled_task_proposal_editor.js';
   import ScheduledTaskProposalField from './ScheduledTaskProposalField.svelte';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { StructuredMessagePayload } from '$lib/types/session.js';
+  import type { StructuredMessagePayload } from '#lib/types/session.js';
 
   type ExecutionSummaryPayload = Extract<StructuredMessagePayload, { type: 'execution_summary' }>;
   type StepResult = ExecutionSummaryPayload['summary']['steps'][number];

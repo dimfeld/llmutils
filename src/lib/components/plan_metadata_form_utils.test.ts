@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { PlanPickerOption } from '$lib/server/plan_picker_queries.js';
+import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
 import {
   normalizePlanMetadataFormPayload,
   parsePlanMetadataTags,

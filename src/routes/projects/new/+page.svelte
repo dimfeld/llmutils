@@ -1,6 +1,6 @@
 <script lang="ts">
-  import NewProjectForm from '$lib/components/NewProjectForm.svelte';
-  import ProjectSidebar from '$lib/components/ProjectSidebar.svelte';
+  import NewProjectForm from '#lib/components/NewProjectForm.svelte';
+  import ProjectSidebar from '#lib/components/ProjectSidebar.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();

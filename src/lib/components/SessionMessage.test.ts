@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
-import type { DisplayMessage, StructuredMessagePayload } from '$lib/types/session.js';
+import type { DisplayMessage, StructuredMessagePayload } from '#lib/types/session.js';
 
 import SessionMessage from './SessionMessage.svelte';
 

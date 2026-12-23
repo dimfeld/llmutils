@@ -1,18 +1,18 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import type { PlanDisplayStatus, PlanListItem } from '$lib/server/db_queries.js';
-  import { STATUS_ORDER } from '$lib/utils/plan_status.js';
+  import type { PlanDisplayStatus, PlanListItem } from '#lib/server/db_queries.js';
+  import { STATUS_ORDER } from '#lib/utils/plan_status.js';
   import {
     isListNavEvent,
     getAdjacentItem,
     scrollListItemIntoView,
-  } from '$lib/utils/keyboard_nav.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/utils/keyboard_nav.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import FilterChips from './FilterChips.svelte';
   import PlanRow from './PlanRow.svelte';
   import { planMatchesSearch } from './plans_list_filter.js';
-  import { isSessionRunning } from '$lib/utils/session_status.js';
+  import { isSessionRunning } from '#lib/utils/session_status.js';
 
   let {
     plans,

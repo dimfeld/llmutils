@@ -4,8 +4,8 @@
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import { afterNavigate } from '$app/navigation';
   import type { Snippet } from 'svelte';
-  import { cn } from '$lib/utils.js';
-  import { isToggleItemListShortcut } from '$lib/utils/keyboard_shortcuts.js';
+  import { cn } from '#lib/utils.js';
+  import { isToggleItemListShortcut } from '#lib/utils/keyboard_shortcuts.js';
 
   let {
     label,

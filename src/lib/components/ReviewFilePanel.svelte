@@ -1,8 +1,8 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import Diff from '$lib/components/Diff.svelte';
-  import { buildWholeFileDiff, type ReviewFileEntry } from '$lib/utils/review_guide_files.js';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import Diff from '#lib/components/Diff.svelte';
+  import { buildWholeFileDiff, type ReviewFileEntry } from '#lib/utils/review_guide_files.js';
 
   interface Props {
     entry: ReviewFileEntry;

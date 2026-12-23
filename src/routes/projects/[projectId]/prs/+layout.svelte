@@ -2,15 +2,15 @@
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
-  import PrList from '$lib/components/PrList.svelte';
-  import CollapsibleItemSidebar from '$lib/components/CollapsibleItemSidebar.svelte';
+  import PrList from '#lib/components/PrList.svelte';
+  import CollapsibleItemSidebar from '#lib/components/CollapsibleItemSidebar.svelte';
   import {
     fullRefreshProjectPrs,
     getProjectPrs,
     refreshProjectPrs,
-  } from '$lib/remote/project_prs.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
+  } from '#lib/remote/project_prs.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { shouldRefreshProjectPrs } from '#lib/utils/pr_update_events.js';
   import type { LayoutProps } from './$types';
 
   let { children, data }: LayoutProps = $props();

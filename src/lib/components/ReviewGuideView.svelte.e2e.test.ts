@@ -5,18 +5,21 @@ import type { ReviewRow } from '$tim/db/review.js';
 
 // The view writes its position to the URL after a delay. Tests have no router, so the real function
 // throws when a test is still running at that time.
-vi.mock('$app/navigation', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$app/navigation')>()),
+// No `importOriginal` here: SvelteKit's client runtime imports this module again, which deadlocks.
+vi.mock('$app/navigation', () => ({
+  goto: vi.fn(),
   replaceState: vi.fn(),
+  refreshAll: vi.fn(),
+  afterNavigate: vi.fn(),
 }));
-vi.mock('$lib/components/Diff.svelte', async () => {
+vi.mock('#lib/components/Diff.svelte', async () => {
   const mod = await import('./__mocks__/DiffStub.svelte');
   return { default: mod.default };
 });
 
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import ReviewGuideView from './ReviewGuideView.svelte';
-import { REVIEW_GUIDE_VIRTUALIZATION_STORAGE_KEY } from '$lib/utils/review_guide_preferences.js';
+import { REVIEW_GUIDE_VIRTUALIZATION_STORAGE_KEY } from '#lib/utils/review_guide_preferences.js';
 
 const DIFF_STYLE_STORAGE_KEY = 'tim.reviewGuide.diffStyle';
 

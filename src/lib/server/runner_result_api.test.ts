@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { PlanServerFixture } from '$lib/test-utils/plan_server_fixture.js';
+import { PlanServerFixture } from '#lib/test-utils/plan_server_fixture.js';
 import {
   getJobByUuid,
   listRecentJobs,

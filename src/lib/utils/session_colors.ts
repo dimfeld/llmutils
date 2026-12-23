@@ -1,4 +1,4 @@
-import type { MessageCategory } from '$lib/types/session.js';
+import type { MessageCategory } from '#lib/types/session.js';
 import type { DisplayCategory } from './message_formatting.js';
 
 /** The text color of a transcript message. Every color must be readable in both themes. */

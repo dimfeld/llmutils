@@ -1,10 +1,10 @@
-import { renderWithTooltipProvider } from '$lib/test-utils/render_with_tooltip_provider.js';
+import { renderWithTooltipProvider } from '#lib/test-utils/render_with_tooltip_provider.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
-import { getPrContent } from '$lib/remote/project_prs.remote.js';
-import { getPrDiff } from '$lib/remote/pr_diff.remote.js';
-import { getPrReviews } from '$lib/remote/pr_reviews.remote.js';
+import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
+import { getPrContent } from '#lib/remote/project_prs.remote.js';
+import { getPrDiff } from '#lib/remote/pr_diff.remote.js';
+import { getPrReviews } from '#lib/remote/pr_reviews.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import PrDetail from './PrDetail.svelte';
 
@@ -23,9 +23,9 @@ const sessionManager = {
   ),
 };
 
-vi.mock('$lib/remote/project_prs.remote.js', async () => {
-  const actual = await vi.importActual<typeof import('$lib/remote/project_prs.remote.js')>(
-    '$lib/remote/project_prs.remote.js'
+vi.mock('#lib/remote/project_prs.remote.js', async () => {
+  const actual = await vi.importActual<typeof import('#lib/remote/project_prs.remote.js')>(
+    '#lib/remote/project_prs.remote.js'
   );
   return {
     ...actual,
@@ -33,16 +33,16 @@ vi.mock('$lib/remote/project_prs.remote.js', async () => {
   };
 });
 
-vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+vi.mock('#lib/remote/pr_diff.remote.js', () => ({
   getPrDiff: vi.fn(() => ({ current: undefined, error: undefined, loading: true })),
   setPrFileViewed: vi.fn(),
   openPrDraftReview: vi.fn(),
   getPrDraftReviews: vi.fn(() => ({ current: [], error: undefined, loading: false })),
 }));
 
-vi.mock('$lib/remote/pr_reviews.remote.js', async () => {
-  const actual = await vi.importActual<typeof import('$lib/remote/pr_reviews.remote.js')>(
-    '$lib/remote/pr_reviews.remote.js'
+vi.mock('#lib/remote/pr_reviews.remote.js', async () => {
+  const actual = await vi.importActual<typeof import('#lib/remote/pr_reviews.remote.js')>(
+    '#lib/remote/pr_reviews.remote.js'
   );
   return {
     ...actual,
@@ -50,16 +50,16 @@ vi.mock('$lib/remote/pr_reviews.remote.js', async () => {
   };
 });
 
-vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
   getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
   startPrDecide: vi.fn(),
 }));
 
-vi.mock('$lib/remote/review_thread_actions.remote.js', async () => {
+vi.mock('#lib/remote/review_thread_actions.remote.js', async () => {
   const actual = await vi.importActual<
-    typeof import('$lib/remote/review_thread_actions.remote.js')
-  >('$lib/remote/review_thread_actions.remote.js');
+    typeof import('#lib/remote/review_thread_actions.remote.js')
+  >('#lib/remote/review_thread_actions.remote.js');
   return {
     ...actual,
     startPrAutoreview: (...args: unknown[]) => mockStartPrAutoreview(...args),
@@ -69,7 +69,7 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', async () => {
   };
 });
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PlanAttentionItem } from '$lib/utils/dashboard_attention.js';
+  import type { PlanAttentionItem } from '#lib/utils/dashboard_attention.js';
   import PlanAttentionActions from './PlanAttentionActions.svelte';
 
   let {

@@ -2,8 +2,8 @@ import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod/v4';
 
-import { getServerContext } from '$lib/server/init.js';
-import { PROJECT_COLOR_PALETTE } from '$lib/stores/project.svelte.js';
+import { getServerContext } from '#lib/server/init.js';
+import { PROJECT_COLOR_PALETTE } from '#lib/stores/project.svelte.js';
 import { branchPrefixSchema } from '$tim/branch_prefix.js';
 import { autoRunSettingSchema } from '$tim/auto_run/settings.js';
 import { draftPreparationSettingSchema } from '$tim/draft_preparation/settings.js';

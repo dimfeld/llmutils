@@ -8,8 +8,8 @@ import {
   clearHostPolicy,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
-} from '$lib/server/host_policy.test-helpers.js';
-import { RunnerTestServer, waitUntil, type TestRunner } from '$lib/test-utils/runner_connection.js';
+} from '#lib/server/host_policy.test-helpers.js';
+import { RunnerTestServer, waitUntil, type TestRunner } from '#lib/test-utils/runner_connection.js';
 import { openDatabase } from '$tim/db/database.js';
 import { listRecentInboxItems } from '$tim/db/inbox_item.js';
 import { getOrCreateProject } from '$tim/db/project.js';

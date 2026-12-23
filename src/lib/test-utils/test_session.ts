@@ -1,4 +1,4 @@
-import type { SessionManager, SessionHost } from '$lib/server/session_manager.js';
+import type { SessionManager, SessionHost } from '#lib/server/session_manager.js';
 import type {
   HeadlessMessage,
   HeadlessServerMessage,

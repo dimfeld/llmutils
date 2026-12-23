@@ -1,4 +1,4 @@
-import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
+import type { PrDecisionsSummary, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
 import { SHEPHERD_BOT_FIX_COMMANDS } from '$tim/shepherd_bot/fix_commands.js';
 
 /** The text becomes a command-line argument, so it must stay far below the limits of the OS. */

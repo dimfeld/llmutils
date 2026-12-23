@@ -18,12 +18,12 @@
     sendBoardflowInboxReply,
     snoozeBoardflowInbox,
     type BoardflowInboxThreadView,
-  } from '$lib/remote/boardflow_inbox.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  } from '#lib/remote/boardflow_inbox.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
   import BoardflowPullRequestStatusBadges from './BoardflowPullRequestStatusBadges.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
   import SessionChatButton from './SessionChatButton.svelte';

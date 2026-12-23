@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ProjectSidebarVisibility } from '$lib/server/db_queries.js';
+  import type { ProjectSidebarVisibility } from '#lib/server/db_queries.js';
 
   let {
     value,

@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { openDatabase } from '$tim/db/database.js';
 import {
@@ -14,14 +14,14 @@ import {
 } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { RUNNER_CLOSE_CODES, RUNNER_PROTOCOL_VERSION } from '$tim/runner/protocol.js';
-import { hostState } from '$lib/server/hosts.js';
-import { RunnerHub } from '$lib/server/runner_hub.js';
-import { setRunnerHub } from '$lib/server/session_context.js';
+import { hostState } from '#lib/server/hosts.js';
+import { RunnerHub } from '#lib/server/runner_hub.js';
+import { setRunnerHub } from '#lib/server/session_context.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: currentConfig, db: currentDb }),
 }));
 

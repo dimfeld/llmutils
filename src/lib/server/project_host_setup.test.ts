@@ -4,8 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { createBareRepository, createCheckout } from '$lib/test-utils/git_remote.js';
-import { RunnerTestServer, waitUntil, type TestRunner } from '$lib/test-utils/runner_connection.js';
+import { createBareRepository, createCheckout } from '#lib/test-utils/git_remote.js';
+import { RunnerTestServer, waitUntil, type TestRunner } from '#lib/test-utils/runner_connection.js';
 import { openDatabase } from '$tim/db/database.js';
 import { deleteHost, revokeHost } from '$tim/db/host.js';
 import { getOrCreateProject, listProjects, type Project } from '$tim/db/project.js';

@@ -1,6 +1,6 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
-  import type { PlanPickerOption, PlanPickerRelation } from '$lib/server/plan_picker_queries.js';
+  import type { PlanPickerOption, PlanPickerRelation } from '#lib/server/plan_picker_queries.js';
   import { formatPlanPickerOption } from './plan_picker_utils.js';
   import PlanSearchCombobox from './PlanSearchCombobox.svelte';
 

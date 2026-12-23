@@ -5,9 +5,9 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { clearGitHubTokenCache } from '$common/github/token.js';
-import type { DraftPreparationRunner } from '$lib/server/draft_preparation.js';
-import { setDraftPreparationRunner } from '$lib/server/session_context.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import type { DraftPreparationRunner } from '#lib/server/draft_preparation.js';
+import { setDraftPreparationRunner } from '#lib/server/session_context.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import {
   getPrDraftPreparation,
@@ -27,7 +27,7 @@ const { refreshPrStatus, setPullRequestDraftState, shepherdPrsRefresh } = vi.hoi
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: { githubUsername: 'me' } as never,
     db: currentDb,
@@ -48,7 +48,7 @@ vi.mock('$common/github/pull_requests.js', async () => {
   return { ...actual, setPullRequestDraftState };
 });
 
-vi.mock('$lib/remote/project_prs.remote.js', () => ({
+vi.mock('#lib/remote/project_prs.remote.js', () => ({
   getShepherdPrs: () => ({ refresh: shepherdPrsRefresh }),
   getProjectPrs: () => ({ refresh: vi.fn() }),
 }));

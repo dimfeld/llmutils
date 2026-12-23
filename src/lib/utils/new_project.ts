@@ -1,5 +1,5 @@
-import type { NewProjectDetection } from '$lib/remote/projects.remote.js';
-import type { HostState, HostView } from '$lib/types/host.js';
+import type { NewProjectDetection } from '#lib/remote/projects.remote.js';
+import type { HostState, HostView } from '#lib/types/host.js';
 import type { HostPolicy } from '$tim/projects/host_policy.js';
 
 export type NewProjectSource = 'local' | 'git-url' | 'directory';

@@ -3,14 +3,14 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
-import { getServerContext } from '$lib/server/init.js';
-import { categorizePrUrls, parseJsonStringArray } from '$lib/server/db_queries.js';
+import { isLocalReturnPath } from '#lib/utils/local_return_path.js';
+import { getServerContext } from '#lib/server/init.js';
+import { categorizePrUrls, parseJsonStringArray } from '#lib/server/db_queries.js';
 import {
   loadPlanSchemaFromRow,
   writeSinglePlanMutationViaBatch,
-} from '$lib/server/plan_batch_write.js';
-import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
+} from '#lib/server/plan_batch_write.js';
+import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
 import {
   clearLaunchLock,
   clearPrLaunchLock,
@@ -18,7 +18,7 @@ import {
   isPrLaunching,
   setLaunchLock,
   setPrLaunchLock,
-} from '$lib/server/launch_lock.js';
+} from '#lib/server/launch_lock.js';
 import {
   spawnAutoreviewForPrProcess,
   spawnChatForPrProcess,
@@ -29,15 +29,15 @@ import {
   spawnPrFixProcess,
   spawnPrReviewGuideProcess,
   spawnShellForPrProcess,
-} from '$lib/server/plan_actions.js';
-import { getStackActivity } from '$lib/server/stack_sessions.js';
+} from '#lib/server/plan_actions.js';
+import { getStackActivity } from '#lib/server/stack_sessions.js';
 import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
-import { getSessionManager } from '$lib/server/session_context.js';
-import { launchPrTimCommand } from '$lib/server/pr_tim_launch.js';
+import { getSessionManager } from '#lib/server/session_context.js';
+import { launchPrTimCommand } from '#lib/server/pr_tim_launch.js';
 import { isChangesRequested } from '$common/github/review_requests.js';
-import { isCiFixEligibleForUsername } from '$lib/server/ci_fix_eligibility.js';
-import { loadIgnoredCheckPatterns } from '$lib/server/ci_ignored_checks.js';
-import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
+import { isCiFixEligibleForUsername } from '#lib/server/ci_fix_eligibility.js';
+import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
+import { isPrRebaseEligible } from '#lib/utils/pr_rebase_eligibility.js';
 import {
   createPullRequestReviewCommentReply,
   resolveReviewThread,

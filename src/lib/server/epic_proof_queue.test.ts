@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
 import { computePatchMap, runGit } from '$common/patch_identity.js';
-import type { EpicReadyForProof } from '$lib/utils/epic_proof.js';
+import type { EpicReadyForProof } from '#lib/utils/epic_proof.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan, type UpsertPlanInput } from '$tim/db/plan.js';

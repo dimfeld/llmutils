@@ -1,9 +1,9 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
-  import { getProofChanges } from '$lib/remote/proof_currency.remote.js';
-  import { buildReviewFileTree } from '$lib/utils/review_file_tree.js';
-  import { ReviewFileIndex } from '$lib/utils/review_guide_files.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getProofChanges } from '#lib/remote/proof_currency.remote.js';
+  import { buildReviewFileTree } from '#lib/utils/review_file_tree.js';
+  import { ReviewFileIndex } from '#lib/utils/review_guide_files.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import DiffStyleToggle from '../DiffStyleToggle.svelte';
   import ReviewGuideFilesView from '../ReviewGuideFilesView.svelte';
 

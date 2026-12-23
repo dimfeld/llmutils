@@ -4,17 +4,17 @@
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import { toast } from 'svelte-sonner';
 
-  import OptionRowButton from '$lib/components/OptionRowButton.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { Textarea } from '$lib/components/ui/textarea/index.js';
+  import OptionRowButton from '#lib/components/OptionRowButton.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { Textarea } from '#lib/components/ui/textarea/index.js';
   import {
     getSubmissionPartition,
     submitReviewToGitHub,
-  } from '$lib/remote/pr_review_submission.remote.js';
+  } from '#lib/remote/pr_review_submission.remote.js';
   import type { ReviewIssueRow } from '$tim/db/review.js';
-  import { getOptionShortcutNumber } from '$lib/utils/keyboard_shortcuts.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getOptionShortcutNumber } from '#lib/utils/keyboard_shortcuts.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   type SubmitEvent = 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES';
 

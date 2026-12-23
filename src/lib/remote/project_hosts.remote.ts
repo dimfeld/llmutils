@@ -2,17 +2,17 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   cloneOnHost,
   getProjectHostSetupDeps,
   ProjectHostSetupError,
   removeLocation,
   useExistingDirectory,
-} from '$lib/server/project_host_setup.js';
-import { listProjectHosts } from '$lib/server/project_hosts.js';
-import { getRunnerHub } from '$lib/server/session_context.js';
-import type { ProjectHosts, ProjectHostSetupResult } from '$lib/types/project_hosts.js';
+} from '#lib/server/project_host_setup.js';
+import { listProjectHosts } from '#lib/server/project_hosts.js';
+import { getRunnerHub } from '#lib/server/session_context.js';
+import type { ProjectHosts, ProjectHostSetupResult } from '#lib/types/project_hosts.js';
 import { getProjectById } from '$tim/db/project.js';
 
 import { getChatLaunchOptions } from './chat_launch.remote.js';

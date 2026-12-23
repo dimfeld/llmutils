@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import type { getBoardflowLists } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import type { getBoardflowLists } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   /** Tells the user why the lists of projects and people are not available. */
   let { lists }: { lists: ReturnType<typeof getBoardflowLists> } = $props();

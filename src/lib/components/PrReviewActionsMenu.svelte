@@ -3,21 +3,21 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
   import { toast } from 'svelte-sonner';
-  import * as Command from '$lib/components/ui/command/index.js';
-  import * as Popover from '$lib/components/ui/popover/index.js';
-  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+  import * as Command from '#lib/components/ui/command/index.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import {
     getAssignableReviewersForRepo,
     getRecentReviewersForRepo,
     togglePrDraftStatus,
-  } from '$lib/remote/pr_status.remote.js';
-  import { getProjectPrs } from '$lib/remote/project_prs.remote.js';
+  } from '#lib/remote/pr_status.remote.js';
+  import { getProjectPrs } from '#lib/remote/project_prs.remote.js';
   import { REVIEW_LABEL_NAME } from '$common/github/review_command.js';
-  import { buildReviewerCandidates } from '$lib/utils/reviewer_candidates.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { buildReviewerCandidates } from '#lib/utils/reviewer_candidates.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { normalizeGitHubUsername } from '$common/github/username.js';
-  import { planPrReviewActions, type PrReviewActionTarget } from '$lib/utils/pr_review_actions.js';
-  import { runPrReviewActionsInBackground } from '$lib/utils/run_pr_review_actions.js';
+  import { planPrReviewActions, type PrReviewActionTarget } from '#lib/utils/pr_review_actions.js';
+  import { runPrReviewActionsInBackground } from '#lib/utils/run_pr_review_actions.js';
 
   let {
     target,

@@ -2,7 +2,7 @@ import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   ArtifactNotFoundError,
   hardDeleteArtifact as hardDeleteArtifactService,

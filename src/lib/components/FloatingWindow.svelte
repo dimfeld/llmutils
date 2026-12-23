@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { getFloatingWindowShortcut } from '$lib/utils/keyboard_shortcuts.js';
+  import { getFloatingWindowShortcut } from '#lib/utils/keyboard_shortcuts.js';
 
   let {
     title,

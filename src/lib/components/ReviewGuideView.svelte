@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll, replaceState } from '$app/navigation';
+  import { refreshAll, replaceState } from '$app/navigation';
   import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
@@ -13,47 +13,47 @@
     convertQuestionToComment,
     setReviewGuideItemViewed,
     toggleReviewIssueResolved,
-  } from '$lib/remote/pr_reviews.remote.js';
-  import DiffStyleToggle from '$lib/components/DiffStyleToggle.svelte';
-  import ReviewFileTree from '$lib/components/ReviewFileTree.svelte';
-  import ReviewFilePanel from '$lib/components/ReviewFilePanel.svelte';
-  import ReviewGuideFilesView from '$lib/components/ReviewGuideFilesView.svelte';
-  import { buildReviewFileTree } from '$lib/utils/review_file_tree.js';
+  } from '#lib/remote/pr_reviews.remote.js';
+  import DiffStyleToggle from '#lib/components/DiffStyleToggle.svelte';
+  import ReviewFileTree from '#lib/components/ReviewFileTree.svelte';
+  import ReviewFilePanel from '#lib/components/ReviewFilePanel.svelte';
+  import ReviewGuideFilesView from '#lib/components/ReviewGuideFilesView.svelte';
+  import { buildReviewFileTree } from '#lib/utils/review_file_tree.js';
   import {
     ANNOTATION_KIND_ORDER,
     ANNOTATION_KIND_STYLES,
     noteKind,
-  } from '$lib/utils/annotation_kinds.js';
+  } from '#lib/utils/annotation_kinds.js';
   import {
     buildExcerptDiff,
     buildExpandableGuideDiff,
     computeGuideCoverage,
     lineStats,
     ReviewFileIndex,
-  } from '$lib/utils/review_guide_files.js';
+  } from '#lib/utils/review_guide_files.js';
   import type { ReviewFileRow, ReviewViewedItemRow } from '$tim/db/review_file.js';
   import {
     addReviewIssueToPlanTask,
     deleteReviewIssue,
-  } from '$lib/remote/review_issue_actions.remote.js';
-  import { updateReviewIssueFields } from '$lib/remote/pr_review_submission.remote.js';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import MarkdownContent, { type DiffOverrides } from '$lib/components/MarkdownContent.svelte';
-  import PrReviewThreadList from '$lib/components/PrReviewThreadList.svelte';
+  } from '#lib/remote/review_issue_actions.remote.js';
+  import { updateReviewIssueFields } from '#lib/remote/pr_review_submission.remote.js';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import MarkdownContent, { type DiffOverrides } from '#lib/components/MarkdownContent.svelte';
+  import PrReviewThreadList from '#lib/components/PrReviewThreadList.svelte';
   import {
     computeReviewGuideDiffOverrideFlags,
     readReviewGuideLocation,
     writeReviewGuideLocation,
     type ReviewGuideLocation,
-  } from '$lib/components/review_guide_view_utils.js';
+  } from '#lib/components/review_guide_view_utils.js';
   import {
     parseMarkdownWithDiffsAndToc,
     type MarkdownSegment,
     type SectionPriority,
     type TocEntry,
-  } from '$lib/utils/markdown_parser.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
+  } from '#lib/utils/markdown_parser.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import { Splitpanes, Pane } from 'svelte-splitpanes';
   import type {
     ReviewRow,
@@ -76,15 +76,15 @@
   import NewReviewIssueModal from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/NewReviewIssueModal.svelte';
   import SubmitReviewDialog from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/SubmitReviewDialog.svelte';
   import { normalizeGutterRange } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/new_issue_modal_utils.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import SessionChatButton, { type ChatTarget } from '$lib/components/SessionChatButton.svelte';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import SessionChatButton, { type ChatTarget } from '#lib/components/SessionChatButton.svelte';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import {
     highlightAnnotationNode,
     type AnnotationHighlightHandle,
   } from '../../routes/projects/[projectId]/prs/[prNumber]/reviews/[reviewId]/annotation_highlight.js';
-  import { getReviewGuideAnnotationId, getReviewGuideDiffId } from '$lib/utils/review_diff_ids.js';
-  import { readReviewGuideVirtualizationPreference } from '$lib/utils/review_guide_preferences.js';
+  import { getReviewGuideAnnotationId, getReviewGuideDiffId } from '#lib/utils/review_diff_ids.js';
+  import { readReviewGuideVirtualizationPreference } from '#lib/utils/review_guide_preferences.js';
   import {
     createSaveEditHandler,
     createAnnotationClickHandler,
@@ -143,7 +143,7 @@
 
   // Local state for optimistic issue updates. $derived is writable in Svelte 5,
   // so optimistic mutations work directly and the list auto-refreshes when
-  // input updates (e.g. after invalidateAll).
+  // input updates (e.g. after refreshAll).
   let issues = $derived(issuesInput.map((i) => ({ ...i })));
 
   let submissions = $derived<PrReviewSubmissionRow[]>(submissionsInput);
@@ -173,7 +173,7 @@
   }
 
   async function handleSubmitted() {
-    await invalidateAll();
+    await refreshAll();
   }
 
   let togglingIssueIds = $state(new Set<number>());
@@ -1012,7 +1012,9 @@
     urlSyncTimer = undefined;
     if (!urlSyncEnabled || window.location.pathname !== mountedPathname) return;
     const href = writeReviewGuideLocation(window.location.href, currentGuideLocation());
-    if (href !== window.location.href) replaceState(href, {});
+    // Keep the deprecated `replaceState`: a shallow `goto` discards the result of a
+    // `refreshAll()` or navigation that is in progress.
+    if (href !== window.location.href) void replaceState(href, {});
   }
 
   $effect(() => {
@@ -1108,7 +1110,7 @@
         row.id === issue.id ? { ...row, resolved: previousResolvedValue } : row
       );
       issueActionError = extractRemoteErrorMessage(err);
-      await invalidateAll();
+      await refreshAll();
     } finally {
       clearIssueActioning(issue.id);
     }
@@ -1160,7 +1162,7 @@
         toast.success('Added review issue to plan as a follow-up item');
       },
       afterSuccess: async () => {
-        await invalidateAll();
+        await refreshAll();
       },
     });
   }

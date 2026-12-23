@@ -1,4 +1,4 @@
-import type { DisplayMessage, DisplayMessageBody } from '$lib/types/session.js';
+import type { DisplayMessage, DisplayMessageBody } from '#lib/types/session.js';
 
 /**
  * The transcript view derives some messages on every update (merged output runs and

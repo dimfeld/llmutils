@@ -8,11 +8,11 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as never, db: currentDb }),
 }));
 
-import { getIssueTrackerStatus } from '$lib/server/issue_import.js';
+import { getIssueTrackerStatus } from '#lib/server/issue_import.js';
 import { load as loadActiveLayout } from './active/+layout.server.js';
 import { load as loadActivePr } from './active/pr/[prNumber]/+page.server.js';
 import { load as loadCorrections } from './corrections/+page.server.js';

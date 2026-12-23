@@ -1,14 +1,14 @@
 import { render } from 'svelte/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 
 const sessionManager = {
   dismissSession: vi.fn(),
   hasSessionAttention: vi.fn(),
 };
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
@@ -16,7 +16,7 @@ const { getPlanOpenFollowUpCount } = vi.hoisted(() => ({
   getPlanOpenFollowUpCount: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({
   getPlanOpenFollowUpCount: (...args: unknown[]) => getPlanOpenFollowUpCount(...args),
 }));
 

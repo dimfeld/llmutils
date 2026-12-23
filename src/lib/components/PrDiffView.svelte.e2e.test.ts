@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import '../../routes/layout.css';
-import type { PrDiff } from '$lib/remote/pr_diff.remote.js';
+import type { PrDiff } from '#lib/remote/pr_diff.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import type { ReviewIssueRow } from '$tim/db/review.js';
 
@@ -15,21 +15,21 @@ const mocks = vi.hoisted(() => ({
   submitReviewToGitHub: vi.fn(),
   deleteReviewIssue: vi.fn(),
 }));
-vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+vi.mock('#lib/remote/pr_diff.remote.js', () => ({
   setPrFileViewed: mocks.setPrFileViewed,
   openPrDraftReview: mocks.openPrDraftReview,
   getPrDiff: vi.fn(),
 }));
-vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+vi.mock('#lib/remote/pr_review_submission.remote.js', () => ({
   createReviewIssue: mocks.createReviewIssue,
   updateReviewIssueFields: mocks.updateReviewIssueFields,
   getSubmissionPartition: mocks.getSubmissionPartition,
   submitReviewToGitHub: mocks.submitReviewToGitHub,
 }));
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({
   deleteReviewIssue: mocks.deleteReviewIssue,
 }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   convertThreadToTask: vi.fn(),
   replyToThread: vi.fn(),
   resolveThread: vi.fn(),
@@ -39,7 +39,7 @@ vi.mock('svelte-sonner', () => ({
 }));
 
 import { toast } from 'svelte-sonner';
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import PrDiffView from './PrDiffView.svelte';
 
 function makeThread(

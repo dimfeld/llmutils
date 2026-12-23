@@ -13,7 +13,7 @@ import { upsertPlanInTransaction } from '$tim/db/plan.js';
 let currentDb: Database;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig,
     db: currentDb,

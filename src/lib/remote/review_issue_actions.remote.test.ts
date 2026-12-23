@@ -12,13 +12,13 @@ import { linkPlanToPr, upsertPrStatus } from '$tim/db/pr_status.js';
 import { createTaskFromIssue } from '$tim/commands/review.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig,
     db: currentDb,

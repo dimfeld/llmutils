@@ -1,14 +1,14 @@
 <script lang="ts">
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { setUpProjectOnHost } from '$lib/remote/project_hosts.remote.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { setUpProjectOnHost } from '#lib/remote/project_hosts.remote.js';
   import type {
     ProjectHostLocationView,
     ProjectHostSetupResult,
-  } from '$lib/types/project_hosts.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/types/project_hosts.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ProjectKind } from '$tim/db/project.js';
   import DirectoryInput from './DirectoryInput.svelte';
 

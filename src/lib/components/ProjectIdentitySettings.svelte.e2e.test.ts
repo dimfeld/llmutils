@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import { goto, invalidateAll } from '$app/navigation';
+import { goto, refreshAll } from '$app/navigation';
 import {
   adoptProject,
   archiveProject,
@@ -11,11 +11,11 @@ import {
   unarchiveProject,
   updateProjectMetadata,
   type WebProjectDeleteSummary,
-} from '$lib/remote/projects.remote.js';
+} from '#lib/remote/projects.remote.js';
 import ProjectIdentitySettings, { type ProjectIdentity } from './ProjectIdentitySettings.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidateAll: vi.fn() }));
-vi.mock('$lib/remote/projects.remote.js', () => ({
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn() }));
+vi.mock('#lib/remote/projects.remote.js', () => ({
   updateProjectMetadata: vi.fn(),
   archiveProject: vi.fn(),
   unarchiveProject: vi.fn(),
@@ -91,7 +91,7 @@ describe('ProjectIdentitySettings', () => {
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
     await vi.waitFor(() =>
-      expect(goto).toHaveBeenCalledWith('/projects/all/sessions', { invalidateAll: true })
+      expect(goto).toHaveBeenCalledWith('/projects/all/sessions', { refreshAll: true })
     );
     expect(deleteProject).toHaveBeenCalledWith({ projectId: 7 });
   });
@@ -110,7 +110,7 @@ describe('ProjectIdentitySettings', () => {
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('Project name "Notes" is already in use by project 3.');
-    expect(invalidateAll).not.toHaveBeenCalled();
+    expect(refreshAll).not.toHaveBeenCalled();
   });
 
   test('a description save sends only the description and reloads', async () => {
@@ -121,7 +121,7 @@ describe('ProjectIdentitySettings', () => {
     await page.getByRole('button', { name: 'Save Name and Description' }).click();
 
     expect(updateProjectMetadata).toHaveBeenCalledWith({ projectId: 7, description: 'The app' });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalled());
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalled());
   });
 
   test('shows Archive, Unarchive, and Adopt for the project state', async () => {
@@ -133,7 +133,7 @@ describe('ProjectIdentitySettings', () => {
     expect(page.getByRole('button', { name: 'Adopt' }).elements()).toHaveLength(0);
     await page.getByRole('button', { name: 'Archive' }).click();
     expect(archiveProject).toHaveBeenCalledWith({ projectId: 7 });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalledTimes(1));
 
     await rerender({
       project: project({ origin: 'discovered', archivedAt: '2026-12-01T00:00:00.000Z' }),

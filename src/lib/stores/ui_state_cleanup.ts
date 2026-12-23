@@ -1,4 +1,4 @@
-import type { SessionClientEventMap, SessionClientEventName } from '$lib/types/session.js';
+import type { SessionClientEventMap, SessionClientEventName } from '#lib/types/session.js';
 import type { UIStateStore } from './ui_state.svelte.js';
 
 interface SessionEventSource {

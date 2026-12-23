@@ -1,4 +1,4 @@
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadMediaHostConfiguredForProject,
   loadChatExecutorOptionsForProject,
@@ -6,7 +6,7 @@ import {
   loadPrFixExecutorOptionsForProject,
   loadDevelopmentWorkflowForProject,
   loadProofConfiguredForProject,
-} from '$lib/server/plans_browser.js';
+} from '#lib/server/plans_browser.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import type { PageServerLoad } from './$types';
 

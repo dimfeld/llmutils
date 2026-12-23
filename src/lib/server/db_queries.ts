@@ -20,7 +20,7 @@ import {
 import {
   withRequiredCheckRollupStates,
   type PrStatusDetailWithRequiredChecks,
-} from '$lib/server/required_check_rollup.js';
+} from '#lib/server/required_check_rollup.js';
 import {
   cleanStaleLocks,
   getActiveWorkspacesForPlan,

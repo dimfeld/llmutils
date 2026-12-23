@@ -1,16 +1,16 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { toast } from 'svelte-sonner';
-  import * as Command from '$lib/components/ui/command/index.js';
-  import { projectUrl } from '$lib/stores/project.svelte.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { searchCommandBar } from '$lib/remote/command_bar_search.remote.js';
+  import * as Command from '#lib/components/ui/command/index.js';
+  import { projectUrl } from '#lib/stores/project.svelte.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { searchCommandBar } from '#lib/remote/command_bar_search.remote.js';
   import {
     formatStatus,
     detectImportIdentifierFromClipboard,
     getNavigationItems,
     filterSessions,
-  } from '$lib/components/command_bar_utils.js';
+  } from '#lib/components/command_bar_utils.js';
 
   let {
     open = $bindable(false),

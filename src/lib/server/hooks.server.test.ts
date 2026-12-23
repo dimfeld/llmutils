@@ -31,14 +31,14 @@ describe('hooks.server init', () => {
 
   beforeEach(async () => {
     vi.resetModules();
-    vi.doMock('$lib/server/auto_run.js', () => ({
+    vi.doMock('#lib/server/auto_run.js', () => ({
       AutoRunScheduler: class {
         start(): void {}
         stop(): void {}
       },
     }));
     // The tests use a fake DB, and the real node ID would be written to the global config.
-    vi.doMock('$lib/server/runner_hub.js', () => ({
+    vi.doMock('#lib/server/runner_hub.js', () => ({
       RunnerHub: class {
         start(): void {}
         stop(): void {}
@@ -107,16 +107,16 @@ describe('hooks.server init', () => {
     vi.resetModules();
     vi.clearAllMocks();
     for (const db of databases.splice(0)) db.close(false);
-    vi.doUnmock('$lib/server/init.js');
-    vi.doUnmock('$lib/server/auto_run.js');
-    vi.doUnmock('$lib/server/runner_hub.js');
+    vi.doUnmock('#lib/server/init.js');
+    vi.doUnmock('#lib/server/auto_run.js');
+    vi.doUnmock('#lib/server/runner_hub.js');
     vi.doUnmock('$tim/sync/config.js');
-    vi.doUnmock('$lib/server/daily_digest.js');
-    vi.doUnmock('$lib/server/session_discovery.js');
-    vi.doUnmock('$lib/server/slack_notifier.js');
+    vi.doUnmock('#lib/server/daily_digest.js');
+    vi.doUnmock('#lib/server/session_discovery.js');
+    vi.doUnmock('#lib/server/slack_notifier.js');
     vi.doUnmock('$tim/sync/retention.js');
-    vi.doUnmock('$lib/server/webhook_poller.js');
-    vi.doUnmock('$lib/server/ws_server.js');
+    vi.doUnmock('#lib/server/webhook_poller.js');
+    vi.doUnmock('#lib/server/ws_server.js');
   });
 
   test('init creates the session manager and starts the websocket server once', async () => {
@@ -126,8 +126,8 @@ describe('hooks.server init', () => {
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
@@ -174,8 +174,8 @@ describe('hooks.server init', () => {
     const serverHandle = { port: 8123, stop: vi.fn() };
     const startWebSocketServer = vi.fn().mockReturnValue(serverHandle);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/daily_digest.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/daily_digest.js', async () => {
       const actual = await vi.importActual<typeof import('./daily_digest.js')>('./daily_digest.js');
       return {
         ...actual,
@@ -183,7 +183,7 @@ describe('hooks.server init', () => {
         startDailyDigestScheduler,
       };
     });
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
@@ -207,8 +207,8 @@ describe('hooks.server init', () => {
     const onSpy = vi.spyOn(process, 'on');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => ({
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => ({
       ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
       startWebSocketServer: vi.fn().mockReturnValue({ port: 8123, stop: vi.fn() }),
     }));
@@ -247,8 +247,8 @@ describe('hooks.server init', () => {
     const onSpy = vi.spyOn(process, 'on');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => ({
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => ({
       ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
       startWebSocketServer: vi.fn().mockReturnValue({ port: 8123, stop: vi.fn() }),
     }));
@@ -284,8 +284,8 @@ describe('hooks.server init', () => {
   test('init stops and removes the scheduled task runner when startup fails', async () => {
     const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
     const getServerContext = vi.fn().mockResolvedValue({ config, db: createDb() });
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => ({
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => ({
       ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
       startWebSocketServer: vi.fn(() => {
         throw new Error('port in use');
@@ -307,8 +307,8 @@ describe('hooks.server init', () => {
     const failure = new Error('boom');
     const getServerContext = vi.fn().mockRejectedValue(failure);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return actual;
     });
@@ -331,8 +331,8 @@ describe('hooks.server init', () => {
     const offSpy = vi.spyOn(process, 'off');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
@@ -381,14 +381,14 @@ describe('hooks.server init', () => {
       stop: vi.fn(),
     };
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
     class FailingSessionDiscoveryClient {
       constructor() {
         return failingDiscoveryClient;
       }
     }
 
-    vi.doMock('$lib/server/session_discovery.js', () => ({
+    vi.doMock('#lib/server/session_discovery.js', () => ({
       SessionDiscoveryClient: FailingSessionDiscoveryClient,
     }));
 
@@ -419,15 +419,15 @@ describe('hooks.server init', () => {
     const startWebhookPoller = vi.fn().mockReturnValue(pollerHandle);
     const isWebhookPollingEnabled = vi.fn().mockReturnValue(true);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
         startWebSocketServer,
       };
     });
-    vi.doMock('$lib/server/webhook_poller.js', () => ({
+    vi.doMock('#lib/server/webhook_poller.js', () => ({
       isWebhookPollingEnabled,
       startWebhookPoller,
     }));
@@ -459,15 +459,15 @@ describe('hooks.server init', () => {
     const onSpy = vi.spyOn(process, 'on');
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
         startWebSocketServer,
       };
     });
-    vi.doMock('$lib/server/webhook_poller.js', () => ({
+    vi.doMock('#lib/server/webhook_poller.js', () => ({
       isWebhookPollingEnabled,
       startWebhookPoller,
     }));
@@ -499,8 +499,8 @@ describe('hooks.server init', () => {
       stop: vi.fn(),
     };
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/ws_server.js', async () => {
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/ws_server.js', async () => {
       const actual = await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js');
       return {
         ...actual,
@@ -513,10 +513,10 @@ describe('hooks.server init', () => {
       }
     }
 
-    vi.doMock('$lib/server/session_discovery.js', () => ({
+    vi.doMock('#lib/server/session_discovery.js', () => ({
       SessionDiscoveryClient: FailingSessionDiscoveryClient,
     }));
-    vi.doMock('$lib/server/webhook_poller.js', () => ({
+    vi.doMock('#lib/server/webhook_poller.js', () => ({
       isWebhookPollingEnabled,
       startWebhookPoller,
     }));
@@ -536,8 +536,8 @@ describe('hooks.server init', () => {
     const startWebhookPoller = vi.fn();
     const getServerContext = vi.fn().mockResolvedValue({ config: {}, db: createDb() });
 
-    vi.doMock('$lib/server/init.js', () => ({ getServerContext }));
-    vi.doMock('$lib/server/webhook_poller.js', () => ({
+    vi.doMock('#lib/server/init.js', () => ({ getServerContext }));
+    vi.doMock('#lib/server/webhook_poller.js', () => ({
       isWebhookPollingEnabled,
       startWebhookPoller,
     }));
@@ -580,10 +580,10 @@ describe('hooks.server init', () => {
     function mockServer(db: Database, startWebSocketServer: () => unknown): void {
       // The config has no sync section.
       const config = { headless: { url: 'ws://localhost:8123/tim-agent' } };
-      vi.doMock('$lib/server/init.js', () => ({
+      vi.doMock('#lib/server/init.js', () => ({
         getServerContext: vi.fn().mockResolvedValue({ config, db }),
       }));
-      vi.doMock('$lib/server/ws_server.js', async () => ({
+      vi.doMock('#lib/server/ws_server.js', async () => ({
         ...(await vi.importActual<typeof import('./ws_server.js')>('./ws_server.js')),
         startWebSocketServer,
       }));
@@ -653,19 +653,19 @@ describe('hooks.server init', () => {
     const onSpy = vi.spyOn(process, 'on');
     vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
 
-    vi.doMock('$lib/server/init.js', () => ({
+    vi.doMock('#lib/server/init.js', () => ({
       getServerContext: vi.fn().mockResolvedValue({ config, db }),
     }));
-    vi.doMock('$lib/server/slack_notifier.js', () => ({
+    vi.doMock('#lib/server/slack_notifier.js', () => ({
       shouldStartSlackNotifier: () => true,
       startSlackNotifier: () => slackNotifier,
     }));
-    vi.doMock('$lib/server/daily_digest.js', () => ({
+    vi.doMock('#lib/server/daily_digest.js', () => ({
       shouldStartDailyDigest: () => true,
       startDailyDigestScheduler: () => digestScheduler,
       updateDailyDigestMessagesForPrUrls: vi.fn(),
     }));
-    vi.doMock('$lib/server/ws_server.js', () => ({ startWebSocketServer }));
+    vi.doMock('#lib/server/ws_server.js', () => ({ startWebSocketServer }));
 
     const sessionContext = await import('./session_context.js');
     sessionContext.setSessionManager(createFakeManager());
@@ -700,5 +700,33 @@ describe('hooks.server init', () => {
     }
     expect(slackNotifier.stop).toHaveBeenCalledOnce();
     expect(digestScheduler.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('hooks.server handleError', () => {
+  test('logs unexpected errors and framework errors, but not expected ones', async () => {
+    const { handleError } = await import('../../hooks.server.js');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const url = new URL('http://localhost/missing?token=secret');
+    const event = { request: new Request(url), url } as Parameters<typeof handleError>[0]['event'];
+    const failure = new Error('boom');
+    const notFound = { status: 404, message: 'Not Found' };
+
+    try {
+      // Returning nothing keeps SvelteKit's default status and message.
+      expect(handleError({ kind: 'unknown', error: failure, event })).toBeUndefined();
+      handleError({ kind: 'framework', error: notFound, event });
+      handleError({ kind: 'app', error: { status: 409, message: 'Conflict' }, event });
+      handleError({
+        kind: 'validation',
+        error: { status: 400, message: 'Bad Request' },
+        issues: [],
+        event,
+      });
+
+      expect(consoleError.mock.calls).toEqual([[failure], ['GET /missing', notFound]]);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

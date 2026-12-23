@@ -11,7 +11,7 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/remote/issue_import.remote.js', () => ({
+vi.mock('#lib/remote/issue_import.remote.js', () => ({
   fetchIssueForImport: vi.fn(),
   importIssue: vi.fn(),
 }));

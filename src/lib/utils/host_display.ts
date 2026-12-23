@@ -1,4 +1,4 @@
-import type { HostState } from '$lib/types/host.js';
+import type { HostState } from '#lib/types/host.js';
 
 export const HOST_STATE_LABELS: Record<HostState, string> = {
   online: 'Online',

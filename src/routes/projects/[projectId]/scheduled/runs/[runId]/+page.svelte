@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import MarkdownContent from '$lib/components/MarkdownContent.svelte';
-  import ScheduledTaskDataView from '$lib/components/ScheduledTaskDataView.svelte';
-  import ScheduledTaskProposalCard from '$lib/components/ScheduledTaskProposalCard.svelte';
-  import ScheduledTaskResultCommand from '$lib/components/ScheduledTaskResultCommand.svelte';
-  import ScheduledTaskRunStatus from '$lib/components/ScheduledTaskRunStatus.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { getScheduledTaskRunDetail } from '$lib/remote/scheduled_tasks.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { formatTime } from '$lib/utils/scheduled_task_display.js';
+  import MarkdownContent from '#lib/components/MarkdownContent.svelte';
+  import ScheduledTaskDataView from '#lib/components/ScheduledTaskDataView.svelte';
+  import ScheduledTaskProposalCard from '#lib/components/ScheduledTaskProposalCard.svelte';
+  import ScheduledTaskResultCommand from '#lib/components/ScheduledTaskResultCommand.svelte';
+  import ScheduledTaskRunStatus from '#lib/components/ScheduledTaskRunStatus.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { getScheduledTaskRunDetail } from '#lib/remote/scheduled_tasks.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { formatTime } from '#lib/utils/scheduled_task_display.js';
   import { getScheduledTaskRunPath } from '$tim/scheduled_tasks/run_path.js';
   import type { PageProps } from './$types';
 

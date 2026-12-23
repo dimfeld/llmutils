@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
-import { redirectIfDirectoryProject } from '$lib/server/directory_project.js';
-import { getServerContext } from '$lib/server/init.js';
-import { loadChatExecutorOptionsForProject } from '$lib/server/plans_browser.js';
+import { redirectIfDirectoryProject } from '#lib/server/directory_project.js';
+import { getServerContext } from '#lib/server/init.js';
+import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { PageServerLoad } from './$types';
 

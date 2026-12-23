@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { DisplayMessage } from '$lib/types/session.js';
+import type { DisplayMessage } from '#lib/types/session.js';
 import { mergeConsecutiveOutputMessages } from './merge_output_messages.js';
 import { reuseUnchangedMessages } from './stable_display_messages.js';
 

@@ -3,7 +3,7 @@
   import Copy from '@lucide/svelte/icons/copy';
   import { mergeProps } from 'bits-ui';
   import type { HTMLButtonAttributes } from 'svelte/elements';
-  import * as Tooltip from '$lib/components/ui/tooltip/index.js';
+  import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 
   type CopyState = 'idle' | 'copied' | 'failed';
   type CopyMode = 'icon' | 'text' | 'text-with-icon' | 'icon-with-text';

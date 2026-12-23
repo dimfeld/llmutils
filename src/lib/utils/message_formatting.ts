@@ -2,7 +2,7 @@ import type {
   DisplayMessageBody,
   KeyValuePairEntry,
   StructuredMessagePayload,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 import { summarizeToolResultWithImages } from '$common/tool_result_images.js';
 
 const MAX_CACHED_TIMESTAMPS = 20_000;

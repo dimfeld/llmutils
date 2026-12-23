@@ -1,11 +1,11 @@
 import { onMount } from 'svelte';
 import { goto } from '$app/navigation';
-import { startPrDecide } from '$lib/remote/pr_decisions.remote.js';
-import type { PrDecisionsSummary, StackDecisionsSummary } from '$lib/server/pr_decisions.js';
-import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-import type { SessionData } from '$lib/types/session.js';
-import { findActiveStackSession, getDecideScope } from '$lib/utils/pr_decide_target.js';
-import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+import { startPrDecide } from '#lib/remote/pr_decisions.remote.js';
+import type { PrDecisionsSummary, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
+import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+import type { SessionData } from '#lib/types/session.js';
+import { findActiveStackSession, getDecideScope } from '#lib/utils/pr_decide_target.js';
+import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 import { numberDecisions } from '$tim/shepherd_bot/decision_numbers.js';
 
 /** After this time without a session, the user can try again. */

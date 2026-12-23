@@ -1,4 +1,4 @@
-import type { SessionStatus } from '$lib/types/session.js';
+import type { SessionStatus } from '#lib/types/session.js';
 
 /**
  * True for sessions that may still run: active sessions, and sessions whose remote host is

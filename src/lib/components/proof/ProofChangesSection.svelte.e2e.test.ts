@@ -2,16 +2,16 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { ProofChanges } from '$lib/server/proof_currency.js';
+import type { ProofChanges } from '#lib/server/proof_currency.js';
 
 const mocks = vi.hoisted(() => ({ getProofChanges: vi.fn() }));
 
-vi.mock('$lib/remote/proof_currency.remote.js', () => ({
+vi.mock('#lib/remote/proof_currency.remote.js', () => ({
   getProofStatus: vi.fn(),
   getProofChanges: mocks.getProofChanges,
 }));
 
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import ProofChangesSection from './ProofChangesSection.svelte';
 
 const PATCH = `diff --git a/src/a.ts b/src/a.ts

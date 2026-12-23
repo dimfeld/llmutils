@@ -1,6 +1,6 @@
 <script lang="ts">
   import GitMerge from '@lucide/svelte/icons/git-merge';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
 
   let { mergedAt, compact = false }: { mergedAt: string; compact?: boolean } = $props();
 

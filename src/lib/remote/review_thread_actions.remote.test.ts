@@ -19,23 +19,23 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
-import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '$lib/server/host_policy.test-helpers.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
-import { withRequiredCheckRollupState } from '$lib/server/required_check_rollup.js';
+import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '#lib/server/host_policy.test-helpers.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
+import { withRequiredCheckRollupState } from '#lib/server/required_check_rollup.js';
 
 let currentDb: Database;
 let currentManager: SessionManager;
 let currentConfig: TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: currentConfig,
     db: currentDb,
   }),
 }));
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => currentManager,
 }));
 
@@ -160,7 +160,7 @@ vi.mock('$common/github/pull_requests.js', async (importOriginal) => {
   };
 });
 
-vi.mock('$lib/server/plan_actions.js', () => ({
+vi.mock('#lib/server/plan_actions.js', () => ({
   spawnChatForPrProcess: spawnChatForPrProcessMock,
   spawnAutoreviewForPrProcess: (...args: Parameters<typeof spawnAutoreviewForPrProcessMock>) =>
     spawnAutoreviewForPrProcessMock(...args),
@@ -203,7 +203,7 @@ import {
   resetLaunchLockState,
   setLaunchLock,
   setPrLaunchLock,
-} from '$lib/server/launch_lock.js';
+} from '#lib/server/launch_lock.js';
 
 function seedPlanWithThread(options: {
   projectId: number;

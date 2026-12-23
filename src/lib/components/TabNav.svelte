@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { projectUrl } from '$lib/stores/project.svelte.js';
-  import { tabsForProject } from '$lib/utils/tab_navigation.js';
+  import { projectUrl } from '#lib/stores/project.svelte.js';
+  import { tabsForProject } from '#lib/utils/tab_navigation.js';
   import type { ProjectKind } from '$tim/db/project.js';
 
   let {

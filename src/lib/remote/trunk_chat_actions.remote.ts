@@ -2,14 +2,14 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { launchChat, ChatLaunchError } from '$lib/server/chat_launch.js';
-import { listChatLaunchHosts } from '$lib/server/chat_launch_hosts.js';
-import { getServerContext } from '$lib/server/init.js';
+import { launchChat, ChatLaunchError } from '#lib/server/chat_launch.js';
+import { listChatLaunchHosts } from '#lib/server/chat_launch_hosts.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
-} from '$lib/server/plans_browser.js';
-import { getRemoteLaunchClient, getRunnerHub } from '$lib/server/session_context.js';
+} from '#lib/server/plans_browser.js';
+import { getRemoteLaunchClient, getRunnerHub } from '#lib/server/session_context.js';
 
 /** The trunk chat button follows the host selected by the project's policy. */
 export const getTrunkChatOptions = query(

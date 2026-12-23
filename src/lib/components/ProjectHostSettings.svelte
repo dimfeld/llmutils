@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { removeProjectHostLocation } from '$lib/remote/project_hosts.remote.js';
-  import type { HostState } from '$lib/types/host.js';
-  import type { ProjectHosts, ProjectHostView } from '$lib/types/project_hosts.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { removeProjectHostLocation } from '#lib/remote/project_hosts.remote.js';
+  import type { HostState } from '#lib/types/host.js';
+  import type { ProjectHosts, ProjectHostView } from '#lib/types/project_hosts.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ProjectHostLocationState } from '$tim/db/project_host_location.js';
   import type { HostPolicy } from '$tim/projects/host_policy.js';
   import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';

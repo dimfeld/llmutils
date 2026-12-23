@@ -1,9 +1,9 @@
 import { command, query } from '$app/server';
 import * as z from 'zod';
 
-import { enrichInboxItems, type EnrichedInboxItem } from '$lib/server/inbox_enrichment.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getSessionManager } from '$lib/server/session_context.js';
+import { enrichInboxItems, type EnrichedInboxItem } from '#lib/server/inbox_enrichment.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getSessionManager } from '#lib/server/session_context.js';
 import {
   countTotalInboxItems,
   countUnreadInboxItems,
@@ -18,7 +18,7 @@ export type {
   EnrichedInboxItem,
   InboxActionDescriptor,
   InboxActionType,
-} from '$lib/server/inbox_enrichment.js';
+} from '#lib/server/inbox_enrichment.js';
 
 const projectIdSchema = z.object({
   projectId: z.string().regex(/^(\d+|all)$/),

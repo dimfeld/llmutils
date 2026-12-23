@@ -15,27 +15,27 @@ import { describeRerunChecksResult, rerunActionsChecks } from '$common/github/re
 import { resolveGitHubToken } from '$common/github/token.js';
 import { getGitHubUsername } from '$common/github/user.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getProjectIdsForPrUrls } from '$lib/server/pr_event_utils.js';
-import { spawnPrRebaseForPrProcess } from '$lib/server/plan_actions.js';
-import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '$lib/server/pr_shepherd.js';
-import { launchPrTimCommand, type PrTimCommandLaunchResult } from '$lib/server/pr_tim_launch.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getProjectIdsForPrUrls } from '#lib/server/pr_event_utils.js';
+import { spawnPrRebaseForPrProcess } from '#lib/server/plan_actions.js';
+import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '#lib/server/pr_shepherd.js';
+import { launchPrTimCommand, type PrTimCommandLaunchResult } from '#lib/server/pr_tim_launch.js';
 import {
   projectSupportsManualDraftPreparation,
   retryDraftPreparation,
-} from '$lib/server/draft_preparation.js';
+} from '#lib/server/draft_preparation.js';
 import {
   getDraftPreparationRunner,
   getSessionManager,
   getShepherdBotRunner,
-} from '$lib/server/session_context.js';
+} from '#lib/server/session_context.js';
 import {
   addStackPathToShepherdBot,
   removeStackFromShepherdBot,
   setShepherdBotRunningForProject,
-} from '$lib/server/shepherd_bot.js';
-import { getProjectPrs, getShepherdPrs } from '$lib/remote/project_prs.remote.js';
-import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
+} from '#lib/server/shepherd_bot.js';
+import { getProjectPrs, getShepherdPrs } from '#lib/remote/project_prs.remote.js';
+import { getCancelledChecks } from '#lib/utils/pr_shepherd.js';
 import { canPrepareDraft, requestManualDraftPreparation } from '$tim/draft_preparation/request.js';
 import { enrollPrShepherd, removePrShepherd } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';

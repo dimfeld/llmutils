@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
-import type { ActionablePr, PrAttentionItem } from '$lib/utils/dashboard_attention.js';
+import type { ActionablePr, PrAttentionItem } from '#lib/utils/dashboard_attention.js';
 import PrAttentionCard from './PrAttentionCard.svelte';
 
 function createActionablePr(overrides: Partial<ActionablePr> = {}): ActionablePr {

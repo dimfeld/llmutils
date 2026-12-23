@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
-import { redirectIfDirectoryProject } from '$lib/server/directory_project.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getImportBasePlanCandidates, getIssueTrackerStatus } from '$lib/server/issue_import.js';
+import { redirectIfDirectoryProject } from '#lib/server/directory_project.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getImportBasePlanCandidates, getIssueTrackerStatus } from '#lib/server/issue_import.js';
 import type { PageServerLoad } from './$types';
 
 function normalizeInitialIdentifier(value: string | null): string {

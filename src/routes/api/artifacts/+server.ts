@@ -4,10 +4,10 @@ import * as path from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
-import { error, json } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { addArtifactByPlanUuid } from '$tim/artifacts/service.js';
 import { MAX_ARTIFACT_BYTES } from '$tim/artifacts/constants.js';
 import { ArtifactTooLargeError } from '$tim/artifacts/errors.js';
@@ -26,10 +26,10 @@ export const POST: RequestHandler = async ({ request }) => {
   const contentLength = request.headers.get('content-length');
   const parsedContentLength = contentLength === null ? NaN : Number(contentLength);
   if (!Number.isFinite(parsedContentLength)) {
-    return json({ error: 'length_required' }, { status: 411 });
+    return Response.json({ error: 'length_required' }, { status: 411 });
   }
   if (parsedContentLength > MAX_ARTIFACT_BYTES + MULTIPART_OVERHEAD_ALLOWANCE_BYTES) {
-    return json(
+    return Response.json(
       {
         error: 'artifact_too_large',
         maxBytes: MAX_ARTIFACT_BYTES,
@@ -55,7 +55,7 @@ export const POST: RequestHandler = async ({ request }) => {
     error(400, 'Missing file');
   }
   if (fileValue.size > MAX_ARTIFACT_BYTES) {
-    return json(
+    return Response.json(
       {
         error: 'artifact_too_large',
         maxBytes: MAX_ARTIFACT_BYTES,
@@ -100,7 +100,7 @@ export const POST: RequestHandler = async ({ request }) => {
       message,
     });
 
-    return json({
+    return Response.json({
       uuid: artifact.uuid,
       filename: artifact.filename,
       mimeType: artifact.mimeType,
@@ -111,7 +111,7 @@ export const POST: RequestHandler = async ({ request }) => {
       error(404, caught.message);
     }
     if (caught instanceof ArtifactTooLargeError) {
-      return json(
+      return Response.json(
         {
           error: 'artifact_too_large',
           maxBytes: MAX_ARTIFACT_BYTES,

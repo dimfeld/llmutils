@@ -2,13 +2,13 @@ import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { toPlanMetadataRemoteError } from '$lib/server/plan_metadata_errors.js';
+import { toPlanMetadataRemoteError } from '#lib/server/plan_metadata_errors.js';
 import {
   createPlanFromWeb,
   queuePlanForAutoRun as queuePlanForAutoRunFromWeb,
   updatePlanMetadataFromWeb,
-} from '$lib/server/plan_metadata.js';
-import { getServerContext } from '$lib/server/init.js';
+} from '#lib/server/plan_metadata.js';
+import { getServerContext } from '#lib/server/init.js';
 
 const planMetadataFieldsSchema = z.object({
   title: z.string().nullable().optional(),

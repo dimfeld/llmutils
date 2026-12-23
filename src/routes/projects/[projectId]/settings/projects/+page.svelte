@@ -1,7 +1,7 @@
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import ProjectsManager from '$lib/components/ProjectsManager.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import ProjectsManager from '#lib/components/ProjectsManager.svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();

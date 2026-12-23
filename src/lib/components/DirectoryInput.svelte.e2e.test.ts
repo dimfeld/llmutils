@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import { getRecentDirectories, listHostDirectories } from '$lib/remote/chat_launch.remote.js';
+import { getRecentDirectories, listHostDirectories } from '#lib/remote/chat_launch.remote.js';
 import DirectoryInput from './DirectoryInput.svelte';
 
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(),
   getRecentDirectories: vi.fn(),
 }));

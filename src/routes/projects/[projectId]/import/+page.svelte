@@ -2,17 +2,17 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import ClipboardPaste from '@lucide/svelte/icons/clipboard-paste';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import {
     InputGroup,
     InputGroupButton,
     InputGroupInput,
-  } from '$lib/components/ui/input-group/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
-  import { RadioGroup, RadioGroupItem } from '$lib/components/ui/radio-group/index.js';
-  import { fetchIssueForImport, importIssue } from '$lib/remote/issue_import.remote.js';
-  import { renderPlanContentHtml } from '$lib/utils/plan_content.js';
+  } from '#lib/components/ui/input-group/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import { RadioGroup, RadioGroupItem } from '#lib/components/ui/radio-group/index.js';
+  import { fetchIssueForImport, importIssue } from '#lib/remote/issue_import.remote.js';
+  import { renderPlanContentHtml } from '#lib/utils/plan_content.js';
   import { tick } from 'svelte';
   import { toast } from 'svelte-sonner';
   import type { PageProps } from './$types';

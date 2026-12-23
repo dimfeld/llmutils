@@ -1,14 +1,14 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { SessionManager } from '$lib/server/session_manager.js';
+import { SessionManager } from '#lib/server/session_manager.js';
 import {
   setRemoteLaunchClient,
   setRunnerHub,
   setSessionManager,
-} from '$lib/server/session_context.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
-import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+} from '#lib/server/session_context.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -17,7 +17,7 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as TimConfig, db: currentDb }),
 }));
 
@@ -162,7 +162,7 @@ describe('project hosts remote functions', () => {
       { ...target, hostId: '', method: 'clone' },
     ]) {
       await expect(invokeCommand(setUpProjectOnHost, input as never)).rejects.toMatchObject({
-        status: 400,
+        name: 'ValidationError',
       });
     }
   });

@@ -9,8 +9,8 @@
     SessionProcessNode,
     SessionExecutorTerminationResult,
     SessionStatus,
-  } from '$lib/types/session.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
+  } from '#lib/types/session.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import {
     buildProcessTree,
     flattenTree,

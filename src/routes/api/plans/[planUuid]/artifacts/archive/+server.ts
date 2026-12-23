@@ -1,11 +1,11 @@
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { error, json } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
-import { getServerContext } from '$lib/server/init.js';
-import { quoteHeaderValue } from '$lib/server/http_headers.js';
+import { getServerContext } from '#lib/server/init.js';
+import { quoteHeaderValue } from '#lib/server/http_headers.js';
 import { createStoredZip, type ZipEntryInput } from '$tim/artifacts/zip.js';
 import { listArtifactsForPlan } from '$tim/db/artifact.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
@@ -71,7 +71,7 @@ export const GET: RequestHandler = async ({ params }) => {
   }
 
   if (missingArtifacts.length > 0) {
-    return json({ error: 'file_missing', artifacts: missingArtifacts }, { status: 409 });
+    return Response.json({ error: 'file_missing', artifacts: missingArtifacts }, { status: 409 });
   }
 
   const zip = createStoredZip(entries);

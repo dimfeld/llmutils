@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
-import type { HostView } from '$lib/types/host.js';
+import type { HostView } from '#lib/types/host.js';
 import HostCard from './HostCard.svelte';
 
 function makeHost(overrides: Partial<HostView> = {}): HostView {

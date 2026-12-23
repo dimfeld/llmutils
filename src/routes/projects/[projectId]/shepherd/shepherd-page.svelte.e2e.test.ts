@@ -6,7 +6,7 @@ import type {
   ShepherdOpenPr,
   ShepherdMergedPr,
   ShepherdPrsData,
-} from '$lib/remote/project_prs.remote.js';
+} from '#lib/remote/project_prs.remote.js';
 import { shepherdPageTestState } from './shepherd_page_test_state.svelte.js';
 
 const mocks = vi.hoisted(() => {
@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$lib/remote/project_prs.remote.js', async () => {
+vi.mock('#lib/remote/project_prs.remote.js', async () => {
   const { shepherdPageTestState: state } = await import('./shepherd_page_test_state.svelte.js');
   // Like a SvelteKit query: refresh() loads the data again after a network delay.
   const getShepherdPrs = vi.fn(() => {
@@ -42,7 +42,7 @@ vi.mock('$lib/remote/project_prs.remote.js', async () => {
   return { getShepherdPrs, refreshProjectPrs: vi.fn(async () => ({ newLinks: [] })) };
 });
 
-vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
+vi.mock('#lib/remote/pr_shepherd.remote.js', () => ({
   setPrShepherded: mocks.setPrShepherded,
   markPrReadyForReview: mocks.markPrReadyForReview,
   updateShepherdedPrBranch: vi.fn(),
@@ -68,18 +68,18 @@ vi.mock('$lib/remote/pr_shepherd.remote.js', () => ({
   ),
 }));
 
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   startFixPrThreads: mocks.startFixPrThreads,
   startPrCiFix: vi.fn(),
   startPrRebase: vi.fn(),
 }));
 
-vi.mock('$lib/remote/pr_decisions.remote.js', () => ({
+vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getStackDecisions: vi.fn(() => Object.assign(Promise.resolve([]), { refresh: vi.fn() })),
   startPrDecide: vi.fn(),
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => mocks.sessionManager,
 }));
 

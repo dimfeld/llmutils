@@ -12,13 +12,13 @@ const { sendUserInput, uiState } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sendUserInput,
   }),
 }));
 
-vi.mock('$lib/stores/ui_state.svelte.js', () => ({
+vi.mock('#lib/stores/ui_state.svelte.js', () => ({
   useUIState: () => uiState,
 }));
 

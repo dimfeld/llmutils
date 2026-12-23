@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import Diff from './Diff.svelte';
 
 const PATCH = `--- a/src/lib/foo.ts

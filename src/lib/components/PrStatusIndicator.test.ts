@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 
-import type { PrSummaryStatus } from '$lib/server/db_queries.js';
+import type { PrSummaryStatus } from '#lib/server/db_queries.js';
 import PrStatusIndicator from './PrStatusIndicator.svelte';
 
 function renderIndicator(status: PrSummaryStatus) {

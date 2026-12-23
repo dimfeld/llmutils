@@ -2,21 +2,21 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import { invalidateAll } from '$app/navigation';
-import { updateProjectSetting } from '$lib/remote/project_settings.remote.js';
+import { refreshAll } from '$app/navigation';
+import { updateProjectSetting } from '#lib/remote/project_settings.remote.js';
 import {
   adoptProject,
   deleteProject,
   getProjectDeleteSummary,
   unarchiveProject,
   type WebProjectDeleteSummary,
-} from '$lib/remote/projects.remote.js';
-import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
+} from '#lib/remote/projects.remote.js';
+import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
 import ProjectsManager from './ProjectsManager.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidateAll: vi.fn() }));
-vi.mock('$lib/remote/project_settings.remote.js', () => ({ updateProjectSetting: vi.fn() }));
-vi.mock('$lib/remote/projects.remote.js', () => ({
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn() }));
+vi.mock('#lib/remote/project_settings.remote.js', () => ({ updateProjectSetting: vi.fn() }));
+vi.mock('#lib/remote/projects.remote.js', () => ({
   adoptProject: vi.fn(),
   unarchiveProject: vi.fn(),
   deleteProject: vi.fn(),
@@ -101,11 +101,11 @@ describe('ProjectsManager', () => {
 
     await page.getByRole('button', { name: 'Adopt Found dir' }).click();
     expect(adoptProject).toHaveBeenCalledWith({ projectId: 2 });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalledTimes(1));
 
     await page.getByRole('button', { name: 'Unarchive Old app' }).click();
     expect(unarchiveProject).toHaveBeenCalledWith({ projectId: 3 });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalledTimes(2));
   });
 
   test('a failed action shows the error', async () => {
@@ -119,7 +119,7 @@ describe('ProjectsManager', () => {
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('Could not update Found dir: Project name "Found dir" is already in use');
-    expect(invalidateAll).not.toHaveBeenCalled();
+    expect(refreshAll).not.toHaveBeenCalled();
   });
 
   test('Delete asks for confirmation and then reloads the list', async () => {
@@ -132,7 +132,7 @@ describe('ProjectsManager', () => {
 
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     expect(deleteProject).toHaveBeenCalledWith({ projectId: 2 });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalled());
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalled());
   });
 
   test('the visibility control saves the setting with its revision', async () => {
@@ -145,6 +145,6 @@ describe('ProjectsManager', () => {
       value: 'hide',
       baseRevision: 4,
     });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalled());
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalled());
   });
 });

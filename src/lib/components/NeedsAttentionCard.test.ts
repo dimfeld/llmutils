@@ -1,15 +1,15 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
-import type { PlanAttentionItem } from '$lib/utils/dashboard_attention.js';
+import type { PlanAttentionItem } from '#lib/utils/dashboard_attention.js';
 import NeedsAttentionCard from './NeedsAttentionCard.svelte';
 
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startUpdateDocs: vi.fn(),
   startCreatePr: vi.fn(),
   startPrStack: vi.fn(),
@@ -17,7 +17,7 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
   finishPlanQuick: vi.fn(),
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     selectSession: vi.fn(),
   }),

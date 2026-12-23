@@ -50,8 +50,8 @@ import {
   SESSION_END_BACKUP_WINDOW_MS,
   getProjectIdForPrStatus,
 } from '$tim/shepherd_bot/triggers.js';
-import { getCancelledChecks } from '$lib/utils/pr_shepherd.js';
-import { isPrRebaseEligible } from '$lib/utils/pr_rebase_eligibility.js';
+import { getCancelledChecks } from '#lib/utils/pr_shepherd.js';
+import { isPrRebaseEligible } from '#lib/utils/pr_rebase_eligibility.js';
 
 import { isCiFixEligibleForUsername } from './ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from './ci_ignored_checks.js';

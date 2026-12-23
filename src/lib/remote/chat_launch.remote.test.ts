@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -16,12 +16,12 @@ const { spawnMock } = vi.hoisted(() => ({
 
 let db: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {}, db }),
 }));
 
-vi.mock('$lib/server/plan_actions.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('$lib/server/plan_actions.js')>();
+vi.mock('#lib/server/plan_actions.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#lib/server/plan_actions.js')>();
   return { ...actual, spawnProjectChatProcess: spawnMock };
 });
 

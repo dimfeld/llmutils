@@ -3,9 +3,9 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
   import UserRound from '@lucide/svelte/icons/user-round';
-  import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
-  import { buildLinearReviewDeepLink } from '$lib/utils/linear_review_deep_link.js';
-  import { formatCompactRelativeTime } from '$lib/utils/time.js';
+  import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
+  import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
+  import { formatCompactRelativeTime } from '#lib/utils/time.js';
   import PrStatusIndicator from './PrStatusIndicator.svelte';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrConflictsBadge from './PrConflictsBadge.svelte';
@@ -18,7 +18,7 @@
     reviewDecisionLabel,
     stateBadgeColor,
     stateLabel,
-  } from '$lib/utils/pr_display.js';
+  } from '#lib/utils/pr_display.js';
 
   let {
     pr,

@@ -9,10 +9,10 @@ import {
   setRemoteLaunchClient,
   setRunnerHub,
   setSessionManager,
-} from '$lib/server/session_context.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
-import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+} from '#lib/server/session_context.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import { getRepositoryIdentity } from '$tim/assignments/workspace_identifier.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { closeDatabaseForTesting, getDatabase } from '$tim/db/database.js';
@@ -31,7 +31,7 @@ import { RunnerSetupHandler } from '$tim/runner/setup_handler.js';
 let currentDb: Database;
 const currentConfig = { nodeId: 'test-node' } as TimConfig;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: currentConfig, db: currentDb }),
 }));
 

@@ -3,21 +3,21 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
-import { invalidateAll } from '$app/navigation';
-import { updateProjectSettings } from '$lib/remote/project_settings.remote.js';
-import { getProjectHosts } from '$lib/remote/project_hosts.remote.js';
-import type { ProjectHosts } from '$lib/types/project_hosts.js';
+import { refreshAll } from '$app/navigation';
+import { updateProjectSettings } from '#lib/remote/project_settings.remote.js';
+import { getProjectHosts } from '#lib/remote/project_hosts.remote.js';
+import type { ProjectHosts } from '#lib/types/project_hosts.js';
 import SettingsPage from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
-  invalidateAll: vi.fn(async () => {}),
+  refreshAll: vi.fn(async () => {}),
   afterNavigate: vi.fn(),
 }));
-vi.mock('$lib/remote/project_settings.remote.js', () => ({
+vi.mock('#lib/remote/project_settings.remote.js', () => ({
   updateProjectSettings: vi.fn(async () => {}),
 }));
-vi.mock('$lib/remote/projects.remote.js', () => ({
+vi.mock('#lib/remote/projects.remote.js', () => ({
   updateProjectMetadata: vi.fn(),
   archiveProject: vi.fn(),
   unarchiveProject: vi.fn(),
@@ -26,18 +26,18 @@ vi.mock('$lib/remote/projects.remote.js', () => ({
   getProjectDeleteSummary: vi.fn(),
 }));
 
-vi.mock('$lib/remote/chat_launch.remote.js', () => ({
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
   listHostDirectories: vi.fn(async () => ({ parent: null, entries: [] })),
   getRecentDirectories: vi.fn(async () => []),
 }));
-vi.mock('$lib/remote/project_hosts.remote.js', () => ({
+vi.mock('#lib/remote/project_hosts.remote.js', () => ({
   getProjectHosts: vi.fn(),
   removeProjectHostLocation: vi.fn(),
   setUpProjectOnHost: vi.fn(),
 }));
 
 const listeners = new Set<(eventName: string) => void>();
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     onEvent: (listener: (eventName: string) => void) => {
       listeners.add(listener);
@@ -119,7 +119,7 @@ describe('project settings page locations', () => {
     for (const listener of listeners) listener('host:updated');
     await expect.element(page.getByText('/Users/me/app')).toBeVisible();
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(invalidateAll).not.toHaveBeenCalled();
+    expect(refreshAll).not.toHaveBeenCalled();
 
     await expect.element(page.getByLabelText('Branch Prefix')).toHaveValue('di/');
     await expect.element(modeSelect).toHaveValue('default');
@@ -144,7 +144,7 @@ describe('project settings page host policy', () => {
         { setting: 'hostPolicy', value: { mode: 'default', hostId: 'laptop' }, baseRevision: 0 },
       ],
     });
-    await vi.waitFor(() => expect(invalidateAll).toHaveBeenCalled());
+    await vi.waitFor(() => expect(refreshAll).toHaveBeenCalled());
   });
 
   test('clears the setting for any', async () => {

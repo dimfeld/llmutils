@@ -1,6 +1,6 @@
-import { isDirectoryProject } from '$lib/server/directory_project.js';
-import { getServerContext } from '$lib/server/init.js';
-import { getDashboardData } from '$lib/server/plans_browser.js';
+import { isDirectoryProject } from '#lib/server/directory_project.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getDashboardData } from '#lib/server/plans_browser.js';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ parent }) => {

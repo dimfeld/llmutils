@@ -2,11 +2,11 @@ import type { Database } from 'bun:sqlite';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import { isPrApproved } from '$common/github/review_requests.js';
-import { loadProofConfiguredForProject } from '$lib/server/plans_browser.js';
-import { loadListProofStatus } from '$lib/server/proof_currency.js';
-import { withRequiredCheckRollupStates } from '$lib/server/required_check_rollup.js';
-import type { EpicProofReason, EpicReadyForProof } from '$lib/utils/epic_proof.js';
-import { countUnresolvedReviewThreads, summarizeCheckRollup } from '$lib/utils/pr_shepherd.js';
+import { loadProofConfiguredForProject } from '#lib/server/plans_browser.js';
+import { loadListProofStatus } from '#lib/server/proof_currency.js';
+import { withRequiredCheckRollupStates } from '#lib/server/required_check_rollup.js';
+import type { EpicProofReason, EpicReadyForProof } from '#lib/utils/epic_proof.js';
+import { countUnresolvedReviewThreads, summarizeCheckRollup } from '#lib/utils/pr_shepherd.js';
 import { getPrStatusForPlan, type PrStatusDetail } from '$tim/db/pr_status.js';
 import { listProjects } from '$tim/db/project.js';
 import { readLatestProofRun } from '$tim/db/proof_run.js';

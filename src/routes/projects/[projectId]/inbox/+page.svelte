@@ -5,13 +5,13 @@
   import { page } from '$app/state';
   import { toast } from 'svelte-sonner';
   import Check from '@lucide/svelte/icons/check';
-  import { Popover, PopoverContent, PopoverTrigger } from '$lib/components/ui/popover/index.js';
+  import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
   import {
     getInboxItems,
     markInboxItemsRead,
     markAllInboxItemsRead,
     type EnrichedInboxItem,
-  } from '$lib/remote/inbox.remote.js';
+  } from '#lib/remote/inbox.remote.js';
   import {
     startPrReviewGuide,
     startFixPrThreads,
@@ -19,19 +19,19 @@
     startPrCiFix,
     startPrRebase,
     startCiFix,
-  } from '$lib/remote/review_thread_actions.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { formatRelativeTime } from '$lib/utils/time.js';
+  } from '#lib/remote/review_thread_actions.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { formatRelativeTime } from '#lib/utils/time.js';
   import {
     getKindBadge,
     getActionButtonConfig,
     getEventCountLabel,
     formatAbsoluteTime,
   } from './inbox_page_state.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { BOARDFLOW_INBOX_THREAD_PARAM } from '$lib/stores/boardflow_notifications.js';
-  import BoardflowInboxSection from '$lib/components/BoardflowInboxSection.svelte';
-  import ScheduledTaskInboxSection from '$lib/components/ScheduledTaskInboxSection.svelte';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { BOARDFLOW_INBOX_THREAD_PARAM } from '#lib/stores/boardflow_notifications.js';
+  import BoardflowInboxSection from '#lib/components/BoardflowInboxSection.svelte';
+  import ScheduledTaskInboxSection from '#lib/components/ScheduledTaskInboxSection.svelte';
 
   const sessionManager = useSessionManager();
 
@@ -45,9 +45,9 @@
 
   /** Remove the thread from the URL, so that a later notification for it works again. */
   function clearFocusedThread(): void {
-    const url = new URL(page.url);
+    const url = new URL(page.url.href);
     url.searchParams.delete(BOARDFLOW_INBOX_THREAD_PARAM);
-    void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+    void goto(url, { replace: true, reset: false });
   }
 
   let inboxQuery = $derived(

@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { RunnerTestServer, waitUntil, type TestRunner } from '$lib/test-utils/runner_connection.js';
+import { RunnerTestServer, waitUntil, type TestRunner } from '#lib/test-utils/runner_connection.js';
 import { openDatabase } from '$tim/db/database.js';
 import type { ScheduledTaskResultCommandMessage } from '$tim/runner/protocol.js';
 

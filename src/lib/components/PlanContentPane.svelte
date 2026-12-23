@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { renderMarkdown } from '$lib/utils/markdown_parser.js';
-  import type { SessionPlanTask } from '$lib/types/session.js';
+  import { renderMarkdown } from '#lib/utils/markdown_parser.js';
+  import type { SessionPlanTask } from '#lib/types/session.js';
 
   let { content, tasks = [] }: { content: string | null; tasks?: SessionPlanTask[] } = $props();
 

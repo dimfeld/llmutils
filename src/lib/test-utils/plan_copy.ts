@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-import { loadProjectState, loadVersionedPlanSnapshots } from '$lib/server/runner_plan_api.js';
+import { loadProjectState, loadVersionedPlanSnapshots } from '#lib/server/runner_plan_api.js';
 import { getProjectByUuid } from '$tim/db/project.js';
 import { createPlanServerClient } from '$tim/plan_server/client.js';
 import { attachPlanServer } from '$tim/plan_server/mode.js';

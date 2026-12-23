@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import SessionChatButton from '$lib/components/SessionChatButton.svelte';
-  import TriageSettingsPanel from '$lib/components/TriageSettingsPanel.svelte';
-  import TriageStartDialog from '$lib/components/TriageStartDialog.svelte';
+  import SessionChatButton from '#lib/components/SessionChatButton.svelte';
+  import TriageSettingsPanel from '#lib/components/TriageSettingsPanel.svelte';
+  import TriageStartDialog from '#lib/components/TriageStartDialog.svelte';
   import {
     getTriageBotOverview,
     ignoreTriageItem,
@@ -12,9 +12,9 @@
     unignoreTriageItem,
     type TriageCandidateSummary,
     type TriageDeferredSummary,
-  } from '$lib/remote/triage_bot.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { buildTriageItemChatPrompt } from '$lib/utils/triage_item_chat.js';
+  } from '#lib/remote/triage_bot.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { buildTriageItemChatPrompt } from '#lib/utils/triage_item_chat.js';
   import type { PageProps } from './$types';
 
   const POLL_MS = 10_000;

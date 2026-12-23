@@ -2,10 +2,10 @@
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import { untrack } from 'svelte';
   import { toast } from 'svelte-sonner';
-  import { getPrDiff, getPrDraftReviews } from '$lib/remote/pr_diff.remote.js';
-  import { refreshSinglePrStatus } from '$lib/remote/pr_status.remote.js';
-  import { getPrReviewThreads } from '$lib/remote/project_prs.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getPrDiff, getPrDraftReviews } from '#lib/remote/pr_diff.remote.js';
+  import { refreshSinglePrStatus } from '#lib/remote/pr_status.remote.js';
+  import { getPrReviewThreads } from '#lib/remote/project_prs.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
   import PrDiffView from './PrDiffView.svelte';
 

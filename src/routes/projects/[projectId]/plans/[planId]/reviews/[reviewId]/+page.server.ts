@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { getReviewById } from '$tim/db/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getReviewDetailDataForReview } from '../../../../prs/[prNumber]/reviews/[reviewId]/review_data.server.js';
@@ -7,7 +7,7 @@ import type { PageServerLoad } from './$types';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
-} from '$lib/server/plans_browser.js';
+} from '#lib/server/plans_browser.js';
 
 export const load: PageServerLoad = async ({ params }) => {
   const { db, config } = await getServerContext();

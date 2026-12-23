@@ -1,7 +1,7 @@
 import { render } from 'svelte/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { SessionData } from '$lib/types/session.js';
+import type { SessionData } from '#lib/types/session.js';
 
 const { sessionManager, uiState, sessionWindows } = vi.hoisted(() => ({
   sessionManager: {
@@ -41,34 +41,23 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$app/paths', () => ({
-  resolve: (_path: string, params?: Record<string, string>) => {
-    if (!params) return _path;
-    let result = _path;
-    for (const [key, value] of Object.entries(params)) {
-      result = result.replace(`[${key}]`, value);
-    }
-    return result;
-  },
-}));
-
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
-vi.mock('$lib/stores/ui_state.svelte.js', () => ({
+vi.mock('#lib/stores/ui_state.svelte.js', () => ({
   useUIState: () => uiState,
 }));
 
-vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => sessionWindows,
 }));
 
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({
   getPlanOpenFollowUpCount: (...args: unknown[]) => getPlanOpenFollowUpCount(...args),
 }));
 
-vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
+vi.mock('#lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: (...args: unknown[]) => getPlanAttentionState(...args),
 }));
 import SessionDetail from './SessionDetailTooltipWrapper.svelte';

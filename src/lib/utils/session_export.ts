@@ -3,7 +3,7 @@ import type {
   DisplayMessageBody,
   SessionData,
   StructuredMessagePayload,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 import { formatStructuredMessage } from './message_formatting.js';
 
 /** Resolve the renderable body from a DisplayMessage, same logic as SessionMessage.svelte */

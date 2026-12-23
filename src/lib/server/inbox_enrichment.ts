@@ -8,7 +8,7 @@ import {
   scheduledTaskRunHref,
   shepherdHref,
   type ObjectHref,
-} from '$lib/server/object_hrefs.js';
+} from '#lib/server/object_hrefs.js';
 import {
   getScheduledTaskRunId,
   type InboxItemKind,

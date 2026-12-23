@@ -11,12 +11,12 @@ import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { getDefaultConfig } from '$tim/configSchema.js';
-import { classifyArtifactPreview } from '$lib/utils/artifact_preview.js';
+import { classifyArtifactPreview } from '#lib/utils/artifact_preview.js';
 import type { PlanArtifactWithFileState } from '$tim/artifacts/service.js';
 
 const testContext = vi.hoisted(() => ({ db: null as Database | null }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => {
     if (!testContext.db) throw new Error('Test database was not initialized');
     return { db: testContext.db };

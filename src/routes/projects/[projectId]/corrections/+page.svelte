@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import CorrectScheduleForm from '$lib/components/CorrectScheduleForm.svelte';
-  import MarkdownContent from '$lib/components/MarkdownContent.svelte';
-  import SessionChatButton from '$lib/components/SessionChatButton.svelte';
-  import { getCorrectOverview, getCorrectReport, runCorrect } from '$lib/remote/correct.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import CorrectScheduleForm from '#lib/components/CorrectScheduleForm.svelte';
+  import MarkdownContent from '#lib/components/MarkdownContent.svelte';
+  import SessionChatButton from '#lib/components/SessionChatButton.svelte';
+  import { getCorrectOverview, getCorrectReport, runCorrect } from '#lib/remote/correct.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { PageProps } from './$types';
 
   const POLL_MS = 10_000;

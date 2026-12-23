@@ -1,7 +1,7 @@
 import type { DiffLineAnnotation } from '@pierre/diffs';
 
 import { parseLineRange } from '$common/review_line_range.js';
-import type { MarkdownSegment } from '$lib/utils/markdown_parser.js';
+import type { MarkdownSegment } from '#lib/utils/markdown_parser.js';
 import type { ReviewAnnotationKind, ReviewIssueRow, ReviewSeverity } from '$tim/db/review.js';
 
 export interface ReviewIssueAnnotationData {

@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { EpicReadyForProof } from '$lib/utils/epic_proof.js';
+import type { EpicReadyForProof } from '#lib/utils/epic_proof.js';
 
 const mocks = vi.hoisted(() => ({ startProof: vi.fn() }));
 
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
 
 import EpicProofRow from './EpicProofRow.svelte';
 

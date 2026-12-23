@@ -7,7 +7,7 @@ import { createTwoFilesPatch } from 'diff';
 import { describe, expect, it } from 'vitest';
 
 import { formatPatchFile, parsePatchFiles } from '$common/review_guide_patch.js';
-import { parseMarkdownWithDiffsAndToc } from '$lib/utils/markdown_parser.js';
+import { parseMarkdownWithDiffsAndToc } from '#lib/utils/markdown_parser.js';
 import type { ReviewFileRow } from '$tim/db/review_file.js';
 import {
   buildExcerptDiff,

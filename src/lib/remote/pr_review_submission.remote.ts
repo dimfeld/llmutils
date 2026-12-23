@@ -2,7 +2,7 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   appendIssuesToBody,
   buildDiffIndex,
@@ -731,15 +731,17 @@ export const submitReviewToGitHub = command(
         `[pr_review_submission] GitHub review ${submissionResult.id} (${submissionResult.html_url}) created but local persistence failed:`,
         persistError
       );
-      throw error(500, {
-        kind: 'persistence-failed',
-        message:
-          `GitHub review submitted successfully (id=${submissionResult.id}) but local database ` +
+      error(
+        500,
+        `GitHub review submitted successfully (id=${submissionResult.id}) but local database ` +
           `persistence failed: ${getErrorMessage(persistError)}. Do not retry — the review ` +
           `already exists on GitHub.`,
-        githubReviewId: submissionResult.id,
-        githubReviewUrl: submissionResult.html_url,
-      } as never);
+        {
+          kind: 'persistence-failed',
+          githubReviewId: submissionResult.id,
+          githubReviewUrl: submissionResult.html_url,
+        } as never
+      );
     }
 
     return {

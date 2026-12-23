@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import {
     getScheduledTaskProposals,
     type ScheduledTaskProposalView,
-  } from '$lib/remote/scheduled_tasks.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
-  import { formatTime } from '$lib/utils/scheduled_task_display.js';
+  } from '#lib/remote/scheduled_tasks.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { formatTime } from '#lib/utils/scheduled_task_display.js';
   import { getProposalTitle } from '$tim/scheduled_tasks/proposals.js';
   import { getScheduledTaskRunPath } from '$tim/scheduled_tasks/run_path.js';
   import MarkdownContent from './MarkdownContent.svelte';

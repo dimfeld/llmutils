@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { getScheduledTaskRuns } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  import { getScheduledTaskRuns } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { getScheduledTaskRunPath } from '$tim/scheduled_tasks/run_path.js';
   import ScheduledTaskRunStatus from './ScheduledTaskRunStatus.svelte';
 

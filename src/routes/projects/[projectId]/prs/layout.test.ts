@@ -19,15 +19,15 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/components/PrList.svelte', () => ({
+vi.mock('#lib/components/PrList.svelte', () => ({
   default: () => '',
 }));
 
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => sessionManager,
 }));
 
-vi.mock('$lib/remote/project_prs.remote.js', () => ({
+vi.mock('#lib/remote/project_prs.remote.js', () => ({
   getProjectPrs: (...args: unknown[]) => mockGetProjectPrs(...args),
   refreshProjectPrs: vi.fn(),
   fullRefreshProjectPrs: vi.fn(),

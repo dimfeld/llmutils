@@ -3,9 +3,9 @@
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import PrDecideDialog from './PrDecideDialog.svelte';
   import { PrDecideLauncher } from './pr_decide_launcher.svelte.js';
-  import type { StackDecisionsSummary } from '$lib/server/pr_decisions.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { getDecideDescription, getStackDecideTarget } from '$lib/utils/pr_decide_target.js';
+  import type { StackDecisionsSummary } from '#lib/server/pr_decisions.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { getDecideDescription, getStackDecideTarget } from '#lib/utils/pr_decide_target.js';
 
   let {
     stack,

@@ -18,7 +18,7 @@ import type {
   SessionExecutorTerminationResult,
   SessionExecutorTerminationStatus,
   BoardflowPreparationFinishedEvent,
-} from '$lib/types/session.js';
+} from '#lib/types/session.js';
 import type {
   FileChangeItem,
   PromptConfig,

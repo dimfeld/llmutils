@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 vi.mock('$app/navigation', () => ({
   beforeNavigate: vi.fn(),
   goto: vi.fn(),
-  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
 }));
 
 vi.mock('$app/state', () => ({
@@ -13,11 +13,11 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/remote/plan_metadata.remote.js', () => ({
+vi.mock('#lib/remote/plan_metadata.remote.js', () => ({
   createPlan: vi.fn(),
 }));
 
-vi.mock('$lib/remote/plan_picker.remote.js', () => ({
+vi.mock('#lib/remote/plan_picker.remote.js', () => ({
   searchPlanPicker: vi.fn(async () => []),
 }));
 

@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { getHost } from '$tim/db/host.js';
 import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';

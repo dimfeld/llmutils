@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ProjectSidebar from '$lib/components/ProjectSidebar.svelte';
+  import ProjectSidebar from '#lib/components/ProjectSidebar.svelte';
   import type { Snippet } from 'svelte';
   import type { LayoutData } from './$types';
 

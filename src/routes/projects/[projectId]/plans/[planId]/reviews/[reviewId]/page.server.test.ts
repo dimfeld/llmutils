@@ -12,7 +12,7 @@ import { createReview, insertReviewIssues } from '$tim/db/review.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {} as never,
     db: currentDb,

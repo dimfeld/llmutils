@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import { setArtifactsRootForTesting } from '$tim/artifacts/storage.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { getArtifactByUuid } from '$tim/db/artifact.js';

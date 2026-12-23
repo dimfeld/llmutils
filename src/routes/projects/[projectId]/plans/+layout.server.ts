@@ -1,6 +1,6 @@
-import { getServerContext } from '$lib/server/init.js';
-import { getIssueTrackerStatus } from '$lib/server/issue_import.js';
-import { getPlansPageData } from '$lib/server/plans_browser.js';
+import { getServerContext } from '#lib/server/init.js';
+import { getIssueTrackerStatus } from '#lib/server/issue_import.js';
+import { getPlansPageData } from '#lib/server/plans_browser.js';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ parent }) => {

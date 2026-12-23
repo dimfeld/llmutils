@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getStackDecisions } from '$lib/remote/pr_decisions.remote.js';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { getDecideDescription, getDecideLabel } from '$lib/utils/pr_decide_target.js';
-  import { isPrFixSessionChange } from '$lib/utils/pr_fix_events.js';
-  import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
+  import { getStackDecisions } from '#lib/remote/pr_decisions.remote.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { getDecideDescription, getDecideLabel } from '#lib/utils/pr_decide_target.js';
+  import { isPrFixSessionChange } from '#lib/utils/pr_fix_events.js';
+  import { shouldRefreshProjectPrs } from '#lib/utils/pr_update_events.js';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import PrDecideDialog from './PrDecideDialog.svelte';
   import { PrDecideLauncher } from './pr_decide_launcher.svelte.js';

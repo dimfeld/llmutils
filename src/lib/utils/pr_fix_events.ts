@@ -1,4 +1,4 @@
-import type { SessionClientEventName } from '$lib/types/session.js';
+import type { SessionClientEventName } from '#lib/types/session.js';
 
 const PR_FIX_ITEM_COMMANDS: readonly string[] = ['pr-fix', 'pr-decide'];
 

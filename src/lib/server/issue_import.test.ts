@@ -36,7 +36,7 @@ vi.mock('$common/git.js', () => ({
   getGitRepository: vi.fn(),
 }));
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: vi.fn(),
 }));
 
@@ -76,7 +76,7 @@ import { createLinearClient } from '$common/linear.js';
 import { readDotEnvFromDirectory } from '$common/env.js';
 import { createStubPlanFromIssue, parseIssueInput } from '$tim/issue_utils.js';
 import { getGitRepository } from '$common/git.js';
-import { getServerContext } from '$lib/server/init.js';
+import { getServerContext } from '#lib/server/init.js';
 import { getProjectById } from '$tim/db/project.js';
 import {
   reserveImportedPlanStartId,

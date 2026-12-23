@@ -5,8 +5,8 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 import { getSessionImageMimeType, resolveSessionImagePath } from '$common/session_images.js';
-import { parseRemoteConnectionId } from '$lib/server/remote_sessions.js';
-import { getRemoteSessionRelay } from '$lib/server/session_context.js';
+import { parseRemoteConnectionId } from '#lib/server/remote_sessions.js';
+import { getRemoteSessionRelay } from '#lib/server/session_context.js';
 
 /** Response headers for an image. */
 function imageHeaders(mimeType: string, size: number): Record<string, string> {

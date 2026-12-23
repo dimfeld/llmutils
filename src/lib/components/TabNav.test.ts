@@ -8,7 +8,7 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-vi.mock('$lib/stores/project.svelte.js', () => ({
+vi.mock('#lib/stores/project.svelte.js', () => ({
   projectUrl: (id: string | number, slug: string) => `/projects/${id}/${slug}`,
 }));
 

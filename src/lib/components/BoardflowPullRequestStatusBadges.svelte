@@ -8,7 +8,7 @@
     reviewDecisionLabel,
     stateBadgeColor,
     stateLabel,
-  } from '$lib/utils/pr_display.js';
+  } from '#lib/utils/pr_display.js';
   import PrConflictsBadge from './PrConflictsBadge.svelte';
   import PrStatusIndicator from './PrStatusIndicator.svelte';
 

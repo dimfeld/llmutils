@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
+  import { goto, refreshAll } from '$app/navigation';
   import { page } from '$app/state';
-  import PlanMetadataForm from '$lib/components/PlanMetadataForm.svelte';
-  import type { PlanMetadataFormValue } from '$lib/components/PlanMetadataForm.svelte';
-  import { extractPlanMetadataErrorMessage } from '$lib/components/plan_metadata_form_utils.js';
-  import { createPlan } from '$lib/remote/plan_metadata.remote.js';
+  import PlanMetadataForm from '#lib/components/PlanMetadataForm.svelte';
+  import type { PlanMetadataFormValue } from '#lib/components/PlanMetadataForm.svelte';
+  import { extractPlanMetadataErrorMessage } from '#lib/components/plan_metadata_form_utils.js';
+  import { createPlan } from '#lib/remote/plan_metadata.remote.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -30,7 +30,7 @@
         basePlanUuid: value.basePlanUuid,
         dependencyUuids: value.dependencyUuids.length > 0 ? value.dependencyUuids : undefined,
       });
-      await invalidateAll();
+      await refreshAll();
       await goto(`/projects/${result.projectId ?? page.params.projectId}/plans/${result.planUuid}`);
     } catch (err) {
       errorMessage = extractPlanMetadataErrorMessage(err);

@@ -2,35 +2,35 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import '../../routes/layout.css';
-import type { DisplayMessage, SessionData } from '$lib/types/session.js';
+import type { DisplayMessage, SessionData } from '#lib/types/session.js';
 
 const mocks = vi.hoisted(() => ({
   getPlanOpenFollowUpCount: vi.fn(),
   getPlanAttentionState: vi.fn(),
 }));
 vi.mock('$app/state', () => ({ page: { params: { projectId: '1' }, data: {} } }));
-vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), invalidateAll: vi.fn() }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), refreshAll: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ openSession: () => () => {}, onEvent: () => () => {} }),
 }));
-vi.mock('$lib/stores/ui_state.svelte.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('$lib/stores/ui_state.svelte.js')>();
+vi.mock('#lib/stores/ui_state.svelte.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('#lib/stores/ui_state.svelte.js')>();
   const store = new original.UIStateStore();
   return { ...original, useUIState: () => store };
 });
-vi.mock('$lib/remote/session_actions.remote.js', () => ({
+vi.mock('#lib/remote/session_actions.remote.js', () => ({
   createPtyTicket: vi.fn(),
   sendSessionPromptResponse: vi.fn(),
   endExecutor: vi.fn(),
   terminateExecutor: vi.fn(),
 }));
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({
   getPlanOpenFollowUpCount: mocks.getPlanOpenFollowUpCount,
 }));
-vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
+vi.mock('#lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: mocks.getPlanAttentionState,
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startAgent: vi.fn(),
   queueOrStartAgent: vi.fn(),
 }));
@@ -38,7 +38,7 @@ vi.mock('$lib/remote/plan_actions.remote.js', () => ({
 vi.mock('./PlanAttentionActions.svelte', () => ({ default: () => {} }));
 vi.mock('./SessionPrDiffPane.svelte', () => ({ default: () => {} }));
 
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import SessionDetail from './SessionDetail.svelte';
 
 /** A remote query that has a value, but whose promise never resolves. */

@@ -8,14 +8,14 @@ import {
   listHostDirectories as listHostDirectoriesOnHost,
   type ChatLaunchDeps,
   type HostDirectoryList,
-} from '$lib/server/chat_launch.js';
-import { listChatLaunchHosts } from '$lib/server/chat_launch_hosts.js';
-import { getServerContext } from '$lib/server/init.js';
+} from '#lib/server/chat_launch.js';
+import { listChatLaunchHosts } from '#lib/server/chat_launch_hosts.js';
+import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
-} from '$lib/server/plans_browser.js';
-import { getRemoteLaunchClient, getRunnerHub } from '$lib/server/session_context.js';
+} from '#lib/server/plans_browser.js';
+import { getRemoteLaunchClient, getRunnerHub } from '#lib/server/session_context.js';
 import { listHosts } from '$tim/db/host.js';
 import { SESSION_ACCESS_LEVELS } from '$tim/db/launched_chat.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';

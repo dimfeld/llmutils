@@ -1,4 +1,4 @@
-import { describeBoardflowInboxItem } from '$lib/components/boardflow_inbox_view.js';
+import { describeBoardflowInboxItem } from '#lib/components/boardflow_inbox_view.js';
 import type { BoardflowInboxItemRow } from '$tim/db/boardflow_inbox.js';
 
 import type { InboxChatPullRequest } from './boardflow_inbox_chat_branch.js';

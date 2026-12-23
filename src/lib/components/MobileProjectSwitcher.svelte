@@ -3,16 +3,16 @@
   import Eye from '@lucide/svelte/icons/eye';
   import Plus from '@lucide/svelte/icons/plus';
   import { page } from '$app/state';
-  import * as Sheet from '$lib/components/ui/sheet/index.js';
-  import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
+  import * as Sheet from '#lib/components/ui/sheet/index.js';
+  import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
   import {
     getContrastTextColor,
     getProjectAbbreviation,
     getProjectColor,
     getSidebarOrderedProjects,
     projectUrl,
-  } from '$lib/stores/project.svelte.js';
-  import { isProjectOnlyTab, tabForProjectKind } from '$lib/utils/tab_navigation.js';
+  } from '#lib/stores/project.svelte.js';
+  import { isProjectOnlyTab, tabForProjectKind } from '#lib/utils/tab_navigation.js';
 
   let {
     projects,

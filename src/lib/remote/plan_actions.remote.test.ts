@@ -16,9 +16,9 @@ import {
   SERVER_ONLY_MESSAGE,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
-} from '$lib/server/host_policy.test-helpers.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { invokeCommand } from '$lib/test-utils/invoke_command.js';
+} from '#lib/server/host_policy.test-helpers.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 
 let currentDb: Database;
 let currentManager: SessionManager;
@@ -38,7 +38,7 @@ const spawnAutoreviewProcessMock = vi.fn();
 const spawnShellProcessMock = vi.fn();
 const loadEffectiveConfigMock = vi.fn();
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {
       updateDocs: { mode: 'after-completion', applyLessons: true },
@@ -47,11 +47,11 @@ vi.mock('$lib/server/init.js', () => ({
   }),
 }));
 
-vi.mock('$lib/server/session_context.js', () => ({
+vi.mock('#lib/server/session_context.js', () => ({
   getSessionManager: () => currentManager,
 }));
 
-vi.mock('$lib/server/plan_actions.js', () => ({
+vi.mock('#lib/server/plan_actions.js', () => ({
   spawnGenerateProcess: (...args: Parameters<typeof spawnGenerateProcessMock>) =>
     spawnGenerateProcessMock(...args),
   spawnAgentProcess: (...args: Parameters<typeof spawnAgentProcessMock>) =>
@@ -87,7 +87,7 @@ vi.mock('$tim/configLoader.js', () => ({
     loadEffectiveConfigMock(...args),
 }));
 
-import { isPlanLaunching, resetLaunchLockState, setLaunchLock } from '$lib/server/launch_lock.js';
+import { isPlanLaunching, resetLaunchLockState, setLaunchLock } from '#lib/server/launch_lock.js';
 import {
   finishPlanQuick,
   startAgent,

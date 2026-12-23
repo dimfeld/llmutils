@@ -21,15 +21,15 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import {
     applyScheduledTaskProposal,
     dismissScheduledTaskProposal,
     editScheduledTaskProposal,
     type ScheduledTaskErrorBody,
     type ScheduledTaskProposalView,
-  } from '$lib/remote/scheduled_tasks.remote.js';
-  import { extractRemoteErrorMessage } from '$lib/utils/remote_error.js';
+  } from '#lib/remote/scheduled_tasks.remote.js';
+  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { getProposalTitle, PROPOSAL_TYPE_REGISTRY } from '$tim/scheduled_tasks/proposals.js';
 
   /**

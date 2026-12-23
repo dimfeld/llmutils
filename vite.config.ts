@@ -3,6 +3,7 @@ import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import { sveltekit } from '@sveltejs/kit/vite';
+import adapter from '@sveltejs/adapter-node';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'path';
@@ -32,7 +33,27 @@ function createPlaywrightTestEnv() {
 const playwrightTestEnv = createPlaywrightTestEnv();
 
 export default defineConfig({
-  plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
+  plugins: [
+    tailwindcss(),
+    sveltekit({
+      adapter: adapter(),
+      experimental: {
+        remoteFunctions: true,
+      },
+      alias: {
+        $tim: './src/tim',
+        $common: './src/common',
+      },
+      compilerOptions: {
+        experimental: {
+          async: true,
+        },
+      },
+      dynamicCompileOptions: ({ filename }) =>
+        filename.includes('node_modules') ? undefined : { runes: true },
+    }),
+    devtoolsJson(),
+  ],
   resolve: {
     external: ['bun'],
   },

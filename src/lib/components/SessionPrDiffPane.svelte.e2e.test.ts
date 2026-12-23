@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import '../../routes/layout.css';
-import type { PrDiff, PrDiffTarget } from '$lib/remote/pr_diff.remote.js';
-import type { StackDiffPr } from '$lib/server/pr_stack_diff.js';
-import type { SessionData } from '$lib/types/session.js';
+import type { PrDiff, PrDiffTarget } from '#lib/remote/pr_diff.remote.js';
+import type { StackDiffPr } from '#lib/server/pr_stack_diff.js';
+import type { SessionData } from '#lib/types/session.js';
 
 const PR_URL = 'https://github.com/example/repo/pull/42';
 
@@ -19,8 +19,8 @@ const mocks = vi.hoisted(() => ({
   listeners: new Set<(name: string, event: unknown) => void>(),
 }));
 vi.mock('$app/state', () => ({ page: { params: { projectId: '1' }, data: {} } }));
-vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), invalidateAll: vi.fn() }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({
+vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), refreshAll: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     openSession: () => () => {},
     onEvent: (callback: (name: string, event: unknown) => void) => {
@@ -29,36 +29,36 @@ vi.mock('$lib/stores/session_state.svelte.js', () => ({
     },
   }),
 }));
-vi.mock('$lib/stores/ui_state.svelte.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('$lib/stores/ui_state.svelte.js')>();
+vi.mock('#lib/stores/ui_state.svelte.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('#lib/stores/ui_state.svelte.js')>();
   const store = new original.UIStateStore();
   return { ...original, useUIState: () => store };
 });
-vi.mock('$lib/remote/session_actions.remote.js', () => ({
+vi.mock('#lib/remote/session_actions.remote.js', () => ({
   createPtyTicket: vi.fn(),
   sendSessionPromptResponse: vi.fn(),
   endExecutor: vi.fn(),
   terminateExecutor: vi.fn(),
 }));
-vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
+vi.mock('#lib/remote/plan_task_counts.remote.js', () => ({
   getPlanOpenFollowUpCount: async () => null,
 }));
-vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
+vi.mock('#lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: async () => null,
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startAgent: vi.fn(),
   queueOrStartAgent: vi.fn(),
 }));
 // A component that shows nothing.
 vi.mock('./PlanAttentionActions.svelte', () => ({ default: () => {} }));
-vi.mock('$lib/remote/project_prs.remote.js', () => ({
+vi.mock('#lib/remote/project_prs.remote.js', () => ({
   getPrReviewThreads: () => ({ current: [], refresh: mocks.refreshThreads }),
 }));
-vi.mock('$lib/remote/pr_status.remote.js', () => ({
+vi.mock('#lib/remote/pr_status.remote.js', () => ({
   refreshSinglePrStatus: mocks.refreshSinglePrStatus,
 }));
-vi.mock('$lib/remote/pr_diff.remote.js', () => ({
+vi.mock('#lib/remote/pr_diff.remote.js', () => ({
   getPrDiffTarget: mocks.getPrDiffTarget,
   getPrStackDiffTarget: mocks.getPrStackDiffTarget,
   getPrStackDiff: mocks.getPrStackDiff,
@@ -67,20 +67,20 @@ vi.mock('$lib/remote/pr_diff.remote.js', () => ({
   openPrDraftReview: vi.fn(),
   setPrFileViewed: vi.fn(),
 }));
-vi.mock('$lib/remote/pr_review_submission.remote.js', () => ({
+vi.mock('#lib/remote/pr_review_submission.remote.js', () => ({
   createReviewIssue: vi.fn(),
   getSubmissionPartition: vi.fn(),
   submitReviewToGitHub: vi.fn(),
   updateReviewIssueFields: vi.fn(),
 }));
-vi.mock('$lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
+vi.mock('#lib/remote/review_issue_actions.remote.js', () => ({ deleteReviewIssue: vi.fn() }));
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({
   convertThreadToTask: vi.fn(),
   replyToThread: vi.fn(),
   resolveThread: vi.fn(),
 }));
 
-import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
+import TooltipProviderHarness from '#lib/test-utils/TooltipProviderHarness.svelte';
 import SessionDetail from './SessionDetail.svelte';
 
 const diff: PrDiff = {

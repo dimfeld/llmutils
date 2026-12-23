@@ -13,7 +13,7 @@ import {
   classifyCheckStatus,
   classifyOwnPr,
   hasReviewRequestForUser,
-} from '$lib/utils/pr_actionability.js';
+} from '#lib/utils/pr_actionability.js';
 
 function makePrStatus(overrides: Partial<PrStatusRow> = {}): PrStatusRow {
   return {

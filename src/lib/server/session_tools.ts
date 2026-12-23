@@ -1,7 +1,7 @@
 import type * as z from 'zod/v4';
 
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
-import { formatMessageAsMarkdown } from '$lib/utils/session_export.js';
+import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
 import { getHost, resolveHostReference } from '$tim/db/host.js';
 import {
   getLaunchedChat,

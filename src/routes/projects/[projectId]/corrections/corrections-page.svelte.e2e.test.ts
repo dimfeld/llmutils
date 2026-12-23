@@ -4,10 +4,10 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import { goto } from '$app/navigation';
-import { runCorrect, startCorrectReview } from '$lib/remote/correct.remote.js';
-import type { CorrectRunSummary } from '$lib/remote/correct.remote.js';
-import { updateProjectSetting } from '$lib/remote/project_settings.remote.js';
-import type { SessionData } from '$lib/types/session.js';
+import { runCorrect, startCorrectReview } from '#lib/remote/correct.remote.js';
+import type { CorrectRunSummary } from '#lib/remote/correct.remote.js';
+import { updateProjectSetting } from '#lib/remote/project_settings.remote.js';
+import type { SessionData } from '#lib/types/session.js';
 import {
   correctionsPageTestState as state,
   setCorrectionsPageState,
@@ -20,17 +20,18 @@ const sessions = {
   sessionsByPrUrl: new SvelteMap(),
 };
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/remote/boardflow_inbox.remote.js', () => ({ startBoardflowInboxChat: vi.fn() }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
-vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
-vi.mock('$lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
-vi.mock('$lib/remote/project_settings.remote.js', () => ({ updateProjectSetting: vi.fn() }));
-vi.mock('$lib/stores/session_windows.svelte.js', () => ({
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('#lib/remote/boardflow_inbox.remote.js', () => ({ startBoardflowInboxChat: vi.fn() }));
+vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
+vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
+vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));
+vi.mock('#lib/remote/project_settings.remote.js', () => ({ updateProjectSetting: vi.fn() }));
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
   useSessionWindows: () => ({ open: vi.fn() }),
 }));
-vi.mock('$lib/stores/session_state.svelte.js', () => ({ useSessionManager: () => sessions }));
-vi.mock('$lib/remote/correct.remote.js', async () => {
+vi.mock('#lib/stores/session_state.svelte.js', () => ({ useSessionManager: () => sessions }));
+vi.mock('#lib/remote/correct.remote.js', async () => {
   const { correctionsPageTestState } = await import('./corrections_page_test_state.svelte.js');
   return {
     getCorrectOverview: () =>

@@ -1,24 +1,24 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
-  import { useSessionManager } from '$lib/stores/session_state.svelte.js';
-  import { getActionablePrs, getEpicsReadyForProof } from '$lib/remote/dashboard.remote.js';
-  import type { SessionDisconnectEvent } from '$lib/types/session.js';
-  import { shouldRefreshProjectPrs } from '$lib/utils/pr_update_events.js';
+  import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { getActionablePrs, getEpicsReadyForProof } from '#lib/remote/dashboard.remote.js';
+  import type { SessionDisconnectEvent } from '#lib/types/session.js';
+  import { shouldRefreshProjectPrs } from '#lib/utils/pr_update_events.js';
   import {
     deriveActiveEpics,
     deriveAttentionItems,
     deriveRunningNowSessions,
     deriveReadyToStartPlans,
-  } from '$lib/utils/dashboard_attention.js';
-  import ActiveEpicRow from '$lib/components/ActiveEpicRow.svelte';
-  import EpicProofRow from '$lib/components/EpicProofRow.svelte';
-  import DashboardSection from '$lib/components/DashboardSection.svelte';
-  import NeedsAttentionCard from '$lib/components/NeedsAttentionCard.svelte';
-  import PrAttentionCard from '$lib/components/PrAttentionCard.svelte';
-  import RunningNowRow from '$lib/components/RunningNowRow.svelte';
-  import ReadyToStartRow from '$lib/components/ReadyToStartRow.svelte';
-  import CollapsibleItemSidebar from '$lib/components/CollapsibleItemSidebar.svelte';
+  } from '#lib/utils/dashboard_attention.js';
+  import ActiveEpicRow from '#lib/components/ActiveEpicRow.svelte';
+  import EpicProofRow from '#lib/components/EpicProofRow.svelte';
+  import DashboardSection from '#lib/components/DashboardSection.svelte';
+  import NeedsAttentionCard from '#lib/components/NeedsAttentionCard.svelte';
+  import PrAttentionCard from '#lib/components/PrAttentionCard.svelte';
+  import RunningNowRow from '#lib/components/RunningNowRow.svelte';
+  import ReadyToStartRow from '#lib/components/ReadyToStartRow.svelte';
+  import CollapsibleItemSidebar from '#lib/components/CollapsibleItemSidebar.svelte';
   import type { LayoutProps } from './$types';
 
   let { data, children, params }: LayoutProps = $props();

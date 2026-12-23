@@ -1,4 +1,4 @@
-import type { PrSummaryStatus } from '$lib/server/db_queries.js';
+import type { PrSummaryStatus } from '#lib/server/db_queries.js';
 import { stripReviewFeedbackPrompt } from '$common/github/review_feedback.js';
 
 export function stateBadgeColor(state: string, draft: number): string {

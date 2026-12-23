@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { getBoardflowLists } from '$lib/remote/scheduled_tasks.remote.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { getBoardflowLists } from '#lib/remote/scheduled_tasks.remote.js';
   import {
     BOARDFLOW_ISSUE_CATEGORIES,
     BOARDFLOW_ISSUE_PRIORITIES,

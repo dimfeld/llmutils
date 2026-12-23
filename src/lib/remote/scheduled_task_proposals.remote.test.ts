@@ -9,16 +9,16 @@ import {
   SERVER_ONLY_MESSAGE,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
-} from '$lib/server/host_policy.test-helpers.js';
-import { resetLaunchLockState } from '$lib/server/launch_lock.js';
+} from '#lib/server/host_policy.test-helpers.js';
+import { resetLaunchLockState } from '#lib/server/launch_lock.js';
 import {
   setRemoteLaunchClient,
   setRunnerHub,
   setSessionManager,
-} from '$lib/server/session_context.js';
-import { SessionManager } from '$lib/server/session_manager.js';
-import { invokeCommand, invokeQuery } from '$lib/test-utils/invoke_command.js';
-import { RunnerTestServer } from '$lib/test-utils/runner_connection.js';
+} from '#lib/server/session_context.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import { clearConfigCache } from '$tim/configLoader.js';
 import { openDatabase } from '$tim/db/database.js';
 import { countUnreadInboxItems, listRecentInboxItems } from '$tim/db/inbox_item.js';
@@ -40,12 +40,12 @@ import { addScheduledTask } from '$tim/scheduled_tasks/service.js';
 
 let currentDb: Database;
 
-vi.mock('$lib/server/init.js', () => ({
+vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {}, db: currentDb }),
 }));
 // These start real processes.
-vi.mock('$lib/server/plan_actions.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/server/plan_actions.js')>()),
+vi.mock('#lib/server/plan_actions.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/server/plan_actions.js')>()),
   spawnProjectChatProcess: vi.fn(),
   spawnGenerateProcess: vi.fn(),
   spawnAgentProcess: vi.fn(),
@@ -55,8 +55,8 @@ import {
   spawnAgentProcess,
   spawnGenerateProcess,
   spawnProjectChatProcess,
-} from '$lib/server/plan_actions.js';
-import * as planMetadata from '$lib/server/plan_metadata.js';
+} from '#lib/server/plan_actions.js';
+import * as planMetadata from '#lib/server/plan_metadata.js';
 import {
   applyScheduledTaskProposal,
   dismissScheduledTaskProposal,

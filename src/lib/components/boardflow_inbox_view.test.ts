@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { BoardflowInboxThreadView } from '$lib/remote/boardflow_inbox.remote.js';
+import type { BoardflowInboxThreadView } from '#lib/remote/boardflow_inbox.remote.js';
 import {
   getBoardflowSnoozeOptions,
   groupBoardflowInboxThread,

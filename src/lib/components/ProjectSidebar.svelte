@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import type { ProjectWithMetadata } from '$lib/server/db_queries.js';
-  import * as Tooltip from '$lib/components/ui/tooltip/index.js';
+  import type { ProjectWithMetadata } from '#lib/server/db_queries.js';
+  import * as Tooltip from '#lib/components/ui/tooltip/index.js';
   import EyeIcon from '@lucide/svelte/icons/eye';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import {
@@ -10,8 +10,8 @@
     getProjectColor,
     getSidebarOrderedProjects,
     projectUrl,
-  } from '$lib/stores/project.svelte.js';
-  import { isProjectOnlyTab, tabForProjectKind } from '$lib/utils/tab_navigation.js';
+  } from '#lib/stores/project.svelte.js';
+  import { isProjectOnlyTab, tabForProjectKind } from '#lib/utils/tab_navigation.js';
 
   let {
     projects,
