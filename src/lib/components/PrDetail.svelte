@@ -73,6 +73,9 @@
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import type { PrDetailTab } from '$lib/utils/pr_detail_tab.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '$lib/utils/chat_executor_options.js';
+  import * as Popover from '$lib/components/ui/popover/index.js';
+  import Layers from '@lucide/svelte/icons/layers';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
 
   const sessionManager = useSessionManager();
 
@@ -175,6 +178,7 @@
   }
 
   let prChain = $derived(buildPrChain(pr, allPrs));
+  let stackMenuOpen = $state(false);
 
   let refreshing = $state(false);
   let reviewGuideRunning: 'full' | 'guide-only' | false = $state(false);
@@ -664,10 +668,46 @@
     <!-- Header -->
     <div class="flex items-start gap-2">
       <div class="min-w-0 flex-1">
-        <h2 class="text-lg font-semibold text-foreground">
-          <span class="text-muted-foreground">#{pr.status.pr_number}</span>
-          {pr.status.title ?? 'Untitled'}
-        </h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="min-w-0 text-lg font-semibold text-foreground">
+            <span class="text-muted-foreground">#{pr.status.pr_number}</span>
+            {pr.status.title ?? 'Untitled'}
+          </h2>
+          {#if prChain.length > 1}
+            <Popover.Root bind:open={stackMenuOpen}>
+              <Popover.Trigger
+                class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="Open PR stack"
+              >
+                <Layers class="size-3.5" />
+                {prChain.findIndex((entry) => entry.isCurrent) + 1}/{prChain.length}
+                <ChevronDown class="size-3" />
+              </Popover.Trigger>
+              <Popover.Content align="start" class="w-80 max-w-[calc(100vw-2rem)] p-2">
+                <div class="px-2 py-1 text-sm font-semibold">PR Stack</div>
+                <ul class="max-h-96 overflow-y-auto">
+                  {#each [...prChain].reverse() as entry (entry.pr.status.pr_number)}
+                    <li>
+                      <a
+                        href="/projects/{entry.pr.projectId}/prs/{entry.pr.status.pr_number}"
+                        onclick={() => (stackMenuOpen = false)}
+                        aria-current={entry.isCurrent ? 'page' : undefined}
+                        class="block rounded-md px-2 py-1.5 text-sm hover:bg-muted {entry.isCurrent
+                          ? 'bg-muted font-medium'
+                          : ''}"
+                      >
+                        <span class="block truncate">{entry.pr.status.title ?? 'Untitled'}</span>
+                        <span class="block truncate text-xs text-muted-foreground">
+                          #{entry.pr.status.pr_number} · {entry.pr.status.head_branch ?? ''}
+                        </span>
+                      </a>
+                    </li>
+                  {/each}
+                </ul>
+              </Popover.Content>
+            </Popover.Root>
+          {/if}
+        </div>
         <div class="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
           <span>{pr.status.head_branch}</span>
           <CopyButton

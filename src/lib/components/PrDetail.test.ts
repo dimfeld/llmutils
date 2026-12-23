@@ -168,6 +168,7 @@ describe('PrDetail', () => {
 
     expect(body).toContain('Review Requested');
     expect(body).not.toContain('Review Required');
+    expect(body).not.toContain('Open PR stack');
   });
 
   test('loads the diff only when its tab is open, and links threads to it', async () => {
@@ -591,6 +592,8 @@ describe('PrDetail', () => {
     });
 
     expect(body).toContain('Draft');
+    expect(body).toContain('Open PR stack');
+    expect(body).toContain('2/3');
     expect(body).toContain('bg-gray-100');
     expect(body).toContain('Open');
     expect(body).toContain('bg-yellow-100');
