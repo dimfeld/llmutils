@@ -1,3 +1,4 @@
+import PQueue from 'p-queue';
 import type {
   StoredPrReviewThreadCommentInput,
   StoredPrReviewThreadInput,
@@ -1093,7 +1094,8 @@ function normalizeReviewThreadComment(
 }
 
 async function normalizeReviewThread(
-  thread: GraphQlReviewThreadNode
+  thread: GraphQlReviewThreadNode,
+  options: GitHubStatusFetchOptions
 ): Promise<StoredPrReviewThreadInput> {
   const initialComments = (thread.comments.nodes ?? [])
     .filter(
@@ -1102,7 +1104,7 @@ async function normalizeReviewThread(
     )
     .map(normalizeReviewThreadComment);
   const additionalComments = thread.comments.pageInfo.hasNextPage
-    ? await fetchAllReviewThreadComments(thread.id, thread.comments.pageInfo.endCursor)
+    ? await fetchAllReviewThreadComments(thread.id, thread.comments.pageInfo.endCursor, options)
     : [];
 
   return {
@@ -1123,19 +1125,19 @@ async function normalizeReviewThread(
 
 async function fetchAllReviewThreadComments(
   threadId: string,
-  afterCursor?: string | null
+  afterCursor: string | null | undefined,
+  options: GitHubStatusFetchOptions
 ): Promise<StoredPrReviewThreadCommentInput[]> {
   let commentsCursor: string | null = afterCursor ?? null;
   const comments: StoredPrReviewThreadCommentInput[] = [];
 
   while (true) {
-    const response: ReviewThreadCommentsGraphQlResponse = await getOctokit().graphql(
-      reviewThreadCommentsQuery,
-      {
-        threadId,
-        commentsCursor,
-      }
-    );
+    const response: ReviewThreadCommentsGraphQlResponse = await getOctokit(
+      options.authToken
+    ).graphql(reviewThreadCommentsQuery, {
+      threadId,
+      commentsCursor,
+    });
 
     const threadNode = response.node;
     const connection = threadNode?.comments;
@@ -1410,6 +1412,7 @@ export async function fetchPrReviewThreads(
   options: GitHubStatusFetchOptions = {}
 ): Promise<StoredPrReviewThreadInput[]> {
   const reviewThreads: StoredPrReviewThreadInput[] = [];
+  const queue = new PQueue({ concurrency: 4 });
   let threadsCursor: string | null = null;
 
   while (true) {
@@ -1429,10 +1432,17 @@ export async function fetchPrReviewThreads(
       throw new Error(`Pull request ${owner}/${repo}#${prNumber} not found`);
     }
 
-    for (const thread of (pullRequest.reviewThreads.nodes ?? []).filter(
+    const threads = (pullRequest.reviewThreads.nodes ?? []).filter(
       (node: GraphQlReviewThreadNode | null): node is GraphQlReviewThreadNode => node !== null
-    )) {
-      reviewThreads.push(await normalizeReviewThread(thread));
+    );
+    const results = await Promise.allSettled(
+      threads.map((thread) => queue.add(() => normalizeReviewThread(thread, options)))
+    );
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+      reviewThreads.push(result.value);
     }
 
     if (!pullRequest.reviewThreads.pageInfo.hasNextPage) {
@@ -1459,7 +1469,7 @@ export async function fetchPrReviewThread(
     throw new Error(`Review thread ${threadId} not found`);
   }
 
-  return normalizeReviewThread(thread);
+  return normalizeReviewThread(thread, options);
 }
 
 interface BranchComparisonGraphQlResponse {

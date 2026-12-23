@@ -38,6 +38,11 @@ import {
 
 const BRANCH_MERGE_REQUIREMENTS_MAX_AGE_MS = 30 * 60 * 1000;
 
+export interface RefreshedPrStatusDetail extends PrStatusDetail {
+  /** Available when the conversation comment fetch succeeded. These comments are not cached. */
+  issueComments?: PrIssueComment[];
+}
+
 export interface RefreshPrStatusOptions {
   authToken?: string;
   /** Refresh reviewer request history and the ready-for-review timestamp from PR timeline events. */
@@ -60,7 +65,7 @@ export async function refreshPrStatus(
   db: Database,
   prUrl: string,
   options: RefreshPrStatusOptions = {}
-): Promise<PrStatusDetail> {
+): Promise<RefreshedPrStatusDetail> {
   const canonicalPrUrl = canonicalizePrUrl(prUrl);
   const parsed = await parsePrOrIssueNumber(canonicalPrUrl);
   if (!parsed) {
@@ -262,10 +267,12 @@ export async function refreshPrStatus(
     })
     .immediate();
 
-  if (await refreshShepherdedPrBehindBy(db, updatedDetail.status, fetchOptions)) {
-    return getPrStatusByUrl(db, canonicalPrUrl, reloadOptions) ?? updatedDetail;
-  }
-  return updatedDetail;
+  const detail = (await refreshShepherdedPrBehindBy(db, updatedDetail.status, fetchOptions))
+    ? (getPrStatusByUrl(db, canonicalPrUrl, reloadOptions) ?? updatedDetail)
+    : updatedDetail;
+  return issueCommentsResult?.status === 'fulfilled'
+    ? { ...detail, issueComments: issueCommentsResult.value }
+    : detail;
 }
 
 /**

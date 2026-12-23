@@ -234,7 +234,8 @@ describe('common/github/pr_status_service', () => {
       },
     ]);
 
-    await refreshPrStatus(db, prUrl);
+    const refreshed = await refreshPrStatus(db, prUrl);
+    expect(refreshed.issueComments?.map((comment) => comment.databaseId)).toEqual([1, 2]);
 
     expect(getPrStatusContentByUrl(db, prUrl)).toMatchObject({
       body: 'The PR description',
@@ -267,8 +268,9 @@ describe('common/github/pr_status_service', () => {
     await refreshPrStatus(db, prUrl);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(fetchPrIssueComments).mockRejectedValue(new Error('GitHub is down'));
-    await refreshPrStatus(db, prUrl);
+    const failed = await refreshPrStatus(db, prUrl);
     warn.mockRestore();
+    expect(failed.issueComments).toBeUndefined();
     expect(getPrStatusContentByUrl(db, prUrl)?.review_guide_comment_id).toBe(3);
   });
 

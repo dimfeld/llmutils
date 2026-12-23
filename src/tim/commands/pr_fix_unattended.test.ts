@@ -197,6 +197,29 @@ describe('tim pr fix --unattended', () => {
     }
   );
 
+  test('reuses conversation comments returned by the PR refresh', async () => {
+    addFixturePr(db, 42);
+    const issueComments: PrIssueComment[] = [
+      {
+        databaseId: 7,
+        author: 'alice',
+        body: 'Please fix the typo from the refresh.',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: null,
+        url: null,
+      },
+    ];
+    mocks.refreshPrStatus.mockResolvedValueOnce({
+      ...getPrStatusByUrl(db, PR_URL)!,
+      issueComments,
+    });
+
+    await runFix();
+
+    expect(mocks.execute.mock.calls[0][0]).toContain(issueComments[0].body);
+    expect(mocks.fetchPrIssueComments).not.toHaveBeenCalled();
+  });
+
   test('refreshes the PR and writes no inbox item for new decisions, also when the session fails', async () => {
     addPr(['thread-1', 'thread-2']);
     mocks.execute.mockImplementationOnce(async () => {

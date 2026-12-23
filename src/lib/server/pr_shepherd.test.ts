@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Database } from 'bun:sqlite';
 
+import { refreshPrStatus } from '../../common/github/pr_status_service.js';
 import { constructGitHubRepositoryId } from '../../common/github/pull_requests.js';
 import { openDatabase } from '../../tim/db/database.js';
 import { listRecentInboxItems } from '../../tim/db/inbox_item.js';
@@ -10,7 +11,11 @@ import {
   parseNotifiedFlags,
   removePrShepherd,
 } from '../../tim/db/pr_shepherd.js';
-import { upsertPrStatus, type UpsertPrStatusInput } from '../../tim/db/pr_status.js';
+import {
+  getPrStatusByUrl,
+  upsertPrStatus,
+  type UpsertPrStatusInput,
+} from '../../tim/db/pr_status.js';
 import { getOrCreateProject } from '../../tim/db/project.js';
 import {
   listPendingShepherdBotTriggers,
@@ -19,8 +24,14 @@ import {
 import {
   autoEnrollReadyPrs,
   processPrShepherdAfterIngest,
+  PrShepherdMonitor,
   updatePrShepherdNotifications,
 } from './pr_shepherd.js';
+
+vi.mock('../../common/github/pr_status_service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../common/github/pr_status_service.js')>()),
+  refreshPrStatus: vi.fn(),
+}));
 
 const OWNER = 'example';
 const REPO = 'repo';
@@ -77,6 +88,31 @@ describe('lib/server/pr_shepherd', () => {
       ...overrides,
     }).status.id;
   }
+
+  test('refreshes up to four PRs concurrently and skips queued work after stop', async () => {
+    vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    vi.stubEnv('TIM_WEBHOOK_SERVER_URL', undefined);
+    for (const number of [1, 2, 3, 4, 5]) {
+      enrollPrShepherd(db, addPr(number), 'auto');
+    }
+
+    const gate = Promise.withResolvers<void>();
+    const refresh = vi.mocked(refreshPrStatus).mockImplementation(async (database, url) => {
+      await gate.promise;
+      return getPrStatusByUrl(database, url)!;
+    });
+    const monitor = new PrShepherdMonitor(db);
+    const tick = monitor.tick();
+    try {
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(4));
+    } finally {
+      monitor.stop();
+      gate.resolve();
+      await tick;
+      vi.unstubAllEnvs();
+    }
+    expect(refresh).toHaveBeenCalledTimes(4);
+  });
 
   function readyForReview(prNumber: number) {
     return {

@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import chalk from 'chalk';
+import PQueue from 'p-queue';
 import {
   canonicalizePrUrl,
   deduplicatePrUrls,
@@ -25,8 +26,12 @@ import {
   postPullRequestComment,
   resolveReviewThread,
 } from '../../common/github/pull_requests.js';
-import { refreshPrStatus, syncPlanPrLinks } from '../../common/github/pr_status_service.js';
-import { fetchPrIssueComments, type PrIssueComment } from '../../common/github/pr_status.js';
+import {
+  refreshPrStatus,
+  syncPlanPrLinks,
+  type RefreshedPrStatusDetail,
+} from '../../common/github/pr_status_service.js';
+import { fetchPrIssueComments } from '../../common/github/pr_status.js';
 import {
   getChangesRequestedReviewers,
   isChangesRequested,
@@ -178,7 +183,7 @@ export interface PlanPrFixTarget {
   plan: PlanSchema;
   planPath: string | null;
   repoRoot: string;
-  prStatuses: PrStatusDetail[];
+  prStatuses: RefreshedPrStatusDetail[];
 }
 
 export interface PullRequestFixTarget {
@@ -193,7 +198,7 @@ export interface PullRequestFixTarget {
   baseBranch: string;
   headBranch: string;
   headSha: string;
-  prStatus: PrStatusDetail;
+  prStatus: RefreshedPrStatusDetail;
 }
 
 export type PrFixTarget = PlanPrFixTarget | PullRequestFixTarget;
@@ -1560,11 +1565,13 @@ function getPlanPrFixBaseBranch(
   return baseBranches.size === 1 ? [...baseBranches][0] : null;
 }
 
+const PR_FIX_FETCH_CONCURRENCY = 4;
+
 async function refreshPrFixStatuses(
   db: ReturnType<typeof getDatabase>,
   planUuid: string,
   prUrls: string[] | undefined
-): Promise<PrStatusDetail[]> {
+): Promise<RefreshedPrStatusDetail[]> {
   const cachedStatuses = getPrStatusForPlan(db, planUuid, prUrls, {
     includeReviewThreads: true,
   });
@@ -1576,13 +1583,17 @@ async function refreshPrFixStatuses(
     return cachedStatuses;
   }
 
-  const refreshedStatuses: PrStatusDetail[] = [];
+  const queue = new PQueue({ concurrency: PR_FIX_FETCH_CONCURRENCY });
+  const results = await Promise.allSettled(
+    urlsToRefresh.map((url) => queue.add(() => refreshPrStatus(db, url)))
+  );
+  const refreshedStatuses: RefreshedPrStatusDetail[] = [];
   const errors: string[] = [];
-  for (const prUrl of urlsToRefresh) {
-    try {
-      refreshedStatuses.push(await refreshPrStatus(db, prUrl));
-    } catch (err) {
-      errors.push(`${prUrl}: ${(err as Error).message}`);
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'fulfilled') {
+      refreshedStatuses.push(result.value);
+    } else {
+      errors.push(`${urlsToRefresh[index]}: ${(result.reason as Error).message}`);
     }
   }
 
@@ -1618,36 +1629,28 @@ export function validatePrMatchesCurrentRepository(
   }
 }
 
-/**
- * Gathers PR-level feedback that lives outside review threads: review summary
- * bodies (already fetched onto each status) and conversation/issue comments
- * (fetched live here). Conversation comments are not persisted, so a fetch
- * failure for one PR is logged and that PR contributes no comments rather than
- * aborting the whole fix run.
- */
+/** Use comments from the status refresh, or fetch them when the refresh had none available. */
 async function collectPrAdditionalFeedback(
-  prStatuses: PrStatusDetail[]
+  prStatuses: RefreshedPrStatusDetail[]
 ): Promise<PrAdditionalFeedback[]> {
-  const feedback: PrAdditionalFeedback[] = [];
-  for (const prStatus of prStatuses) {
-    const reviewSummaries = prStatus.reviews.filter((review) => review.body?.trim());
-
-    let issueComments: PrIssueComment[] = [];
-    try {
-      issueComments = await fetchPrIssueComments(
-        prStatus.status.owner,
-        prStatus.status.repo,
-        prStatus.status.pr_number
-      );
-    } catch (err) {
-      warn(
-        `Warning: failed to fetch PR conversation comments for ${prStatus.status.pr_url}: ${(err as Error).message}`
-      );
-    }
-
-    feedback.push({ prUrl: prStatus.status.pr_url, reviewSummaries, issueComments });
-  }
-  return feedback;
+  const queue = new PQueue({ concurrency: PR_FIX_FETCH_CONCURRENCY });
+  return Promise.all(
+    prStatuses.map(async (prStatus): Promise<PrAdditionalFeedback> => {
+      const { owner, repo, pr_number: prNumber, pr_url: prUrl } = prStatus.status;
+      const reviewSummaries = prStatus.reviews.filter((review) => review.body?.trim());
+      let issueComments = prStatus.issueComments;
+      if (issueComments === undefined) {
+        try {
+          issueComments = await queue.add(() => fetchPrIssueComments(owner, repo, prNumber));
+        } catch (err) {
+          warn(
+            `Warning: failed to fetch PR conversation comments for ${prUrl}: ${(err as Error).message}`
+          );
+        }
+      }
+      return { prUrl, reviewSummaries, issueComments: issueComments ?? [] };
+    })
+  );
 }
 
 export async function handlePrPrepareCommand(
@@ -1780,7 +1783,7 @@ export async function resolvePrFixTarget(
     baseBranch: prContext.baseBranch,
     headBranch: prContext.headBranch,
     headSha: prContext.headSha,
-    prStatus,
+    prStatus: { ...prStatus, issueComments: prContext.issueComments },
   };
 }
 
@@ -1803,7 +1806,7 @@ export function assertStackNotBusy(
 }
 
 interface PrFixStack {
-  prs: PrStatusDetail[];
+  prs: RefreshedPrStatusDetail[];
   branches: (StackedBranch & { prUrl: string })[];
 }
 
@@ -1840,13 +1843,23 @@ async function loadPrFixStack(target: PrFixTarget): Promise<PrFixStack> {
   }
 
   const db = getDatabase();
-  const prs: PrStatusDetail[] = [];
-  const branches: PrFixStack['branches'] = [];
   for (const { pr } of stack) {
     if (pr.isCrossRepository) {
       throw new Error(`tim pr fix --stack cannot update the fork PR ${pr.url}.`);
     }
-    const detail = await refreshPrStatus(db, pr.url);
+  }
+  const queue = new PQueue({ concurrency: PR_FIX_FETCH_CONCURRENCY });
+  const results = await Promise.allSettled(
+    stack.map(({ pr }) => queue.add(() => refreshPrStatus(db, pr.url)))
+  );
+  const prs: RefreshedPrStatusDetail[] = [];
+  const branches: PrFixStack['branches'] = [];
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      throw result.reason;
+    }
+    const { pr } = stack[index];
+    const detail = result.value;
     const { state, head_branch: headBranch, base_branch: baseBranch } = detail.status;
     if (
       state !== 'open' ||

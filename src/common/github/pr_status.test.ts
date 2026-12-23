@@ -1417,6 +1417,64 @@ describe('common/github/pr_status', () => {
     ]);
   });
 
+  test('fetchPrReviewThreads overlaps comment requests and preserves thread order', async () => {
+    const thread = (id: string): object => ({
+      id,
+      comments: { nodes: [], pageInfo: { hasNextPage: true, endCursor: `cursor-${id}` } },
+    });
+    const first = Promise.withResolvers<void>();
+    const commentResponse = (id: string): object => ({
+      node: {
+        comments: {
+          nodes: [{ id: `comment-${id}`, body: id, author: null }],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
+      },
+    });
+    const graphql = vi.fn(
+      async (_query: string, variables: { threadId?: string }): Promise<object> => {
+        if (variables.threadId) {
+          if (variables.threadId === 'one') await first.promise;
+          return commentResponse(variables.threadId);
+        }
+        return {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                nodes: [thread('one'), thread('two')],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          },
+        };
+      }
+    );
+    const getOctokit = vi.mocked(octokitModule.getOctokit);
+    getOctokit.mockClear();
+    getOctokit.mockReturnValue({ graphql });
+
+    const { fetchPrReviewThreads } = await import('./pr_status.ts');
+    const pending = fetchPrReviewThreads('owner', 'repo', 12, { authToken: 'test-token' });
+    try {
+      await vi.waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(expect.any(String), {
+          threadId: 'two',
+          commentsCursor: 'cursor-two',
+        })
+      );
+    } finally {
+      first.resolve();
+      await pending;
+    }
+    expect(
+      (await pending).map(({ threadId, comments }) => [threadId, comments[0].commentId])
+    ).toEqual([
+      ['one', 'comment-one'],
+      ['two', 'comment-two'],
+    ]);
+    expect(getOctokit.mock.calls).toEqual([['test-token'], ['test-token'], ['test-token']]);
+  });
+
   test('fetchPrIssueComments throws when the requested PR is missing', async () => {
     const mockGetOctokit = vi.mocked(octokitModule.getOctokit);
     mockGetOctokit.mockReturnValue({

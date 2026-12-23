@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import PQueue from 'p-queue';
 
 import {
   fetchAndUpdatePrMergeableStatus,
@@ -287,16 +288,19 @@ export class PrShepherdMonitor {
         return;
       }
 
-      const changedUrls: string[] = [];
       const webhookMode = Boolean(getWebhookServerUrl());
-      for (const pr of shepherded) {
-        if (this.stopped) {
-          return;
-        }
-        if (await this.refreshPr(pr, webhookMode)) {
-          changedUrls.push(pr.status.pr_url);
-        }
+      const queue = new PQueue({ concurrency: 4 });
+      const changed = await Promise.all(
+        shepherded.map((pr) =>
+          queue.add(async (): Promise<boolean> => !this.stopped && this.refreshPr(pr, webhookMode))
+        )
+      );
+      if (this.stopped) {
+        return;
       }
+      const changedUrls = shepherded.flatMap((pr, index) =>
+        changed[index] ? [pr.status.pr_url] : []
+      );
 
       const sessionManager = this.options.getSessionManager?.() ?? undefined;
       updatePrShepherdNotifications(this.db, {

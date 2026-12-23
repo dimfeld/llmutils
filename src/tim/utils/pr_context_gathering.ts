@@ -13,7 +13,10 @@ import {
   getWorkingCopyStatus,
   type WorkingCopyStatus,
 } from '../../common/git.js';
-import { refreshPrStatus } from '../../common/github/pr_status_service.js';
+import {
+  refreshPrStatus,
+  type RefreshedPrStatusDetail,
+} from '../../common/github/pr_status_service.js';
 import { refreshPrState } from '../results/pr_state.js';
 import {
   getPrStatusByUrl,
@@ -27,6 +30,7 @@ const DEFAULT_PR_STATUS_MAX_AGE_MS = 30 * 60 * 1000;
 
 export interface PrReviewContext {
   prStatus: PrStatusRow;
+  issueComments?: RefreshedPrStatusDetail['issueComments'];
   baseBranch: string;
   baseSha: string;
   headBranch: string;
@@ -162,7 +166,7 @@ export async function gatherPrContext(
     throw new Error(`Invalid GitHub pull request identifier: ${prUrl}`);
   }
 
-  let detail = deps.getPrStatusByUrl(options.db, prUrl);
+  let detail: RefreshedPrStatusDetail | null = deps.getPrStatusByUrl(options.db, prUrl);
   if (!detail || isStatusStale(detail, maxStatusAgeMs) || !detail.status.base_sha) {
     detail = await deps.refreshPrStatus(options.db, prUrl, { authToken: options.authToken });
   }
@@ -187,6 +191,7 @@ export async function gatherPrContext(
 
   return {
     prStatus: detail.status,
+    ...(detail.issueComments ? { issueComments: detail.issueComments } : {}),
     baseBranch,
     baseSha,
     headBranch,
