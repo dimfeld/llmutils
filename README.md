@@ -848,6 +848,8 @@ When no review thread is unresolved but a reviewer's latest review still request
 
 Ordinary plan-backed reviews are intentionally stateless, so the caller chooses the scope of each pass. The orchestrator prompts use a three-tier rule: the first review covers the complete plan scope, intermediate fix-verification reviews narrow to the diff with `--since <commit>`, and the review that ends the loop covers the complete plan scope again. The loop stops when a complete review produces no new blocking findings, where `critical` and `major` are blocking and `minor` and `info` are not. See `docs/review-iteration-policy.md` for the full policy, the severity rubric, and the four-review bound.
 
+Plan reviews include the current plan and summarize parent and completed child plans. The reviewer can use `tim show <planId> --full` to read a related plan. When `--since` and nonempty `--input` or `--input-file` are both present, the reviewer uses that input as the fix-verification assignment and can read the current plan when needed. Without that input, the review keeps the full current plan context.
+
 `tim subagent implementer|tester|tdd-tests|advisor <planId>` accepts `--difficulty low|high`. The default is `high`. Use `low` for easy, routine, or tightly scoped work that needs little reasoning. The orchestrator receives the same guidance. The reviewer command uses the separate review workflow and does not accept this option.
 
 Set optional models for each difficulty under each role (`implementer`, `tester`, `tddTests`, or `advisor`):

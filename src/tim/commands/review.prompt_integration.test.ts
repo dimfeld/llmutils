@@ -111,6 +111,62 @@ describe('formatReviewIssueForPrompt', () => {
 });
 
 describe('buildReviewPrompt reviewer guidance', () => {
+  test('keeps current requirements and summarizes related plans', () => {
+    const current: PlanSchema = {
+      ...minimalPlan,
+      details: 'Current acceptance scenario: save the result.',
+      tasks: [{ title: 'Current open item', done: false }],
+    };
+    const parent: PlanSchema = {
+      id: 12,
+      title: 'Parent title',
+      goal: 'Parent goal',
+      details: 'Long parent details',
+    };
+    const child: PlanSchema = {
+      id: 14,
+      title: 'Child title',
+      goal: 'Child goal',
+      details: 'Long child details',
+    };
+    const prompt = buildReviewPrompt(current, minimalDiff, false, false, [parent], [child]);
+
+    expect(prompt).toContain('Current acceptance scenario: save the result.');
+    expect(prompt).toContain('Current open item');
+    expect(prompt).toContain('Parent goal');
+    expect(prompt).toContain('Child goal');
+    expect(prompt).toContain('tim show 12 --full');
+    expect(prompt).toContain('tim show 14 --full');
+    expect(prompt).not.toContain('Long parent details');
+    expect(prompt).not.toContain('Long child details');
+  });
+
+  test('focuses a fix verification on supplied findings and retains prior decisions', () => {
+    const plan: PlanSchema = {
+      ...minimalPlan,
+      details: 'Long full-plan requirements',
+      reviewIssues: [{ ...sampleIssues[0], rejected: true, rejectedReason: 'Already handled' }],
+    };
+    const prompt = buildReviewPrompt(
+      plan,
+      minimalDiff,
+      false,
+      false,
+      [],
+      [],
+      '## Additional Context from Orchestrator\nFix retry handling in src/example.ts.',
+      undefined,
+      undefined,
+      true
+    );
+    expect(prompt).toContain('Fix retry handling in src/example.ts.');
+    expect(prompt).toContain('fix-verification review');
+    expect(prompt).toContain('tim show 42 --full');
+    expect(prompt).toContain('Rejection reason: Already handled');
+    expect(prompt).not.toContain('Long full-plan requirements');
+    expect(prompt).not.toContain('Task One');
+  });
+
   test('includes the severity rubric and repeated-defect reporting guidance', () => {
     const prompt = buildReviewPrompt(minimalPlan, minimalDiff);
 

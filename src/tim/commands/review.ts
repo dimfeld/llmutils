@@ -1384,6 +1384,7 @@ async function tryFetchBaseBranch(baseDir: string, baseBranch: string): Promise<
 interface ResolvedReviewPromptContext {
   customInstructions: string;
   previousReviewResponse?: string;
+  hasOrchestratorInput: boolean;
 }
 
 async function resolveReviewPromptContext(params: {
@@ -1491,7 +1492,11 @@ async function resolveReviewPromptContext(params: {
   }
 
   customInstructions = appendQualityGuidance(customInstructions, config.quality);
-  return { customInstructions, previousReviewResponse };
+  return {
+    customInstructions,
+    previousReviewResponse,
+    hasOrchestratorInput: !!orchestratorInput?.trim(),
+  };
 }
 
 interface ReviewFormatAndPersistResult {
@@ -2732,12 +2737,13 @@ export async function handleReviewCommand(
       // Use gitRoot from context (derived from resolved repoRoot, not CWD)
       notifyCwd = gitRoot;
 
-      const { customInstructions, previousReviewResponse } = await resolveReviewPromptContext({
-        options,
-        config,
-        baseDir: gitRoot,
-        reviewLog,
-      });
+      const { customInstructions, previousReviewResponse, hasOrchestratorInput } =
+        await resolveReviewPromptContext({
+          options,
+          config,
+          baseDir: gitRoot,
+          reviewLog,
+        });
 
       const sharedExecutorOptions: ExecutorCommonOptions = {
         baseDir: gitRoot,
@@ -2865,7 +2871,8 @@ export async function handleReviewCommand(
           completedChildren,
           customInstructions,
           reviewResultsContext,
-          previousReviewResponse
+          previousReviewResponse,
+          Boolean(options.since && hasOrchestratorInput)
         );
       const reviewUsesJj = await getUsingJj(gitRoot);
       const reviewHeadRef = planData.branch ?? (await getCurrentBranchName(gitRoot)) ?? 'HEAD';
@@ -3797,7 +3804,8 @@ export async function buildReviewPromptFromOptions(
     completedChildren,
     customInstructions,
     reviewResultsContext,
-    previousReviewResponse
+    previousReviewResponse,
+    Boolean(options.since && orchestratorInput?.trim())
   );
 }
 
@@ -3810,7 +3818,8 @@ export function buildReviewPrompt(
   completedChildren: PlanSchema[] = [],
   customInstructions?: string,
   additionalContext?: string,
-  previousReviewResponse?: string
+  previousReviewResponse?: string,
+  fixVerification: boolean = false
 ): string {
   // Build parent plan context section if available
   const parentContext: string[] = [];
@@ -3827,8 +3836,11 @@ export function buildReviewPrompt(
         ``
       );
 
-      if (parent.details) {
-        parentContext.push(`**${level} Details:** ${parent.details}`, ``);
+      if (parent.id != null) {
+        parentContext.push(
+          `**${level} Reference:** Run \`tim show ${parent.id} --full\` if more context is needed.`,
+          ``
+        );
       }
 
       if (index < parentChain.length - 1) {
@@ -3861,8 +3873,11 @@ export function buildReviewPrompt(
         ``
       );
 
-      if (child.details) {
-        childrenContext.push(`**Child Details:** ${child.details}`, ``);
+      if (child.id != null) {
+        childrenContext.push(
+          `**Child Reference:** Run \`tim show ${child.id} --full\` if more context is needed.`,
+          ``
+        );
       }
     });
 
@@ -3883,11 +3898,20 @@ export function buildReviewPrompt(
     ``,
   ];
 
-  if (planData.details) {
+  if (planData.details && !fixVerification) {
     planContext.push(`**Details:**`, planData.details, ``);
   }
 
-  planContext.push(...formatPlanChecklistForPrompt(planData));
+  if (fixVerification) {
+    if (planData.id != null) {
+      planContext.push(
+        `For full plan requirements, run \`tim show ${planData.id} --full\` if needed.`,
+        ``
+      );
+    }
+  } else {
+    planContext.push(...formatPlanChecklistForPrompt(planData));
+  }
 
   // Build changed files section
   const changedFilesSection = [
@@ -3929,10 +3953,16 @@ export function buildReviewPrompt(
     ...buildPreviouslyRejectedFindingsSection(planData.reviewIssues),
     `# Review Instructions`,
     ``,
-    `Please review the code changes above in the context of the plan requirements. Focus on:`,
-    `1. **Compliance with Plan Requirements:** Do the changes fulfill the goal, the acceptance criteria and acceptance scenarios, and the open follow-up items of the plan?`,
+    fixVerification
+      ? `This is a fix-verification review. Check the findings and scope in the additional context from the orchestrator against the changed files. Also report new defects introduced by the fixes. Read the full plan if needed.`
+      : `Please review the code changes above in the context of the plan requirements. Focus on:`,
+    fixVerification
+      ? `1. **Fix Verification:** Are the supplied findings resolved in the changed scope?`
+      : `1. **Compliance with Plan Requirements:** Do the changes fulfill the goal, the acceptance criteria and acceptance scenarios, and the open follow-up items of the plan?`,
     `2. **Code Quality:** Look for bugs, logic errors, security issues, and performance problems`,
-    `3. **Implementation Completeness:** Are all acceptance scenarios satisfied and all open follow-up items addressed?`,
+    fixVerification
+      ? `3. **Implementation Completeness:** Do the fixes cover the supplied findings and their affected behavior?`
+      : `3. **Implementation Completeness:** Are all acceptance scenarios satisfied and all open follow-up items addressed?`,
     `4. **Error Handling:** Are edge cases and error conditions properly handled?`,
     `5. **Testing:** Are the changes adequately tested?`,
     ``,

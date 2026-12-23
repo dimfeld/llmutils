@@ -298,6 +298,14 @@ not an extra one. If a review that turns out to be terminal was already full
 scope, it _is_ the closing review. The effect is full-scope fresh eyes at both
 bookends of the loop, with the cheaper diff-scoped reviews in between.
 
+Full reviews include the current plan details and checklist. Parent and completed
+child plans contribute their IDs, titles, and goals; the reviewer can run
+`tim show <planId> --full` for their details. A review with both `--since` and
+nonempty `--input` or `--input-file` uses that input as its fix-verification
+assignment. It includes the current plan's title and goal and a command to read
+the full plan when needed. A `--since` review without input keeps the full plan
+details. Ordinary reviews retain the recorded decisions on previous findings.
+
 In a whole-plan `tim agent` run, the orchestrator reviews each chunk of work
 itself while it implements the plan. After the implementation pass for the whole
 plan is complete (all planned work and open follow-up items are done), the final

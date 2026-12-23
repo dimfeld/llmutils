@@ -8677,6 +8677,83 @@ describe('proof result in plan reviews', () => {
     });
   });
 
+  test.each(['handleReviewCommand', 'buildReviewPromptFromOptions'] as const)(
+    '%s keeps the full plan for a scoped review without input',
+    async (promptPath): Promise<void> => {
+      const context = createMockPlanContext();
+      vi.mocked(contextGatheringModule.gatherPlanContext).mockResolvedValue({
+        ...context,
+        planData: { id: 1, title: 'Orders', details: 'Full plan requirements', tasks: [] },
+        diffResult: {
+          hasChanges: true,
+          changedFiles: ['test.ts'],
+          baseBranch: 'main',
+          diffContent: '',
+        },
+      } as any);
+      if (promptPath === 'handleReviewCommand') {
+        await handleReviewCommand(1, { dryRun: true, since: 'abcdef1' }, command);
+      } else {
+        await buildReviewPromptFromOptions(1, { since: 'abcdef1' }, {});
+      }
+      const prompt = vi.mocked(agentPromptsModule.getReviewerPrompt).mock.calls.at(-1)?.[0];
+      expect(prompt).toContain('Full plan requirements');
+      expect(prompt).not.toContain('fix-verification review');
+    }
+  );
+
+  test.each(['handleReviewCommand', 'buildReviewPromptFromOptions'] as const)(
+    '%s sends the findings to a fix-verification review',
+    async (promptPath): Promise<void> => {
+      const context = createMockPlanContext();
+      vi.mocked(contextGatheringModule.gatherPlanContext).mockResolvedValue({
+        ...context,
+        planData: { id: 1, title: 'Orders', details: 'Full plan requirements', tasks: [] },
+        diffResult: {
+          hasChanges: true,
+          changedFiles: ['test.ts'],
+          baseBranch: 'main',
+          diffContent: '',
+        },
+      } as any);
+      if (promptPath === 'handleReviewCommand') {
+        await handleReviewCommand(
+          1,
+          { dryRun: true, since: 'abcdef1', input: 'Check the retry fix in test.ts.' },
+          command
+        );
+      } else {
+        await buildReviewPromptFromOptions(
+          1,
+          { since: 'abcdef1', input: 'Check the retry fix in test.ts.' },
+          {}
+        );
+      }
+      const [prompt, options] =
+        vi.mocked(agentPromptsModule.getReviewerPrompt).mock.calls.at(-1) ?? [];
+      expect(prompt).toContain('fix-verification review');
+      expect(prompt).not.toContain('Full plan requirements');
+      expect(options?.customInstructions).toContain('Check the retry fix in test.ts.');
+    }
+  );
+
+  test.each(['handleReviewCommand', 'buildReviewPromptFromOptions'] as const)(
+    '%s uses nonempty input files for fix verification',
+    async (promptPath): Promise<void> => {
+      const inputFile = join(testDir, 'review-findings.txt');
+      await writeFile(inputFile, 'Check the retry fix in test.ts.');
+      if (promptPath === 'handleReviewCommand') {
+        await handleReviewCommand(1, { dryRun: true, since: 'abcdef1', inputFile }, command);
+      } else {
+        await buildReviewPromptFromOptions(1, { since: 'abcdef1', inputFile }, {});
+      }
+      const [prompt, options] =
+        vi.mocked(agentPromptsModule.getReviewerPrompt).mock.calls.at(-1) ?? [];
+      expect(prompt).toContain('fix-verification review');
+      expect(options?.customInstructions).toContain('Check the retry fix in test.ts.');
+    }
+  );
+
   test('a structural review does not load the result', async () => {
     const id = storeProofResult();
     getDatabase().prepare("UPDATE proof_run SET result_json = '{' WHERE id = ?").run(id);
