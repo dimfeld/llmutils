@@ -666,10 +666,10 @@
 <div bind:this={root} class="flex h-full min-h-0 flex-col overflow-hidden">
   <div class="shrink-0 space-y-2 px-6 pt-6">
     <!-- Header -->
-    <div class="flex items-start gap-2">
-      <div class="min-w-0 flex-1">
+    <div class="flex flex-wrap items-start gap-2">
+      <div class="min-w-0 flex-[1_1_20rem]">
         <div class="flex flex-wrap items-center gap-2">
-          <h2 class="min-w-0 text-lg font-semibold text-foreground">
+          <h2 class="min-w-0 text-lg font-semibold break-words text-foreground">
             <span class="text-muted-foreground">#{pr.status.pr_number}</span>
             {pr.status.title ?? 'Untitled'}
           </h2>
@@ -708,8 +708,10 @@
             </Popover.Root>
           {/if}
         </div>
-        <div class="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
-          <span>{pr.status.head_branch}</span>
+        <div
+          class="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-xs text-muted-foreground"
+        >
+          <span class="min-w-0 break-all">{pr.status.head_branch}</span>
           <CopyButton
             text={pr.status.head_branch ?? ''}
             disabled={!pr.status.head_branch}
@@ -720,12 +722,12 @@
             ariaLabel="Copy head branch"
             onCopyError={(message) => (actionError = message)}
           />
-          <span class="text-foreground/60"
+          <span class="min-w-0 break-all text-foreground/60"
             >{pr.status.base_branch ? `→ ${pr.status.base_branch}` : ''}</span
           >
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="flex max-w-full flex-wrap items-center gap-1">
         {#if pr.canRequestDraftPreparation}
           <button
             type="button"
