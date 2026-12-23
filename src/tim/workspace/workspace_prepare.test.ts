@@ -1276,6 +1276,28 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
       }
     });
 
+    test('uses origin for a conflicted base bookmark without changing the bookmark', async () => {
+      await runGit(seedDir, ['checkout', 'di/feature']);
+      await fs.writeFile(path.join(seedDir, 'remote-update.txt'), 'remote update');
+      await runGit(seedDir, ['add', '.']);
+      await runGit(seedDir, ['commit', '-m', 'Advance remote feature']);
+      expect((await runGit(seedDir, ['push', 'origin', 'di/feature'])).exitCode).toBe(0);
+      expect((await runJj(workspaceDir, ['git', 'fetch'])).exitCode).toBe(0);
+      expect((await runJj(workspaceDir, ['log', '-r', 'di/feature'])).exitCode).not.toBe(0);
+
+      const result = await prepareExistingWorkspace(workspaceDir, {
+        baseBranch: 'di/feature',
+        createBranch: false,
+        updateBaseFromRemote: false,
+      });
+
+      expect(result.success).toBe(true);
+      expect(await getJjRevision(workspaceDir, '@-')).toBe(
+        await getJjRevision(workspaceDir, 'di/feature@origin')
+      );
+      expect((await runJj(workspaceDir, ['log', '-r', 'di/feature'])).exitCode).not.toBe(0);
+    });
+
     test('resets bookmarks and abandons local-only work after a fetch (Jujutsu)', async () => {
       if (!hasJj) {
         console.log('Skipping Jujutsu test - jj not installed');

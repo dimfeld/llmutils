@@ -134,6 +134,20 @@ async function switchJjRevision(
   return newResult;
 }
 
+async function switchJjBaseBranch(workspacePath: string, branch: string): Promise<JjSwitchResult> {
+  const result = await switchJjRevision(workspacePath, branch);
+  if (result.exitCode === 0 || !result.stderr.includes('is conflicted')) {
+    return result;
+  }
+
+  if (!(await remoteBranchExists(workspacePath, branch, true))) {
+    return result;
+  }
+
+  log(`Base bookmark "${branch}" is conflicted; using its origin revision.`);
+  return switchJjRevision(workspacePath, `${branch}@origin`);
+}
+
 /**
  * Interface representing a created workspace
  */
@@ -1438,7 +1452,7 @@ export async function createWorkspace(
     } else if (options?.fromBranch) {
       log(`Checking out base branch "${options.fromBranch}"`);
       const checkoutResult = isJj
-        ? await switchJjRevision(targetClonePath, options.fromBranch)
+        ? await switchJjBaseBranch(targetClonePath, options.fromBranch)
         : await spawnAndLogOutput(['git', 'checkout', options.fromBranch], {
             cwd: targetClonePath,
           });
@@ -1955,7 +1969,7 @@ async function checkoutAndUpdateBaseBranch(
       }
     }
 
-    const checkoutResult = await switchJjRevision(workspacePath, baseBranch);
+    const checkoutResult = await switchJjBaseBranch(workspacePath, baseBranch);
     if (checkoutResult.exitCode !== 0) {
       return {
         success: false,
