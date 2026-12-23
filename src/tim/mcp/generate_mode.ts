@@ -347,8 +347,8 @@ If the user approves the split, the main agent should create each child plan usi
 - Use \`--depends-on\` to enforce ordering when one plan must be done before another
 - A child plan may depend on at most one other child plan. Never give a child plan two or more sibling dependencies: if a later plan would otherwise need both of two independent siblings, chain those siblings into a single linear sequence instead (e.g. make the second depend on the first, and the later plan depend only on the second) so every plan has exactly one predecessor branch to base on that already contains everything it needs.
 - For child plans intended to ship as **stacked PRs** on top of an earlier sibling, also pass \`--base-plan <previous-sibling-plan-id>\` so the new plan's branch is based on its predecessor's branch instead of trunk. The first plan in the stack does not need \`--base-plan\` (it branches from trunk). \`--base-plan\` and \`--depends-on\` are independent: the former stacks the branch, the latter orders the work; for stacked PRs you typically want both pointing at the same predecessor.
-- After creating the child plans and wiring relationships, invoke a subagent for each child plan. Each subagent must edit its assigned child plan file to insert the relevant details, research, implementation guide (with ordered steps and acceptance criteria), and acceptance scenarios from plan ${parentPlanLabel}, then run \`tim set <child-id> --planned\` for that child plan. The subagent must not add structured tasks to the child plan. The subagent should make those changes directly; it should not merely return plan content for the main agent to apply. Give each subagent the implementation guide rules from the Finalize the Plan step.
-- Each child plan must have its own "## Acceptance Scenarios" section in its details that covers only the changes delivered by that child plan, with its own scenario IDs that start at AS-1. Give each subagent the acceptance scenario rules and the format example from the earlier step.
+- After creating the child plans and wiring relationships, edit each child plan file to insert the relevant details, research, implementation guide (with ordered steps and acceptance criteria), and acceptance scenarios from plan ${parentPlanLabel}, then run \`tim set <child-id> --planned\` for that child plan. Do not add structured tasks to the child plan. Follow the implementation guide rules from the Finalize the Plan step.
+- Each child plan must have its own "## Acceptance Scenarios" section in its details that covers only the changes delivered by that child plan, with its own scenario IDs that start at AS-1. Follow the acceptance scenario rules and the format example from the earlier step.
 - Document the stacking/dependency relationship in each child plan's details section
 - Each child plan should be independently implementable and testable, and should deliver real, demonstrable functionality that works end-to-end${linearGuidance?.childIssues ?? ''}`,
   };
@@ -363,7 +363,7 @@ function buildFinalizePlanStep(planLabel: string, allowMultiplePlans: boolean): 
   const splitNote = allowMultiplePlans
     ? `
 
-If you split the plan in the Plan Split step, the child plan subagents already marked each child plan planned. Still mark this plan planned after the split is applied.`
+If you split the plan in the Plan Split step, you already marked each child plan planned. Still mark this plan planned after the split is applied.`
     : '';
 
   return {

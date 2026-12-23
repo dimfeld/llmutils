@@ -112,8 +112,6 @@ export function generateResearchPhaseInstructions(
 5. Identify any potential challenges or considerations
 
 If you are unsure whether something is already implemented in the codebase, look it up using your tools instead of asking the user.
-
-When the requirements touch several independent, sizeable parts of the codebase, use parallel subagents to analyze those parts.
 ${blockingSection}${discoveredIssueSection}`;
 }
 

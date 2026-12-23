@@ -296,17 +296,17 @@ describe('tim MCP generate mode helpers', () => {
     expect(messageText).toContain('with its own scenario IDs that start at AS-1');
   });
 
-  test('loadResearchPrompt keeps child plan creation with main agent and details with subagents', async () => {
+  test('loadResearchPrompt keeps child plan creation and details with the main agent', async () => {
     const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
     const messageText = prompt.messages[0]?.content?.text ?? '';
 
     expect(messageText).toContain("the main agent should create each child plan using 'tim add'");
     expect(messageText).toContain('For child plans intended to ship as **stacked PRs**');
-    expect(messageText).toContain('Each subagent must edit its assigned child plan file');
+    expect(messageText).toContain('edit each child plan file to insert the relevant details');
     expect(messageText).toContain('then run `tim set <child-id> --planned` for that child plan');
-    expect(messageText).toContain('The subagent must not add structured tasks to the child plan.');
+    expect(messageText).toContain('Do not add structured tasks to the child plan.');
     expect(messageText).not.toContain('then call `tim tools update-plan-tasks`');
-    expect(messageText).toContain('it should not merely return plan content');
+    expect(messageText).not.toMatch(/subagent/i);
   });
 
   describe.each([
@@ -325,7 +325,7 @@ describe('tim MCP generate mode helpers', () => {
       expect(step).toContain('ordered list of steps');
       expect(step).toContain('acceptance criteria checklist');
       expect(step).toContain('Do not add structured tasks to the plan');
-      expect(step).toContain('the child plan subagents already marked each child plan planned');
+      expect(step).toContain('you already marked each child plan planned');
 
       expect(messageText).not.toContain('Add Tasks');
       expect(messageText).not.toContain("Use 'tim tools update-plan-tasks'");
@@ -339,7 +339,7 @@ describe('tim MCP generate mode helpers', () => {
       const messageText = prompt.messages[0]?.content?.text ?? '';
 
       expect(messageText).toContain(`tim set ${basePlan.id} --planned`);
-      expect(messageText).not.toContain('child plan subagents already marked');
+      expect(messageText).not.toContain('you already marked each child plan');
     });
   });
 
