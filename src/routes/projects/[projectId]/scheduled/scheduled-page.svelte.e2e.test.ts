@@ -162,6 +162,21 @@ describe('Scheduled page', () => {
     await expect.element(items.nth(2)).toHaveTextContent('It broke');
   });
 
+  test('creates a scheduled task without a name', async () => {
+    renderPage();
+    await newButton.click();
+    await expect
+      .element(page.getByText('Leave blank to generate a name from the prompt.'))
+      .toBeVisible();
+    await field('Prompt').fill('Review CI failures');
+    await saveButton.click();
+    expect(createScheduledTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        settings: expect.objectContaining({ name: '', prompt: 'Review CI failures' }),
+      })
+    );
+  });
+
   test('creates a scheduled task with the time zone of the browser', async () => {
     renderPage();
     await newButton.click();

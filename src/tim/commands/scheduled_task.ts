@@ -4,6 +4,8 @@ import * as fs from 'node:fs/promises';
 import { promptConfirm } from '../../common/input.js';
 import { writeStdout } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
+import { loadEffectiveConfig } from '../configLoader.js';
+import { generateScheduledTaskTitle } from '../title_generation.js';
 import {
   countUndecidedScheduledTaskProposals,
   getScheduledTask,
@@ -47,7 +49,6 @@ export interface ScheduledTaskSettingsOptions extends ScheduledTaskCommandOption
 }
 
 export interface ScheduledTaskAddOptions extends ScheduledTaskSettingsOptions {
-  name: string;
   cron: string;
   disabled?: boolean;
 }
@@ -148,13 +149,19 @@ export async function handleScheduledTaskAddCommand(
   }
   const db = getDatabase();
   const projectId = await resolveProjectIdOption(db, options.project);
+  const name =
+    options.name?.trim() ||
+    (prompt.trim()
+      ? await generateScheduledTaskTitle(prompt, await loadEffectiveConfig())
+      : undefined) ||
+    'Scheduled task';
   const scheduledTask = addScheduledTask(
     db,
     projectId,
     {
       ...settings,
       prompt,
-      name: options.name,
+      name,
       cron: options.cron,
       timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       enabled: !options.disabled,

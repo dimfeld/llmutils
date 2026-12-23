@@ -2220,7 +2220,7 @@ addScheduledTaskSettingsOptions(
   scheduledTaskCommand
     .command('add')
     .description('Create a scheduled task')
-    .requiredOption('--name <name>', 'Name of the scheduled task')
+    .option('--name <name>', 'Name of the scheduled task (generated from the prompt if omitted)')
     .requiredOption('--cron <expression>', 'Cron schedule with 5 fields, or a name such as @daily')
     .option('--timezone <zone>', 'Time zone of the schedule (default: the one of the system)')
     .option('--disabled', 'Create it without a next run')

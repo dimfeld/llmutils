@@ -6,7 +6,7 @@ import {
   titleResponse,
   type TitleServer,
 } from './test_title_server.js';
-import { cleanTitle, generatePlanTitle } from './title_generation.js';
+import { cleanTitle, generatePlanTitle, generateScheduledTaskTitle } from './title_generation.js';
 
 describe('cleanTitle', () => {
   test.each([
@@ -76,5 +76,18 @@ describe('generatePlanTitle', () => {
   test('uses the first line when the model returns no title', async () => {
     respond = () => titleResponse('""');
     expect(await generatePlanTitle({ goal: 'Export reports' }, config)).toBe('Export reports');
+  });
+
+  test('generates a scheduled task name from its prompt', async () => {
+    expect(await generateScheduledTaskTitle('Check CI failures', config)).toBe('Add CSV export');
+    expect(JSON.stringify(server.requests[0].input)).toContain('Check CI failures');
+  });
+
+  test('uses the prompt when scheduled task name generation fails', async () => {
+    respond = () => Response.json({ error: { message: 'bad key' } }, { status: 401 });
+    expect(await generateScheduledTaskTitle('## Check CI failures', config)).toBe(
+      'Check CI failures'
+    );
+    expect(await generateScheduledTaskTitle(' ', config)).toBeUndefined();
   });
 });

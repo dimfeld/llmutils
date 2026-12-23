@@ -184,6 +184,8 @@ See [`docs/correct.md`](docs/correct.md) for the rules, the class states, and th
 
 A scheduled task runs an agent prompt of a project on a cron schedule. The agent writes a summary and, if you permit it, proposals: a chat, a plan, a Boardflow issue, or a Boardflow project update. You review each proposal in the inbox of the web UI. You can edit it, and then apply or dismiss it.
 
+Leave the name blank in the web UI, or omit `--name` in the CLI, to generate a name from the prompt.
+
 ```bash
 tim scheduled-task add --name "Flaky tests" --cron "0 9 * * 1-5" \
   --prompt "Find the tests that failed sometimes in the last week." --proposals chat,plan

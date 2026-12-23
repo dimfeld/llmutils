@@ -15,11 +15,15 @@ import {
 } from '$tim/db/scheduled_task.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { addScheduledTask } from '$tim/scheduled_tasks/service.js';
+import { startTitleServer, titleResponse, type TitleServer } from '$tim/test_title_server.js';
 
 let currentDb: Database;
 
 vi.mock('$lib/server/init.js', () => ({
-  getServerContext: async () => ({ config: {}, db: currentDb }),
+  getServerContext: async () => ({
+    config: { modelApiKeys: { 'openai/gpt-6-luna': 'TEST_TITLE_KEY' } },
+    db: currentDb,
+  }),
 }));
 // This starts a real process.
 vi.mock('$lib/server/plan_actions.js', () => ({
@@ -162,7 +166,6 @@ describe('scheduled task remote functions', () => {
     ['an invalid schedule', { cron: '0 25 * * *' }, 'cron', /Invalid cron expression/],
     ['a schedule that never occurs', { cron: '0 0 30 2 *' }, 'cron', /never occurs/],
     ['an unknown time zone', { timezone: 'Mars/Base' }, 'timezone', /Unknown time zone/],
-    ['an empty name', { name: ' ' }, 'name', /must not be empty/],
     ['an invalid JSON Schema', { outputSchema: { type: 'objekt' } }, 'outputSchema', /./],
     ['an unknown executor', { executor: 'other' }, 'executor', /Unknown executor/],
   ])('refuses %s with its field', async (_label, change, field, message) => {
@@ -178,6 +181,28 @@ describe('scheduled task remote functions', () => {
       invokeCommand(updateScheduledTask, { projectId, scheduledTaskId: before.id, settings })
     ).rejects.toMatchObject(refused);
     expect(listScheduledTasks(currentDb, projectId)).toEqual([before]);
+  });
+
+  test('refuses an empty name when editing', async () => {
+    const before = add();
+    await expect(
+      invokeCommand(updateScheduledTask, {
+        projectId,
+        scheduledTaskId: before.id,
+        settings: { ...SETTINGS, name: ' ' },
+      })
+    ).rejects.toMatchObject({ status: 400, body: { field: 'name' } });
+  });
+
+  test('generates a name when creating a scheduled task with a blank name', async () => {
+    const server: TitleServer = startTitleServer(() => titleResponse('Review CI failures'));
+    try {
+      await invokeCommand(createScheduledTask, { projectId, settings: { ...SETTINGS, name: ' ' } });
+      expect(listScheduledTasks(currentDb, projectId)[0].name).toBe('Review CI failures');
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      await server.stop();
+    }
   });
 
   test('previews the next three times, or says why there are none', async () => {

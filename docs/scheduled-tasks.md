@@ -52,6 +52,8 @@ Run these commands on the server: on a [remote host](runner.md#plan-data-on-a-re
 
 The CLI and the web interface use the same checks (`src/tim/scheduled_tasks/service.ts`).
 
+When you create a scheduled task, you can leave its name blank. Luna generates a name from the prompt. If generation fails, tim uses the first line of the prompt.
+
 A run has a copy of the settings that it uses. An edit has an effect on the next run, and not on an active run. You cannot delete a scheduled task while one of its runs is active. Deletion also removes its runs, proposals, and inbox items.
 
 ## Schedule

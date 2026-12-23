@@ -187,6 +187,9 @@
       aria-describedby="{uid}-name-error"
       {@attach (node: HTMLElement) => node.focus()}
     />
+    {#if !initial}<p class="text-xs text-muted-foreground">
+        Leave blank to generate a name from the prompt.
+      </p>{/if}
     {@render fieldError('name')}
   </div>
 

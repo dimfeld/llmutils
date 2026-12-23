@@ -45,6 +45,7 @@ import {
 } from '$tim/db/scheduled_task.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { getRunnerPolicyHost } from '$tim/projects/host_policy.js';
+import { generateScheduledTaskTitle } from '$tim/title_generation.js';
 import {
   hasBoardflowCredentials,
   loadBoardflowLists,
@@ -382,7 +383,12 @@ export const createScheduledTask = command(
   async ({ projectId, settings }): Promise<void> => {
     const db = await requireProject(projectId);
     const hasBoardflow = await hasBoardflowCredentials(projectId);
-    change(() => addScheduledTask(db, projectId, settings, { hasBoardflow }));
+    const { config } = await getServerContext();
+    const name =
+      settings.name.trim() ||
+      (await generateScheduledTaskTitle(settings.prompt, config)) ||
+      'Scheduled task';
+    change(() => addScheduledTask(db, projectId, { ...settings, name }, { hasBoardflow }));
   }
 );
 
