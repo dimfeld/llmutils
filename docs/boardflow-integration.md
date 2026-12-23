@@ -108,6 +108,7 @@ When `tim generate` splits a Boardflow-linked plan, the child plans do not get B
 - **Agent start.** The first child that starts moves the issue from `triage` or `open` to `in_progress`.
 - **Related PRs.** The PR of a child plan is related to the issue. The PR body has `Related to BF-12` and no closing keyword. A related PR does not change the issue status.
 - **The final PR closes the issue.** The PR of the final child has `Closes BF-12`. A child is final when all of the other leaf plans under the linked ancestor are finished (`needs_review`, `reviewed`, `review_deferred`, `done`), `cancelled` or `deferred`, or already have a PR. So the last PR that tim creates closes the issue. Boardflow then moves the issue to `in_review` when that PR opens and to `ready_to_release` when it merges.
+- **Split PRs.** When tim splits a child's PR, the lower PRs are related to the issue. The top PR uses the same closing or related rule as the child's original PR.
 - **Hand-set links.** After tim creates or updates the PR, it also sets the link with `PUT /issues/BF-12/pull-requests` (`related` or `closing`). A hand-set link wins over the text in the PR body, so a wrong keyword from the agent does not close the issue too early.
 - **Only one closing PR.** Before tim selects `closing` for a child's PR, it reads the PRs of the issue. When another PR that is not closed already closes the issue, the new link is `related`. This applies when you update the PR of an earlier child after the final child has a PR.
 

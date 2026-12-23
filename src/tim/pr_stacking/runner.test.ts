@@ -6,6 +6,7 @@ import {
   buildPrBodySectionGuidance,
 } from '../commands/create_pr.js';
 import { buildPrStackingPrompt, runPrStacking } from './runner.js';
+import { resolveBoardflowPrLinks } from '../boardflow_plan_links.js';
 
 const {
   countChangedLinesSpy,
@@ -536,6 +537,45 @@ describe('runPrStacking', () => {
     expect(prompt).toContain('refer to related issues with language such as "Related to ISSUE"');
     expect(prompt).toContain('Do not use "Closes", "Fixes", or other issue-closing keywords');
     expect(prompt).toContain('leave all commits, branches, and pull requests unchanged');
+  });
+
+  test('the top PR follows the Boardflow plan relationship', () => {
+    const parent: PlanSchema = {
+      id: 1,
+      title: 'Epic',
+      issue: ['https://board.deviceflow.com/issues/BF-12'],
+      tasks: [],
+      status: 'in_progress',
+    };
+    const child: PlanSchema = { ...plan, parent: 1 };
+    const sibling: PlanSchema = {
+      id: 13,
+      title: 'Sibling',
+      parent: 1,
+      tasks: [],
+      status: 'pending',
+    };
+    const plans = new Map([
+      [1, parent],
+      [12, child],
+      [13, sibling],
+    ]);
+    const promptFor = (): string =>
+      buildPrStackingPrompt({
+        plan: child,
+        vcsType: 'git',
+        mainBranch: 'feature',
+        mainPrUrl: MAIN_PR_URL,
+        baseBranch: 'main',
+        comparisonRef: 'abc',
+        changedLines: 500,
+        boardflowLinks: resolveBoardflowPrLinks(child, plans),
+      });
+
+    expect(promptFor()).toContain('use `Related to BF-12`');
+    expect(promptFor()).toContain('Remove closing keywords for this issue');
+    sibling.status = 'done';
+    expect(promptFor()).toContain('use `Closes BF-12`');
   });
 
   test('prompt uses the shared PR body guidance for slices and leaves out plan-wide sections', () => {

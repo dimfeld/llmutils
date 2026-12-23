@@ -1,10 +1,14 @@
 import { getGitRepository, getUsingJj } from '../../common/git.js';
 import { fetchOpenPullRequests, type OpenPullRequest } from '../../common/github/pull_requests.js';
 import { refreshPrStatus } from '../../common/github/pr_status_service.js';
+import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
 import { boldMarkdownHeaders, log, warn } from '../../logging.js';
 import {
   buildPrBodyPublishingGuidance,
   buildPrBodySectionGuidance,
+  linkPrToBoardflowIssues,
+  loadRepositoryPlans,
+  resolveBoardflowLinksForPr,
   resolveEffectivePrBase,
 } from '../commands/create_pr.js';
 import { normalizeBranchPrefix } from '../commands/branch.js';
@@ -23,6 +27,7 @@ import {
 import { buildAllowedToolsOptions } from '../executors/allowed_tools.js';
 import type { ExecutorCommonOptions } from '../executors/types.js';
 import type { PlanSchema } from '../planSchema.js';
+import type { BoardflowPrLink } from '../boardflow_plan_links.js';
 import { generateDiffForReview } from '../review_diff.js';
 import { countChangedLines } from './changed_lines.js';
 
@@ -43,6 +48,8 @@ export interface PrStackingPlan {
   details?: string;
   branch?: string;
   pullRequest?: string[];
+  parent?: number;
+  issue?: string[];
 }
 
 export interface RunPrStackingOptions {
@@ -75,6 +82,7 @@ export interface PrStackingPromptOptions {
   changedLines: number;
   branchPrefix?: string;
   targetMaxChangedLines?: number;
+  boardflowLinks?: BoardflowPrLink[];
 }
 
 export function buildPrStackingPrompt(options: PrStackingPromptOptions): string {
@@ -141,7 +149,14 @@ export function buildPrStackingPrompt(options: PrStackingPromptOptions): string 
     ...buildPrBodySectionGuidance('slice').map((line) => `  ${line}`),
     '- Do not put plan-wide sections, such as the plan-level "Out of scope" subsection, or the proof result between the `<!-- tim:proof-` markers in lower-slice pull requests. Keep them in the original top pull request, because it completes the plan. In the original pull request, update the Summary, Changes, and Decisions sections so that they describe only its slice.',
     '- Add or update a clearly marked "Split" section in every pull-request body. It must list the complete stack in merge order, identify the current pull request, link the other pull requests, state each slice scope, and explain that reviewers should start at the bottom. If a previous "Stack" section lists this same split, rename that section to "Split". Preserve useful existing body content.',
-    '- In every intermediate pull-request description, refer to related issues with language such as "Related to ISSUE". Do not use "Closes", "Fixes", or other issue-closing keywords in intermediate descriptions, so the issue stays open until the complete stack is merged. The existing top pull request may keep its current issue-closing language.',
+    '- In every intermediate pull-request description, refer to related issues with language such as "Related to ISSUE". Do not use "Closes", "Fixes", or other issue-closing keywords in intermediate descriptions, so the issue stays open until the complete stack is merged.',
+    ...(options.boardflowLinks?.length
+      ? options.boardflowLinks.map((link) =>
+          link.relation === 'closing'
+            ? `- In the original top pull request, use \`Closes ${link.identifier}\` for this Boardflow issue.`
+            : `- In the original top pull request, use \`Related to ${link.identifier}\` for this Boardflow issue. Remove closing keywords for this issue.`
+        )
+      : ['- The existing top pull request may keep its current issue-closing language.']),
     '- After all pull requests exist, verify each head branch, base branch, draft state, title, and body with `gh pr view`.',
     ...buildPrBodyPublishingGuidance('gh pr view <pr-url> --json body --jq .body').map(
       (line) => `- ${line}`
@@ -317,6 +332,17 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
     return { ran: false, changedLines, reason: 'below-threshold', prUrls };
   }
 
+  const boardflowLinks = projectUsesIssueTracker(options.config, 'boardflow')
+    ? await resolveBoardflowLinksForPr(
+        {
+          ...options.plan,
+          id: options.plan.id ?? 0,
+          pullRequest: [...(options.plan.pullRequest ?? []), options.mainPrUrl],
+        },
+        await loadRepositoryPlans(options.baseDir, options.repoPath),
+        options.baseDir
+      )
+    : undefined;
   const executorName =
     stackingConfig?.executor ?? options.config.defaultExecutor ?? DEFAULT_EXECUTOR;
   const model =
@@ -356,6 +382,7 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
     changedLines,
     branchPrefix: normalizeBranchPrefix(options.config.branchPrefix),
     targetMaxChangedLines: minChangedLines,
+    boardflowLinks,
   });
 
   log(boldMarkdownHeaders('\n## Splitting Pull Request into a Stack\n'));
@@ -373,5 +400,12 @@ export async function runPrStacking(options: RunPrStackingOptions): Promise<PrSt
     baseDir: options.baseDir,
     baseBranch,
   });
+  for (const [index, prUrl] of splitPrUrls.entries()) {
+    await linkPrToBoardflowIssues(
+      prUrl,
+      (boardflowLinks ?? []).map((link) => (index === 0 ? link : { ...link, relation: 'related' })),
+      { config: options.config, baseDir: options.baseDir }
+    );
+  }
   return { ran: true, changedLines, prUrls: splitPrUrls };
 }

@@ -449,7 +449,7 @@ export async function resolveEffectivePrBase(
 }
 
 /** All plans of the repository, by plan ID. Empty when they cannot be loaded. */
-async function loadRepositoryPlans(
+export async function loadRepositoryPlans(
   baseDir: string,
   repoPath?: string
 ): Promise<Map<number, PlanSchema>> {
@@ -523,8 +523,8 @@ export async function linkPrToBoardflowIssues(
  * The Boardflow links of the plan's PR. A closing link to an ancestor's issue becomes related
  * when another PR already closes that issue.
  */
-async function resolveBoardflowLinksForPr(
-  plan: PlanSchema,
+export async function resolveBoardflowLinksForPr(
+  plan: Pick<PlanSchema, 'id' | 'parent' | 'issue' | 'pullRequest'>,
   plansById: ReadonlyMap<number, PlanSchema>,
   baseDir: string,
   createApi: () => Promise<BoardflowApi | null> = () => createBoardflowApiForRepo(baseDir)
