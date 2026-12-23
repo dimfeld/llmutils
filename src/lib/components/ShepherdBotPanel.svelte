@@ -110,7 +110,7 @@
   {/if}
 
   {#if hasNotes}
-    <details class="border-t border-border" open>
+    <details class="border-t border-border">
       <summary
         class="cursor-pointer px-3 py-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
       >
