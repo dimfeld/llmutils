@@ -130,6 +130,46 @@ afterEach(async () => {
 });
 
 describe('findProofComparisonTarget', () => {
+  test('uses trunk after a base plan merges even when its local branch remains', async () => {
+    const baseUuid = '44444444-4444-4444-8444-444444444444';
+    const { baseCommit } = await storeCheckedFeature();
+    await git('branch', 'lower', baseCommit);
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: baseUuid,
+      planId: 2,
+      title: 'Lower',
+      branch: 'lower',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: PLAN_UUID,
+      planId: 1,
+      title: 'Plan',
+      branch: 'feature',
+      basePlanUuid: baseUuid,
+    });
+    const lowerPr = upsertPrStatus(db, {
+      prUrl: 'https://github.com/example/repo/pull/8',
+      owner: 'example',
+      repo: 'repo',
+      prNumber: 8,
+      state: 'merged',
+      draft: false,
+      lastFetchedAt: '2026-12-17T00:00:00.000Z',
+    });
+    linkPlanToPr(db, baseUuid, lowerPr.status.id);
+    await git('checkout', '-q', 'main');
+    await write('src/trunk.ts', 'trunk\n');
+    await commit('trunk moves');
+    await git('checkout', '-q', 'feature');
+    await git('rebase', '-q', 'main');
+    setPrHead(await git('rev-parse', 'HEAD'));
+
+    expect(await target()).toMatchObject({ baseBranch: 'main' });
+    expect(
+      (await loadProofStatus(db, { planUuid: PLAN_UUID, prUrl: PR_URL }))?.currency
+    ).toMatchObject({ state: 'current', changedFiles: [] });
+  });
+
   test('uses the PR head and the effective base of the plan, not the PR base', async () => {
     await storeCheckedFeature();
     setPrHead('a'.repeat(40));

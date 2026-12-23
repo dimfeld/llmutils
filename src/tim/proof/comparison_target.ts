@@ -67,14 +67,23 @@ async function resolvePlanBaseBranch(
     const projectPlans = getPlansByProject(db, plan.project_id);
     const uuidToPlanId = new Map(projectPlans.map((row) => [row.uuid, row.plan_id]));
     const byPlanId = new Map(projectPlans.map((row) => [row.plan_id, row]));
-    const { baseBranch } = resolveEffectivePlanBaseDisplay({
+    const { baseBranch, basePlan } = resolveEffectivePlanBaseDisplay({
       plan: planRowToSchemaInput(plan, [], [], [], uuidToPlanId),
       resolvePlanById: (planId) => {
         const row = byPlanId.get(planId);
         return row ? planRowToSchemaInput(row, [], [], [], uuidToPlanId) : undefined;
       },
     });
-    if (baseBranch && (await resolveBaseBranchCommit(gitRoot, baseBranch))) {
+    const mergedBase = basePlan?.uuid
+      ? db
+          .prepare(`SELECT 1 FROM plan_pr pp JOIN pr_status ps ON ps.id = pp.pr_status_id
+          WHERE pp.plan_uuid = ? AND ps.state = 'merged'
+          AND NOT EXISTS (SELECT 1 FROM plan_pr active JOIN pr_status open_pr
+            ON open_pr.id = active.pr_status_id
+            WHERE active.plan_uuid = pp.plan_uuid AND open_pr.state = 'open') LIMIT 1`)
+          .get(basePlan.uuid)
+      : null;
+    if (!mergedBase && baseBranch && (await resolveBaseBranchCommit(gitRoot, baseBranch))) {
       return baseBranch;
     }
   }
