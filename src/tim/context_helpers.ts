@@ -144,8 +144,10 @@ export async function buildPlanContextPrompt(options: PlanContextOptions): Promi
         if (parentPlan.goal) {
           contextPrompt += `**Parent Goal:** ${parentPlan.goal}\n`;
         }
+        // The parent details are not included. They can be very large, and the current
+        // plan has the details that its own work needs.
         if (parentPlan.details) {
-          contextPrompt += `**Parent Details:** ${parentPlan.details}\n`;
+          contextPrompt += `**Parent Details:** Not included here. The current plan contains the details for its own work. If you need the full parent plan, run \`tim materialize ${planData.parent}\` and read only the sections that you need.\n`;
         }
 
         // Check parent plan's docs for URLs
