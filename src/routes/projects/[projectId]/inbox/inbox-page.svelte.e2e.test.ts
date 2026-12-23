@@ -607,7 +607,7 @@ describe('inbox full page', () => {
     await expect.element(page.getByText('No inbox notifications.')).not.toBeInTheDocument();
 
     await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
-    expect(mocks.inboxQuery.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.inboxQuery.refresh).toHaveBeenCalledTimes(2);
   });
 
   test('shows an error message with retry button when the query fails', async () => {
@@ -629,6 +629,8 @@ describe('inbox full page', () => {
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
 
     renderPage(makeResponse());
+    expect(mocks.inboxQuery.refresh).toHaveBeenCalledTimes(1);
+    mocks.inboxQuery.refresh.mockClear();
 
     // The section with the proposals of scheduled tasks has its own subscription. It mounts first.
     expect(mocks.sessionManager.onEvent).toHaveBeenCalledTimes(2);

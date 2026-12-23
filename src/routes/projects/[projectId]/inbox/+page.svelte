@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -63,6 +63,14 @@
   let unreadCount = $derived(data?.unreadCount ?? 0);
   let totalCount = $derived(data?.totalCount ?? 0);
   let showLoading = $derived(queryLoading && !data && !queryError);
+
+  $effect(() => {
+    const query = inboxQuery;
+    // A new query loads itself. Refresh cached results when this view selects them.
+    untrack(() => {
+      if (query.current != null) void query.refresh().catch(() => {});
+    });
+  });
 
   // Per-row launch state keyed by item id
   let launchingIds = new SvelteSet<number>();
