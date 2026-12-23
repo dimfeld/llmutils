@@ -34,7 +34,11 @@ vi.mock('$lib/remote/review_thread_actions.remote.js', () => ({
   replyToThread: vi.fn(),
   resolveThread: vi.fn(),
 }));
+vi.mock('svelte-sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
+import { toast } from 'svelte-sonner';
 import TooltipProviderHarness from '$lib/test-utils/TooltipProviderHarness.svelte';
 import PrDiffView from './PrDiffView.svelte';
 
@@ -431,6 +435,8 @@ describe('PrDiffView', () => {
     await userEvent.keyboard('{Enter}');
 
     await expect.poll(() => onReviewSubmitted.mock.calls.length).toBe(1);
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith('Review submitted to GitHub');
     expect(mocks.submitReviewToGitHub).toHaveBeenCalledWith({
       reviewId: 7,
       event: 'APPROVE',

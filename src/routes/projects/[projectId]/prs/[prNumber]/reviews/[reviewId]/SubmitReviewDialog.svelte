@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
+  import { toast } from 'svelte-sonner';
 
   import OptionRowButton from '$lib/components/OptionRowButton.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
@@ -83,7 +84,7 @@
   );
   let statusLabel = $derived(STATUS_OPTIONS.find((o) => o.event === event)?.label ?? event);
 
-  type Step = 'compose' | 'preview' | 'submitting' | 'result' | 'error';
+  type Step = 'compose' | 'preview' | 'submitting' | 'error';
   let step = $state<Step>('compose');
   let errorMessage = $state<string | null>(null);
   // When GitHub submission succeeded but local DB persistence failed, the review already
@@ -94,7 +95,6 @@
 
   type PartitionPreview = Awaited<ReturnType<typeof getSubmissionPartition>>;
   let partition = $state<PartitionPreview | null>(null);
-  let result = $state<SubmitResult | null>(null);
 
   let commitSha = $derived(reviewedSha ?? currentHeadSha ?? '');
   let fallbackCommitSha = $derived(
@@ -164,7 +164,7 @@
         commitSha,
         fallbackCommitSha,
       });
-      result = {
+      const result: SubmitResult = {
         submissionId: submission.submissionId,
         githubReviewId: submission.githubReviewId,
         githubReviewUrl: submission.githubReviewUrl,
@@ -173,7 +173,8 @@
         issueIds,
       };
       onSubmitted(result);
-      step = 'result';
+      onClose();
+      toast.success('Review submitted to GitHub');
     } catch (err) {
       // SvelteKit rejects remote function calls with the error body directly.
       const body =
@@ -429,30 +430,6 @@
       {:else if step === 'submitting'}
         <div class="flex-1 p-6 text-center text-sm text-muted-foreground">
           Submitting review to GitHub…
-        </div>
-      {:else if step === 'result' && result}
-        <div class="flex-1 space-y-3 p-4">
-          <p class="text-sm text-foreground">Review submitted successfully.</p>
-          <p class="text-xs text-muted-foreground">
-            {result.inlineCount} inline {result.inlineCount === 1 ? 'comment' : 'comments'},
-            {result.appendedCount} appended to body.
-          </p>
-          {#if result.githubReviewUrl}
-            <p class="text-xs">
-              <a
-                class="text-blue-600 underline hover:text-blue-700 dark:text-blue-400"
-                href={result.githubReviewUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                View review on GitHub
-              </a>
-            </p>
-          {/if}
-        </div>
-        <div class="flex items-center justify-end gap-2 border-t border-border p-4">
-          <Button type="button" size="sm" onclick={handleClose} {@attach focusOnMount}>Close</Button
-          >
         </div>
       {:else if step === 'error'}
         <div class="flex-1 space-y-3 p-4">
