@@ -208,16 +208,18 @@ absolute path only.
 - **Base Branch Updates** (only with `rebaseStatus`) — the shared section from
   `buildRebaseInstructions` in `pr_fix_rebase.ts`. After the base branch fetch,
   `detectPrFixRebaseStatus` checks if the PR branch is behind `<base>` on origin. If it is, the
-  agent asks the user, together with the diagnosis summary, if they want to rebase and fix
-  conflicts before it applies the CI fixes. `tim pr fix` uses the same check and section.
-- **Responsibilities** — diagnose every failure; present a numbered summary with a proposed fix
-  and **wait for the user's direction**, except that deterministic and obvious fixes for
-  required failures (for example, running the formatter or handling a new type member) are
-  applied without asking. Fixes for flaky tests are also applied without asking when they do not
-  make the test weaker (for example, sorting unordered database rows before an assertion); fixes
-  that remove assertions, loosen checks, add retries, or skip the test still need the user (when a rebase question is pending, the agent waits for that answer
-  first); fix the required failures only, and others only on request; propose a re-run instead of a code change for environmental failures, or flaky failures with no cause in the code; run the
-  local checks; commit and push (with jj bookmark guidance); do not edit plan files.
+  agent rebases and fixes conflicts, without asking, before it applies the CI fixes.
+  `tim pr fix` uses the same check and section.
+- **Responsibilities** — diagnose every failure and fix it without asking, then give a numbered
+  summary. The agent asks the user only when the only fix weakens a test or check, when a product
+  or design decision is needed, when the fix is a large redesign or removes something that the PR
+  adds, or when it can destroy data or needs a change outside the repository. It fixes the other
+  failures before it asks. Every required failure is fixed, and a not-required failure is fixed
+  when the PR's changes caused it. Environmental failures, and flaky failures with no cause in the
+  code, get a re-run instead of a code change. Then the agent runs the local checks, commits and
+  pushes (with jj bookmark guidance), and does not edit plan files. The reason for this posture:
+  the user starts a CI fix run to get CI to pass, and a run that stops to ask about each fix does
+  not do that.
 
 ### Configuration
 

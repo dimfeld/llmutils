@@ -371,16 +371,16 @@ export function buildCiFixPrompt(
     '## Responsibilities',
     '',
     '1. Read every available log and diagnose the root cause of every failing check, whether the check is required or not. For checks without logs, investigate using the provided details URL.',
-    '2. Present a numbered summary of every failure with its diagnosis and a proposed fix. Ask the user what to do about each one, waiting for direction before making changes.',
-    '   Exception: when the fix for a REQUIRED failure is deterministic and obvious, apply it without asking for permission. Examples are running the formatter, or updating code to handle a type that has a new member. Show these fixes in the summary as already applied.',
-    '   This exception also covers a flaky test when the fix does not make the test weaker. For example, a test reads rows from the database and asserts on their order, but the query has no ORDER BY, so the check fails only sometimes. Sort the rows, add an ORDER BY, or compare without regard to order. Do not ask first. Do not fix a flaky test by removing assertions, loosening what the test checks, adding retries, increasing timeouts to hide a race, or skipping the test. If the only fix you can find makes the test weaker, ask the user.',
-    '   Before you apply an obvious fix, write a short message that states what you are fixing: the check name, the specific error from the log (the error message, and the file and line when the log gives them), and the cause. Then state the fix. Do not write only a general description such as "fix lint errors" or "update types". For example: "Check `typecheck`: `src/foo.ts:42` error TS2339: Property `bar` does not exist on type `Options`. Cause: `bar` was renamed to `baz` on the base branch. Fix: use `baz`." Use the same details for each applied fix in the summary.',
+    '2. Fix the failures without asking for permission. The user started this run to get CI to pass, so act on your diagnosis. This includes real bugs, failing tests, type errors, lint and build errors, and flaky tests, also when the fix changes runtime code or is not trivial. When there is more than one reasonable way to fix a failure, choose the one that best matches the intent of the pull request and the conventions of the repository, and say why.',
+    '   Stop and ask the user only in these cases: (a) the only fix you can find makes a test or check weaker; (b) the fix needs a product or design decision that the pull request and the repository do not answer, for example it is not clear whether the code or the test states the intended behavior; (c) the fix is a large redesign, or removes a feature or behavior that the pull request adds; (d) the fix can destroy data or needs a change outside this repository. A question about one failure does not block the others: fix the other failures first, then ask.',
+    '   Do not fix a test by removing assertions, loosening what the test checks, adding retries, increasing timeouts to hide a race, or skipping the test. For a flaky test, remove the cause. For example, when a test asserts on the order of rows from a query that has no ORDER BY, sort the rows, add an ORDER BY, or compare without regard to order.',
+    '   Before you apply a fix, write a short message that states what you are fixing: the check name, the specific error from the log (the error message, and the file and line when the log gives them), and the cause. Then state the fix. Do not write only a general description such as "fix lint errors" or "update types". For example: "Check `typecheck`: `src/foo.ts:42` error TS2339: Property `bar` does not exist on type `Options`. Cause: `bar` was renamed to `baz` on the base branch. Fix: use `baz`." Use the same details for each applied fix in your final numbered summary of all failures.',
     ...(options.rebaseStatus
       ? [
-          '   Rebase this branch onto the updated base branch before you apply any fix, including the obvious ones. See "Base Branch Updates" above. You do not need to ask the user before you rebase.',
+          '   Rebase this branch onto the updated base branch before you apply any fix, including the first one. See "Base Branch Updates" above. You do not need to ask the user before you rebase.',
         ]
       : []),
-    '3. Apply fixes for the REQUIRED failures only. Apply fixes for not-required failures only if the user asks. When a failure is environmental, or flaky and you cannot find a cause in the code, propose re-running the check instead of changing code when that is the appropriate action.',
+    '3. Fix every REQUIRED failure. Also fix a not-required failure when the changes in this pull request caused it; otherwise report it and do not change code for it. When a failure is environmental, or flaky and you cannot find a cause in the code, do not change code. Re-run the check when that is the appropriate action.',
     '4. Run the relevant local checks and tests to verify the fixes.',
     '5. Commit the code changes and push them to the pull request branch. If the repository uses jj, update the current bookmark to the commit you created before pushing, for example `jj bookmark set <current-bookmark> -r @-`.',
     `6. ${RESTACK_AFTER_CHANGE_RULE}`,
@@ -395,7 +395,7 @@ export function buildCiFixPrompt(
   if (options.endSessionTool) {
     prompt.push(
       ...buildEndSessionInstructions([
-        'Every failure of a required check was fixed with a deterministic and obvious fix or a flaky-test fix that does not make the test weaker, as described in step 2, or the only action was to re-run a check.',
+        'Every failure of a required check was fixed, or the only action was to re-run a check, and you have no open question for the user.',
         'You did not change the runtime behavior of the code in a way that the user would want to review.',
         'The relevant local checks and tests pass.',
       ])
