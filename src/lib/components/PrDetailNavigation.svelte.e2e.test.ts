@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import type { EnrichedProjectPr } from '$lib/remote/project_prs.remote.js';
@@ -180,6 +180,10 @@ const shownFiles = (): number => document.querySelectorAll('section[data-file-pa
 const shownThreads = (): number => document.querySelectorAll('[data-review-thread]').length;
 
 describe('PR Diff tab navigation', () => {
+  afterEach(async () => {
+    localStorage.removeItem('tim.reviewGuide.diffStyle');
+    await page.viewport(414, 896);
+  });
   beforeEach(() => {
     appPage.url.search = '?tab=diff';
     mocks.getProjectPrs.mockImplementation(async () => ({
@@ -249,5 +253,20 @@ describe('PR Diff tab navigation', () => {
     await expect.element(diffTab).not.toHaveAttribute('aria-current');
     await userEvent.keyboard('{Alt>}d{/Alt}');
     await expect.element(diffTab).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('gives the diff space on a narrow screen and lets the user open the PR header', async () => {
+    await page.viewport(390, 650);
+    localStorage.setItem('tim.reviewGuide.diffStyle', 'split');
+    render(TooltipProviderHarness, pageProps('1'));
+    await expect.poll(shownFiles, { timeout: 10_000 }).toBe(1);
+    const header = page.getByRole('button', { name: '#1 PR 1' });
+    await expect.element(header).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .element(page.getByRole('button', { name: 'Stacked' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await header.click();
+    await expect.element(header).toHaveAttribute('aria-expanded', 'true');
+    await expect.element(page.getByRole('link', { name: 'View PR #1 in GitHub' })).toBeVisible();
   });
 });

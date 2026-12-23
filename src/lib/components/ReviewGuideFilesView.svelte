@@ -62,6 +62,7 @@
     customAnnotation?: Snippet<[string]>;
     viewedFiles: ReadonlySet<string>;
     diffStyle: 'unified' | 'split';
+    overflow?: 'scroll' | 'wrap';
     /** Leave it out to hide the viewed controls. */
     onToggleViewed?: (path: string, viewed: boolean) => void;
     onJumpToSection?: (slug: string) => void;
@@ -82,6 +83,7 @@
     customAnnotation,
     viewedFiles,
     diffStyle,
+    overflow = 'scroll',
     onToggleViewed,
     onJumpToSection,
     onIssueClick,
@@ -363,7 +365,10 @@
               <span class="w-4 shrink-0 font-mono text-xs text-muted-foreground"
                 >{changeLabel(entry)}</span
               >
-              <span class="min-w-0 font-mono [overflow-wrap:anywhere]" title={path}>{path}</span>
+              <span
+                class="min-w-0 truncate font-mono sm:[overflow-wrap:anywhere] sm:whitespace-normal"
+                title={path}>{path}</span
+              >
               {#if entry.row.oldPath}
                 <span class="truncate font-mono text-xs text-muted-foreground"
                   >← {entry.row.oldPath}</span
@@ -427,6 +432,7 @@
               <Diff
                 {fileDiff}
                 {diffStyle}
+                {overflow}
                 disableFileHeader={true}
                 lineAnnotations={annotationsByPath.get(path)}
                 annotation={fileAnnotation}

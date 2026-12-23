@@ -179,6 +179,7 @@
 
   let prChain = $derived(buildPrChain(pr, allPrs));
   let stackMenuOpen = $state(false);
+  let mobileHeaderOpen = $state(false);
 
   let refreshing = $state(false);
   let reviewGuideRunning: 'full' | 'guide-only' | false = $state(false);
@@ -666,7 +667,23 @@
 <div bind:this={root} class="flex h-full min-h-0 flex-col overflow-hidden">
   <div class="shrink-0 space-y-2 px-6 pt-6">
     <!-- Header -->
-    <div class="flex flex-wrap items-start gap-2">
+    {#if tab === 'diff'}
+      <button
+        type="button"
+        class="flex w-full items-center justify-between text-left text-sm font-medium text-muted-foreground sm:hidden"
+        aria-expanded={mobileHeaderOpen}
+        onclick={() => (mobileHeaderOpen = !mobileHeaderOpen)}
+      >
+        <span class="min-w-0 truncate">#{pr.status.pr_number} {pr.status.title ?? 'Untitled'}</span>
+        <ChevronDown class="ml-2 size-4 shrink-0" />
+      </button>
+    {/if}
+    <div
+      class={[
+        'flex flex-wrap items-start gap-2',
+        tab === 'diff' && !mobileHeaderOpen && 'hidden sm:flex',
+      ]}
+    >
       <div class="min-w-0 flex-[1_1_20rem]">
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="min-w-0 text-lg font-semibold break-words text-foreground">

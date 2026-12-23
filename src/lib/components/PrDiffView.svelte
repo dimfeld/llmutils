@@ -6,7 +6,7 @@
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import Send from '@lucide/svelte/icons/send';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { Pane, Splitpanes } from 'svelte-splitpanes';
   import { toast } from 'svelte-sonner';
   import { openPrDraftReview, setPrFileViewed, type PrDiff } from '$lib/remote/pr_diff.remote.js';
@@ -97,6 +97,7 @@
   }
 
   let diffStyle = $state<'unified' | 'split'>('unified');
+  const mobile = new MediaQuery('(max-width: 639px)');
   let onlyMine = $state(false);
   let hideResolved = $state(false);
   let commentListOpen = $state(false);
@@ -410,7 +411,7 @@
 
 <div class="@container flex min-h-0 flex-1 flex-col">
   <div class="mb-2 flex shrink-0 flex-wrap items-center gap-2">
-    <DiffStyleToggle bind:diffStyle />
+    <DiffStyleToggle bind:diffStyle mobileStacked />
     {#if !readOnly}
       <button
         type="button"
@@ -534,6 +535,7 @@
             customAnnotation={commentAnnotation}
             onAddComment={readOnly ? undefined : (path, range) => void addComment(path, range)}
             {diffStyle}
+            overflow={mobile.current ? 'wrap' : 'scroll'}
             onToggleViewed={readOnly ? undefined : setViewed}
           />
           {#if threadsOutsideDiff.length + draftsOutsideDiff.length > 0}

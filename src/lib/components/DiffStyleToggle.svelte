@@ -7,11 +7,16 @@
   const DIFF_STYLE_STORAGE_KEY = 'tim.reviewGuide.diffStyle';
 
   /** The diff layout. The last choice is kept in this browser for all diff viewers. */
-  let { diffStyle = $bindable() }: { diffStyle: DiffStyle } = $props();
+  let {
+    diffStyle = $bindable(),
+    mobileStacked = false,
+  }: { diffStyle: DiffStyle; mobileStacked?: boolean } = $props();
 
   onMount(() => {
     const stored = localStorage.getItem(DIFF_STYLE_STORAGE_KEY);
-    if (stored === 'unified' || stored === 'split') diffStyle = stored;
+    if (mobileStacked && window.matchMedia('(max-width: 639px)').matches) {
+      diffStyle = 'unified';
+    } else if (stored === 'unified' || stored === 'split') diffStyle = stored;
   });
 
   function setDiffStyle(style: DiffStyle): void {
