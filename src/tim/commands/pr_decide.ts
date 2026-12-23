@@ -1,12 +1,10 @@
 import path from 'node:path';
 
 import type { Database } from 'bun:sqlite';
-import PQueue from 'p-queue';
 
 import { getCurrentBranchName, getUsingJj } from '../../common/git.js';
 import { parsePrOrIssueNumber } from '../../common/github/identifiers.js';
 import { fetchPrIssueComments } from '../../common/github/pr_status.js';
-import { refreshPrStatus } from '../../common/github/pr_status_service.js';
 import { resolveGitHubToken } from '../../common/github/token.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -60,6 +58,7 @@ import {
 import { buildPrDecidePrompt, getPathBranches } from './pr_decide_prompt.js';
 import { getIssueCommentSourceKey, getReviewSourceKey } from './pr_fix_items.js';
 import { prepareStackedBranches } from './pr_rebase.js';
+import { refreshDecisionStatuses, refreshDecisionThreads } from './pr_decide_refresh.js';
 
 interface RootCommandLike {
   parent?: RootCommandLike;
@@ -93,7 +92,6 @@ interface DecidePr {
 }
 
 const COMMAND_NAME = 'tim pr decide';
-const PR_REFRESH_CONCURRENCY = 4;
 
 async function resolveDecidePr(
   identifier: string | undefined,
@@ -174,11 +172,16 @@ export async function handlePrDecideCommand(
  * Returns an empty list when there are none.
  */
 async function loadFreshDecisionPath(db: Database, pr: DecidePr): Promise<PrDecisionsEntry[]> {
-  await refreshDecisionPr(db, pr.url);
-  const status = getPrStatusByUrl(db, pr.url)?.status;
-  if (!status) {
-    throw new Error(`No data is available for the pull request ${pr.url}`);
+  const start = performance.now();
+  const elapsed = (): string => `${((performance.now() - start) / 1000).toFixed(1)}s`;
+  try {
+    await refreshDecisionStatuses(db, [pr]);
+    log(`Refreshed selected PR status in ${elapsed()}.`);
+  } catch (err) {
+    warn(`Could not refresh ${pr.url}. The cached data is used: ${(err as Error).message}`);
   }
+  const status = getPrStatusByUrl(db, pr.url)?.status;
+  if (!status) throw new Error(`No data is available for the pull request ${pr.url}`);
   if (status.state !== 'open') {
     throw new Error(
       `PR #${pr.number} is ${status.state}. ${COMMAND_NAME} works only with an open PR.`
@@ -191,32 +194,63 @@ async function loadFreshDecisionPath(db: Database, pr: DecidePr): Promise<PrDeci
     stack.map((entry) => entry.pr.status.pr_url),
     COMMAND_NAME
   );
-
-  const prRef = { owner: status.owner, repo: status.repo, prNumber: status.pr_number };
-  const urls = new Set([
-    ...getStackPathToPr(stack, pr.number).map((entry) => entry.status.pr_url),
-    ...getFeedbackPrUrls(loadDecisionPath(db, prRef)),
+  // Include resolved records too, because their threads may have reopened.
+  const pathStatuses = getStackPathToPr(stack, pr.number).map((entry) => entry.status);
+  const branches = new Set(pathStatuses.map((entry) => entry.head_branch));
+  const pathUrls = new Set(pathStatuses.map((entry) => entry.pr_url));
+  const records = db
+    .prepare(`SELECT DISTINCT s.pr_url, s.owner, s.repo, s.pr_number, i.fix_branch FROM pr_fix_item i
+    JOIN pr_status s ON s.pr_url = i.pr_url
+    WHERE s.owner = ? AND s.repo = ? AND i.outcome = 'needs_decision'`)
+    .all(pr.owner, pr.repo) as Array<{
+    pr_url: string;
+    owner: string;
+    repo: string;
+    pr_number: number;
+    fix_branch: string;
+  }>;
+  const feedback = records.filter(
+    (row) => branches.has(row.fix_branch) || pathUrls.has(row.pr_url)
+  );
+  const refs = new Map<string, DecidePr>();
+  for (const s of pathStatuses)
+    refs.set(s.pr_url, { url: s.pr_url, owner: s.owner, repo: s.repo, number: s.pr_number });
+  for (const s of feedback)
+    refs.set(s.pr_url, { url: s.pr_url, owner: s.owner, repo: s.repo, number: s.pr_number });
+  const threadUrls = [...new Set(feedback.map((row) => row.pr_url))];
+  refs.delete(pr.url);
+  const batchStart = performance.now();
+  const tasks = await Promise.allSettled([
+    (async (): Promise<void> => {
+      const started = performance.now();
+      await refreshDecisionStatuses(db, [...refs.values()]);
+      log(
+        `Fetched ${refs.size} related PR statuses in ${((performance.now() - started) / 1000).toFixed(1)}s.`
+      );
+    })(),
+    (async (): Promise<number> => {
+      const started = performance.now();
+      const count = await refreshDecisionThreads(db, threadUrls);
+      log(
+        `Fetched ${count} decision threads in ${((performance.now() - started) / 1000).toFixed(1)}s.`
+      );
+      return count;
+    })(),
   ]);
-  urls.delete(status.pr_url);
-  const queue = new PQueue({ concurrency: PR_REFRESH_CONCURRENCY });
-  await Promise.all([...urls].map((url) => queue.add(() => refreshDecisionPr(db, url))));
-
-  const path = loadDecisionPath(db, prRef);
+  const seconds = ((performance.now() - batchStart) / 1000).toFixed(1);
+  if (tasks[0].status === 'rejected')
+    warn(`Could not refresh stack PR status. The cached data is used: ${String(tasks[0].reason)}`);
+  if (tasks[1].status === 'rejected')
+    warn(`Could not refresh decision threads. The cached data is used: ${String(tasks[1].reason)}`);
+  log(
+    `Refreshed ${refs.size} related PR statuses and ${tasks[1].status === 'fulfilled' ? tasks[1].value : 'available'} decision threads in ${seconds}s (total ${elapsed()}).`
+  );
+  const path = loadDecisionPath(db, {
+    owner: status.owner,
+    repo: status.repo,
+    prNumber: status.pr_number,
+  });
   return countDecisions(path) > 0 ? path : [];
-}
-
-async function refreshDecisionPr(db: Database, url: string): Promise<void> {
-  log(`Refreshing ${url} from GitHub...`);
-  const startedAt = performance.now();
-  const elapsed = (): string => `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
-  try {
-    await refreshPrStatus(db, url);
-    log(`Refreshed ${url} in ${elapsed()}.`);
-  } catch (err) {
-    warn(
-      `Could not refresh ${url} after ${elapsed()}. The cached data is used: ${(err as Error).message}`
-    );
-  }
 }
 
 function getFeedbackPrUrls(path: readonly PrDecisionsEntry[]): string[] {

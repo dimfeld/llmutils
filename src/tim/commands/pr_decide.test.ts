@@ -56,6 +56,12 @@ vi.mock('../../common/github/pr_status_service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/github/pr_status_service.js')>()),
   refreshPrStatus: mocks.refreshPrStatus,
 }));
+vi.mock('./pr_decide_refresh.js', () => ({
+  refreshDecisionStatuses: async (db: unknown, prs: Array<{ url: string }>) => {
+    await Promise.all(prs.map((pr) => mocks.refreshPrStatus(db, pr.url)));
+  },
+  refreshDecisionThreads: async () => 0,
+}));
 vi.mock('../../common/git.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/git.js')>()),
   getGitRepository: async () => 'example/repo',
@@ -502,7 +508,6 @@ describe('tim pr decide', () => {
     try {
       await vi.waitFor(() => expect(mocks.refreshPrStatus).toHaveBeenCalledTimes(1));
       expect(mocks.refreshPrStatus.mock.calls[0][1]).toBe(fixturePrUrl(3));
-      expect(mocks.log).toHaveBeenCalledWith(`Refreshing ${fixturePrUrl(3)} from GitHub...`);
       selected.resolve();
       await vi.waitFor(() => expect(lowerStarted).toBe(2));
       expect(mocks.execute).not.toHaveBeenCalled();
@@ -513,12 +518,7 @@ describe('tim pr decide', () => {
       mocks.refreshPrStatus.mockImplementation(async () => {});
     }
 
-    for (const number of [1, 2, 3]) {
-      expect(mocks.log).toHaveBeenCalledWith(`Refreshing ${fixturePrUrl(number)} from GitHub...`);
-      expect(mocks.log).toHaveBeenCalledWith(
-        expect.stringContaining(`Refreshed ${fixturePrUrl(number)} in `)
-      );
-    }
+    expect(mocks.log.mock.calls.flat().join('\n')).toContain('related PR statuses');
   });
 
   test('gets the threads from GitHub before it collects the decisions', async () => {

@@ -1093,7 +1093,7 @@ function normalizeReviewThreadComment(
   };
 }
 
-async function normalizeReviewThread(
+export async function normalizeReviewThread(
   thread: GraphQlReviewThreadNode,
   options: GitHubStatusFetchOptions
 ): Promise<StoredPrReviewThreadInput> {
