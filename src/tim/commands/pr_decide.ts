@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import type { Database } from 'bun:sqlite';
+import PQueue from 'p-queue';
 
 import { getCurrentBranchName, getUsingJj } from '../../common/git.js';
 import { parsePrOrIssueNumber } from '../../common/github/identifiers.js';
@@ -92,6 +93,7 @@ interface DecidePr {
 }
 
 const COMMAND_NAME = 'tim pr decide';
+const PR_REFRESH_CONCURRENCY = 4;
 
 async function resolveDecidePr(
   identifier: string | undefined,
@@ -172,7 +174,7 @@ export async function handlePrDecideCommand(
  * Returns an empty list when there are none.
  */
 async function loadFreshDecisionPath(db: Database, pr: DecidePr): Promise<PrDecisionsEntry[]> {
-  await refreshPrs(db, [pr.url]);
+  await refreshDecisionPr(db, pr.url);
   const status = getPrStatusByUrl(db, pr.url)?.status;
   if (!status) {
     throw new Error(`No data is available for the pull request ${pr.url}`);
@@ -196,19 +198,24 @@ async function loadFreshDecisionPath(db: Database, pr: DecidePr): Promise<PrDeci
     ...getFeedbackPrUrls(loadDecisionPath(db, prRef)),
   ]);
   urls.delete(status.pr_url);
-  await refreshPrs(db, [...urls]);
+  const queue = new PQueue({ concurrency: PR_REFRESH_CONCURRENCY });
+  await Promise.all([...urls].map((url) => queue.add(() => refreshDecisionPr(db, url))));
 
   const path = loadDecisionPath(db, prRef);
   return countDecisions(path) > 0 ? path : [];
 }
 
-async function refreshPrs(db: Database, urls: readonly string[]): Promise<void> {
-  for (const url of urls) {
-    try {
-      await refreshPrStatus(db, url);
-    } catch (err) {
-      warn(`Could not refresh ${url}. The cached data is used: ${(err as Error).message}`);
-    }
+async function refreshDecisionPr(db: Database, url: string): Promise<void> {
+  log(`Refreshing ${url} from GitHub...`);
+  const startedAt = performance.now();
+  const elapsed = (): string => `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
+  try {
+    await refreshPrStatus(db, url);
+    log(`Refreshed ${url} in ${elapsed()}.`);
+  } catch (err) {
+    warn(
+      `Could not refresh ${url} after ${elapsed()}. The cached data is used: ${(err as Error).message}`
+    );
   }
 }
 

@@ -483,6 +483,44 @@ describe('tim pr decide', () => {
     expect(mocks.log.mock.calls.flat().join('\n')).toContain('have no open decisions');
   });
 
+  test('refreshes the selected PR first, then refreshes the other PRs concurrently', async () => {
+    addStack();
+    addDecision(1);
+    const selected = Promise.withResolvers<void>();
+    const lower = Promise.withResolvers<void>();
+    let lowerStarted = 0;
+    mocks.refreshPrStatus.mockImplementation(async (_db, url) => {
+      if (url === fixturePrUrl(3)) {
+        await selected.promise;
+      } else {
+        lowerStarted += 1;
+        await lower.promise;
+      }
+    });
+
+    const run = runDecide(3);
+    try {
+      await vi.waitFor(() => expect(mocks.refreshPrStatus).toHaveBeenCalledTimes(1));
+      expect(mocks.refreshPrStatus.mock.calls[0][1]).toBe(fixturePrUrl(3));
+      expect(mocks.log).toHaveBeenCalledWith(`Refreshing ${fixturePrUrl(3)} from GitHub...`);
+      selected.resolve();
+      await vi.waitFor(() => expect(lowerStarted).toBe(2));
+      expect(mocks.execute).not.toHaveBeenCalled();
+    } finally {
+      selected.resolve();
+      lower.resolve();
+      await run;
+      mocks.refreshPrStatus.mockImplementation(async () => {});
+    }
+
+    for (const number of [1, 2, 3]) {
+      expect(mocks.log).toHaveBeenCalledWith(`Refreshing ${fixturePrUrl(number)} from GitHub...`);
+      expect(mocks.log).toHaveBeenCalledWith(
+        expect.stringContaining(`Refreshed ${fixturePrUrl(number)} in `)
+      );
+    }
+  });
+
   test('gets the threads from GitHub before it collects the decisions', async () => {
     addStack();
     addDecision(1);
