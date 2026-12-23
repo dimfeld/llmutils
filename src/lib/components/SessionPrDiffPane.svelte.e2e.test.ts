@@ -46,7 +46,10 @@ vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
 vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: async () => null,
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startAgent: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+  startAgent: vi.fn(),
+  queueOrStartAgent: vi.fn(),
+}));
 // A component that shows nothing.
 vi.mock('./PlanAttentionActions.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/remote/project_prs.remote.js', () => ({

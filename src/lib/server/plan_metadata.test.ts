@@ -777,6 +777,15 @@ describe('updatePlanMetadataFromWeb', () => {
     expect(getPlanByUuid(db, allDoneUuid)).toMatchObject({ status: 'queued', simple: null });
   });
 
+  test('queuePlanForAutoRun accepts an in-progress plan and an already queued plan', async () => {
+    const uuid = '00000000-0000-4000-8000-000000000029';
+    setProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY, { enabled: true, maxConcurrent: 1 });
+    seedPlan({ uuid, planId: 29, title: 'In progress', status: 'in_progress', simple: true });
+    await queuePlanForAutoRun(db, { projectId, planUuid: uuid });
+    await queuePlanForAutoRun(db, { projectId, planUuid: uuid });
+    expect(getPlanByUuid(db, uuid)).toMatchObject({ status: 'queued', simple: 1 });
+  });
+
   test('queuePlanForAutoRun refuses a needs_review plan and an epic', async () => {
     const reviewUuid = '00000000-0000-4000-8000-000000000027';
     const epicUuid = '00000000-0000-4000-8000-000000000028';

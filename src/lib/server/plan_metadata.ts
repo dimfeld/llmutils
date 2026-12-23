@@ -763,8 +763,8 @@ export async function queuePlanForAutoRun(
   if (!autoRun?.enabled || autoRun.maxConcurrent === null) {
     fail('validation_failed', 'Automatic plan execution is not enabled for this project');
   }
-  if (plan.epic || plan.status !== 'pending') {
-    fail('validation_failed', 'Only pending non-epic plans can be queued', 'status');
+  if (plan.epic || !['pending', 'in_progress', 'queued'].includes(plan.status)) {
+    fail('validation_failed', 'Only actionable non-epic plans can be queued', 'status');
   }
 
   const runnable = isPlanRowRunnable(plan, countPlanTasks(db, plan.uuid));

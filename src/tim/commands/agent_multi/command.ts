@@ -8,6 +8,11 @@ import { getLoggerAdapter } from '../../../logging/adapter.js';
 import { HeadlessAdapter } from '../../../logging/headless_adapter.js';
 import { isTunnelActive } from '../../../logging/tunnel_client.js';
 import { getDatabase } from '../../db/database.js';
+import { getProjectById } from '../../db/project.js';
+import { getProjectSetting } from '../../db/project_settings.js';
+import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '../../auto_run/settings.js';
+import { loadEffectiveConfig } from '../../configLoader.js';
+import { addPlanSetScalarToBatch, beginSyncBatch } from '../../sync/write_router.js';
 import { getPlanByPlanId, getPlanByUuid, type PlanRow } from '../../db/plan.js';
 import { RESERVED_TIM_ENVIRONMENT_VARIABLE_SET } from '../../environment_templates.js';
 import { resolveProjectContext } from '../../plan_materialize.js';
@@ -172,21 +177,22 @@ function getHeadlessPlanRow(options: {
 export async function handleAgentMultiCommand(
   planIds: number[],
   options: AgentMultiCommandOptions,
-  _globalOptions: AgentMultiGlobalOptions
+  globalOptions: AgentMultiGlobalOptions
 ): Promise<void> {
   await runWithHeadlessAdapterIfEnabled({
     enabled: !isTunnelActive(),
     command: 'agent-multi',
     interactive: false,
     callback: async () => {
-      await runAgentMultiCommand(planIds, options);
+      await runAgentMultiCommand(planIds, options, globalOptions);
     },
   });
 }
 
 async function runAgentMultiCommand(
   planIds: number[],
-  options: AgentMultiCommandOptions
+  options: AgentMultiCommandOptions,
+  globalOptions: AgentMultiGlobalOptions
 ): Promise<void> {
   if (planIds.length === 0) {
     throw new Error('At least one plan ID is required.');
@@ -229,6 +235,29 @@ async function runAgentMultiCommand(
   });
   if (!validation.ok) {
     throw new SelectionValidationError(validation);
+  }
+  const autoRun =
+    context.projectId === null
+      ? null
+      : parseAutoRunSetting(getProjectSetting(db, context.projectId, AUTO_RUN_SETTING_KEY));
+  if (autoRun?.enabled && context.projectId !== null) {
+    const project = getProjectById(db, context.projectId);
+    if (!project) throw new Error('Project not found.');
+    const config = await loadEffectiveConfig(globalOptions.config, { cwd: repoRoot });
+    const batch = await beginSyncBatch(db, config);
+    for (const plan of selectedPlans) {
+      const row = getPlanByUuid(db, plan.uuid);
+      if (!row) throw new Error(`Plan ${plan.planId} not found.`);
+      addPlanSetScalarToBatch(batch, project.uuid, {
+        planUuid: plan.uuid,
+        field: 'status',
+        value: 'queued',
+        baseRevision: row.revision,
+      });
+    }
+    await batch.commit();
+    console.log(`Queued ${selectedPlans.length} plan(s) for automatic execution.`);
+    return;
   }
   const headlessPlanRow = getHeadlessPlanRow({
     explicitEpicRow: epicRow,

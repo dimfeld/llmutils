@@ -27,7 +27,9 @@ import {
   spawnGenerateProcess,
   type SpawnProcessResult,
 } from './plan_actions.js';
-import { updatePlanMetadataFromWeb } from './plan_metadata.js';
+import { updatePlanMetadataFromWeb, queuePlanForAutoRun } from './plan_metadata.js';
+import { getProjectSetting } from '$tim/db/project_settings.js';
+import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import type { SessionManager } from './session_manager.js';
 
 /**
@@ -50,6 +52,7 @@ export function isBoardflowDelegationAction(
 export type BoardflowDelegationActionResult =
   | 'imported'
   | 'agent_started'
+  | 'agent_queued'
   | 'generate_started'
   | 'already_running'
   | 'plan_not_actionable'
@@ -73,6 +76,8 @@ export interface BoardflowDelegationDeps {
     issueIdentifier: string,
     simple: boolean
   ) => Promise<{ planUuid: string }>;
+  /** Queue a plan for automatic execution. */
+  queuePlan?: (db: Database, projectId: number, planUuid: string) => Promise<void>;
   /** Set the simple flag of a plan. */
   setPlanSimple: (db: Database, projectId: number, planUuid: string) => Promise<void>;
   spawn: (
@@ -238,6 +243,18 @@ export async function runBoardflowDelegationAction(
       isPlanLaunching(planUuid)
     ) {
       return { result: 'already_running', planUuid };
+    }
+
+    if (
+      step === 'agent' &&
+      parseAutoRunSetting(getProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY))?.enabled
+    ) {
+      if (deps.queuePlan) {
+        await deps.queuePlan(db, projectId, planUuid);
+      } else {
+        await queuePlanForAutoRun(db, { projectId, planUuid });
+      }
+      return { result: 'agent_queued', planUuid };
     }
 
     const cwd = serverLaunchCwdOrThrow(db, projectId);

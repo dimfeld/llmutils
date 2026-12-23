@@ -6,6 +6,9 @@ import * as z from 'zod';
 import { getChildPlansForEpic, getPlanDetail, type FinishConfig } from '$lib/server/db_queries.js';
 import { isLocalReturnPath } from '$lib/utils/local_return_path.js';
 import { getServerContext } from '$lib/server/init.js';
+import { queuePlanForAutoRun } from '$lib/server/plan_metadata.js';
+import { getProjectSetting } from '$tim/db/project_settings.js';
+import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import { requireServerLaunchCwd } from '$lib/server/launch_host.js';
 import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '$lib/server/launch_lock.js';
 import {
@@ -88,7 +91,18 @@ const startAgentSchema = z.object({
   planUuid: z.string().min(1),
 });
 
-export const startAgent = command(startAgentSchema, async ({ planUuid }) => {
+export const startAgent = command(startAgentSchema, async ({ planUuid }) => launchAgent(planUuid));
+
+export const queueOrStartAgent = command(startAgentSchema, async ({ planUuid }) => {
+  const { db } = await getServerContext();
+  const plan = getPlanByUuid(db, planUuid);
+  if (
+    plan &&
+    parseAutoRunSetting(getProjectSetting(db, plan.project_id, AUTO_RUN_SETTING_KEY))?.enabled
+  ) {
+    await queuePlanForAutoRun(db, { projectId: plan.project_id, planUuid });
+    return { status: 'queued' as const, planId: plan.plan_id };
+  }
   return launchAgent(planUuid);
 });
 

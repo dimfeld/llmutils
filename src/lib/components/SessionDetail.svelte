@@ -61,7 +61,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { getPlanOpenFollowUpCount } from '$lib/remote/plan_task_counts.remote.js';
   import { getPlanAttentionState } from '$lib/remote/plan_attention_state.remote.js';
-  import { startAgent } from '$lib/remote/plan_actions.remote.js';
+  import { queueOrStartAgent } from '$lib/remote/plan_actions.remote.js';
   import { createPtyTicket } from '$lib/remote/session_actions.remote.js';
   import PlanAttentionActions from './PlanAttentionActions.svelte';
   import type { PlanAttentionReason } from '$lib/utils/dashboard_attention.js';
@@ -99,7 +99,7 @@
   let overflowTrigger = $state<HTMLElement | null>(null);
   let confirmEndSessionButton: HTMLButtonElement | undefined = $state();
   let startingAgent = $state(false);
-  let startedAgentStatus: 'started' | 'already_running' | null = $state(null);
+  let startedAgentStatus: 'started' | 'queued' | 'already_running' | null = $state(null);
   let startedAgentTimeout: ReturnType<typeof setTimeout> | null = null;
   const FULLY_RENDERED_MESSAGE_COUNT = 20;
 
@@ -477,7 +477,7 @@
     startingAgent = true;
     clearStartedAgentTimeout();
     try {
-      const result = await startAgent({ planUuid: session.sessionInfo.planUuid! });
+      const result = await queueOrStartAgent({ planUuid: session.sessionInfo.planUuid! });
       startedAgentStatus = result.status;
       startedAgentTimeout = setTimeout(() => {
         startedAgentStatus = null;
@@ -486,6 +486,8 @@
 
       if (result.status === 'started') {
         toast.success('Agent started');
+      } else if (result.status === 'queued') {
+        toast.success('Agent queued');
       } else {
         toast.warning('A session is already running for this plan');
       }
@@ -1002,6 +1004,8 @@
               </button>
             {:else if startedAgentStatus === 'already_running'}
               <span class="text-xs text-muted-foreground">Already running</span>
+            {:else if startedAgentStatus === 'queued'}
+              <span class="text-xs text-emerald-600 dark:text-emerald-400">Queued</span>
             {:else if startedAgentStatus === 'started'}
               <span class="text-xs text-emerald-600 dark:text-emerald-400">Started</span>
             {:else}

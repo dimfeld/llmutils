@@ -205,17 +205,17 @@ Setup:
 
 Delegation actions:
 
-| Value    | What tim does                                                                                             |
-| -------- | --------------------------------------------------------------------------------------------------------- |
-| `run`    | Imports the issue and its comments as a simple plan, and starts `tim agent` in the primary workspace.     |
-| `plan`   | Imports the issue and its comments as a regular plan, and starts `tim generate` in the primary workspace. |
-| `import` | Imports the issue and its comments as a plan. It does not start anything.                                 |
+| Value    | What tim does                                                                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`    | Imports the issue and its comments as a simple plan. Queues the plan when automatic execution is enabled; otherwise starts `tim agent` in the primary workspace. |
+| `plan`   | Imports the issue and its comments as a regular plan, and starts `tim generate` in the primary workspace.                                                        |
+| `import` | Imports the issue and its comments as a plan. It does not start anything.                                                                                        |
 
 - The import uses the same code as the web **Import Issue** page. When a plan already links to the issue, tim adds the new comments to that plan and does not make a new plan.
 - `run` sets an existing plan to simple only when the plan is not runnable (not planned and not simple). A planned plan keeps `simple` off. The follow-up items of the plan do not change.
 - `plan` starts `tim generate` also for a plan that is already planned. The generate prompt then tells the planner to re-plan (check the plan against the current code).
 - tim does not start work on a plan that is not `pending`, `queued`, or `in_progress`, or that already has a running session.
-- `run` and `plan` start work only on the server. When the project cannot launch there, tim still imports the issue, and the result is `error: ...` with the reason (see [Server-only launches](runner.md#server-only-launches)).
+- `run` and `plan` start work only on the server. A queued `run` waits for the automatic execution scheduler. When the project cannot launch there, tim still imports the issue, and the result is `error: ...` with the reason (see [Server-only launches](runner.md#server-only-launches)).
 - A delegation without an action, or with a value that tim does not know, only records the delegation. An unknown value shows a warning in the log.
 - A repeated event (the same or an older `seq`) does not start work again.
 - The row in `boardflow_delegation` stores the action (`delegate_action`, `delegate_action_label`), the plan (`plan_uuid`), and the result (`action_result`, such as `agent_started`, `generate_started`, `imported`, or `error: ...`).

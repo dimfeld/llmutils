@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
   getGitRoot: vi.fn(),
   resolveProjectContext: vi.fn(),
   getDatabase: vi.fn(),
+  getProjectSetting: vi.fn(),
+  getProjectById: vi.fn(),
+  beginSyncBatch: vi.fn(),
+  addPlanSetScalarToBatch: vi.fn(),
+  loadEffectiveConfig: vi.fn(),
   getPlanByPlanId: vi.fn(),
   getPlanByUuid: vi.fn(),
   getAgentMultiPlansForProject: vi.fn(),
@@ -35,6 +40,14 @@ vi.mock('../../../common/git.js', () => ({
 
 vi.mock('../../plan_materialize.js', () => ({
   resolveProjectContext: mocks.resolveProjectContext,
+}));
+
+vi.mock('../../db/project_settings.js', () => ({ getProjectSetting: mocks.getProjectSetting }));
+vi.mock('../../db/project.js', () => ({ getProjectById: mocks.getProjectById }));
+vi.mock('../../configLoader.js', () => ({ loadEffectiveConfig: mocks.loadEffectiveConfig }));
+vi.mock('../../sync/write_router.js', () => ({
+  beginSyncBatch: mocks.beginSyncBatch,
+  addPlanSetScalarToBatch: mocks.addPlanSetScalarToBatch,
 }));
 
 vi.mock('../../db/database.js', () => ({
@@ -139,6 +152,7 @@ describe('agent-multi command', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('TIM_PATH', '');
+    mocks.getProjectSetting.mockReturnValue(null);
     mocks.getGitRoot.mockResolvedValue('/repo');
     mocks.resolveProjectContext.mockResolvedValue({ projectId: 123 });
     mocks.getDatabase.mockReturnValue({ __db: true });
@@ -311,6 +325,30 @@ describe('agent-multi command', () => {
       '101',
       '--auto-workspace',
     ]);
+  });
+
+  test('queues all selected plans when automatic execution is enabled', async () => {
+    const commit = vi.fn(async () => {});
+    mocks.getProjectSetting.mockReturnValue({ enabled: true, maxConcurrent: 2 });
+    mocks.getProjectById.mockReturnValue({ uuid: 'project-uuid' });
+    mocks.loadEffectiveConfig.mockResolvedValue({});
+    mocks.beginSyncBatch.mockResolvedValue({ commit });
+    mocks.getAgentMultiPlansForProject.mockReturnValue([
+      makeAgentPlan({ uuid: 'child-101', planId: 101 }),
+      makeAgentPlan({ uuid: 'child-102', planId: 102 }),
+    ]);
+    mocks.getPlanByUuid.mockReturnValue(makePlanRow({ revision: 1 }));
+
+    await handleAgentMultiCommand([101, 102], { maxParallel: 3 }, {});
+
+    expect(mocks.addPlanSetScalarToBatch).toHaveBeenCalledTimes(2);
+    expect(mocks.addPlanSetScalarToBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      'project-uuid',
+      expect.objectContaining({ planUuid: 'child-101', field: 'status', value: 'queued' })
+    );
+    expect(commit).toHaveBeenCalledOnce();
+    expect(mocks.multiAgentRunnerConstructor).not.toHaveBeenCalled();
   });
 
   test('attributes headless session to inferred shared parent when --epic is omitted', async () => {

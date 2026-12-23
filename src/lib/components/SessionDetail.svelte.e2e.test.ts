@@ -30,7 +30,10 @@ vi.mock('$lib/remote/plan_task_counts.remote.js', () => ({
 vi.mock('$lib/remote/plan_attention_state.remote.js', () => ({
   getPlanAttentionState: mocks.getPlanAttentionState,
 }));
-vi.mock('$lib/remote/plan_actions.remote.js', () => ({ startAgent: vi.fn() }));
+vi.mock('$lib/remote/plan_actions.remote.js', () => ({
+  startAgent: vi.fn(),
+  queueOrStartAgent: vi.fn(),
+}));
 // Components that show nothing.
 vi.mock('./PlanAttentionActions.svelte', () => ({ default: () => {} }));
 vi.mock('./SessionPrDiffPane.svelte', () => ({ default: () => {} }));

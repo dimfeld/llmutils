@@ -140,7 +140,7 @@
       if (result.status === 'already_running') {
         successMessage = { text: 'A session is already running for this epic' };
       } else {
-        successMessage = { text: 'Agent-multi started' };
+        successMessage = { text: 'Agent-multi started or queued' };
       }
       await invalidateAll();
       onLaunched?.(result);

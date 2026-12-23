@@ -1,3 +1,5 @@
+import { setProjectSetting } from '$tim/db/project_settings.js';
+import { AUTO_RUN_SETTING_KEY } from '$tim/auto_run/settings.js';
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -125,6 +127,23 @@ describe('Boardflow delegation actions', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     resetLaunchLockState();
+  });
+
+  test('run queues the imported plan when automatic execution is enabled', async () => {
+    setProjectSetting(db, projectId, AUTO_RUN_SETTING_KEY, { enabled: true, maxConcurrent: 1 });
+    const queued: string[] = [];
+    const [processed] = await processBoardflowAgentEvents(
+      db,
+      [delegatedEvent({ value: 'run', label: 'Run it' })],
+      deps({
+        queuePlan: async (_db, _projectId, planUuid) => {
+          queued.push(planUuid);
+        },
+      })
+    );
+    expect(processed.actionResult).toBe('agent_queued');
+    expect(queued).toEqual(['plan-bf-12']);
+    expect(spawned).toEqual([]);
   });
 
   test('run imports a simple plan and starts the agent', async () => {
