@@ -1,5 +1,10 @@
 # Orchestrator Instruction Modes
 
+Claude Code orchestrator sessions (`normal`, `simple`, and `tdd` modes) start with claude.ai
+connectors off (`ENABLE_CLAUDEAI_MCP_SERVERS=false`). The orchestrator does not use them, and they
+added about 8,600 tokens to each session start when measured. If a project's orchestrator needs a
+connector, set `ENABLE_CLAUDEAI_MCP_SERVERS=true` in the environment that runs `tim`.
+
 `orchestratorInstructionMode` controls how prescriptive the `tim agent` orchestrator is when it
 hands work to subagents. It only changes the orchestration prompt wording. It is deliberately
 independent of the model, executor, and effort settings elsewhere in the config, so a project can

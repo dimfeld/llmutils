@@ -1595,6 +1595,50 @@ describe('ClaudeCodeExecutor - review mode execution', () => {
     expect(args[inputFormatIndex + 1]).toBe('stream-json');
   });
 
+  test.each([
+    { executionMode: 'normal' as const, expected: 'false' },
+    { executionMode: 'bare' as const, expected: undefined },
+  ])('sets the claude.ai connector env for $executionMode mode', async (testCase) => {
+    vi.stubEnv('ENABLE_CLAUDEAI_MCP_SERVERS', undefined);
+    let capturedEnv: Record<string, string> | undefined;
+
+    vi.doMock('../../common/git.ts', () => ({
+      getGitRoot: vi.fn(async () => tempDir),
+      getUsingJj: vi.fn(async () => false),
+    }));
+
+    vi.doMock('../../common/process.ts', () => ({
+      spawnWithStreamingIO: vi.fn(async (_args: string[], opts: any) => {
+        capturedEnv = opts?.env;
+        return createStreamingProcessMock();
+      }),
+      createLineSplitter: () => (s: string) => s.split('\n'),
+      debug: false,
+    }));
+
+    doMockClaudeFormat(() => ({
+      formatLine: vi.fn(() => ({ type: 'assistant', message: '', rawMessage: '', failed: false })),
+      extractStructuredMessages: vi.fn((_messages: any[]) => []),
+    }));
+
+    const { ClaudeCodeExecutor } = await import('./claude_code.js');
+    const exec = new ClaudeCodeExecutor(
+      { permissionsMcp: { enabled: false } } as any,
+      { baseDir: tempDir },
+      {} as any
+    );
+
+    await exec.execute('CTX', {
+      planId: 'p1',
+      planTitle: 'Plan',
+      planFilePath: `${tempDir}/plan.yml`,
+      executionMode: testCase.executionMode,
+    });
+
+    expect(capturedEnv?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe(testCase.expected);
+    vi.unstubAllEnvs();
+  });
+
   test('sets notification suppression env on Claude subprocess', async () => {
     let capturedEnv: Record<string, string> | undefined;
 

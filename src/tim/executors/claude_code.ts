@@ -625,6 +625,9 @@ export class ClaudeCodeExecutor implements Executor {
 
     let { disallowedTools, allowAllTools, mcpConfigFile } = this.options;
 
+    const isOrchestrator =
+      planContextAvailable && ['normal', 'simple', 'tdd'].includes(planInfo.executionMode);
+
     // Get git root for agent instructions and other operations
     const gitRoot = await getGitRoot(this.sharedOptions.baseDir);
 
@@ -832,6 +835,13 @@ export class ClaudeCodeExecutor implements Executor {
           ...(tunnelServer ? { [TIM_OUTPUT_SOCKET]: tunnelSocketPath } : {}),
           ANTHROPIC_API_KEY: process.env.CLAUDE_API ? (process.env.ANTHROPIC_API_KEY ?? '') : '',
           CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: 'true',
+          // Orchestrators do not use claude.ai connectors, and their tool names and
+          // instructions add much to the context of each session.
+          ...(isOrchestrator
+            ? {
+                ENABLE_CLAUDEAI_MCP_SERVERS: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? 'false',
+              }
+            : {}),
         },
         agentName: this.sharedOptions.agentEnvironmentIdentity?.name,
         timEnvironment: this.sharedOptions.timEnvironment,
