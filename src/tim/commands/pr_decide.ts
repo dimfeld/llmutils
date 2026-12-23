@@ -4,6 +4,7 @@ import type { Database } from 'bun:sqlite';
 
 import { getCurrentBranchName, getUsingJj } from '../../common/git.js';
 import { parsePrOrIssueNumber } from '../../common/github/identifiers.js';
+import { fetchPrIssueComments } from '../../common/github/pr_status.js';
 import { refreshPrStatus } from '../../common/github/pr_status_service.js';
 import { resolveGitHubToken } from '../../common/github/token.js';
 import { log, warn } from '../../logging.js';
@@ -11,6 +12,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
+import { formatPrFixSourceKey, parsePrFixSourceKey } from '../db/pr_fix_item.js';
 import {
   getLinkedPlansByPrUrl,
   getPrStatusByUrl,
@@ -55,6 +57,7 @@ import {
   type PullRequestFixTarget,
 } from './pr.js';
 import { buildPrDecidePrompt, getPathBranches } from './pr_decide_prompt.js';
+import { getIssueCommentSourceKey, getReviewSourceKey } from './pr_fix_items.js';
 import { prepareStackedBranches } from './pr_rebase.js';
 
 interface RootCommandLike {
@@ -213,6 +216,40 @@ function getFeedbackPrUrls(path: readonly PrDecisionsEntry[]): string[] {
   return [...new Set(path.flatMap((entry) => entry.decisions.map(({ item }) => item.pr_url)))];
 }
 
+async function loadFeedbackBodies(
+  detail: PrStatusDetail,
+  sourceKeys: ReadonlySet<string>
+): Promise<ReadonlyMap<string, string>> {
+  const bodies = new Map<string, string>();
+  const addBody = (key: string | null, body: string | null | undefined): void => {
+    if (key && sourceKeys.has(key) && body?.trim()) {
+      bodies.set(key, body);
+    }
+  };
+  for (const { thread, comments } of detail.reviewThreads ?? []) {
+    addBody(
+      formatPrFixSourceKey({ kind: 'thread', threadId: thread.thread_id }),
+      comments[0]?.body
+    );
+  }
+  for (const review of detail.reviews) {
+    addBody(getReviewSourceKey(review), review.body);
+  }
+  if ([...sourceKeys].some((key) => parsePrFixSourceKey(key)?.kind === 'comment')) {
+    const { owner, repo, pr_number: prNumber, pr_url: url } = detail.status;
+    try {
+      for (const comment of await fetchPrIssueComments(owner, repo, prNumber)) {
+        addBody(getIssueCommentSourceKey(comment), comment.body);
+      }
+    } catch (err) {
+      warn(
+        `Could not fetch conversation comments for ${url}. The recorded text is used: ${(err as Error).message}`
+      );
+    }
+  }
+  return bodies;
+}
+
 function toFixTarget(detail: PrStatusDetail, repoRoot: string): PullRequestFixTarget {
   const { status } = detail;
   if (!status.base_branch || !status.head_branch || !status.head_sha) {
@@ -360,11 +397,28 @@ async function executePrDecideCommand({
         (detail.reviewThreads ?? []).map((thread) => [thread.thread.thread_id, thread] as const)
       )
     );
+    const sourceKeysByPr = new Map<string, Set<string>>();
+    for (const { decisions } of decisionPath) {
+      for (const { item } of decisions) {
+        const keys = sourceKeysByPr.get(item.pr_url) ?? new Set<string>();
+        keys.add(item.source_key);
+        sourceKeysByPr.set(item.pr_url, keys);
+      }
+    }
+    const feedbackBodies = new Map(
+      await Promise.all(
+        feedbackPrs.map(async (detail) => {
+          const url = detail.status.pr_url;
+          return [url, await loadFeedbackBodies(detail, sourceKeysByPr.get(url)!)] as const;
+        })
+      )
+    );
     const jobId = getCurrentHeadlessJobId();
     const prompt = buildPrDecidePrompt({
       path: decisionPath,
       otherBranches,
       threads,
+      feedbackBodies,
       recordTargets: feedbackPrs.map(({ status }) => ({
         prUrl: status.pr_url,
         inputPath: path.join(

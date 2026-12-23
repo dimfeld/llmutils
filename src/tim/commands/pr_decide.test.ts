@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import type { fetchPrIssueComments } from '../../common/github/pr_status.js';
 import { PlanServerFixture } from '../../lib/test-utils/plan_server_fixture.js';
 import { getOrCreateProject } from '../db/project.js';
 import { openDatabase } from '../db/database.js';
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   usingJj: true,
   log: vi.fn<(...args: unknown[]) => void>(),
   warn: vi.fn<(...args: unknown[]) => void>(),
+  fetchPrIssueComments: vi.fn<typeof fetchPrIssueComments>(),
   refreshPrStatus: vi.fn<(db: unknown, url: string) => Promise<void>>(async () => {}),
   fetchRemoteBranch: vi.fn<(path: string, branch: string) => Promise<boolean>>(async () => true),
   ensureLocalJjBookmark: vi.fn<(path: string, branch: string) => Promise<void>>(async () => {}),
@@ -45,6 +47,10 @@ vi.mock('../../logging.js', async (importOriginal) => ({
 vi.mock('../db/database.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../db/database.js')>()),
   getDatabase: () => mocks.db.current,
+}));
+vi.mock('../../common/github/pr_status.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../common/github/pr_status.js')>()),
+  fetchPrIssueComments: mocks.fetchPrIssueComments,
 }));
 vi.mock('../../common/github/pr_status_service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../common/github/pr_status_service.js')>()),
@@ -403,8 +409,47 @@ describe('tim pr decide', () => {
     expect(item).toContain(
       '- alice (person), 2026-01-04T00:00:00.000Z:\n      Use option B.\n      It is simpler.'
     );
-    expect(item).not.toContain('The first comment');
+    expect(item).toContain('Original text:\n\n  The first comment');
     expect(item).not.toContain('AI Response');
+  });
+
+  test('shows full feedback and falls back to the saved text when the source is missing', async () => {
+    const time = '2026-01-01T00:00:00.000Z';
+    const fullMessage = 'Please rename this.\n\nThe current name is also used by the public API.';
+    const thread = unresolvedThread('t1');
+    addFixturePr(db, 1, {
+      reviewThreads: [{ ...thread, comments: [{ ...thread.comments[0], body: fullMessage }] }],
+      reviews: [{ author: 'reviewer', state: 'COMMENTED', submittedAt: time, body: fullMessage }],
+    });
+    mocks.fetchPrIssueComments.mockResolvedValueOnce([
+      {
+        databaseId: 42,
+        author: 'reviewer',
+        body: fullMessage,
+        createdAt: time,
+        updatedAt: time,
+        url: null,
+      },
+    ]);
+    storePrFixItems(db, fixturePrUrl(1), [
+      fixtureDecision('t1', { title: 'Thread' }),
+      fixtureDecision('t1', { title: 'Review', sourceKey: `review:reviewer:${time}` }),
+      fixtureDecision('t1', { title: 'Conversation', sourceKey: 'comment:42' }),
+      fixtureDecision('t1', { title: 'Missing message', sourceKey: 'comment:43' }),
+    ]);
+
+    const prompt = await runDecide(1);
+    expect(mocks.fetchPrIssueComments).toHaveBeenCalledExactlyOnceWith('example', 'repo', 1);
+    for (const title of ['Thread', 'Review', 'Conversation']) {
+      const heading = prompt.match(new RegExp(String.raw`#### \d+\. ${title}\n`))?.[0].trimEnd();
+      expect(heading).toBeDefined();
+      expect(section(prompt, heading!)).toContain(
+        'Original text:\n\n  Please rename this.\n  \n  The current name is also used by the public API.'
+      );
+    }
+    const heading = prompt.match(/#### \d+\. Missing message/)?.[0];
+    expect(heading).toBeDefined();
+    expect(section(prompt, heading!)).toContain('Original text:\n\n  Please rename this.\n\n');
   });
 
   test('gives the commands for the version control system', async () => {
@@ -420,6 +465,7 @@ describe('tim pr decide', () => {
       path: loadDecisionPath(db, { owner: 'example', repo: 'repo', prNumber: 1 }),
       otherBranches: [],
       threads: new Map(),
+      feedbackBodies: new Map(),
       recordTargets: [],
       usingJj: false,
     });

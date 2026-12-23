@@ -32,6 +32,8 @@ export interface PrDecidePromptInput {
   otherBranches: readonly StackedBranch[];
   /** The review threads of the PRs that have the feedback, by thread ID. */
   threads: ReadonlyMap<string, PrReviewThreadDetail>;
+  /** Full GitHub message bodies, by feedback PR URL and source key. */
+  feedbackBodies: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** One target for each PR that has feedback with an open decision. */
   recordTargets: readonly PrFixRecordTarget[];
   usingJj: boolean;
@@ -100,7 +102,13 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
         `### ${formatPr(pr.status)}, branch \`${pr.status.head_branch}\``,
         '',
         ...decisions.flatMap((decision) =>
-          formatDecision(decision, numbers.get(decision.item.id), pr.status, input.threads)
+          formatDecision(
+            decision,
+            numbers.get(decision.item.id),
+            pr.status,
+            input.threads,
+            input.feedbackBodies.get(decision.item.pr_url)?.get(decision.item.source_key)
+          )
         ),
       ]),
     ...(userMessage ? buildUserMessageSection(userMessage) : []),
@@ -118,6 +126,7 @@ export function buildPrDecidePrompt(input: PrDecidePromptInput): string {
     'Show all items together in one report directly in your response in the current session. Use the same order as above. Do not provide a report file for the user to download and review. Do not ask about the items one at a time.',
     '',
     ...buildNeedsDecisionReport('[`<fix branch>`] <short title>'),
+    'For each item, reproduce all of the text under "Original text" in a Markdown block quote. Keep its paragraphs, lists, and code blocks. When the same message covers several items, you can quote it once and refer to the item number that contains the full quote.',
     'Use the item numbers from "Open Items". Do not number the items again, also when the report does not include all of them. When the feedback is on a different PR than the fix branch, name that PR too.',
     '',
     'At the end of the report, tell the user that they can reply "lgtm" to accept all of your recommendations, or give an answer for each item by its number. Then stop and wait for the answer.',
@@ -200,7 +209,8 @@ function formatDecision(
   { item, duplicates }: PrFixDecision,
   number: number | undefined,
   fixPr: PrStatusRow,
-  threads: ReadonlyMap<string, PrReviewThreadDetail>
+  threads: ReadonlyMap<string, PrReviewThreadDetail>,
+  feedbackBody: string | undefined
 ): string[] {
   const location = item.path && (item.line ? `${item.path}:${item.line}` : item.path);
   const lines = [
@@ -234,7 +244,10 @@ function formatDecision(
       lines.push(`${label}:`, '', indentBlock(text, 2), '');
     }
   };
-  addText('Original text', item.original_text);
+  addText('Original text', feedbackBody ?? item.original_text);
+  if (feedbackBody && item.original_text && !feedbackBody.includes(item.original_text)) {
+    addText('Recorded item text', item.original_text);
+  }
   addText('Context', item.context);
   addText('Options', item.options.map((option) => `- ${option}`).join('\n'));
   addText('Recommendation', item.recommendation);
