@@ -399,56 +399,6 @@ describe('subagent command - prompt construction and executor delegation', () =>
     await expect(fs.access(outputFilePath)).rejects.toThrow();
   });
 
-  test('includes all incomplete tasks in the context description', async () => {
-    await handleSubagentCommand('implementer', 42, { executor: 'codex-cli' }, {});
-
-    expect(capturedCodexPrompt).toBeDefined();
-    expect(capturedCodexPrompt!).toContain('Implement the widget');
-    expect(capturedCodexPrompt!).toContain('Test the widget');
-  });
-
-  test('lists all open follow-up items and leaves out done items', async () => {
-    currentPlanData = {
-      ...currentPlanData,
-      tasks: [
-        { title: 'Implement the widget', description: 'Write the widget code', done: false },
-        { title: 'Deploy the widget', description: 'Ship it to prod', done: true },
-        { title: 'Test the widget', description: 'Write tests for the widget code', done: false },
-      ],
-    };
-
-    await handleSubagentCommand('implementer', 42, { executor: 'codex-cli' }, {});
-
-    expect(capturedCodexPrompt).toBeDefined();
-    expect(capturedCodexPrompt!).toContain('Open follow-up items:');
-    expect(capturedCodexPrompt!).toContain('Implement the widget');
-    expect(capturedCodexPrompt!).toContain('Test the widget');
-    expect(capturedCodexPrompt!).not.toContain('Deploy the widget');
-    expect(capturedCodexPrompt!).not.toMatch(/Task \d+:/);
-  });
-
-  test('handles plan with only completed tasks gracefully', async () => {
-    currentPlanData = {
-      ...currentPlanData,
-      tasks: [
-        {
-          title: 'Done task',
-          description: 'Already complete',
-          done: true,
-        },
-      ],
-    };
-
-    await handleSubagentCommand('implementer', 42, { executor: 'codex-cli' }, {});
-
-    expect(capturedCodexPrompt).toBeDefined();
-    expect(capturedCodexPrompt!).toContain('implementer agent');
-    expect(capturedCodexPrompt!).toContain(
-      'Work from the plan details and the instructions below.'
-    );
-    expect(capturedCodexPrompt!).not.toContain('Done task');
-  });
-
   test('delegates to codex when executor is codex-cli', async () => {
     await handleSubagentCommand('implementer', 42, { executor: 'codex-cli' }, {});
 

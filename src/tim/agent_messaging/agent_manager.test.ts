@@ -2669,9 +2669,12 @@ describe('provider-neutral launch contracts and test fakes', () => {
         });
         expect(prepared.plan.id).toBe(planId);
         expect(prepared.config.resolvedConfigPath).toBe(configPath);
-        expect(prepared.prompt).toContain('Open follow-up items:');
-        expect(prepared.prompt).toContain('- Prepare the open item');
-        expect(prepared.prompt).toContain('This item is still open.');
+        expect(prepared.prompt).not.toContain('A real plan fixture for AgentManager preparation.');
+        expect(prepared.prompt).not.toContain('Prepare the open item');
+        expect(prepared.prompt).not.toContain('This item is still open.');
+        expect(prepared.prompt).toContain(
+          'Read this plan file if you need more high-level context'
+        );
         expect(prepared.prompt).toContain(initialMessage);
         expect(prepared.prompt).toContain('## Team Communication');
         expect(prepared.prompt).not.toContain('StartTimAgent');

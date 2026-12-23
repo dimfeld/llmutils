@@ -10,11 +10,7 @@ export type {
   RemediationPlanRequest,
   RemediationPlanResult,
 } from './remediation_plan.js';
-export {
-  buildSubagentTaskContext,
-  launchPreparedSubagent,
-  prepareSubagentExecution,
-} from './service.js';
+export { launchPreparedSubagent, prepareSubagentExecution } from './service.js';
 export type {
   PreparedSubagentExecution,
   PreparedSubagentType,

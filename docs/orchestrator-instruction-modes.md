@@ -18,14 +18,15 @@ orchestratorInstructionMode: delegated # or: detailed (default)
 
 `detailed` is the default and assumes a strong orchestrator driving weaker subagents. The
 orchestrator is told that subagents may use a less capable model, and that it should name the files,
-required behavior, constraints, and verification steps in every assignment. This is the historical
-prompt wording; leaving the setting unset produces byte-identical prompts.
+required behavior, constraints, and verification steps in every assignment.
 
-`delegated` assumes capable subagents. The orchestrator is told that subagents can read the plan,
-and the codebase themselves, so it should name the part of the plan or the follow-up items in scope
-and the outcome it expects, then let each subagent decide which files to change, how to implement the change, and
-how to verify it. It still passes along what a subagent cannot discover on its own: decisions already
-made, constraints from earlier phases, and accepted review findings.
+`delegated` assumes capable subagents. The orchestrator describes the work and required behavior,
+then lets each subagent decide which files to change, how to implement the change, and how to verify
+it. It also passes along decisions, constraints, and accepted review findings.
+
+In both modes, a subagent assignment must contain the requirements for its work. The
+subagent prompt does not include the full plan details or open follow-up items. The plan file
+path is available for optional high-level context.
 
 Neither mode moves responsibility off the orchestrator. How the work is split, sequencing, the
 review gates, the Review Iteration Policy, plan updates, marking follow-up items done, completing the
@@ -34,8 +35,8 @@ plan with `tim mark-complete`, and the integrated result stay with the orchestra
 ## What changes in the prompt
 
 `delegated` adds a `## Subagent Instruction Style` section to the orchestration prompt and swaps the
-assignment-related sentences for less prescriptive variants. `detailed` adds no section and keeps
-every sentence as it was.
+assignment-related sentences for less prescriptive variants. Both modes include the subagent
+assignment requirements.
 
 Affected wording:
 
@@ -50,8 +51,7 @@ Affected wording:
 ## Where it lives in the code
 
 - `src/tim/executors/shared/orchestrator_instruction_mode.ts` owns the mode type and every
-  mode-dependent sentence. Each builder returns the historical `detailed` string, so adding a new
-  mode-aware sentence means moving the existing literal into a builder rather than rewriting prompts.
+  mode-dependent sentence.
 - `src/tim/configSchema.ts` declares the `orchestratorInstructionMode` enum.
 - `src/tim/commands/agent/agent.ts` resolves the config value (defaulting to `detailed`) into
   `ExecutorCommonOptions`, and both the Claude Code and Codex CLI orchestrator paths forward it into

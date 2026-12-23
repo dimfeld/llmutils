@@ -59,14 +59,14 @@ line between them.
 and no provider launch. Its order is behavior, not style:
 
 1. Load the effective config and resolve the repository root and plan.
-2. Build the task context with `buildSubagentTaskContext()`. It lists the open
-   follow-up items from the plan, without index numbers. When there are none,
-   it tells the subagent to work from the plan details and its instructions.
+2. Prepare a prompt that tells the subagent to work from the caller's assignment.
 3. Materialize the plan, resolve the git root from the plan file, and detect jj.
 4. Resolve the executor and model.
 5. Materialize reference artifacts.
 6. Build the context prompt with `buildExecutionPromptWithoutSteps()` in batch
    mode, using a private minimal executor object whose `execute()` throws.
+   Each subagent gets the plan title and file path, but not the plan details
+   or follow-up items. It can read the file if it needs more context.
 7. Load custom instructions, resolve input, build the tim environment, and call
    the role prompt builder in report mode.
 

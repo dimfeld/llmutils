@@ -651,7 +651,7 @@ ${buildReviewIssueCleanupGuidance(planId)}
 ${reviewGuidelines}
 - Exception: if an accepted blocking review finding requires only straightforward, contained edits, you may apply those edits directly instead of spawning implementer again.
 - You are responsible only for coordination and ensuring the workflow is followed correctly.
-- The subagents have access to the same plan context below that you do, so you don't need to repeat it. Tell subagents which part of the plan (or which follow-up items) an assignment covers so they can focus on the right work.
+- Give subagents the requirements for their assigned work; their prompts do not include the full plan details.
 - ${buildSubagentCapabilityGuidance(options)}
 - ${buildSubagentInvocationGuidance(options)}
 - ${INPUT_COMBINATION_GUIDANCE}
@@ -749,6 +749,7 @@ You are the orchestrator for plan ${planId}. ${batchGuidance}
 
 ## Workflow
 
+${buildSubagentInstructionStyleSection(options)}
 - ${delegateGuidance}
 - Ask implementer subagents to take responsibility end to end: make the changes, update unit tests, and verify the quality. ${assignmentGuidance}
 - Read the implementer's result and check that the assigned work is complete. Send any missing work back to the same implementer when possible.

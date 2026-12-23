@@ -22,6 +22,7 @@ export interface ExecutionPromptOptions {
   };
   filePathPrefix?: string;
   includeCurrentPlanContext?: boolean;
+  includeProjectContext?: boolean;
   referenceArtifactPaths?: string[];
 }
 
@@ -203,13 +204,14 @@ export async function buildExecutionPromptWithoutSteps(
     task,
     filePathPrefix,
     includeCurrentPlanContext = true,
+    includeProjectContext = true,
     referenceArtifactPaths,
   } = options;
 
   const promptParts: string[] = [];
 
   // Add project/phase context
-  const projectContext = buildProjectContextSection(planData);
+  const projectContext = includeProjectContext ? buildProjectContextSection(planData) : '';
   if (projectContext) {
     promptParts.push(projectContext);
   }
@@ -237,7 +239,10 @@ export async function buildExecutionPromptWithoutSteps(
     const relativePlanPath = path.isAbsolute(planFilePath)
       ? path.relative(gitRoot, planFilePath)
       : planFilePath;
-    const planFileReference = `\n## Plan File\n\n- ${relativePlanPath}: This is the plan file whose contents are above. You can read or edit this file if you need to check the plan again. Plan files in \`.tim/plans\` are excluded from source control, so they do not need to be committed.\n`;
+    const planDescription = includeProjectContext
+      ? 'This is the plan file whose details are above. You can read it to check the plan again.'
+      : 'Read this plan file if you need more high-level context. Your assignment should contain the details needed for your work.';
+    const planFileReference = `\n## Plan File\n\n- ${relativePlanPath}: ${planDescription} Plan files in \`.tim/plans\` are excluded from source control, so they do not need to be committed.\n`;
     promptParts.push(planFileReference);
 
     // Add work files if available

@@ -3,8 +3,8 @@
  *
  * - `detailed` assumes the orchestrator is the more capable model: it spells out files,
  *   behavior, constraints, and verification steps for subagents that may run a weaker model.
- * - `delegated` assumes the subagents are capable: the orchestrator points them at the plan
- *   tasks and the intended outcome, then trusts them to work out the specifics.
+ * - `delegated` assumes the subagents are capable: the orchestrator describes the work
+ *   and intended outcome, then trusts them to work out the implementation.
  *
  * This is deliberately independent of the model and executor settings elsewhere in the config.
  * It only changes the orchestration prompt wording.
@@ -19,8 +19,7 @@ export interface OrchestratorInstructionModeOptions {
 }
 
 /**
- * Every builder below returns the historical `detailed` wording unchanged, so enabling
- * `delegated` is the only thing that alters an existing prompt.
+ * Resolve the instruction mode independently of model and executor settings.
  */
 export function resolveOrchestratorInstructionMode(
   options?: OrchestratorInstructionModeOptions
@@ -37,7 +36,7 @@ export function buildSubagentCapabilityGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'Subagents are as capable as you are and can read the plan and the codebase themselves. Point them at the part of the plan or the follow-up items in scope and the outcome you want, then trust them to work out which files to touch, how to implement the change, and how to verify it. Do not hand them a file-by-file recipe or re-derive their implementation for them.';
+    return 'Subagents are as capable as you are and can read the codebase themselves. Describe the work and required behavior, then trust them to work out which files to touch, how to implement the change, and how to verify it. Do not hand them a file-by-file recipe or re-derive their implementation for them.';
   }
 
   return 'Subagents may use a less capable model than you. Be specific when asking them to make changes: name the files, required behavior, constraints, and verification steps.';
@@ -48,7 +47,7 @@ export function buildSubagentInvocationGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'When invoking subagents, name the part of the plan or the follow-up items in scope and the outcome you expect, plus anything they cannot discover on their own: decisions already made, context from earlier phases, and accepted review findings. Leave the implementation specifics to them.';
+    return 'When invoking subagents, describe the work and the required behavior and outcome, plus anything they cannot discover on their own: decisions already made, context from earlier phases, and accepted review findings. Leave the implementation specifics to them.';
   }
 
   return 'When invoking subagents, provide clear, specific instructions in `--input` (or `--input-file`) about what needs to be done, including which part of the plan or which follow-up items the assignment covers.';
@@ -59,7 +58,7 @@ export function buildSimpleSubagentInvocationGuidance(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return 'When invoking subagents, name the part of the plan or the follow-up items in scope and the outcome you expect in `--input` (or `--input-file`), and leave the implementation specifics to them.';
+    return 'When invoking subagents, describe the work and the required behavior and outcome in `--input` (or `--input-file`), and leave the implementation specifics to them.';
   }
 
   return 'When invoking subagents, give clear instructions in `--input` (or `--input-file`) that name the part of the plan or the follow-up items in scope.';
@@ -82,7 +81,7 @@ export function buildStartAgentMessageContents(
   options?: OrchestratorInstructionModeOptions
 ): string {
   if (isDelegatedInstructionMode(options)) {
-    return `an initial message containing plan \`${planId}\`, the part of the plan or the follow-up items in scope, and the expected handoff. Let the agent determine the files, approach, and verification.`;
+    return `an initial message containing plan \`${planId}\`, the work, required behavior, and expected handoff. Let the agent determine the files, approach, and verification.`;
   }
 
   return `an initial message containing plan \`${planId}\`, the exact task and file scope, constraints, and expected handoff.`;
@@ -109,21 +108,25 @@ export function buildAgentAutonomyGuidance(options?: OrchestratorInstructionMode
 }
 
 /**
- * Prominent section describing the delegation posture. `detailed` mode returns an empty
- * string so the historical prompts are unchanged; only `delegated` adds a section.
+ * Describe the assignment requirements and the selected delegation posture.
  */
 export function buildSubagentInstructionStyleSection(
   options?: OrchestratorInstructionModeOptions
 ): string {
+  const assignment = `## Subagent Assignments
+
+Give each subagent a self-contained assignment with the behavior, relevant requirements, constraints, and verification it needs. Full plan details and follow-up items are not included in subagent prompts. Give it the plan file path for optional high-level context; it should not need to read the plan to do its assignment.
+
+`;
   if (!isDelegatedInstructionMode(options)) {
-    return '';
+    return assignment;
   }
 
-  return `## Subagent Instruction Style
+  return `${assignment}## Subagent Instruction Style
 
-Your subagents are capable and can read the plan file and the codebase for themselves. Instruct them by pointing at the work, not by specifying it:
+Your subagents are capable and can inspect the codebase for themselves:
 
-- Name the part of the plan or the follow-up items in scope and the outcome you expect, then let the subagent decide which files to change, how to implement the change, and how to verify it.
+- Describe the work and the outcome you expect, then let the subagent decide which files to change, how to implement the change, and how to verify it.
 - Do not write a file-by-file implementation plan, a step-by-step recipe, or a diff sketch for them, and do not work out the solution yourself before delegating.
 - Do pass along what they cannot discover on their own: decisions you already made, constraints from earlier phases, accepted review findings, and the handoff you expect back.
 - When a result misses the mark, restate the outcome and what was wrong with the result rather than dictating the implementation.

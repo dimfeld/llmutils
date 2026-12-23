@@ -31,7 +31,6 @@ import type {
   SubagentPreparationRequest,
   SubagentPromptContext,
 } from './types.js';
-import type { PlanSchema } from '../planSchema.js';
 import type { ClaudeCodeSubprocessOptions } from '../executors/claude_code/run_claude_subprocess.js';
 
 type SubagentExecutorModelKey = 'claude' | 'codex';
@@ -113,33 +112,6 @@ const minimalExecutor: Pick<Executor, 'filePathPrefix' | 'todoDirections' | 'exe
 };
 
 /**
- * Builds the task-context section for a one-shot subagent prompt.
- *
- * Lists the open follow-up items for the subagent to address with the plan.
- */
-export function buildSubagentTaskContext(planData: PlanSchema): string {
-  const openItems = planData.tasks?.filter((task) => !task.done) ?? [];
-  if (openItems.length === 0) {
-    return 'Work from the plan details and the instructions below.';
-  }
-
-  const itemList = openItems
-    .map((task) => {
-      const description = task.description?.trim();
-      if (!description) {
-        return `- ${task.title}`;
-      }
-      const indented = description
-        .split('\n')
-        .map((line) => `  ${line}`)
-        .join('\n');
-      return `- ${task.title}\n${indented}`;
-    })
-    .join('\n');
-  return `Open follow-up items:\n\n${itemList}`;
-}
-
-/**
  * Resolves and builds all data needed for a one-shot subagent provider run.
  * This function does not launch a provider or write command output.
  */
@@ -156,7 +128,6 @@ export async function prepareSubagentExecution(
     (await resolveRepoRoot(request.configPath, (await getGitRoot()) || process.cwd()));
   const { plan: planData, planPath } = await resolvePlanByNumericId(request.planId, repoRoot);
 
-  const taskContext = buildSubagentTaskContext(planData);
   const planFilePath = planPath ?? (await materializePlan(planData.id, repoRoot));
   const gitRoot = await getGitRoot(path.dirname(planFilePath));
   const useJj = await getUsingJj(gitRoot);
@@ -181,12 +152,13 @@ export async function prepareSubagentExecution(
     baseDir: gitRoot,
     config,
     task: {
-      title: 'Open Follow-up Items',
-      description: taskContext,
+      title: 'Assignment',
+      description: 'Work from the assignment instructions below.',
       files: [],
     },
     filePathPrefix: '@',
     includeCurrentPlanContext: true,
+    includeProjectContext: false,
     referenceArtifactPaths,
   });
 

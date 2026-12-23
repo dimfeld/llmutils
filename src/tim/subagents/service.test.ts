@@ -165,7 +165,9 @@ describe('reusable subagent service', () => {
       expect(prepared.executor).toBe('codex-cli');
       expect(prepared.gitRoot).toBe(repositoryRoot);
       expect(prepared.useJj).toBe(false);
-      expect(prepared.prompt).toContain('- Implement the widget');
+      expect(prepared.prompt).not.toContain('- Implement the widget');
+      expect(prepared.prompt).not.toContain(plan.details);
+      expect(prepared.prompt).toContain('Read this plan file if you need more high-level context');
       expect(prepared.prompt).not.toContain('Remaining Tasks');
       expect(prepared.prompt).not.toContain('Task 1:');
       expect(prepared.prompt).toContain('Use the initial message.');
@@ -195,6 +197,7 @@ describe('reusable subagent service', () => {
       { agentType: 'tester' as const, expected: 'You are a tim testing agent' },
       { agentType: 'tdd-tests' as const, expected: 'You are a tim TDD test-writing agent' },
       { agentType: 'reviewer' as const, expected: 'You are a tim advisory code reviewer' },
+      { agentType: 'advisor' as const, expected: 'You are a tim advisor' },
     ];
 
     for (const { agentType, expected } of cases) {
@@ -206,7 +209,12 @@ describe('reusable subagent service', () => {
 
       expect(prepared.prompt).toContain(expected);
       expect(prepared.prompt).toContain(`Initial ${agentType} message`);
-      expect(prepared.prompt).toContain('Report progress');
+      if (agentType !== 'advisor') {
+        expect(prepared.prompt).toContain('Report progress');
+      }
+      expect(prepared.prompt).not.toContain(plan.details);
+      expect(prepared.prompt).not.toContain('- Implement the widget');
+      expect(prepared.prompt).toContain('Read this plan file if you need more high-level context');
     }
   });
 

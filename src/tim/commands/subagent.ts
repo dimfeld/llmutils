@@ -14,7 +14,6 @@ import { launchPreparedSubagent, prepareSubagentExecution } from '../subagents/i
 import type { SubagentPreparationRequest, SubagentType } from '../subagents/index.js';
 
 export type { SubagentType } from '../subagents/index.js';
-export { buildSubagentTaskContext } from '../subagents/index.js';
 
 interface SubagentOptions {
   executor?: string;
