@@ -43,10 +43,17 @@ and stop persistent subagents that share one live working directory. Subagents
 can message each other and the orchestrator directly. The formal review gate
 remains a separate one-shot `tim review` command.
 
+The orchestrator may also use its provider's native subagents when that
+provider is the selected subagent executor and the native tools are available.
+Native agents use their provider's tools and lifecycle, not the tim agent
+registry or mailbox. The orchestrator supplies their role and assignment
+instructions, coordinates their file ownership, and waits for their results.
+
 When the flag is absent or `false`, every prompt, tool set, and execution path
 keeps the current synchronous `tim subagent` behavior. No messaging runtime,
 registry, mailbox, or persistent-agent session is created. Existing one-shot
-orchestration is fully compatible.
+orchestration is fully compatible. The same native-subagent alternative is
+available when the selected executor matches the orchestrator.
 
 ### New-session snapshot semantics
 

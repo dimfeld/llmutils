@@ -28,6 +28,14 @@ In both modes, a subagent assignment must contain the requirements for its work.
 subagent prompt does not include the full plan details or open follow-up items. The plan file
 path is available for optional high-level context.
 
+The orchestrator may use its native Codex or Claude Code subagent tools for an
+assignment when the tools are available and that provider is the selected
+subagent executor. For another executor, it uses the tim delegation method.
+Native agents do not automatically receive tim role prompts, configured role
+instructions, model settings, or tim agent messaging tools. The orchestrator
+must supply the needed assignment and instructions and use the native tools to
+communicate. The formal review gate remains a separate `tim review` command.
+
 Neither mode moves responsibility off the orchestrator. How the work is split, sequencing, the
 review gates, the Review Iteration Policy, plan updates, marking follow-up items done, completing the
 plan with `tim mark-complete`, and the integrated result stay with the orchestrator in both modes.

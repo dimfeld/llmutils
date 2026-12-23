@@ -593,6 +593,7 @@ export class ClaudeCodeExecutor implements Executor {
     if (planContextAvailable && promptContent != null) {
       const useJj = await getUsingJj(this.sharedOptions.baseDir);
       const orchestrationOptions: OrchestrationOptions = {
+        orchestratorExecutor: 'claude-code',
         batchMode: planInfo.batchMode,
         structuralReviewCompleted: planInfo.structuralReviewCompleted,
         planFilePath,

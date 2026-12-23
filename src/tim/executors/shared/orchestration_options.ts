@@ -9,6 +9,8 @@ import type { AdvisorConfiguration } from '../../subagents/advisor.js';
 import type { OrchestratorInstructionMode } from './orchestrator_instruction_mode.js';
 
 export interface OrchestrationOptions {
+  /** The executor running the orchestrator, used to describe its native subagents. */
+  orchestratorExecutor?: 'codex-cli' | 'claude-code';
   batchMode?: boolean;
   /**
    * When true, the standalone `--structural-only` pass already ran for this plan, so the

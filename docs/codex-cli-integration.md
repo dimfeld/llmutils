@@ -12,7 +12,8 @@ the Claude (`src/tim/executors/claude_code.ts`) and Codex
 than driving an implement/test/review loop in TypeScript, they wrap the prompt
 in a single large **orchestration prompt** and launch one top-level process. That
 process then coordinates the actual work by invoking `tim subagent ...` as shell
-commands. In a whole-plan `tim agent` run (`batchMode`), the orchestrator
+commands, or its native subagents when the chosen subagent executor matches the
+orchestrator. In a whole-plan `tim agent` run (`batchMode`), the orchestrator
 reviews each chunk of work itself and may use its native subagent mechanism for
 help. It invokes `tim subagent reviewer ...` only for the final full-plan review
 after the implementation pass for the whole plan is complete, and then completes
@@ -28,6 +29,12 @@ tools (`StartTimAgent`, `ListTimAgents`, `SendTimAgentMessage`, `StopTimAgent`) 
 Subagent launches are persistent and messageable rather than synchronous. See
 [agent-messaging.md](agent-messaging.md) for the full collaborative mode
 reference.
+
+In either mode, the orchestrator may choose its native subagent tools for a
+matching executor when those tools are available. Native agents do not receive
+tim role prompts, role configuration, or tim messaging automatically; the
+orchestrator supplies the assignment and communicates through the native tools.
+The separate formal review gate is unchanged.
 
 ## Codex dynamic tools
 

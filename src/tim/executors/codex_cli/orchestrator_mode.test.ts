@@ -244,13 +244,18 @@ describe('executeOrchestratorMode dormant agent messaging threading', () => {
         '123',
         expect.objectContaining({ agentMessagingEnabled })
       );
-      expect(mocks.executeCodexStep).toHaveBeenCalledWith('context', '/test/base', mockConfig, {
-        model: undefined,
-        reasoningLevel: 'medium',
-        appServerMode: 'single-turn-with-steering',
-        terminalInput: undefined,
-        timEnvironment: undefined,
-      });
+      expect(mocks.executeCodexStep).toHaveBeenCalledWith(
+        expect.stringContaining('native Codex subagent tools'),
+        '/test/base',
+        mockConfig,
+        expect.objectContaining({
+          model: undefined,
+          reasoningLevel: 'medium',
+          appServerMode: 'single-turn-with-steering',
+          terminalInput: undefined,
+          timEnvironment: undefined,
+        })
+      );
     }
   );
 
@@ -275,7 +280,7 @@ describe('executeOrchestratorMode dormant agent messaging threading', () => {
     );
 
     expect(mocks.executeCodexStep).toHaveBeenCalledWith(
-      'context',
+      expect.stringContaining('native Codex subagent tools'),
       '/test/base',
       mockConfig,
       expect.objectContaining({ dynamicToolProvider })

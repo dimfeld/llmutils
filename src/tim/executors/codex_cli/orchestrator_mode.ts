@@ -41,6 +41,7 @@ export async function executeOrchestratorMode(
     const simpleMode = sharedOptions.simpleMode === true;
 
     const orchestrationOptions: OrchestrationOptions = {
+      orchestratorExecutor: 'codex-cli',
       batchMode: planInfo.batchMode,
       structuralReviewCompleted: planInfo.structuralReviewCompleted,
       planFilePath,

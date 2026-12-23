@@ -1208,6 +1208,8 @@ describe('ClaudeCodeExecutor subprocess monitor wiring', () => {
 
       const prompt = harness.executeWithTerminalInputMock.mock.calls[0]?.[0]?.prompt as string;
       expect(prompt).toEqual(expect.any(String));
+      expect(prompt).toContain('native Claude Code subagent tools');
+      expect(prompt).not.toContain('native Codex subagent tools');
       if (agentMessagingEnabled === true) {
         expect(prompt).toContain('StartTimAgent');
         expect(prompt).toContain('ListTimAgents');
@@ -2075,7 +2077,8 @@ describe('ClaudeCodeExecutor - subagent command model (useSubagentCommand)', () 
     expect(recordedArgs[1]).toEqual(recordedArgs[0]);
     expect(recordedArgs[0]).not.toContain('--agents');
     expect(promptWrites).toHaveLength(2);
-    expect(promptWrites[1]).toBe(promptWrites[0]);
+    expect(promptWrites[0]).toContain('instructions below to use `tim subagent`');
+    expect(promptWrites[1]).toContain('instructions below to use StartTimAgent');
 
     expect(wrapNormalSpy).toHaveBeenCalledTimes(2);
     const firstOptions = wrapNormalSpy.mock.calls[0]?.[2];

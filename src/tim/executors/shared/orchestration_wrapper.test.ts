@@ -3,6 +3,45 @@ import { wrapForExecutionMode, type OrchestrationExecutionMode } from './orchest
 
 describe('wrapForExecutionMode', () => {
   test.each(['normal', 'simple', 'tdd'] as OrchestrationExecutionMode[])(
+    'describes the matching native subagent option in %s mode',
+    (mode: OrchestrationExecutionMode): void => {
+      for (const [orchestratorExecutor, nativeName] of [
+        ['codex-cli', 'Codex'],
+        ['claude-code', 'Claude Code'],
+      ] as const) {
+        for (const agentMessagingEnabled of [false, true]) {
+          for (const subagentExecutor of ['dynamic', 'codex-cli', 'claude-code'] as const) {
+            const prompt = wrapForExecutionMode(mode, 'context', 'plan-1', {
+              orchestratorExecutor,
+              agentMessagingEnabled,
+              subagentExecutor,
+            });
+            expect(prompt).toContain(`native ${nativeName} subagent tools`);
+            expect(prompt).toContain(`would select \`${orchestratorExecutor}\``);
+            expect(prompt).toContain('If another executor is selected or configured');
+            expect(prompt).toContain('a native reviewer cannot replace it');
+            expect(prompt).toContain(
+              agentMessagingEnabled
+                ? 'instructions below to use StartTimAgent'
+                : 'instructions below to use `tim subagent`'
+            );
+          }
+        }
+      }
+    }
+  );
+
+  test('permits native delegation in hobby mode without requiring a formal review', () => {
+    const prompt = wrapForExecutionMode('normal', 'context', 'plan-1', {
+      quality: 'hobby',
+      orchestratorExecutor: 'codex-cli',
+    });
+    expect(prompt).toContain('native Codex subagent tools');
+    expect(prompt).toContain('When a formal review is required');
+    expect(prompt).toContain('Do not run the formal review command');
+  });
+
+  test.each(['normal', 'simple', 'tdd'] as OrchestrationExecutionMode[])(
     'experimental implementerTests removes tester in %s mode and keeps review',
     (mode) => {
       for (const agentMessagingEnabled of [false, true]) {

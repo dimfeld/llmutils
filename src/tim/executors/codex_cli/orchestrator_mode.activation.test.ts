@@ -52,6 +52,8 @@ describe('Codex orchestrator activation', () => {
 
     const prompt = mocks.executeCodexStep.mock.calls.at(-1)?.[0];
     expect(prompt).toEqual(expect.any(String));
+    expect(prompt).toContain('native Codex subagent tools');
+    expect(prompt).not.toContain('native Claude Code subagent tools');
     return prompt as string;
   }
 
