@@ -662,7 +662,7 @@ Rules:
 - `adoptProject(db, config, project, { name? })`: sets `origin = 'created'`. A given name is checked for uniqueness. A project with no name and no given name gets the derived name (the folder name of the primary workspace for `local__` IDs) through `pickUniqueProjectName()`. A `created` project is not changed.
 - `deleteProject(db, config, project)`: calls `writeProjectDelete()` and returns the summary from before the delete. It never touches files.
 
-`getProjectDeleteSummary()` in `src/tim/sync/project_delete.ts` counts one table at a time: plans, tasks, workspaces, permissions, reviews, settings, scheduled tasks, jobs, inbox items (tim and Boardflow), proof runs, correction runs, and `otherRecords` (scheduled task runs and proposals, Boardflow threads and KB runs, correction findings and classes, proof manual checks, triage and shepherd bot rows, GitHub App installation, PR draft preparations). `prStatuses` counts the `pr_status` rows of the project's plans that no plan or review of another project uses; this is the same rule as `deleteOrphanedPrStatuses()`. `formatProjectDeleteSummary()` gives the text lines, and the last line says that files on disk are not removed.
+`getProjectDeleteSummary()` in `src/tim/sync/project_delete.ts` counts one table at a time: plans, tasks, workspaces, permissions, reviews, settings, scheduled tasks, jobs, inbox items (tim and Boardflow), proof runs, correction runs, and `otherRecords` (scheduled task runs and proposals, Boardflow threads and KB runs, correction findings and classes, proof manual checks, triage and shepherd bot rows, GitHub App installation, PR draft preparations, agent conversations). `prStatuses` counts the `pr_status` rows of the project's plans that no plan or review of another project uses; this is the same rule as `deleteOrphanedPrStatuses()`. `formatProjectDeleteSummary()` gives the text lines, and the last line says that files on disk are not removed.
 
 ### Project Identity (`repository_id`)
 
@@ -894,9 +894,11 @@ Migration v101 added the `launched_chat` table. It has one row for each chat tha
 
 ### Agent Conversations
 
-Migration v113 added the tables for long-lived agent conversations. `src/tim/db/agent_conversation.ts` is the only module that writes to them. The server database is the permanent record of the messages that the user saw. tim does not prune these rows.
+Migration v113 added the tables for long-lived agent conversations. `src/tim/db/agent_conversation.ts` is the only module that writes to them. These rows are the permanent record of the messages that the user saw: live session output is only in memory and has a size limit, and `launched_chat` keeps only the last result. tim does not prune these rows.
 
-- `agent_identity`: One row for the global agent, and at most one row for each project. `project_uuid` is null only for the global agent. It follows a change of the project UUID. A delete of the project deletes the identity, its conversations, and their messages. The delete summary counts these conversations in `otherRecords`.
+Only the store exists now. No session or chat code writes to these tables, so chats are not recorded in them.
+
+- `agent_identity`: One row for the global agent, and at most one row for each project. `project_uuid` is null only for the global agent. It follows a change of the project UUID. A delete of the project deletes the identity, its conversations, and their messages.
 - `agent_conversation`: Each agent has at most one `main` conversation. The `task` kind is reserved. `provider` (`codex` or `claude`), `model`, `working_directory`, and `title` come from the first get-or-create call. Later calls do not change them.
 - `native_id` is the thread or session ID of the provider. It is null until the provider starts. You can set it one time. A different value is an error. Thus a lost provider thread does not erase the history.
 - `chat_id` is the `projectChatId` of the current tim session, or null. You can replace or clear it without a change to the history. One chat ID can be bound to only one conversation.
