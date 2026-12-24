@@ -18,6 +18,8 @@ export interface ClaudeMcpLaunchOptions {
   readonly cwd: string;
   readonly allowedTools: readonly string[];
   readonly mcpConfigFile?: string;
+  /** Where "Always Allow" saves a rule. Default: the Git root of `cwd`. */
+  readonly permissionSettingsDirectory?: string;
   readonly interactiveApprovalRequested: boolean;
   readonly allowAllTools: boolean;
   readonly noninteractive: boolean;
@@ -150,6 +152,7 @@ export async function prepareClaudeMcpLaunch(
     autoApproveCreatedFileDeletion: options.permissionsMcp?.autoApproveCreatedFileDeletion,
     trackedFiles: options.trackedFiles,
     workingDirectory: options.cwd,
+    permissionSettingsDirectory: options.permissionSettingsDirectory,
     mcpConfigFile:
       options.mcpConfigFile === undefined
         ? undefined

@@ -5,12 +5,14 @@ import type { Database } from 'bun:sqlite';
 
 import { getTimDataDir } from '$common/config_paths.js';
 import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
+import { effectiveAgentModel, validateAgentModelChoice } from '$tim/agent_model_choice.js';
 import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
 import {
   appendAgentMessage,
   archiveAgentConversation,
   createTaskConversation,
   getAgentConversation,
+  getAgentDefaults,
   getAgentConversationByChatId,
   getLastRecordedSessionSeq,
   getOrCreateGlobalAgent,
@@ -23,10 +25,12 @@ import {
   setAgentConversationChat,
   setAgentConversationTitle,
   setAgentConversationTurnInProgress,
+  setAgentDefaults,
   setAgentMessageSourceRef,
   type AgentConversationRow,
   type AgentMessageRow,
   type AgentMessageSource,
+  type AgentModelChoice,
 } from '$tim/db/agent_conversation.js';
 import {
   deleteLaunchedChat,
@@ -189,30 +193,46 @@ export class AgentConversationService {
     return this.getOrCreateMain();
   }
 
-  private getOrCreateMain(replacesId?: string): AgentConversationRow {
+  /** Without a choice, a new main conversation gets the defaults of the agent. */
+  private getOrCreateMain(replacesId?: string, choice?: AgentModelChoice): AgentConversationRow {
     const { db } = this.deps;
     const workingDirectory = path.join(getTimDataDir(), 'agents', 'overseer');
     makeAgentDirectory(workingDirectory);
-    return getOrCreateMainConversation(db, getOrCreateGlobalAgent(db).id, {
+    const agentId = getOrCreateGlobalAgent(db).id;
+    const { provider, model } = choice ?? getAgentDefaults(db, agentId);
+    return getOrCreateMainConversation(db, agentId, {
       title: 'Overseer',
-      provider: 'codex',
-      model: null,
+      provider,
+      model,
       workingDirectory,
       replacesId,
     });
   }
 
-  /** A new task conversation of the overseer. No process starts. */
-  createOverseerTask(): AgentConversationRow {
+  /**
+   * A new task conversation of the overseer. No process starts. `choice` replaces the defaults of
+   * the agent for this conversation only.
+   */
+  createOverseerTask(choice?: AgentModelChoice): AgentConversationRow {
+    const selected = choice && validateAgentModelChoice(choice);
     const main = this.getOrCreateOverseer();
+    const { provider, model } = selected ?? getAgentDefaults(this.deps.db, main.agent_id);
     const task = createTaskConversation(this.deps.db, main.agent_id, {
       title: NEW_TASK_TITLE,
-      provider: main.provider,
-      model: main.model,
+      provider,
+      model,
       workingDirectory: main.working_directory,
     });
     this.deps.manager.emitAgentConversationUpdated(task.id);
     return task;
+  }
+
+  /** The provider and model of new conversations. Conversations that started keep their own. */
+  setOverseerDefaults(choice: AgentModelChoice): void {
+    const selected = validateAgentModelChoice(choice);
+    const main = this.getOrCreateOverseer();
+    setAgentDefaults(this.deps.db, main.agent_id, selected);
+    this.deps.manager.emitAgentConversationUpdated(main.id);
   }
 
   /**
@@ -222,9 +242,6 @@ export class AgentConversationService {
    */
   async sendMessage(conversationId: string, content: string): Promise<void> {
     const conversation = this.requireOverseerConversation(conversationId);
-    if (conversation.provider !== 'codex') {
-      throw new Error(`Agent conversations do not support the provider ${conversation.provider}`);
-    }
     assertNotArchived(conversation);
     const limit = SESSION_TOOL_LIMITS.messageCharacters;
     if (content.trim().length === 0 || content.length > limit) {
@@ -277,11 +294,16 @@ export class AgentConversationService {
 
   /**
    * Archive a failed conversation and create a new one of the same kind, without messages or a
-   * provider thread. For a conversation that is archived already, returns the current main
-   * conversation, or the task that replaced it.
+   * provider thread. It has the provider and model of the old one, unless `choice` is given. For a
+   * conversation that is archived already, returns the current main conversation, or the task that
+   * replaced it.
    */
-  async startNewConversation(conversationId: string): Promise<AgentConversationRow> {
+  async startNewConversation(
+    conversationId: string,
+    choice?: AgentModelChoice
+  ): Promise<AgentConversationRow> {
     this.requireOverseerConversation(conversationId);
+    const selected = choice && validateAgentModelChoice(choice);
     return this.enqueue(conversationId, async () => {
       let conversation = this.requireConversation(conversationId);
       if (conversation.archived_at) return this.currentConversation(conversation);
@@ -307,11 +329,14 @@ export class AgentConversationService {
         .transaction((): AgentConversationRow => {
           this.setTurnInProgress(conversation, false);
           archiveAgentConversation(this.deps.db, conversation.agent_id, conversation.id);
-          if (conversation.kind === 'main') return this.getOrCreateMain(conversation.id);
+          const { provider, model } = selected ?? conversation;
+          if (conversation.kind === 'main') {
+            return this.getOrCreateMain(conversation.id, { provider, model });
+          }
           return createTaskConversation(this.deps.db, conversation.agent_id, {
             title: conversation.title,
-            provider: conversation.provider,
-            model: conversation.model,
+            provider,
+            model,
             workingDirectory: conversation.working_directory,
             replacesId: conversation.id,
           });
@@ -500,7 +525,7 @@ export class AgentConversationService {
         args: [
           'chat',
           '--executor',
-          'codex',
+          conversation.provider,
           '--project-chat-id',
           chatId,
           '--title',
@@ -708,11 +733,17 @@ export class AgentConversationService {
   ): void {
     if (conversation.native_id) return;
     let threadId: string | undefined;
+    let model: string | undefined;
     let hasTurn = false;
     for (const message of messages) {
       const { body } = message;
       if (body.type !== 'structured' || !isMainAgent(message)) continue;
-      if (body.message.type === 'agent_session_start') threadId = body.message.threadId;
+      if (body.message.type === 'agent_session_start') {
+        // Codex names its thread, and Claude its session.
+        threadId =
+          conversation.provider === 'claude' ? body.message.sessionId : body.message.threadId;
+        model = body.message.model;
+      }
       hasTurn ||=
         body.message.type === 'agent_session_end' || AGENT_WORK_TYPES.has(body.message.type);
     }
@@ -721,7 +752,8 @@ export class AgentConversationService {
         this.deps.db,
         conversation.agent_id,
         conversation.id,
-        threadId
+        threadId,
+        effectiveAgentModel(conversation.provider, conversation.model, model)
       );
     }
   }

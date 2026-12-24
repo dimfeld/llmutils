@@ -1,13 +1,18 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
+  import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
   import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
   import type { AgentConversationState } from '#lib/types/agent_conversation.js';
+  import type { AgentModelChoice } from '$tim/db/agent_conversation.js';
+  import { agentModelKey, agentModelLabel } from '#lib/utils/agent_model_choice.js';
   import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import AgentModelSelect from './AgentModelSelect.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
   import MessageBox from './MessageBox.svelte';
+  import * as Popover from './ui/popover/index.js';
 
   /**
    * The selector, the history, and the message box of the conversations of an agent. The parent
@@ -25,6 +30,7 @@
     onSend,
     onStartNew,
     onCreateTask,
+    onSetDefaults,
     onOpenConversation,
     onShowEarlier,
     sessionHref = null,
@@ -39,10 +45,18 @@
     draft: string;
     onDraftChange: (conversationId: string, draft: string) => void;
     onSend: (conversationId: string, content: string) => Promise<void>;
-    /** Replaces a failed conversation. Resolves with the ID of the replacement. */
-    onStartNew: (conversationId: string) => Promise<string>;
-    /** Creates and opens a task conversation. Resolves with its ID. */
-    onCreateTask: () => Promise<string>;
+    /**
+     * Replaces a failed conversation. Without a choice, the replacement keeps the agent and model.
+     * Resolves with the ID of the replacement.
+     */
+    onStartNew: (conversationId: string, choice?: AgentModelChoice) => Promise<string>;
+    /**
+     * Creates and opens a task conversation, without a choice with the defaults. Resolves with its
+     * ID.
+     */
+    onCreateTask: (choice?: AgentModelChoice) => Promise<string>;
+    /** Saves the agent and model of new conversations. */
+    onSetDefaults: (choice: AgentModelChoice) => Promise<void>;
     /** Null opens the main conversation. */
     onOpenConversation: (conversationId: string | null) => void;
     onShowEarlier: () => void;
@@ -100,6 +114,19 @@
     return null;
   });
   let sendError = $derived(sendErrors.get(conversationId));
+  let optionsOpen = $state(false);
+  let savingDefaults = $state(false);
+  // By key, so that a reload of the data with the same default keeps the selection.
+  let defaultKey = $derived(agentModelKey(conversation.defaults));
+  /** The selection of the options panel. */
+  let pickedKey = $derived(defaultKey);
+  let picked = $derived(
+    conversation.modelOptions.find((choice) => agentModelKey(choice) === pickedKey) ??
+      conversation.defaults
+  );
+  /** The agents and models that the user selected for replacements of failed conversations. */
+  const replacementChoices = new SvelteMap<string, AgentModelChoice>();
+  let replacementChoice = $derived(replacementChoices.get(conversationId) ?? conversation.choice);
   let messageBox: MessageBox | undefined = $state();
   /** A new conversation whose message box gets the focus when it shows. */
   let focusId: string | null = null;
@@ -181,7 +208,7 @@
     startingNew.add(id);
     startErrors.delete(id);
     try {
-      await focusWhenShown(await onStartNew(id));
+      await focusWhenShown(await onStartNew(id, replacementChoices.get(id)));
     } catch (err) {
       startErrors.set(id, extractRemoteErrorMessage(err));
     } finally {
@@ -189,16 +216,31 @@
     }
   }
 
-  async function createTask(): Promise<void> {
+  async function createTask(choice?: AgentModelChoice): Promise<void> {
     if (creating) return;
     creating = true;
     createError = null;
+    optionsOpen = false;
     try {
-      await focusWhenShown(await onCreateTask());
+      await focusWhenShown(await onCreateTask(choice));
     } catch (err) {
-      createError = extractRemoteErrorMessage(err);
+      createError = `A new conversation was not created: ${extractRemoteErrorMessage(err)}`;
     } finally {
       creating = false;
+    }
+  }
+
+  async function saveDefaults(choice: AgentModelChoice): Promise<void> {
+    savingDefaults = true;
+    createError = null;
+    try {
+      await onSetDefaults(choice);
+      optionsOpen = false;
+    } catch (err) {
+      optionsOpen = false;
+      createError = `The default was not saved: ${extractRemoteErrorMessage(err)}`;
+    } finally {
+      savingDefaults = false;
     }
   }
 </script>
@@ -217,6 +259,11 @@
         </span>
       {/if}
     </div>
+    {#if !unavailable}
+      <span class="min-w-0 truncate text-xs text-muted-foreground" data-testid="conversation-model">
+        {agentModelLabel(conversation.choice)}
+      </span>
+    {/if}
     {#if sessionHref && !unavailable && !conversation.archived}
       <a href={sessionHref} class="text-sm text-primary underline-offset-2 hover:underline">
         Open session
@@ -257,11 +304,47 @@
       >
         New conversation
       </button>
+      <Popover.Root bind:open={optionsOpen}>
+        <Popover.Trigger
+          class="shrink-0 rounded-md border border-border p-1.5 hover:bg-muted"
+          aria-label="Agent and model of new conversations"
+        >
+          <SlidersHorizontalIcon class="size-4" aria-hidden="true" />
+        </Popover.Trigger>
+        <Popover.Content align="end" class="max-w-[calc(100vw-2rem)]">
+          <p class="text-muted-foreground">
+            Default: {agentModelLabel(conversation.defaults)}
+          </p>
+          <AgentModelSelect
+            options={conversation.modelOptions}
+            value={picked}
+            onchange={(choice) => (pickedKey = agentModelKey(choice))}
+          />
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="rounded-md border border-border px-2 py-1 hover:bg-muted disabled:opacity-50"
+              disabled={creating}
+              onclick={() => void createTask(picked)}
+            >
+              Create conversation
+            </button>
+            <button
+              type="button"
+              class="rounded-md border border-border px-2 py-1 hover:bg-muted disabled:opacity-50"
+              disabled={savingDefaults || agentModelKey(picked) === defaultKey}
+              onclick={() => void saveDefaults(picked)}
+            >
+              Save as default
+            </button>
+          </div>
+        </Popover.Content>
+      </Popover.Root>
     </div>
   </div>
   {#if createError}
     <p role="alert" class="shrink-0 px-4 py-2 text-sm text-red-700 dark:text-red-400">
-      A new conversation was not created: {createError}
+      {createError}
     </p>
   {/if}
 
@@ -383,6 +466,13 @@
               {conversation.lastError ?? 'The agent process did not stop and gets no more input.'}
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-2">
+              <AgentModelSelect
+                label="Agent and model of the new conversation"
+                options={conversation.modelOptions}
+                value={replacementChoice}
+                disabled={startingNew.has(conversationId)}
+                onchange={(choice) => replacementChoices.set(conversationId, choice)}
+              />
               <button
                 type="button"
                 class="prompt-button border border-border bg-background hover:bg-muted"

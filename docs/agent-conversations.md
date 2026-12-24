@@ -4,7 +4,7 @@ The tim web server owns long-lived agent conversations. The first one is the **o
 
 ## Main and task conversations
 
-An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity and the same working directory. Each one has its own transcript, Codex thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
+An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity and the same working directory. Each one has its own transcript, provider thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
 
 The ID of the main conversation does not change when tasks are created, used, or archived. To continue a conversation, send a message to its ID. After a server restart, this message resumes the thread of that conversation.
 
@@ -12,11 +12,28 @@ A new task has the title `New task`. The first message gives it a title: the fir
 
 The user cannot rename, close, or delete a conversation. A conversation is archived only when the user [replaces it after a failure](#start-a-new-conversation), so unused tasks stay in the selector. There is no limit on the number of tasks that run at the same time. Because they share a directory, two tasks can change the same file.
 
+## Providers and models
+
+A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
+
+**Defaults.** Each agent identity has a default provider and model for new conversations. Without a setting, it is Codex with its default model. A change of the defaults does not change a conversation that started. There is one exception: a main conversation that is not archived and has no message, process, or provider thread takes the new defaults in the same transaction.
+
+**Choices.** The user can select the agent and model of one new conversation, without a change of the defaults. A [replacement](#start-a-new-conversation) keeps the provider and model of the conversation that it replaces, unless the user selects different ones. `validateAgentModelChoice()` (`src/tim/agent_model_choice.ts`) checks each choice before a write. An empty model is null. A Claude model must be a recognized Claude model, and a Codex model must not be one. Codex aliases such as `spark` are resolved as in `tim chat`. A reasoning effort suffix (`opus:high`) is part of the model.
+
+**Effective model.** When `native_id` is stored for the first time, the model that the provider reported in `agent_session_start` replaces the selected model, in the same transaction. The effort suffix stays: `opus:high` with the report `claude-opus-5-6` becomes `claude-opus-5-6:high`. Thus a later change of a default or an alias does not change the conversation. When the provider reports no model, the stored value stays.
+
+## Permissions
+
+`ALLOW_ALL_TOOLS`, and the allow-all setting of the executor, have no effect on an agent conversation. The user answers the permission prompts on the web page.
+
+- Codex runs in the sandbox `workspace-write` with the approval policy `on-request`.
+- Claude has **no OS sandbox** like `workspace-write`. Its permission rules are the protection. It runs with `--permission-mode auto`, with the allowed tools of an ordinary chat (which include file edits and some Bash commands), with the allow rules of its directory and the shared allow rules, and with approval through the [MCP bridge](claude-mcp-bridge.md#persistent-root-sessions) for other requests, also without `permissionsMcp.enabled`. The environment variable `CLAUDE_CODE_MCP` still overrides this.
+
 ## Three IDs
 
 | ID             | What it names                            | Lifetime                                 |
 | -------------- | ---------------------------------------- | ---------------------------------------- |
-| `native_id`    | The Codex thread                         | The conversation. It never changes       |
+| `native_id`    | The Codex thread or Claude session       | The conversation. It never changes       |
 | `chat_id`      | The `tim chat` process (`projectChatId`) | One process. A new process gets a new ID |
 | `connectionId` | The WebSocket connection of the session  | One connection                           |
 
@@ -24,11 +41,12 @@ The tables are in [database.md](database.md#agent-conversations).
 
 ## Use the service
 
-- `getOrCreateOverseer()` creates the main conversation of the overseer and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
-- `createOverseerTask()` creates a task conversation of the overseer, with the provider, model, and directory of the main conversation. It starts no process.
-- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is archived or does not belong to the overseer.
+- `getOrCreateOverseer()` creates the main conversation of the overseer, with the defaults of the agent, and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
+- `createOverseerTask(choice?)` creates a task conversation of the overseer, with the choice or the defaults of the agent, and the directory of the main conversation. It starts no process.
+- `setOverseerDefaults(choice)` sets the [defaults](#providers-and-models). A choice is `{ provider, model }`.
+- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. A conversation that is archived or does not belong to the overseer gives an error.
 - `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
-- `startNewConversation(conversationId)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
+- `startNewConversation(conversationId, choice?)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
 
@@ -36,7 +54,7 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 ## Processes
 
-The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--session-tools manager`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads).
+The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--executor` of the conversation and `--session-tools manager`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
 
 Each process gets a `launched_chat` row with the access level `children`. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
@@ -58,7 +76,7 @@ If the process does not end, the service sends a forced end. If it still runs, t
 
 The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), and `event` for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
 
-`native_id` is stored only after the first turn has output, because Codex cannot resume a thread without a turn.
+`native_id` is stored only after the first turn has output, because Codex cannot resume a thread without a turn. It is the `threadId` (Codex) or the `sessionId` (Claude) of `agent_session_start`. For Claude, tim makes the UUID of a new session and gives it with `--session-id`. A resume with `--resume`, also after a compaction, keeps the same ID.
 
 The service adds one `event` message for each of these:
 
@@ -87,7 +105,7 @@ A failed resume does not change `native_id`, so each new message tries the same 
 
 1. The service ends the live process, if there is one. If the process does not end, it gets no more input.
 2. It archives the conversation (`archived_at`). The messages stay, and the conversation is read-only.
-3. It creates a new conversation of the same kind with no messages and no provider thread. A new task has the title, directory, provider, and model of the old one. `replaces_id` of the new conversation names the old one.
+3. It creates a new conversation of the same kind with no messages and no provider thread. It has the provider and model of the old one, or the ones that the user selected. A new task has the title and directory of the old one. `replaces_id` of the new conversation names the old one.
 
 Other conversations do not change. The child sessions of the old process move to the first process of the new conversation. If that start fails, they move back. If the new conversation is replaced before it has a process, the service follows `replaces_id` to find the children.
 
@@ -95,9 +113,9 @@ A call for a conversation that is archived already returns the current main conv
 
 ## Web page
 
-`/overseer` shows the main conversation, its state, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error and **Start new conversation**.
+`/overseer` shows the main conversation, its state, its agent and model, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
 
-A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`/overseer?conversation=<id>`), and puts the focus in the message box. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
+A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`/overseer?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the global config, and each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
 
 The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to the overseer: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
@@ -105,7 +123,10 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 - A session keeps a limited history. In a very long turn, old output can be lost before a restarted server reads it.
 - If the server is down when a process ends, the cause of the end is lost, and the event only says that the turn was interrupted.
+- Claude has no OS sandbox. See [Permissions](#permissions).
+- Claude deletes old transcripts after its `cleanupPeriodDays` setting. A resume of such a conversation fails, and the user must start a new one. The history in tim stays.
+- Claude finds a session by its working directory, so a change of the tim data directory loses the sessions.
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. The remote functions, the component, and the page have tests next to their files. `agent_conversations.integration.test.ts` uses the real `codex` and its login. Run it with `SLOW_TESTS=true`.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

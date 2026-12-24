@@ -2926,6 +2926,14 @@ const migrations: Migration[] = [
       ALTER TABLE agent_conversation ADD COLUMN replaces_id TEXT;
     `,
   },
+  {
+    version: 117,
+    // The provider and model of the new conversations of an agent. A null provider means Codex.
+    up: `
+      ALTER TABLE agent_identity ADD COLUMN default_provider TEXT;
+      ALTER TABLE agent_identity ADD COLUMN default_model TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

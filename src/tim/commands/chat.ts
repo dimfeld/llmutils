@@ -40,22 +40,19 @@ import {
   runPreExecutionWorkspaceSync,
 } from '../workspace/workspace_roundtrip.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
-import { LATEST_GPT5_MODEL, LATEST_GPT5_MINI_MODEL } from '../constants.js';
+import { resolveChatModel } from '../model_aliases.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../reference_artifacts.js';
 import { consumeLaunchedProjectRepositoryId } from '../session_environment.js';
 import { recordLaunchKnownHead } from '../runner/launch_records.js';
 
-const MODEL_ALIASES = new Map<string, string>([
-  ['gpt5', LATEST_GPT5_MODEL],
-  ['mini', LATEST_GPT5_MINI_MODEL],
-  ['spark', 'gpt-5.3-codex-spark'],
-]);
 const CHAT_EXECUTOR_ALIASES = new Map<string, string>([
   ['claude', ClaudeCodeExecutorName],
   [ClaudeCodeExecutorName, ClaudeCodeExecutorName],
   ['codex', CodexCliExecutorName],
   [CodexCliExecutorName, CodexCliExecutorName],
 ]);
+
+export { resolveChatModel };
 
 export interface ChatCommandOptions {
   executor?: string;
@@ -84,11 +81,11 @@ export interface ChatCommandOptions {
   /** Install the session tools of this set. The server decides if the session can use them. */
   sessionTools?: SessionToolSet;
   /**
-   * The chat runs a conversation that the tim server owns, with a Codex thread that a later chat
-   * can resume. Only for a directory chat of the Codex executor.
+   * The chat runs a conversation that the tim server owns, with a provider thread that a later chat
+   * can resume. Only for a directory chat.
    */
   agentConversation?: AgentConversationRole;
-  /** With `agentConversation`: the Codex thread to resume. */
+  /** With `agentConversation`: the Codex thread or Claude session to resume. */
   resumeThread?: string;
 }
 
@@ -120,10 +117,6 @@ async function updateWorkspaceDescriptionFromPlan(
   } catch (err) {
     warn(`Failed to update workspace description: ${err as Error}`);
   }
-}
-
-export function resolveChatModel(model: string | undefined): string | undefined {
-  return model ? (MODEL_ALIASES.get(model.trim().toLowerCase()) ?? model) : undefined;
 }
 
 export function resolveChatExecutor(input: string | undefined): string | undefined {
@@ -288,9 +281,6 @@ export async function handleChatCommand(
     resolvedModel,
     commandName: 'tim chat',
   });
-  if (options.agentConversation && executorName !== CodexCliExecutorName) {
-    throw new Error('--agent-conversation supports only the Codex executor');
-  }
   const { sharedExecutorOptions, terminalInputEnabled } = buildInteractiveExecutorOptions({
     baseDir: process.cwd(),
     model: resolvedModel,

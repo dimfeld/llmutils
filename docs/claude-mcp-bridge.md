@@ -57,9 +57,9 @@ Relevant code:
 Approval, agent tools, and session control are separate switches. `prepareClaudeMcpLaunch()`
 resolves them with `resolveClaudeMcpCapabilities()`:
 
-- `interactiveApprovalEnabled` = approval requested (config `permissionsMcp.enabled`
-  or the `CLAUDE_CODE_MCP` env override) **and not** `allowAllTools` **and not**
-  noninteractive.
+- `interactiveApprovalEnabled` = approval requested (config `permissionsMcp.enabled`,
+  a [persistent root session](#persistent-root-sessions), or the `CLAUDE_CODE_MCP`
+  env override) **and not** `allowAllTools` **and not** noninteractive.
 - `agentToolsEnabled` = an explicit trusted `agentToolContext` was supplied.
 - `endSessionToolEnabled` = a trusted `endSessionHandler` was supplied. The main
   executor supplies it only when `ExecutorCommonOptions.endSessionTool` is true.
@@ -142,6 +142,20 @@ is not in the installed set and validates the arguments again. The default
 handler (`session_management_handler.ts`) sends the request to the tim server
 with `HeadlessAdapter.requestSessionTool()`. The server decides if the session
 can use the tool; an installed tool gives no permission.
+
+## Persistent root sessions
+
+The Claude executor keeps a session that a later process can resume when `ExecutorCommonOptions.persistentThread` is set. `tim chat --agent-conversation <role>` sets it for the [agent conversations](agent-conversations.md) of the server. This is not the [persistent agent mode](persistent-claude-agent.md) of named subagents. Ordinary chats do not change.
+
+- Without `resumeThreadId`, the executor makes a UUID and passes `--session-id`. With it, it passes `--resume`.
+- It passes the developer instructions with `--append-system-prompt` each time. A resume uses the recorded text only until the next compaction.
+- The working directory is `baseDir`, not the root of a Git repository around it. Claude finds a session by its working directory. "Always Allow" also saves to `.claude/settings.local.json` in this directory.
+- It checks the `session_id` of each `system/init`. On a different ID, it reports both IDs, stops the process, fails the run, and sends no more output of the process.
+- A failed start or resume ends the run with an error that names the cause, for example `Could not resume Claude session <id>: No conversation found ...`. There is no retry and no new session. Claude reports this as a `result` with `startup_failure_reason`, which gives no `agent_session_end`, because no agent ran.
+- Allow-all has no effect, and interactive approval is on also without `permissionsMcp.enabled` (`CLAUDE_CODE_MCP` still overrides it). See [permissions](agent-conversations.md#permissions).
+- A model that is not a Claude model is an error. There is no fallback to the default model.
+- The tools of the bridge are the same after a start and after a resume, because each process gets them again.
+- A turn that fails ends with `agent_session_end` without success. Claude exits with an error code when its last turn failed, so this code alone does not fail the run.
 
 ## Trusted context and role scoping
 

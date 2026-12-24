@@ -9,6 +9,7 @@
     createAgentTaskConversation,
     getAgentConversationView,
     sendAgentConversationMessage,
+    setAgentConversationDefaults,
     startNewAgentConversation,
     type AgentConversationView,
   } from '#lib/remote/agent_conversations.remote.js';
@@ -16,6 +17,7 @@
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { useUIState } from '#lib/stores/ui_state.svelte.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import type { AgentModelChoice } from '$tim/db/agent_conversation.js';
 
   const MESSAGE_PAGE_SIZE = 100;
 
@@ -80,10 +82,10 @@
     }
   }
 
-  async function startNew(conversationId: string): Promise<string> {
+  async function startNew(conversationId: string, choice?: AgentModelChoice): Promise<string> {
     const from = page.url.href;
     const isTask = view?.kind === 'task';
-    const next = await startNewAgentConversation({ conversationId });
+    const next = await startNewAgentConversation({ conversationId, choice });
     // Do not move a user who opened another conversation in the meantime.
     if (page.url.href === from && (isTask || selectedId)) {
       await openConversation(isTask ? next.conversationId : null);
@@ -92,11 +94,16 @@
     return next.conversationId;
   }
 
-  async function createTask(): Promise<string> {
+  async function createTask(choice?: AgentModelChoice): Promise<string> {
     const from = page.url.href;
-    const { conversationId } = await createAgentTaskConversation();
+    const { conversationId } = await createAgentTaskConversation({ choice });
     if (page.url.href === from) await openConversation(conversationId);
     return conversationId;
+  }
+
+  async function setDefaults(choice: AgentModelChoice): Promise<void> {
+    await setAgentConversationDefaults(choice);
+    await refresh();
   }
 
   async function openConversation(conversationId: string | null): Promise<void> {
@@ -134,6 +141,7 @@
       onSend={send}
       onStartNew={startNew}
       onCreateTask={createTask}
+      onSetDefaults={setDefaults}
       onOpenConversation={(id) => void openConversation(id)}
       onShowEarlier={() => (messageLimit += MESSAGE_PAGE_SIZE)}
       sessionHref={view.connectionId

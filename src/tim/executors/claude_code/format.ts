@@ -57,11 +57,29 @@ export type Message =
       session_id: string;
     }
 
-  // Emitted as the first message at the start of a conversation
+  // Emitted when a turn or the start of the process fails, for example a resume of a lost session
+  | {
+      type: 'result';
+      subtype:
+        | 'error_during_execution'
+        | 'error_max_budget_usd'
+        | 'error_max_structured_output_retries';
+      total_cost_usd?: number;
+      duration_ms?: number;
+      is_error: boolean;
+      num_turns?: number;
+      session_id: string;
+      errors?: string[];
+      /** Set when the process did not start a session. */
+      startup_failure_reason?: string;
+    }
+
+  // Emitted as the first message at the start of a conversation, and again for later turns
   | {
       type: 'system';
       subtype: 'init';
       session_id: string;
+      model?: string;
       tools: string[];
       mcp_servers: {
         name: string;
@@ -212,6 +230,10 @@ export interface FormattedClaudeMessage {
     turns: number;
     success: boolean;
   };
+  /** The `errors` of a result with an error subtype. */
+  errorText?: string;
+  /** The result reports that the process did not start a session. */
+  startupFailure?: boolean;
   // Failure detection for assistant messages
   failed?: boolean;
   failedSummary?: string;
@@ -488,12 +510,40 @@ export class ClaudeMessageFormatter {
           structuredOutput: 'structured_output' in message ? message.structured_output : undefined,
         });
       }
+
+      if (message.subtype.startsWith('error')) {
+        const errorText = message.errors?.join('\n') || message.subtype;
+        const resultInfo = {
+          durationMs: message.duration_ms ?? 0,
+          turns: message.num_turns ?? 0,
+          success: false,
+        };
+        // No agent ran, so there is no agent session that ends.
+        if (message.startup_failure_reason) {
+          return { type: message.type, resultInfo, errorText, startupFailure: true };
+        }
+        return withMessage({
+          type: message.type,
+          resultInfo,
+          errorText,
+          structured: {
+            type: 'agent_session_end',
+            timestamp: timestamp(),
+            success: false,
+            sessionId: message.session_id,
+            durationMs: message.duration_ms,
+            costUsd: message.total_cost_usd,
+            turns: message.num_turns,
+            summary: errorText,
+          },
+        });
+      }
     } else if (message.type === 'system' && message.subtype === 'init') {
       return withMessage({
         type: message.type,
         structured: buildSessionStart(timestamp(), 'claude', {
           sessionId: message.session_id,
-          model,
+          model: model ?? message.model,
           tools: message.tools,
           mcpServers: message.mcp_servers.map((server) => `${server.name} (${server.status})`),
         }),

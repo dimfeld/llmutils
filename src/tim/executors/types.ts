@@ -51,8 +51,8 @@ export interface ExecutorCommonOptions {
    */
   sessionManagementTools?: SessionToolSet;
   /**
-   * Keep a thread that a later process can resume, for a server-owned agent conversation. Only bare
-   * mode of the Codex executor supports it.
+   * Keep a thread that a later process can resume, for a server-owned agent conversation. The Claude
+   * Code executor and bare mode of the Codex executor support it.
    */
   persistentThread?: PersistentThreadOptions;
   /**

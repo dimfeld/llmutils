@@ -774,9 +774,11 @@ The server also needs a [GitHub App](docs/runner.md#github-access) for the repos
 
 ### Overseer agent
 
-The web server can run a long-lived Codex conversation, the overseer, which works outside any project and manages sessions. Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same Codex thread later, also after a server restart. The history stays in the database. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable.
+The web server can run a long-lived Codex or Claude conversation, the overseer, which works outside any project and manages sessions. Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same thread later, also after a server restart. The history stays in the database. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable.
 
-Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, Codex thread, and process, and you can switch between them while the agent works. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
+Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, provider thread, and process, and you can switch between them while the agent works.
+
+New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
 
 ## Session windows
 
