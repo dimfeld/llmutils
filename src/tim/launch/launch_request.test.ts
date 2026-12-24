@@ -408,6 +408,7 @@ describe('tim/launch/launch_request', () => {
         planId: null,
         args: buildChatLaunchArgs(chatSpec()),
         cwd: tempDir,
+        envOverrides: { TIM_LAUNCH_REQUEST_ID: chatId },
         logPrefix: '[runner]',
       });
     });
@@ -447,7 +448,7 @@ describe('tim/launch/launch_request', () => {
 
       const options = spawn.mock.calls[0][0];
       expect(options.args).toEqual(buildChatLaunchArgs(chatSpec()));
-      expect(options.envOverrides).toBeUndefined();
+      expect(options.envOverrides).toEqual({ TIM_LAUNCH_REQUEST_ID: chatId });
     });
 
     test('refuses a target that is not on this machine without a process start', async () => {

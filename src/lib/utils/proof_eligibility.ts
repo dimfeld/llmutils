@@ -1,4 +1,4 @@
-import { isChildPlanImplemented } from '$tim/proof/epic_scope.js';
+import { isChildPlanImplemented } from '../../tim/proof/epic_scope.js';
 import type { ProofSummary } from '$tim/proof/summary.js';
 
 export interface ProofEligiblePlan {
@@ -33,13 +33,6 @@ export function isPlanEligibleForProofWithConfigured(
   proofConfigured: boolean
 ): boolean {
   return proofConfigured && isPlanProofReady(plan);
-}
-
-export function isPlanEligibleForProof(
-  plan: ProofEligiblePlan | null | undefined,
-  projectConfig: ProofEligibleConfig | null | undefined
-): boolean {
-  return isPlanEligibleForProofWithConfigured(plan, isProofConfigured(projectConfig));
 }
 
 /** True when the stored result has failures that a fix session can work on. */

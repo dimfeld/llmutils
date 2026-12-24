@@ -354,12 +354,6 @@
             <p class="text-sm text-muted-foreground">
               Run queued plans when their dependencies are complete.
             </p>
-            {#if data.autoRunServerOnlyHostName !== null}
-              <p class="mt-1 text-sm text-amber-700 dark:text-amber-400">
-                Automatic execution runs only on the server for now. The host policy names
-                {data.autoRunServerOnlyHostName}, so queued plans do not start.
-              </p>
-            {/if}
           </div>
           <Switch id="auto-run-toggle" bind:checked={autoRunEnabled} />
         </div>

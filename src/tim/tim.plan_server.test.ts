@@ -23,6 +23,7 @@ import { getProjectSetting, setProjectSetting } from './db/project_settings.js';
 import { createReview, getReviewIssueById, insertReviewIssues } from './db/review.js';
 import { activatePlanServer, stopBackgroundRefresh } from './plan_server/activation.js';
 import { getPlanServer } from './plan_server/mode.js';
+import { resolvePlanByNumericId } from './plans.js';
 import { program } from './tim.js';
 
 const ORIGIN = 'https://github.com/acme/app.git';
@@ -265,6 +266,42 @@ describe('tim commands on a remote host', () => {
         .sort()
     ).toEqual([project.uuid, notes.uuid].sort());
   });
+
+  test.each(['remote', 'local'] as const)(
+    'a launched command finds its plan in a %s project that this host does not know',
+    async (kind) => {
+      let directory = checkout;
+      let repositoryId = 'github.com__acme__app';
+      if (kind === 'local') {
+        directory = await createCheckout(path.join(tempDir, 'scratch'));
+        repositoryId = 'local__scratch';
+        const scratch = server.addProject(repositoryId, 'Scratch');
+        await server.addPlan(scratch, 1, { title: 'Server plan' });
+        setProjectHostLocation(server.db, {
+          projectId: scratch.id,
+          hostId: 'laptop',
+          path: directory,
+          state: 'ready',
+        });
+        await fs.mkdir(path.join(directory, '.tim', 'config'), { recursive: true });
+        await fs.writeFile(path.join(directory, '.tim', 'config', 'tim.yml'), '{}\n');
+        process.chdir(directory);
+      }
+      vi.stubEnv('TIM_PROJECT_REPOSITORY_ID', repositoryId);
+
+      expect(await tim('show', '1')).toContain('Server plan');
+      // `generate` and `agent` start with this plan server setup and plan lookup. Each one starts
+      // here with an empty database.
+      for (const command of ['generate', 'agent']) {
+        stopBackgroundRefresh();
+        closeDatabaseForTesting();
+        await fs.rm(path.join(tempDir, 'data'), { recursive: true, force: true });
+        clearAllTimCaches();
+        await activatePlanServer(command);
+        expect((await resolvePlanByNumericId(1, directory)).plan.title).toBe('Server plan');
+      }
+    }
+  );
 
   test('the review guide commands use the server, and stop without it', async () => {
     const prUrl = 'https://github.com/acme/app/pull/7';

@@ -713,6 +713,7 @@ export class SessionManager {
           buildTime: message.buildTime,
           binaryPath: message.binaryPath,
           customTitle: message.customTitle,
+          launchRequestId: message.launchRequestId,
         };
         session.pty = message.pty === true;
         session.groupKey = sessionGroupKey(

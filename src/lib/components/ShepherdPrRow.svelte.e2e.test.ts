@@ -7,6 +7,10 @@ import type { ProofResultSummary } from '$tim/proof/summary.js';
 
 const mocks = vi.hoisted(() => ({ prepareDraftPr: vi.fn(), retryPrDraftPreparation: vi.fn() }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/pr_shepherd.remote.js', () => ({
   addPrStackToShepherdBot: vi.fn(),
   markPrReadyForReview: vi.fn(),

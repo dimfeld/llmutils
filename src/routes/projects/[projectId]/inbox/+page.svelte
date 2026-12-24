@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InboxLaunchAction from '#lib/components/InboxLaunchAction.svelte';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
@@ -72,12 +73,6 @@
     });
   });
 
-  // Per-row launch state keyed by item id
-  let launchingIds = new SvelteSet<number>();
-  let launchedIds = new SvelteMap<number, 'started' | 'already_running'>();
-  let launchErrors = new SvelteMap<number, string>();
-  let launchTimeouts = new Map<number, ReturnType<typeof setTimeout>>();
-
   onMount(() => {
     const unsubscribe = sessionManager.onEvent((eventName) => {
       if (eventName === 'inbox:updated') {
@@ -95,36 +90,12 @@
     };
   });
 
-  onDestroy(() => {
-    for (const timeout of launchTimeouts.values()) {
-      clearTimeout(timeout);
-    }
-  });
-
   async function refreshQuery(): Promise<void> {
     try {
       await inboxQuery.refresh();
     } catch {
       // Silently ignore refresh errors
     }
-  }
-
-  function clearLaunchState(id: number): void {
-    const timeout = launchTimeouts.get(id);
-    if (timeout) {
-      clearTimeout(timeout);
-      launchTimeouts.delete(id);
-    }
-    launchingIds.delete(id);
-    launchedIds.delete(id);
-    launchErrors.delete(id);
-  }
-
-  function setLaunchTimeout(id: number): void {
-    const timeout = setTimeout(() => {
-      clearLaunchState(id);
-    }, 30_000);
-    launchTimeouts.set(id, timeout);
   }
 
   function markItemRead(id: number): void {
@@ -141,79 +112,6 @@
       } else {
         await goto(item.viewHref.href);
       }
-    }
-  }
-
-  async function handleActionClick(event: MouseEvent, item: EnrichedInboxItem): Promise<void> {
-    event.stopPropagation();
-    const action = item.action;
-    if (!action.type || action.projectId == null || action.prNumber == null) return;
-
-    if (launchingIds.has(item.id) || launchedIds.has(item.id)) return;
-
-    clearLaunchState(item.id);
-    launchingIds.add(item.id);
-    markItemRead(item.id);
-
-    try {
-      let result: { status: 'started' | 'already_running'; connectionId?: string };
-
-      switch (action.type) {
-        case 'review-guide':
-          result = await startPrReviewGuide({
-            projectId: action.projectId,
-            prNumber: action.prNumber,
-          });
-          break;
-        case 'pr-fix':
-          if (action.planUuid) {
-            result = await startFixThreads({ planUuid: action.planUuid });
-          } else {
-            result = await startFixPrThreads({
-              projectId: action.projectId,
-              prNumber: action.prNumber,
-            });
-          }
-          break;
-        case 'ci-fix':
-          if (action.planUuid) {
-            result = await startCiFix({ planUuid: action.planUuid });
-          } else {
-            result = await startPrCiFix({
-              projectId: action.projectId,
-              prNumber: action.prNumber,
-            });
-          }
-          break;
-        case 'pr-rebase':
-          result = await startPrRebase({
-            projectId: action.projectId,
-            prNumber: action.prNumber,
-          });
-          break;
-        default:
-          return;
-      }
-
-      launchedIds.set(item.id, result.status);
-      setLaunchTimeout(item.id);
-
-      if (result.status === 'already_running' && result.connectionId) {
-        await goto(`/projects/${action.projectId}/sessions/${result.connectionId}`);
-      }
-    } catch (err) {
-      // Supersede any launched status recorded above so a rejected navigation
-      // (e.g. goto failing after an already_running result) doesn't leave the
-      // guard at the top of this function blocking Retry until the 30s timeout.
-      const timeout = launchTimeouts.get(item.id);
-      if (timeout) {
-        clearTimeout(timeout);
-        launchTimeouts.delete(item.id);
-      }
-      launchedIds.delete(item.id);
-      launchErrors.set(item.id, extractRemoteErrorMessage(err));
-    } finally {
-      launchingIds.delete(item.id);
     }
   }
 
@@ -328,10 +226,6 @@
                 {@const actionConfig = getActionButtonConfig(item)}
                 {@const eventCount = getEventCountLabel(item)}
                 {@const isUnread = !item.read_at}
-                {@const isLaunching = launchingIds.has(item.id)}
-                {@const launchStatus = launchedIds.get(item.id)}
-                {@const hasLaunchError = launchErrors.has(item.id)}
-                {@const launchError = launchErrors.get(item.id)}
                 <tr
                   class={[
                     'transition-colors hover:bg-muted/40',
@@ -445,38 +339,11 @@
                             </a>
                           {/if}
                         {:else if actionConfig.type === 'launch'}
-                          {#if hasLaunchError}
-                            <span
-                              class="min-w-0 text-xs wrap-anywhere text-red-600 lg:shrink-0 dark:text-red-400"
-                              role="alert"
-                            >
-                              {launchError}
-                            </span>
-                            <button
-                              type="button"
-                              class="shrink-0 rounded bg-red-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-600"
-                              onclick={(e) => handleActionClick(e, item)}
-                            >
-                              Retry
-                            </button>
-                          {:else if launchStatus === 'already_running'}
-                            <span class="shrink-0 text-xs text-muted-foreground">
-                              Already running
-                            </span>
-                          {:else if launchStatus === 'started'}
-                            <span class="shrink-0 text-xs text-green-600 dark:text-green-400">
-                              Started
-                            </span>
-                          {:else}
-                            <button
-                              type="button"
-                              class="shrink-0 rounded bg-blue-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50 dark:bg-blue-700 dark:hover:bg-blue-600"
-                              disabled={isLaunching}
-                              onclick={(e) => handleActionClick(e, item)}
-                            >
-                              {isLaunching ? 'Starting...' : actionConfig.label}
-                            </button>
-                          {/if}
+                          <InboxLaunchAction
+                            action={item.action}
+                            label={actionConfig.label}
+                            onstart={() => markItemRead(item.id)}
+                          />
                         {/if}
                       {/if}
 

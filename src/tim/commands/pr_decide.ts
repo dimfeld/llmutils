@@ -22,6 +22,7 @@ import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environmen
 import { buildExecutorAndLog } from '../executors/index.js';
 import { getCurrentHeadlessJobId, runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { LifecycleManager } from '../lifecycle.js';
+import type { PrFixItemRef } from '../launch/action_spec.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { TMP_DIR } from '../plan_materialize.js';
 import {
@@ -77,6 +78,8 @@ export interface PrDecideCommandOptions {
   message?: string;
   /** The database IDs of the items in the order that the user saw, for the numbers in `message`. */
   itemIds?: number[];
+  /** Like `itemIds`, from a different machine, where the database IDs are different. */
+  itemRefs?: PrFixItemRef[];
   autoWorkspace?: boolean;
   workspace?: string;
   newWorkspace?: boolean;
@@ -291,6 +294,26 @@ async function loadFeedbackBodies(
   return bodies;
 }
 
+/**
+ * The local database IDs of the named items, in the same order. An item that is not open here gets a
+ * placeholder, so that the items after it keep their numbers.
+ */
+function resolveItemRefs(
+  decisionPath: readonly PrDecisionsEntry[],
+  refs: readonly PrFixItemRef[]
+): number[] {
+  const items = decisionPath.flatMap(({ decisions }) => decisions.map(({ item }) => item));
+  return refs.map((ref, index) => {
+    const match = items.find(
+      (item) =>
+        item.source_key === ref.sourceKey &&
+        item.item_number === ref.itemNumber &&
+        item.pr_url.endsWith(`/pull/${ref.prNumber}`)
+    );
+    return match?.id ?? -(index + 1);
+  });
+}
+
 function toFixTarget(detail: PrStatusDetail, repoRoot: string): PullRequestFixTarget {
   const { status } = detail;
   if (!status.base_branch || !status.head_branch || !status.head_sha) {
@@ -471,7 +494,7 @@ async function executePrDecideCommand({
       })),
       usingJj,
       userMessage: options.message?.trim() || undefined,
-      itemIds: options.itemIds,
+      itemIds: options.itemRefs ? resolveItemRefs(decisionPath, options.itemRefs) : options.itemIds,
     });
     await executor.execute(prompt, {
       planId: `pr-${pr.number}-decide`,

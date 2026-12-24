@@ -49,6 +49,8 @@ export interface JobRow {
    * this column existed.
    */
   pid: number | null;
+  /** The ID of the launch that started the process. It is the same on each machine. */
+  launch_request_id: string | null;
 }
 
 export interface RecordJobStartInput {
@@ -65,6 +67,7 @@ export interface RecordJobStartInput {
   buildTime?: string | null;
   binaryPath?: string | null;
   pid?: number | null;
+  launchRequestId?: string | null;
 }
 
 /**
@@ -98,11 +101,12 @@ export function recordJobStart(db: Database, input: RecordJobStartInput): number
         binary_path,
         pid,
         send_to_server,
+        launch_request_id,
         status,
         started_at,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})
     `
   );
   return db
@@ -122,7 +126,8 @@ export function recordJobStart(db: Database, input: RecordJobStartInput): number
         input.buildTime ?? null,
         input.binaryPath ?? null,
         input.pid ?? null,
-        getPlanServer(db) ? 1 : 0
+        getPlanServer(db) ? 1 : 0,
+        input.launchRequestId ?? null
       );
       queueResult(db, 'job', uuid);
       return Number(result.lastInsertRowid);
@@ -330,6 +335,7 @@ export function listRecentJobs(
           j.build_time,
           j.binary_path,
           j.pid,
+          j.launch_request_id,
           j.status,
           j.started_at,
           j.finished_at,
@@ -388,8 +394,8 @@ export function storeRemoteJob(
         INSERT INTO job (
           uuid, host_id, project_id, job_type, plan_id, plan_uuid, plan_title, pr_url, pr_number,
           workspace_path, git_remote, build_sha, build_time, binary_path, status, finished_at,
-          started_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC})
+          started_at, created_at, launch_request_id, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${SQL_NOW_ISO_UTC})
         ON CONFLICT (uuid) DO UPDATE SET
           project_id = excluded.project_id,
           job_type = excluded.job_type,
@@ -403,6 +409,7 @@ export function storeRemoteJob(
           build_sha = excluded.build_sha,
           build_time = excluded.build_time,
           binary_path = excluded.binary_path,
+          launch_request_id = excluded.launch_request_id,
           status = excluded.status,
           finished_at = excluded.finished_at,
           updated_at = excluded.updated_at
@@ -427,7 +434,8 @@ export function storeRemoteJob(
       record.status,
       finishedAt,
       startedAt,
-      startedAt
+      startedAt,
+      record.launchRequestId ?? null
     ) as JobRow;
   return { job, justEnded: job.status !== 'running' };
 }
@@ -468,6 +476,21 @@ export function listJobsForPrUrls(
       `
     )
     .all(...prUrls, sinceIso, limit) as JobRow[];
+}
+
+/** The status of each job that the launch with this ID recorded. */
+export function listJobStatusesForLaunch(db: Database, launchRequestId: string): JobStatus[] {
+  return db
+    .prepare<{ status: JobStatus }, [string]>('SELECT status FROM job WHERE launch_request_id = ?')
+    .all(launchRequestId)
+    .map((row) => row.status);
+}
+
+/** The jobs that the launch with this ID recorded. */
+export function listJobsForLaunch(db: Database, launchRequestId: string): JobRow[] {
+  return db
+    .prepare('SELECT * FROM job WHERE launch_request_id = ?')
+    .all(launchRequestId) as JobRow[];
 }
 
 /** The jobs of one type for a plan that started at or after `sinceIso`, newest first. */

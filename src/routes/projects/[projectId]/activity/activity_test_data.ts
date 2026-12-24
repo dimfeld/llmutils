@@ -24,6 +24,7 @@ export function activityJob(overrides: Partial<ActivityJob> = {}): ActivityJob {
     build_time: null,
     binary_path: null,
     pid: null,
+    launch_request_id: null,
     outputHref: null,
     outputExternal: false,
     hostName: null,

@@ -6,7 +6,14 @@ import { AUTO_REVIEW_MARKER } from '$common/github/review_guide_comment_marker.j
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { upsertInboxItem } from '$tim/db/inbox_item.js';
-import { getJobById, listJobsForPlan, listJobsForPrUrls, type JobRow } from '$tim/db/job.js';
+import { getHost } from '$tim/db/host.js';
+import {
+  getJobById,
+  listJobsForLaunch,
+  listJobsForPlan,
+  listJobsForPrUrls,
+  type JobRow,
+} from '$tim/db/job.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import {
   getPrDraftPreparation,
@@ -28,8 +35,11 @@ import {
   type PrFixOutcome,
 } from '$tim/db/pr_fix_item.js';
 import {
+  createPrReviewGuideRun,
+  failUnfinishedReviewParts,
   getActiveReviewParts,
   getExistingReviewParts,
+  getPrReviewGuideRunByLaunch,
   getLatestReviewRun,
   type ReviewPartsQueryOptions,
 } from '$tim/db/pr_review_guide_run.js';
@@ -42,22 +52,34 @@ import type { ProofResultSummary } from '$tim/proof/summary.js';
 import { isProcessAlive as defaultIsProcessAlive } from '$tim/db/workspace_lock.js';
 import { findOpenStackForPr, getStackPathToPr } from '$tim/shepherd_bot/stack.js';
 
-import { getPrimaryWorkspacePath } from './db_queries.js';
-import { createServerLaunchSkipLogger, type ServerLaunchSkipLogger } from './launch_host.js';
-import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
+import type { ActionLaunchSpec, PlanAction, PrAction } from '$tim/launch/action_spec.js';
+import type { ActionConfig } from '$tim/launch/action_config.js';
+import type { SpawnTargetProcessResult } from '$tim/launch/spawn_process.js';
+import { getProjectById } from '$tim/db/project.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+
+import { loadHostActionConfig } from './action_config.js';
+import { selectDraftStepHost, type DraftStepHost } from './draft_step_host.js';
+import { LaunchHostError, selectLaunchHost, type SelectedLaunchHost } from './launch_host.js';
 import {
-  spawnDraftPreparationProofProcess,
-  spawnPrFixForPrProcess,
-  type SpawnTargetProcessResult,
-} from './plan_actions.js';
+  hasLaunchReservation,
+  refreshLaunchLocks,
+  releaseLaunch,
+  reserveLaunch,
+  runReservedLaunch,
+} from './launch_lock.js';
 import { getProjectIdsForPrUrls } from './pr_event_utils.js';
 import { loadProofStatus } from './proof_currency.js';
 import {
   getAutomaticReviewParts,
   startMissingReviewParts,
 } from './review_guide_comment_trigger.js';
+import type { RemoteLaunchResult } from './remote_launch.js';
+import type { RunnerHub } from './runner_hub.js';
+import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
 import type { SessionManager } from './session_manager.js';
 import { isStackBusy, stackUrlsForPr } from './stack_sessions.js';
+import { startReservedLaunch } from './start_launch.js';
 import { isProofConfigured } from '#lib/utils/proof_eligibility.js';
 
 const TICK_INTERVAL_MS = 15_000;
@@ -76,24 +98,58 @@ export type DraftPreparationSessionManager = Pick<
   | 'hasInboxUpdateListeners'
 >;
 
+/**
+ * True when a preparation can run for the project on the policy host. This does not wait for a
+ * remote host: without a known config, the answer is true and the preparation checks it later.
+ */
 export async function projectSupportsManualDraftPreparation(
   db: Database,
   projectId: number
 ): Promise<boolean> {
-  const cwd = getPrimaryWorkspacePath(db, projectId);
-  if (!cwd) {
-    return false;
+  let host: SelectedLaunchHost;
+  try {
+    host = selectLaunchHost(db, currentRunnerHub(), { projectId });
+  } catch (err) {
+    if (!(err instanceof LaunchHostError)) throw err;
+    // An offline host can come back.
+    return err.code === 'host_offline';
   }
-  const config = await loadEffectiveConfig(undefined, { cwd, quiet: true });
-  return config.developmentWorkflow !== 'squash-rebase';
+  if (host.kind === 'server') {
+    const config = await loadEffectiveConfig(undefined, { cwd: host.path, quiet: true });
+    return config.developmentWorkflow !== 'squash-rebase';
+  }
+  const client = getRemoteLaunchClient();
+  const request = {
+    repositoryId: getProjectById(db, projectId)!.repository_id,
+    target: { path: host.path, projectKind: host.projectKind },
+  };
+  const cached = client?.getCachedActionConfig(host.host!.host_id, request);
+  if (!cached) {
+    void client?.requestActionConfig(host.host!.host_id, request);
+    return true;
+  }
+  return cached.developmentWorkflow !== 'squash-rebase';
+}
+
+function currentRunnerHub(): RunnerHub | null {
+  try {
+    return getRunnerHub();
+  } catch {
+    return null;
+  }
 }
 
 export interface DraftPreparationRunnerOptions {
   getSessionManager?: () => DraftPreparationSessionManager | null;
   startReviewParts?: typeof startMissingReviewParts;
-  startFix?: (prUrl: string, cwd: string) => Promise<SpawnTargetProcessResult>;
-  /** Start `tim proof --fix --max-fix-rounds 1` for the plan. */
-  startProof?: (planId: number, cwd: string) => Promise<SpawnTargetProcessResult>;
+  /** Replaces the fix session of the server host. */
+  startFix?: (prUrl: string, cwd: string, requestId: string) => Promise<SpawnTargetProcessResult>;
+  /** Replaces `tim proof --fix --max-fix-rounds 1` of the server host. */
+  startProof?: (
+    planId: number,
+    cwd: string,
+    requestId: string
+  ) => Promise<SpawnTargetProcessResult>;
   /**
    * The newest proof result of the plan with the manual checks of the user, and its currency for
    * the head of the PR. Null when the plan has no readable result.
@@ -183,7 +239,7 @@ export function isFixTurn(
     });
 }
 
-/** Only the server starts the sessions that a preparation follows, so ignore the jobs of a host. */
+/** For a step from an older version, which the server ran and which has no launch ID. */
 function isServerJob(job: JobRow): boolean {
   return job.host_id === null;
 }
@@ -219,6 +275,21 @@ function describeResult(
 // ---------------------------------------------------------------------------
 // Runner
 
+/** The host of a step, with the values of its config that decide the step. */
+interface Step {
+  host: SelectedLaunchHost;
+  reviewGuideComments: boolean;
+  proofConfigured: boolean;
+}
+
+/** What a started fix session or proof run does now. */
+type StepState =
+  | { kind: 'wait' }
+  /** No host started it, for example because the user cleared an unknown launch. */
+  | { kind: 'not_started' }
+  | { kind: 'lost' }
+  | { kind: 'job'; job: JobRow };
+
 /**
  * Prepares the draft PRs that `tim agent` runs requested: one review, and then one unattended
  * fix session. CI has no effect. All of its state is in the DB, so it can stop and start again
@@ -229,14 +300,11 @@ export class DraftPreparationRunner {
   private running = false;
   private stopped = false;
   private kicked = false;
-  private readonly serverLaunch: ServerLaunchSkipLogger;
 
   constructor(
     private readonly db: Database,
     private readonly options: DraftPreparationRunnerOptions = {}
-  ) {
-    this.serverLaunch = createServerLaunchSkipLogger(db, '[draft_preparation]');
-  }
+  ) {}
 
   start(): void {
     this.stopped = false;
@@ -287,19 +355,183 @@ export class DraftPreparationRunner {
     return { now: this.now(), isProcessAlive: this.options.isProcessAlive };
   }
 
-  private getWorkspacePath(projectId: number): string | null {
-    return this.options.getWorkspacePath
-      ? this.options.getWorkspacePath(projectId)
-      : this.serverLaunch.check(projectId);
+  private selectHost(preparation: PrDraftPreparationRow): DraftStepHost {
+    const hub = currentRunnerHub();
+    const origin = preparation.host_id;
+    const override = this.options.getWorkspacePath;
+    // Tests replace the location of the server checkout.
+    if (
+      override &&
+      (origin === null || getHost(this.db, origin)?.kind !== 'runner') &&
+      getProjectHostPolicy(this.db, preparation.project_id).mode === 'any'
+    ) {
+      const path = override(preparation.project_id);
+      return path
+        ? {
+            ready: true,
+            hostName: 'server',
+            host: { host: null, kind: 'server', path, projectKind: 'repository' },
+          }
+        : { ready: false, hostName: 'server', reason: 'The project is not on the server.' };
+    }
+    return selectDraftStepHost(this.db, hub, preparation.project_id, origin);
   }
 
-  private async loadConfig(
-    cwd: string
-  ): Promise<Pick<TimConfig, 'githubWebhooks' | 'proofGeneration'>> {
-    return await (
-      this.options.loadConfig ??
-      ((workspacePath) => loadEffectiveConfig(undefined, { cwd: workspacePath, quiet: true }))
-    )(cwd);
+  /**
+   * The host and config of the next step, or null when the preparation must wait. The row keeps
+   * the reason.
+   */
+  private async nextStep(preparation: PrDraftPreparationRow): Promise<Step | null> {
+    const selected = this.selectHost(preparation);
+    if (!selected.ready) {
+      this.setWaitReason(preparation, `Waits: ${selected.reason}`);
+      return null;
+    }
+    const { host } = selected;
+    let step: Step;
+    try {
+      if (host.kind === 'server') {
+        const config = await (
+          this.options.loadConfig ??
+          ((workspacePath) => loadEffectiveConfig(undefined, { cwd: workspacePath, quiet: true }))
+        )(host.path);
+        step = {
+          host,
+          reviewGuideComments: config.githubWebhooks?.reviewGuideComments === true,
+          proofConfigured: isProofConfigured(config),
+        };
+      } else {
+        const config: ActionConfig = await loadHostActionConfig(
+          this.db,
+          getRemoteLaunchClient(),
+          preparation.project_id,
+          host
+        );
+        step = {
+          host,
+          reviewGuideComments: config.reviewGuideComments,
+          proofConfigured: config.proofConfigured,
+        };
+      }
+    } catch (err) {
+      this.setWaitReason(
+        preparation,
+        `Waits for the settings of host ${selected.hostName}: ${(err as Error).message}`
+      );
+      return null;
+    }
+    this.setWaitReason(preparation, null);
+    return step;
+  }
+
+  private setWaitReason(preparation: PrDraftPreparationRow, reason: string | null): void {
+    if (getPrDraftPreparation(this.db, preparation.pr_status_id)?.wait_reason !== reason) {
+      this.update(preparation, { wait_reason: reason });
+      if (reason !== null) console.info(`[draft_preparation] ${preparation.pr_url}: ${reason}`);
+    }
+  }
+
+  /** True for a runner host that can come back with the result of its step. */
+  private isHostAway(hostId: string | null): boolean {
+    const host = hostId ? getHost(this.db, hostId) : null;
+    return (
+      host?.kind === 'runner' && !host.revoked_at && !currentRunnerHub()?.isOnline(host.host_id)
+    );
+  }
+
+  private runnerHostId(host: SelectedLaunchHost): string | null {
+    return host.kind === 'runner' ? host.host!.host_id : null;
+  }
+
+  /** The reservation of a step of a PR, or null when something else uses the PR. */
+  private reserveStep(
+    command: string,
+    prUrl: string,
+    host: SelectedLaunchHost,
+    sessionManager: DraftPreparationSessionManager | null
+  ): string | null {
+    const reservation = reserveLaunch(this.db, {
+      command,
+      prUrls: [prUrl],
+      sessionManager,
+      ...(host.kind === 'runner'
+        ? { host: { hostId: host.host!.host_id, name: host.host!.name, kind: 'runner' } }
+        : {}),
+    });
+    return reservation.ok ? reservation.reservation.requestId : null;
+  }
+
+  private buildSpec(
+    preparation: PrDraftPreparationRow,
+    host: SelectedLaunchHost,
+    requestId: string,
+    action: { pr: PrAction } | { plan: PlanAction; planId: number; planUuid: string }
+  ): ActionLaunchSpec {
+    const base = {
+      requestId,
+      repositoryId: getProjectById(this.db, preparation.project_id)!.repository_id,
+      target: { path: host.path, projectKind: host.projectKind },
+    };
+    return 'pr' in action
+      ? {
+          ...base,
+          kind: 'pr-action',
+          prUrl: preparation.pr_url,
+          prNumber: getPrStatusByUrl(this.db, preparation.pr_url)!.status.pr_number,
+          action: action.pr,
+        }
+      : {
+          ...base,
+          kind: 'plan-action',
+          planId: action.planId,
+          planUuid: action.planUuid,
+          action: action.plan,
+        };
+  }
+
+  /**
+   * Start the process of a reserved step. `startOnServer` replaces the process of the server host.
+   * Returns the result of the host.
+   */
+  private async launch(
+    host: SelectedLaunchHost,
+    spec: ActionLaunchSpec,
+    startOnServer?: () => Promise<SpawnTargetProcessResult>
+  ): Promise<RemoteLaunchResult> {
+    try {
+      if (host.kind === 'server' && startOnServer) {
+        const result = await runReservedLaunch(spec.requestId, startOnServer);
+        return result.success ? { ok: true } : { ok: false, error: result.error };
+      }
+      return await startReservedLaunch(this.db, host, spec, {
+        onLateResult: (hostId, requestId, result) =>
+          this.handleLaunchResult(hostId, requestId, result),
+      });
+    } catch (err) {
+      releaseLaunch(spec.requestId);
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Apply the result of a step on a runner host, also a late one or one that the host sends again
+   * after a restart of the server.
+   */
+  handleLaunchResult(hostId: string, requestId: string, result: RemoteLaunchResult): void {
+    const preparation = listActivePrDraftPreparations(this.db).find(
+      (row) => row.launch_request_id === requestId && row.step_host_id === hostId
+    );
+    if (!preparation) return;
+    // The host did not answer, so the process may run.
+    if (!result.ok && (result.timedOut || result.hostRemoved)) return;
+    if (result.ok) {
+      this.update(preparation, { step_confirmed_at: this.now().toISOString() });
+    } else if (preparation.state === 'reviewing') {
+      const run = getPrReviewGuideRunByLaunch(this.db, requestId);
+      if (run) failUnfinishedReviewParts(this.db, run.id, result.error);
+    } else if (preparation.state === 'fixing' || preparation.state === 'proving') {
+      this.fail(preparation, result.error);
+    }
   }
 
   private async refreshPr(prUrl: string): Promise<void> {
@@ -411,29 +643,27 @@ export class DraftPreparationRunner {
     if (!preparation || this.endWhenDone(preparation)) {
       return;
     }
-    // A skipped project keeps its preparation without a change, so that it can go on later.
-    const cwd = this.getWorkspacePath(preparation.project_id);
-    if (!cwd) {
-      return;
-    }
     switch (preparation.state) {
-      case 'requested':
+      case 'requested': {
+        const step = await this.nextStep(preparation);
+        if (!step) return;
         enrollPrShepherd(this.db, prStatusId, 'auto');
-        await this.startReview(preparation, cwd);
+        await this.startReview(preparation, step);
         return;
+      }
       case 'reviewing':
-        await this.followReview(preparation, cwd);
+        await this.followReview(preparation);
         return;
       case 'fixing':
         if (preparation.fix_started_at === null) {
-          await this.startFixWhenPossible(preparation, cwd);
+          await this.startFixWhenPossible(preparation);
         } else {
-          await this.followFix(preparation, preparation.fix_started_at, cwd);
+          await this.followFix(preparation, preparation.fix_started_at);
         }
         return;
       case 'proving':
         if (preparation.proof_started_at === null) {
-          await this.startProofWhenPossible(preparation, cwd);
+          await this.startProofWhenPossible(preparation);
         } else {
           await this.followProof(preparation, preparation.proof_started_at);
         }
@@ -450,40 +680,126 @@ export class DraftPreparationRunner {
   }
 
   /** Start the parts that do not exist. A review that another process runs is no attempt. */
-  private async startReview(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
-    const config = await this.loadConfig(cwd);
-    const { guide } = getAutomaticReviewParts(this.db, preparation.project_id, config);
-    const reviewExists = getExistingReviewParts(
-      this.db,
-      preparation.pr_url,
-      this.reviewQueryOptions()
-    ).review;
+  private async startReview(preparation: PrDraftPreparationRow, step: Step): Promise<void> {
+    const { guide } = getAutomaticReviewParts(this.db, preparation.project_id, {
+      githubWebhooks: { reviewGuideComments: step.reviewGuideComments },
+    });
+    const existing = getExistingReviewParts(this.db, preparation.pr_url, this.reviewQueryOptions());
     const status = getPrStatusByUrl(this.db, preparation.pr_url)!.status;
+    const attempts = preparation.review_attempts + (existing.review ? 0 : 1);
 
-    // Store the attempt before the start, so that a restart of the server does not repeat it.
+    if (step.host.kind === 'server') {
+      // Store the attempt before the start, so that a restart of the server does not repeat it.
+      this.update(preparation, {
+        state: 'reviewing',
+        review_attempts: attempts,
+        step_host_id: this.runnerHostId(step.host),
+        launch_request_id: null,
+        step_confirmed_at: null,
+      });
+      // The run row has the error when the start fails. The next tick handles it.
+      await (this.options.startReviewParts ?? startMissingReviewParts)(
+        this.db,
+        { prUrl: preparation.pr_url, prNumber: status.pr_number },
+        step.host.path,
+        { guide, review: true }
+      );
+      return;
+    }
+
+    const parts = { guide: guide && !existing.guide, review: !existing.review };
+    if (!parts.guide && !parts.review) {
+      this.update(preparation, { state: 'reviewing', launch_request_id: null });
+      return;
+    }
+    await refreshLaunchLocks(this.db, { prUrls: [preparation.pr_url] });
+    const sessionManager = this.options.getSessionManager?.() ?? null;
+    const requestId = this.reserveStep(
+      'draft-review',
+      preparation.pr_url,
+      step.host,
+      sessionManager
+    );
+    if (!requestId) return;
+
+    const hostId = step.host.host!.host_id;
+    const run = createPrReviewGuideRun(this.db, {
+      prUrl: preparation.pr_url,
+      guideStatus: parts.guide ? 'queued' : null,
+      reviewStatus: parts.review ? 'queued' : null,
+      remote: { hostId, launchRequestId: requestId },
+    });
     this.update(preparation, {
       state: 'reviewing',
-      review_attempts: preparation.review_attempts + (reviewExists ? 0 : 1),
+      review_attempts: attempts,
+      step_host_id: hostId,
+      launch_request_id: requestId,
+      step_confirmed_at: null,
     });
-    // The run row has the error when the start fails. The next tick handles it.
-    await (this.options.startReviewParts ?? startMissingReviewParts)(
-      this.db,
-      { prUrl: preparation.pr_url, prNumber: status.pr_number },
-      cwd,
-      { guide, review: true }
+    const result = await this.launch(
+      step.host,
+      this.buildSpec(preparation, step.host, requestId, {
+        pr: { type: 'draft-review', ...parts },
+      })
     );
+    if (result.ok) {
+      this.update(preparation, { step_confirmed_at: this.now().toISOString() });
+    } else if (!result.timedOut && !result.hostRemoved) {
+      failUnfinishedReviewParts(this.db, run.id, result.error);
+    }
   }
 
-  private async followReview(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
+  /**
+   * A review launch that no host confirmed, and that nothing keeps or shows, did not start. This
+   * occurs when the user cleared an unknown launch. It is not an attempt.
+   */
+  private forgetUnstartedReview(preparation: PrDraftPreparationRow, requestId: string): boolean {
+    const sessionManager = this.options.getSessionManager?.() ?? null;
+    if (
+      preparation.step_confirmed_at !== null ||
+      listJobsForLaunch(this.db, requestId).length > 0 ||
+      hasLaunchReservation(this.db, requestId) ||
+      sessionManager?.hasActiveSessionForPr(preparation.pr_url, 'draft-review').active === true
+    ) {
+      return false;
+    }
+    const run = getPrReviewGuideRunByLaunch(this.db, requestId);
+    const unfinished = [run?.guide_status, run?.review_status].some(
+      (status) => status === 'queued' || status === 'running'
+    );
+    if (!run || !unfinished) return false;
+    failUnfinishedReviewParts(this.db, run.id, 'The review run did not start.');
+    this.update(preparation, {
+      review_attempts: preparation.review_attempts - 1,
+      launch_request_id: null,
+    });
+    return true;
+  }
+
+  private async followReview(row: PrDraftPreparationRow): Promise<void> {
+    let preparation = row;
     const prUrl = preparation.pr_url;
+    const requestId = preparation.launch_request_id;
+    // A host that is not connected keeps its run.
+    if (requestId && this.isHostAway(preparation.step_host_id)) {
+      const name = getHost(this.db, preparation.step_host_id!)!.name;
+      this.setWaitReason(preparation, `Waits: Host ${name} is offline.`);
+      return;
+    }
+    this.setWaitReason(preparation, null);
+    if (requestId && this.forgetUnstartedReview(preparation, requestId)) {
+      preparation = getPrDraftPreparation(this.db, preparation.pr_status_id)!;
+    }
     const active = getActiveReviewParts(this.db, prUrl, this.reviewQueryOptions());
     if (active.guide || active.review) {
       return;
     }
 
     if (!getExistingReviewParts(this.db, prUrl, this.reviewQueryOptions()).review) {
-      if (preparation.review_attempts < MAX_REVIEW_ATTEMPTS) {
-        await this.startReview(preparation, cwd);
+      const attempts = preparation.review_attempts;
+      if (attempts < MAX_REVIEW_ATTEMPTS) {
+        const step = await this.nextStep(preparation);
+        if (step) await this.startReview({ ...preparation, review_attempts: attempts }, step);
       } else {
         this.fail(
           preparation,
@@ -502,14 +818,11 @@ export class DraftPreparationRunner {
     if (hasReviewFeedback(this.db, detail)) {
       this.update(preparation, { state: 'fixing' });
     } else {
-      await this.markFixDone(preparation, cwd);
+      await this.markFixDone(preparation);
     }
   }
 
-  private async startFixWhenPossible(
-    preparation: PrDraftPreparationRow,
-    cwd: string
-  ): Promise<void> {
+  private async startFixWhenPossible(preparation: PrDraftPreparationRow): Promise<void> {
     const prUrl = preparation.pr_url;
 
     // The base branches can change, so calculate the order again for each start.
@@ -522,41 +835,102 @@ export class DraftPreparationRunner {
       return;
     }
 
-    // No await between the busy check and the lock: the shepherd bot uses the same lock.
+    const step = await this.nextStep(preparation);
+    if (!step) return;
+    await refreshLaunchLocks(this.db, { prUrls: [prUrl] });
+    // No await between the busy check and the reservation: the shepherd bot uses the same one.
     const sessionManager = this.options.getSessionManager?.() ?? null;
     if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
       return;
     }
-    setPrLaunchLock(prUrl);
-    let result: SpawnTargetProcessResult;
-    try {
-      this.update(preparation, { fix_started_at: this.now().toISOString() });
-      result = await (
-        this.options.startFix ??
-        ((url, dir) => spawnPrFixForPrProcess(url, dir, { unattended: true }))
-      )(prUrl, cwd);
-    } catch (err) {
-      result = { success: false, error: err instanceof Error ? err.message : String(err) };
-    }
-    if (!result.success || result.earlyExit) {
-      clearPrLaunchLock(prUrl);
-    }
-    if (!result.success) {
+    const requestId = this.reserveStep('pr-fix', prUrl, step.host, sessionManager);
+    if (!requestId) return;
+
+    this.update(preparation, {
+      fix_started_at: this.now().toISOString(),
+      step_host_id: this.runnerHostId(step.host),
+      launch_request_id: requestId,
+      step_confirmed_at: null,
+    });
+    const startFix = this.options.startFix;
+    const result = await this.launch(
+      step.host,
+      this.buildSpec(preparation, step.host, requestId, {
+        pr: { type: 'pr-fix', unattended: true },
+      }),
+      startFix && (() => startFix(prUrl, step.host.path, requestId))
+    );
+    this.applyStartResult(preparation, result);
+  }
+
+  private applyStartResult(preparation: PrDraftPreparationRow, result: RemoteLaunchResult): void {
+    if (result.ok) {
+      this.update(preparation, { step_confirmed_at: this.now().toISOString() });
+    } else if (!result.timedOut && !result.hostRemoved) {
       this.fail(preparation, result.error);
     }
   }
 
-  private async followFix(
+  /**
+   * The state of a started step. The job is found by the launch ID and the host of the step, so an
+   * unrelated job of the same PR has no effect.
+   */
+  private followStep(
     preparation: PrDraftPreparationRow,
-    startedAt: string,
-    cwd: string
-  ): Promise<void> {
-    const job = this.findFixJob(preparation.pr_url, startedAt);
-    if (!job) {
-      if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
+    jobType: string,
+    hasSession: () => boolean
+  ): StepState {
+    const requestId = preparation.launch_request_id!;
+    const hostId = preparation.step_host_id;
+    const host = hostId ? getHost(this.db, hostId) : null;
+    const jobHostId = host?.kind === 'server' ? null : hostId;
+    const jobs = listJobsForLaunch(this.db, requestId).filter(
+      (job) => job.job_type === jobType && job.host_id === jobHostId
+    );
+    const job = this.findJob(jobs);
+    if (job) return { kind: 'job', job };
+
+    const away = this.isHostAway(hostId);
+    if (preparation.step_confirmed_at === null) {
+      // The launch request is open, or its result is unknown.
+      return hasLaunchReservation(this.db, requestId) || away || hasSession()
+        ? { kind: 'wait' }
+        : { kind: 'not_started' };
+    }
+    if (away || hasSession()) {
+      // The time limit starts again when the host is back and shows nothing.
+      this.update(preparation, { step_confirmed_at: this.now().toISOString() });
+      return { kind: 'wait' };
+    }
+    return this.now().getTime() - Date.parse(preparation.step_confirmed_at) >= FIX_JOB_TIMEOUT_MS
+      ? { kind: 'lost' }
+      : { kind: 'wait' };
+  }
+
+  private async followFix(preparation: PrDraftPreparationRow, startedAt: string): Promise<void> {
+    let job: JobRow | null;
+    if (preparation.launch_request_id === null) {
+      job = this.findFixJob(preparation.pr_url, startedAt);
+      if (!job) {
+        if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
+          this.fail(preparation, 'The fix session did not start');
+        }
+        return;
+      }
+    } else {
+      const sessionManager = this.options.getSessionManager?.() ?? null;
+      const state = this.followStep(
+        preparation,
+        'pr-fix',
+        () => sessionManager?.hasActiveSessionForPr(preparation.pr_url, 'pr-fix').active === true
+      );
+      if (state.kind === 'not_started') {
+        this.update(preparation, { fix_started_at: null, launch_request_id: null });
+      } else if (state.kind === 'lost') {
         this.fail(preparation, 'The fix session did not start');
       }
-      return;
+      if (state.kind !== 'job') return;
+      job = state.job;
     }
     if (job.status === 'running') {
       return;
@@ -571,7 +945,7 @@ export class DraftPreparationRunner {
       return;
     }
     if (job.status === 'completed') {
-      await this.markFixDone(preparation, cwd);
+      await this.markFixDone(preparation);
     } else {
       this.fail(preparation, 'The fix session failed or stopped before it finished');
     }
@@ -581,15 +955,20 @@ export class DraftPreparationRunner {
    * The review and the fix session of the PR are done. The tip PR of the batch then goes to the
    * proof step when the plan has a proof result and the project has proof configured.
    */
-  private async markFixDone(preparation: PrDraftPreparationRow, cwd: string): Promise<void> {
-    if (await this.needsProofStep(preparation, cwd)) {
-      this.update(preparation, { state: 'proving', proof_started_at: null });
-    } else {
-      this.markPrepared(preparation);
+  private async markFixDone(preparation: PrDraftPreparationRow): Promise<void> {
+    if (this.needsProofResult(preparation)) {
+      const step = await this.nextStep(preparation);
+      // Without the config of the host, the next tick tries again.
+      if (!step) return;
+      if (step.proofConfigured) {
+        this.update(preparation, { state: 'proving', proof_started_at: null });
+        return;
+      }
     }
+    this.markPrepared(preparation);
   }
 
-  private async needsProofStep(preparation: PrDraftPreparationRow, cwd: string): Promise<boolean> {
+  private needsProofResult(preparation: PrDraftPreparationRow): boolean {
     if (!preparation.plan_uuid) {
       return false;
     }
@@ -600,20 +979,14 @@ export class DraftPreparationRunner {
     }
     // Only the tip PR has the complete feature. A split keeps the plan branch on the tip.
     const stack = findPlanPrStack(this.db, planRowToSchemaInput(plan, [], [], []));
-    if (stack?.tip.id !== preparation.pr_status_id) {
-      return false;
-    }
-    return isProofConfigured(await this.loadConfig(cwd));
+    return stack?.tip.id === preparation.pr_status_id;
   }
 
   /**
    * Wait for the other PRs of the batch. Then the PR is prepared when the result is current for
    * the PR head, and otherwise proof runs again with at most one fix session.
    */
-  private async startProofWhenPossible(
-    preparation: PrDraftPreparationRow,
-    cwd: string
-  ): Promise<void> {
+  private async startProofWhenPossible(preparation: PrDraftPreparationRow): Promise<void> {
     const prUrl = preparation.pr_url;
     const batch = listPrDraftPreparationsByBatch(this.db, preparation.batch_id);
     const othersDone = batch
@@ -651,39 +1024,62 @@ export class DraftPreparationRunner {
       return;
     }
 
-    // No await between the busy check and the lock: the shepherd bot uses the same lock.
+    const step = await this.nextStep(preparation);
+    if (!step) return;
+    await refreshLaunchLocks(this.db, { prUrls: [prUrl] });
+    // No await between the busy check and the reservation: the shepherd bot uses the same one.
     if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
       return;
     }
-    setPrLaunchLock(prUrl);
-    let result: SpawnTargetProcessResult;
-    try {
-      this.update(preparation, { proof_started_at: this.now().toISOString() });
-      result = await (this.options.startProof ?? spawnDraftPreparationProofProcess)(
-        plan.plan_id,
-        cwd
-      );
-    } catch (err) {
-      result = { success: false, error: err instanceof Error ? err.message : String(err) };
-    }
-    if (!result.success || result.earlyExit) {
-      clearPrLaunchLock(prUrl);
-    }
-    if (!result.success) {
-      this.fail(preparation, result.error);
-    }
+    const requestId = this.reserveStep('proof', prUrl, step.host, sessionManager);
+    if (!requestId) return;
+
+    this.update(preparation, {
+      proof_started_at: this.now().toISOString(),
+      step_host_id: this.runnerHostId(step.host),
+      launch_request_id: requestId,
+      step_confirmed_at: null,
+    });
+    const startProof = this.options.startProof;
+    const result = await this.launch(
+      step.host,
+      this.buildSpec(preparation, step.host, requestId, {
+        plan: { type: 'draft-preparation-proof' },
+        planId: plan.plan_id,
+        planUuid: plan.uuid,
+      }),
+      startProof && (() => startProof(plan.plan_id, step.host.path, requestId))
+    );
+    this.applyStartResult(preparation, result);
   }
 
   private async followProof(preparation: PrDraftPreparationRow, startedAt: string): Promise<void> {
     const planUuid = preparation.plan_uuid!;
-    const job = this.findJob(
-      listJobsForPlan(this.db, planUuid, 'proof', startedAt).filter(isServerJob)
-    );
-    if (!job) {
-      if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
+    let job: JobRow | null;
+    if (preparation.launch_request_id === null) {
+      job = this.findJob(
+        listJobsForPlan(this.db, planUuid, 'proof', startedAt).filter(isServerJob)
+      );
+      if (!job) {
+        if (this.now().getTime() - Date.parse(startedAt) >= FIX_JOB_TIMEOUT_MS) {
+          this.fail(preparation, 'The proof run did not start');
+        }
+        return;
+      }
+    } else {
+      const sessionManager = this.options.getSessionManager?.() ?? null;
+      const state = this.followStep(
+        preparation,
+        'proof',
+        () => sessionManager?.hasActiveSessionForPr(preparation.pr_url, 'proof').active === true
+      );
+      if (state.kind === 'not_started') {
+        this.update(preparation, { proof_started_at: null, launch_request_id: null });
+      } else if (state.kind === 'lost') {
         this.fail(preparation, 'The proof run did not start');
       }
-      return;
+      if (state.kind !== 'job') return;
+      job = state.job;
     }
     if (job.status === 'running') {
       return;
@@ -785,6 +1181,7 @@ export function retryDraftPreparation(
       state: 'proving',
       error: null,
       proof_started_at: null,
+      launch_request_id: null,
     });
     return { success: true, state: 'proving' };
   }
@@ -797,6 +1194,7 @@ export function retryDraftPreparation(
     state,
     error: null,
     fix_started_at: null,
+    launch_request_id: null,
     ...(reviewIsPosted ? {} : { review_attempts: 0 }),
   });
   return { success: true, state };

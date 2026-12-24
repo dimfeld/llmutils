@@ -256,6 +256,30 @@ describe('tim pr decide', () => {
     ]);
   });
 
+  test('resolves item references of a different machine to the local items', async () => {
+    addStack();
+    for (const prNumber of [1, 2, 3]) {
+      addDecision(prNumber);
+    }
+    const ref = (prNumber: number) => ({
+      prNumber,
+      sourceKey: `thread:t${prNumber}`,
+      itemNumber: 1,
+    });
+
+    // The second item of the user is closed now, and the user did not see the decision of PR 1.
+    const prompt = await runDecide(3, {
+      message: '3. A',
+      itemRefs: [ref(2), { ...ref(9), sourceKey: 'thread:closed' }, ref(3)],
+    });
+
+    expect(prompt.match(/^#### \d+\. Decision of PR \d$/gm)).toEqual([
+      '#### 4. Decision of PR 1',
+      '#### 1. Decision of PR 2',
+      '#### 3. Decision of PR 3',
+    ]);
+  });
+
   test('prepares the branches of the whole stack and starts an interactive session', async () => {
     addStack();
     addDecision(1);

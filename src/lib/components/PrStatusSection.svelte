@@ -28,6 +28,9 @@
   import { canFixCi } from '#lib/utils/ci_fix_eligibility.js';
   import { hasFixableCiFailure } from '#lib/utils/pr_shepherd.js';
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+  import { useActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import { hasRelevantPrUpdate } from '#lib/utils/pr_update_events.js';
   import {
     stateBadgeColor,
@@ -62,6 +65,12 @@
     prFixExecutorOptions?: ChatExecutorOption[];
   } = $props();
   const sessionManager = useSessionManager();
+  const { host, launch, owned } = useActionPage(
+    () => ({ projectId: Number(projectId), planUuid }),
+    { watch: true }
+  );
+  let launchBlocked = $derived(host.problem !== null || launch.blocked);
+  let fixExecutorOptions = $derived(host.config?.prFixExecutors ?? prFixExecutorOptions);
 
   let prData = $derived(await getPrStatus({ planUuid }));
   let prUrls = $derived(prData.prUrls);
@@ -319,11 +328,16 @@
     rebaseStarting.add(pr.pr_url);
     refreshError = null;
     try {
-      const result = await startPrRebase({
-        projectId: Number(projectId),
-        prNumber: pr.pr_number,
-      });
+      const result = await launch.run('Conflict fix', () =>
+        startPrRebase({ projectId: Number(projectId), prNumber: pr.pr_number, ...host.request })
+      );
       if (planUuid !== requestPlanUuid) return;
+      if (!result || result.status === 'unknown') {
+        if (launch.errorMessage) {
+          refreshError = `Failed to start conflict fix for PR #${pr.pr_number}: ${launch.errorMessage}`;
+        }
+        return;
+      }
       const fixResultState = getFixStartResultState(result.status, 'pr');
       if (fixResultState.fixLaunched) {
         rebaseLaunched.set(pr.pr_url, Date.now());
@@ -350,11 +364,16 @@
     autoreviewStarting.add(pr.pr_url);
     refreshError = null;
     try {
-      const result = await startPrAutoreview({
-        projectId: Number(projectId),
-        prNumber: pr.pr_number,
-      });
+      const result = await launch.run('Autoreview', () =>
+        startPrAutoreview({ projectId: Number(projectId), prNumber: pr.pr_number, ...host.request })
+      );
       if (planUuid !== requestPlanUuid) return;
+      if (!result || result.status === 'unknown') {
+        if (launch.errorMessage) {
+          refreshError = `Failed to start autoreview for PR #${pr.pr_number}: ${launch.errorMessage}`;
+        }
+        return;
+      }
       if (result.status === 'already_running') {
         refreshError = `A session is already running for PR #${pr.pr_number}`;
       } else {
@@ -447,12 +466,19 @@
     fixStarting = true;
     refreshError = null;
     try {
-      const result = await startFixThreads({
-        planUuid: requestPlanUuid,
-        executor: option.executor,
-        model: option.model,
-      });
+      const result = await launch.run('Fix', () =>
+        startFixThreads({
+          planUuid: requestPlanUuid,
+          executor: option.executor,
+          model: option.model,
+          ...host.request,
+        })
+      );
       if (planUuid !== requestPlanUuid) return;
+      if (!result || result.status === 'unknown') {
+        if (launch.errorMessage) refreshError = `Failed to start fix: ${launch.errorMessage}`;
+        return;
+      }
       const fixResultState = getFixStartResultState(result.status);
       fixLaunched = fixResultState.fixLaunched;
       refreshError = fixResultState.message;
@@ -477,8 +503,14 @@
     ciFixStarting = true;
     refreshError = null;
     try {
-      const result = await startCiFix({ planUuid: requestPlanUuid });
+      const result = await launch.run('CI fix', () =>
+        startCiFix({ planUuid: requestPlanUuid, ...host.request })
+      );
       if (planUuid !== requestPlanUuid) return;
+      if (!result || result.status === 'unknown') {
+        if (launch.errorMessage) refreshError = `Failed to start CI fix: ${launch.errorMessage}`;
+        return;
+      }
       const fixResultState = getFixStartResultState(result.status);
       ciFixLaunched = fixResultState.fixLaunched;
       refreshError = fixResultState.message;
@@ -550,7 +582,7 @@
         {:else}
           <button
             onclick={handleStartCiFix}
-            disabled={ciFixButtonState.disabled}
+            disabled={ciFixButtonState.disabled || launchBlocked}
             class="rounded px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 hover:text-red-900 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30 dark:hover:text-red-300"
             aria-label="Fix failing CI checks"
           >
@@ -568,8 +600,8 @@
         {:else}
           <ExecutorChoiceDropdown
             label={fixButtonState.label}
-            options={prFixExecutorOptions}
-            disabled={fixButtonState.disabled}
+            options={fixExecutorOptions}
+            disabled={fixButtonState.disabled || launchBlocked}
             onselect={handleStartFix}
             buttonClass="rounded px-2 py-0.5 text-xs text-amber-700 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50 dark:text-amber-400 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
             ariaLabel="Fix all unresolved review threads"
@@ -599,6 +631,10 @@
     </div>
   </div>
 
+  {#if owned}
+    <ActionHostControl {host} class="mb-2" />
+    <LaunchStatus {launch} {projectId} class="mb-2" />
+  {/if}
   {#if refreshError}
     <p class="mb-2 text-xs text-amber-600 dark:text-amber-400">{refreshError}</p>
   {/if}
@@ -633,7 +669,8 @@
           </a>
           <button
             onclick={() => handleStartAutoreview(pr.status)}
-            disabled={autoreviewStarting.has(pr.status.pr_url) ||
+            disabled={launchBlocked ||
+              autoreviewStarting.has(pr.status.pr_url) ||
               sessionManager.hasActiveSessionForPr(pr.status.pr_url).active}
             class="shrink-0 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
             aria-label="Run autoreview for PR #{pr.status.pr_number}"
@@ -765,7 +802,8 @@
                 {:else}
                   <button
                     onclick={() => handleStartRebase(pr.status)}
-                    disabled={refreshing ||
+                    disabled={launchBlocked ||
+                      refreshing ||
                       rebaseStarting.has(pr.status.pr_url) ||
                       rebaseLaunched.has(pr.status.pr_url)}
                     class="rounded px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 hover:text-red-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30 dark:hover:text-red-300"

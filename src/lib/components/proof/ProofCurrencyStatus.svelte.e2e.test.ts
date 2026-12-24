@@ -10,11 +10,20 @@ const mocks = vi.hoisted(() => ({
   startProof: vi.fn(),
 }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/proof_currency.remote.js', () => ({
   getProofStatus: mocks.getProofStatus,
   getProofChanges: vi.fn(),
 }));
 vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({ refreshAll: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({ sessions: new Map(), onEvent: () => () => {} }),
+}));
 
 import ProofCurrencyStatus from './ProofCurrencyStatus.svelte';
 
@@ -76,7 +85,7 @@ describe('ProofCurrencyStatus (browser)', () => {
 
     await page.getByRole('button', { name: 'Run proof again' }).click();
     expect(mocks.startProof).toHaveBeenCalledWith({ planUuid: 'plan-1' });
-    await expect.element(page.getByRole('status')).toHaveTextContent('Proof started.');
+    await expect.element(page.getByRole('status')).toHaveTextContent('Starting Proof…');
   });
 
   test('an unknown result shows the reason, and an error from startProof', async () => {

@@ -35,6 +35,7 @@ import {
   type SessionFrameMessage,
   type SessionOpenMessage,
   type SessionSyncMessage,
+  type ActionConfigMessage,
 } from '$tim/runner/protocol.js';
 
 export const DEFAULT_RUNNER_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -72,6 +73,7 @@ export interface RunnerSessionHandler {
 /** Runner answers to launch, directory, and clone requests. */
 export type RunnerLaunchMessage =
   | LaunchResultMessage
+  | ActionConfigMessage
   | DirectoryListMessage
   | DirectoryInfoMessage
   | CloneResultMessage;
@@ -123,6 +125,8 @@ export interface RunnerConnection {
   ready: boolean;
   closed: boolean;
   lastMessageAt: number;
+  /** From `hello`. */
+  capabilities?: ReadonlySet<string>;
 }
 
 export interface RunnerHubOptions {
@@ -143,6 +147,9 @@ export interface RunnerHubOptions {
   serverVersion?: string;
   now?: () => number;
 }
+
+/** How long `requestReport()` waits for the report. */
+const REPORT_REQUEST_TIMEOUT_MS = 5_000;
 
 /**
  * Keeps the open `tim runner` connections, keyed by host ID, and updates the `host` rows.
@@ -168,6 +175,8 @@ export class RunnerHub {
   private launchHandler: RunnerLaunchResponseHandler | null = null;
   private scheduledTaskHandler: RunnerScheduledTaskHandler | null = null;
   private resultCommandHandler: RunnerResultCommandHandler | null = null;
+
+  private readonly reportWaiters = new Map<string, Set<(received: boolean) => void>>();
 
   constructor(
     private readonly db: Database,
@@ -245,6 +254,24 @@ export class RunnerHub {
     return result !== false && result !== 0;
   }
 
+  /**
+   * True when the ready connection of a host does not have a capability. False for a host without a
+   * connection, because its capabilities are not known.
+   */
+  lacksCapability(hostId: string, capability: string): boolean {
+    const connection = this.connections.get(hostId);
+    return connection !== undefined && !connection.capabilities?.has(capability);
+  }
+
+  /** True only for a connected host whose version has the capability. */
+  hasCapability(hostId: string, capability: string): boolean {
+    return this.connections.get(hostId)?.capabilities?.has(capability) === true;
+  }
+
+  getHostName(hostId: string): string {
+    return getHost(this.db, hostId)?.name ?? hostId;
+  }
+
   getServerHostId(): string | null {
     return this.serverHostId;
   }
@@ -262,6 +289,25 @@ export class RunnerHub {
 
   isOnline(hostId: string): boolean {
     return hostId === this.serverHostId || this.connections.has(hostId);
+  }
+
+  /**
+   * Ask an online host for a new report. Resolves true after the report is stored, and false when
+   * the host is not connected or does not answer in time.
+   */
+  requestReport(hostId: string, timeoutMs: number = REPORT_REQUEST_TIMEOUT_MS): Promise<boolean> {
+    if (!this.sendToHost(hostId, { type: 'request_report' })) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const waiters = this.reportWaiters.get(hostId) ?? new Set<(received: boolean) => void>();
+      this.reportWaiters.set(hostId, waiters);
+      const done = (received: boolean): void => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve(received);
+      };
+      const timer = setTimeout(() => done(false), timeoutMs);
+      waiters.add(done);
+    });
   }
 
   /** The IDs of the online hosts, including the server host. */
@@ -364,6 +410,9 @@ export class RunnerHub {
         if (getHost(this.db, connection.hostId)?.kind === 'runner') {
           addLocationsFromReport(this.db, connection.hostId, message);
         }
+        if (this.connections.get(connection.hostId) === connection) {
+          this.resolveReportWaiters(connection.hostId, true);
+        }
         this.notify(connection.hostId);
         return;
       }
@@ -381,6 +430,7 @@ export class RunnerHub {
       case 'directory_list':
       case 'directory_info':
       case 'clone_result':
+      case 'action_config':
         if (this.connections.get(connection.hostId) !== connection) {
           return;
         }
@@ -412,6 +462,7 @@ export class RunnerHub {
     // A replaced connection is no longer in the map, so it does not mark the host offline.
     if (this.connections.get(connection.hostId) === connection) {
       this.connections.delete(connection.hostId);
+      this.resolveReportWaiters(connection.hostId, false);
       this.notify(connection.hostId);
       this.callHandlers(
         'a host disconnect',
@@ -544,6 +595,7 @@ export class RunnerHub {
 
     const previous = this.connections.get(connection.hostId);
     connection.ready = true;
+    connection.capabilities = new Set(hello.capabilities);
     this.connections.set(connection.hostId, connection);
     if (previous && previous !== connection) {
       this.closeConnection(
@@ -613,6 +665,10 @@ export class RunnerHub {
       console.warn('[runner_hub] Failed to send a message to a runner', err);
       return false;
     }
+  }
+
+  private resolveReportWaiters(hostId: string, received: boolean): void {
+    for (const done of this.reportWaiters.get(hostId) ?? []) done(received);
   }
 
   private notifyHostRemoved(hostId: string): void {

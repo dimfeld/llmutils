@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { recordLaunch, type ActionMock } from '#lib/test-utils/launch_spec_mock.js';
+import type { ExecuteLaunchOptions } from '$tim/launch/launch_request.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -44,6 +46,16 @@ vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {}, db: currentDb }),
 }));
 // These start real processes.
+vi.mock('$tim/launch/launch_request.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$tim/launch/launch_request.js')>()),
+  executeLaunch: async (spec: unknown, _db: unknown, options: ExecuteLaunchOptions) => {
+    const actions = await import('#lib/server/plan_actions.js');
+    return recordLaunch(spec, options, {
+      spawnGenerateProcess: (...args) => (actions.spawnGenerateProcess as ActionMock)(...args),
+      spawnAgentProcess: (...args) => (actions.spawnAgentProcess as ActionMock)(...args),
+    });
+  },
+}));
 vi.mock('#lib/server/plan_actions.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#lib/server/plan_actions.js')>()),
   spawnProjectChatProcess: vi.fn(),

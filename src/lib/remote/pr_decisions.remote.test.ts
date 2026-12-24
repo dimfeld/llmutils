@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { recordLaunch, type ActionMock } from '#lib/test-utils/launch_spec_mock.js';
+import type { ExecuteLaunchOptions } from '$tim/launch/launch_request.js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { PrFixItemGroups, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
@@ -32,9 +34,17 @@ vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: {} as never, db: currentDb }),
 }));
 
-vi.mock('#lib/server/plan_actions.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('#lib/server/plan_actions.js')>()),
-  spawnPrDecideProcess,
+vi.mock('#lib/server/session_context.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/server/session_context.js')>()),
+  getRunnerHub: () => null,
+}));
+
+vi.mock('$tim/launch/launch_request.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$tim/launch/launch_request.js')>()),
+  executeLaunch: (spec: unknown, _db: unknown, options: ExecuteLaunchOptions) =>
+    recordLaunch(spec, options, {
+      spawnPrDecideProcess: (...args) => (spawnPrDecideProcess as ActionMock)(...args),
+    }),
 }));
 
 describe('PR decision remote functions', () => {
@@ -193,7 +203,7 @@ describe('PR decision remote functions', () => {
     test('starts the command, and then the stack is busy', async () => {
       addStack();
       addDecision(1);
-      await expect(start(2)).resolves.toEqual({ status: 'started', prUrl: fixturePrUrl(2) });
+      await expect(start(2)).resolves.toMatchObject({ status: 'started', prUrl: fixturePrUrl(2) });
       expect(spawnPrDecideProcess).toHaveBeenCalledWith(
         fixturePrUrl(2),
         '/tmp/primary-workspace',

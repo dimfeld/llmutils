@@ -444,7 +444,8 @@
             {#if detection.action === 'create'}
               The project has no location on the server.
             {/if}
-            For now, only chats can run on {hostName}. All other actions can run only on the server.
+            Plan and PR actions run on {hostName}. Bots and Boardflow actions run only on the
+            server.
           </p>
         </div>
       {/if}

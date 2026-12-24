@@ -5,7 +5,9 @@
     getEpicProofHints,
     type EpicReadyForProof,
   } from '#lib/utils/epic_proof.js';
-  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
 
   let {
     epic,
@@ -22,32 +24,16 @@
     activeSessionId?: string | null;
   } = $props();
 
-  let starting = $state(false);
-  let started = $state(false);
-  let errorMessage = $state<string | null>(null);
+  const { host, launch } = createActionPage(() => ({
+    projectId: epic.projectId,
+    planUuid: epic.planUuid,
+  }));
 
   let planHref = $derived(`/projects/${projectId}/active/plan/${epic.planUuid}`);
   let hints = $derived(getEpicProofHints(epic));
 
-  // The session list shows the state after the session connects. Without a session, let the user
-  // try again.
-  $effect(() => {
-    if (!started) return;
-    const timer = setTimeout(() => (started = false), 30_000);
-    return () => clearTimeout(timer);
-  });
-
   async function generateProof(): Promise<void> {
-    starting = true;
-    errorMessage = null;
-    try {
-      await startProof({ planUuid: epic.planUuid });
-      started = true;
-    } catch (err) {
-      errorMessage = extractRemoteErrorMessage(err);
-    } finally {
-      starting = false;
-    }
+    await launch.run('Proof', () => startProof({ planUuid: epic.planUuid, ...host.request }));
   }
 </script>
 
@@ -69,16 +55,17 @@
         class="shrink-0 text-xs text-blue-600 hover:underline dark:text-blue-400"
         href="/projects/{projectId}/sessions/{activeSessionId}">View session</a
       >
-    {:else if started}
+    {:else if launch.phase.kind === 'started' || launch.phase.kind === 'finished'}
       <span class="shrink-0 text-xs text-green-600 dark:text-green-400" role="status">Started</span>
     {:else}
       <button
         type="button"
         class="shrink-0 rounded bg-blue-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50 dark:bg-blue-700 dark:hover:bg-blue-600"
-        disabled={starting}
+        disabled={launch.blocked || host.configBlocker !== null}
+        title={host.configBlocker ?? undefined}
         onclick={() => void generateProof()}
       >
-        {starting ? 'Starting...' : 'Generate Proof'}
+        {launch.busy ? 'Starting...' : 'Generate Proof'}
       </button>
     {/if}
   </div>
@@ -94,7 +81,6 @@
       <span class="truncate">{projectName}</span>
     {/if}
   </div>
-  {#if errorMessage}
-    <p class="mt-0.5 text-xs text-red-700 dark:text-red-300" role="alert">{errorMessage}</p>
-  {/if}
+  <ActionHostControl {host} compact class="justify-end" />
+  <LaunchStatus {launch} {projectId} class="text-xs" />
 </div>

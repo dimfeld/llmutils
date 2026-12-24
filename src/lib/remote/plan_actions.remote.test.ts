@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { recordLaunch, type ActionMock } from '#lib/test-utils/launch_spec_mock.js';
+import type { ExecuteLaunchOptions } from '$tim/launch/launch_request.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -13,7 +15,7 @@ import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
 import {
-  SERVER_ONLY_MESSAGE,
+  RUNNER_OFFLINE_MESSAGE,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
 } from '#lib/server/host_policy.test-helpers.js';
@@ -48,38 +50,31 @@ vi.mock('#lib/server/init.js', () => ({
 }));
 
 vi.mock('#lib/server/session_context.js', () => ({
+  getRunnerHub: () => null,
+  getRemoteLaunchClient: () => null,
   getSessionManager: () => currentManager,
 }));
 
-vi.mock('#lib/server/plan_actions.js', () => ({
-  spawnGenerateProcess: (...args: Parameters<typeof spawnGenerateProcessMock>) =>
-    spawnGenerateProcessMock(...args),
-  spawnAgentProcess: (...args: Parameters<typeof spawnAgentProcessMock>) =>
-    spawnAgentProcessMock(...args),
-  spawnAgentMultiProcess: (...args: Parameters<typeof spawnAgentMultiProcessMock>) =>
-    spawnAgentMultiProcessMock(...args),
-  spawnChatProcess: (...args: Parameters<typeof spawnChatProcessMock>) =>
-    spawnChatProcessMock(...args),
-  spawnRebaseProcess: (...args: Parameters<typeof spawnRebaseProcessMock>) =>
-    spawnRebaseProcessMock(...args),
-  spawnMergeProcess: (...args: Parameters<typeof spawnMergeProcessMock>) =>
-    spawnMergeProcessMock(...args),
-  spawnPrCreateProcess: (...args: Parameters<typeof spawnPrCreateProcessMock>) =>
-    spawnPrCreateProcessMock(...args),
-  spawnPrStackProcess: (...args: Parameters<typeof spawnPrStackProcessMock>) =>
-    spawnPrStackProcessMock(...args),
-  spawnUpdateDocsProcess: (...args: Parameters<typeof spawnUpdateDocsProcessMock>) =>
-    spawnUpdateDocsProcessMock(...args),
-  spawnPlanReviewGuideProcess: (...args: Parameters<typeof spawnPlanReviewGuideProcessMock>) =>
-    spawnPlanReviewGuideProcessMock(...args),
-  spawnProofProcess: (...args: Parameters<typeof spawnProofProcessMock>) =>
-    spawnProofProcessMock(...args),
-  spawnProofFixProcess: (...args: Parameters<typeof spawnProofFixProcessMock>) =>
-    spawnProofFixProcessMock(...args),
-  spawnAutoreviewProcess: (...args: Parameters<typeof spawnAutoreviewProcessMock>) =>
-    spawnAutoreviewProcessMock(...args),
-  spawnShellProcess: (...args: Parameters<typeof spawnShellProcessMock>) =>
-    spawnShellProcessMock(...args),
+vi.mock('$tim/launch/launch_request.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$tim/launch/launch_request.js')>()),
+  executeLaunch: (spec: unknown, _db: unknown, options: ExecuteLaunchOptions) =>
+    recordLaunch(spec, options, {
+      spawnAgentMultiProcess: (...args) => (spawnAgentMultiProcessMock as ActionMock)(...args),
+      spawnAgentProcess: (...args) => (spawnAgentProcessMock as ActionMock)(...args),
+      spawnAutoreviewProcess: (...args) => (spawnAutoreviewProcessMock as ActionMock)(...args),
+      spawnChatProcess: (...args) => (spawnChatProcessMock as ActionMock)(...args),
+      spawnGenerateProcess: (...args) => (spawnGenerateProcessMock as ActionMock)(...args),
+      spawnMergeProcess: (...args) => (spawnMergeProcessMock as ActionMock)(...args),
+      spawnPlanReviewGuideProcess: (...args) =>
+        (spawnPlanReviewGuideProcessMock as ActionMock)(...args),
+      spawnPrCreateProcess: (...args) => (spawnPrCreateProcessMock as ActionMock)(...args),
+      spawnPrStackProcess: (...args) => (spawnPrStackProcessMock as ActionMock)(...args),
+      spawnProofFixProcess: (...args) => (spawnProofFixProcessMock as ActionMock)(...args),
+      spawnProofProcess: (...args) => (spawnProofProcessMock as ActionMock)(...args),
+      spawnRebaseProcess: (...args) => (spawnRebaseProcessMock as ActionMock)(...args),
+      spawnShellProcess: (...args) => (spawnShellProcessMock as ActionMock)(...args),
+      spawnUpdateDocsProcess: (...args) => (spawnUpdateDocsProcessMock as ActionMock)(...args),
+    }),
 }));
 
 vi.mock('$tim/configLoader.js', () => ({
@@ -87,7 +82,12 @@ vi.mock('$tim/configLoader.js', () => ({
     loadEffectiveConfigMock(...args),
 }));
 
-import { isPlanLaunching, resetLaunchLockState, setLaunchLock } from '#lib/server/launch_lock.js';
+import {
+  isPlanLaunching,
+  listLaunchReservationsFor,
+  resetLaunchLockState,
+  setLaunchLock,
+} from '#lib/server/launch_lock.js';
 import {
   finishPlanQuick,
   startAgent,
@@ -196,14 +196,18 @@ describe('plan remote actions', () => {
       planId,
     }));
 
-    await expect(invokeCommand(startGenerate, { planUuid: 'plan-with-tasks' })).resolves.toEqual({
+    await expect(
+      invokeCommand(startGenerate, { planUuid: 'plan-with-tasks' })
+    ).resolves.toMatchObject({
       status: 'started',
       planId: 189,
     });
-    await expect(invokeCommand(startGenerate, { planUuid: 'plan-planned' })).resolves.toEqual({
-      status: 'started',
-      planId: 1891,
-    });
+    await expect(invokeCommand(startGenerate, { planUuid: 'plan-planned' })).resolves.toMatchObject(
+      {
+        status: 'started',
+        planId: 1891,
+      }
+    );
     expect(spawnGenerateProcessMock.mock.calls).toEqual([
       [189, '/tmp/primary-workspace'],
       [1891, '/tmp/primary-workspace'],
@@ -357,7 +361,7 @@ describe('plan remote actions', () => {
 
     await expect(
       invokeCommand(startGenerate, { planUuid: 'plan-offline-session' })
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       status: 'started',
       planId: 1901,
     });
@@ -390,7 +394,7 @@ describe('plan remote actions', () => {
         invokeCommand(startGenerate, { planUuid: 'plan-runner-host' })
       ).rejects.toMatchObject({
         status: 400,
-        body: { message: `Project repo-plan-actions ${SERVER_ONLY_MESSAGE}` },
+        body: { message: RUNNER_OFFLINE_MESSAGE },
       });
       expect(spawnGenerateProcessMock).not.toHaveBeenCalled();
       expect(isPlanLaunching('plan-runner-host')).toBe(false);
@@ -429,7 +433,7 @@ describe('plan remote actions', () => {
       planId: 192,
     });
 
-    await expect(invokeCommand(startGenerate, { planUuid: 'plan-start' })).resolves.toEqual({
+    await expect(invokeCommand(startGenerate, { planUuid: 'plan-start' })).resolves.toMatchObject({
       status: 'started',
       planId: 192,
     });
@@ -477,7 +481,9 @@ describe('plan remote actions', () => {
       planId: 194,
     });
 
-    await expect(invokeCommand(startGenerate, { planUuid: 'plan-generate-b' })).resolves.toEqual({
+    await expect(
+      invokeCommand(startGenerate, { planUuid: 'plan-generate-b' })
+    ).resolves.toMatchObject({
       status: 'started',
       planId: 194,
     });
@@ -554,9 +560,9 @@ describe('plan remote actions', () => {
       });
       spawnAgentProcessMock.mockResolvedValue({ success: true, planId: 2004 });
 
-      await expect(invokeCommand(startAgent, { planUuid: 'agent-plan-all-done' })).resolves.toEqual(
-        { status: 'started', planId: 2004 }
-      );
+      await expect(
+        invokeCommand(startAgent, { planUuid: 'agent-plan-all-done' })
+      ).resolves.toMatchObject({ status: 'started', planId: 2004 });
     });
 
     test('rejects a planned needs_review plan', async () => {
@@ -592,12 +598,12 @@ describe('plan remote actions', () => {
         planId: 2005,
       });
 
-      await expect(invokeCommand(startAgent, { planUuid: 'agent-plan-no-tasks' })).resolves.toEqual(
-        {
-          status: 'started',
-          planId: 2005,
-        }
-      );
+      await expect(
+        invokeCommand(startAgent, { planUuid: 'agent-plan-no-tasks' })
+      ).resolves.toMatchObject({
+        status: 'started',
+        planId: 2005,
+      });
       expect(spawnAgentProcessMock).toHaveBeenCalledWith(2005, '/tmp/primary-workspace');
     });
 
@@ -727,7 +733,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startAgent, { planUuid: 'agent-plan-offline-session' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2008,
       });
@@ -766,7 +772,9 @@ describe('plan remote actions', () => {
         planId: 2010,
       });
 
-      await expect(invokeCommand(startAgent, { planUuid: 'agent-plan-start' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startAgent, { planUuid: 'agent-plan-start' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2010,
       });
@@ -807,7 +815,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startAgent, { planUuid: 'agent-plan-project-b' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2016,
       });
@@ -856,7 +864,7 @@ describe('plan remote actions', () => {
       // First launch sets the lock
       await expect(
         invokeCommand(startAgent, { planUuid: 'agent-plan-lock-clear' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2015,
       });
@@ -869,6 +877,9 @@ describe('plan remote actions', () => {
         command: 'agent',
         planId: 2015,
         planUuid: 'agent-plan-lock-clear',
+        launchRequestId: listLaunchReservationsFor(currentDb, {
+          planUuids: ['agent-plan-lock-clear'],
+        })[0].requestId,
       });
 
       // Lock should be cleared by the session listener
@@ -880,7 +891,7 @@ describe('plan remote actions', () => {
       // Second launch should succeed since both lock and session are cleared
       await expect(
         invokeCommand(startAgent, { planUuid: 'agent-plan-lock-clear' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2015,
       });
@@ -909,7 +920,9 @@ describe('plan remote actions', () => {
       setLaunchLock('agent-plan-lock-a');
       spawnAgentProcessMock.mockResolvedValue({ success: true, planId: 2017 });
 
-      await expect(invokeCommand(startAgent, { planUuid: 'agent-plan-lock-b' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startAgent, { planUuid: 'agent-plan-lock-b' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2017,
       });
@@ -940,7 +953,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startAgent, { planUuid: 'agent-plan-lock-listener-a' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2018,
       });
@@ -961,6 +974,9 @@ describe('plan remote actions', () => {
         command: 'agent',
         planId: 2018,
         planUuid: 'agent-plan-lock-listener-a',
+        launchRequestId: listLaunchReservationsFor(currentDb, {
+          planUuids: ['agent-plan-lock-listener-a'],
+        })[0].requestId,
       });
       expect(isPlanLaunching('agent-plan-lock-listener-a')).toBe(false);
     });
@@ -993,7 +1009,7 @@ describe('plan remote actions', () => {
 
       resolveSpawn?.({ success: true, planId: 2014 });
 
-      await expect(firstLaunch).resolves.toEqual({
+      await expect(firstLaunch).resolves.toMatchObject({
         status: 'started',
         planId: 2014,
       });
@@ -1332,7 +1348,7 @@ describe('plan remote actions', () => {
           })
         ).rejects.toMatchObject({
           status: 400,
-          body: { message: `Project repo-plan-actions ${SERVER_ONLY_MESSAGE}` },
+          body: { message: RUNNER_OFFLINE_MESSAGE },
         });
         expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
         expect(isPlanLaunching('multi-epic-runner')).toBe(false);
@@ -1409,7 +1425,7 @@ describe('plan remote actions', () => {
       expect(spawnAgentMultiProcessMock).toHaveBeenCalledTimes(1);
 
       resolveSpawn?.({ success: true, planId: 2222 });
-      await expect(firstLaunch).resolves.toEqual({
+      await expect(firstLaunch).resolves.toMatchObject({
         status: 'started',
         planId: 2222,
         planIds: [2223],
@@ -1445,7 +1461,7 @@ describe('plan remote actions', () => {
           epicPlanUuid: 'multi-epic-start',
           childUuids: ['multi-child-start-b', 'multi-child-start-a'],
         })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2213,
         planIds: [2215, 2214],
@@ -1481,7 +1497,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-done', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2101,
       });
@@ -1489,7 +1505,7 @@ describe('plan remote actions', () => {
       spawnChatProcessMock.mockResolvedValue({ success: true, planId: 2102 });
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-cancelled', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2102,
       });
@@ -1497,7 +1513,7 @@ describe('plan remote actions', () => {
       spawnChatProcessMock.mockResolvedValue({ success: true, planId: 2103 });
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-deferred', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2103,
       });
@@ -1537,7 +1553,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-with-tasks', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2104,
       });
@@ -1580,7 +1596,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-no-tasks', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2105,
       });
@@ -1640,7 +1656,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-offline-session', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2107,
       });
@@ -1670,7 +1686,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-claude', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2109,
       });
@@ -1688,7 +1704,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-codex', executor: 'codex' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2110,
       });
@@ -1746,7 +1762,7 @@ describe('plan remote actions', () => {
 
       resolveSpawn?.({ success: true, planId: 2112 });
 
-      await expect(firstLaunch).resolves.toEqual({
+      await expect(firstLaunch).resolves.toMatchObject({
         status: 'started',
         planId: 2112,
       });
@@ -1773,7 +1789,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-project-b', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2113,
       });
@@ -1794,7 +1810,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startChat, { planUuid: 'chat-plan-lock-b', executor: 'claude' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2114,
       });
@@ -1815,7 +1831,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startAutoreview, { planUuid: 'autoreview-plan' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 2201,
       });
@@ -1854,7 +1870,7 @@ describe('plan remote actions', () => {
       });
       spawnShellProcessMock.mockResolvedValue({ success: true, planId: 2301 });
 
-      await expect(invokeCommand(startShell, { planUuid: 'shell-plan' })).resolves.toEqual({
+      await expect(invokeCommand(startShell, { planUuid: 'shell-plan' })).resolves.toMatchObject({
         status: 'started',
         planId: 2301,
       });
@@ -1908,7 +1924,7 @@ describe('plan remote actions', () => {
       async (status) => {
         seedPlan({ uuid: 'merge-plan', planId: 3100, status });
 
-        await expect(invokeCommand(startMerge, { planUuid: 'merge-plan' })).resolves.toEqual({
+        await expect(invokeCommand(startMerge, { planUuid: 'merge-plan' })).resolves.toMatchObject({
           status: 'started',
           planId: 3100,
         });
@@ -1932,7 +1948,7 @@ describe('plan remote actions', () => {
         parentUuid: 'merge-epic',
       });
 
-      await expect(invokeCommand(startMerge, { planUuid: 'merge-epic' })).resolves.toEqual({
+      await expect(invokeCommand(startMerge, { planUuid: 'merge-epic' })).resolves.toMatchObject({
         status: 'started',
         planId: 3105,
       });
@@ -2027,20 +2043,22 @@ describe('plan remote actions', () => {
       spawnRebaseProcessMock.mockResolvedValue({ success: true, planId: 3003 });
       await expect(
         invokeCommand(startRebase, { planUuid: 'rebase-plan-in-progress' })
-      ).resolves.toEqual({ status: 'started', planId: 3003 });
+      ).resolves.toMatchObject({ status: 'started', planId: 3003 });
 
       spawnRebaseProcessMock.mockResolvedValue({ success: true, planId: 3004 });
       await expect(
         invokeCommand(startRebase, { planUuid: 'rebase-plan-needs-review' })
-      ).resolves.toEqual({ status: 'started', planId: 3004 });
+      ).resolves.toMatchObject({ status: 'started', planId: 3004 });
 
       spawnRebaseProcessMock.mockResolvedValue({ success: true, planId: 3009 });
       await expect(
         invokeCommand(startRebase, { planUuid: 'rebase-plan-reviewed' })
-      ).resolves.toEqual({ status: 'started', planId: 3009 });
+      ).resolves.toMatchObject({ status: 'started', planId: 3009 });
 
       spawnRebaseProcessMock.mockResolvedValue({ success: true, planId: 3005 });
-      await expect(invokeCommand(startRebase, { planUuid: 'rebase-plan-done' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startRebase, { planUuid: 'rebase-plan-done' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 3005,
       });
@@ -2090,7 +2108,9 @@ describe('plan remote actions', () => {
       });
       spawnRebaseProcessMock.mockResolvedValue({ success: true, planId: 3008 });
 
-      await expect(invokeCommand(startRebase, { planUuid: 'rebase-plan-start' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startRebase, { planUuid: 'rebase-plan-start' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 3008,
       });
@@ -2133,7 +2153,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startRebase, { planUuid: 'rebase-plan-early-exit' })
-      ).resolves.toEqual({ status: 'started', planId: 3010 });
+      ).resolves.toMatchObject({ status: 'started', planId: 3010 });
 
       // Launch lock should be cleared immediately since earlyExit is true
       expect(isPlanLaunching('rebase-plan-early-exit')).toBe(false);
@@ -2153,7 +2173,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startRebase, { planUuid: 'rebase-plan-no-early-exit' })
-      ).resolves.toEqual({ status: 'started', planId: 3011 });
+      ).resolves.toMatchObject({ status: 'started', planId: 3011 });
 
       // Launch lock should remain since there was no early exit
       expect(isPlanLaunching('rebase-plan-no-early-exit')).toBe(true);
@@ -2183,7 +2203,7 @@ describe('plan remote actions', () => {
 
       resolveSpawn?.({ success: true, planId: 3012 });
 
-      await expect(firstLaunch).resolves.toEqual({
+      await expect(firstLaunch).resolves.toMatchObject({
         status: 'started',
         planId: 3012,
       });
@@ -2191,6 +2211,15 @@ describe('plan remote actions', () => {
   });
 
   describe('startUpdateDocs', () => {
+    // The finish and proof rules come from the config of the host, so the project needs one.
+    beforeEach(() => {
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+    });
+
     test('rejects missing plans', async () => {
       await expect(
         invokeCommand(startUpdateDocs, { planUuid: 'missing-plan' })
@@ -2211,7 +2240,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-needs-review' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 4000,
       });
@@ -2235,7 +2264,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-missing-docs' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 4001,
       });
@@ -2259,7 +2288,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-missing-lessons' })
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 4002,
       });
@@ -2292,6 +2321,12 @@ describe('plan remote actions', () => {
         status: 'done',
         docsUpdatedAt: null,
         lessonsAppliedAt: null,
+      });
+
+      recordWorkspace(currentDb, {
+        projectId: secondProjectId,
+        workspacePath: '/tmp/primary-workspace-b',
+        workspaceType: 'primary',
       });
 
       await expect(
@@ -2361,6 +2396,7 @@ describe('plan remote actions', () => {
 
     test('rejects plans without a primary workspace', async () => {
       seedPlan({ uuid: 'finish-plan-no-workspace', planId: 4006, status: 'needs_review' });
+      currentDb.prepare('DELETE FROM workspace').run();
 
       await expect(
         invokeCommand(startUpdateDocs, { planUuid: 'finish-plan-no-workspace' })
@@ -2714,20 +2750,22 @@ describe('plan remote actions', () => {
       spawnPrCreateProcessMock.mockResolvedValue({ success: true, planId: 4005 });
       await expect(
         invokeCommand(startCreatePr, { planUuid: 'pr-create-in-progress' })
-      ).resolves.toEqual({ status: 'started', planId: 4005 });
+      ).resolves.toMatchObject({ status: 'started', planId: 4005 });
 
       spawnPrCreateProcessMock.mockResolvedValue({ success: true, planId: 4006 });
       await expect(
         invokeCommand(startCreatePr, { planUuid: 'pr-create-needs-review' })
-      ).resolves.toEqual({ status: 'started', planId: 4006 });
+      ).resolves.toMatchObject({ status: 'started', planId: 4006 });
 
       spawnPrCreateProcessMock.mockResolvedValue({ success: true, planId: 4009 });
       await expect(
         invokeCommand(startCreatePr, { planUuid: 'pr-create-reviewed' })
-      ).resolves.toEqual({ status: 'started', planId: 4009 });
+      ).resolves.toMatchObject({ status: 'started', planId: 4009 });
 
       spawnPrCreateProcessMock.mockResolvedValue({ success: true, planId: 4007 });
-      await expect(invokeCommand(startCreatePr, { planUuid: 'pr-create-done' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startCreatePr, { planUuid: 'pr-create-done' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 4007,
       });
@@ -2769,7 +2807,9 @@ describe('plan remote actions', () => {
       });
       spawnPrStackProcessMock.mockResolvedValue({ success: true, planId: 4011 });
 
-      await expect(invokeCommand(startPrStack, { planUuid: 'pr-stack-ready' })).resolves.toEqual({
+      await expect(
+        invokeCommand(startPrStack, { planUuid: 'pr-stack-ready' })
+      ).resolves.toMatchObject({
         status: 'started',
         planId: 4011,
       });
@@ -2811,7 +2851,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startPlanReviewGuide, { projectId, planId: 5002 })
-      ).resolves.toEqual({ status: 'started', planId: 5002 });
+      ).resolves.toMatchObject({ status: 'started', planId: 5002 });
 
       expect(spawnPlanReviewGuideProcessMock).toHaveBeenCalledWith(5002, '/tmp/primary-workspace', {
         guideOnly: undefined,
@@ -2829,7 +2869,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startPlanReviewGuide, { projectId, planId: 5012, guideOnly: true })
-      ).resolves.toEqual({ status: 'started', planId: 5012 });
+      ).resolves.toMatchObject({ status: 'started', planId: 5012 });
 
       expect(spawnPlanReviewGuideProcessMock).toHaveBeenCalledWith(5012, '/tmp/primary-workspace', {
         guideOnly: true,
@@ -2913,7 +2953,7 @@ describe('plan remote actions', () => {
       expect(spawnPlanReviewGuideProcessMock).toHaveBeenCalledTimes(1);
 
       resolveSpawn({ success: true, planId: 5005 });
-      await expect(firstInvocation).resolves.toEqual({ status: 'started', planId: 5005 });
+      await expect(firstInvocation).resolves.toMatchObject({ status: 'started', planId: 5005 });
     });
 
     test('clears launch lock on spawn failure', async () => {
@@ -2938,7 +2978,7 @@ describe('plan remote actions', () => {
       spawnPlanReviewGuideProcessMock.mockResolvedValueOnce({ success: true, planId: 5006 });
       await expect(
         invokeCommand(startPlanReviewGuide, { projectId, planId: 5006 })
-      ).resolves.toEqual({ status: 'started', planId: 5006 });
+      ).resolves.toMatchObject({ status: 'started', planId: 5006 });
     });
 
     test('clears launch lock immediately when earlyExit is true', async () => {
@@ -2956,7 +2996,7 @@ describe('plan remote actions', () => {
 
       await expect(
         invokeCommand(startPlanReviewGuide, { projectId, planId: 5007 })
-      ).resolves.toEqual({ status: 'started', planId: 5007 });
+      ).resolves.toMatchObject({ status: 'started', planId: 5007 });
 
       // Launch lock should be cleared immediately since earlyExit is true.
       expect(isPlanLaunching('plan-rg-5007')).toBe(false);
@@ -2984,6 +3024,15 @@ describe('plan remote actions', () => {
   });
 
   describe('startProof', () => {
+    // The finish and proof rules come from the config of the host, so the project needs one.
+    beforeEach(() => {
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+    });
+
     test('rejects missing plans', async () => {
       await expect(
         invokeCommand(startProof, { planUuid: 'missing-proof-plan' })
@@ -3034,7 +3083,7 @@ describe('plan remote actions', () => {
       });
       spawnProofProcessMock.mockResolvedValue({ success: true, planId: 5102 });
 
-      await expect(invokeCommand(startProof, { planUuid: 'proof-ready' })).resolves.toEqual({
+      await expect(invokeCommand(startProof, { planUuid: 'proof-ready' })).resolves.toMatchObject({
         status: 'started',
         planId: 5102,
       });
@@ -3062,13 +3111,22 @@ describe('plan remote actions', () => {
       parentUuid: 'proof-epic',
     });
     spawnProofProcessMock.mockResolvedValue({ success: true, planId: 5110 });
-    await expect(invokeCommand(startProof, { planUuid: 'proof-epic' })).resolves.toEqual({
+    await expect(invokeCommand(startProof, { planUuid: 'proof-epic' })).resolves.toMatchObject({
       status: 'started',
       planId: 5110,
     });
   });
 
   describe('startProofFix', () => {
+    // The finish and proof rules come from the config of the host, so the project needs one.
+    beforeEach(() => {
+      recordWorkspace(currentDb, {
+        projectId,
+        workspacePath: '/tmp/primary-workspace',
+        workspaceType: 'primary',
+      });
+    });
+
     const PROOF_CONFIG = { proofGeneration: { instructions: 'Capture proof artifacts.' } };
 
     function storeFailure(
@@ -3108,7 +3166,7 @@ describe('plan remote actions', () => {
       loadEffectiveConfigMock.mockResolvedValueOnce(PROOF_CONFIG);
       spawnProofFixProcessMock.mockResolvedValue({ success: true, planId: 5200 });
 
-      await expect(invokeCommand(startProofFix, { planUuid: 'proof-fix' })).resolves.toEqual({
+      await expect(invokeCommand(startProofFix, { planUuid: 'proof-fix' })).resolves.toMatchObject({
         status: 'started',
         planId: 5200,
       });

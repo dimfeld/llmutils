@@ -52,5 +52,6 @@
     epic={item.epic}
     depsFullyResolved={item.depsFullyResolved}
     {developmentWorkflow}
+    planProjectId={item.projectId}
   />
 </div>

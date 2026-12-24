@@ -1,23 +1,20 @@
 import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
+import { getPlanByUuid } from '$tim/db/plan.js';
+import type { ActionConfig } from '$tim/launch/action_config.js';
+import type { PlanAction, PlanIdentity } from '$tim/launch/action_spec.js';
+
+import { launchAction, type ActionLaunchResult, type LaunchStarted } from './action_launch.js';
+import { getPlanDetail } from './db_queries.js';
 import { getServerContext } from './init.js';
-import { getPlanDetail, type FinishConfig } from './db_queries.js';
-import { requireServerLaunchCwd } from './launch_host.js';
-import { clearLaunchLock, isPlanLaunching, setLaunchLock } from './launch_lock.js';
-import {
-  spawnAgentProcess,
-  spawnGenerateProcess,
-  type SpawnProcessResult,
-} from './plan_actions.js';
-import { getSessionManager } from './session_context.js';
 
 export type PlanDetail = Awaited<ReturnType<typeof getPlanDetail>>;
 export type PlanDetailResult = NonNullable<PlanDetail>;
 
 export type LaunchResult =
-  | { status: 'started'; planId: number }
-  | { status: 'already_running'; connectionId?: string };
+  | (LaunchStarted & { planId: number })
+  | Exclude<ActionLaunchResult, LaunchStarted>;
 
 function isPlanEligibleForGenerate(plan: PlanDetail): plan is PlanDetailResult {
   return (
@@ -48,108 +45,77 @@ export function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResu
   return true;
 }
 
+export interface PlanLaunchInput {
+  /** For logs and reservation messages. */
+  commandName: string;
+  planUuid: string;
+  /** Omit for the host that the project policy selects. */
+  hostId?: string;
+  action: PlanAction;
+  isEligible: (plan: PlanDetail, config: ActionConfig | undefined) => plan is PlanDetailResult;
+  eligibilityError: string;
+  /** True when a check needs the config of the selected host. */
+  needsConfig?: boolean;
+  /** Checks before `isEligible`. Throws an `HttpError` when the action is not possible. */
+  gate?: (config: ActionConfig | undefined, plan: PlanDetailResult) => void | Promise<void>;
+  beforeSpawn?: (plan: PlanDetailResult, db: Database) => void | Promise<void>;
+}
+
 /**
- * Start a `tim` command for a plan in the primary workspace, unless a session of the plan is active.
+ * Start a `tim` command for a plan on the server or on a runner host, unless the plan is busy.
  * Throws a SvelteKit `HttpError` with the reason when it cannot start.
  */
-export async function launchTimCommand(
-  commandName: string,
-  planUuid: string,
-  eligibilityCheck: (plan: PlanDetail) => plan is PlanDetailResult,
-  eligibilityError: string,
-  spawnProcess: (planId: number, cwd: string) => Promise<SpawnProcessResult>,
-  finishConfigOverride?: FinishConfig,
-  beforeSpawn?: (plan: PlanDetailResult, db: Database) => void | Promise<void>
-): Promise<LaunchResult> {
+export async function launchPlanAction(input: PlanLaunchInput): Promise<LaunchResult> {
+  const { planUuid } = input;
   const { db } = await getServerContext();
-  const plan = await getPlanDetail(db, planUuid, finishConfigOverride);
+  const row = getPlanByUuid(db, planUuid);
+  if (!row) error(404, 'Plan not found');
+  let plan: PlanDetailResult | undefined;
+  const identity = (): PlanIdentity => ({ planId: plan!.planId, planUuid: plan!.uuid });
 
-  if (!plan) {
-    error(404, 'Plan not found');
-  }
-
-  if (!eligibilityCheck(plan)) {
-    error(400, eligibilityError);
-  }
-
-  const activeSession = getSessionManager().hasActiveSessionForPlan(plan.uuid);
-  if (activeSession.active) {
-    console.info(
-      `[web-ui] Not starting tim ${commandName} for plan ${plan.planId}; session ${activeSession.connectionId ?? 'unknown'} is already running`
-    );
-    return {
-      status: 'already_running',
-      connectionId: activeSession.connectionId,
-    };
-  }
-
-  if (isPlanLaunching(plan.uuid)) {
-    console.info(
-      `[web-ui] Not starting tim ${commandName} for plan ${plan.planId}; launch is already in progress`
-    );
-    return {
-      status: 'already_running',
-    };
-  }
-
-  const primaryWorkspacePath = requireServerLaunchCwd(db, plan.projectId);
-
-  console.info(
-    `[web-ui] Starting tim ${commandName} for plan ${plan.planId} in ${primaryWorkspacePath}`
-  );
-  setLaunchLock(plan.uuid);
-
-  let result;
-  try {
-    await beforeSpawn?.(plan, db);
-    result = await spawnProcess(plan.planId, primaryWorkspacePath);
-  } catch (e) {
-    clearLaunchLock(plan.uuid);
-    throw e;
-  }
-
-  if (!result.success) {
-    console.error(
-      `[web-ui] tim ${commandName} for plan ${plan.planId} failed to start`,
-      result.error
-    );
-    clearLaunchLock(plan.uuid);
-    error(500, result.error);
-  }
-
-  // If the process already exited successfully (e.g. fast no-conflict rebase),
-  // clear the launch lock immediately since no session:update event will fire.
-  if (result.earlyExit) {
-    clearLaunchLock(plan.uuid);
-    console.info(
-      `[web-ui] tim ${commandName} for plan ${plan.planId} exited successfully during startup`
-    );
-  } else {
-    console.info(`[web-ui] tim ${commandName} for plan ${plan.planId} is running detached`);
-  }
-
-  return {
-    status: 'started',
-    planId: result.planId,
-  };
+  const result = await launchAction({
+    db,
+    commandName: input.commandName,
+    projectId: row.project_id,
+    hostId: input.hostId,
+    targets: () => ({ planUuids: [planUuid] }),
+    needsConfig: input.needsConfig,
+    checkEligibility: async (config) => {
+      const latest = await getPlanDetail(db, planUuid, config?.finish);
+      if (!latest) error(404, 'Plan not found');
+      await input.gate?.(config, latest);
+      if (!input.isEligible(latest, config)) error(400, input.eligibilityError);
+      plan = latest;
+    },
+    beforeSpawn: () => input.beforeSpawn?.(plan!, db),
+    buildSpec: (launch) => ({
+      kind: 'plan-action',
+      ...launch,
+      ...identity(),
+      action: input.action,
+    }),
+  });
+  return result.status === 'started' ? { ...result, planId: plan!.planId } : result;
 }
 
-export function launchGenerate(planUuid: string): Promise<LaunchResult> {
-  return launchTimCommand(
-    'generate',
+export function launchGenerate(planUuid: string, hostId?: string): Promise<LaunchResult> {
+  return launchPlanAction({
+    commandName: 'generate',
     planUuid,
-    isPlanEligibleForGenerate,
-    'Plan is not eligible for generate',
-    spawnGenerateProcess
-  );
+    hostId,
+    action: { type: 'generate' },
+    isEligible: isPlanEligibleForGenerate,
+    eligibilityError: 'Plan is not eligible for generate',
+  });
 }
 
-export function launchAgent(planUuid: string): Promise<LaunchResult> {
-  return launchTimCommand(
-    'agent',
+export function launchAgent(planUuid: string, hostId?: string): Promise<LaunchResult> {
+  return launchPlanAction({
+    commandName: 'agent',
     planUuid,
-    isPlanEligibleForAgent,
-    'Plan is not eligible for agent',
-    spawnAgentProcess
-  );
+    hostId,
+    action: { type: 'agent' },
+    isEligible: isPlanEligibleForAgent,
+    eligibilityError: 'Plan is not eligible for agent',
+  });
 }

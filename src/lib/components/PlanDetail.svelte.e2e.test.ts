@@ -12,6 +12,10 @@ import { convertAllReviewIssuesToTasks } from '#lib/remote/review_issue_actions.
 import { startGenerate, startMerge } from '#lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
   goto: vi.fn(),
@@ -314,7 +318,7 @@ describe('PlanDetail action selection', () => {
       await vi.waitFor(() => {
         expect(startMerge).toHaveBeenCalledWith({ planUuid: 'plan-1' });
       });
-      await expect.element(page.getByText('Merge started')).toBeInTheDocument();
+      await expect.element(page.getByText('Starting Merge…')).toBeInTheDocument();
     }
   );
 

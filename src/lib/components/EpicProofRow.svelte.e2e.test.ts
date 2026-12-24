@@ -6,7 +6,16 @@ import type { EpicReadyForProof } from '#lib/utils/epic_proof.js';
 
 const mocks = vi.hoisted(() => ({ startProof: vi.fn() }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProof: mocks.startProof }));
+// SvelteKit's client runtime also imports `afterNavigate`.
+vi.mock('$app/navigation', () => ({ refreshAll: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({ sessions: new Map(), onEvent: () => () => {} }),
+}));
 
 import EpicProofRow from './EpicProofRow.svelte';
 
@@ -37,7 +46,7 @@ describe('EpicProofRow', () => {
     await expect.element(page.getByText('2 PRs not approved')).toBeVisible();
 
     await button.click();
-    await expect.element(page.getByRole('status')).toHaveTextContent('Started');
+    await expect.element(page.getByRole('status')).toHaveTextContent('Starting Proof…');
     expect(mocks.startProof).toHaveBeenCalledWith({ planUuid: 'epic-uuid' });
   });
 

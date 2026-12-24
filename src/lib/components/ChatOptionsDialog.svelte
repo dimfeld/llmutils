@@ -36,6 +36,7 @@
     title = 'Start Chat Session',
     modelOnly = false,
     launch = undefined,
+    note = undefined,
   }: {
     open: boolean;
     options: ChatExecutorOption[];
@@ -61,6 +62,8 @@
      * PR, inbox, correct) do not set this and always start on the server.
      */
     launch?: ChatLaunchChoices;
+    /** A line about the chat, for example the host that the page selected for it. */
+    note?: string;
   } = $props();
 
   let hasProject = $derived(launch?.hasProject ?? false);
@@ -385,6 +388,9 @@
       <div class="flex min-w-0 flex-1 flex-col gap-3">
         {#if launch}
           {@render launchControls(launch)}
+        {/if}
+        {#if note}
+          <p class="text-sm text-muted-foreground">{note}</p>
         {/if}
         {#if !modelOnly}
           <Input

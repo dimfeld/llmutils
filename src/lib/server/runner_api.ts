@@ -19,6 +19,7 @@ import { listProjects, type Project } from '$tim/db/project.js';
 import { isSqliteBusyError } from '$tim/db/sqlite_retry.js';
 import {
   draftPreparationRequestSchema,
+  draftReviewResultRequestSchema,
   PLAN_API_VERSION,
   planManifestRequestSchema,
   planSnapshotsRequestSchema,
@@ -62,6 +63,7 @@ import { getBearerToken } from '../../webhooks/security.js';
 import { evaluateFacts, writeProjectOnHost } from './project_host_create.js';
 import { checkDirectory, ProjectHostSetupError } from './project_host_setup.js';
 import { parseRequest, RunnerApiError } from './runner_api_error.js';
+import { writeDraftReviewResult } from './draft_review_result.js';
 import { ARTIFACT_METHODS, handleArtifactRequest } from './runner_artifact_api.js';
 import type { RunnerHub } from './runner_hub.js';
 import {
@@ -148,6 +150,7 @@ const actions = new Map<string, RunnerApiAction>([
   ['plan-pr-links', definePlanAction(planPrLinksRequestSchema, writePlanPrLinks)],
   ['pr-state', definePlanAction(prStateRequestSchema, getPrState)],
   ['pr-fix-items-write', definePlanAction(prFixItemsWriteRequestSchema, writePrFixItems)],
+  ['draft-review-result', definePlanAction(draftReviewResultRequestSchema, writeDraftReviewResult)],
   [
     'draft-preparation',
     definePlanAction(draftPreparationRequestSchema, requestRemoteDraftPreparation),

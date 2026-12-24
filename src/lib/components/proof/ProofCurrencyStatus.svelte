@@ -4,6 +4,9 @@
   import { getProofStatus } from '#lib/remote/proof_currency.remote.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ProofResultSummary } from '$tim/proof/summary.js';
+  import { useActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from '../ActionHostControl.svelte';
+  import LaunchStatus from '../LaunchStatus.svelte';
   import ProofSummaryLine from './ProofSummaryLine.svelte';
 
   let {
@@ -28,6 +31,11 @@
     canRunProof?: boolean;
   } = $props();
 
+  const { host, launch, owned } = useActionPage(() => ({
+    projectId: Number(projectId),
+    planUuid,
+  }));
+
   // The page summary has no manual checks and no currency. The query adds them.
   let statusQuery = $derived(getProofStatus({ planUuid, prUrl }));
   let shownSummary = $derived<ProofResultSummary>(statusQuery.current ?? summary);
@@ -37,23 +45,11 @@
   );
 
   let starting = $state(false);
-  let message = $state<{ text: string; error: boolean; connectionId?: string } | null>(null);
 
   async function runAgain(): Promise<void> {
     starting = true;
-    message = null;
     try {
-      const result = await startProof({ planUuid });
-      message =
-        result.status === 'already_running'
-          ? {
-              text: 'A session is already running for this plan.',
-              error: false,
-              connectionId: result.connectionId,
-            }
-          : { text: 'Proof started.', error: false };
-    } catch (err) {
-      message = { text: extractRemoteErrorMessage(err), error: true };
+      await launch.run('Proof', () => startProof({ planUuid, ...host.request }));
     } finally {
       starting = false;
     }
@@ -67,28 +63,15 @@
       <Button
         variant="outline"
         size="xs"
-        disabled={starting}
+        disabled={starting || launch.blocked || host.configBlocker !== null}
         onclick={() => void runAgain()}
-        title={currency?.reason}
+        title={host.configBlocker ?? currency?.reason}
       >
         {starting ? 'Starting proof…' : 'Run proof again'}
       </Button>
-      {#if message}
-        <span
-          class={[
-            'text-xs',
-            message.error ? 'text-red-700 dark:text-red-300' : 'text-muted-foreground',
-          ]}
-          role={message.error ? 'alert' : 'status'}
-        >
-          {message.text}
-          {#if message.connectionId}
-            <a
-              class="text-blue-600 hover:underline dark:text-blue-400"
-              href="/projects/{projectId}/sessions/{message.connectionId}">View session</a
-            >
-          {/if}
-        </span>
+      {#if owned}
+        <ActionHostControl {host} compact />
+        <LaunchStatus {launch} {projectId} class="text-xs" />
       {/if}
     </div>
   {/if}

@@ -320,6 +320,15 @@ describe('tim db/job', () => {
       finishedAt: '2026-01-01T11:00:00.000Z',
     } as const;
 
+    test('keeps the ID of the launch that started the job', () => {
+      const launchRequestId = '33333333-3333-4333-8333-333333333333';
+      expect(storeRemoteJob(db, 'laptop', { ...RECORD, launchRequestId })?.job).toMatchObject({
+        launch_request_id: launchRequestId,
+      });
+      const localId = recordJobStart(db, { jobType: 'agent', launchRequestId });
+      expect(getJobById(db, localId)?.launch_request_id).toBe(launchRequestId);
+    });
+
     test('justEnded is true only for the first ended state', () => {
       expect(storeRemoteJob(db, 'laptop', RECORD)).toMatchObject({
         justEnded: false,

@@ -45,7 +45,12 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
+  refreshAll: vi.fn(),
   goto: mocks.goto,
   // SvelteKit's client runtime also imports this.
   afterNavigate: vi.fn(),
@@ -390,7 +395,7 @@ describe('inbox full page', () => {
     await expect.poll(() => mocks.startPrReviewGuide.mock.calls.length).toBe(1);
     expect(mocks.startPrReviewGuide).toHaveBeenCalledWith({ projectId: 7, prNumber: 42 });
     expect(mocks.markInboxItemsRead).toHaveBeenCalledWith({ ids: [11] });
-    await expect.element(page.getByText('Started', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Starting Review guide…')).toBeVisible();
   });
 
   test('pr_comment rows show a Fix PR button using startFixPrThreads by default', async () => {
@@ -681,7 +686,7 @@ describe('inbox full page', () => {
     await page.getByRole('button', { name: 'Retry' }).click();
 
     await expect.poll(() => mocks.startPrCiFix.mock.calls.length).toBe(2);
-    await expect.element(page.getByText('Started', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Starting CI fix…')).toBeVisible();
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
   });
 

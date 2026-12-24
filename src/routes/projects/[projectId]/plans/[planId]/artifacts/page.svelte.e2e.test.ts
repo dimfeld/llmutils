@@ -10,6 +10,10 @@ const navigation = vi.hoisted(() => ({
   callback: undefined as ((navigation: Navigation) => void) | undefined,
 }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   afterNavigate: (callback: (navigation: Navigation) => void) => {
     navigation.callback = callback;
@@ -17,6 +21,9 @@ vi.mock('$app/navigation', () => ({
   refreshAll: vi.fn(),
 }));
 vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startProofFix: vi.fn() }));
+vi.mock('#lib/stores/session_state.svelte.js', () => ({
+  useSessionManager: () => ({ sessions: new Map(), onEvent: () => () => {} }),
+}));
 vi.mock('#lib/remote/proof_manual_checks.remote.js', () => ({
   addProofManualCheck: vi.fn(),
   removeProofManualCheck: vi.fn(),

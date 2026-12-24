@@ -217,6 +217,14 @@ Implementation strategy:
 - **jj mode** adds a git remote pointing to the destination workspace and uses `jj git push --bookmark`.
 - When an origin-backed round trip refreshes the primary workspace in **jj mode**, tim fetches and tracks the bookmark there without running `jj new`, so the primary workspace's working copy does not move to a fresh change.
 
+## Work on More Than One Host
+
+A project can run on the server and on [runner hosts](runner.md#plan-and-pr-actions). Each host has its own primary checkout and its own workspaces. Workspaces and their locks are local data of a host.
+
+- Code moves between hosts only through `origin`. A run pushes its branch at the end, and a later run on a different host fetches that branch.
+- Work that is not published stays on its host. This includes uncommitted changes, and commits of a run whose push failed. The command shows the push error. To continue on a different host, first push the branch from the host that has it.
+- A locked workspace on one host blocks a launch of the same plan on each other host.
+
 ## Related Commands
 
 - `tim workspace add` - create a new workspace (or reuse an existing one with `--reuse`)

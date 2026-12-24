@@ -63,6 +63,34 @@ describe('RunnerLaunchHandler', () => {
     expect(sent).toEqual([{ type: 'launch_result', requestId: chatId, ok: true, cwd: tempDir }]);
   });
 
+  test('sends a recent result again after a new welcome', async () => {
+    let connected = false;
+    handler = new RunnerLaunchHandler({
+      db,
+      send: (message) => {
+        if (connected) sent.push(message);
+        return connected;
+      },
+      spawn,
+      now: () => now,
+    });
+    await handler.handleLaunchRequest({
+      type: 'launch_request',
+      requestId: chatId,
+      launch: directorySpec(),
+    });
+    expect(sent).toEqual([]);
+
+    connected = true;
+    handler.handleWelcome();
+    expect(sent).toEqual([{ type: 'launch_result', requestId: chatId, ok: true, cwd: tempDir }]);
+    expect(spawn).toHaveBeenCalledTimes(1);
+
+    now += LAUNCH_DEDUP_WINDOW_MS + 1;
+    handler.handleWelcome();
+    expect(sent).toHaveLength(1);
+  });
+
   test('sends the startup error when the process fails', async () => {
     spawn.mockResolvedValueOnce({ success: false, error: 'executor not found' });
     await handler.handleLaunchRequest({
@@ -173,7 +201,9 @@ describe('RunnerLaunchHandler', () => {
       chatId,
       '--no-terminal-input',
     ]);
-    expect(options.envOverrides).toBeUndefined();
+    expect(options.envOverrides).toEqual({
+      TIM_LAUNCH_REQUEST_ID: '22222222-2222-4222-8222-222222222222',
+    });
   });
 
   test('sends a clear error when the directory does not exist', async () => {

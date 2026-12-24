@@ -17,9 +17,8 @@ import { getGitHubUsername } from '$common/github/user.js';
 import { normalizeGitHubUsername } from '$common/github/username.js';
 import { getServerContext } from '#lib/server/init.js';
 import { getProjectIdsForPrUrls } from '#lib/server/pr_event_utils.js';
-import { spawnPrRebaseForPrProcess } from '#lib/server/plan_actions.js';
 import { autoEnrollReadyPrs, updatePrShepherdNotifications } from '#lib/server/pr_shepherd.js';
-import { launchPrTimCommand, type PrTimCommandLaunchResult } from '#lib/server/pr_tim_launch.js';
+import { launchPrAction, type PrTimCommandLaunchResult } from '#lib/server/pr_tim_launch.js';
 import {
   projectSupportsManualDraftPreparation,
   retryDraftPreparation,
@@ -125,8 +124,12 @@ export type UpdateShepherdedPrBranchResult =
   | (PrTimCommandLaunchResult & { stackRebase: true });
 
 export const updateShepherdedPrBranch = command(
-  prTargetSchema.extend({ method: z.enum(['rebase', 'merge']) }),
-  async ({ projectId, prNumber, method }): Promise<UpdateShepherdedPrBranchResult> => {
+  prTargetSchema.extend({
+    method: z.enum(['rebase', 'merge']),
+    /** The host for `tim pr rebase`, when the PR has a stack above it. */
+    hostId: z.string().min(1).optional(),
+  }),
+  async ({ projectId, prNumber, method, hostId }): Promise<UpdateShepherdedPrBranchResult> => {
     const { db } = await getServerContext();
     const pr = await loadOwnOpenPr(projectId, prNumber);
     if (!resolveGitHubToken()) {
@@ -139,12 +142,13 @@ export const updateShepherdedPrBranch = command(
       method === 'rebase' &&
       getStackedBranchesAbovePr(findOpenStackForPr(db, pr.status), prNumber).length > 0
     ) {
-      const result = await launchPrTimCommand(
-        'pr-rebase',
+      const result = await launchPrAction({
+        commandName: 'pr-rebase',
         projectId,
         prNumber,
-        spawnPrRebaseForPrProcess
-      );
+        hostId,
+        action: () => ({ type: 'rebase' }),
+      });
       return { ...result, stackRebase: true };
     }
 
@@ -239,7 +243,7 @@ export const prepareDraftPr = command(
     if (!(await projectSupportsManualDraftPreparation(db, projectId))) {
       error(
         400,
-        'Preparation requires a primary workspace and a workflow that supports draft PRs.'
+        'Preparation requires a host with the project and a workflow that supports draft PRs.'
       );
     }
     try {

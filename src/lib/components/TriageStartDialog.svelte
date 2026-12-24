@@ -2,6 +2,8 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import Loader2Icon from '@lucide/svelte/icons/loader-2';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
   import { getTriageItemDetail, prepareTriageItemWork } from '#lib/remote/triage_bot.remote.js';
   import { startAgent, startGenerate } from '#lib/remote/plan_actions.remote.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
@@ -19,6 +21,9 @@
     onclose: () => void;
     onstarted: (planUuid: string) => void;
   } = $props();
+
+  // The plan does not exist until the start, so the host state is that of the project.
+  const { host, launch } = createActionPage(() => (item ? { projectId } : null));
 
   let detail = $state.raw<TriageItemDetail | null>(null);
   let loading = $state(false);
@@ -84,10 +89,14 @@
         additionalContext: additionalContext.trim() || undefined,
         simple: mode === 'simple',
       });
-      if (prepared.nextStep === 'generate') {
-        await startGenerate({ planUuid: prepared.planUuid });
-      } else {
-        await startAgent({ planUuid: prepared.planUuid });
+      const args = { planUuid: prepared.planUuid, ...host.request };
+      const result =
+        prepared.nextStep === 'generate'
+          ? await launch.run('Generate', () => startGenerate(args))
+          : await launch.run('Agent', () => startAgent(args));
+      if (!result || result.status === 'unknown') {
+        startError = launch.errorMessage;
+        return;
       }
       onstarted(prepared.planUuid);
     } catch (err) {
@@ -184,6 +193,8 @@
         </label>
       </fieldset>
 
+      <ActionHostControl {host} />
+
       {#if startError}
         <p class="text-sm text-red-700 dark:text-red-400">{startError}</p>
       {/if}
@@ -200,7 +211,7 @@
         <button
           type="button"
           class="flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
-          disabled={starting || !title.trim()}
+          disabled={starting || !title.trim() || host.problem !== null}
           onclick={handleStart}
         >
           {#if starting}<Loader2Icon class="size-4 animate-spin" />{/if}

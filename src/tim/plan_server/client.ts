@@ -34,6 +34,8 @@ import {
   prFixItemsWriteResponseSchema,
   prStateResponseSchema,
   draftPreparationResponseSchema,
+  draftReviewResultResponseSchema,
+  type DraftReviewResult,
   type DraftPreparationRequest,
   type DraftPreparationResponse,
   reservePlanIdsResponseSchema,
@@ -118,6 +120,24 @@ const DEFAULT_WRITE_RETRY: PlanServerWriteRetry = {
   retryDelaysMs: [500, 1000, 2000, 4000, 5000],
 };
 
+/**
+ * The total retry time of a plan write. A command cannot continue without it, and the server can be
+ * away for some minutes, for example while a laptop sleeps.
+ */
+const PLAN_WRITE_TOTAL_MS = 5 * 60_000;
+
+/** The time source of the retries. A test can replace it with a simulated clock. */
+export interface PlanServerClock {
+  now: () => number;
+  /** Rejects when the signal aborts. */
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+const SYSTEM_CLOCK: PlanServerClock = {
+  now: () => Date.now(),
+  sleep: (ms, signal) => sleep(ms, undefined, { signal }),
+};
+
 export interface ResultWriteOptions {
   /** Stops the request and the waits. The error is then not a `PlanServerUnavailableError`. */
   signal?: AbortSignal;
@@ -146,6 +166,7 @@ export interface PlanServerClientOptions {
   writeRetry?: Partial<PlanServerWriteRetry>;
   /** Replaces values of the default retry of artifact files, for example in tests. */
   transferRetry?: Partial<PlanServerTransferRetry>;
+  clock?: PlanServerClock;
 }
 
 interface Answer<T> {
@@ -196,6 +217,11 @@ export interface PlanServerClient {
   requestDraftPreparation: (
     request: Omit<DraftPreparationRequest, 'apiVersion'>
   ) => Promise<DraftPreparationResponse>;
+  /**
+   * Sends the result of a draft review, so that the server posts it. A repeated request posts
+   * nothing again.
+   */
+  sendDraftReviewResult: (result: DraftReviewResult, options?: ResultWriteOptions) => Promise<void>;
   /**
    * Sends one batch of operations, and tries again when the server is not available. Each attempt
    * sends the same operation UUIDs, so the server applies the batch only one time.
@@ -309,12 +335,13 @@ async function withRetry<T>(
     retryDelaysMs,
     signal,
   }: { totalMs?: number; retryDelaysMs: number[]; signal?: AbortSignal },
+  clock: PlanServerClock,
   onError: (err: unknown) => void = () => undefined
 ): Promise<Answer<T>> {
-  const deadline = Date.now() + totalMs;
+  const deadline = clock.now() + totalMs;
   for (let attempts = 1; ; attempts += 1) {
     try {
-      return { data: await attempt(deadline - Date.now()), attempts };
+      return { data: await attempt(deadline - clock.now()), attempts };
     } catch (err) {
       onError(err);
       const delayMs =
@@ -322,11 +349,11 @@ async function withRetry<T>(
       if (
         !(err instanceof PlanServerUnavailableError) ||
         delayMs === undefined ||
-        Date.now() + delayMs >= deadline
+        clock.now() + delayMs >= deadline
       ) {
         throw err;
       }
-      await sleep(delayMs, undefined, { signal });
+      await clock.sleep(delayMs, signal);
     }
   }
 }
@@ -339,6 +366,9 @@ export function createPlanServerClient(
   const serverUrl = runnerServerHttpUrl(runner.serverUrl);
   const writeRetry = { ...DEFAULT_WRITE_RETRY, ...options.writeRetry };
   const transferRetry = { ...DEFAULT_TRANSFER_RETRY, ...options.transferRetry };
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  /** For the writes of plan data only. */
+  const planWriteRetry = { totalMs: PLAN_WRITE_TOTAL_MS, ...options.writeRetry };
 
   async function postOnce<T>(
     action: string,
@@ -413,6 +443,7 @@ export function createPlanServerClient(
             signal,
           }),
         { totalMs, retryDelaysMs, signal },
+        clock,
         (err) => {
           // Status 200 with an unexpected answer: the server did the request.
           mayHaveBeenSaved ||=
@@ -585,12 +616,23 @@ export function createPlanServerClient(
           { retry: { totalMs: 90_000, timeoutMs: 60_000, ...options.writeRetry } }
         )
       ).data,
+    sendDraftReviewResult: async (result, options) => {
+      await postWrite(
+        'draft-review-result',
+        () => result,
+        draftReviewResultResponseSchema,
+        undefined,
+        // The server waits for GitHub.
+        { ...options, retry: { timeoutMs: 90_000, ...options?.retry } }
+      );
+    },
     writePlans: async (request) => {
       const { data, attempts } = await postWrite(
         'plan-write',
         () => request,
         planWriteResponseSchema,
-        describeWriteFailure
+        describeWriteFailure,
+        { retry: planWriteRetry }
       );
       return { response: data, attempts };
     },
@@ -600,7 +642,8 @@ export function createPlanServerClient(
           'reserve-plan-ids',
           () => request,
           reservePlanIdsResponseSchema,
-          describeReservationFailure
+          describeReservationFailure,
+          { retry: planWriteRetry }
         )
       ).data,
     writeResult: async (record, options) => {
@@ -630,9 +673,9 @@ export function createPlanServerClient(
         )
       ).data.issue,
     uploadArtifact: async (upload) => {
-      await withRetry(() => uploadOnce(upload), transferRetry);
+      await withRetry(() => uploadOnce(upload), transferRetry, clock);
     },
     downloadArtifact: async (artifact) =>
-      (await withRetry(() => downloadOnce(artifact), transferRetry)).data,
+      (await withRetry(() => downloadOnce(artifact), transferRetry, clock)).data,
   };
 }

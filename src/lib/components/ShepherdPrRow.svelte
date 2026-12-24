@@ -1,5 +1,8 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import CopyButton from './CopyButton.svelte';
   import ExecutorChoiceDropdown from './ExecutorChoiceDropdown.svelte';
@@ -90,6 +93,27 @@
     )
   );
 
+  /** The row shows an action that starts a process on a host. */
+  let hasHostActions = $derived(
+    shepherded &&
+      (
+        [
+          'conflicts',
+          'ci_failed',
+          'unresolved_threads',
+          'changes_requested',
+          'behind_base',
+        ] as const
+      ).some((kind) => attentionKinds.has(kind))
+  );
+  const actionPage = createActionPage(() =>
+    hasHostActions ? { projectId: pr.projectId, prNumber: pr.status.pr_number } : null
+  );
+  const { host } = actionPage;
+  const launchState = actionPage.launch;
+  let launchBlocked = $derived(host.problem !== null || launchState.blocked);
+  let fixExecutorOptions = $derived(host.config?.prFixExecutors ?? prFixExecutorOptions);
+
   let starting = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
   let launched = $state<Record<LaunchAction, boolean>>({ fix: false, ci: false, rebase: false });
   let updatingBranch = $state<'rebase' | 'merge' | null>(null);
@@ -164,7 +188,8 @@
 
   async function launch(
     action: LaunchAction,
-    start: () => Promise<{ status: 'started' | 'already_running' }>
+    label: string,
+    start: () => Promise<{ status: 'started' | 'already_running' | 'unknown' }>
   ): Promise<void> {
     if (starting[action] || launched[action]) {
       return;
@@ -172,37 +197,38 @@
     actionError = null;
     starting[action] = true;
     try {
-      const result = await start();
+      // The launch status of the row shows an error or an unknown result.
+      const result = await launchState.run(label, start);
+      if (!result || result.status === 'unknown') return;
       const state = getFixStartResultState(result.status, 'pr');
       launched[action] = state.fixLaunched;
       actionError = state.message;
-    } catch (err) {
-      actionError = extractRemoteErrorMessage(err);
     } finally {
       starting[action] = false;
     }
   }
 
   function handleFixReviews(option: ChatExecutorOption): void {
-    void launch('fix', () =>
+    void launch('fix', 'Fix', () =>
       startFixPrThreads({
         projectId: pr.projectId,
         prNumber: pr.status.pr_number,
         executor: option.executor,
         model: option.model,
+        ...host.request,
       })
     );
   }
 
   function handleFixCi(): void {
-    void launch('ci', () =>
-      startPrCiFix({ projectId: pr.projectId, prNumber: pr.status.pr_number })
+    void launch('ci', 'CI fix', () =>
+      startPrCiFix({ projectId: pr.projectId, prNumber: pr.status.pr_number, ...host.request })
     );
   }
 
   function handleFixConflicts(): void {
-    void launch('rebase', () =>
-      startPrRebase({ projectId: pr.projectId, prNumber: pr.status.pr_number })
+    void launch('rebase', 'Conflict fix', () =>
+      startPrRebase({ projectId: pr.projectId, prNumber: pr.status.pr_number, ...host.request })
     );
   }
 
@@ -213,12 +239,17 @@
     actionError = null;
     updatingBranch = method;
     try {
-      const result = await updateShepherdedPrBranch({
-        projectId: pr.projectId,
-        prNumber: pr.status.pr_number,
-        method,
-      });
-      if (result.status !== 'updated') {
+      const request = () =>
+        updateShepherdedPrBranch({
+          projectId: pr.projectId,
+          prNumber: pr.status.pr_number,
+          method,
+          ...(method === 'rebase' ? host.request : {}),
+        });
+      // Only a rebase of a stack starts a process on a host. GitHub does the merge.
+      const result =
+        method === 'rebase' ? await launchState.run('Stack rebase', request) : await request();
+      if (result && result.status !== 'updated' && result.status !== 'unknown') {
         // The PR has stacked PRs, so the server started a rebase session for the whole stack.
         const state = getFixStartResultState(result.status, 'pr');
         launched.rebase = state.fixLaunched;
@@ -514,6 +545,10 @@
     </div>
   {/each}
 
+  {#if shepherded && preparation?.note}
+    <p class="pl-1 text-xs break-words text-muted-foreground">{preparation.note}</p>
+  {/if}
+
   {#if shepherded && preparation?.error}
     <p class="pl-1 text-xs break-words text-red-700 dark:text-red-400">{preparation.error}</p>
   {/if}
@@ -553,7 +588,7 @@
           <button
             type="button"
             class={redAction}
-            disabled={rebaseButton.disabled}
+            disabled={rebaseButton.disabled || launchBlocked}
             onclick={handleFixConflicts}
           >
             {rebaseButton.label}
@@ -572,7 +607,7 @@
           <button
             type="button"
             class={redAction}
-            disabled={ciButton.disabled}
+            disabled={ciButton.disabled || launchBlocked}
             onclick={handleFixCi}
           >
             {ciButton.label}
@@ -606,8 +641,8 @@
         {:else}
           <ExecutorChoiceDropdown
             label={fixButton.label === 'Fix Unresolved' ? 'Fix Review Comments' : fixButton.label}
-            options={prFixExecutorOptions}
-            disabled={fixButton.disabled}
+            options={fixExecutorOptions}
+            disabled={fixButton.disabled || launchBlocked}
             onselect={handleFixReviews}
             buttonClass={amberAction}
             ariaLabel="Fix the unresolved review comments"
@@ -627,8 +662,8 @@
             label={fixButton.label === 'Fix Unresolved'
               ? 'Address Requested Changes'
               : fixButton.label}
-            options={prFixExecutorOptions}
-            disabled={fixButton.disabled}
+            options={fixExecutorOptions}
+            disabled={fixButton.disabled || launchBlocked}
             onselect={handleFixReviews}
             buttonClass={amberAction}
             ariaLabel="Start a session to address the requested changes"
@@ -650,7 +685,7 @@
           <button
             type="button"
             class={neutralAction}
-            disabled={updatingBranch !== null || rebaseButton.disabled}
+            disabled={updatingBranch !== null || rebaseButton.disabled || launchBlocked}
             onclick={() => handleUpdateBranch('rebase')}
             title="Rebase this PR and the PRs stacked on top of it on the base branch. This starts new CI runs."
           >
@@ -724,6 +759,11 @@
     {/if}
     <IssueLinkButtons links={issueLinks} class={neutralAction} />
   </div>
+
+  {#if hasHostActions}
+    <ActionHostControl {host} compact class="pl-1" />
+    <LaunchStatus launch={launchState} projectId={projectIdParam} class="pl-1 text-xs" />
+  {/if}
 
   {#if actionError}
     <p class="pl-1 text-xs text-red-700 dark:text-red-400">{actionError}</p>

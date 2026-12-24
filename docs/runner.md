@@ -2,7 +2,7 @@
 
 A remote machine can connect to the tim web server as a **host**. The machine runs `tim runner`. The runner opens one outbound WebSocket to the server and keeps it open. The remote machine needs no open port.
 
-The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats on a connected host (see [Launch](#launch)) and set up projects there (see [Project setup](#project-setup)). From the runner machine, the `tim` CLI can add project locations and create projects on the server (see [Runner HTTP API and CLI](#runner-http-api-and-cli)). The `tim` commands on that machine also use the plan data of the server (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
+The Hosts page shows the state of each host and the projects and workspaces that it reports. The runner also relays the tim sessions of its machine to the server, so that they show in the web interface and accept the same controls as local sessions (see [Session relay](#session-relay)). The server can also start chats and plan and PR actions on a connected host (see [Launch](#launch) and [Plan and PR actions](#plan-and-pr-actions)) and set up projects there (see [Project setup](#project-setup)). From the runner machine, the `tim` CLI can add project locations and create projects on the server (see [Runner HTTP API and CLI](#runner-http-api-and-cli)). The `tim` commands on that machine also use the plan data of the server (see [Plan data on a remote host](#plan-data-on-a-remote-host)).
 
 ## Overview
 
@@ -195,19 +195,29 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup), and those for scheduled tasks are in [Scheduled task runs](#scheduled-task-runs) and [Result commands](#result-commands). The protocol version stays 1.
 
-| Message            | Direction        | Content                                                                                                                                          |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `session_open`     | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
-| `session_frame`    | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
-| `session_closed`   | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
-| `session_sync`     | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
-| `image_response`   | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
-| `launch_result`    | runner to server | `requestId`, `ok`, `earlyExit`, `cwd` (the resolved directory that the host used), or `error`.                                                   |
-| `directory_list`   | runner to server | `requestId`, `ok`, and `path` (the resolved parent directory) and `entries`, or `error`.                                                         |
-| `session_command`  | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
-| `image_request`    | server to runner | `requestId`, `imageId`.                                                                                                                          |
-| `launch_request`   | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
-| `list_directories` | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
+| Message             | Direction        | Content                                                                                                                                          |
+| ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_open`      | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
+| `session_frame`     | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
+| `session_closed`    | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
+| `session_sync`      | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
+| `action_config`     | runner to server | `requestId`, `ok`, and `config` or `error` (see [Host settings of actions](#host-settings-of-actions)).                                          |
+| `image_response`    | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
+| `launch_result`     | runner to server | `requestId`, `ok`, `earlyExit`, `cwd` (the resolved directory that the host used), or `error`.                                                   |
+| `directory_list`    | runner to server | `requestId`, `ok`, and `path` (the resolved parent directory) and `entries`, or `error`.                                                         |
+| `session_command`   | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
+| `image_request`     | server to runner | `requestId`, `imageId`.                                                                                                                          |
+| `launch_request`    | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
+| `list_directories`  | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
+| `get_action_config` | server to runner | `requestId`, `repositoryId`, `target` (`path` and `projectKind`).                                                                                |
+
+A runner sends its capabilities in `hello`. The protocol version stays 1. The server does not send a request that needs a capability that the runner does not have. It shows "Update tim on host X" instead.
+
+| Capability       | Meaning                                                                                                    |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `launch-actions` | The runner can start `plan-action` and `pr-action` launch specs.                                           |
+| `action-config`  | The runner answers `get_action_config`.                                                                    |
+| `draft-review`   | The runner can run `tim pr draft-review` and can read the `execution` field of a draft preparation answer. |
 
 The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, `notification_subscribers_changed`, `session_tools_granted`, and `session_tool_response`. The runner ignores other commands and logs a warning.
 
@@ -237,7 +247,9 @@ A connection that a newer connection of the same host replaces (close code 4003)
 
 ### Replay on reconnect
 
-After each `welcome`, the runner sends `session_sync` with the sessions that it tracks. Then it closes and opens again its connection to each session (`reconnectAll()`). Each session then sends its full history (`replay_start`, the history, `replay_end`). The runner keeps the messages of each session until `replay_end`, then sends `session_open` and the messages. The server removes the earlier transcript and the PTY output cache on `session_open`. Thus the transcript has all output, also the output from the offline time, and no message shows two times.
+After each `welcome`, the runner sends `session_sync` with the sessions that it tracks. Then it closes and opens again its connection to each session (`reconnectAll()`). Each session then sends its full history (`replay_start`, the history, `replay_end`). The runner keeps the messages of each session until `replay_end`, then sends `session_open` and the messages. The server removes the earlier transcript and the PTY output cache on `session_open`. Thus the transcript of a session that still runs has all output, also the output from the offline time, and no message shows two times.
+
+**Limit.** The runner keeps no transcripts. When a session ends while the server link is down, its output from the offline time does not reach the server. The job, the plan changes, and the results of the run still arrive, because they use HTTP.
 
 ### Backpressure
 
@@ -251,22 +263,22 @@ An image that a remote session shows is in the image cache of the remote machine
 
 ### Server features for remote sessions
 
-- The **Run Agent** button is hidden for remote sessions. It would start the plan on the server machine.
-- The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again on the server while it runs on another host. The scheduler itself starts plans only on the server, and it follows the host policy (see [Server-only launches](#server-only-launches)).
+- The plan actions of the session page, for example **Run Agent**, are also available for remote sessions. They start on the [host choice of the page](web-interface.md#host-choice-for-actions), by default the host of the project policy, which can be a different host from the host of the session.
+- The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again while it runs on any host. See [Background work](#background-work).
 - The session list and the session detail show a host badge for remote sessions only.
 
 ## Launch
 
-The server can start a chat or a [scheduled task run](#scheduled-task-runs) on a connected runner host. The web interface starts chats from the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
+The server can start a chat, a [plan or PR action](#plan-and-pr-actions), or a [scheduled task run](#scheduled-task-runs) on a connected runner host. The web interface starts chats from the **New Chat** dialog (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Two chat targets are available:
 
 - A **project chat** in the location of the project on the selected host. The server sends the repository ID, the path on the selected host, and the project kind. When `path` is present, the runner checks that it is an absolute existing directory and uses it without looking up the project in its local DB. A repository project is a trunk chat (`--trunk`). A `directory` project runs in its project directory without `--trunk` or workspace flags. Older servers can omit `path` and `projectKind`; then the runner uses the old local DB lookup.
 - A **directory chat**: a chat without a project in a directory on the host. The path must be absolute. The runner expands a leading `~`. The directory must exist. This runs `tim chat --project-chat-id <id>` without `--trunk` or `--branch`, so there is no workspace setup. The session info has `chatKind: 'directory'`, and the session is named "Chat" (not "Trunk Chat"). The session has no project and shows under its path in the "all projects" session list. Exception: when the directory is inside a Git repository, the session gets the remote and project of that repository.
 
-Only project chats (from the **New Chat** dialog, from the Triage tab, and from the `chat` proposal of a scheduled task) and scheduled task runs can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). All other launches start only on the server. Most of them refuse or skip a project whose policy names a different host (see [Server-only launches](#server-only-launches)).
+Project chats (from the **New Chat** dialog, from the Triage tab, and from the `chat` proposal of a scheduled task), the plan and PR actions of the web interface, automatic plan execution, draft preparation, and scheduled task runs can start on a runner host (see [Project locations and host policy](#project-locations-and-host-policy)). The other launches start only on the server (see [Server-only launches](#server-only-launches)).
 
 ### Project locations and host policy
 
-The `hostPolicy` project setting controls where the chats and the scheduled task runs of a project run (see [database.md](database.md#project-host-locations) for the stored value):
+The `hostPolicy` project setting controls where the launches of a project run (see [database.md](database.md#project-host-locations) for the stored value):
 
 - `any` (the default): a launch without a host choice uses the server.
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
@@ -282,12 +294,61 @@ When a runner reports a primary workspace for a remote-based repository ID that 
 
 A runner can start a project that its local database does not know, because the launch contains the path and the project kind. The runner passes the repository ID of the server project to the process of the chat or the scheduled task run in `TIM_PROJECT_REPOSITORY_ID`. This links the session to the server project, also for a `local__` project. The process also registers its trunk workspace under this ID, so the runner's database can get a project row with the `local__` ID of the server. The process removes the variable from its environment at startup, so that child `tim` processes do not inherit it.
 
+### Plan and PR actions
+
+The plan and PR buttons of the web interface start their command on the server or on a runner host. All of them use `launchAction()` (`src/lib/server/action_launch.ts`):
+
+| Target | Actions                                                                                                                                                                                                             |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan   | Generate, Run Agent, Run Children (`agent-multi`), Chat, Review, Autoreview, Review Guide, Proof, Proof Fix, Shell, Rebase, Merge, Update Docs, Create PR, Split PR, Upload Artifacts, Fix PR comments, and Fix CI. |
+| PR     | Chat, Fix, Fix CI, Decide, Rebase, Shell, Autoreview, and Review Guide.                                                                                                                                             |
+
+The host choice comes from the page (see [web-interface.md](web-interface.md#host-choice-for-actions)) or from the host policy. There is no fallback to a different host.
+
+**Code between hosts.** Each host has its own checkout and workspaces. Code moves only through `origin`. Work that a host did not push stays on that host. When a push fails, the command fails, shows the error, and keeps the changes in the workspace. See [multi-workspace-workflow.md](multi-workspace-workflow.md#work-on-more-than-one-host).
+
+#### Host settings of actions
+
+Some actions depend on the configuration of the project, for example the proof instructions or the chat executors. For a runner host, the server sends `get_action_config`. The runner reads the config of the project directory and answers with these fields only (`actionConfigSchema` in `src/tim/launch/action_config.ts`): `proofConfigured`, `mediaUploadConfigured`, `developmentWorkflow`, `finish` (`updateDocsMode`, `applyLessons`), `chatExecutors`, `prFixExecutors`, `chatPrompts`, and `reviewGuideComments`.
+
+The object is built field by field, and the schema refuses other fields. Thus tokens, keys, and other config values do not leave the host. When the runner cannot read the config, it sends a general error and writes the detail only to its own log, because a config error can quote config values.
+
+The server waits up to 10 seconds and uses an answer again for 30 seconds. A new connection of the host removes the stored answers.
+
+#### Launch ID and reservations
+
+Each launch has a new ID. The process gets it in `TIM_LAUNCH_REQUEST_ID` and reports it in its session info and its job record.
+
+Before the start, the server reserves the plan or PR (`src/lib/server/launch_lock.ts`). A plan and its linked PR block each other. A second launch of the same work, on any host, returns `already_running`. A running session and a locked workspace also block a launch. The runner reports the active plan of each locked workspace (`activePlan` in the report), and the server asks an online host for a new report before it decides.
+
+| State      | Meaning                                                                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `starting` | The request is open, or the host confirmed the start and no session registered yet. After a confirmed start without any sign of the run, it ends after 2 minutes. |
+| `running`  | A session of the launch runs.                                                                                                                                     |
+| `unknown`  | The host did not answer, or it was removed. The process can run. This state does not end with time.                                                               |
+
+A reservation ends when the start failed, when the session of the launch names the plan or PR (the session then blocks a second launch) or ends, or when all jobs of the launch ended. An `agent-multi` launch keeps its reservation until its session ends. The reservations of runner hosts are stored in the database. After a restart of the server, they are `unknown`.
+
+An `unknown` launch ends by a late result, a session, or a job of the launch. The runner sends its recent launch results again after each reconnect. The user can also clear it on the plan or PR page. Do this only after you made sure that the process does not run on the host. A clear starts nothing.
+
+#### Background work
+
+**Automatic plan execution** starts `tim agent` on the host of the project policy. The runner needs the `launch-actions` capability. When the host is offline or cannot be used, the plans stay queued. The scheduler follows each run by the job with its launch ID. A run of a runner host keeps its slot while the host is offline. A plan goes to `needs_attention` only after a confirmed start failure, or when its run ended and the plan is still `queued` or `in_progress`.
+
+**Draft preparation** runs each step (review, fix, and proof) on the host of the agent run while the policy permits it and the host has the project. If not, it uses the host of the policy. It waits for an offline host. A runner needs the `draft-review` capability. The review starts at most 2 times in one preparation. A fix or proof run must record its job in 5 minutes.
+
+The review on a runner host is split:
+
+1. The runner runs `tim pr draft-review`. It makes the review issues and the text of the review guide, and posts nothing.
+2. The runner sends the review guide record and then the `draft-review-result` request. The result stays in its pending list until the server accepts it.
+3. The server posts the review and the guide comment with its GitHub App. The App key and its tokens stay on the server. A repeated request posts nothing again.
+
 ### Server-only launches
 
-All launches except the chats and the scheduled task runs above can run only on the server:
+These launches can run only on the server:
 
-- **User actions:** plan commands and plan chats, PR commands and PR chats, Boardflow inbox chats, corrections runs and reviews, triage runs, and the `plan` proposal of a scheduled task.
-- **Background runners:** automatic plan execution, the shepherd bot, draft preparation, scheduled triage and corrections runs, Boardflow inbox preparation and mention chats, and the Boardflow KB queue.
+- **User actions:** Boardflow inbox chats, corrections runs and reviews, triage runs, and the `plan` proposal of a scheduled task.
+- **Background runners:** the shepherd bot, scheduled triage and corrections runs, Boardflow inbox preparation and mention chats, and the Boardflow KB queue.
 - **Webhook triggers:** Boardflow delegation, review guide comments, and review commands.
 
 These launches use the primary workspace on the server. They do not start in these conditions, for a `default` policy and for a `required` policy:
@@ -312,6 +373,9 @@ The `launch` field of `launch_request` is a launch spec (`launchSpecSchema` in `
 
 - `chat`: `target`, `chatId`, `prompt`, `executor`, `model`, and `title`.
 - `scheduled-task-run`: `runId`, `target` (the path and the project kind), `repositoryId`, and `agent` (the input of the agent, see [Scheduled task runs](#scheduled-task-runs)).
+- `plan-action` and `pr-action`: `requestId`, `repositoryId`, `target` (the path and the project kind), the plan number and UUID or the canonical PR URL and number, and `action`. `src/tim/launch/action_spec.ts` has the actions and their options; an option of a different action is refused. `src/tim/launch/action_command.ts` builds the argv and the environment for both the server and the runner. Before the start, the host checks the directory, the project identity, and the plans (`action_validation.ts`). The server refuses these specs for a runner without the `launch-actions` capability with "Update tim on host X".
+
+The process of a launch gets the launch ID in `TIM_LAUNCH_REQUEST_ID` and reports it in its session info and its job record. The process removes the variable at startup. See [Launch ID and reservations](#launch-id-and-reservations).
 
 These rules apply:
 
@@ -321,12 +385,12 @@ These rules apply:
 
 ### Request ID and retries
 
-The request ID of a launch is the chat ID, or `scheduled-task-run-<runId>` for a scheduled task run. The runner keeps the request IDs of the last 10 minutes (`RunnerLaunchHandler`, `src/tim/runner/launch_handler.ts`). A request ID that is in progress or finished does not start a second process. The runner sends the same result again.
+The request ID of a launch is the chat ID, `scheduled-task-run-<runId>` for a scheduled task run, or the `requestId` of a plan or PR action. The runner keeps the request IDs of the last 10 minutes (`RunnerLaunchHandler`, `src/tim/runner/launch_handler.ts`). A request ID that is in progress or finished does not start a second process. The runner sends the same result again.
 
 The server keeps each launch pending (`RemoteLaunchClient`, `src/lib/server/remote_launch.ts`):
 
 - When the host connection drops, the launch stays pending. When the runner connects again, the server sends the same `launch_request` again. The dedup on the runner makes sure that only one process starts.
-- The server waits up to 60 seconds in total. Then the launch fails with "The host did not answer the launch request. The chat may have started on the host." (or "The run may have started ...").
+- The server waits up to 60 seconds in total. Then the launch fails with "The host did not answer the launch request. The chat may have started on the host." (or "The run may have started ..."). For a plan or PR action, the launch then stays reserved as `unknown`.
 - When the host is removed or revoked, the launch fails at once.
 - The server refuses a launch on a host that is offline, revoked, or not registered, before it sends anything.
 
@@ -432,7 +496,7 @@ The New Project page can create a project on a connected runner host. The server
 - **Adopted project:** a discovered project keeps its plans, its settings, and its server location, if it has one. The selected policy replaces an earlier policy; `any` removes it.
 - A directory in a repository, also a missing directory, uses the repository project. Its location is the Git root, and the host does not create the directory.
 
-A project that has no location on the server can run only project chats and scheduled tasks for now. All other launches are refused or skipped (see [Server-only launches](#server-only-launches)).
+A project that has no location on the server can run project chats, plan and PR actions, automatic plan execution, draft preparation, and scheduled tasks on its host. [Server-only launches](#server-only-launches) are refused or skipped.
 
 ## Runner HTTP API and CLI
 
@@ -577,7 +641,9 @@ The response has the state after the write:
 
 **Write errors.** When the operation engine refuses a write, the body also has a `writeError` object: `{ "ok": false, "error": "...", "writeError": { "kind": "...", ... } }`. `kind` is `conflict` (status 409), or `rejected` or `validation` (status 422). The other fields are those of the error class in `src/tim/sync/errors.ts`. The status 409 has other causes too, so find a conflict from `writeError` and not from the status. Nothing was saved.
 
-**New attempts.** The client tries again after a connection error, a timeout, and the statuses 502, 503, and 504. All attempts together have a limit of about 30 seconds, and one attempt has a limit of 10 seconds. Each attempt sends the same operation UUIDs, so the server applies the batch one time. The client does not try again after a conflict or a refusal.
+**New attempts.** The client tries again after a connection error, a timeout, and the statuses 502, 503, and 504. All attempts together have a limit of about 30 seconds (5 minutes for `plan-write` and `reserve-plan-ids`), and one attempt has a limit of 10 seconds. Each attempt sends the same operation UUIDs, so the server applies the batch one time. The client does not try again after a conflict or a refusal.
+
+**Limit of agent shell tools.** An agent shell tool with a timeout shorter than five minutes can stop a `tim` command while it still tries a plan write. The change is then not confirmed. The user or the agent must check the plan before a new try.
 
 **Was the change saved?** After the statuses 500 and 503, and when the client could not connect, the server saved nothing. After a timeout, a lost connection, and the statuses 502 and 504, the server can have saved the change. This is also true for an answer with the status 200 that the client cannot read; the client does not try again then. The error message says that the change can have been saved. Check the plan on the server before you do the change again.
 
@@ -649,7 +715,7 @@ The review guide commands of a remote host use two actions. See [Results of a re
 
 ### Draft preparation from a remote host
 
-The server owns `pr_draft_preparation`, and only the server does the preparation. At the end of an agent run, and with `tim pr prepare`, a host sends a `draft-preparation` request. It never writes the table.
+The server owns `pr_draft_preparation` and controls the preparation. The steps can run on a runner host (see [Background work](#background-work)). At the end of an agent run, and with `tim pr prepare`, a host sends a `draft-preparation` request. It never writes the table.
 
 The host does the steps in this order:
 
@@ -658,7 +724,7 @@ The host does the steps in this order:
 3. The host sends its [pending results](#results-of-a-remote-host), so that the server has the proof result. If a result stays pending, the host does not send the request. A result that the server refused does not stop the request.
 4. The host sends the request.
 
-The server refreshes each PR from GitHub, and adds all rows as one batch. The end time of the agent run is the time when the server gets the request. With `manual: false`, the server checks its own project setting and skips each PR that cannot be prepared. With `manual: true` (`tim pr prepare`), it ignores the setting and refuses such a PR with status 400. An unknown project or plan gives status 404. A GitHub error gives status 503, and no row is added. A repeated request adds no row. `hasServerLocation` is false when the server has no primary workspace for the project. The row then waits for one. The [host policy](#project-locations-and-host-policy) of the project can also delay the start on the server, even when it has a location.
+The server refreshes each PR from GitHub, and adds all rows as one batch. The end time of the agent run is the time when the server gets the request. With `manual: false`, the server checks its own project setting and skips each PR that cannot be prepared. With `manual: true` (`tim pr prepare`), it ignores the setting and refuses such a PR with status 400. An unknown project or plan gives status 404. A GitHub error gives status 503, and no row is added. A repeated request adds no row. `hasServerLocation` is false when the server has no primary workspace for the project. For a runner with the `draft-review` capability, the answer also has `execution` (`hostName`, `ready`, and `reason`), which names the host of the next step (see [Background work](#background-work)). tim uses it to tell the user when the preparation waits.
 
 A request is not saved for later. When it fails at the end of an agent run, the run stays successful, and tim shows a `tim pr prepare <url>` command for each PR. `tim pr prepare` stops with the error. The host waits up to 60 seconds for each attempt and 90 seconds in total. After a timeout, the server can already have the rows. A second request is safe.
 
@@ -704,7 +770,7 @@ A host token gives read and write access to the plan data of **all** projects of
 | The project of the current directory is not in the copy, but the machine has a different project  | One warning. The command continues, for example a chat in a repository without plans.    |
 | The server refuses the request, for example because of a revoked token or a different API version | The command stops with the message of the server.                                        |
 
-A write tries for about 30 seconds and then fails. The copy does not change. When the server stops during a command, tim gives one warning, and the command continues with the copy. The next warning comes only after a refresh succeeded and a later one failed. All warnings go to stderr, so that JSON output on stdout stays valid.
+A plan write tries for up to 5 minutes and then fails. The copy does not change. When the server stops during a command, tim gives one warning, and the command continues with the copy. The next warning comes only after a refresh succeeded and a later one failed. All warnings go to stderr, so that JSON output on stdout stays valid.
 
 **Commands without a refresh.** Some commands do not use plan data or must be fast, for example `tim workspace list`, `tim slack enable`, and `tim runner configure`. They send no plan data request at their start and continue when the runner settings are not valid, but their writes still go to the server. The list is `COMMANDS_WITHOUT_REFRESH` in `src/tim/plan_server/activation.ts`. An entry also applies to all subcommands. `tim project create` and `tim project location add` are in the list, because they refresh the copy after their change.
 
@@ -938,6 +1004,7 @@ sudo loginctl enable-linger "$USER"
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
+- Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
 - Runner launch handler (dedup): `src/tim/runner/launch_handler.ts`
 - Scheduled task runs: `src/tim/runner/scheduled_task_runs.ts` and `scheduled_task_run_files.ts` (runner), `handleScheduledTaskAgentRunCommand()` in `src/tim/commands/scheduled_task_run.ts` (the process of the run), `src/lib/server/scheduled_task_remote_runs.ts` (server)

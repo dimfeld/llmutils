@@ -20,8 +20,8 @@ const UNAVAILABLE_REASONS: Record<Exclude<HostState, 'online'>, string> = {
   revoked: 'Revoked',
 };
 
-/** List hosts and the policy-selected host for a project chat. */
-export function listChatLaunchHosts(
+/** List hosts and the policy-selected host for a chat or an action of a project. */
+export function listLaunchHosts(
   db: Database,
   isOnline: (hostId: string) => boolean,
   projectId?: number

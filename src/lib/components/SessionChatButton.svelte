@@ -9,6 +9,7 @@
   import { startTrunkChat } from '#lib/remote/trunk_chat_actions.remote.js';
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
+  import { getActionPage } from '#lib/stores/action_page.svelte.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
   import { Button, type ButtonVariant } from '#lib/components/ui/button/index.js';
@@ -88,6 +89,18 @@
   );
   const sessions = useSessionManager();
   const windows = useSessionWindows();
+  // A plan or PR chat starts on the host that the page around the button selected. Outside such a
+  // page, and for the other chats, this is undefined and the server selects the host.
+  const page = getActionPage();
+  let hostPage = $derived('planUuid' in target || 'prNumber' in target ? page : undefined);
+  let hostBlocked = $derived(
+    hostPage !== undefined && (hostPage.host.problem !== null || hostPage.launch.blocked)
+  );
+  let hostNote = $derived(
+    hostPage && !hostPage.host.quiet && hostPage.host.hostName
+      ? `Runs on host ${hostPage.host.hostName}.`
+      : undefined
+  );
   let chatDialogOpen = $state(false);
   let startingChat = $state(false);
   let pending = $state<
@@ -136,6 +149,15 @@
       const project = projectRoute ?? target.projectId;
       void goto(`/projects/${project}/sessions/${encodeURIComponent(connectionId)}`);
     }
+  }
+
+  /** Sends a plan or PR chat launch, and follows it in the launch state of the page. */
+  async function send<T extends { status: string }>(
+    request: (host: { hostId?: string }) => Promise<T>
+  ): Promise<T | null> {
+    const current = hostPage;
+    if (!current) return request({});
+    return current.launch.run('Chat', () => request(current.host.request));
   }
 
   async function start(
@@ -187,24 +209,34 @@
                     model: option.model,
                   })
                 : 'planUuid' in launchTarget
-                  ? await startChat({
-                      planUuid: launchTarget.planUuid,
-                      executor: option.executor,
-                      model: option.model,
-                      initialPrompt,
-                      returnTo,
-                      title,
-                    })
-                  : await startPrChat({
-                      projectId: Number(launchTarget.projectId),
-                      prNumber: launchTarget.prNumber,
-                      executor: option.executor,
-                      model: option.model,
-                      initialPrompt,
-                      returnTo,
-                      title,
-                    });
-      if (result.status === 'nothing_to_review') {
+                  ? await send((host) =>
+                      startChat({
+                        planUuid: launchTarget.planUuid,
+                        executor: option.executor,
+                        model: option.model,
+                        initialPrompt,
+                        returnTo,
+                        title,
+                        ...host,
+                      })
+                    )
+                  : await send((host) =>
+                      startPrChat({
+                        projectId: Number(launchTarget.projectId),
+                        prNumber: launchTarget.prNumber,
+                        executor: option.executor,
+                        model: option.model,
+                        initialPrompt,
+                        returnTo,
+                        title,
+                        ...host,
+                      })
+                    );
+      // The launch status of the page shows an error or an unknown result.
+      if (!result || (result.status === 'unknown' && hostPage)) return;
+      if (result.status === 'unknown') {
+        error = result.message;
+      } else if (result.status === 'nothing_to_review') {
         error = result.message;
       } else if (result.status === 'already_running') {
         if (result.connectionId) showSession(result.connectionId);
@@ -236,7 +268,7 @@
       class={buttonClass}
       title={buttonTitle}
       onclick={openDialog}
-      disabled={startingChat}
+      disabled={startingChat || hostBlocked}
       aria-label={label ??
         (subject === 'new'
           ? 'Start a new chat'
@@ -260,6 +292,7 @@
     title={dialogTitle ??
       (subject === 'new' ? 'Start Chat' : subject === 'trunk' ? 'Start Trunk Chat' : undefined)}
     {launch}
+    note={hostNote}
     onOpenChange={(open) => (chatDialogOpen = open)}
     onselect={start}
   />

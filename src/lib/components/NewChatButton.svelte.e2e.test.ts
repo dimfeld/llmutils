@@ -20,8 +20,12 @@ const sessions = {
   },
 };
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 // SvelteKit's client runtime also imports `afterNavigate`.
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/remote/plan_actions.remote.js', () => ({ startChat: vi.fn() }));
 vi.mock('#lib/remote/review_thread_actions.remote.js', () => ({ startPrChat: vi.fn() }));
 vi.mock('#lib/remote/trunk_chat_actions.remote.js', () => ({ startTrunkChat: vi.fn() }));

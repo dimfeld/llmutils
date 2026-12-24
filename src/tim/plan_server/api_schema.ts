@@ -190,6 +190,8 @@ export const jobResultRecordSchema = z.strictObject({
   buildSha: z.string().nullable(),
   buildTime: z.string().nullable(),
   binaryPath: z.string().nullable(),
+  /** Absent for a job that no launch started. */
+  launchRequestId: z.string().min(1).max(200).optional(),
   status: z.enum(['running', 'completed', 'failed']),
   startedAt: planTimestampSchema,
   finishedAt: planTimestampSchema.nullable(),
@@ -461,9 +463,36 @@ export const draftPreparationResponseSchema = z.strictObject({
   ok: z.literal(true),
   /** The number of new preparations. A preparation that exists is not counted. */
   count: z.int().nonnegative(),
-  /** False when the server cannot start the preparation yet. */
+  /** True when the project has a location on the server. Older clients print it. */
   hasServerLocation: z.boolean(),
+  /** Where the preparation runs. Only for a host whose version can read it. */
+  execution: z
+    .strictObject({
+      hostName: z.string(),
+      /** False when the preparation must wait. */
+      ready: z.boolean(),
+      reason: z.string().optional(),
+    })
+    .optional(),
 });
+
+/**
+ * The result of `tim pr draft-review` on a runner host. The review and its issues go before it as
+ * a `review` result record. The server posts both to GitHub.
+ */
+export const draftReviewResultRequestSchema = z.strictObject({
+  apiVersion: z.int(),
+  launchRequestId: z.string().min(1).max(200),
+  prUrl: z.string().min(1),
+  /** Null when the run made no review. */
+  reviewUuid: z.string().min(1).nullable(),
+  reviewedSha: z.string().min(1).nullable(),
+  baseSha: z.string().min(1).nullable(),
+  /** The text of the guide comment, or null. */
+  guide: z.string().max(200_000).nullable(),
+  errors: z.strictObject({ guide: z.string().nullable(), review: z.string().nullable() }),
+});
+export const draftReviewResultResponseSchema = z.object({ ok: z.literal(true) });
 
 export type PlanManifestRequest = z.infer<typeof planManifestRequestSchema>;
 export type PlanManifestResponse = z.infer<typeof planManifestResponseSchema>;
@@ -500,3 +529,6 @@ export type PrFixItemsWriteRequest = z.infer<typeof prFixItemsWriteRequestSchema
 export type PrFixItemsWriteResponse = z.infer<typeof prFixItemsWriteResponseSchema>;
 export type DraftPreparationRequest = z.infer<typeof draftPreparationRequestSchema>;
 export type DraftPreparationResponse = z.infer<typeof draftPreparationResponseSchema>;
+export type DraftReviewResultRequest = z.infer<typeof draftReviewResultRequestSchema>;
+export type DraftReviewResultResponse = z.infer<typeof draftReviewResultResponseSchema>;
+export type DraftReviewResult = Omit<DraftReviewResultRequest, 'apiVersion'>;

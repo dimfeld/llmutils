@@ -3,10 +3,9 @@ import { describe, expect, test } from 'vitest';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 import {
   canFixProofFailures,
-  isPlanEligibleForProof,
   isPlanEligibleForProofWithConfigured,
-  isPlanProofReady,
   isProofConfigured,
+  isPlanProofReady,
 } from './proof_eligibility.js';
 
 describe('isProofConfigured', () => {
@@ -80,7 +79,11 @@ describe('isPlanEligibleForProofWithConfigured', () => {
   });
 });
 
-describe('isPlanEligibleForProof', () => {
+describe('proof eligibility with a project config', () => {
+  const isPlanEligibleForProof = (
+    plan: Parameters<typeof isPlanEligibleForProofWithConfigured>[0],
+    config: Parameters<typeof isProofConfigured>[0]
+  ): boolean => isPlanEligibleForProofWithConfigured(plan, isProofConfigured(config));
   const configured = { proofGeneration: { instructions: 'capture screenshots' } };
 
   test('returns false when no proofGeneration config', () => {

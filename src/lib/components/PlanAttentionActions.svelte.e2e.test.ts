@@ -6,6 +6,10 @@ import { render } from 'vitest-browser-svelte';
 import { startMerge } from '#lib/remote/plan_actions.remote.js';
 import PlanAttentionActions from './PlanAttentionActions.svelte';
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
   refreshAll: vi.fn(),
@@ -21,7 +25,11 @@ vi.mock('#lib/remote/plan_actions.remote.js', () => ({
 }));
 
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
-  useSessionManager: () => ({ selectSession: vi.fn() }),
+  useSessionManager: () => ({
+    selectSession: vi.fn(),
+    sessions: new Map(),
+    onEvent: () => () => {},
+  }),
 }));
 
 async function openMenu(
@@ -31,6 +39,7 @@ async function openMenu(
     props: {
       planUuid: 'plan-1',
       projectId: '123',
+      planProjectId: 123,
       reasons: [{ type: 'needs_review' }],
       reviewIssueCount: 0,
       canUpdateDocs: false,
@@ -50,7 +59,7 @@ async function openMenu(
 
 describe('PlanAttentionActions', () => {
   beforeEach(() => {
-    (startMerge as unknown as Mock).mockReset();
+    (startMerge as unknown as Mock).mockReset().mockResolvedValue({ status: 'started' });
   });
 
   test('makes Merge to Main the first action when no docs update is needed', async () => {

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import type { DashboardPlan } from '#lib/utils/dashboard_attention.js';
   import { startAgent } from '#lib/remote/plan_actions.remote.js';
   import StatusBadge from './StatusBadge.svelte';
@@ -18,48 +20,14 @@
     selected?: boolean;
   } = $props();
 
-  let launchedPlanUuid: string | null = $state(null);
-  let launching = $state(false);
-  let launchStatus: 'started' | 'already_running' | null = $state(null);
-  let launchError: string | null = $state(null);
-  let launchTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  // Reset launch state when the plan changes
-  let launched = $derived(launchedPlanUuid === plan.uuid && launchStatus !== null);
-
-  onDestroy(() => {
-    if (launchTimeout) clearTimeout(launchTimeout);
-  });
-
-  function clearLaunchState() {
-    if (launchTimeout) {
-      clearTimeout(launchTimeout);
-      launchTimeout = null;
-    }
-    launchedPlanUuid = null;
-    launchStatus = null;
-    launchError = null;
-  }
+  const { host, launch } = createActionPage(() => ({
+    projectId: plan.projectId,
+    planUuid: plan.uuid,
+  }));
 
   async function handleRunAgent(event: MouseEvent) {
     event.stopPropagation();
-    if (launching || launched) return;
-
-    clearLaunchState();
-    launching = true;
-    try {
-      const result = await startAgent({ planUuid: plan.uuid });
-      launchedPlanUuid = plan.uuid;
-      launchStatus = result.status;
-      launchTimeout = setTimeout(() => {
-        clearLaunchState();
-      }, 30_000);
-    } catch (err) {
-      launchedPlanUuid = plan.uuid;
-      launchError = `${err as Error}`;
-    } finally {
-      launching = false;
-    }
+    await launch.run('Agent', () => startAgent({ planUuid: plan.uuid, ...host.request }));
   }
 
   let planHref = $derived(`/projects/${projectId}/active/plan/${plan.uuid}`);
@@ -77,29 +45,28 @@
         {plan.title ?? 'Untitled'}
       </span>
     </a>
-    {#if launchError}
-      <button
-        type="button"
-        class="shrink-0 rounded bg-red-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-600"
-        onclick={handleRunAgent}
-      >
-        Retry
-      </button>
-    {:else if launched && launchStatus === 'already_running'}
+    {#if launch.phase.kind === 'already_running'}
       <span class="shrink-0 text-xs text-muted-foreground">Already running</span>
-    {:else if launched}
+    {:else if launch.phase.kind === 'started' || launch.phase.kind === 'finished'}
       <span class="shrink-0 text-xs text-green-600 dark:text-green-400">Started</span>
     {:else}
       <button
         type="button"
-        class="shrink-0 rounded bg-blue-600 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50 dark:bg-blue-700 dark:hover:bg-blue-600"
-        disabled={launching}
+        class={[
+          'shrink-0 rounded px-2 py-0.5 text-xs font-medium text-white transition-colors disabled:opacity-50',
+          launch.phase.kind === 'error'
+            ? 'bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-600'
+            : 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-600',
+        ]}
+        disabled={launch.blocked || host.problem !== null}
         onclick={handleRunAgent}
       >
-        {launching ? 'Starting...' : 'Run Agent'}
+        {launch.busy ? 'Starting...' : launch.phase.kind === 'error' ? 'Retry' : 'Run Agent'}
       </button>
     {/if}
   </div>
+  <ActionHostControl {host} compact class="justify-end" />
+  <LaunchStatus {launch} {projectId} class="text-xs" />
   <div class="mt-0.5 flex items-center gap-2 pl-7">
     {#if plan.status === 'pending' || plan.status === 'in_progress'}
       <StatusBadge status={plan.status} />

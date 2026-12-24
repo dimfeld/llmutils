@@ -12,6 +12,9 @@
   } from '#lib/remote/plan_actions.remote.js';
   import { refreshAll } from '$app/navigation';
   import type { PlanAttentionReason } from '#lib/utils/dashboard_attention.js';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import ActionButtonWithDropdown from './ActionButtonWithDropdown.svelte';
 
   let {
@@ -23,7 +26,8 @@
     epic,
     projectId,
     depsFullyResolved = true,
-    developmentWorkflow = 'pr-based' as const,
+    developmentWorkflow: serverDevelopmentWorkflow = 'pr-based' as const,
+    planProjectId,
     inline = false,
   }: {
     planUuid: string;
@@ -37,7 +41,14 @@
     developmentWorkflow?: 'pr-based' | 'trunk-based' | 'squash-rebase';
     waitingForInputReason?: string;
     inline?: boolean;
+    /** The project of the plan. `projectId` is that of the route, which can be `all`. */
+    planProjectId: number;
   } = $props();
+
+  const { host, launch } = createActionPage(() => ({ projectId: planProjectId, planUuid }));
+  let developmentWorkflow = $derived(host.config?.developmentWorkflow ?? serverDevelopmentWorkflow);
+  let hostBlocked = $derived(host.problem !== null);
+  let configBlocked = $derived(host.configBlocker !== null);
 
   const reasonStyles = $derived({
     needs_attention: {
@@ -87,16 +98,23 @@
 
   let showMerge = $derived(hasNeedsReview && !epic && developmentWorkflow === 'trunk-based');
 
+  async function launchPlanAction<T extends { status: string }>(
+    label: string,
+    request: (args: { planUuid: string; hostId?: string }) => Promise<T>,
+    failure: string
+  ): Promise<void> {
+    const result = await launch.run(label, () => request({ planUuid, ...host.request }));
+    if (result) await refreshAll();
+    else if (launch.errorMessage) toast.error(`${failure}: ${launch.errorMessage}`);
+  }
+
   async function handleMerge(event?: MouseEvent) {
     event?.preventDefault();
     event?.stopPropagation();
     if (startingMerge) return;
     startingMerge = true;
     try {
-      await startMerge({ planUuid });
-      await refreshAll();
-    } catch (err) {
-      toast.error(`Failed to start merge: ${(err as Error).message}`);
+      await launchPlanAction('Merge', startMerge, 'Failed to start merge');
     } finally {
       startingMerge = false;
     }
@@ -108,10 +126,7 @@
     if (startingCreatePr) return;
     startingCreatePr = true;
     try {
-      await startCreatePr({ planUuid });
-      await refreshAll();
-    } catch (err) {
-      toast.error(`Failed to create PR: ${(err as Error).message}`);
+      await launchPlanAction('PR creation', startCreatePr, 'Failed to create PR');
     } finally {
       startingCreatePr = false;
     }
@@ -123,10 +138,7 @@
     if (startingPrStack) return;
     startingPrStack = true;
     try {
-      await startPrStack({ planUuid });
-      await refreshAll();
-    } catch (err) {
-      toast.error(`Failed to start PR split: ${(err as Error).message}`);
+      await launchPlanAction('PR split', startPrStack, 'Failed to start PR split');
     } finally {
       startingPrStack = false;
     }
@@ -138,10 +150,7 @@
     if (startingReview) return;
     startingReview = true;
     try {
-      await startReview({ planUuid });
-      await refreshAll();
-    } catch (err) {
-      toast.error(`Failed to start review: ${(err as Error).message}`);
+      await launchPlanAction('Review', startReview, 'Failed to start review');
     } finally {
       startingReview = false;
     }
@@ -154,15 +163,13 @@
     startingFinish = true;
     try {
       if (canUpdateDocs) {
-        await startUpdateDocs({ planUuid });
+        await launchPlanAction('Update Docs', startUpdateDocs, 'Failed to update docs');
       } else {
         await finishPlanQuick({ planUuid });
+        await refreshAll();
       }
-      await refreshAll();
     } catch (err) {
-      toast.error(
-        `${canUpdateDocs ? 'Failed to update docs' : 'Failed to finish plan'}: ${(err as Error).message}`
-      );
+      toast.error(`Failed to finish plan: ${(err as Error).message}`);
     } finally {
       startingFinish = false;
     }
@@ -219,6 +226,7 @@
           label: showMerge ? 'Merge to Main' : 'Create PR',
           startingLabel: 'Starting…',
           onclick: showMerge ? handleMerge : handleCreatePr,
+          disabled: showMerge ? configBlocked : hostBlocked,
           colorClass:
             'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600',
           starting: showMerge ? startingMerge : startingCreatePr,
@@ -228,6 +236,7 @@
             label: 'Review',
             startingLabel: 'Starting Review…',
             onclick: handleReview,
+            disabled: hostBlocked,
             colorClass: '',
             starting: startingReview,
           },
@@ -235,11 +244,12 @@
             label: 'Finish',
             startingLabel: 'Starting…',
             onclick: handleFinish,
+            disabled: configBlocked,
             colorClass: '',
             starting: startingFinish,
           },
         ]}
-        disabled={starting}
+        disabled={starting || launch.blocked}
         size="xs"
       />
     {:else}
@@ -248,6 +258,7 @@
           label: canUpdateDocs ? 'Update Docs' : 'Finish',
           startingLabel: 'Starting…',
           onclick: handleFinish,
+          disabled: configBlocked,
           colorClass:
             'bg-green-600 text-white hover:bg-emerald-700 dark:bg-green-700 dark:hover:bg-emerald-600',
           starting: startingFinish,
@@ -257,6 +268,7 @@
             label: 'Review',
             startingLabel: 'Starting Review…',
             onclick: handleReview,
+            disabled: hostBlocked,
             colorClass: '',
             starting: startingReview,
           },
@@ -266,6 +278,7 @@
                   label: 'Merge to Main',
                   startingLabel: 'Starting Merge…',
                   onclick: handleMerge,
+                  disabled: configBlocked,
                   colorClass: '',
                   starting: startingMerge,
                 },
@@ -277,15 +290,20 @@
                   label: 'Split PR',
                   startingLabel: 'Starting PR split…',
                   onclick: handlePrStack,
+                  disabled: hostBlocked,
                   colorClass: '',
                   starting: startingPrStack,
                 },
               ]
             : []),
         ]}
-        disabled={starting}
+        disabled={starting || launch.blocked}
         size="xs"
       />
     {/if}
+  {/if}
+  {#if hasNeedsReview && !waitingForInputReason}
+    <ActionHostControl {host} compact class="w-full justify-end" />
+    <LaunchStatus {launch} {projectId} class="w-full text-xs" />
   {/if}
 </div>

@@ -7,6 +7,10 @@ import type { ReviewWithIssueCounts } from '$tim/db/review.js';
 import type { PrStatusDetailWithRequiredChecks } from '#lib/server/required_check_rollup.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
   refreshAll: vi.fn(),

@@ -2,6 +2,9 @@
   import ProofResultLabel from './proof/ProofResultLabel.svelte';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import ProofChangesSection from './proof/ProofChangesSection.svelte';
+  import { createActionPage, setActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import ProofCurrencyStatus from './proof/ProofCurrencyStatus.svelte';
   import SessionChatButton from './SessionChatButton.svelte';
   import IssueLinkButtons from './IssueLinkButtons.svelte';
@@ -85,9 +88,9 @@
     username = null,
     tokenConfigured = false,
     allPrs = [],
-    chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
-    chatPrompts = [],
-    prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatExecutorOptions: serverChatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatPrompts: serverChatPrompts = [],
+    prFixExecutorOptions: serverPrFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     tab = 'overview',
     focusThreadId = null,
   }: {
@@ -104,6 +107,17 @@
     /** The review thread to show on the diff tab, from the `thread` query parameter. */
     focusThreadId?: string | null;
   } = $props();
+
+  const actionPage = createActionPage(
+    () => ({ projectId: pr.projectId, prNumber: pr.status.pr_number }),
+    { watch: true }
+  );
+  setActionPage(actionPage);
+  const { host, launch } = actionPage;
+  let launchBlocked = $derived(host.problem !== null || launch.blocked);
+  let chatExecutorOptions = $derived(host.config?.chatExecutors ?? serverChatExecutorOptions);
+  let chatPrompts = $derived(host.config?.chatPrompts ?? serverChatPrompts);
+  let prFixExecutorOptions = $derived(host.config?.prFixExecutors ?? serverPrFixExecutorOptions);
 
   // The diff stays mounted after the first visit, so its scroll position and filters survive a
   // visit to the overview. The value is the PR it was opened for.
@@ -409,13 +423,17 @@
     actionError = null;
     fixStarting = true;
     try {
-      const result = await startFixPrThreads({
-        projectId: Number(projectId),
-        prNumber: requestPrNumber,
-        executor: option.executor,
-        model: option.model,
-      });
-      if (pr.status.pr_number !== requestPrNumber) return;
+      const result = await launch.run('Fix', () =>
+        startFixPrThreads({
+          projectId: Number(projectId),
+          prNumber: requestPrNumber,
+          executor: option.executor,
+          model: option.model,
+          ...host.request,
+        })
+      );
+      // The launch status of the page shows an error.
+      if (!result || result.status === 'unknown' || pr.status.pr_number !== requestPrNumber) return;
       const fixResultState = getFixStartResultState(result.status, 'pr');
       fixLaunched = fixResultState.fixLaunched;
       actionError = fixResultState.message;
@@ -438,11 +456,15 @@
     actionError = null;
     ciFixStarting = true;
     try {
-      const result = await startPrCiFix({
-        projectId: Number(projectId),
-        prNumber: requestPrNumber,
-      });
-      if (pr.status.pr_number !== requestPrNumber) return;
+      const result = await launch.run('CI fix', () =>
+        startPrCiFix({
+          projectId: Number(projectId),
+          prNumber: requestPrNumber,
+          ...host.request,
+        })
+      );
+      // The launch status of the page shows an error.
+      if (!result || result.status === 'unknown' || pr.status.pr_number !== requestPrNumber) return;
       const fixResultState = getFixStartResultState(result.status, 'pr');
       ciFixLaunched = fixResultState.fixLaunched;
       actionError = fixResultState.message;
@@ -465,11 +487,15 @@
     actionError = null;
     rebaseStarting = true;
     try {
-      const result = await startPrRebase({
-        projectId: Number(projectId),
-        prNumber: requestPrNumber,
-      });
-      if (pr.status.pr_number !== requestPrNumber) return;
+      const result = await launch.run('Conflict fix', () =>
+        startPrRebase({
+          projectId: Number(projectId),
+          prNumber: requestPrNumber,
+          ...host.request,
+        })
+      );
+      // The launch status of the page shows an error.
+      if (!result || result.status === 'unknown' || pr.status.pr_number !== requestPrNumber) return;
       const fixResultState = getFixStartResultState(result.status, 'pr');
       rebaseLaunched = fixResultState.fixLaunched;
       actionError = fixResultState.message;
@@ -508,13 +534,14 @@
     actionError = null;
     reviewGuideRunning = guideOnly ? 'guide-only' : 'full';
     try {
-      await startPrReviewGuide({
-        projectId: pr.projectId,
-        prNumber: pr.status.pr_number,
-        guideOnly,
-      });
-    } catch (err) {
-      actionError = err instanceof Error ? err.message : String(err);
+      await launch.run('Review guide', () =>
+        startPrReviewGuide({
+          projectId: pr.projectId,
+          prNumber: pr.status.pr_number,
+          guideOnly,
+          ...host.request,
+        })
+      );
     } finally {
       reviewGuideRunning = false;
     }
@@ -529,11 +556,15 @@
     actionError = null;
     autoreviewStarting = true;
     try {
-      const result = await startPrAutoreview({
-        projectId: Number(projectId),
-        prNumber: requestPrNumber,
-      });
-      if (pr.status.pr_number !== requestPrNumber) return;
+      const result = await launch.run('Autoreview', () =>
+        startPrAutoreview({
+          projectId: Number(projectId),
+          prNumber: requestPrNumber,
+          ...host.request,
+        })
+      );
+      // The launch status of the page shows an error.
+      if (!result || result.status === 'unknown' || pr.status.pr_number !== requestPrNumber) return;
       actionError =
         result.status === 'already_running' ? 'A session is already running for this PR' : null;
     } catch (err) {
@@ -555,11 +586,15 @@
     actionError = null;
     shellStarting = true;
     try {
-      const result = await startPrShell({
-        projectId: Number(projectId),
-        prNumber: requestPrNumber,
-      });
-      if (pr.status.pr_number !== requestPrNumber) return;
+      const result = await launch.run('Shell', () =>
+        startPrShell({
+          projectId: Number(projectId),
+          prNumber: requestPrNumber,
+          ...host.request,
+        })
+      );
+      // The launch status of the page shows an error.
+      if (!result || result.status === 'unknown' || pr.status.pr_number !== requestPrNumber) return;
       actionError =
         result.status === 'already_running' ? 'A session is already running for this PR' : null;
     } catch (err) {
@@ -761,6 +796,10 @@
           >
             {PR_DRAFT_PREPARATION_LABELS[pr.draftPreparation.state]}
           </a>
+          {#if pr.draftPreparation.note}
+            <span class="text-xs break-words text-muted-foreground">{pr.draftPreparation.note}</span
+            >
+          {/if}
         {/if}
         <a
           href={pr.status.pr_url}
@@ -808,7 +847,7 @@
           {:else}
             <button
               onclick={handleStartRebase}
-              disabled={rebaseButtonState.disabled}
+              disabled={rebaseButtonState.disabled || launchBlocked}
               class="rounded-md px-2 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 hover:text-red-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30 dark:hover:text-red-300"
               title="Start a session that rebases this PR onto its base branch and resolves the conflicts"
               aria-label="Fix merge conflicts"
@@ -830,7 +869,7 @@
                 ? 'Address Requested Changes'
                 : fixButtonState.label}
               options={prFixExecutorOptions}
-              disabled={fixButtonState.disabled}
+              disabled={fixButtonState.disabled || launchBlocked}
               onselect={handleStartFix}
               buttonClass="rounded-md px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-400 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
               ariaLabel="Start a session to address the requested changes"
@@ -846,7 +885,7 @@
         {/key}
         <button
           onclick={handleStartAutoreview}
-          disabled={autoreviewStarting || sessionActive}
+          disabled={autoreviewStarting || sessionActive || launchBlocked}
           class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
           title="Run autoreview for this PR"
         >
@@ -860,7 +899,7 @@
         />
         <button
           onclick={handleStartShell}
-          disabled={shellStarting || sessionActive}
+          disabled={shellStarting || sessionActive || launchBlocked}
           class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
           title="Open a tim shell for this PR"
         >
@@ -883,6 +922,9 @@
         </button>
       </div>
     </div>
+
+    <ActionHostControl {host} class="mt-2 justify-end" />
+    <LaunchStatus {launch} {projectId} class="mt-2" />
 
     {#if actionError}
       <div
@@ -1313,7 +1355,7 @@
               {:else}
                 <button
                   onclick={handleStartCiFix}
-                  disabled={ciFixButtonState.disabled}
+                  disabled={ciFixButtonState.disabled || launchBlocked}
                   class="rounded-md px-2 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 hover:text-red-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30 dark:hover:text-red-300"
                   aria-label="Fix failing CI checks"
                 >
@@ -1374,7 +1416,7 @@
           <button
             type="button"
             onclick={() => handleStartReviewGuide(false)}
-            disabled={Boolean(reviewGuideRunning)}
+            disabled={Boolean(reviewGuideRunning) || launchBlocked}
             class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
             title="Generate a full review guide with issue extraction"
           >
@@ -1383,7 +1425,7 @@
           <button
             type="button"
             onclick={() => handleStartReviewGuide(true)}
-            disabled={Boolean(reviewGuideRunning)}
+            disabled={Boolean(reviewGuideRunning) || launchBlocked}
             class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
             title="Generate only the review guide prompt output"
           >
@@ -1462,7 +1504,7 @@
                 <ExecutorChoiceDropdown
                   label={fixButtonState.label}
                   options={prFixExecutorOptions}
-                  disabled={fixButtonState.disabled}
+                  disabled={fixButtonState.disabled || launchBlocked}
                   onselect={handleStartFix}
                   buttonClass="rounded-md px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-400 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
                   ariaLabel="Fix all unresolved review threads"

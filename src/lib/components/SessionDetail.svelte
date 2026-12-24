@@ -64,6 +64,9 @@
   import { queueOrStartAgent } from '#lib/remote/plan_actions.remote.js';
   import { createPtyTicket } from '#lib/remote/session_actions.remote.js';
   import PlanAttentionActions from './PlanAttentionActions.svelte';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import type { PlanAttentionReason } from '#lib/utils/dashboard_attention.js';
   import { resolve } from '$app/paths';
   import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -87,6 +90,15 @@
   let transcriptConnectionId = $derived(session.connectionId);
   $effect(() => sessionManager.openSession(transcriptConnectionId));
   const uiState = useUIState();
+
+  // The host state exists only while the page offers to run the agent.
+  const { host, launch } = createActionPage(
+    () =>
+      showRunAgent && session.projectId != null && session.sessionInfo.planUuid
+        ? { projectId: session.projectId, planUuid: session.sessionInfo.planUuid }
+        : null,
+    { watch: true }
+  );
 
   let scrollContainer: HTMLDivElement | undefined = $state();
   // Plain variables, not state: the auto-scroll effect writes them. With state, each write makes a new
@@ -323,9 +335,6 @@
   ]);
 
   let showRunAgent = $derived.by(() => {
-    // "Run Agent" starts the plan on the server machine, so it is not offered for a session
-    // that ran on another host.
-    if (session.hostId != null) return false;
     if (!planAttentionState) return false;
     return (
       planAttentionState.runnable &&
@@ -477,7 +486,14 @@
     startingAgent = true;
     clearStartedAgentTimeout();
     try {
-      const result = await queueOrStartAgent({ planUuid: session.sessionInfo.planUuid! });
+      const planUuid = session.sessionInfo.planUuid!;
+      const result = await launch.run('Agent', () =>
+        queueOrStartAgent({ planUuid, ...host.request })
+      );
+      if (!result || result.status === 'unknown') {
+        if (launch.errorMessage) toast.error(`Failed to start agent: ${launch.errorMessage}`);
+        return;
+      }
       startedAgentStatus = result.status;
       startedAgentTimeout = setTimeout(() => {
         startedAgentStatus = null;
@@ -487,7 +503,7 @@
       if (result.status === 'started') {
         toast.success('Agent started');
       } else if (result.status === 'queued') {
-        toast.success('Agent queued');
+        toast.success("Agent queued. It runs on the project's policy host.");
       } else {
         toast.warning('A session is already running for this plan');
       }
@@ -990,6 +1006,10 @@
         </button>
       </div>
     {/if}
+    {#if showRunAgent}
+      <ActionHostControl {host} compact class="mt-1.5 justify-end" />
+      <LaunchStatus {launch} projectId={String(session.projectId)} class="mt-1.5 text-right" />
+    {/if}
     {#if showRunAgent || (planAttentionState && attentionReasons.length > 0)}
       <div class="mt-1.5 flex min-w-0 justify-end">
         <div class="flex flex-wrap items-center justify-end gap-2">
@@ -1013,6 +1033,8 @@
                 type="button"
                 class="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-600"
                 onclick={handleRunAgent}
+                disabled={launch.blocked || host.problem !== null}
+                title="With automatic execution, the plan is queued and runs on the project's policy host."
               >
                 Run Agent
               </button>
@@ -1029,6 +1051,7 @@
               hasPr={planAttentionState.hasPr}
               epic={planAttentionState.epic}
               developmentWorkflow={planAttentionState.developmentWorkflow}
+              planProjectId={session.projectId!}
             />
           {/if}
         </div>

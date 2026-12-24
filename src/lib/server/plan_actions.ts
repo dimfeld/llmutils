@@ -1,4 +1,12 @@
-import { TIM_LINKED_PR_URL_ENV } from '$tim/headless.js';
+import { TIM_LAUNCH_REQUEST_ID_ENV } from '$tim/session_environment.js';
+import {
+  buildPlanActionCommand,
+  buildPrActionCommand,
+  type PlanCommandAction,
+  type PrCommandAction,
+  type TimActionCommand,
+} from '$tim/launch/action_command.js';
+import type { PrAction } from '$tim/launch/action_spec.js';
 import type { ReviewParts } from '$tim/db/pr_review_guide_run.js';
 import type { ReviewCommandTrigger } from '$common/github/review_command.js';
 import {
@@ -26,98 +34,17 @@ export type {
 export const createLogFile = createLogFileImpl;
 export const formatLogFileName = formatLogFileNameImpl;
 
-function describeTarget(kind: 'plan' | 'pr', id: number | string): string {
-  return `${kind} ${id}`;
-}
+type PrFixExecutor = Extract<PrAction, { type: 'pr-fix' }>['executor'];
 
-export const CHAT_WAIT_INSTRUCTION =
-  "This is an interactive chat session. Wait for the user's first question before doing anything. Until the user sends that question, do not read files, inspect the repository, run commands, query GitHub, or perform any other inspection or action.";
-
-const CHAT_INITIAL_PROMPT_INSTRUCTION = 'This is an interactive chat session.';
-
-const CHILD_CHAT_INSTRUCTION =
-  'An agent in another session started this chat and wrote the first request. That agent automatically gets the last message of each turn that it starts, and no other output. Thus the last message of each turn must contain the complete result. Use SendTimSessionMessage to send a different message to that agent, for example to ask a question or to report a change that the user asked for in this chat. The user can also type in this chat.';
-
-export interface ChatPromptOptions {
-  /** The agent of another session starts the chat, and gets the results. */
-  startedBySession?: boolean;
-}
-
-/**
- * Build a chat prompt. Without an initial prompt, the model waits for the user's first
- * question. With one, the model gets the user's first request immediately.
- */
-function buildChatPrompt(
-  context: string,
-  initialPrompt: string | undefined,
-  options: ChatPromptOptions = {}
-): string {
-  const trimmed = initialPrompt?.trim();
-  if (options.startedBySession && trimmed) {
-    return `${CHAT_INITIAL_PROMPT_INSTRUCTION} ${context}\n\n${CHILD_CHAT_INSTRUCTION}\n\nThe first request:\n\n${trimmed}`;
-  }
-  if (!trimmed) {
-    return `${CHAT_WAIT_INSTRUCTION} ${context}`;
-  }
-  return `${CHAT_INITIAL_PROMPT_INSTRUCTION} ${context}\n\nThe user's first request:\n\n${trimmed}`;
-}
-
-export function buildPlanChatPrompt(planId: number, initialPrompt?: string): string {
-  return buildChatPrompt(
-    `This chat is about plan ${planId}. Use the plan and repository context as needed to answer the user's questions. Do not change files unless the user explicitly asks you to.`,
-    initialPrompt
-  );
-}
-
-export function buildPrChatPrompt(
-  prUrl: string,
-  initialPrompt?: string,
-  issueUrls: readonly string[] = []
-): string {
-  const uniqueIssueUrls = [...new Set(issueUrls.map((url) => url.trim()).filter(Boolean))];
-  const issueContext =
-    uniqueIssueUrls.length > 0
-      ? ` The plans linked to this pull request link these issue tracker URLs: ${uniqueIssueUrls.join(', ')}. Read them if the issue details would help.`
-      : '';
-  return buildChatPrompt(
-    `This chat is about pull request ${prUrl}. Answer the user's questions using the repository context as needed. You may use gh to read the pull request's diff and description or read any stored tim review guide for this PR if that additional context would help, but do not assume that either is needed.${issueContext} Do not change files unless the user explicitly asks you to.`,
-    initialPrompt
-  );
-}
-
-export function buildTrunkChatPrompt(initialPrompt?: string, options?: ChatPromptOptions): string {
-  return buildChatPrompt(
-    'This chat is about the current project and runs in a workspace on the trunk branch. Use the repository context as needed for the user’s request.',
-    initialPrompt,
-    options
-  );
-}
-
-/** The first message of a chat in the directory of a directory project, which has no Git repository. */
-export function buildProjectDirectoryChatPrompt(
-  initialPrompt?: string,
-  options?: ChatPromptOptions
-): string {
-  return buildChatPrompt(
-    'This chat is about the current project and runs in the project directory. The project has no Git repository. Use the files in this directory as needed for the user’s request.',
-    initialPrompt,
-    options
-  );
-}
-
-/** The first message of a chat in a directory. It makes no repository assumptions. */
-export function buildDirectoryChatPrompt(
-  directory: string,
-  hostName: string,
-  initialPrompt?: string,
-  options?: ChatPromptOptions
-): string {
-  return buildChatPrompt(
-    `This chat runs in directory ${directory} on host ${hostName}. It is not linked to a project. Use the files in this directory as needed for the user’s request.`,
-    initialPrompt,
-    options
-  );
-}
+export {
+  buildDirectoryChatPrompt,
+  buildPlanChatPrompt,
+  buildPrChatPrompt,
+  buildProjectDirectoryChatPrompt,
+  buildTrunkChatPrompt,
+  CHAT_WAIT_INSTRUCTION,
+  type ChatPromptOptions,
+} from '$tim/launch/chat_prompts.js';
 
 function spawnTimProcess(
   targetLabel: string,
@@ -147,110 +74,39 @@ async function spawnPlanTimProcess(
   return result.success ? { ...result, planId } : result;
 }
 
-export async function spawnGenerateProcess(
-  planId: number,
+function spawnCommand(
+  { targetLabel, planId, args, envOverrides }: TimActionCommand,
   cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['generate', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
+): Promise<SpawnTargetProcessResult> {
+  return spawnTimProcess(targetLabel, planId, args, cwd, envOverrides);
 }
 
-export async function spawnAgentProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['agent', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnAgentMultiProcess(
-  epicPlanId: number,
-  planIds: number[],
-  cwd: string
-): Promise<SpawnProcessResult> {
-  if (planIds.length === 0) {
-    return { success: false, error: 'At least one plan ID is required.' };
-  }
-
-  return spawnPlanTimProcess(
-    `epic ${epicPlanId} plans ${planIds.join(', ')}`,
-    epicPlanId,
-    [
-      'agent-multi',
-      ...planIds.map((planId) => String(planId)),
-      '--epic',
-      String(epicPlanId),
-      '--no-terminal-input',
-      '--non-interactive',
-    ],
-    cwd
-  );
-}
-
-export async function spawnChatProcess(
+async function spawnPlanAction(
   planId: number,
   cwd: string,
-  executor: string,
-  model?: string,
-  sessionEnv?: Record<string, string>,
-  initialPrompt?: string,
-  title?: string
+  action: PlanCommandAction,
+  extraEnv?: Record<string, string>
 ): Promise<SpawnProcessResult> {
-  const args = [
-    'chat',
-    buildPlanChatPrompt(planId, initialPrompt),
-    '--plan',
-    String(planId),
-    '--executor',
-    executor,
-    '--auto-workspace',
-  ];
-  if (model !== undefined) {
-    args.push('--model', model);
-  }
-  if (title) args.push('--title', title);
-  args.push('--no-terminal-input');
-
-  return spawnPlanTimProcess(describeTarget('plan', planId), planId, args, cwd, sessionEnv);
+  const command = buildPlanActionCommand(planId, action);
+  const envOverrides = extraEnv ? { ...command.envOverrides, ...extraEnv } : command.envOverrides;
+  const result = await spawnCommand({ ...command, envOverrides }, cwd);
+  return result.success ? { ...result, planId } : result;
 }
 
-export async function spawnChatForPrProcess(
+function spawnPrAction(
   prUrl: string,
   cwd: string,
-  executor: string,
-  model?: string,
-  sessionEnv: Record<string, string> = {},
-  options: {
-    initialPrompt?: string;
-    headBranch?: string | null;
-    prNumber?: number;
-    /** Issue tracker URLs from the plans that are linked to the PR. */
-    issueUrls?: readonly string[];
-    /** Custom session title. */
-    title?: string;
-  } = {}
+  action: PrCommandAction
 ): Promise<SpawnTargetProcessResult> {
-  const prompt = buildPrChatPrompt(prUrl, options.initialPrompt, options.issueUrls);
-  const args = ['chat', prompt, '--executor', executor, '--auto-workspace'];
-  // Check out the PR's head branch so that the chat sees the PR's code.
-  if (options.headBranch) {
-    args.push('--branch', options.headBranch);
-    // The PR number lets tim chat check out refs/pull/<n>/head for a fork PR.
-    if (options.prNumber !== undefined) args.push('--pr-number', String(options.prNumber));
-  }
-  if (model !== undefined) args.push('--model', model);
-  if (options.title) args.push('--title', options.title);
-  args.push('--no-terminal-input');
-  return spawnTimProcess(describeTarget('pr', prUrl), null, args, cwd, {
-    TIM_HIDE_PLAN_DETAILS: '1',
-    [TIM_LINKED_PR_URL_ENV]: prUrl,
-    ...sessionEnv,
-  });
+  return spawnCommand(buildPrActionCommand({ prUrl }, action), cwd);
+}
+
+export function spawnGenerateProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
+  return spawnPlanAction(planId, cwd, { type: 'generate' });
+}
+
+export function spawnAgentProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
+  return spawnPlanAction(planId, cwd, { type: 'agent' });
 }
 
 export interface ProjectChatLaunch {
@@ -286,144 +142,39 @@ export async function spawnProjectChatProcess(
     planId: null,
     args: buildProjectChatArgs(launch),
     cwd,
+    envOverrides: { [TIM_LAUNCH_REQUEST_ID_ENV]: chatId },
     logPrefix: '[web-ui]',
   });
-}
-
-export async function spawnRebaseProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['rebase', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnMergeProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['merge', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
 }
 
 export interface PrFixSpawnOptions {
   /** End without user input, and record the items that need a decision of the user. */
   unattended: boolean;
   stack?: boolean;
-  executor?: string;
+  executor?: PrFixExecutor;
   model?: string;
 }
 
-function prFixArgs(selection: PrFixSpawnOptions): string[] {
-  const args: string[] = selection.unattended ? ['--unattended'] : [];
-  if (selection.stack) args.push('--stack');
-  if (selection.executor !== undefined) args.push('--executor', selection.executor);
-  if (selection.model !== undefined) args.push('--model', selection.model);
-  return args;
-}
-
-export async function spawnPrFixProcess(
-  planId: number,
-  cwd: string,
-  selection: PrFixSpawnOptions
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    [
-      'pr',
-      'fix',
-      String(planId),
-      ...prFixArgs(selection),
-      '--auto-workspace',
-      '--no-terminal-input',
-    ],
-    cwd
-  );
-}
-
-export async function spawnCiFixProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['pr', 'fix-ci', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnPrFixForPrProcess(
-  prUrlOrNumber: string,
-  cwd: string,
-  selection: PrFixSpawnOptions
-): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrlOrNumber),
-    null,
-    [
-      'pr',
-      'fix',
-      '--pr',
-      prUrlOrNumber,
-      ...prFixArgs(selection),
-      '--auto-workspace',
-      '--no-terminal-input',
-    ],
-    cwd,
-    { [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
-  );
-}
-
-export async function spawnCiFixForPrProcess(
-  prUrlOrNumber: string,
-  cwd: string
-): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrlOrNumber),
-    null,
-    ['pr', 'fix-ci', '--pr', prUrlOrNumber, '--auto-workspace', '--no-terminal-input'],
-    cwd,
-    { [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
-  );
-}
-
-export async function spawnPrDecideProcess(
+export function spawnPrFixForPrProcess(
   prUrl: string,
   cwd: string,
-  message?: string,
-  /** The items in the order that the user saw. The numbers in `message` refer to this order. */
-  itemIds: readonly number[] = []
+  selection: PrFixSpawnOptions
 ): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrl),
-    null,
-    [
-      'pr',
-      'decide',
-      prUrl,
-      // One argument, so that a text that starts with a dash is not read as an option.
-      ...(message ? [`--message=${message}`] : []),
-      ...(message && itemIds.length > 0 ? [`--item-ids=${itemIds.join(',')}`] : []),
-      '--auto-workspace',
-      '--no-terminal-input',
-    ],
-    cwd,
-    { [TIM_LINKED_PR_URL_ENV]: prUrl }
-  );
+  return spawnPrAction(prUrl, cwd, { type: 'pr-fix', ...selection });
 }
 
-export async function spawnPrRebaseForPrProcess(
-  prUrlOrNumber: string,
+export function spawnCiFixForPrProcess(
+  prUrl: string,
   cwd: string
 ): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrlOrNumber),
-    null,
-    ['pr', 'rebase', '--pr', prUrlOrNumber, '--auto-workspace', '--no-terminal-input'],
-    cwd,
-    { [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
-  );
+  return spawnPrAction(prUrl, cwd, { type: 'ci-fix' });
+}
+
+export function spawnPrRebaseForPrProcess(
+  prUrl: string,
+  cwd: string
+): Promise<SpawnTargetProcessResult> {
+  return spawnPrAction(prUrl, cwd, { type: 'rebase' });
 }
 
 export async function spawnShepherdBotRunProcess(
@@ -504,191 +255,6 @@ export async function spawnScheduledTaskRunProcess(
   );
 }
 
-export async function spawnAutoreviewProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['autoreview', String(planId), '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnAutoreviewForPrProcess(
-  prUrlOrNumber: string,
-  cwd: string
-): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrlOrNumber),
-    null,
-    ['autoreview', '--pr', prUrlOrNumber, '--no-terminal-input'],
-    cwd,
-    { TIM_HIDE_PLAN_DETAILS: '1', [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
-  );
-}
-
-export async function spawnShellProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['shell', String(planId), '--auto-workspace', '--non-interactive'],
-    cwd,
-    { TIM_HIDE_PLAN_DETAILS: '1' }
-  );
-}
-
-export async function spawnShellForPrProcess(
-  prUrlOrNumber: string,
-  cwd: string
-): Promise<SpawnTargetProcessResult> {
-  return spawnTimProcess(
-    describeTarget('pr', prUrlOrNumber),
-    null,
-    ['shell', '--pr', prUrlOrNumber, '--auto-workspace', '--non-interactive'],
-    cwd,
-    { TIM_HIDE_PLAN_DETAILS: '1', [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber }
-  );
-}
-
-export async function spawnPrCreateProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['pr', 'create', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnPrStackProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['pr', 'split', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnReviewProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    [
-      'review',
-      String(planId),
-      '--auto-workspace',
-      '--no-terminal-input',
-      '--save-issues',
-      '--no-autofix',
-    ],
-    cwd
-  );
-}
-
-export async function spawnProofProcess(planId: number, cwd: string): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['proof', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-/** Starts `tim proof --fix --only-failed`, which begins with a fix session for the stored failures. */
-export async function spawnProofFixProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['proof', String(planId), '--fix', '--only-failed', '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-/**
- * Starts `tim proof --fix --max-fix-rounds 1` for the proof step of a draft preparation. It runs
- * proof again, and starts at most one fix session.
- */
-export async function spawnDraftPreparationProofProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    [
-      'proof',
-      String(planId),
-      '--fix',
-      '--max-fix-rounds',
-      '1',
-      '--auto-workspace',
-      '--no-terminal-input',
-    ],
-    cwd
-  );
-}
-
-export async function spawnUploadArtifactsProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['pr', 'upload-artifacts', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnUpdateDocsProcess(
-  planId: number,
-  cwd: string
-): Promise<SpawnProcessResult> {
-  return spawnPlanTimProcess(
-    describeTarget('plan', planId),
-    planId,
-    ['update-docs', String(planId), '--auto-workspace', '--no-terminal-input'],
-    cwd
-  );
-}
-
-export async function spawnPrReviewGuideProcess(
-  prNumber: number,
-  cwd: string,
-  envOverrides?: Record<string, string>,
-  options: { guideOnly?: boolean } = {}
-): Promise<SpawnProcessResult> {
-  const args = ['pr', 'review-guide', String(prNumber), '--auto-workspace'];
-  if (options.guideOnly === true) {
-    args.push('--guide-only');
-  }
-
-  return spawnPlanTimProcess(describeTarget('pr', prNumber), prNumber, args, cwd, envOverrides);
-}
-
-export async function spawnPlanReviewGuideProcess(
-  planId: number,
-  cwd: string,
-  options: { guideOnly?: boolean } = {}
-): Promise<SpawnProcessResult> {
-  const args = ['review-guide', 'generate', String(planId), '--auto-workspace'];
-  if (options.guideOnly === true) {
-    args.push('--guide-only');
-  }
-
-  return spawnPlanTimProcess(describeTarget('plan', planId), planId, args, cwd);
-}
-
 /** Start the review guide command for a `pr_review_guide_run` row. At least one part is wanted. */
 export async function spawnPrReviewGuideCommentProcess(
   prNumber: number,
@@ -697,7 +263,7 @@ export async function spawnPrReviewGuideCommentProcess(
 ): Promise<SpawnProcessResult> {
   const { runId, parts } = options;
   return spawnPlanTimProcess(
-    describeTarget('pr', prNumber),
+    `pr ${prNumber}`,
     prNumber,
     [
       'pr',
@@ -721,7 +287,7 @@ export async function spawnPrReviewCommandProcess(
   cwd: string
 ): Promise<SpawnProcessResult> {
   return spawnPlanTimProcess(
-    describeTarget('pr', prNumber),
+    `pr ${prNumber}`,
     prNumber,
     [
       'pr',

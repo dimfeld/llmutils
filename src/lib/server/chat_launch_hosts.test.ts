@@ -16,7 +16,7 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import { buildRunnerReport } from '$tim/runner/report.js';
 
 import {
-  listChatLaunchHosts,
+  listLaunchHosts,
   PROJECT_NOT_ON_HOST,
   PROJECT_SETTING_UP,
   PROJECT_SETUP_FAILED,
@@ -42,7 +42,7 @@ function addRunner(db: Database, hostId: string, options: { connected?: boolean 
   }
 }
 
-describe('listChatLaunchHosts', () => {
+describe('listLaunchHosts', () => {
   let db: Database;
 
   beforeEach(() => {
@@ -62,7 +62,7 @@ describe('listChatLaunchHosts', () => {
     revokeHost(db, 'revoked-host');
     addRunner(db, 'laptop', { connected: true });
 
-    const { hosts } = listChatLaunchHosts(db, (hostId) => hostId === 'laptop');
+    const { hosts } = listLaunchHosts(db, (hostId) => hostId === 'laptop');
     expect(hosts[0]).toMatchObject({ hostId: 'server-node', kind: 'server', available: true });
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('laptop')).toMatchObject({ available: true });
@@ -95,7 +95,7 @@ describe('listChatLaunchHosts', () => {
     recordHostReport(db, 'desktop', buildRunnerReport(desktopDb));
 
     expect(
-      listChatLaunchHosts(db, () => true, projectId).hosts.find((host) => host.hostId === 'laptop')
+      listLaunchHosts(db, () => true, projectId).hosts.find((host) => host.hostId === 'laptop')
     ).toMatchObject({ projectAvailable: false, setupAvailable: true });
     setProjectHostLocation(db, {
       projectId,
@@ -103,7 +103,7 @@ describe('listChatLaunchHosts', () => {
       path: '/Users/me/app',
       state: 'ready',
     });
-    const { hosts, preselectedHostId } = listChatLaunchHosts(db, () => true, projectId);
+    const { hosts, preselectedHostId } = listLaunchHosts(db, () => true, projectId);
     expect(preselectedHostId).toBe('server-node');
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('server-node')).toMatchObject({ available: true, projectAvailable: true });
@@ -117,7 +117,7 @@ describe('listChatLaunchHosts', () => {
 
   test('the server cannot start a project chat without a primary workspace', () => {
     const projectId = getOrCreateProject(db, REPO, { origin: 'created' }).id;
-    const server = listChatLaunchHosts(db, () => false, projectId).hosts[0];
+    const server = listLaunchHosts(db, () => false, projectId).hosts[0];
     expect(server).toMatchObject({
       available: true,
       projectAvailable: false,
@@ -142,13 +142,13 @@ describe('listChatLaunchHosts', () => {
     }).id;
     addRunner(db, 'laptop', { connected: true });
 
-    const hosts = listChatLaunchHosts(db, () => true, withDirectory).hosts;
+    const hosts = listLaunchHosts(db, () => true, withDirectory).hosts;
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('server-node')).toMatchObject({ projectAvailable: true });
     // The runner did not report the project.
     expect(byId.get('laptop')).toMatchObject({ projectAvailable: false });
 
-    const server = listChatLaunchHosts(db, () => true, withoutDirectory).hosts[0];
+    const server = listLaunchHosts(db, () => true, withoutDirectory).hosts[0];
     expect(server).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: PROJECT_NOT_ON_HOST,
@@ -157,7 +157,7 @@ describe('listChatLaunchHosts', () => {
 
   test('without a registered server host, the server is still offered', () => {
     const emptyDb = openDatabase(':memory:');
-    expect(listChatLaunchHosts(emptyDb, () => false)).toMatchObject({
+    expect(listLaunchHosts(emptyDb, () => false)).toMatchObject({
       hosts: [expect.objectContaining({ hostId: null, kind: 'server', available: true })],
       policy: null,
       preselectedHostId: null,
@@ -171,13 +171,13 @@ describe('listChatLaunchHosts', () => {
     setProjectHostLocation(db, { projectId, hostId: 'laptop', path: '/home/app', state: 'ready' });
 
     setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'laptop' });
-    expect(listChatLaunchHosts(db, () => true, projectId)).toMatchObject({
+    expect(listLaunchHosts(db, () => true, projectId)).toMatchObject({
       preselectedHostId: 'laptop',
       policy: { mode: 'default', hostId: 'laptop' },
     });
 
     setProjectSetting(db, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
-    const options = listChatLaunchHosts(db, () => true, projectId);
+    const options = listLaunchHosts(db, () => true, projectId);
     expect(options.preselectedHostId).toBe('laptop');
     expect(options.hosts.find((host) => host.hostId === 'desktop')).toMatchObject({
       projectAvailable: false,
@@ -199,7 +199,7 @@ describe('listChatLaunchHosts', () => {
     addRunner(db, 'laptop', { connected: true });
     addRunner(db, 'desktop', { connected: true });
 
-    const options = listChatLaunchHosts(db, (hostId) => hostId === 'laptop', repository);
+    const options = listLaunchHosts(db, (hostId) => hostId === 'laptop', repository);
     expect(options.project).toEqual({
       projectId: repository,
       projectKind: 'repository',
@@ -208,12 +208,12 @@ describe('listChatLaunchHosts', () => {
     expect(
       Object.fromEntries(options.hosts.map((host) => [host.hostId, host.setupAvailable]))
     ).toEqual({ 'server-node': false, laptop: true, desktop: false });
-    expect(listChatLaunchHosts(db, () => true, directory).project).toEqual({
+    expect(listLaunchHosts(db, () => true, directory).project).toEqual({
       projectId: directory,
       projectKind: 'directory',
       hasRemote: false,
     });
-    expect(listChatLaunchHosts(db, () => true).project).toBeNull();
+    expect(listLaunchHosts(db, () => true).project).toBeNull();
   });
 
   test('reports setup state and keeps a removed policy host as the preselection', () => {
@@ -226,7 +226,7 @@ describe('listChatLaunchHosts', () => {
       path: '/home/app',
       state: 'setting_up',
     });
-    const settingUp = listChatLaunchHosts(db, () => true, projectId);
+    const settingUp = listLaunchHosts(db, () => true, projectId);
     expect(settingUp.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: PROJECT_SETTING_UP,
@@ -240,7 +240,7 @@ describe('listChatLaunchHosts', () => {
       state: 'failed',
       error: 'repository mismatch',
     });
-    const options = listChatLaunchHosts(db, () => true, projectId);
+    const options = listLaunchHosts(db, () => true, projectId);
     expect(options.preselectedHostId).toBe('removed-host');
     expect(options.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
       projectAvailable: false,

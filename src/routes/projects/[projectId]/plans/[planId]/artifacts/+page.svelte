@@ -10,6 +10,9 @@
   import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 
+  import ActionHostControl from '#lib/components/ActionHostControl.svelte';
+  import LaunchStatus from '#lib/components/LaunchStatus.svelte';
+  import { createActionPage } from '#lib/stores/action_page.svelte.js';
   import ProofResultLabel from '#lib/components/proof/ProofResultLabel.svelte';
   import ProofResultView from '#lib/components/proof/ProofResultView.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -19,7 +22,6 @@
     removeProofManualCheck,
   } from '#lib/remote/proof_manual_checks.remote.js';
   import { canFixProofFailures } from '#lib/utils/proof_eligibility.js';
-  import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { afterNavigate, refreshAll } from '$app/navigation';
   import {
     createArtifactImageUrlResolver,
@@ -96,30 +98,24 @@
   let reportRenderedMarkdown = $derived(renderedFor(reportArtifact));
   let planHref = $derived(`/projects/${data.projectId}/plans/${data.plan.uuid}`);
 
-  let canFix = $derived(
-    canFixProofFailures(data.proofEligibility, data.proofConfigured, data.proofSummary)
+  const { host, launch } = createActionPage(
+    () => ({ projectId: data.plan.projectId, planUuid: data.plan.uuid }),
+    { watch: true }
   );
-  let startingFix = $state(false);
-  let fixMessage: { text: string; connectionId?: string; error?: boolean } | null = $state(null);
+
+  let canFix = $derived(
+    canFixProofFailures(
+      data.proofEligibility,
+      host.config?.proofConfigured ?? data.proofConfigured,
+      data.proofSummary
+    )
+  );
 
   async function handleFixFailures(): Promise<void> {
-    startingFix = true;
-    fixMessage = null;
-    try {
-      const result = await startProofFix({ planUuid: data.plan.uuid });
-      fixMessage =
-        result.status === 'already_running'
-          ? {
-              text: 'A session is already running for this plan',
-              connectionId: result.connectionId,
-            }
-          : { text: 'The fix session started' };
-      await refreshAll();
-    } catch (err) {
-      fixMessage = { text: extractRemoteErrorMessage(err), error: true };
-    } finally {
-      startingFix = false;
-    }
+    const result = await launch.run('Proof fix', () =>
+      startProofFix({ planUuid: data.plan.uuid, ...host.request })
+    );
+    if (result) await refreshAll();
   }
 
   function iconFor(viewKind: string) {
@@ -225,28 +221,20 @@
     {/if}
 
     {#if canFix}
-      <Button variant="outline" size="xs" onclick={handleFixFailures} disabled={startingFix}>
-        {startingFix ? 'Starting fix…' : 'Fix failures'}
+      <Button
+        variant="outline"
+        size="xs"
+        onclick={handleFixFailures}
+        disabled={launch.blocked || host.configBlocker !== null}
+        title={host.configBlocker ?? undefined}
+      >
+        {launch.busy ? 'Starting fix…' : 'Fix failures'}
       </Button>
     {/if}
-    {#if fixMessage}
-      <div
-        class={[
-          'rounded-md px-3 py-2 text-sm',
-          fixMessage.error
-            ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-            : 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300',
-        ]}
-      >
-        {fixMessage.text}
-        {#if fixMessage.connectionId}
-          — <a
-            href="/projects/{data.projectId}/sessions/{fixMessage.connectionId}"
-            class="underline hover:no-underline">View session</a
-          >
-        {/if}
-      </div>
+    {#if canFix}
+      <ActionHostControl {host} />
     {/if}
+    <LaunchStatus {launch} projectId={data.projectId} />
   </div>
 
   {#if data.artifacts.length === 0}

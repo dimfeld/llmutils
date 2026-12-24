@@ -3,7 +3,7 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { launchChat, ChatLaunchError } from '#lib/server/chat_launch.js';
-import { listChatLaunchHosts } from '#lib/server/chat_launch_hosts.js';
+import { listLaunchHosts } from '#lib/server/chat_launch_hosts.js';
 import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
@@ -17,11 +17,7 @@ export const getTrunkChatOptions = query(
   async ({ projectId }) => {
     const { db } = await getServerContext();
     const hub = getRunnerHub();
-    const hostOptions = listChatLaunchHosts(
-      db,
-      (hostId) => hub?.isOnline(hostId) ?? false,
-      projectId
-    );
+    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId);
     const selectedHost =
       hostOptions.hosts.find((host) => host.hostId === hostOptions.preselectedHostId) ??
       (hostOptions.preselectedHostId === null

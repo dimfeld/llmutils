@@ -12,6 +12,10 @@ import { startAgentMulti } from '#lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 import RunChildrenPanel from './RunChildrenPanel.svelte';
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   afterNavigate: vi.fn(),
   goto: vi.fn(),
@@ -322,7 +326,7 @@ describe('RunChildrenPanel', () => {
     await page.getByRole('checkbox', { name: 'Select plan #113' }).click();
     await page.getByRole('button', { name: 'Run selected' }).click();
 
-    await expect.element(page.getByText('Error: launch failed')).toBeInTheDocument();
+    await expect.element(page.getByText('launch failed')).toBeInTheDocument();
   });
 
   test('disables and does not auto-check a child whose in-list predecessor is externally blocked', async () => {
@@ -390,11 +394,10 @@ describe('RunChildrenPanel', () => {
     await page.getByRole('button', { name: 'Run selected' }).click();
 
     await expect
-      .element(page.getByText('A session is already running for this epic'))
+      .element(page.getByText('Not started: A session is already running for this work.'))
       .toBeInTheDocument();
-    // The in-panel "View session" link was intentionally removed: the panel is
-    // hidden by PlanDetail once activeSession.command === 'agent-multi', so the
-    // top-of-page active-session pill is the single entry point.
-    await expect.element(page.getByRole('link', { name: 'View session' })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('link', { name: 'View session' }))
+      .toHaveAttribute('href', '/projects/123/sessions/session-123');
   });
 });

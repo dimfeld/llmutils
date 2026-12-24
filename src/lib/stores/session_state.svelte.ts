@@ -61,6 +61,7 @@ const ONE_OFF_SESSION_COMMANDS: ReadonlySet<string> = new Set([
   'scheduled-task',
   'review-guide',
   'review-guide-comment',
+  'draft-review',
 ]);
 
 /** Long-running agent commands. They sort below other active sessions, above one-off sessions. */

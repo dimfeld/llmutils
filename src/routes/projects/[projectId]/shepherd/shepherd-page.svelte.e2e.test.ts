@@ -26,6 +26,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/project_prs.remote.js', async () => {
   const { shepherdPageTestState: state } = await import('./shepherd_page_test_state.svelte.js');
   // Like a SvelteKit query: refresh() loads the data again after a network delay.

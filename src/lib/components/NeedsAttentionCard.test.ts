@@ -4,6 +4,10 @@ import { describe, expect, test, vi } from 'vitest';
 import type { PlanAttentionItem } from '#lib/utils/dashboard_attention.js';
 import NeedsAttentionCard from './NeedsAttentionCard.svelte';
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
   refreshAll: vi.fn(),

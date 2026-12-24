@@ -1,10 +1,13 @@
 import type { Database } from 'bun:sqlite';
 
+import { loadActionConfig } from '../launch/action_config.js';
+import { LaunchError } from '../launch/launch_directory.js';
 import { executeLaunch, type ExecuteLaunchOptions } from '../launch/launch_request.js';
 import { listDirectories } from '../launch/list_directories.js';
 import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
 import type {
   DirectoryListMessage,
+  GetActionConfigMessage,
   LaunchRequestMessage,
   LaunchResultMessage,
   ListDirectoriesMessage,
@@ -27,6 +30,8 @@ export interface RunnerLaunchHandlerOptions {
 interface LaunchEntry {
   promise: Promise<LaunchResultMessage>;
   /** Null while the launch runs. */
+  result: LaunchResultMessage | null;
+  /** Null while the launch runs. */
   finishedAt: number | null;
 }
 
@@ -47,9 +52,12 @@ export class RunnerLaunchHandler {
     let entry = this.launches.get(message.requestId);
     if (!entry) {
       const newEntry: LaunchEntry = {
-        promise: this.runLaunch(message).finally(() => {
+        promise: this.runLaunch(message).then((result) => {
+          newEntry.result = result;
           newEntry.finishedAt = this.now();
+          return result;
         }),
+        result: null,
         finishedAt: null,
       };
       entry = newEntry;
@@ -57,6 +65,33 @@ export class RunnerLaunchHandler {
     }
     const result = await entry.promise;
     this.options.send(result);
+  }
+
+  /**
+   * Send the results of the recent launches again on a new connection. A send on the earlier
+   * connection does not show that the server got the result. The server ignores a duplicate.
+   */
+  handleWelcome(): void {
+    this.prune();
+    for (const { result } of this.launches.values()) {
+      if (result) this.options.send(result);
+    }
+  }
+
+  async handleGetActionConfig(message: GetActionConfigMessage): Promise<void> {
+    const base = { type: 'action_config' as const, requestId: message.requestId };
+    try {
+      const config = await loadActionConfig(this.options.db, message);
+      this.options.send({ ...base, ok: true, config });
+    } catch (err) {
+      // A config error can quote config values, so only a launch error goes to the server.
+      if (!(err instanceof LaunchError)) console.warn('[runner] Failed to read the config', err);
+      const error =
+        err instanceof LaunchError
+          ? err.message
+          : 'The host could not read the tim configuration. See the runner log.';
+      this.options.send({ ...base, ok: false, error });
+    }
   }
 
   async handleListDirectories(message: ListDirectoriesMessage): Promise<void> {

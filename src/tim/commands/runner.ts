@@ -24,6 +24,7 @@ import {
   type RunnerClientResult,
   type RunnerClientState,
 } from '../runner/client.js';
+import type { RunnerToServerMessage } from '../runner/protocol.js';
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import {
   requireRunnerConfig,
@@ -167,8 +168,20 @@ export async function handleRunnerCommand(
 
   // The relay and the client refer to each other; the client exists before any message arrives.
   let client: RunnerClient | null = null;
+  // A launch or a session can change which workspaces are locked.
+  const sendAndReport = (message: RunnerToServerMessage): boolean => {
+    const sent = client?.sendRelayMessage(message) ?? false;
+    if (
+      message.type === 'launch_result' ||
+      message.type === 'session_open' ||
+      message.type === 'session_closed'
+    ) {
+      client?.scheduleReport();
+    }
+    return sent;
+  };
   const relay = new SessionRelay({
-    send: (message) => client?.sendRelayMessage(message) ?? false,
+    send: sendAndReport,
     ...commandOptions.relayOptions,
   });
   const scheduledTaskRuns = new RunnerScheduledTaskRuns({
@@ -177,7 +190,7 @@ export async function handleRunnerCommand(
   });
   const launchHandler = new RunnerLaunchHandler({
     db,
-    send: (message) => client?.sendRelayMessage(message) ?? false,
+    send: sendAndReport,
     startScheduledTaskRun: (spec) => scheduledTaskRuns.start(spec),
     ...commandOptions.launchOptions,
   });
@@ -205,6 +218,7 @@ export async function handleRunnerCommand(
     onWelcome: () => {
       relay.handleWelcome();
       scheduledTaskRuns.resendPending();
+      launchHandler.handleWelcome();
       resultSender.send();
     },
     onScheduledTaskResultAck: (message) => scheduledTaskRuns.handleAck(message.runId),
@@ -227,6 +241,11 @@ export async function handleRunnerCommand(
     onListDirectories: (message) => {
       launchHandler.handleListDirectories(message).catch((err: unknown) => {
         writeStderr(`[runner] Failed to answer a directory listing request: ${String(err)}\n`);
+      });
+    },
+    onGetActionConfig: (message) => {
+      launchHandler.handleGetActionConfig(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a settings request: ${String(err)}\n`);
       });
     },
     onInspectDirectory: (message) => {

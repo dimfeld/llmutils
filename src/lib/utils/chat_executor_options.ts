@@ -1,5 +1,5 @@
-import type { ChatExecutorOption } from '$tim/configSchema.js';
-import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
+import type { ChatExecutorOption } from '../../tim/configSchema.js';
+import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../../tim/executors/schemas.js';
 
 export const DEFAULT_CHAT_EXECUTOR_OPTIONS: ChatExecutorOption[] = [
   { executor: ClaudeCodeExecutorName },

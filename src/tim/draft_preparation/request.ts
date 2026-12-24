@@ -13,6 +13,7 @@ import { getPlanServer } from '../plan_server/mode.js';
 import { sendPendingResults } from '../results/send.js';
 import { detectExistingPrUrl } from '../commands/create_pr.js';
 import { getDatabase } from '../db/database.js';
+import { listHosts } from '../db/host.js';
 import { getLinkedPlansByPrUrl, type PrStatusRow } from '../db/pr_status.js';
 import { requestPrDraftPreparations } from '../db/pr_draft_preparation.js';
 import { getPrShepherd } from '../db/pr_shepherd.js';
@@ -98,6 +99,8 @@ async function requestPreparation(options: RequestDraftPreparationOptions): Prom
       planUuid,
       endedAt: agentEndedAt,
       manual: false,
+      // An agent of this machine, which is the server.
+      hostId: listHosts(db).find((host) => host.kind === 'server')?.host_id ?? null,
     });
   }
   if (count > 0) {
@@ -129,7 +132,14 @@ export async function requestPreparationFromServer(
 /** A sentence to add to the message of a request, or an empty string. */
 export function describeMissingServerLocation({
   hasServerLocation,
+  execution,
 }: DraftPreparationResponse): string {
+  if (execution) {
+    return execution.ready
+      ? ''
+      : ` The preparation waits for host ${execution.hostName}: ${execution.reason}`;
+  }
+  // An older server does not tell where the preparation runs.
   return hasServerLocation
     ? ''
     : ' The preparation starts only after the project has a location on the server.';
@@ -153,6 +163,8 @@ export interface AddDraftPreparationInput {
   /** When the agent run ended, or when the user made the manual request. */
   endedAt: string;
   manual: boolean;
+  /** The host of the agent run. Omit or null to use the policy host. */
+  hostId?: string | null;
 }
 
 /**
@@ -162,7 +174,7 @@ export interface AddDraftPreparationInput {
  */
 export async function addDraftPreparation(
   db: Database,
-  { projectId, prUrls, planUuid, endedAt, manual }: AddDraftPreparationInput
+  { projectId, prUrls, planUuid, endedAt, manual, hostId }: AddDraftPreparationInput
 ): Promise<number> {
   if (
     !manual &&
@@ -209,6 +221,7 @@ export async function addDraftPreparation(
         planUuid: batchPlanUuid,
         batchId,
         agentEndedAt: endedAt,
+        hostId,
       }),
     { label: 'draft preparation request' }
   );

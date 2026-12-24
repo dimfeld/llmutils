@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { openDatabase } from '../db/database.js';
+import { upsertPlanInTransaction } from '../db/plan.js';
 import { getOrCreateProject } from '../db/project.js';
 import { recordWorkspace, setWorkspaceDisabledAt } from '../db/workspace.js';
 import { acquireWorkspaceLock } from '../db/workspace_lock.js';
@@ -75,5 +76,38 @@ describe('buildRunnerReport', () => {
     });
     expect(byPath.get('/src/shared-1')).toMatchObject({ name: 'one', locked: true });
     expect(byPath.get('/src/shared-2')).toMatchObject({ locked: false, disabled: true });
+  });
+
+  test('gives the active plan of a locked workspace only', () => {
+    const project = getOrCreateProject(db, 'github.com__owner__shared', { origin: 'created' });
+    upsertPlanInTransaction(db, project.id, {
+      uuid: 'plan-7',
+      planId: 7,
+      title: 'Seven',
+      forceOverwrite: true,
+    });
+    const locked = recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath: '/src/locked',
+      planId: '7',
+    });
+    recordWorkspace(db, { projectId: project.id, workspacePath: '/src/free', planId: '7' });
+    const lock = acquireWorkspaceLock(db, locked.id, {
+      lockType: 'pid',
+      pid: process.pid,
+      hostname: 'box',
+      command: 'tim agent',
+    });
+
+    const [free, held] = buildRunnerReport(db).workspaces.sort((a, b) =>
+      a.path.localeCompare(b.path)
+    );
+    expect(free.activePlan).toBeUndefined();
+    expect(held.activePlan).toEqual({
+      planUuid: 'plan-7',
+      planId: 7,
+      command: 'tim agent',
+      since: lock.started_at,
+    });
   });
 });

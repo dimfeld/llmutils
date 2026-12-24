@@ -1,7 +1,6 @@
 // The launch spec that the server sends to a host to start a session, and the code that runs it.
 // The web server and `tim runner` both use this module, so it must use relative imports only.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod/v4';
@@ -13,11 +12,23 @@ import {
   type SessionToolSet,
 } from '../executors/shared/session_management_tools.js';
 import { scheduledTaskAgentInputSchema } from '../scheduled_tasks/agent_input.js';
-import { TIM_PROJECT_REPOSITORY_ID_ENV } from '../session_environment.js';
-import { expandLeadingTilde } from './paths.js';
+import {
+  TIM_LAUNCH_REQUEST_ID_ENV,
+  TIM_PROJECT_REPOSITORY_ID_ENV,
+} from '../session_environment.js';
+import { buildPlanActionCommand, buildPrActionCommand } from './action_command.js';
+import {
+  CHAT_LAUNCH_EXECUTORS,
+  planActionLaunchSpecSchema,
+  prActionLaunchSpecSchema,
+  type ActionLaunchSpec,
+} from './action_spec.js';
+import { validateActionLaunch } from './action_validation.js';
+import { LaunchError, resolveLaunchDirectory } from './launch_directory.js';
 import { spawnDetachedTimProcess, type SpawnDetachedTimProcess } from './spawn_process.js';
 
-export const CHAT_LAUNCH_EXECUTORS = ['claude', 'codex', 'claude-code', 'codex-cli'] as const;
+export { CHAT_LAUNCH_EXECUTORS, LaunchError, resolveLaunchDirectory };
+export type { ActionLaunchSpec, PlanActionLaunchSpec, PrActionLaunchSpec } from './action_spec.js';
 
 export const chatLaunchTargetSchema = z.discriminatedUnion('type', [
   /**
@@ -70,6 +81,8 @@ export const scheduledTaskRunLaunchSpecSchema = z.object({
 export const launchSpecSchema = z.discriminatedUnion('kind', [
   chatLaunchSpecSchema,
   scheduledTaskRunLaunchSpecSchema,
+  planActionLaunchSpecSchema,
+  prActionLaunchSpecSchema,
 ]);
 
 export type ChatLaunchTarget = z.infer<typeof chatLaunchTargetSchema>;
@@ -143,14 +156,6 @@ export function buildChatLaunchArgs(
   return args;
 }
 
-/** A launch that cannot run on this machine. The message is shown to the user. */
-export class LaunchError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LaunchError';
-  }
-}
-
 export interface ResolvedLaunchTarget {
   /** The directory where the launch runs. */
   cwd: string;
@@ -193,32 +198,22 @@ export function resolveLaunchTarget(spec: ChatLaunchSpec, db: Database): Resolve
   return { cwd: directory, projectKind: null };
 }
 
-/** Check that a path is an absolute, existing directory. Throws `LaunchError`. */
-export function resolveLaunchDirectory(inputPath: string): string {
-  const directory = expandLeadingTilde(inputPath.trim());
-  if (!path.isAbsolute(directory)) {
-    throw new LaunchError(`The directory must be an absolute path: ${inputPath}`);
-  }
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(directory);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new LaunchError(`The directory does not exist: ${directory}`);
-    }
-    throw new LaunchError(`Cannot read the directory ${directory}: ${(err as Error).message}`);
-  }
-  if (!stat.isDirectory()) {
-    throw new LaunchError(`The path is not a directory: ${directory}`);
-  }
-  return path.resolve(directory);
-}
-
 export interface ExecuteLaunchOptions {
   /** Replaces the real process start, for tests. */
   spawn?: SpawnDetachedTimProcess;
   /** Prefix for console messages, for example `[web-ui]` or `[runner]`. */
   logPrefix?: string;
+  /**
+   * The web server sets this for an action on its own host. The path of the spec then comes from the
+   * database of this process, so the directory is not checked again. A server checkout with a
+   * changed or missing remote can still run actions.
+   */
+  trustedTarget?: boolean;
+  /**
+   * The database IDs of the `decide` items. Only the web server can use them for its own host; a
+   * spec for a different host names the items in `items`.
+   */
+  decideItemIds?: readonly number[];
   /** Starts a scheduled task run. Only `tim runner` has it, because it must watch the run. */
   startScheduledTaskRun?: (spec: ScheduledTaskRunLaunchSpec) => Promise<ExecuteLaunchResult>;
 }
@@ -258,6 +253,10 @@ export async function executeLaunch(
       : { success: false, error: 'This process cannot start a scheduled task run.' };
   }
 
+  if (spec.kind === 'plan-action' || spec.kind === 'pr-action') {
+    return executeActionLaunch(spec, db, options);
+  }
+
   let resolved: ResolvedLaunchTarget;
   try {
     resolved = resolveLaunchTarget(spec, db);
@@ -278,9 +277,59 @@ export async function executeLaunch(
     planId: null,
     args: buildChatLaunchArgs(spec, projectKind),
     cwd,
-    ...(spec.target.type === 'project'
-      ? { envOverrides: { [TIM_PROJECT_REPOSITORY_ID_ENV]: spec.target.repositoryId } }
-      : {}),
+    envOverrides: {
+      [TIM_LAUNCH_REQUEST_ID_ENV]: spec.chatId,
+      ...(spec.target.type === 'project'
+        ? { [TIM_PROJECT_REPOSITORY_ID_ENV]: spec.target.repositoryId }
+        : {}),
+    },
+    logPrefix: options.logPrefix,
+  });
+  if (!result.success) {
+    return { success: false, error: result.error, cwd };
+  }
+  return { success: true, ...(result.earlyExit ? { earlyExit: true } : {}), cwd };
+}
+
+/** Start a plan or PR action in the project location that the spec names. */
+async function executeActionLaunch(
+  spec: ActionLaunchSpec,
+  db: Database,
+  options: ExecuteLaunchOptions
+): Promise<ExecuteLaunchResult> {
+  let cwd: string | undefined;
+  try {
+    if (options.trustedTarget) {
+      cwd = spec.target.path;
+    } else {
+      cwd = resolveLaunchDirectory(spec.target.path);
+      await validateActionLaunch(spec, cwd, db);
+    }
+  } catch (err) {
+    if (err instanceof LaunchError) {
+      return { success: false, error: err.message, ...(cwd ? { cwd } : {}) };
+    }
+    throw err;
+  }
+
+  const command =
+    spec.kind === 'plan-action'
+      ? buildPlanActionCommand(spec.planId, spec.action)
+      : buildPrActionCommand(
+          spec,
+          spec.action.type === 'decide' && options.decideItemIds
+            ? { type: 'decide', message: spec.action.message, itemIds: options.decideItemIds }
+            : spec.action
+        );
+  const spawn = options.spawn ?? spawnDetachedTimProcess;
+  const result = await spawn({
+    ...command,
+    cwd,
+    envOverrides: {
+      ...command.envOverrides,
+      [TIM_PROJECT_REPOSITORY_ID_ENV]: spec.repositoryId,
+      [TIM_LAUNCH_REQUEST_ID_ENV]: spec.requestId,
+    },
     logPrefix: options.logPrefix,
   });
   if (!result.success) {

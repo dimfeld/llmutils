@@ -38,6 +38,10 @@ const sessionManager = {
   >(),
   onEvent: vi.fn(() => () => {}),
 };
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/pr_status.remote.js', () => ({
   getPrStatus: (...args: unknown[]) => mockGetPrStatus(...args),
   refreshPrStatus: (...args: unknown[]) => mockRefreshPrStatus(...args),

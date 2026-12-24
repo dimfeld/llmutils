@@ -6,8 +6,10 @@ import {
   parseServerToRunnerMessage,
   RUNNER_CLOSE_CODES,
   RUNNER_PATH,
+  RUNNER_CAPABILITIES,
   RUNNER_PROTOCOL_VERSION,
   type CloneRepositoryMessage,
+  type GetActionConfigMessage,
   type ImageRequestMessage,
   type InspectDirectoryMessage,
   type LaunchRequestMessage,
@@ -30,6 +32,8 @@ export const RUNNER_FATAL_EXIT_CODE = 78;
 const DEFAULT_RECONNECT_BASE_MS = 1000;
 const DEFAULT_RECONNECT_MAX_MS = 60_000;
 const DEFAULT_REPORT_INTERVAL_MS = 5 * 60 * 1000;
+/** Lock state changes come in groups, so one report follows them after this time. */
+const DEFAULT_REPORT_DEBOUNCE_MS = 2000;
 const MISSED_PONG_LIMIT = 3;
 /** Close code that the runner uses when it drops a connection without pongs. */
 const CLIENT_HEARTBEAT_CLOSE_CODE = 4000;
@@ -62,6 +66,8 @@ export interface RunnerClientOptions {
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   reportIntervalMs?: number;
+  /** How long `scheduleReport()` waits for more changes. Default 2 s. */
+  reportDebounceMs?: number;
   onStateChange?: (state: RunnerClientState) => void;
   /** Called after each `welcome`, when `sendRelayMessage()` can send. */
   onWelcome?: () => void;
@@ -69,6 +75,7 @@ export interface RunnerClientOptions {
   onImageRequest?: (message: ImageRequestMessage) => void;
   onLaunchRequest?: (message: LaunchRequestMessage) => void;
   onListDirectories?: (message: ListDirectoriesMessage) => void;
+  onGetActionConfig?: (message: GetActionConfigMessage) => void;
   onInspectDirectory?: (message: InspectDirectoryMessage) => void;
   onCloneRepository?: (message: CloneRepositoryMessage) => void;
   onScheduledTaskResultAck?: (message: ScheduledTaskResultAckMessage) => void;
@@ -184,6 +191,7 @@ export class RunnerClient {
   private lastPongAt = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reportTimer: ReturnType<typeof setInterval> | null = null;
+  private scheduledReport: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private resolveRun: ((result: RunnerClientResult) => void) | null = null;
   private runPromise: Promise<RunnerClientResult> | null = null;
@@ -238,6 +246,18 @@ export class RunnerClient {
     }
   }
 
+  /**
+   * Send a report soon, because the lock state of a workspace can have changed. Calls that come
+   * close together give one report. Without a connection, the report after `welcome` covers it.
+   */
+  scheduleReport(): void {
+    if (!this.ready || this.scheduledReport) return;
+    this.scheduledReport = this.timers.setTimeout(() => {
+      this.scheduledReport = null;
+      void this.sendReport();
+    }, this.options.reportDebounceMs ?? DEFAULT_REPORT_DEBOUNCE_MS);
+  }
+
   private connect(): void {
     if (this.stopped) {
       return;
@@ -266,6 +286,7 @@ export class RunnerClient {
         name: this.options.name,
         platform: this.options.platform ?? process.platform,
         version: this.options.version ?? getVersionString(),
+        capabilities: [...RUNNER_CAPABILITIES],
       });
     });
     socket.addEventListener('message', (event: MessageEvent) => {
@@ -313,6 +334,9 @@ export class RunnerClient {
         return;
       case 'list_directories':
         this.callListener(() => this.options.onListDirectories?.(message));
+        return;
+      case 'get_action_config':
+        this.callListener(() => this.options.onGetActionConfig?.(message));
         return;
       case 'inspect_directory':
         this.callListener(() => this.options.onInspectDirectory?.(message));
@@ -451,6 +475,8 @@ export class RunnerClient {
   private clearConnectionTimers(): void {
     if (this.pingTimer) this.timers.clearInterval(this.pingTimer);
     if (this.reportTimer) this.timers.clearInterval(this.reportTimer);
+    if (this.scheduledReport) this.timers.clearTimeout(this.scheduledReport);
+    this.scheduledReport = null;
     this.pingTimer = null;
     this.reportTimer = null;
   }

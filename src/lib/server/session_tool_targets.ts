@@ -9,7 +9,7 @@ import {
 } from '$tim/db/project.js';
 import type { HostPolicy } from '$tim/projects/host_policy.js';
 
-import { listChatLaunchHosts } from './chat_launch_hosts.js';
+import { listLaunchHosts } from './chat_launch_hosts.js';
 
 /** The hosts and projects on which `StartTimSession` can start a session. */
 
@@ -44,7 +44,7 @@ export function resolveProjectReference(db: Database, reference: string): Projec
 }
 
 export function formatSessionTargets(db: Database, isOnline: (hostId: string) => boolean): string {
-  const hosts = listChatLaunchHosts(db, isOnline).hosts;
+  const hosts = listLaunchHosts(db, isOnline).hosts;
   const hostNames = new Map(hosts.map((host) => [host.hostId, host.name]));
   const describePolicy = (policy: HostPolicy | null): string =>
     !policy || policy.mode === 'any'
@@ -58,7 +58,7 @@ export function formatSessionTargets(db: Database, isOnline: (hostId: string) =>
   });
 
   const projectLines = listAvailableProjects(db).map((project) => {
-    const options = listChatLaunchHosts(db, isOnline, project.id);
+    const options = listLaunchHosts(db, isOnline, project.id);
     const available = options.hosts.filter((host) => host.projectAvailable);
     const unavailable = options.hosts.filter((host) => !host.projectAvailable);
     return [

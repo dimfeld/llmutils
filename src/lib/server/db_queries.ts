@@ -11,12 +11,15 @@ import {
 } from '$tim/artifacts/service.js';
 import { getPrStatusByUrls, getPrStatusForPlan } from '$tim/db/pr_status.js';
 import {
-  isEpicWithoutOpenFollowUpItems,
   isPlanRowPlanned,
   isPlanRowRunnable,
   isWorkCompleteStatus,
   normalizePlanStatus,
 } from '$tim/plans/plan_state_utils.js';
+import {
+  computeCanUpdateDocs,
+  type UpdateDocsFinishConfig,
+} from '#lib/utils/update_docs_eligibility.js';
 import {
   withRequiredCheckRollupStates,
   type PrStatusDetailWithRequiredChecks,
@@ -24,6 +27,7 @@ import {
 import {
   cleanStaleLocks,
   getActiveWorkspacesForPlan,
+  getWorkspaceLock,
   type WorkspaceLockRow,
 } from '$tim/db/workspace_lock.js';
 import {
@@ -55,6 +59,9 @@ import {
   type WorkspaceRow,
   type WorkspaceType,
 } from '$tim/db/workspace.js';
+import { listRemotePlanWorkspaces } from './host_locks.js';
+import type { RunnerHub } from './runner_hub.js';
+import { getRunnerHub } from './session_context.js';
 
 export type PlanDisplayStatus =
   | 'pending'
@@ -209,6 +216,22 @@ export interface PlanActiveWorkspace {
   hostname: string;
 }
 
+/** A workspace of the server or of a runner host where the plan is active. */
+export interface PlanHostWorkspace {
+  /** Null only for the server when it has no host row. */
+  hostId: string | null;
+  hostName: string;
+  /** A path on that host. */
+  workspacePath: string;
+  planId: number;
+  command: string;
+  since: string;
+  /** True when the data is from an earlier report of a host that is not connected. */
+  hostOffline: boolean;
+  /** The time of the host report. Null for the server. */
+  reportedAt: string | null;
+}
+
 export interface PlanDetail extends EnrichedPlan {
   dependencies: EnrichedPlanDependency[];
   dependents: EnrichedPlanDependency[];
@@ -219,6 +242,8 @@ export interface PlanDetail extends EnrichedPlan {
   childExternalDependencyStatuses: Record<string, ChildExternalDependencyInfo>;
   /** Workspaces where the plan is active: locked, with `plan_id` naming the plan. */
   activeWorkspaces: PlanActiveWorkspace[];
+  /** The same, and the locked workspaces that runner hosts reported. */
+  hostWorkspaces: PlanHostWorkspace[];
   parent: EnrichedPlanDependency | null;
   /** Issue tracker URLs of the plan, or of its parent plan when the plan has none. */
   linkedIssueUrls: string[];
@@ -594,26 +619,10 @@ interface EnrichmentContext {
   enrichedPlans: EnrichedPlan[];
 }
 
-export interface FinishConfig {
-  updateDocsMode?: string;
-  applyLessons?: boolean;
-}
+export type FinishConfig = UpdateDocsFinishConfig;
+export { computeCanUpdateDocs };
 
 type FinishConfigInput = FinishConfig | Map<number, FinishConfig>;
-
-export function computeCanUpdateDocs(
-  plan: Pick<EnrichedPlan, 'docsUpdatedAt' | 'lessonsAppliedAt' | 'epic' | 'tasks'>,
-  finishConfig: FinishConfig
-): boolean {
-  if (isEpicWithoutOpenFollowUpItems(plan)) {
-    return false;
-  }
-
-  const mode = finishConfig.updateDocsMode ?? 'never';
-  const needsDocs = plan.docsUpdatedAt === null && mode !== 'never';
-  const needsLessons = plan.lessonsAppliedAt === null && finishConfig.applyLessons === true;
-  return needsDocs || needsLessons;
-}
 
 function enrichPlansWithContext(
   db: Database,
@@ -1423,6 +1432,42 @@ export function sortPlanUuidsInDependencyOrder(
   return sorted;
 }
 
+function listPlanHostWorkspaces(
+  db: Database,
+  projectId: number,
+  planUuid: string,
+  planId: number
+): PlanHostWorkspace[] {
+  let hub: RunnerHub | null = null;
+  try {
+    hub = getRunnerHub();
+  } catch {
+    // Without the web server, no host counts as online.
+  }
+  const serverHostId = hub?.getServerHostId() ?? null;
+  const local = getActiveWorkspacesForPlan(db, projectId, planId).map((workspace) => ({
+    hostId: serverHostId,
+    hostName: workspace.hostname,
+    workspacePath: workspace.workspacePath,
+    planId,
+    command: getWorkspaceLock(db, workspace.workspaceId)?.command ?? '',
+    since: workspace.startedAt,
+    hostOffline: false,
+    reportedAt: null,
+  }));
+  const remote = listRemotePlanWorkspaces(db, hub, new Set([planUuid])).map((workspace) => ({
+    hostId: workspace.hostId,
+    hostName: workspace.hostName,
+    workspacePath: workspace.workspacePath,
+    planId: workspace.planId,
+    command: workspace.command,
+    since: workspace.since,
+    hostOffline: workspace.hostOffline,
+    reportedAt: workspace.reportedAt,
+  }));
+  return [...local, ...remote];
+}
+
 export async function getPlanDetail(
   db: Database,
   planUuid: string,
@@ -1537,6 +1582,7 @@ export async function getPlanDetail(
     lockType: workspace.lockType,
     hostname: workspace.hostname,
   }));
+  const hostWorkspaces = listPlanHostWorkspaces(db, plan.project_id, plan.uuid, plan.plan_id);
   const parent = plan.parent_uuid
     ? toDependencySummary(plan.parent_uuid, planByUuid, dependenciesByPlanUuid)
     : null;
@@ -1605,6 +1651,7 @@ export async function getPlanDetail(
     children,
     childExternalDependencyStatuses,
     activeWorkspaces,
+    hostWorkspaces,
     parent,
     linkedIssueUrls: resolvePlanIssueUrls(
       plan.issue,

@@ -517,6 +517,99 @@ describe('createPlanServerClient', () => {
     );
   });
 
+  describe('the total retry time of plan writes, with a simulated clock', () => {
+    let now: number;
+    let serverIsBackAt: number;
+    let attempts: number;
+    let loseFirstAnswer: boolean;
+
+    beforeEach(() => {
+      now = 0;
+      attempts = 0;
+      serverIsBackAt = 0;
+      loseFirstAnswer = false;
+    });
+
+    function createClockClient(): PlanServerClient {
+      return server.createPlanClient('laptop', {
+        clock: {
+          now: () => now,
+          sleep: async (ms) => {
+            now += ms;
+          },
+        },
+        fetchImpl: async (url, init) => {
+          attempts += 1;
+          if (now < serverIsBackAt) {
+            throw Object.assign(new Error('refused'), { code: 'ConnectionRefused' });
+          }
+          const response = await fetch(url, init);
+          if (loseFirstAnswer) {
+            loseFirstAnswer = false;
+            throw new Error('The socket was closed');
+          }
+          return response;
+        },
+      });
+    }
+
+    async function writeTitle(client: PlanServerClient): Promise<unknown> {
+      const operation = await patchPlanTextOperation(
+        project.uuid,
+        { planUuid: PLAN, field: 'title', base: 'Plan', new: 'New title' },
+        { originNodeId: 'laptop' }
+      );
+      const batch = createBatchEnvelope({ originNodeId: 'laptop', operations: [operation] });
+      return client.writePlans({ batch }).catch((err: unknown) => err);
+    }
+
+    test('a write recovers after two minutes', async () => {
+      serverIsBackAt = 2 * 60_000;
+      const result = await writeTitle(createClockClient());
+      expect(result).toMatchObject({ response: { ok: true } });
+      expect(now).toBeGreaterThanOrEqual(serverIsBackAt);
+      expect(now).toBeLessThan(serverIsBackAt + 10_000);
+      expect(getPlanByUuid(db, PLAN)?.title).toBe('New title');
+    });
+
+    test('a response that is lost after the commit gives one applied change', async () => {
+      loseFirstAnswer = true;
+      const result = await writeTitle(createClockClient());
+      expect(result).toMatchObject({ attempts: 2, response: { ok: true } });
+      expect(getPlanByUuid(db, PLAN)?.title).toBe('New title');
+    });
+
+    test('a refusal stops at once', async () => {
+      revokeHost(db, 'laptop');
+      const result = await writeTitle(createClockClient());
+      expect(result).toBeInstanceOf(PlanServerRefusedError);
+      expect(attempts).toBe(1);
+      expect(now).toBe(0);
+    });
+
+    test('a write fails after five minutes, and is not sent later', async () => {
+      serverIsBackAt = Infinity;
+      const result = await writeTitle(createClockClient());
+      expect(result).toBeInstanceOf(PlanServerUnavailableError);
+      expect((result as Error).message).toContain('The change was not saved');
+      expect(now).toBeGreaterThan(5 * 60_000 - 10_000);
+      expect(now).toBeLessThanOrEqual(5 * 60_000);
+      const sent = attempts;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(attempts).toBe(sent);
+      expect(getPlanByUuid(db, PLAN)?.title).toBe('Plan');
+    });
+
+    test('other writes keep the short retry time', async () => {
+      serverIsBackAt = Infinity;
+      const client = createClockClient();
+      await expect(
+        client.resolveReviewIssue({ issueId: 1, resolved: true } as never)
+      ).rejects.toThrow(PlanServerUnavailableError);
+      expect(now).toBeLessThanOrEqual(30_000);
+    });
+  });
+
   test('a failed reservation names the server and says that no plan was created', async () => {
     const client = server.createPlanClient('laptop', {
       writeRetry: { totalMs: 1500, retryDelaysMs: [200] },

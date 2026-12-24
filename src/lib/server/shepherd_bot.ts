@@ -61,7 +61,7 @@ import {
   type ServerLaunchCwdResult,
   type ServerLaunchSkipLogger,
 } from './launch_host.js';
-import { clearPrLaunchLock, setPrLaunchLock } from './launch_lock.js';
+import { refreshLaunchLocks, reserveLaunch, runReservedLaunch } from './launch_lock.js';
 import {
   spawnCiFixForPrProcess,
   spawnPrFixForPrProcess,
@@ -714,25 +714,23 @@ export class ShepherdBotRunner {
     }
 
     const prUrl = detail.status.pr_url;
-    setPrLaunchLock(prUrl);
-    let result: SpawnTargetProcessResult;
-    try {
-      result = await (this.options.launchFix ?? defaultLaunchFix)(
-        action.kind,
-        prUrl,
-        workspace.cwd
-      );
-    } catch (err) {
-      clearPrLaunchLock(prUrl);
-      throw err;
+    const fixKind = action.kind;
+    await refreshLaunchLocks(this.db, { prUrls: [prUrl] });
+    const reservation = reserveLaunch(this.db, {
+      command: fixKind,
+      prUrls: [prUrl],
+      sessionManager,
+    });
+    if (!reservation.ok) {
+      return reject(reservation.conflict.message);
     }
+    const result: SpawnTargetProcessResult = await runReservedLaunch(
+      reservation.reservation.requestId,
+      () => (this.options.launchFix ?? defaultLaunchFix)(fixKind, prUrl, workspace.cwd)
+    );
     if (!result.success) {
-      clearPrLaunchLock(prUrl);
       updateShepherdBotAction(this.db, action.id, { status: 'failed', result: result.error });
       return;
-    }
-    if (result.earlyExit) {
-      clearPrLaunchLock(prUrl);
     }
     updateShepherdBotAction(this.db, action.id, {
       status: 'launched',

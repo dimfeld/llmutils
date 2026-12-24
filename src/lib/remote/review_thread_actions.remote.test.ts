@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { recordLaunch, type ActionMock } from '#lib/test-utils/launch_spec_mock.js';
+import type { ExecuteLaunchOptions } from '$tim/launch/launch_request.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -19,7 +21,10 @@ import { recordWorkspace } from '$tim/db/workspace.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { PlanSchema } from '$tim/planSchema.js';
 import { failOperationAtIndex } from '$tim/sync/failing_write.test-helpers.js';
-import { SERVER_ONLY_MESSAGE, setRunnerHostPolicy } from '#lib/server/host_policy.test-helpers.js';
+import {
+  RUNNER_OFFLINE_MESSAGE,
+  setRunnerHostPolicy,
+} from '#lib/server/host_policy.test-helpers.js';
 import { SessionManager } from '#lib/server/session_manager.js';
 import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { withRequiredCheckRollupState } from '#lib/server/required_check_rollup.js';
@@ -36,6 +41,8 @@ vi.mock('#lib/server/init.js', () => ({
 }));
 
 vi.mock('#lib/server/session_context.js', () => ({
+  getRunnerHub: () => null,
+  getRemoteLaunchClient: () => null,
   getSessionManager: () => currentManager,
 }));
 
@@ -160,24 +167,23 @@ vi.mock('$common/github/pull_requests.js', async (importOriginal) => {
   };
 });
 
-vi.mock('#lib/server/plan_actions.js', () => ({
-  spawnChatForPrProcess: spawnChatForPrProcessMock,
-  spawnAutoreviewForPrProcess: (...args: Parameters<typeof spawnAutoreviewForPrProcessMock>) =>
-    spawnAutoreviewForPrProcessMock(...args),
-  spawnCiFixForPrProcess: (...args: Parameters<typeof spawnCiFixForPrProcessMock>) =>
-    spawnCiFixForPrProcessMock(...args),
-  spawnCiFixProcess: (...args: Parameters<typeof spawnCiFixProcessMock>) =>
-    spawnCiFixProcessMock(...args),
-  spawnPrRebaseForPrProcess: (...args: Parameters<typeof spawnPrRebaseForPrProcessMock>) =>
-    spawnPrRebaseForPrProcessMock(...args),
-  spawnPrFixForPrProcess: (...args: Parameters<typeof spawnPrFixForPrProcessMock>) =>
-    spawnPrFixForPrProcessMock(...args),
-  spawnPrFixProcess: (...args: Parameters<typeof spawnPrFixProcessMock>) =>
-    spawnPrFixProcessMock(...args),
-  spawnPrReviewGuideProcess: (...args: Parameters<typeof spawnPrReviewGuideProcessMock>) =>
-    spawnPrReviewGuideProcessMock(...args),
-  spawnShellForPrProcess: (...args: Parameters<typeof spawnShellForPrProcessMock>) =>
-    spawnShellForPrProcessMock(...args),
+vi.mock('$tim/launch/launch_request.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$tim/launch/launch_request.js')>()),
+  executeLaunch: (spec: unknown, _db: unknown, options: ExecuteLaunchOptions) =>
+    recordLaunch(spec, options, {
+      spawnAutoreviewForPrProcess: (...args) =>
+        (spawnAutoreviewForPrProcessMock as ActionMock)(...args),
+      spawnChatForPrProcess: (...args) => (spawnChatForPrProcessMock as ActionMock)(...args),
+      spawnCiFixForPrProcess: (...args) => (spawnCiFixForPrProcessMock as ActionMock)(...args),
+      spawnCiFixProcess: (...args) => (spawnCiFixProcessMock as ActionMock)(...args),
+      spawnPrFixForPrProcess: (...args) => (spawnPrFixForPrProcessMock as ActionMock)(...args),
+      spawnPrFixProcess: (...args) => (spawnPrFixProcessMock as ActionMock)(...args),
+      spawnPrRebaseForPrProcess: (...args) =>
+        (spawnPrRebaseForPrProcessMock as ActionMock)(...args),
+      spawnPrReviewGuideProcess: (...args) =>
+        (spawnPrReviewGuideProcessMock as ActionMock)(...args),
+      spawnShellForPrProcess: (...args) => (spawnShellForPrProcessMock as ActionMock)(...args),
+    }),
 }));
 
 import {
@@ -198,6 +204,7 @@ import {
   clearPrLaunchLock,
   isPlanLaunching,
   isPrLaunching,
+  listLaunchReservationsFor,
   planTargetKey,
   prTargetKey,
   resetLaunchLockState,
@@ -1297,7 +1304,7 @@ describe('launch_lock PR target keys', () => {
   test('session:update subscriber clears PR lock when session reports linkedPrUrl', () => {
     const url = 'https://github.com/owner/repo/pull/3';
     // setPrLaunchLock installs the session:update listener on currentManager
-    setPrLaunchLock(url);
+    const launchRequestId = setPrLaunchLock(url);
     expect(isPrLaunching(url)).toBe(true);
 
     currentManager.handleWebSocketConnect('conn-pr-lock-clear', () => {});
@@ -1306,6 +1313,7 @@ describe('launch_lock PR target keys', () => {
       command: 'agent',
       interactive: true,
       linkedPrUrl: url,
+      launchRequestId,
       workspacePath: '/tmp/ws-pr-lock-clear',
     });
 
@@ -1314,7 +1322,7 @@ describe('launch_lock PR target keys', () => {
 
   test('session:update subscriber clears plan lock when session reports planUuid', () => {
     const planUuid = 'plan-lock-clear-uuid';
-    setLaunchLock(planUuid);
+    const launchRequestId = setLaunchLock(planUuid);
     expect(isPlanLaunching(planUuid)).toBe(true);
 
     currentManager.handleWebSocketConnect('conn-plan-lock-clear', () => {});
@@ -1324,6 +1332,7 @@ describe('launch_lock PR target keys', () => {
       interactive: true,
       planId: 42,
       planUuid,
+      launchRequestId,
       workspacePath: '/tmp/ws-plan-lock-clear',
     });
 
@@ -1484,7 +1493,7 @@ describe('startFixThreads', () => {
         executor: 'codex-cli',
         model: 'gpt-5-codex',
       })
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       status: 'started',
       planId: 403,
     });
@@ -1522,7 +1531,7 @@ describe('startFixThreads', () => {
       invokeCommand(startFixThreads, { planUuid: 'plan-runner-fix' })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+      body: { message: RUNNER_OFFLINE_MESSAGE },
     });
     expect(spawnPrFixProcessMock).not.toHaveBeenCalled();
     expect(isPlanLaunching('plan-runner-fix')).toBe(false);
@@ -1612,7 +1621,7 @@ describe('startFixPrThreads', () => {
 
     const result = await invokeCommand(startFixPrThreads, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnPrFixForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
       '/tmp/pr-primary-workspace',
@@ -1708,7 +1717,7 @@ describe('startFixPrThreads', () => {
     spawnChatForPrProcessMock.mockResolvedValueOnce({ success: true });
     expect(
       await invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'codex' })
-    ).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    ).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnChatForPrProcessMock).toHaveBeenLastCalledWith(
       CANONICAL_PR_URL,
       '/tmp/pr-primary-workspace',
@@ -1747,7 +1756,7 @@ describe('startFixPrThreads', () => {
         executor: 'codex-cli',
         model: 'gpt-test',
       })
-    ).resolves.toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    ).resolves.toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnChatForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
       '/tmp/pr-primary-workspace',
@@ -1822,7 +1831,7 @@ describe('startFixPrThreads', () => {
 
     await expect(
       invokeCommand(startPrChat, { projectId, prNumber: 42, executor: 'claude' })
-    ).resolves.toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    ).resolves.toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     const options = spawnChatForPrProcessMock.mock.calls[0][5] as { issueUrls?: string[] };
     expect([...(options.issueUrls ?? [])].sort()).toEqual([
       'https://github.com/owner/repo/issues/7',
@@ -1878,11 +1887,10 @@ describe('startFixPrThreads', () => {
 
     const result = await invokeCommand(startPrAutoreview, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnAutoreviewForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
-      '/tmp/pr-primary-workspace',
-      expect.objectContaining({ status: expect.objectContaining({ pr_url: CANONICAL_PR_URL }) })
+      '/tmp/pr-primary-workspace'
     );
     expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
   });
@@ -1899,11 +1907,10 @@ describe('startFixPrThreads', () => {
 
     const result = await invokeCommand(startPrShell, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnShellForPrProcessMock).toHaveBeenCalledWith(
       CANONICAL_PR_URL,
-      '/tmp/pr-primary-workspace',
-      expect.objectContaining({ status: expect.objectContaining({ pr_url: CANONICAL_PR_URL }) })
+      '/tmp/pr-primary-workspace'
     );
     expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
   });
@@ -1920,7 +1927,7 @@ describe('startFixPrThreads', () => {
 
     const result = await invokeCommand(startPrReviewGuide, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnPrReviewGuideProcessMock).toHaveBeenCalledWith(
       42,
       '/tmp/pr-primary-workspace',
@@ -1946,7 +1953,7 @@ describe('startFixPrThreads', () => {
       guideOnly: true,
     });
 
-    expect(result).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
     expect(spawnPrReviewGuideProcessMock).toHaveBeenCalledWith(
       42,
       '/tmp/pr-primary-workspace',
@@ -2006,7 +2013,7 @@ describe('startFixPrThreads', () => {
     expect(isPrLaunching(CANONICAL_PR_URL)).toBe(false);
   });
 
-  test('startPrReviewGuide: duplicate launch prevented after lock expiry when session has linkedPrUrl from initial session_info', async () => {
+  test('startPrReviewGuide: a slow start stays reserved until its session registers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const projectId = getProjectId();
@@ -2019,25 +2026,27 @@ describe('startFixPrThreads', () => {
       spawnPrReviewGuideProcessMock.mockResolvedValue({ success: true });
 
       const result1 = await invokeCommand(startPrReviewGuide, { projectId, prNumber: 42 });
-      expect(result1).toEqual({ status: 'started', prUrl: CANONICAL_PR_URL });
+      expect(result1).toMatchObject({ status: 'started', prUrl: CANONICAL_PR_URL });
       expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
 
-      // Simulate a slow-starting process: the launch lock expires while the
-      // command gathers PR context, before the session sends its metadata.
+      // A slow process gathers PR context before its session sends its metadata.
       vi.advanceTimersByTime(30_001);
-      expect(isPrLaunching(CANONICAL_PR_URL)).toBe(false);
+      expect(isPrLaunching(CANONICAL_PR_URL)).toBe(true);
 
-      // The initial session_info includes linkedPrUrl from the
-      // TIM_LINKED_PR_URL env var, so the session is indexed before the
-      // second launch attempt even though the lock has expired.
+      // The session then protects the PR itself.
+      const [{ requestId }] = listLaunchReservationsFor(currentDb, {
+        prUrls: [CANONICAL_PR_URL],
+      });
       currentManager.handleWebSocketConnect('rg-slow-start', () => {});
       currentManager.handleWebSocketMessage('rg-slow-start', {
         type: 'session_info',
         command: 'review-guide',
         interactive: false,
         linkedPrUrl: CANONICAL_PR_URL,
+        launchRequestId: requestId,
         workspacePath: '/tmp/pr-primary-workspace',
       });
+      expect(isPrLaunching(CANONICAL_PR_URL)).toBe(false);
 
       const result2 = await invokeCommand(startPrReviewGuide, { projectId, prNumber: 42 });
       expect(result2).toEqual({
@@ -2262,7 +2271,7 @@ describe('startFixPrThreads', () => {
     for (const start of [startFixPrThreads, startPrAutoreview]) {
       await expect(invokeCommand(start, { projectId, prNumber: 42 })).rejects.toMatchObject({
         status: 400,
-        body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+        body: { message: RUNNER_OFFLINE_MESSAGE },
       });
     }
     expect(spawnPrFixForPrProcessMock).not.toHaveBeenCalled();
@@ -2438,12 +2447,8 @@ describe('ci-fix launch commands', () => {
 
     const result = await invokeCommand(startPrCiFix, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: PR_URL });
-    expect(spawnCiFixForPrProcessMock).toHaveBeenCalledWith(
-      PR_URL,
-      '/tmp/ci-fix-pr-workspace',
-      expect.objectContaining({ status: expect.objectContaining({ pr_url: PR_URL }) })
-    );
+    expect(result).toMatchObject({ status: 'started', prUrl: PR_URL });
+    expect(spawnCiFixForPrProcessMock).toHaveBeenCalledWith(PR_URL, '/tmp/ci-fix-pr-workspace');
     expect(isPrLaunching(PR_URL)).toBe(true);
   });
 
@@ -2476,11 +2481,10 @@ describe('ci-fix launch commands', () => {
 
     const result = await invokeCommand(startPrCiFix, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: PR_URL });
+    expect(result).toMatchObject({ status: 'started', prUrl: PR_URL });
     expect(spawnCiFixForPrProcessMock).toHaveBeenCalledWith(
       PR_URL,
-      '/tmp/ci-fix-effective-rollup-workspace',
-      expect.objectContaining({ status: expect.objectContaining({ pr_url: PR_URL }) })
+      '/tmp/ci-fix-effective-rollup-workspace'
     );
   });
 
@@ -2588,7 +2592,7 @@ describe('ci-fix launch commands', () => {
 
     const result = await invokeCommand(startCiFix, { planUuid: 'ci-fix-plan-start' });
 
-    expect(result).toEqual({ status: 'started', planId: 403 });
+    expect(result).toMatchObject({ status: 'started', planId: 403 });
     expect(spawnCiFixProcessMock).toHaveBeenCalledWith(403, '/tmp/ci-fix-plan-workspace');
     expect(isPlanLaunching('ci-fix-plan-start')).toBe(true);
   });
@@ -2606,7 +2610,7 @@ describe('ci-fix launch commands', () => {
       invokeCommand(startCiFix, { planUuid: 'ci-fix-plan-runner' })
     ).rejects.toMatchObject({
       status: 400,
-      body: { message: expect.stringContaining(SERVER_ONLY_MESSAGE) },
+      body: { message: RUNNER_OFFLINE_MESSAGE },
     });
     expect(spawnCiFixProcessMock).not.toHaveBeenCalled();
     expect(isPlanLaunching('ci-fix-plan-runner')).toBe(false);
@@ -2645,7 +2649,7 @@ describe('ci-fix launch commands', () => {
       planUuid: 'ci-fix-plan-effective-rollup',
     });
 
-    expect(result).toEqual({ status: 'started', planId: 408 });
+    expect(result).toMatchObject({ status: 'started', planId: 408 });
     expect(spawnCiFixProcessMock).toHaveBeenCalledWith(
       408,
       '/tmp/ci-fix-effective-plan-rollup-workspace'
@@ -2792,12 +2796,8 @@ describe('startPrRebase', () => {
 
     const result = await invokeCommand(startPrRebase, { projectId, prNumber: 42 });
 
-    expect(result).toEqual({ status: 'started', prUrl: PR_URL });
-    expect(spawnPrRebaseForPrProcessMock).toHaveBeenCalledWith(
-      PR_URL,
-      '/tmp/pr-rebase-workspace',
-      expect.objectContaining({ status: expect.objectContaining({ pr_url: PR_URL }) })
-    );
+    expect(result).toMatchObject({ status: 'started', prUrl: PR_URL });
+    expect(spawnPrRebaseForPrProcessMock).toHaveBeenCalledWith(PR_URL, '/tmp/pr-rebase-workspace');
     expect(isPrLaunching(PR_URL)).toBe(true);
   });
 

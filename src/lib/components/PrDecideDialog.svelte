@@ -6,6 +6,8 @@
     getDecideDescription,
     PR_DECIDE_MESSAGE_MAX_LENGTH,
   } from '#lib/utils/pr_decide_target.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import ActiveSessionLink from './ActiveSessionLink.svelte';
   import PrFixItemText from './PrFixItemText.svelte';
   import type { PrDecideLauncher } from './pr_decide_launcher.svelte.js';
@@ -95,6 +97,14 @@
       />
     </label>
 
+    <ActionHostControl host={launcher.page.host} />
+    {#if launcher.page.owned}
+      <!-- The message below shows the errors. This shows a launch with an unknown result. -->
+      {#if launcher.page.launch.unknown}
+        <LaunchStatus launch={launcher.page.launch} projectId={stack.projectId} />
+      {/if}
+    {/if}
+
     {#if launcher.message}
       <p class="text-xs text-red-600 dark:text-red-400" role="alert">{launcher.message}</p>
     {/if}
@@ -117,7 +127,9 @@
       <button
         type="button"
         class="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={launcher.disabled}
+        disabled={launcher.disabled ||
+          launcher.page.launch.blocked ||
+          launcher.page.host.problem !== null}
         title="Ctrl+Enter or Cmd+Enter"
         onclick={() => launcher.start()}
       >

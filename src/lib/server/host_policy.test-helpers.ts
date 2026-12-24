@@ -9,6 +9,9 @@ export const TEST_RUNNER_HOST_ID = 'laptop';
 /** Part of the refusal for a project whose policy names the host of {@link setRunnerHostPolicy}. */
 export const SERVER_ONLY_MESSAGE = 'runs on host Laptop. This action can only run on the server.';
 
+/** The refusal of an action that the policy sends to that host, which is not connected. */
+export const RUNNER_OFFLINE_MESSAGE = 'Host Laptop is offline.';
+
 /** Register a runner host, and make it the policy host of the project. */
 export function setRunnerHostPolicy(
   db: Database,

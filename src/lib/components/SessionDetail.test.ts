@@ -30,6 +30,10 @@ const { getPlanOpenFollowUpCount } = vi.hoisted(() => ({
   getPlanOpenFollowUpCount: vi.fn(),
 }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
   afterNavigate: vi.fn(),
@@ -733,7 +737,7 @@ describe('SessionDetail', () => {
     expect(body).not.toContain('session-detail-host');
   });
 
-  test('does not render Run Agent for a remote session', async () => {
+  test('renders Run Agent for a session of a runner host', async () => {
     const session = createSession({
       connectionId: 'laptop:s1',
       status: 'offline',
@@ -753,6 +757,21 @@ describe('SessionDetail', () => {
       },
     });
     getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 2 } });
+
+    const { body } = await render(SessionDetail, { props: { session } });
+
+    expect(body).toContain('Run Agent');
+  });
+
+  test('does not render Run Agent for a plan that the server does not have', async () => {
+    const session = createSession({
+      status: 'offline',
+      hostId: 'laptop',
+      hostName: 'Laptop',
+      sessionInfo: { planId: 302, planUuid: 'plan-302' },
+    });
+    getPlanAttentionState.mockReturnValue({ current: null });
+    getPlanOpenFollowUpCount.mockReturnValue({ current: { open: 0 } });
 
     const { body } = await render(SessionDetail, { props: { session } });
 

@@ -15,6 +15,7 @@ import { listRecentInboxItems, markInboxItemsRead } from '$tim/db/inbox_item.js'
 import { getJobById, markJobFinished, recordJobStart, storeRemoteJob } from '$tim/db/job.js';
 import {
   getPrDraftPreparation,
+  listActivePrDraftPreparations,
   requestPrDraftPreparations,
   updatePrDraftPreparation,
   type PrDraftPreparationRow,
@@ -53,12 +54,7 @@ import {
   type DraftPreparationRunnerOptions,
   type DraftPreparationSessionManager,
 } from './draft_preparation.js';
-import {
-  clearHostPolicy,
-  getSkipMessages,
-  SERVER_ONLY_MESSAGE,
-  setRunnerHostPolicy,
-} from './host_policy.test-helpers.js';
+import { clearHostPolicy, setRunnerHostPolicy } from './host_policy.test-helpers.js';
 import { isPrLaunching, resetLaunchLockState, setPrLaunchLock } from './launch_lock.js';
 import type { SpawnTargetProcessResult } from './plan_actions.js';
 import type { startMissingReviewParts } from './review_guide_comment_trigger.js';
@@ -86,8 +82,10 @@ describe('lib/server/draft_preparation', () => {
   let onGitHub: Map<number, FixtureOptions>;
 
   const startReviewParts = vi.fn<typeof startMissingReviewParts>();
-  const startFix = vi.fn<(prUrl: string, cwd: string) => Promise<SpawnTargetProcessResult>>();
-  const startProof = vi.fn<(planId: number, cwd: string) => Promise<SpawnTargetProcessResult>>();
+  const startFix =
+    vi.fn<(prUrl: string, cwd: string, requestId: string) => Promise<SpawnTargetProcessResult>>();
+  const startProof =
+    vi.fn<(planId: number, cwd: string, requestId: string) => Promise<SpawnTargetProcessResult>>();
   /** The real stored result and manual checks; only the Git comparison is fake. */
   const loadProofStatus = vi.fn(async (planUuid: string): Promise<ProofResultSummary | null> => {
     const read = readLatestProofRun(db, planUuid);
@@ -252,6 +250,7 @@ describe('lib/server/draft_preparation', () => {
       jobType: 'pr-fix',
       prUrl: fixturePrUrl(prNumber),
       pid,
+      launchRequestId: get(prNumber).launch_request_id,
     });
   }
 
@@ -347,7 +346,11 @@ describe('lib/server/draft_preparation', () => {
       expect(get(1)).toMatchObject({ state: 'fixing', fix_started_at: null });
 
       await runner.tick();
-      expect(startFix).toHaveBeenCalledWith(fixturePrUrl(1), '/workspaces/primary');
+      expect(startFix).toHaveBeenCalledWith(
+        fixturePrUrl(1),
+        '/workspaces/primary',
+        expect.any(String)
+      );
       expect(get(1).fix_started_at).toBe(now.toISOString());
       expect(isPrLaunching(fixturePrUrl(1))).toBe(true);
 
@@ -497,7 +500,11 @@ describe('lib/server/draft_preparation', () => {
       request([1]);
       const requested = get(1);
       await runner.tick();
-      expect(get(1)).toEqual(requested);
+      expect(get(1)).toMatchObject({
+        state: requested.state,
+        review_attempts: 0,
+        wait_reason: 'Waits: The project is not on the server.',
+      });
       expect(getPrShepherd(db, requested.pr_status_id)).toBeNull();
       expect(startReviewParts).not.toHaveBeenCalled();
 
@@ -511,13 +518,13 @@ describe('lib/server/draft_preparation', () => {
       runner = createPolicyRunner();
       setRunnerHostPolicy(db, projectId, 'default');
       request([1]);
-      const requested = get(1);
       await runner.tick();
       await runner.tick();
-      expect(get(1)).toEqual(requested);
+      expect(get(1)).toMatchObject({ state: 'requested', review_attempts: 0 });
+      expect(get(1).wait_reason).toMatch(/^Waits: /);
       expect(startReviewParts).not.toHaveBeenCalled();
       expect(listRecentInboxItems(db, { projectId })).toEqual([]);
-      expect(getSkipMessages(info)).toEqual([expect.stringContaining(SERVER_ONLY_MESSAGE)]);
+      expect(info).toHaveBeenCalledTimes(1);
 
       clearHostPolicy(db, projectId);
       await runner.tick();
@@ -527,9 +534,9 @@ describe('lib/server/draft_preparation', () => {
       expect(get(1)).toMatchObject({ state: 'fixing', fix_started_at: null });
 
       setRunnerHostPolicy(db, projectId);
-      const fixing = get(1);
       await runner.tick();
-      expect(get(1)).toEqual(fixing);
+      expect(get(1)).toMatchObject({ state: 'fixing', fix_started_at: null });
+      expect(get(1).wait_reason).toMatch(/^Waits: /);
       expect(startFix).not.toHaveBeenCalled();
       expect(isPrLaunching(fixturePrUrl(1))).toBe(false);
     });
@@ -728,7 +735,16 @@ describe('lib/server/draft_preparation', () => {
     /** The job of the proof run, as the real `tim proof` process records it. */
     function runProofJob(pid = ALIVE_PID): number {
       resetLaunchLockState();
-      return recordJobStart(db, { projectId, jobType: 'proof', planUuid: 'plan', pid });
+      const launchRequestId = listActivePrDraftPreparations(db).find(
+        (preparation) => preparation.state === 'proving'
+      )?.launch_request_id;
+      return recordJobStart(db, {
+        projectId,
+        jobType: 'proof',
+        planUuid: 'plan',
+        pid,
+        launchRequestId,
+      });
     }
 
     function inboxSummaries(): Array<string | null> {
@@ -795,7 +811,7 @@ describe('lib/server/draft_preparation', () => {
       refreshPr.mockClear();
       await runner.tick();
       expect(refreshPr).toHaveBeenCalledWith(fixturePrUrl(1));
-      expect(startProof).toHaveBeenCalledWith(PLAN_ID, '/workspaces/primary');
+      expect(startProof).toHaveBeenCalledWith(PLAN_ID, '/workspaces/primary', expect.any(String));
       expect(get(1).proof_started_at).toBe(now.toISOString());
       expect(isPrLaunching(fixturePrUrl(1))).toBe(true);
 

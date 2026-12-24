@@ -5,6 +5,8 @@
     onclick: (event?: MouseEvent) => void;
     colorClass: string;
     starting: boolean;
+    /** Disables only this action, for example when its host cannot be used. */
+    disabled?: boolean;
   }
 </script>
 
@@ -54,7 +56,7 @@
       {#each dropdownActions as item, index}
         <DropdownMenu.Item
           onclick={item.onclick}
-          {disabled}
+          disabled={disabled || item.disabled}
           class={[
             'cursor-pointer gap-2 rounded-md px-2.5 py-2 text-sm font-medium',
             'focus:bg-accent/80 data-highlighted:bg-accent/80',
@@ -75,7 +77,7 @@
 {:else if primary}
   <Button
     onclick={primary.onclick}
-    {disabled}
+    disabled={disabled || primary.disabled}
     {size}
     class={`${primary.colorClass} ${size === 'xs' ? 'rounded' : ''}`}
   >

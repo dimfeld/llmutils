@@ -17,7 +17,11 @@ const mocks = vi.hoisted(() => ({
   goto: vi.fn(),
 }));
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
+vi.mock('$app/navigation', () => ({ goto: mocks.goto, refreshAll: vi.fn() }));
 
 vi.mock('#lib/remote/pr_decisions.remote.js', async () => {
   const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');

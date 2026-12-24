@@ -81,6 +81,11 @@ import { SessionManager } from '#lib/server/session_manager.js';
 import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
+import {
+  loadLaunchReservations,
+  settleLaunch,
+  watchLaunchSessions,
+} from '#lib/server/launch_lock.js';
 import { RemoteLaunchClient } from '#lib/server/remote_launch.js';
 import { RemoteResultCommandClient } from '#lib/server/remote_result_command.js';
 import { isWebhookPollingEnabled, startWebhookPoller } from '#lib/server/webhook_poller.js';
@@ -323,7 +328,17 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
     }
   );
   hub.setSessionHandler(relay);
-  const launchClient = new RemoteLaunchClient(hub);
+  // Results that no request waits for, for example after a restart of this server.
+  loadLaunchReservations(db);
+  const launchClient = new RemoteLaunchClient(hub, {
+    onUnclaimedResult: (hostId, requestId, result) => {
+      settleLaunch(requestId, result, hostId);
+      void getAutoRunScheduler()
+        ?.handleLaunchResult(hostId, requestId, result)
+        .catch(console.error);
+      getDraftPreparationRunner()?.handleLaunchResult(hostId, requestId, result);
+    },
+  });
   hub.setLaunchHandler(launchClient);
   const resultCommandClient = new RemoteResultCommandClient(hub);
   hub.setResultCommandHandler(resultCommandClient);
@@ -569,6 +584,7 @@ export const init: ServerInit = async () => {
       createdResources.manager = true;
       createdResources.server = true;
       setSessionManager(sessionManager);
+      watchLaunchSessions(sessionManager);
       setWebSocketServerHandle(serverHandle);
     }
     if (!existingDiscoveryClient) {

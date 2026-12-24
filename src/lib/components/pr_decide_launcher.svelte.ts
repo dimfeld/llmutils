@@ -3,9 +3,13 @@ import { goto } from '$app/navigation';
 import { startPrDecide } from '#lib/remote/pr_decisions.remote.js';
 import type { PrDecisionsSummary, StackDecisionsSummary } from '#lib/server/pr_decisions.js';
 import { useSessionManager } from '#lib/stores/session_state.svelte.js';
+import { useActionPage } from '#lib/stores/action_page.svelte.js';
 import type { SessionData } from '#lib/types/session.js';
-import { findActiveStackSession, getDecideScope } from '#lib/utils/pr_decide_target.js';
-import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+import {
+  findActiveStackSession,
+  getDecideScope,
+  getStackDecideTarget,
+} from '#lib/utils/pr_decide_target.js';
 import { numberDecisions } from '$tim/shepherd_bot/decision_numbers.js';
 
 /** After this time without a session, the user can try again. */
@@ -18,6 +22,8 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 export class PrDecideLauncher {
   readonly #getStack: () => StackDecisionsSummary | null;
   readonly #sessionManager = useSessionManager();
+  /** The host and launch state: that of the page around the buttons, or that of the stack. */
+  readonly page: ReturnType<typeof useActionPage>;
   #launchTimer: ReturnType<typeof setTimeout> | undefined;
 
   dialogOpen = $state(false);
@@ -50,6 +56,11 @@ export class PrDecideLauncher {
 
   constructor(getStack: () => StackDecisionsSummary | null) {
     this.#getStack = getStack;
+    this.page = useActionPage(() => {
+      const stack = getStack();
+      const pr = stack ? (this.target ?? getStackDecideTarget(stack)) : null;
+      return stack && pr ? { projectId: stack.projectId, prNumber: pr.prNumber } : null;
+    });
 
     // Open the session that the dialog started. Only `start` sets `launch`, and the server
     // refuses a start while a different session runs in the stack.
@@ -104,33 +115,38 @@ export class PrDecideLauncher {
   async start(): Promise<void> {
     const stack = this.#getStack();
     const pr = this.target;
+    const { host, launch } = this.page;
     if (!stack || !pr || !this.dialogOpen || this.disabled) return;
+    if (host.problem !== null || launch.blocked) return;
     const message = this.text.trim() || undefined;
     this.#clearMessage();
     this.launch = { prUrl: pr.prUrl, started: false };
-    try {
-      const result = await startPrDecide({
+    const result = await launch.run('Decide session', () =>
+      startPrDecide({
         projectId: stack.projectId,
         prNumber: pr.prNumber,
         message,
         itemIds: message ? [...this.itemNumbers.keys()] : undefined,
-      });
-      if (result.status === 'already_running') {
-        this.#clearLaunch();
-        this.message = 'A session is already running in this stack';
-        this.blockingConnectionId = result.connectionId ?? null;
-        return;
-      }
-      // The component was removed during the request.
-      if (!this.launch) return;
-      this.launch = { prUrl: pr.prUrl, started: true };
-      this.#launchTimer = setTimeout(() => this.#clearLaunch(), LAUNCH_TIMEOUT_MS);
-      this.text = '';
-      this.dialogOpen = false;
-    } catch (err) {
+        ...host.request,
+      })
+    );
+    if (!result || result.status === 'unknown') {
       this.#clearLaunch();
-      this.message = extractRemoteErrorMessage(err);
+      this.message = launch.errorMessage;
+      return;
     }
+    if (result.status === 'already_running') {
+      this.#clearLaunch();
+      this.message = 'A session is already running in this stack';
+      this.blockingConnectionId = result.connectionId ?? null;
+      return;
+    }
+    // The component was removed during the request.
+    if (!this.launch) return;
+    this.launch = { prUrl: pr.prUrl, started: true };
+    this.#launchTimer = setTimeout(() => this.#clearLaunch(), LAUNCH_TIMEOUT_MS);
+    this.text = '';
+    this.dialogOpen = false;
   }
 
   #clearLaunch(): void {

@@ -40,6 +40,16 @@ export interface PrDraftPreparationRow {
   /** Set when the proof step starts its run, or fails. Null while it waits or without proof. */
   proof_started_at: string | null;
   prepared_at: string | null;
+  /** The host of the agent run that asked for the preparation. Null uses the policy host. */
+  host_id: string | null;
+  /** The host of the current step. Null before the first step. */
+  step_host_id: string | null;
+  /** The launch of the current step. Null for a step from an older version. */
+  launch_request_id: string | null;
+  /** The last time at which the started step was confirmed. Null when no host confirmed it. */
+  step_confirmed_at: string | null;
+  /** Why the preparation waits. */
+  wait_reason: string | null;
   ready_at: string | null;
   merged_at: string | null;
   updated_at: string;
@@ -51,6 +61,8 @@ export interface RequestPrDraftPreparationsInput {
   planUuid: string | null;
   batchId: string;
   agentEndedAt: string;
+  /** The origin host. */
+  hostId?: string | null;
 }
 
 /**
@@ -65,15 +77,21 @@ export function requestPrDraftPreparations(
     .transaction((): number => {
       const insert = db.prepare(`
         INSERT INTO pr_draft_preparation
-          (pr_status_id, project_id, plan_uuid, batch_id, agent_ended_at)
-        VALUES (?, ?, ?, ?, ?)
+          (pr_status_id, project_id, plan_uuid, batch_id, agent_ended_at, host_id)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(pr_status_id) DO NOTHING
       `);
       return input.prStatusIds.reduce(
         (count, prStatusId) =>
           count +
-          insert.run(prStatusId, input.projectId, input.planUuid, input.batchId, input.agentEndedAt)
-            .changes,
+          insert.run(
+            prStatusId,
+            input.projectId,
+            input.planUuid,
+            input.batchId,
+            input.agentEndedAt,
+            input.hostId ?? null
+          ).changes,
         0
       );
     })
@@ -155,7 +173,16 @@ export function recordPrDraftPreparationTimes(db: Database, now: Date): void {
 export type PrDraftPreparationPatch = Partial<
   Pick<
     PrDraftPreparationRow,
-    'state' | 'error' | 'review_attempts' | 'fix_started_at' | 'proof_started_at' | 'prepared_at'
+    | 'state'
+    | 'error'
+    | 'review_attempts'
+    | 'fix_started_at'
+    | 'proof_started_at'
+    | 'prepared_at'
+    | 'step_host_id'
+    | 'launch_request_id'
+    | 'step_confirmed_at'
+    | 'wait_reason'
   >
 >;
 

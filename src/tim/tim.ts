@@ -60,6 +60,8 @@ import {
   unregisterSessionProcessOwner,
 } from '../common/session_process_control.js';
 import { isDeferSignalExit, isShuttingDown, setShuttingDown } from './shutdown_state.js';
+import { consumeLaunchRequestId } from './session_environment.js';
+import { prFixItemRefSchema } from './launch/action_spec.js';
 import {
   getPlanParameters,
   createPlanParameters,
@@ -220,8 +222,13 @@ program.option('--debug', 'Enable debug logging', () => setDebug(true));
 
 // On a remote host, plan data comes from the tim server. An error here stops the command.
 program.hook('preAction', async (_program, actionCommand) => {
-  const { activatePlanServer, getFullCommandName } = await import('./plan_server/activation.js');
-  await activatePlanServer(getFullCommandName(actionCommand));
+  const { activatePlanServer, COMMANDS_WITHOUT_PLAN_SERVER, getFullCommandName } =
+    await import('./plan_server/activation.js');
+  const commandName = getFullCommandName(actionCommand);
+  // Remove the ID before the command starts other processes. The daemon commands must keep it for
+  // the process that they start.
+  if (!COMMANDS_WITHOUT_PLAN_SERVER.includes(commandName)) consumeLaunchRequestId();
+  await activatePlanServer(commandName);
 });
 
 // This does not run after a failed command, but such a command exits the process.
@@ -2485,6 +2492,20 @@ prCommand
       )
       .hideHelp()
   )
+  .addOption(
+    new Option(
+      '--item-refs <json>',
+      'Like --item-ids, for items of a different machine: an array of {prNumber, sourceKey, itemNumber}'
+    )
+      .argParser((value) => {
+        try {
+          return z.array(prFixItemRefSchema).parse(JSON.parse(value));
+        } catch (err) {
+          throw new InvalidArgumentError((err as Error).message);
+        }
+      })
+      .hideHelp()
+  )
   .option('--aw, --auto-workspace', 'Auto-select or create a workspace')
   .option('-w, --workspace <name>', 'Use a specific workspace')
   .option('--nw, --new-workspace', 'Create a new workspace instead of reusing an existing one')
@@ -2671,6 +2692,21 @@ const prReviewGuideCommentCommand = prCommand
       const { handlePrReviewGuideCommentCommand } =
         await import('./commands/review_guide_comment.js');
       await handlePrReviewGuideCommentCommand(prUrlOrNumber, options, command);
+    }).catch(handleCommandError);
+  });
+
+prCommand
+  .command('draft-review', { hidden: true })
+  .description('Generate the review of a draft preparation and send it to the tim server')
+  .argument('<pr-url>', 'PR URL')
+  .option('--guide', 'Generate the guide comment')
+  .option('--review', 'Generate the review')
+  .option('--aw, --auto-workspace', 'Auto-select or create a workspace')
+  .option('--no-terminal-input', 'Disable terminal input')
+  .action(async (prUrl, options, command) => {
+    await runWithCommandTunnelAdapter(async () => {
+      const { handlePrDraftReviewCommand } = await import('./commands/pr_draft_review.js');
+      await handlePrDraftReviewCommand(prUrl, options, command);
     }).catch(handleCommandError);
   });
 

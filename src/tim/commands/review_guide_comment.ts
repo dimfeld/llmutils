@@ -67,10 +67,15 @@ import { LATEST_GPT5_MODEL } from '../constants.js';
 import type { TimConfig } from '../configSchema.js';
 import { withReviewQueue } from './review_queue.js';
 import { runAutomaticPrReview, type AutomaticPrReviewResult } from './review_guide_auto_review.js';
+import {
+  buildGuideCommentBody,
+  formatAutoReviewStatus,
+  type AutoReviewState,
+} from './review_guide_comment_body.js';
 
 /** Hidden marker used to detect an existing review-guide comment so we post at most one per PR. */
 export { REVIEW_GUIDE_COMMENT_MARKER };
-const UPDATED_AT_FOOTER_PREFIX = 'Updated at';
+export { buildGuideCommentBody, formatAutoReviewStatus, type AutoReviewState };
 interface RootCommandLike {
   parent?: RootCommandLike;
   opts?: () => {
@@ -186,7 +191,10 @@ function getRootOptions(command: RootCommandLike | undefined): { config?: string
   return current?.opts?.() ?? {};
 }
 
-function resolveCommentExecutor(executor: string | undefined, configuredExecutor?: string): string {
+export function resolveCommentExecutor(
+  executor: string | undefined,
+  configuredExecutor?: string
+): string {
   const selectedExecutor = executor ?? configuredExecutor;
   if (selectedExecutor === ClaudeCodeExecutorName || selectedExecutor === CodexCliExecutorName) {
     return selectedExecutor;
@@ -218,7 +226,10 @@ function buildPrMetadata(
   };
 }
 
-async function loadJjNonTestChangeStats(baseDir: string, baseSha: string): Promise<string | null> {
+export async function loadJjNonTestChangeStats(
+  baseDir: string,
+  baseSha: string
+): Promise<string | null> {
   if (!(await getUsingJj(baseDir))) {
     return null;
   }
@@ -248,7 +259,7 @@ async function loadJjNonTestChangeStats(baseDir: string, baseSha: string): Promi
   return trimmed || null;
 }
 
-function updateReviewGuideCommentSessionInfo(
+export function updateReviewGuideCommentSessionInfo(
   db: Database,
   context: Awaited<ReturnType<typeof gatherPrContext>>
 ): void {
@@ -391,44 +402,6 @@ export async function handlePrReviewCommandStatusCommand(): Promise<void> {
   );
 }
 
-/** State of the automatic review that runs next to the guide comment. */
-export type AutoReviewState =
-  | { kind: 'queued' }
-  | { kind: 'running' }
-  | { kind: 'posted'; result: AutomaticPrReviewResult }
-  | { kind: 'failed' };
-
-export function formatAutoReviewStatus(state: AutoReviewState): string {
-  if (state.kind === 'queued') {
-    return '⏳ The automated review is queued. This comment will update when the review starts.';
-  }
-  if (state.kind === 'running') {
-    return '⏳ An automated review is in progress. This comment will update when the review is posted.';
-  }
-  if (state.kind === 'failed') {
-    return '⚠️ The automated review failed.';
-  }
-
-  const { issueCount, githubReviewUrl } = state.result;
-  const link = githubReviewUrl ? ` [View the review](${githubReviewUrl}).` : '';
-  if (issueCount === 0) {
-    return `✅ The automated review found no issues.${link}`;
-  }
-  return `🔎 The automated review found ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}.${link}`;
-}
-
-export function buildGuideCommentBody(options: {
-  guide: string;
-  reviewStatus: string | null;
-  updatedAt: string | null;
-}): string {
-  const status = options.reviewStatus ? `> ${options.reviewStatus}\n\n` : '';
-  const footer = options.updatedAt
-    ? `\n\n---\n<sub>${UPDATED_AT_FOOTER_PREFIX} ${options.updatedAt}</sub>`
-    : '';
-  return `${REVIEW_GUIDE_COMMENT_MARKER}\n${status}${options.guide}${footer}\n`;
-}
-
 /** A posted guide comment, with what is needed to edit its review status line later. */
 interface PostedGuideComment {
   commentId: number;
@@ -438,22 +411,20 @@ interface PostedGuideComment {
   reviewState: AutoReviewState | null;
 }
 
-async function generateAndPostGuideComment(args: {
+export interface GenerateGuideInput {
   config: TimConfig;
-  options: PrReviewGuideCommentOptions;
   executorName: string;
+  model: string | undefined;
   baseDir: string;
   prContext: Awaited<ReturnType<typeof gatherPrContext>>;
   metadata: PrReviewMetadata;
   nonTestChangeStats: string | null;
   customInstructions: string | undefined;
-  existingComment: Awaited<ReturnType<typeof findPullRequestCommentByMarker>>;
-  appToken: string;
-  /** Returns the automatic review state when the comment is posted, or null with no review. */
-  getReviewState: () => AutoReviewState | null;
-}): Promise<PostedGuideComment | null> {
-  const { config, options, executorName, baseDir, prContext, existingComment, appToken } = args;
+}
 
+/** Run the executor that writes the guide text of a checked out PR. */
+export async function generateGuideText(input: GenerateGuideInput): Promise<string> {
+  const { config, executorName, baseDir, prContext } = input;
   const outputDir = path.join(baseDir, TMP_DIR);
   const outputPath = path.join(outputDir, `pr-review-guide-comment-${prContext.prNumber}.md`);
   await fs.mkdir(outputDir, { recursive: true });
@@ -468,7 +439,7 @@ async function generateAndPostGuideComment(args: {
     {
       baseDir,
       model:
-        options.model ??
+        input.model ??
         configModel ??
         (executorName === CodexCliExecutorName ? LATEST_GPT5_MODEL : undefined),
       terminalInput: false,
@@ -484,13 +455,13 @@ async function generateAndPostGuideComment(args: {
   try {
     await executor.execute(
       buildReviewGuideCommentPrompt({
-        metadata: args.metadata,
+        metadata: input.metadata,
         outputPath,
         // checkoutPrBranch uses Git fetch/checkout even for colocated jj repositories, so the
         // executor must diff against the detached Git HEAD instead of the jj working-copy revision.
         useJj: false,
-        nonTestChangeStats: args.nonTestChangeStats,
-        customInstructions: args.customInstructions,
+        nonTestChangeStats: input.nonTestChangeStats,
+        customInstructions: input.customInstructions,
         commentInstructions: config.reviewGuideComments?.instructions,
       }),
       {
@@ -517,50 +488,201 @@ async function generateAndPostGuideComment(args: {
     }
 
     log(guide);
-
-    if (options.dryRun === true) {
-      log('Dry run: not posting review guide comment.');
-      return null;
-    }
-
-    const reviewState = args.getReviewState();
-    const updatedAt = options.force && existingComment ? new Date().toISOString() : null;
-    const body = buildGuideCommentBody({
-      guide,
-      reviewStatus: reviewState ? formatAutoReviewStatus(reviewState) : null,
-      updatedAt,
-    });
-
-    if (options.force && existingComment) {
-      const updated = await updatePullRequestComment(
-        prContext.owner,
-        prContext.repo,
-        existingComment.id,
-        body,
-        { authToken: appToken }
-      );
-      log(
-        `Updated review guide comment for ${prContext.prUrl}: ${updated.htmlUrl ?? `comment #${updated.id}`}`
-      );
-      return { commentId: updated.id, guide, updatedAt, reviewState };
-    }
-
-    const posted = await postPullRequestComment(
-      prContext.owner,
-      prContext.repo,
-      prContext.prNumber,
-      body,
-      { authToken: appToken }
-    );
-    log(
-      `Posted review guide comment to ${prContext.prUrl}: ${posted.htmlUrl ?? `comment #${posted.id}`}`
-    );
-    return { commentId: posted.id, guide, updatedAt, reviewState };
+    return guide;
   } finally {
     await fs
       .rm(outputPath, { force: true })
       .catch((err) => warn(`Failed to clean up ${outputPath}: ${String(err)}`));
   }
+}
+
+async function generateAndPostGuideComment(args: {
+  config: TimConfig;
+  options: PrReviewGuideCommentOptions;
+  executorName: string;
+  baseDir: string;
+  prContext: Awaited<ReturnType<typeof gatherPrContext>>;
+  metadata: PrReviewMetadata;
+  nonTestChangeStats: string | null;
+  customInstructions: string | undefined;
+  existingComment: Awaited<ReturnType<typeof findPullRequestCommentByMarker>>;
+  appToken: string;
+  /** Returns the automatic review state when the comment is posted, or null with no review. */
+  getReviewState: () => AutoReviewState | null;
+}): Promise<PostedGuideComment | null> {
+  const { options, prContext, existingComment, appToken } = args;
+  const guide = await generateGuideText({ ...args, model: options.model });
+
+  if (options.dryRun === true) {
+    log('Dry run: not posting review guide comment.');
+    return null;
+  }
+
+  const reviewState = args.getReviewState();
+  const updatedAt = options.force && existingComment ? new Date().toISOString() : null;
+  const body = buildGuideCommentBody({
+    guide,
+    reviewStatus: reviewState ? formatAutoReviewStatus(reviewState) : null,
+    updatedAt,
+  });
+
+  if (options.force && existingComment) {
+    const updated = await updatePullRequestComment(
+      prContext.owner,
+      prContext.repo,
+      existingComment.id,
+      body,
+      { authToken: appToken }
+    );
+    log(
+      `Updated review guide comment for ${prContext.prUrl}: ${updated.htmlUrl ?? `comment #${updated.id}`}`
+    );
+    return { commentId: updated.id, guide, updatedAt, reviewState };
+  }
+
+  const posted = await postPullRequestComment(
+    prContext.owner,
+    prContext.repo,
+    prContext.prNumber,
+    body,
+    { authToken: appToken }
+  );
+  log(
+    `Posted review guide comment to ${prContext.prUrl}: ${posted.htmlUrl ?? `comment #${posted.id}`}`
+  );
+  return { commentId: posted.id, guide, updatedAt, reviewState };
+}
+
+/**
+ * The config of a review command, with the model provider of `reviewGuideComments` in the
+ * environment of the executors.
+ */
+export async function loadReviewCommandConfig(
+  configPath: string | undefined,
+  cwd: string
+): Promise<TimConfig> {
+  const config = { ...(await loadEffectiveConfig(configPath, { cwd })) };
+  const modelProvider = config.reviewGuideComments?.modelProvider;
+  if (modelProvider) {
+    config.environment = {
+      ...config.environment,
+      TIM_CODEX_MODEL_PROVIDER: { value: modelProvider, precedence: 'override-dotenv' },
+    };
+  }
+  return config;
+}
+
+/**
+ * The project of the current repository. Throws unless it is the repository of the PR, which must
+ * be true before its branch is checked out.
+ */
+export async function resolvePrReviewProject(
+  db: Database,
+  initialRepoRoot: string,
+  prContext: Awaited<ReturnType<typeof gatherPrContext>>
+): Promise<{ projectId: number }> {
+  const { repoRoot, projectId } = await resolveProjectContextForRepo(db, initialRepoRoot, {
+    create: { origin: 'discovered' },
+  });
+  const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
+  const parsedRepositoryId = parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId);
+  if (!parsedRepositoryId) {
+    throw new Error(
+      `Cannot validate repository identity: ${repoIdentity.repositoryId} is not a recognized GitHub repository. This command only works with GitHub PRs.`
+    );
+  }
+  if (
+    parsedRepositoryId.owner.toLowerCase() !== prContext.owner.toLowerCase() ||
+    parsedRepositoryId.repo.toLowerCase() !== prContext.repo.toLowerCase()
+  ) {
+    throw new Error(
+      `PR ${prContext.prUrl} belongs to ${prContext.owner}/${prContext.repo}, but the current repository is ${parsedRepositoryId.owner}/${parsedRepositoryId.repo}. Run this command from inside the matching repository.`
+    );
+  }
+  return { projectId };
+}
+
+export interface PrReviewCheckout {
+  baseDir: string;
+  /** The checked out head commit of the PR. */
+  reviewedSha: string;
+  /** The merge base with the base branch. */
+  baseSha: string;
+  metadata: PrReviewMetadata;
+  customInstructions: string | undefined;
+}
+
+/** Check out the PR, in a locked workspace with `autoWorkspace`, for a review of it. */
+export async function preparePrReviewCheckout({
+  config,
+  initialRepoRoot,
+  prContext,
+  autoWorkspace,
+  interactive,
+}: {
+  config: TimConfig;
+  initialRepoRoot: string;
+  prContext: Awaited<ReturnType<typeof gatherPrContext>>;
+  autoWorkspace: boolean;
+  interactive: boolean;
+}): Promise<PrReviewCheckout> {
+  let baseDir = initialRepoRoot;
+  if (autoWorkspace) {
+    const selector = new WorkspaceAutoSelector(baseDir, config);
+    const taskId = `pr-review-guide-comment-${prContext.prNumber}-${Date.now()}`;
+    const selectedWorkspace = await selector.selectWorkspace(taskId, undefined, {
+      interactive,
+      createBranch: false,
+    });
+    if (!selectedWorkspace) {
+      throw new Error('Failed to select or create a workspace for the PR review guide comment.');
+    }
+
+    const lockInfo = await WorkspaceLock.acquireLock(
+      selectedWorkspace.workspace.workspacePath,
+      'tim pr review-guide-comment',
+      {
+        type: 'pid',
+        ...(selectedWorkspace.isNew ? { allowPersistentToPidTransition: true } : {}),
+      }
+    );
+    WorkspaceLock.setupCleanupHandlers(selectedWorkspace.workspace.workspacePath, lockInfo.type);
+    baseDir = selectedWorkspace.workspace.workspacePath;
+    // A reused "auto" workspace can hold leftover changes from an earlier task, which
+    // would make the PR checkout fail. Start it from the remote state.
+    if (!selectedWorkspace.isNew && selectedWorkspace.workspace.workspaceType === 'auto') {
+      await resetReusedWorkspaceToRemote(baseDir);
+    }
+    updateHeadlessSessionInfo({ workspacePath: baseDir });
+  }
+
+  const reviewedSha = await checkoutPrBranch({
+    branch: prContext.headBranch,
+    baseBranch: prContext.baseBranch,
+    prNumber: prContext.prNumber,
+    skipDirtyCheck: autoWorkspace,
+    cwd: baseDir,
+  });
+
+  const remoteBaseRef = `origin/${prContext.baseBranch}`;
+  const mergeBaseResult = await $`git merge-base HEAD ${remoteBaseRef}`
+    .cwd(baseDir)
+    .quiet()
+    .nothrow();
+  const baseSha = mergeBaseResult.stdout.toString().trim();
+  if (mergeBaseResult.exitCode !== 0 || !baseSha) {
+    throw new Error(
+      `Failed to resolve PR review guide comment merge base from ${remoteBaseRef}: ${mergeBaseResult.stderr.toString().trim() || 'git merge-base failed.'}`
+    );
+  }
+
+  return {
+    baseDir,
+    reviewedSha,
+    baseSha,
+    metadata: buildPrMetadata(prContext, baseSha),
+    customInstructions: await loadCustomReviewInstructions(config, baseDir),
+  };
 }
 
 export async function handlePrReviewGuideCommentCommand(
@@ -610,14 +732,7 @@ async function runPrReviewGuideComment(
 
   const globalOpts = getRootOptions(command);
   const initialRepoRoot = await getGitRoot(process.cwd());
-  const config = { ...(await loadEffectiveConfig(globalOpts.config, { cwd: initialRepoRoot })) };
-  const modelProvider = config.reviewGuideComments?.modelProvider;
-  if (modelProvider) {
-    config.environment = {
-      ...config.environment,
-      TIM_CODEX_MODEL_PROVIDER: { value: modelProvider, precedence: 'override-dotenv' },
-    };
-  }
+  const config = await loadReviewCommandConfig(globalOpts.config, initialRepoRoot);
   const tunnelActive = isTunnelActive();
 
   await runWithHeadlessAdapterIfEnabled({
@@ -672,26 +787,7 @@ async function runPrReviewGuideComment(
         });
         updateReviewGuideCommentSessionInfo(db, prContext);
 
-        // Validate that the current repository is the one the PR belongs to before checking out
-        // its branch, mirroring `tim pr review-guide`.
-        const { repoRoot, projectId } = await resolveProjectContextForRepo(db, initialRepoRoot, {
-          create: { origin: 'discovered' },
-        });
-        const repoIdentity = await getRepositoryIdentity({ cwd: repoRoot });
-        const parsedRepositoryId = parseOwnerRepoFromRepositoryId(repoIdentity.repositoryId);
-        if (!parsedRepositoryId) {
-          throw new Error(
-            `Cannot validate repository identity: ${repoIdentity.repositoryId} is not a recognized GitHub repository. This command only works with GitHub PRs.`
-          );
-        }
-        if (
-          parsedRepositoryId.owner.toLowerCase() !== prContext.owner.toLowerCase() ||
-          parsedRepositoryId.repo.toLowerCase() !== prContext.repo.toLowerCase()
-        ) {
-          throw new Error(
-            `PR ${prContext.prUrl} belongs to ${prContext.owner}/${prContext.repo}, but the current repository is ${parsedRepositoryId.owner}/${parsedRepositoryId.repo}. Run this command from inside the matching repository.`
-          );
-        }
+        const { projectId } = await resolvePrReviewProject(db, initialRepoRoot, prContext);
 
         // The search on GitHub decides if a guide comment exists, because the cached state can be
         // old and the comment can be deleted.
@@ -756,63 +852,14 @@ async function runPrReviewGuideComment(
           return;
         }
 
-        let baseDir = initialRepoRoot;
-        if (options.autoWorkspace === true) {
-          const selector = new WorkspaceAutoSelector(baseDir, config);
-          const taskId = `pr-review-guide-comment-${prContext.prNumber}-${Date.now()}`;
-          const selectedWorkspace = await selector.selectWorkspace(taskId, undefined, {
+        const { baseDir, reviewedSha, baseSha, metadata, customInstructions } =
+          await preparePrReviewCheckout({
+            config,
+            initialRepoRoot,
+            prContext,
+            autoWorkspace: options.autoWorkspace === true,
             interactive: options.nonInteractive !== true,
-            createBranch: false,
           });
-          if (!selectedWorkspace) {
-            throw new Error(
-              'Failed to select or create a workspace for the PR review guide comment.'
-            );
-          }
-
-          const lockInfo = await WorkspaceLock.acquireLock(
-            selectedWorkspace.workspace.workspacePath,
-            'tim pr review-guide-comment',
-            {
-              type: 'pid',
-              ...(selectedWorkspace.isNew ? { allowPersistentToPidTransition: true } : {}),
-            }
-          );
-          WorkspaceLock.setupCleanupHandlers(
-            selectedWorkspace.workspace.workspacePath,
-            lockInfo.type
-          );
-          baseDir = selectedWorkspace.workspace.workspacePath;
-          // A reused "auto" workspace can hold leftover changes from an earlier task, which
-          // would make the PR checkout fail. Start it from the remote state.
-          if (!selectedWorkspace.isNew && selectedWorkspace.workspace.workspaceType === 'auto') {
-            await resetReusedWorkspaceToRemote(baseDir);
-          }
-          updateHeadlessSessionInfo({ workspacePath: baseDir });
-        }
-
-        const reviewedSha = await checkoutPrBranch({
-          branch: prContext.headBranch,
-          baseBranch: prContext.baseBranch,
-          prNumber: prContext.prNumber,
-          skipDirtyCheck: options.autoWorkspace === true,
-          cwd: baseDir,
-        });
-
-        const remoteBaseRef = `origin/${prContext.baseBranch}`;
-        const mergeBaseResult = await $`git merge-base HEAD ${remoteBaseRef}`
-          .cwd(baseDir)
-          .quiet()
-          .nothrow();
-        const baseSha = mergeBaseResult.stdout.toString().trim();
-        if (mergeBaseResult.exitCode !== 0 || !baseSha) {
-          throw new Error(
-            `Failed to resolve PR review guide comment merge base from ${remoteBaseRef}: ${mergeBaseResult.stderr.toString().trim() || 'git merge-base failed.'}`
-          );
-        }
-
-        const metadata = buildPrMetadata(prContext, baseSha);
-        const customInstructions = await loadCustomReviewInstructions(config, baseDir);
         const runQueuedReview = async (onStart?: () => void): Promise<AutomaticPrReviewResult> => {
           try {
             const result = await withReviewQueue({

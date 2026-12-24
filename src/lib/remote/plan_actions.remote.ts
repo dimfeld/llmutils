@@ -3,48 +3,28 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
-import { getChildPlansForEpic, getPlanDetail, type FinishConfig } from '#lib/server/db_queries.js';
+import { getChildPlansForEpic, getPlanDetail } from '#lib/server/db_queries.js';
 import { isLocalReturnPath } from '#lib/utils/local_return_path.js';
 import { getServerContext } from '#lib/server/init.js';
+import type { ActionConfig } from '$tim/launch/action_config.js';
 import { queuePlanForAutoRun } from '#lib/server/plan_metadata.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
-import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
-import { clearLaunchLock, isPlanLaunching, setLaunchLock } from '#lib/server/launch_lock.js';
+import { launchAction } from '#lib/server/action_launch.js';
 import {
   launchAgent,
   launchGenerate,
-  launchTimCommand,
+  launchPlanAction,
   type PlanDetail,
   type PlanDetailResult,
 } from '#lib/server/plan_launch.js';
-import {
-  type SpawnProcessResult,
-  spawnAgentMultiProcess,
-  spawnChatProcess,
-  spawnUpdateDocsProcess,
-  spawnRebaseProcess,
-  spawnMergeProcess,
-  spawnPrCreateProcess,
-  spawnPrStackProcess,
-  spawnPlanReviewGuideProcess,
-  spawnReviewProcess,
-  spawnProofFixProcess,
-  spawnProofProcess,
-  spawnUploadArtifactsProcess,
-  spawnAutoreviewProcess,
-  spawnShellProcess,
-} from '#lib/server/plan_actions.js';
 import { isPlanEligibleForMerge } from '#lib/utils/merge_eligibility.js';
 import {
   hasFixableProofFailures,
-  isPlanEligibleForProof,
-  isProofConfigured,
+  isPlanEligibleForProofWithConfigured,
 } from '#lib/utils/proof_eligibility.js';
 import { loadProofStatus } from '#lib/server/proof_currency.js';
 import { hasUploadableArtifacts } from '#lib/utils/artifact_upload_eligibility.js';
-import { isMediaHostConfigured } from '$tim/configSchema.js';
-import { getSessionManager } from '#lib/server/session_context.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
@@ -58,42 +38,27 @@ import {
 } from '$tim/plans/plan_state_utils.js';
 import { getProjectUuidForId, writePlanSetStatus } from '$tim/sync/write_router.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
-import { TIM_SESSION_RETURN_TO_ENV } from '$tim/headless.js';
 
-const startGenerateSchema = z.object({
+const planLaunchSchema = z.object({
   planUuid: z.string().min(1),
+  /** Omit for the host that the project policy selects. */
+  hostId: z.string().min(1).optional(),
 });
 
 function isPlanEligibleForChat(plan: PlanDetail): plan is PlanDetailResult {
   return plan != null;
 }
 
-async function loadProjectFinishConfig(db: Database, projectId: number): Promise<FinishConfig> {
-  const cwd = getPreferredProjectGitRoot(db, projectId);
-  if (!cwd) {
-    // Without a known git root, we can't resolve the repo-level config.
-    // Default conservatively: assume docs/lessons may be needed so the UI
-    // never silently skips required finalization work.
-    return { updateDocsMode: 'after-completion', applyLessons: true };
-  }
-  const config = await loadEffectiveConfig(undefined, { cwd });
-  return {
-    updateDocsMode: config.updateDocs?.mode,
-    applyLessons: config.updateDocs?.applyLessons,
-  };
-}
+export const startGenerate = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchGenerate(planUuid, hostId)
+);
 
-export const startGenerate = command(startGenerateSchema, async ({ planUuid }) => {
-  return launchGenerate(planUuid);
-});
+export const startAgent = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchAgent(planUuid, hostId)
+);
 
-const startAgentSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startAgent = command(startAgentSchema, async ({ planUuid }) => launchAgent(planUuid));
-
-export const queueOrStartAgent = command(startAgentSchema, async ({ planUuid }) => {
+/** With auto-run on, the plan goes into the queue, and the host choice of the page has no effect. */
+export const queueOrStartAgent = command(planLaunchSchema, async ({ planUuid, hostId }) => {
   const { db } = await getServerContext();
   const plan = getPlanByUuid(db, planUuid);
   if (
@@ -103,186 +68,138 @@ export const queueOrStartAgent = command(startAgentSchema, async ({ planUuid }) 
     await queuePlanForAutoRun(db, { projectId: plan.project_id, planUuid });
     return { status: 'queued' as const, planId: plan.plan_id };
   }
-  return launchAgent(planUuid);
+  return launchAgent(planUuid, hostId);
 });
 
 const startAgentMultiSchema = z.object({
   epicPlanUuid: z.string().min(1),
   childUuids: z.array(z.string().min(1)).min(1),
+  hostId: z.string().min(1).optional(),
 });
+
+/** Checks the selection of an epic run. Gives the epic and the selected child plans. */
+async function loadAgentMultiSelection(
+  db: Database,
+  epicPlanUuid: string,
+  childUuids: string[]
+): Promise<{ epic: PlanDetailResult; children: AgentMultiPlan[] }> {
+  const epic = await getPlanDetail(db, epicPlanUuid);
+
+  if (!epic) {
+    error(404, 'Epic plan not found');
+  }
+
+  if (!epic.epic) {
+    error(400, 'Plan is not an epic');
+  }
+
+  const duplicateChildUuid = childUuids.find(
+    (childUuid, index) => childUuids.indexOf(childUuid) !== index
+  );
+  if (duplicateChildUuid) {
+    error(400, `Child plan ${duplicateChildUuid} was selected more than once`);
+  }
+
+  const childrenByUuid = new Map(
+    getChildPlansForEpic(db, epic.uuid).map((child) => [child.uuid, child])
+  );
+  const selectedPlans: AgentMultiPlan[] = [];
+
+  for (const childUuid of childUuids) {
+    const child = childrenByUuid.get(childUuid);
+    if (!child) {
+      error(400, `Child plan ${childUuid} does not belong to epic ${epic.planId}`);
+    }
+    if (!child.planned && !child.simple) {
+      error(400, `Child plan ${child.planId} is not planned`);
+    }
+    if (isWorkComplete(child) || child.status === 'deferred') {
+      error(400, `Child plan ${child.planId} is not eligible for agent-multi`);
+    }
+    selectedPlans.push(child);
+  }
+
+  const validation = validateSelection(selectedPlans, {
+    allPlans: getAgentMultiPlansForProject(db, epic.projectId),
+    epicUuid: epic.uuid,
+  });
+  if (!validation.ok) {
+    error(400, validation.message);
+  }
+
+  return { epic, children: selectedPlans };
+}
 
 export const startAgentMulti = command(
   startAgentMultiSchema,
-  async ({ epicPlanUuid, childUuids }) => {
+  async ({ epicPlanUuid, childUuids, hostId }) => {
     const { db } = await getServerContext();
-    const epic = await getPlanDetail(db, epicPlanUuid);
+    let selection = await loadAgentMultiSelection(db, epicPlanUuid, childUuids);
 
-    if (!epic) {
-      error(404, 'Epic plan not found');
-    }
-
-    if (!epic.epic) {
-      error(400, 'Plan is not an epic');
-    }
-
-    const duplicateChildUuid = childUuids.find(
-      (childUuid, index) => childUuids.indexOf(childUuid) !== index
-    );
-    if (duplicateChildUuid) {
-      error(400, `Child plan ${duplicateChildUuid} was selected more than once`);
-    }
-
-    const children = getChildPlansForEpic(db, epic.uuid);
-    const childrenByUuid = new Map(children.map((child) => [child.uuid, child]));
-    const selectedPlans: AgentMultiPlan[] = [];
-
-    for (const childUuid of childUuids) {
-      const child = childrenByUuid.get(childUuid);
-      if (!child) {
-        error(400, `Child plan ${childUuid} does not belong to epic ${epic.planId}`);
-      }
-      if (!child.planned && !child.simple) {
-        error(400, `Child plan ${child.planId} is not planned`);
-      }
-      if (isWorkComplete(child) || child.status === 'deferred') {
-        error(400, `Child plan ${child.planId} is not eligible for agent-multi`);
-      }
-      selectedPlans.push(child);
-    }
-
-    const allPlans = getAgentMultiPlansForProject(db, epic.projectId);
-    const validation = validateSelection(selectedPlans, {
-      allPlans,
-      epicUuid: epic.uuid,
+    const result = await launchAction({
+      db,
+      commandName: 'agent-multi',
+      projectId: selection.epic.projectId,
+      hostId,
+      targets: () => ({
+        planUuids: [selection.epic.uuid, ...selection.children.map((plan) => plan.uuid)],
+      }),
+      // Child runs that did not start yet have no session, so the group stays reserved.
+      holdUntilSessionEnds: true,
+      checkEligibility: async () => {
+        selection = await loadAgentMultiSelection(db, epicPlanUuid, childUuids);
+      },
+      buildSpec: (launch) => ({
+        kind: 'plan-action',
+        ...launch,
+        planId: selection.epic.planId,
+        planUuid: selection.epic.uuid,
+        action: {
+          type: 'agent-multi',
+          children: selection.children.map((plan) => ({
+            planId: plan.planId,
+            planUuid: plan.uuid,
+          })),
+        },
+      }),
     });
-    if (!validation.ok) {
-      error(400, validation.message);
-    }
 
-    const activeSession = getSessionManager().hasActiveSessionForPlan(epic.uuid);
-    if (activeSession.active) {
-      console.info(
-        `[web-ui] Not starting tim agent-multi for epic ${epic.planId}; session ${
-          activeSession.connectionId ?? 'unknown'
-        } is already running`
-      );
-      return {
-        status: 'already_running' as const,
-        connectionId: activeSession.connectionId,
-      };
-    }
-
-    if (isPlanLaunching(epic.uuid)) {
-      console.info(
-        `[web-ui] Not starting tim agent-multi for epic ${epic.planId}; launch is already in progress`
-      );
-      return {
-        status: 'already_running' as const,
-      };
-    }
-
-    for (const child of selectedPlans) {
-      const childActiveSession = getSessionManager().hasActiveSessionForPlan(child.uuid);
-      if (childActiveSession.active) {
-        console.info(
-          `[web-ui] Not starting tim agent-multi for epic ${epic.planId}; child plan ${
-            child.planId
-          } has session ${childActiveSession.connectionId ?? 'unknown'} already running`
-        );
-        return {
-          status: 'already_running' as const,
-          connectionId: childActiveSession.connectionId,
-        };
-      }
-
-      if (isPlanLaunching(child.uuid)) {
-        console.info(
-          `[web-ui] Not starting tim agent-multi for epic ${epic.planId}; child plan ${child.planId} launch is already in progress`
-        );
-        return {
-          status: 'already_running' as const,
-        };
-      }
-    }
-
-    const primaryWorkspacePath = requireServerLaunchCwd(db, epic.projectId);
-
-    const planIds = selectedPlans.map((plan) => plan.planId);
-    console.info(
-      `[web-ui] Starting tim agent-multi for epic ${epic.planId} with plans ${planIds.join(
-        ', '
-      )} in ${primaryWorkspacePath}`
-    );
-    const lockedPlanUuids = [epic.uuid, ...selectedPlans.map((plan) => plan.uuid)];
-    for (const planUuid of lockedPlanUuids) {
-      setLaunchLock(planUuid);
-    }
-    let result: SpawnProcessResult;
-    try {
-      result = await spawnAgentMultiProcess(epic.planId, planIds, primaryWorkspacePath);
-    } catch (err) {
-      for (const planUuid of lockedPlanUuids) {
-        clearLaunchLock(planUuid);
-      }
-      throw err;
-    }
-    if (!result.success) {
-      console.error(
-        `[web-ui] tim agent-multi for epic ${epic.planId} failed to start`,
-        result.error
-      );
-      for (const planUuid of lockedPlanUuids) {
-        clearLaunchLock(planUuid);
-      }
-      error(500, result.error);
-    }
-    if (result.earlyExit) {
-      for (const planUuid of lockedPlanUuids) {
-        clearLaunchLock(planUuid);
-      }
-    }
-
-    return {
-      status: 'started' as const,
-      planId: epic.planId,
-      planIds,
-    };
+    return result.status === 'started'
+      ? {
+          ...result,
+          planId: selection.epic.planId,
+          planIds: selection.children.map((plan) => plan.planId),
+        }
+      : result;
   }
 );
 
-const startChatSchema = z.object({
-  planUuid: z.string().min(1),
+const startChatSchema = planLaunchSchema.extend({
   executor: z.enum(['claude', 'codex', 'claude-code', 'codex-cli']),
   model: z.string().min(1).optional(),
   initialPrompt: z.string().max(100_000).optional(),
-  returnTo: z.string().refine(isLocalReturnPath, 'Must be a local path').optional(),
+  returnTo: z.string().max(2000).refine(isLocalReturnPath, 'Must be a local path').optional(),
   title: z.string().trim().max(200).optional(),
 });
 
 export const startChat = command(
   startChatSchema,
-  async ({ planUuid, executor, model, returnTo, initialPrompt, title }) => {
-    return launchTimCommand(
-      'chat',
+  async ({ planUuid, hostId, executor, model, returnTo, initialPrompt, title }) =>
+    launchPlanAction({
+      commandName: 'chat',
       planUuid,
-      isPlanEligibleForChat,
-      'Plan is not eligible for chat',
-      (planId, cwd) => {
-        if (title) {
-          const sessionEnv = returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : undefined;
-          return spawnChatProcess(planId, cwd, executor, model, sessionEnv, initialPrompt, title);
-        }
-        if (returnTo || initialPrompt) {
-          const sessionEnv = returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : undefined;
-          return spawnChatProcess(planId, cwd, executor, model, sessionEnv, initialPrompt);
-        }
-        if (model === undefined) {
-          return spawnChatProcess(planId, cwd, executor);
-        }
-        return spawnChatProcess(planId, cwd, executor, model);
-      }
-    );
-  }
+      hostId,
+      action: {
+        type: 'chat',
+        executor,
+        ...(model !== undefined ? { model } : {}),
+        ...(initialPrompt ? { initialPrompt } : {}),
+        ...(title ? { title } : {}),
+        ...(returnTo ? { returnTo } : {}),
+      },
+      isEligible: isPlanEligibleForChat,
+      eligibilityError: 'Plan is not eligible for chat',
+    })
 );
 
 const REBASE_ELIGIBLE_STATUSES = new Set(['in_progress', 'needs_review', 'reviewed', 'done']);
@@ -291,102 +208,82 @@ function isPlanEligibleForRebase(plan: PlanDetail): plan is PlanDetailResult {
   return plan != null && REBASE_ELIGIBLE_STATUSES.has(plan.status);
 }
 
-const startRebaseSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startRebase = command(startRebaseSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'rebase',
+export const startRebase = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'rebase',
     planUuid,
-    isPlanEligibleForRebase,
-    'Plan is not eligible for rebase',
-    spawnRebaseProcess
-  );
-});
+    hostId,
+    action: { type: 'rebase' },
+    isEligible: isPlanEligibleForRebase,
+    eligibilityError: 'Plan is not eligible for rebase',
+  })
+);
 
-const startMergeSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startMerge = command(startMergeSchema, async ({ planUuid }) => {
-  const { db } = await getServerContext();
-  const planRow = getPlanByUuid(db, planUuid);
-  if (!planRow) {
-    error(404, 'Plan not found');
-  }
-
-  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
-  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
-  if (projectConfig?.developmentWorkflow !== 'trunk-based') {
-    error(400, 'Merge to main is available only for trunk-based projects');
-  }
-
-  return launchTimCommand(
-    'merge',
+export const startMerge = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'merge',
     planUuid,
-    (plan): plan is PlanDetailResult =>
-      isPlanEligibleForMerge(plan, projectConfig.developmentWorkflow),
-    'Plan is not eligible for merge',
-    spawnMergeProcess
-  );
-});
+    hostId,
+    action: { type: 'merge' },
+    needsConfig: true,
+    gate: (config) => {
+      if (config?.developmentWorkflow !== 'trunk-based') {
+        error(400, 'Merge to main is available only for trunk-based projects');
+      }
+    },
+    isEligible: (plan, config): plan is PlanDetailResult =>
+      isPlanEligibleForMerge(plan, config?.developmentWorkflow),
+    eligibilityError: 'Plan is not eligible for merge',
+  })
+);
 
 function isPlanEligibleForReview(plan: PlanDetail): plan is PlanDetailResult {
   return plan != null && plan.status === 'needs_review';
 }
 
-const startReviewSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startReview = command(startReviewSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'review',
+export const startReview = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'review',
     planUuid,
-    isPlanEligibleForReview,
-    'Plan is not eligible for review',
-    spawnReviewProcess
-  );
-});
+    hostId,
+    action: { type: 'review' },
+    isEligible: isPlanEligibleForReview,
+    eligibilityError: 'Plan is not eligible for review',
+  })
+);
 
-const startAutoreviewSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startAutoreview = command(startAutoreviewSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'autoreview',
+export const startAutoreview = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'autoreview',
     planUuid,
-    isPlanEligibleForChat,
-    'Plan is not eligible for autoreview',
-    spawnAutoreviewProcess
-  );
-});
+    hostId,
+    action: { type: 'autoreview' },
+    isEligible: isPlanEligibleForChat,
+    eligibilityError: 'Plan is not eligible for autoreview',
+  })
+);
 
-const startShellSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startShell = command(startShellSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'shell',
+export const startShell = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'shell',
     planUuid,
-    isPlanEligibleForChat,
-    'Plan is not eligible for shell',
-    spawnShellProcess
-  );
-});
+    hostId,
+    action: { type: 'shell' },
+    isEligible: isPlanEligibleForChat,
+    eligibilityError: 'Plan is not eligible for shell',
+  })
+);
 
 const startPlanReviewGuideSchema = z.object({
   projectId: z.number().int(),
   planId: z.number().int(),
   guideOnly: z.boolean().optional(),
+  hostId: z.string().min(1).optional(),
 });
 
 export const startPlanReviewGuide = command(
   startPlanReviewGuideSchema,
-  async ({ projectId, planId, guideOnly }) => {
+  async ({ projectId, planId, guideOnly, hostId }) => {
     const { db } = await getServerContext();
 
     const planRow = getPlanByPlanId(db, projectId, planId);
@@ -394,20 +291,20 @@ export const startPlanReviewGuide = command(
       error(404, 'Plan not found in project');
     }
 
-    return launchTimCommand(
-      'review-guide',
-      planRow.uuid,
-      isPlanEligibleForChat,
-      'Plan is not eligible for review guide',
-      (planId, cwd) => spawnPlanReviewGuideProcess(planId, cwd, { guideOnly }),
-      undefined,
-      (plan) => {
+    return launchPlanAction({
+      commandName: 'review-guide',
+      planUuid: planRow.uuid,
+      hostId,
+      action: { type: 'review-guide', ...(guideOnly !== undefined ? { guideOnly } : {}) },
+      isEligible: isPlanEligibleForChat,
+      eligibilityError: 'Plan is not eligible for review guide',
+      beforeSpawn: (plan) => {
         const existingReviews = getReviewsByPlanUuid(db, plan.uuid);
         if (existingReviews.some((r) => r.status === 'pending' || r.status === 'in_progress')) {
           error(409, 'A review guide is already in progress for this plan');
         }
-      }
-    );
+      },
+    });
   }
 );
 
@@ -423,27 +320,18 @@ function isPlanEligibleForFinish(plan: PlanDetail): plan is PlanDetailResult {
   return false;
 }
 
-const startUpdateDocsSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startUpdateDocs = command(startUpdateDocsSchema, async ({ planUuid }) => {
-  const { db } = await getServerContext();
-  const planRow = getPlanByUuid(db, planUuid);
-  if (!planRow) {
-    error(404, 'Plan not found');
-  }
-  const finishConfig = await loadProjectFinishConfig(db, planRow.project_id);
-
-  return launchTimCommand(
-    'update-docs',
+export const startUpdateDocs = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'update-docs',
     planUuid,
-    isPlanEligibleForFinish,
-    'Plan is not eligible for finish',
-    (planId, cwd) => spawnUpdateDocsProcess(planId, cwd),
-    finishConfig
-  );
-});
+    hostId,
+    action: { type: 'update-docs' },
+    // The finish rules of the selected host decide.
+    needsConfig: true,
+    isEligible: isPlanEligibleForFinish,
+    eligibilityError: 'Plan is not eligible for finish',
+  })
+);
 
 const finishPlanQuickSchema = z.object({
   planUuid: z.string().min(1),
@@ -492,90 +380,71 @@ export const finishPlanQuick = command(finishPlanQuickSchema, async ({ planUuid 
   return { status: 'done' as const };
 });
 
-const startProofSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startProof = command(startProofSchema, async ({ planUuid }) => {
-  const { db } = await getServerContext();
-  const planRow = getPlanByUuid(db, planUuid);
-  if (!planRow) {
-    error(404, 'Plan not found');
-  }
-
-  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
-  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
-  if (!isProofConfigured(projectConfig)) {
+function assertProofConfigured(config: ActionConfig | undefined): void {
+  if (!config?.proofConfigured) {
     error(400, 'Proof generation is not configured for this project');
   }
+}
 
-  return launchTimCommand(
-    'proof',
+function isEligibleForProofOnHost(
+  plan: PlanDetail,
+  config: ActionConfig | undefined
+): plan is PlanDetailResult {
+  return isPlanEligibleForProofWithConfigured(plan, config?.proofConfigured === true);
+}
+
+export const startProof = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'proof',
     planUuid,
-    (plan): plan is PlanDetailResult => isPlanEligibleForProof(plan, projectConfig),
-    'Plan is not eligible for proof generation',
-    spawnProofProcess
-  );
-});
-
-const startProofFixSchema = z.object({
-  planUuid: z.string().min(1),
-});
+    hostId,
+    action: { type: 'proof' },
+    needsConfig: true,
+    gate: assertProofConfigured,
+    isEligible: isEligibleForProofOnHost,
+    eligibilityError: 'Plan is not eligible for proof generation',
+  })
+);
 
 /** Starts a fix session for the stored proof failures, and then proof for the failed scenarios. */
-export const startProofFix = command(startProofFixSchema, async ({ planUuid }) => {
+export const startProofFix = command(planLaunchSchema, async ({ planUuid, hostId }) => {
   const { db } = await getServerContext();
-  const planRow = getPlanByUuid(db, planUuid);
-  if (!planRow) {
-    error(404, 'Plan not found');
-  }
-
-  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
-  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
-  if (!isProofConfigured(projectConfig)) {
-    error(400, 'Proof generation is not configured for this project');
-  }
-  // A failure that the user accepted by hand does not start a fix session.
-  const proof = await loadProofStatus(db, { planUuid });
-  if (!hasFixableProofFailures(proof)) {
-    error(400, 'The plan has no stored proof failures that a fix session can work on');
-  }
-
-  return launchTimCommand(
-    'proof --fix',
+  return launchPlanAction({
+    commandName: 'proof --fix',
     planUuid,
-    (plan): plan is PlanDetailResult => isPlanEligibleForProof(plan, projectConfig),
-    'Plan is not eligible for proof generation',
-    spawnProofFixProcess
-  );
+    hostId,
+    action: { type: 'proof-fix' },
+    needsConfig: true,
+    gate: async (config) => {
+      assertProofConfigured(config);
+      // A failure that the user accepted by hand does not start a fix session.
+      const proof = await loadProofStatus(db, { planUuid });
+      if (!hasFixableProofFailures(proof)) {
+        error(400, 'The plan has no stored proof failures that a fix session can work on');
+      }
+    },
+    isEligible: isEligibleForProofOnHost,
+    eligibilityError: 'Plan is not eligible for proof generation',
+  });
 });
 
-const startUploadArtifactsSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startUploadArtifacts = command(startUploadArtifactsSchema, async ({ planUuid }) => {
-  const { db } = await getServerContext();
-  const planRow = getPlanByUuid(db, planUuid);
-  if (!planRow) {
-    error(404, 'Plan not found');
-  }
-
-  const cwd = getPreferredProjectGitRoot(db, planRow.project_id);
-  const projectConfig = cwd ? await loadEffectiveConfig(undefined, { cwd }) : undefined;
-  if (!isMediaHostConfigured(projectConfig)) {
-    error(400, 'Media host is not configured for this project');
-  }
-
-  return launchTimCommand(
-    'pr upload-artifacts',
+export const startUploadArtifacts = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'pr upload-artifacts',
     planUuid,
-    (plan): plan is PlanDetailResult =>
+    hostId,
+    action: { type: 'upload-artifacts' },
+    needsConfig: true,
+    gate: (config) => {
+      if (!config?.mediaUploadConfigured) {
+        error(400, 'Media host is not configured for this project');
+      }
+    },
+    isEligible: (plan): plan is PlanDetailResult =>
       hasUploadableArtifacts(plan) && (plan?.pullRequests?.length ?? 0) > 0,
-    'Plan must have at least one artifact and a linked PR to upload artifacts',
-    spawnUploadArtifactsProcess
-  );
-});
+    eligibilityError: 'Plan must have at least one artifact and a linked PR to upload artifacts',
+  })
+);
 
 const CREATE_PR_ELIGIBLE_STATUSES = new Set(['in_progress', 'needs_review', 'reviewed', 'done']);
 
@@ -587,19 +456,16 @@ function isPlanEligibleForCreatePr(plan: PlanDetail): plan is PlanDetailResult {
   return true;
 }
 
-const startCreatePrSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startCreatePr = command(startCreatePrSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'pr create',
+export const startCreatePr = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'pr create',
     planUuid,
-    isPlanEligibleForCreatePr,
-    'Plan is not eligible for PR creation',
-    spawnPrCreateProcess
-  );
-});
+    hostId,
+    action: { type: 'pr-create' },
+    isEligible: isPlanEligibleForCreatePr,
+    eligibilityError: 'Plan is not eligible for PR creation',
+  })
+);
 
 const PR_STACK_ELIGIBLE_STATUSES = new Set(['in_progress', 'needs_review', 'reviewed', 'done']);
 
@@ -610,16 +476,13 @@ function isPlanEligibleForPrStack(plan: PlanDetail): plan is PlanDetailResult {
   return plan.prStatuses.length > 0 || plan.pullRequests.length > 0;
 }
 
-const startPrStackSchema = z.object({
-  planUuid: z.string().min(1),
-});
-
-export const startPrStack = command(startPrStackSchema, async ({ planUuid }) => {
-  return launchTimCommand(
-    'pr split',
+export const startPrStack = command(planLaunchSchema, async ({ planUuid, hostId }) =>
+  launchPlanAction({
+    commandName: 'pr split',
     planUuid,
-    isPlanEligibleForPrStack,
-    'Plan is not eligible for a PR split',
-    spawnPrStackProcess
-  );
-});
+    hostId,
+    action: { type: 'pr-split' },
+    isEligible: isPlanEligibleForPrStack,
+    eligibilityError: 'Plan is not eligible for a PR split',
+  })
+);

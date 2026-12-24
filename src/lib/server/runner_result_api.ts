@@ -50,7 +50,10 @@ import {
   ReviewGuideError,
   type ReviewGuideTarget,
 } from '$tim/review_guides/lookup.js';
+import { DRAFT_REVIEW_CAPABILITY } from '$tim/runner/protocol.js';
 import { enqueueShepherdBotTriggerForRemoteJob } from '$tim/shepherd_bot/triggers.js';
+
+import { selectDraftStepHost } from './draft_step_host.js';
 
 import type { RunnerApiContext } from './runner_api.js';
 import { RunnerApiError } from './runner_api_error.js';
@@ -138,7 +141,7 @@ export function getProofState(
  * clock of the host has no effect. A repeated request adds no row.
  */
 export async function requestRemoteDraftPreparation(
-  { db, onPrsUpdated }: RunnerApiContext,
+  { db, onPrsUpdated, hub, host }: RunnerApiContext,
   { projectUuid, prUrls, planUuid, manual }: DraftPreparationRequest
 ): Promise<DraftPreparationResponse> {
   const endedAt = new Date().toISOString();
@@ -156,6 +159,8 @@ export async function requestRemoteDraftPreparation(
       planUuid,
       endedAt,
       manual,
+      // A manual request has no agent run, so it uses the policy host.
+      hostId: manual ? null : host.host_id,
     });
   } catch (err) {
     if (err instanceof DraftPreparationRefusedError) throw new RunnerApiError(400, err.message);
@@ -165,10 +170,21 @@ export async function requestRemoteDraftPreparation(
     throw err;
   }
   if (count > 0) onPrsUpdated?.(prUrls);
+  let execution: DraftPreparationResponse['execution'];
+  // An older runner refuses an answer with this field.
+  if (hub.hasCapability(host.host_id, DRAFT_REVIEW_CAPABILITY)) {
+    const step = selectDraftStepHost(db, hub, project.id, manual ? null : host.host_id);
+    execution = {
+      hostName: step.hostName,
+      ready: step.ready,
+      ...(step.ready ? {} : { reason: step.reason }),
+    };
+  }
   return {
     ok: true,
     count,
     hasServerLocation: getPrimaryWorkspacePath(db, project.id) !== null,
+    ...(execution ? { execution } : {}),
   };
 }
 

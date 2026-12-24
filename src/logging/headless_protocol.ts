@@ -38,6 +38,8 @@ export interface HeadlessSessionInfo {
   buildSha?: string;
   buildTime?: string;
   binaryPath?: string;
+  /** The ID of the launch that started the process. */
+  launchRequestId?: string;
   /** User-assigned display name for the session, set from the web UI. */
   customTitle?: string;
 }

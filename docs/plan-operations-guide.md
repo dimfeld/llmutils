@@ -69,7 +69,7 @@ The classes are in `src/tim/sync/errors.ts`.
 
 In the remote mode, the host throws the same class with the same fields, but without `cause`. For a new field, change `syncWriteErrorDataSchema`, `toSyncWriteErrorData()`, and `fromSyncWriteErrorData()` in `errors.ts`. After a conflict, the copy gets the current server data before the error goes to the caller. These errors are only for the remote mode:
 
-- `PlanServerUnavailableError`: the server was not available for about 30 seconds. The copy did not change. `mayHaveBeenSaved` and the message tell if the server can have saved the change.
+- `PlanServerUnavailableError`: the server was not available during all attempts of the write, which take up to 5 minutes (see [Plan writes](runner.md#plan-writes)). The copy did not change. `mayHaveBeenSaved` and the message tell if the server can have saved the change.
 - `PlanServerRefusedError`: the server refused the request, for example because the token was revoked.
 - An `Error` that names `tim runner refresh`: the server saved the change, but the merge into the copy failed. Do not do the change again.
 

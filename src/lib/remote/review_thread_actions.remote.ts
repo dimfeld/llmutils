@@ -10,30 +10,11 @@ import {
   loadPlanSchemaFromRow,
   writeSinglePlanMutationViaBatch,
 } from '#lib/server/plan_batch_write.js';
-import { requireServerLaunchCwd } from '#lib/server/launch_host.js';
-import {
-  clearLaunchLock,
-  clearPrLaunchLock,
-  isPlanLaunching,
-  isPrLaunching,
-  setLaunchLock,
-  setPrLaunchLock,
-} from '#lib/server/launch_lock.js';
-import {
-  spawnAutoreviewForPrProcess,
-  spawnChatForPrProcess,
-  spawnCiFixForPrProcess,
-  spawnPrRebaseForPrProcess,
-  spawnCiFixProcess,
-  spawnPrFixForPrProcess,
-  spawnPrFixProcess,
-  spawnPrReviewGuideProcess,
-  spawnShellForPrProcess,
-} from '#lib/server/plan_actions.js';
 import { getStackActivity } from '#lib/server/stack_sessions.js';
 import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import { getSessionManager } from '#lib/server/session_context.js';
-import { launchPrTimCommand } from '#lib/server/pr_tim_launch.js';
+import { launchPlanAction, type PlanDetailResult } from '#lib/server/plan_launch.js';
+import { launchPrAction } from '#lib/server/pr_tim_launch.js';
 import { isChangesRequested } from '$common/github/review_requests.js';
 import { isCiFixEligibleForUsername } from '#lib/server/ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
@@ -43,12 +24,6 @@ import {
   resolveReviewThread,
 } from '$common/github/pull_requests.js';
 import { getGitHubUsername } from '$common/github/user.js';
-import {
-  TIM_LINKED_PR_NUMBER_ENV,
-  TIM_LINKED_PR_TITLE_ENV,
-  TIM_LINKED_PR_URL_ENV,
-  TIM_SESSION_RETURN_TO_ENV,
-} from '$tim/headless.js';
 import { createTaskFromReviewThread } from '$tim/commands/review.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { isReopenableCompletedStatus } from '$tim/plans/plan_state_utils.js';
@@ -56,7 +31,6 @@ import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/sch
 import {
   getLinkedPlansByPrUrl,
   getPrStatusForPlan,
-  getPrStatusByProjectAndNumber,
   type PrReviewThreadCommentRow,
   type PrReviewThreadDetail,
   type PrReviewThreadRow,
@@ -349,136 +323,91 @@ const prFixExecutorSelectionSchema = z.object({
   model: z.string().min(1).optional(),
 });
 
+const hostSelectionSchema = {
+  /** Omit for the host that the project policy selects. */
+  hostId: z.string().min(1).optional(),
+};
+
 const startFixThreadsSchema = prFixExecutorSelectionSchema.extend({
   planUuid: z.string().min(1),
+  ...hostSelectionSchema,
 });
+
+/** A check of the launched command. The plan has no other rule than its existence. */
+function isExistingPlan(plan: PlanDetailResult | null | undefined): plan is PlanDetailResult {
+  return plan != null;
+}
 
 export const startFixThreads = command(
   startFixThreadsSchema,
-  async ({ planUuid, executor, model }) => {
+  async ({ planUuid, hostId, executor, model }) => {
     const { db } = await getServerContext();
 
-    const plan = getPlanByUuid(db, planUuid);
-    if (!plan) {
-      error(404, 'Plan not found');
-    }
-
-    // Include explicit PR URLs so fallback-linked PRs are found
-    const explicitPrUrls = parseJsonStringArray(plan.pull_request);
-    const { valid: validPrUrls } = categorizePrUrls(explicitPrUrls);
-    const prStatuses = getPrStatusForPlan(
-      db,
+    return launchPlanAction({
+      commandName: 'pr-fix',
       planUuid,
-      validPrUrls.length > 0 ? validPrUrls : undefined,
-      { includeReviewThreads: true }
-    );
-    const hasUnresolvedThreads = prStatuses.some((ps) =>
-      ps.reviewThreads?.some((rt) => !rt.thread.is_resolved)
-    );
-    if (!hasUnresolvedThreads) {
-      error(400, 'No unresolved review threads to fix');
-    }
-
-    // Check for active session
-    const activeSession = getSessionManager().hasActiveSessionForPlan(planUuid);
-    if (activeSession.active) {
-      return { status: 'already_running' as const, connectionId: activeSession.connectionId };
-    }
-
-    if (isPlanLaunching(planUuid)) {
-      return { status: 'already_running' as const };
-    }
-
-    const primaryWorkspacePath = requireServerLaunchCwd(db, plan.project_id);
-
-    setLaunchLock(planUuid);
-
-    let result;
-    try {
-      result = await spawnPrFixProcess(plan.plan_id, primaryWorkspacePath, {
+      hostId,
+      action: {
+        type: 'pr-fix',
         unattended: true,
-        executor,
-        model,
-      });
-    } catch (e) {
-      clearLaunchLock(planUuid);
-      throw e;
-    }
-
-    if (!result.success) {
-      clearLaunchLock(planUuid);
-      error(500, result.error);
-    }
-
-    if (result.earlyExit) {
-      clearLaunchLock(planUuid);
-    }
-
-    return { status: 'started' as const, planId: plan.plan_id };
+        ...(executor ? { executor } : {}),
+        ...(model ? { model } : {}),
+      },
+      gate: () => {
+        // Include explicit PR URLs so fallback-linked PRs are found
+        const prStatuses = getPrStatusForPlan(db, planUuid, explicitPlanPrUrls(db, planUuid), {
+          includeReviewThreads: true,
+        });
+        const hasUnresolvedThreads = prStatuses.some((ps) =>
+          ps.reviewThreads?.some((rt) => !rt.thread.is_resolved)
+        );
+        if (!hasUnresolvedThreads) {
+          error(400, 'No unresolved review threads to fix');
+        }
+      },
+      isEligible: isExistingPlan,
+      eligibilityError: 'Plan is not eligible for PR fix',
+    });
   }
 );
 
+/** The valid PR URLs that the plan lists itself, or undefined when it has none. */
+function explicitPlanPrUrls(db: Database, planUuid: string): string[] | undefined {
+  const plan = getPlanByUuid(db, planUuid);
+  if (!plan) return undefined;
+  const { valid } = categorizePrUrls(parseJsonStringArray(plan.pull_request));
+  return valid.length > 0 ? valid : undefined;
+}
+
 const startCiFixSchema = z.object({
   planUuid: z.string().min(1),
+  ...hostSelectionSchema,
 });
 
-export const startCiFix = command(startCiFixSchema, async ({ planUuid }) => {
+export const startCiFix = command(startCiFixSchema, async ({ planUuid, hostId }) => {
   const { db, config } = await getServerContext();
 
-  const plan = getPlanByUuid(db, planUuid);
-  if (!plan) {
-    error(404, 'Plan not found');
-  }
-
-  // Match startFixThreads: include explicit PR URLs so fallback-linked PRs are found.
-  const explicitPrUrls = parseJsonStringArray(plan.pull_request);
-  const { valid: validPrUrls } = categorizePrUrls(explicitPrUrls);
-  const prStatuses = getPrStatusForPlan(
-    db,
+  return launchPlanAction({
+    commandName: 'ci-fix',
     planUuid,
-    validPrUrls.length > 0 ? validPrUrls : undefined
-  );
-  const username = await getGitHubUsername({ githubUsername: config.githubUsername });
-  const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, plan.project_id);
-  if (
-    !prStatuses.some((prStatus) =>
-      isCiFixEligibleForUsername(db, prStatus, username, { ignoredCheckPatterns })
-    )
-  ) {
-    error(400, 'No eligible pull request with failing checks to fix');
-  }
-
-  const activeSession = getSessionManager().hasActiveSessionForPlan(planUuid);
-  if (activeSession.active) {
-    return { status: 'already_running' as const, connectionId: activeSession.connectionId };
-  }
-
-  if (isPlanLaunching(planUuid)) {
-    return { status: 'already_running' as const };
-  }
-
-  const primaryWorkspacePath = requireServerLaunchCwd(db, plan.project_id);
-
-  setLaunchLock(planUuid);
-
-  let result;
-  try {
-    result = await spawnCiFixProcess(plan.plan_id, primaryWorkspacePath);
-  } catch (e) {
-    clearLaunchLock(planUuid);
-    throw e;
-  }
-
-  if (!result.success) {
-    clearLaunchLock(planUuid);
-    error(500, result.error);
-  }
-
-  if (result.earlyExit) {
-    clearLaunchLock(planUuid);
-  }
-
-  return { status: 'started' as const, planId: plan.plan_id };
+    hostId,
+    action: { type: 'ci-fix' },
+    gate: async (_config, plan) => {
+      // Match startFixThreads: include explicit PR URLs so fallback-linked PRs are found.
+      const prStatuses = getPrStatusForPlan(db, planUuid, explicitPlanPrUrls(db, planUuid));
+      const username = await getGitHubUsername({ githubUsername: config.githubUsername });
+      const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, plan.projectId);
+      if (
+        !prStatuses.some((prStatus) =>
+          isCiFixEligibleForUsername(db, prStatus, username, { ignoredCheckPatterns })
+        )
+      ) {
+        error(400, 'No eligible pull request with failing checks to fix');
+      }
+    },
+    isEligible: isExistingPlan,
+    eligibilityError: 'Plan is not eligible for CI fix',
+  });
 });
 
 const startFixPrThreadsSchema = prFixExecutorSelectionSchema.extend({
@@ -486,137 +415,112 @@ const startFixPrThreadsSchema = prFixExecutorSelectionSchema.extend({
   prNumber: z.number().int(),
   stack: z.boolean().optional(),
   mode: z.enum(['interactive', 'unattended']).default('unattended'),
+  ...hostSelectionSchema,
 });
 
 export const startFixPrThreads = command(
   startFixPrThreadsSchema,
-  async ({ projectId, prNumber, executor, model, stack, mode }) => {
+  async ({ projectId, prNumber, hostId, executor, model, stack, mode }) => {
     const { db } = await getServerContext();
+    let stackUrls: string[] = [];
 
-    const prStatus = getPrStatusByProjectAndNumber(db, projectId, prNumber, {
+    return launchPrAction({
+      commandName: 'pr-fix',
+      projectId,
+      prNumber,
+      hostId,
       includeReviewThreads: true,
-    });
-    if (!prStatus) {
-      error(404, 'PR not found');
-    }
-
-    const canonicalPrUrl = tryCanonicalizePrUrl(prStatus.status.pr_url);
-    if (!canonicalPrUrl) {
-      error(404, 'PR not found');
-    }
-
-    const prs = stack ? findOpenStackForPr(db, prStatus.status).map(({ pr }) => pr) : [prStatus];
-    if (stack && prs.length === 0) {
-      error(400, 'Select an open PR to fix its stack');
-    }
-    // A change request can also be fixed after its review threads are resolved.
-    if (
-      !prs.some(
-        (pr) => pr.reviewThreads?.some((rt) => !rt.thread.is_resolved) || isChangesRequested(pr)
-      )
-    ) {
-      error(400, 'No unresolved review threads or requested changes to fix');
-    }
-
-    const sessionManager = getSessionManager();
-    if (stack) {
-      const activity = getStackActivity(
-        prs.map(({ status }) => status.pr_url),
-        sessionManager
-      );
-      if (activity.busy) {
-        return { status: 'already_running' as const, connectionId: activity.connectionId };
-      }
-    }
-
-    const activeSession = sessionManager.hasActiveSessionForPr(canonicalPrUrl);
-    if (activeSession.active) {
-      return { status: 'already_running' as const, connectionId: activeSession.connectionId };
-    }
-
-    if (isPrLaunching(canonicalPrUrl)) {
-      return { status: 'already_running' as const };
-    }
-
-    const primaryWorkspacePath = requireServerLaunchCwd(db, projectId);
-
-    setPrLaunchLock(canonicalPrUrl);
-
-    let result;
-    try {
-      result = await spawnPrFixForPrProcess(canonicalPrUrl, primaryWorkspacePath, {
+      checkEligibility: (prStatus) => {
+        const prs = stack
+          ? findOpenStackForPr(db, prStatus.status).map(({ pr }) => pr)
+          : [prStatus];
+        if (stack && prs.length === 0) {
+          error(400, 'Select an open PR to fix its stack');
+        }
+        // A change request can also be fixed after its review threads are resolved.
+        if (
+          !prs.some(
+            (pr) => pr.reviewThreads?.some((rt) => !rt.thread.is_resolved) || isChangesRequested(pr)
+          )
+        ) {
+          error(400, 'No unresolved review threads or requested changes to fix');
+        }
+        stackUrls = stack
+          ? prs.flatMap(({ status }) => tryCanonicalizePrUrl(status.pr_url) ?? [])
+          : [];
+      },
+      otherPrUrls: () => stackUrls,
+      busy: () => {
+        if (!stack) return null;
+        const activity = getStackActivity(stackUrls, getSessionManager());
+        return activity.busy
+          ? { status: 'already_running', connectionId: activity.connectionId }
+          : null;
+      },
+      action: () => ({
+        type: 'pr-fix',
         unattended: mode === 'unattended',
         ...(stack ? { stack: true } : {}),
-        executor,
-        model,
-      });
-    } catch (e) {
-      clearPrLaunchLock(canonicalPrUrl);
-      throw e;
-    }
-
-    if (!result.success) {
-      clearPrLaunchLock(canonicalPrUrl);
-      error(500, result.error);
-    }
-
-    if (result.earlyExit) {
-      clearPrLaunchLock(canonicalPrUrl);
-    }
-
-    return { status: 'started' as const, prUrl: canonicalPrUrl };
+        ...(executor ? { executor } : {}),
+        ...(model ? { model } : {}),
+      }),
+    });
   }
 );
 
-const startPrReviewGuideSchema = z.object({
+const prLaunchSchema = z.object({
   projectId: z.number().int(),
   prNumber: z.number().int(),
+  ...hostSelectionSchema,
 });
 
-export const startPrAutoreview = command(
-  startPrReviewGuideSchema,
-  async ({ projectId, prNumber }) =>
-    launchPrTimCommand('autoreview', projectId, prNumber, spawnAutoreviewForPrProcess)
-);
-
-export const startPrShell = command(startPrReviewGuideSchema, async ({ projectId, prNumber }) =>
-  launchPrTimCommand('shell', projectId, prNumber, spawnShellForPrProcess)
-);
-
-export const startPrCiFix = command(startPrReviewGuideSchema, async ({ projectId, prNumber }) =>
-  launchPrTimCommand('ci-fix', projectId, prNumber, spawnCiFixForPrProcess, async (prStatus) => {
-    const { config, db } = await getServerContext();
-    const username = await getGitHubUsername({ githubUsername: config.githubUsername });
-    return isCiFixEligibleForUsername(db, prStatus, username, {
-      ignoredCheckPatterns: await loadIgnoredCheckPatterns(db, projectId),
-    });
+export const startPrAutoreview = command(prLaunchSchema, async (target) =>
+  launchPrAction({
+    ...target,
+    commandName: 'autoreview',
+    action: () => ({ type: 'autoreview' }),
   })
 );
 
-export const startPrRebase = command(startPrReviewGuideSchema, async ({ projectId, prNumber }) =>
-  launchPrTimCommand(
-    'pr-rebase',
-    projectId,
-    prNumber,
-    spawnPrRebaseForPrProcess,
-    async (prStatus) => isPrRebaseEligible(prStatus),
-    'PR has no merge conflicts to resolve'
-  )
+export const startPrShell = command(prLaunchSchema, async (target) =>
+  launchPrAction({ ...target, commandName: 'shell', action: () => ({ type: 'shell' }) })
+);
+
+export const startPrCiFix = command(prLaunchSchema, async (target) =>
+  launchPrAction({
+    ...target,
+    commandName: 'ci-fix',
+    action: () => ({ type: 'ci-fix' }),
+    checkEligibility: async (prStatus) => {
+      const { config, db } = await getServerContext();
+      const username = await getGitHubUsername({ githubUsername: config.githubUsername });
+      const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, target.projectId);
+      if (!isCiFixEligibleForUsername(db, prStatus, username, { ignoredCheckPatterns })) {
+        error(400, 'PR is not eligible for CI fix');
+      }
+    },
+  })
+);
+
+export const startPrRebase = command(prLaunchSchema, async (target) =>
+  launchPrAction({
+    ...target,
+    commandName: 'pr-rebase',
+    action: () => ({ type: 'rebase' }),
+    checkEligibility: (prStatus) => {
+      if (!isPrRebaseEligible(prStatus)) error(400, 'PR has no merge conflicts to resolve');
+    },
+  })
 );
 
 export const startPrReviewGuide = command(
-  startPrReviewGuideSchema.extend({
-    guideOnly: z.boolean().optional(),
-  }),
-  async ({ projectId, prNumber, guideOnly }) =>
-    launchPrTimCommand('review-guide', projectId, prNumber, (prUrlOrNumber, cwd) =>
-      spawnPrReviewGuideProcess(
-        prNumber,
-        cwd,
-        { [TIM_LINKED_PR_URL_ENV]: prUrlOrNumber },
-        { guideOnly }
-      )
-    )
+  prLaunchSchema.extend({ guideOnly: z.boolean().optional() }),
+  async ({ guideOnly, ...target }) =>
+    launchPrAction({
+      ...target,
+      commandName: 'review-guide',
+      action: () => ({ type: 'review-guide', ...(guideOnly !== undefined ? { guideOnly } : {}) }),
+    })
 );
 
 /**
@@ -633,28 +537,32 @@ function getLinkedPlanIssueUrls(db: Database, prUrl: string): string[] {
 }
 
 export const startPrChat = command(
-  startPrReviewGuideSchema.extend({
+  prLaunchSchema.extend({
     executor: z.enum(['claude', 'codex', 'claude-code', 'codex-cli']),
     model: z.string().min(1).optional(),
     initialPrompt: z.string().max(100_000).optional(),
-    returnTo: z.string().refine(isLocalReturnPath, 'Must be a local path').optional(),
+    returnTo: z.string().max(2000).refine(isLocalReturnPath, 'Must be a local path').optional(),
     title: z.string().trim().max(200).optional(),
   }),
-  async ({ projectId, prNumber, executor, model, returnTo, initialPrompt, title }) =>
-    launchPrTimCommand('chat', projectId, prNumber, async (prUrl, cwd, prStatus) => {
-      const { db } = await getServerContext();
-      const issueUrls = getLinkedPlanIssueUrls(db, prUrl);
-      const sessionEnv = {
-        [TIM_LINKED_PR_NUMBER_ENV]: String(prStatus.status.pr_number),
-        ...(prStatus.status.title ? { [TIM_LINKED_PR_TITLE_ENV]: prStatus.status.title } : {}),
-        ...(returnTo ? { [TIM_SESSION_RETURN_TO_ENV]: returnTo } : {}),
-      };
-      return spawnChatForPrProcess(prUrl, cwd, executor, model, sessionEnv, {
-        ...(initialPrompt ? { initialPrompt } : {}),
-        headBranch: prStatus.status.head_branch,
-        prNumber: prStatus.status.pr_number,
-        ...(issueUrls.length > 0 ? { issueUrls } : {}),
-        ...(title ? { title } : {}),
-      });
-    })
+  async ({ executor, model, returnTo, initialPrompt, title, ...target }) => {
+    const { db } = await getServerContext();
+    return launchPrAction({
+      ...target,
+      commandName: 'chat',
+      action: ({ status }) => {
+        const issueUrls = getLinkedPlanIssueUrls(db, status.pr_url);
+        return {
+          type: 'chat',
+          executor,
+          ...(model !== undefined ? { model } : {}),
+          ...(initialPrompt ? { initialPrompt } : {}),
+          ...(status.head_branch ? { headBranch: status.head_branch } : {}),
+          ...(status.title ? { prTitle: status.title } : {}),
+          ...(issueUrls.length > 0 ? { issueUrls } : {}),
+          ...(title ? { title } : {}),
+          ...(returnTo ? { returnTo } : {}),
+        };
+      },
+    });
+  }
 );

@@ -53,6 +53,10 @@ const mocks = vi.hoisted(() => ({
   startAgent: vi.fn(async () => ({})),
 }));
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/boardflow_inbox.remote.js', () => ({
   getBoardflowInbox: mocks.getBoardflowInbox,
   getBoardflowInboxChatOptions: mocks.getBoardflowInboxChatOptions,
@@ -67,7 +71,7 @@ vi.mock('#lib/remote/boardflow_inbox.remote.js', () => ({
   sendBoardflowInboxReply: mocks.sendBoardflowInboxReply,
 }));
 // SvelteKit's client runtime also imports `afterNavigate`.
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/remote/plan_actions.remote.js', () => ({
   startChat: vi.fn(),
   startAgent: mocks.startAgent,

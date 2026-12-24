@@ -7,6 +7,9 @@
     ChildPlanSummary,
     PlanDisplayStatus,
   } from '#lib/server/db_queries.js';
+  import { useActionPage } from '#lib/stores/action_page.svelte.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import { startAgentMulti } from '#lib/remote/plan_actions.remote.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import StatusBadge from './StatusBadge.svelte';
@@ -34,6 +37,11 @@
     onLaunched?: (result: { connectionId?: string; status?: string }) => void;
   } = $props();
 
+  const { host, launch, owned } = useActionPage(() => ({
+    projectId: Number(projectId),
+    planUuid: epicPlanUuid,
+  }));
+
   let externalStatusOnlyByUuid = $derived.by(() => {
     const map: Record<string, string> = {};
     for (const [uuid, info] of Object.entries(externalPlanStatusByUuid)) {
@@ -49,15 +57,6 @@
     return new SvelteSet<string>();
   });
   let starting = $state(false);
-  let errorMessage: string | null = $derived.by(() => {
-    void epicPlanUuid;
-    return null;
-  });
-  let successMessage: { text: string } | null = $derived.by(() => {
-    void epicPlanUuid;
-    return null;
-  });
-
   let graph = $derived(buildSelectionGraph(children, externalStatusOnlyByUuid));
   let renderedChildren = $derived(children.filter(isAgentEligibleChild));
 
@@ -130,22 +129,13 @@
   async function handleRunSelected() {
     if (validSelectedUuids.length === 0 || starting) return;
     starting = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startAgentMulti({
-        epicPlanUuid,
-        childUuids: validSelectedUuids,
-      });
-      if (result.status === 'already_running') {
-        successMessage = { text: 'A session is already running for this epic' };
-      } else {
-        successMessage = { text: 'Agent-multi started or queued' };
-      }
+      const result = await launch.run('Agent for the selected children', () =>
+        startAgentMulti({ epicPlanUuid, childUuids: validSelectedUuids, ...host.request })
+      );
+      if (!result) return;
       await refreshAll();
       onLaunched?.(result);
-    } catch (err) {
-      errorMessage = `${err as Error}`;
     } finally {
       starting = false;
     }
@@ -189,7 +179,10 @@
   <div class="mt-2">
     <Button
       onclick={handleRunSelected}
-      disabled={validSelectedUuids.length === 0 || starting}
+      disabled={validSelectedUuids.length === 0 ||
+        starting ||
+        launch.blocked ||
+        host.problem !== null}
       size="xs"
     >
       {#if starting}
@@ -203,19 +196,8 @@
     </Button>
   </div>
 
-  {#if errorMessage}
-    <div
-      class="mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300"
-    >
-      {errorMessage}
-    </div>
-  {/if}
-
-  {#if successMessage}
-    <div
-      class="mt-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-300"
-    >
-      {successMessage.text}
-    </div>
+  {#if owned}
+    <ActionHostControl {host} class="mt-2" />
+    <LaunchStatus {launch} {projectId} class="mt-2" />
   {/if}
 </div>

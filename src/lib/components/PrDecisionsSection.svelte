@@ -55,11 +55,14 @@
     try {
       for (const { stack, target } of startableStacks) {
         try {
+          // Each stack starts on the host of its project policy.
           const result = await startPrDecide({
             projectId: stack.projectId,
             prNumber: target.prNumber,
           });
-          if (result.status === 'started') {
+          if (result.status === 'unknown') {
+            errors.push(`#${target.prNumber}: ${result.message}`);
+          } else if (result.status === 'started') {
             started += 1;
           } else {
             running += 1;

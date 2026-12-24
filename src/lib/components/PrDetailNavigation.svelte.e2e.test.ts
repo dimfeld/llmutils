@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   getPrReviewThreads: vi.fn(),
   prepareDraftPr: vi.fn(),
 }));
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
   getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),

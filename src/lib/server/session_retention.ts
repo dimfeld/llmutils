@@ -115,7 +115,7 @@ export function getInactiveSessionRetentionPolicy(
     };
   }
 
-  if (command === 'review-guide-comment') {
+  if (command === 'review-guide-comment' || command === 'draft-review') {
     return {
       ttlMs: 30 * MINUTE_MS,
       maxMessages: 100,

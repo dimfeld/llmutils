@@ -36,7 +36,7 @@ On a [remote host](runner.md#plan-data-on-a-remote-host), the plan data comes fr
 - After the executor, before the loop reads the plan status. The loop then also syncs the plan file, because a refresh changes only the database. Thus a completion in the web interface ends the loop. If an edit of the agent conflicts with a change on the server, the run stops with the conflict error, and the plan file keeps its text.
 - At the end of the run, before tim saves the plan file.
 
-If the server is not available, the loop gives one warning and continues with the copy. A write tries for about 30 seconds and then stops the run.
+If the server is not available, the loop gives one warning and continues with the copy. A write tries for up to 5 minutes and then stops the run (see [Plan writes](runner.md#plan-writes)).
 
 ## Fast no-op retry
 

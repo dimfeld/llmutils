@@ -13,6 +13,10 @@
   import { renderMarkdown } from '#lib/utils/markdown_parser.js';
   import { formatRelativeTime } from '#lib/utils/time.js';
   import { onDestroy, untrack } from 'svelte';
+  import { createActionPage, setActionPage } from '#lib/stores/action_page.svelte.js';
+  import { computeCanUpdateDocs } from '#lib/utils/update_docs_eligibility.js';
+  import ActionHostControl from './ActionHostControl.svelte';
+  import LaunchStatus from './LaunchStatus.svelte';
   import { afterNavigate, refreshAll } from '$app/navigation';
   import { queuePlanForAutoRun, updatePlanMetadata } from '#lib/remote/plan_metadata.remote.js';
   import { extractPlanMetadataErrorMessage } from './plan_metadata_form_utils.js';
@@ -75,12 +79,12 @@
     projectId,
     projectName,
     tab = 'plans',
-    proofConfigured = false,
-    mediaHostConfigured = false,
-    developmentWorkflow = 'pr-based',
-    chatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
-    chatPrompts = [],
-    prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    proofConfigured: serverProofConfigured = false,
+    mediaHostConfigured: serverMediaHostConfigured = false,
+    developmentWorkflow: serverDevelopmentWorkflow = 'pr-based',
+    chatExecutorOptions: serverChatExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
+    chatPrompts: serverChatPrompts = [],
+    prFixExecutorOptions: serverPrFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     autoRunEnabled = false,
   }: {
     plan: PlanDetailView;
@@ -99,6 +103,26 @@
 
   const sessionManager = useSessionManager();
   const sessionWindows = useSessionWindows();
+
+  const actionPage = createActionPage(() => ({ projectId: plan.projectId, planUuid: plan.uuid }), {
+    watch: true,
+  });
+  setActionPage(actionPage);
+  const { host, launch } = actionPage;
+
+  // The settings of the selected host decide which actions exist. The values of the page are those
+  // of the server, and they apply only until the settings of the host are known.
+  let proofConfigured = $derived(host.config?.proofConfigured ?? serverProofConfigured);
+  let mediaHostConfigured = $derived(
+    host.config?.mediaUploadConfigured ?? serverMediaHostConfigured
+  );
+  let developmentWorkflow = $derived(host.config?.developmentWorkflow ?? serverDevelopmentWorkflow);
+  let canUpdateDocs = $derived(
+    host.config?.finish ? computeCanUpdateDocs(plan, host.config.finish) : plan.canUpdateDocs
+  );
+  let chatExecutorOptions = $derived(host.config?.chatExecutors ?? serverChatExecutorOptions);
+  let chatPrompts = $derived(host.config?.chatPrompts ?? serverChatPrompts);
+  let prFixExecutorOptions = $derived(host.config?.prFixExecutors ?? serverPrFixExecutorOptions);
 
   const INELIGIBLE_STATUSES = new Set([
     'done',
@@ -147,7 +171,7 @@
     // If finish executor work is needed (docs or lessons not yet applied), show "Update Docs" instead
     let isFinishableReview = plan.displayStatus === 'needs_review' && !hasOpenFollowUps;
     let showFinish = isFinishableReview || isEpicWithoutOpenFollowUps;
-    let showUpdateDocs = isFinishableReview && plan.canUpdateDocs && !isEpicWithoutOpenFollowUps;
+    let showUpdateDocs = isFinishableReview && canUpdateDocs && !isEpicWithoutOpenFollowUps;
 
     // Planned plans that are not work-complete: show single "Run Agent" button
     let showAgentOnly = plan.planned && !isIneligible && !showFinish;
@@ -156,12 +180,14 @@
     // done plans with pending doc updates: show "Update Docs" in dropdown
     // Use raw status (not displayStatus) since recently-done plans render as 'recently_done'
     let showUpdateDocsInDropdown =
-      !isEpicWithoutOpenFollowUps &&
-      !hasOpenFollowUps &&
-      plan.status === 'done' &&
-      plan.canUpdateDocs;
+      !isEpicWithoutOpenFollowUps && !hasOpenFollowUps && plan.status === 'done' && canUpdateDocs;
+
+    const hostBlocked = host.problem !== null;
+    // These actions also need the settings of the host.
+    const configBlocked = host.configBlocker !== null;
 
     const chatItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Chat',
       startingLabel: 'Starting…',
       onclick: () => (chatDialogOpen = true),
@@ -177,6 +203,7 @@
       starting: changingReviewStatus,
     };
     const agentItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Run Agent',
       startingLabel: 'Starting…',
       onclick: handleRunAgent,
@@ -184,6 +211,7 @@
       starting: startingAgent,
     };
     const generateItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Generate',
       startingLabel: 'Starting…',
       onclick: handleGenerate,
@@ -192,6 +220,7 @@
       starting: startingGenerate,
     };
     const replanItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Re-plan',
       startingLabel: 'Starting…',
       onclick: handleGenerate,
@@ -199,6 +228,7 @@
       starting: startingGenerate,
     };
     const finishItem: ActionItem = {
+      disabled: configBlocked,
       label: 'Finish',
       startingLabel: 'Starting…',
       onclick: handleFinish,
@@ -207,6 +237,7 @@
       starting: startingFinish,
     };
     const rebaseItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Rebase',
       startingLabel: 'Starting Rebase…',
       onclick: handleRebase,
@@ -214,6 +245,7 @@
       starting: startingRebase,
     };
     const mergeItem: ActionItem = {
+      disabled: configBlocked,
       label: plan.epic ? 'Merge All to Main' : 'Merge to Main',
       startingLabel: 'Starting Merge…',
       onclick: handleMerge,
@@ -221,6 +253,7 @@
       starting: startingMerge,
     };
     const reviewItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Review',
       startingLabel: 'Starting Review…',
       onclick: handleReview,
@@ -228,6 +261,7 @@
       starting: startingReview,
     };
     const autoreviewItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Autoreview',
       startingLabel: 'Starting Autoreview…',
       onclick: handleAutoreview,
@@ -235,6 +269,7 @@
       starting: startingAutoreview,
     };
     const shellItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Shell',
       startingLabel: 'Starting Shell…',
       onclick: handleShell,
@@ -242,6 +277,7 @@
       starting: startingShell,
     };
     const createPrItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Create PR',
       startingLabel: 'Starting PR Creation…',
       onclick: handleCreatePr,
@@ -249,6 +285,7 @@
       starting: startingCreatePr,
     };
     const prStackItem: ActionItem = {
+      disabled: hostBlocked,
       label: 'Split PR',
       startingLabel: 'Starting PR split…',
       onclick: handlePrStack,
@@ -256,6 +293,7 @@
       starting: startingPrStack,
     };
     const finishNoMarkDoneItem: ActionItem = {
+      disabled: configBlocked,
       label: 'Update Docs',
       startingLabel: 'Starting Updating Docs…',
       onclick: handleUpdateDocs,
@@ -263,6 +301,7 @@
       starting: startingFinish,
     };
     const proofItem: ActionItem = {
+      disabled: configBlocked,
       label: 'Generate Proof',
       startingLabel: 'Starting Proof…',
       onclick: handleProof,
@@ -270,6 +309,7 @@
       starting: startingProof,
     };
     const uploadArtifactsItem: ActionItem = {
+      disabled: configBlocked,
       label: 'Upload artifacts to PR',
       startingLabel: 'Starting upload…',
       onclick: handleUploadArtifacts,
@@ -450,10 +490,19 @@
     errorMessage = null;
     successMessage = null;
     try {
-      await startPlanReviewGuide({ projectId: plan.projectId, planId: plan.planId, guideOnly });
+      const result = await launch.run('Review guide', () =>
+        startPlanReviewGuide({
+          projectId: plan.projectId,
+          planId: plan.planId,
+          guideOnly,
+          ...host.request,
+        })
+      );
       if (actionPlanUuid !== plan.uuid) return;
-      successMessage = { text: 'Review guide started' };
-      setStartedSuccessfully();
+      if (result?.status !== 'started') {
+        reviewGuideRunning = false;
+        return;
+      }
       await refreshAll();
       // After the loader refreshes, hasInProgressReview drives the disabled
       // state. If the new review row materialized, clear the optimistic flag
@@ -517,9 +566,8 @@
 
   let chatDialogOpen = $state(false);
   let cancelChatSessionWait: (() => void) | null = null;
-  let startedSuccessfully = $state(false);
   let errorMessage: string | null = $state(null);
-  let successMessage: { text: string; connectionId?: string } | null = $state(null);
+  let successMessage: string | null = $state(null);
   let reviewIssueSubmitting: number | 'all' | 'clear' | null = $state(null);
   let hideDispositionedReviewIssues = $state(false);
   let editingNote = $state(false);
@@ -659,75 +707,17 @@
       clearReviewGuideResetTimeout();
       startingProof = false;
       chatDialogOpen = false;
-      startedSuccessfully = false;
       reviewIssueSubmitting = null;
       editingNote = false;
       noteDraft = plan.note ?? '';
       savingNote = false;
       noteErrorMessage = null;
-      clearStartedTimeout();
       errorMessage = null;
       successMessage = null;
     }
   });
 
-  let startedSuccessfullyTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  function clearStartedTimeout() {
-    if (startedSuccessfullyTimeout) {
-      clearTimeout(startedSuccessfullyTimeout);
-      startedSuccessfullyTimeout = null;
-    }
-  }
-
-  $effect(() => {
-    if (activeSession) {
-      startedSuccessfully = false;
-      clearStartedTimeout();
-    }
-    return () => clearStartedTimeout();
-  });
-
-  function setStartedSuccessfully() {
-    startedSuccessfully = true;
-    if (startedSuccessfullyTimeout) {
-      clearTimeout(startedSuccessfullyTimeout);
-    }
-    startedSuccessfullyTimeout = setTimeout(() => {
-      startedSuccessfully = false;
-      startedSuccessfullyTimeout = null;
-    }, 30_000);
-  }
-
-  type StartActionResult =
-    | { status: 'started'; planId?: number }
-    | { status: 'already_running'; connectionId?: string };
-
-  /**
-   * Applies the success banner/disabled state for a launched action, but only if the user is still
-   * viewing the plan the action was started for. Without this guard a slow action launched on one
-   * plan can resolve after the user navigates to another plan and clobber the new plan's state
-   * (showing a stale "… started" banner and disabling its buttons). afterNavigate resets the
-   * tracking state on navigation; this stops a late resolution from re-setting it.
-   */
-  function applyStartResult(
-    actionPlanUuid: string,
-    result: StartActionResult,
-    startedText: string
-  ): void {
-    if (actionPlanUuid !== plan.uuid) return;
-    if (result.status === 'already_running') {
-      successMessage = {
-        text: 'A session is already running for this plan',
-        connectionId: result.connectionId,
-      };
-    } else {
-      successMessage = { text: startedText };
-    }
-    setStartedSuccessfully();
-  }
-
-  /** Guards a late-resolving action's error message the same way applyStartResult guards success. */
+  /** Shows the error of an action only when the page still shows its plan. */
   function applyStartError(actionPlanUuid: string, err: unknown): void {
     if (actionPlanUuid !== plan.uuid) return;
     errorMessage = `${err as Error}`;
@@ -777,7 +767,7 @@
 
   async function navigateToChatSession(
     actionPlanUuid: string,
-    result: StartActionResult
+    result: { status: string; connectionId?: string }
   ): Promise<void> {
     const connectionId =
       result.status === 'already_running' && result.connectionId
@@ -788,16 +778,20 @@
     sessionWindows?.open(connectionId);
   }
 
-  async function handleGenerate() {
-    const actionPlanUuid = plan.uuid;
-    startingGenerate = true;
+  /** Sends one launch of this plan. The launch state of the page shows the result. */
+  async function launchPlanAction<T extends { status: string }>(
+    label: string,
+    request: (args: { planUuid: string; hostId?: string }) => Promise<T>
+  ): Promise<T | null> {
     errorMessage = null;
     successMessage = null;
+    return launch.run(label, () => request({ planUuid: plan.uuid, ...host.request }));
+  }
+
+  async function handleGenerate() {
+    startingGenerate = true;
     try {
-      const result = await startGenerate({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Generate started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Generate', startGenerate);
     } finally {
       startingGenerate = false;
     }
@@ -837,126 +831,78 @@
       startingPrStack ||
       startingProof
   );
-  let controlsDisabled = $derived(starting || startedSuccessfully);
+  let controlsDisabled = $derived(starting || launch.blocked);
 
   async function handleRunAgent() {
     if (isBlocked && !confirm('This plan has unresolved dependencies. Run agent anyway?')) {
       return;
     }
-    const actionPlanUuid = plan.uuid;
     startingAgent = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startAgent({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Agent started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Agent', startAgent);
     } finally {
       startingAgent = false;
     }
   }
 
   async function handleRebase() {
-    const actionPlanUuid = plan.uuid;
     startingRebase = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startRebase({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Rebase started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Rebase', startRebase);
     } finally {
       startingRebase = false;
     }
   }
 
   async function handleMerge() {
-    const actionPlanUuid = plan.uuid;
     startingMerge = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startMerge({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Merge started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Merge', startMerge);
     } finally {
       startingMerge = false;
     }
   }
 
   async function handleReview() {
-    const actionPlanUuid = plan.uuid;
     startingReview = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startReview({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Review started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Review', startReview);
     } finally {
       startingReview = false;
     }
   }
 
   async function handleAutoreview() {
-    const actionPlanUuid = plan.uuid;
     startingAutoreview = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startAutoreview({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Autoreview started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Autoreview', startAutoreview);
     } finally {
       startingAutoreview = false;
     }
   }
 
   async function handleShell() {
-    const actionPlanUuid = plan.uuid;
     startingShell = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startShell({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Shell started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Shell', startShell);
     } finally {
       startingShell = false;
     }
   }
 
   async function handleCreatePr() {
-    const actionPlanUuid = plan.uuid;
     startingCreatePr = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startCreatePr({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'PR creation started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('PR creation', startCreatePr);
     } finally {
       startingCreatePr = false;
     }
   }
 
   async function handlePrStack() {
-    const actionPlanUuid = plan.uuid;
     startingPrStack = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startPrStack({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'PR split started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('PR split', startPrStack);
     } finally {
       startingPrStack = false;
     }
@@ -970,20 +916,17 @@
     const actionPlanUuid = plan.uuid;
     chatDialogOpen = false;
     startingChat = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startChat({
-        planUuid: actionPlanUuid,
-        executor: option.executor,
-        model: option.model,
-        initialPrompt,
-        title,
-      });
-      applyStartResult(actionPlanUuid, result, 'Chat started');
-      await navigateToChatSession(actionPlanUuid, result);
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      const result = await launchPlanAction('Chat', (args) =>
+        startChat({
+          ...args,
+          executor: option.executor,
+          model: option.model,
+          initialPrompt,
+          title,
+        })
+      );
+      if (result) await navigateToChatSession(actionPlanUuid, result);
     } finally {
       startingChat = false;
     }
@@ -1046,31 +989,19 @@
   );
 
   async function handleProof() {
-    const actionPlanUuid = plan.uuid;
     startingProof = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startProof({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Proof generation started');
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
+      await launchPlanAction('Proof generation', startProof);
     } finally {
       startingProof = false;
     }
   }
 
   async function handleUploadArtifacts() {
-    const actionPlanUuid = plan.uuid;
     startingUploadArtifacts = true;
-    errorMessage = null;
-    successMessage = null;
     try {
-      const result = await startUploadArtifacts({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Artifact upload started');
+      await launchPlanAction('Artifact upload', startUploadArtifacts);
       await refreshAll();
-    } catch (err) {
-      applyStartError(actionPlanUuid, err);
     } finally {
       startingUploadArtifacts = false;
     }
@@ -1089,8 +1020,7 @@
       ) {
         throw new Error('Plan is not eligible for doc updates');
       }
-      const result = await startUpdateDocs({ planUuid: actionPlanUuid });
-      applyStartResult(actionPlanUuid, result, 'Update Docs started');
+      if (!(await launchPlanAction('Update Docs', startUpdateDocs))) return;
       await refreshAll();
     } catch (err) {
       applyStartError(actionPlanUuid, err);
@@ -1107,7 +1037,7 @@
     try {
       await finishPlanQuick({ planUuid: actionPlanUuid });
       if (actionPlanUuid === plan.uuid) {
-        successMessage = { text: 'Plan marked as done' };
+        successMessage = 'Plan marked as done';
       }
       await refreshAll();
     } catch (err) {
@@ -1293,7 +1223,7 @@
             {#each fixedActions as action}
               <Button
                 onclick={action.onclick}
-                disabled={controlsDisabled}
+                disabled={controlsDisabled || action.disabled}
                 size="xs"
                 class={action.colorClass}
               >
@@ -1311,6 +1241,17 @@
         </div>
       </div>
 
+      {#if !activeSession}
+        <ActionHostControl {host} class="mt-2 justify-end" />
+        {#if canQueuePlan && !host.quiet}
+          <p class="mt-1 text-right text-xs text-muted-foreground">
+            Queued plans run on the project's policy host, not on the host selected here.
+          </p>
+        {/if}
+      {/if}
+
+      <LaunchStatus {launch} {projectId} class="mt-2" />
+
       {#if errorMessage}
         <div
           class="mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300"
@@ -1323,13 +1264,7 @@
         <div
           class="mt-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-300"
         >
-          {successMessage.text}
-          {#if successMessage.connectionId}
-            — <a
-              href="/projects/{projectId}/sessions/{successMessage.connectionId}"
-              class="underline hover:no-underline">View session</a
-            >
-          {/if}
+          {successMessage}
         </div>
       {/if}
     </div>
@@ -1824,7 +1759,7 @@
     </div>
 
     <!-- Active workspace (locked for this plan) -->
-    {#if plan.activeWorkspaces.length > 0}
+    {#if plan.activeWorkspaces.length > 0 || plan.hostWorkspaces?.length}
       <div>
         <h3 class="text-[11px] font-medium tracking-wide text-muted-foreground">
           Active Workspace
@@ -1833,6 +1768,19 @@
           {#each plan.activeWorkspaces as workspace (workspace.workspaceId)}
             <div class="mt-0.5 flex items-center gap-1">
               <div class="min-w-0 truncate">{workspace.workspacePath}</div>
+            </div>
+          {/each}
+          {#each plan.hostWorkspaces ?? [] as workspace (`${workspace.hostId}:${workspace.workspacePath}`)}
+            <div class="mt-0.5 break-all">
+              <span class="font-medium">{workspace.hostName}</span>: {workspace.workspacePath} ·
+              {workspace.command} · since {formatRelativeTime(workspace.since)}
+              {#if workspace.hostOffline}
+                <span class="text-amber-700 dark:text-amber-400">
+                  · Host is offline{workspace.reportedAt
+                    ? `; report from ${formatRelativeTime(workspace.reportedAt)}`
+                    : ''}
+                </span>
+              {/if}
             </div>
           {/each}
         </div>
@@ -2118,6 +2066,7 @@
   open={chatDialogOpen}
   options={chatExecutorOptions}
   prompts={chatPrompts}
+  note={host.quiet || !host.hostName ? undefined : `Runs on host ${host.hostName}.`}
   onOpenChange={(open) => (chatDialogOpen = open)}
   onselect={handleChat}
 />

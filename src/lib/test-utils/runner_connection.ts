@@ -16,6 +16,7 @@ import {
 } from '$tim/plan_server/client.js';
 import {
   RUNNER_PATH,
+  RUNNER_CAPABILITIES,
   RUNNER_PROTOCOL_VERSION,
   type RunnerToServerMessage,
   type ServerToRunnerMessage,
@@ -126,7 +127,9 @@ export class RunnerTestServer {
   /** Connects a runner host and waits for `welcome`. */
   async connect(
     hostId: string,
-    onMessage?: (message: ServerToRunnerMessage, runner: TestRunner) => void
+    onMessage?: (message: ServerToRunnerMessage, runner: TestRunner) => void,
+    /** An empty list is a runner of an older version. */
+    capabilities: readonly string[] = RUNNER_CAPABILITIES
   ): Promise<TestRunner> {
     const ws = new WebSocketWithHeaders(`ws://127.0.0.1:${this.server.port}${RUNNER_PATH}`, {
       headers: { Authorization: `Bearer ${this.hosts.get(hostId)?.token}` },
@@ -161,6 +164,7 @@ export class RunnerTestServer {
       name: this.hosts.get(hostId)?.name ?? hostId,
       platform: 'darwin',
       version: 'v1',
+      capabilities: [...capabilities],
     });
     await waitUntil(() => runner.messages.some((message) => message.type === 'welcome'));
     return runner;

@@ -86,6 +86,26 @@ describe('RunnerClient against a real server', () => {
     return { client, states, result: client.run() };
   }
 
+  test('sends one report for changes that come close together', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    let builds = 0;
+    const { client } = startClient(token, {
+      buildReport: () => {
+        builds += 1;
+        return REPORT;
+      },
+      reportDebounceMs: 20,
+    });
+    await waitUntil(() => builds === 1);
+
+    client.scheduleReport();
+    client.scheduleReport();
+    client.scheduleReport();
+    await waitUntil(() => builds === 2);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(builds).toBe(2);
+  });
+
   test('connects, sends hello and a report, and stays online with pings', async () => {
     const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
     const { states } = startClient(token, { version: 'runner-v1', platform: 'darwin' });

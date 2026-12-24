@@ -28,6 +28,7 @@ import {
   type PendingResult,
   type ResultKind,
 } from './pending.js';
+import { readDraftReviewResult } from './draft_review_result.js';
 import { limitReviewRecord, readReviewRecord } from './review_record.js';
 
 interface ResultSender {
@@ -38,7 +39,7 @@ interface ResultSender {
 }
 
 /** To send a new kind of record, add it here, to `resultRecordSchema`, and to the server action. */
-const RESULT_SENDERS: Record<ResultKind, ResultSender> = {
+const RESULT_SENDERS: Record<Exclude<ResultKind, 'draft-review'>, ResultSender> = {
   job: { read: readJobRecord },
   // A review can have many MB, so an attempt must have more time than the total limit of a write.
   review: {
@@ -87,6 +88,7 @@ function readJobRecord(db: Database, uuid: string): JobResultRecord | null {
     buildSha: job.build_sha,
     buildTime: job.build_time,
     binaryPath: job.binary_path,
+    ...(job.launch_request_id ? { launchRequestId: job.launch_request_id } : {}),
     status: job.status,
     startedAt: job.started_at,
     finishedAt: job.finished_at,
@@ -251,28 +253,40 @@ async function sendEntry(
   }: Pick<SendResultsOptions, 'signal' | 'maxReviewBytes'> & { retry: boolean }
 ): Promise<keyof SendResultsSummary | 'deleted' | 'stopped'> {
   if (signal?.aborted) return 'stopped';
-  const sender = RESULT_SENDERS[entry.kind];
   try {
-    let record = sender.read(db, entry.record_uuid);
-    if (!record) {
-      deletePendingResult(db, entry);
-      return 'deleted';
-    }
-    if (record.kind === 'review') {
-      const limited = limitReviewRecord(record, maxReviewBytes);
-      if (limited !== record) {
-        warnOnce(
-          state,
-          `size ${record.uuid}`,
-          `Review ${record.uuid} is too large for one request to the tim server. tim sends it without the contents of the files. The guide, the issues, and the patches are complete.`
-        );
+    if (entry.kind === 'draft-review') {
+      const result = readDraftReviewResult(db, entry.record_uuid);
+      if (!result) {
+        deletePendingResult(db, entry);
+        return 'deleted';
       }
-      record = limited;
+      await server.sendDraftReviewResult(result, {
+        signal,
+        retry: retry ? {} : { retryDelaysMs: [] },
+      });
+    } else {
+      const sender = RESULT_SENDERS[entry.kind];
+      let record = sender.read(db, entry.record_uuid);
+      if (!record) {
+        deletePendingResult(db, entry);
+        return 'deleted';
+      }
+      if (record.kind === 'review') {
+        const limited = limitReviewRecord(record, maxReviewBytes);
+        if (limited !== record) {
+          warnOnce(
+            state,
+            `size ${record.uuid}`,
+            `Review ${record.uuid} is too large for one request to the tim server. tim sends it without the contents of the files. The guide, the issues, and the patches are complete.`
+          );
+        }
+        record = limited;
+      }
+      await server.writeResult(record, {
+        signal,
+        retry: { ...sender.retry, ...(retry ? {} : { retryDelaysMs: [] }) },
+      });
     }
-    await server.writeResult(record, {
-      signal,
-      retry: { ...sender.retry, ...(retry ? {} : { retryDelaysMs: [] }) },
-    });
   } catch (err) {
     if (signal?.aborted || err instanceof PlanServerUnavailableError) return 'stopped';
     const message = err instanceof Error ? err.message : String(err);

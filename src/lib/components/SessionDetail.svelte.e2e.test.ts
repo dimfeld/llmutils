@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   getPlanOpenFollowUpCount: vi.fn(),
   getPlanAttentionState: vi.fn(),
 }));
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('$app/state', () => ({ page: { params: { projectId: '1' }, data: {} } }));
 vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), refreshAll: vi.fn() }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({

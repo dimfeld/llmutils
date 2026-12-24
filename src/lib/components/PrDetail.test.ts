@@ -23,6 +23,10 @@ const sessionManager = {
   ),
 };
 
+vi.mock(
+  '#lib/remote/launch_state.remote.js',
+  () => import('#lib/test-utils/launch_state_mock.svelte.js')
+);
 vi.mock('#lib/remote/project_prs.remote.js', async () => {
   const actual = await vi.importActual<typeof import('#lib/remote/project_prs.remote.js')>(
     '#lib/remote/project_prs.remote.js'

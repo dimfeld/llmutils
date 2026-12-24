@@ -16,7 +16,14 @@ import {
 } from './results/send.js';
 import { enqueueShepherdBotTriggerForJob } from './shepherd_bot/triggers.js';
 import { getBinaryRealPath, getBuildSha, getBuildTime } from './build_info.js';
-import { consumeLaunchedProjectRepositoryId } from './session_environment.js';
+import {
+  consumeLaunchedProjectRepositoryId,
+  consumeLaunchRequestId,
+  TIM_LINKED_PR_NUMBER_ENV,
+  TIM_LINKED_PR_TITLE_ENV,
+  TIM_LINKED_PR_URL_ENV,
+  TIM_SESSION_RETURN_TO_ENV,
+} from './session_environment.js';
 
 export const DEFAULT_HEADLESS_URL = 'ws://localhost:8123/tim-agent';
 
@@ -27,10 +34,12 @@ export const DEFAULT_HEADLESS_URL = 'ws://localhost:8123/tim-agent';
  * finishes — closing the slow-start race where the 30 s launch lock expires
  * before the command calls `updateHeadlessSessionInfo`.
  */
-export const TIM_LINKED_PR_URL_ENV = 'TIM_LINKED_PR_URL';
-export const TIM_LINKED_PR_NUMBER_ENV = 'TIM_LINKED_PR_NUMBER';
-export const TIM_LINKED_PR_TITLE_ENV = 'TIM_LINKED_PR_TITLE';
-export const TIM_SESSION_RETURN_TO_ENV = 'TIM_SESSION_RETURN_TO';
+export {
+  TIM_LINKED_PR_NUMBER_ENV,
+  TIM_LINKED_PR_TITLE_ENV,
+  TIM_LINKED_PR_URL_ENV,
+  TIM_SESSION_RETURN_TO_ENV,
+};
 const warnedInvalidHeadlessUrls = new Set<string>();
 const jobIdsByAdapter = new WeakMap<HeadlessAdapter, number>();
 
@@ -50,6 +59,7 @@ export type HeadlessCommand =
   | 'review'
   | 'review-guide'
   | 'review-guide-comment'
+  | 'draft-review'
   | 'upload-artifacts'
   | 'run-prompt'
   | 'generate'
@@ -146,6 +156,7 @@ export async function buildHeadlessSessionInfo(
   // This value belongs only to the launched chat. Consume it before child tim processes inherit
   // the environment, so a later command in another directory cannot claim the same project.
   const launchedProjectRepositoryId = consumeLaunchedProjectRepositoryId();
+  const launchRequestId = consumeLaunchRequestId();
 
   let workspacePath: string | undefined;
   let gitRemote: string | undefined;
@@ -174,6 +185,7 @@ export async function buildHeadlessSessionInfo(
   return {
     command,
     interactive,
+    launchRequestId,
     hidePlanDetails: process.env.TIM_HIDE_PLAN_DETAILS === '1' || undefined,
     planId: plan?.id,
     planUuid: plan?.uuid,
@@ -258,6 +270,7 @@ async function recordJobStartFromSession(
       buildTime: sessionInfo.buildTime ?? null,
       binaryPath: sessionInfo.binaryPath ?? null,
       pid: process.pid,
+      launchRequestId: sessionInfo.launchRequestId ?? null,
     });
     void sendResultsInBackground(db);
     return jobId;

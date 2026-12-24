@@ -9,7 +9,7 @@ import {
   type ChatLaunchDeps,
   type HostDirectoryList,
 } from '#lib/server/chat_launch.js';
-import { listChatLaunchHosts } from '#lib/server/chat_launch_hosts.js';
+import { listLaunchHosts } from '#lib/server/chat_launch_hosts.js';
 import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
@@ -34,11 +34,7 @@ export const getChatLaunchOptions = query(
   z.object({ projectId: z.number().int().positive().optional() }),
   async ({ projectId }) => {
     const { db, hub } = await launchDeps();
-    const hostOptions = listChatLaunchHosts(
-      db,
-      (hostId) => hub?.isOnline(hostId) ?? false,
-      projectId
-    );
+    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId);
     const [chatExecutorOptions, chatPrompts] = await Promise.all([
       loadChatExecutorOptionsForProject(db, projectId ?? 'all'),
       loadChatPromptsForProject(db, projectId ?? 'all'),

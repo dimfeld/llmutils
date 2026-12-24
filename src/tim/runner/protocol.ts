@@ -14,6 +14,25 @@ import type { HeadlessServerMessage } from '../../logging/headless_protocol.js';
  */
 export const RUNNER_PROTOCOL_VERSION = 1;
 
+/** The runner can start the `plan-action` and `pr-action` launch specs. */
+export const LAUNCH_ACTIONS_CAPABILITY = 'launch-actions';
+
+/** The runner answers `get_action_config`. */
+export const ACTION_CONFIG_CAPABILITY = 'action-config';
+
+/**
+ * The runner can run `tim pr draft-review`, and it can read the `execution` field of a draft
+ * preparation answer.
+ */
+export const DRAFT_REVIEW_CAPABILITY = 'draft-review';
+
+/** The capabilities that this version sends in `hello`. */
+export const RUNNER_CAPABILITIES: readonly string[] = [
+  LAUNCH_ACTIONS_CAPABILITY,
+  ACTION_CONFIG_CAPABILITY,
+  DRAFT_REVIEW_CAPABILITY,
+];
+
 /** The WebSocket path on the server for runner connections. */
 export const RUNNER_PATH = '/tim-runner';
 
@@ -95,6 +114,16 @@ export const runnerReportWorkspaceSchema = z.object({
   workspaceType: z.number().int(),
   locked: z.boolean(),
   disabled: z.boolean(),
+  /** The plan that works in a locked workspace. Absent without a lock, or in an older runner. */
+  activePlan: z
+    .object({
+      planUuid: z.string(),
+      planId: z.number().int(),
+      /** The command that holds the lock, and when it got the lock. */
+      command: z.string(),
+      since: z.string(),
+    })
+    .optional(),
 });
 export type RunnerReportWorkspace = z.infer<typeof runnerReportWorkspaceSchema>;
 
@@ -114,6 +143,8 @@ export const helloMessageSchema = z.object({
   name: z.string(),
   platform: z.string(),
   version: z.string(),
+  /** What this runner can do beyond protocol version 1. Absent in an older runner. */
+  capabilities: z.array(z.string()).optional(),
 });
 
 export const pingMessageSchema = z.object({
@@ -383,6 +414,25 @@ export const scheduledTaskResultCommandMessageSchema = z.object({
   taskName: z.string(),
 });
 
+/** The answer to `get_action_config`. The receiver validates `config` with its strict schema. */
+export const actionConfigMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('action_config'),
+  requestId: z.string().min(1),
+  ok: z.boolean(),
+  config: z.unknown().optional(),
+  error: z.string().optional(),
+});
+
+/** Asks for the public action settings of a project directory on the runner host. */
+export const getActionConfigMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('get_action_config'),
+  requestId: z.string().min(1),
+  repositoryId: z.string().min(1),
+  target: z.object({ path: z.string().min(1), projectKind: z.enum(['repository', 'directory']) }),
+});
+
 export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -399,6 +449,7 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   scheduledTaskHeartbeatMessageSchema,
   scheduledTaskResultMessageSchema,
   scheduledTaskResultCommandDoneMessageSchema,
+  actionConfigMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -414,6 +465,7 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   cloneRepositoryMessageSchema,
   scheduledTaskResultAckMessageSchema,
   scheduledTaskResultCommandMessageSchema,
+  getActionConfigMessageSchema,
 ]);
 
 /**
@@ -436,6 +488,8 @@ export const RELAYED_SESSION_COMMAND_TYPES: ReadonlySet<string> = new Set<
   'session_tool_response',
 ]);
 
+export type ActionConfigMessage = z.infer<typeof actionConfigMessageSchema>;
+export type GetActionConfigMessage = z.infer<typeof getActionConfigMessageSchema>;
 export type HelloMessage = z.infer<typeof helloMessageSchema>;
 export type PingMessage = z.infer<typeof pingMessageSchema>;
 export type ReportMessage = z.infer<typeof reportMessageSchema>;

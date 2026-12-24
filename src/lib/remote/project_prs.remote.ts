@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { getHost } from '$tim/db/host.js';
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
@@ -122,6 +123,8 @@ export interface PrDraftPreparationSummary {
   state: Exclude<PrDraftPreparationState, 'ended'>;
   error: string | null;
   openDecisionCount: number;
+  /** Why the preparation waits, or the runner host on which its step runs. */
+  note: string | null;
 }
 
 /** PRs that merged recently, most recently merged first. */
@@ -254,7 +257,15 @@ function toDraftPreparationSummary(
     state: row.state,
     error: row.error,
     openDecisionCount: listOpenPrDecisions(db, status.pr_url).length,
+    note: describeDraftPreparationStep(db, row),
   };
+}
+
+function describeDraftPreparationStep(db: Database, row: PrDraftPreparationRow): string | null {
+  if (row.state === 'prepared' || row.state === 'failed') return null;
+  if (row.wait_reason) return row.wait_reason;
+  const host = row.step_host_id ? getHost(db, row.step_host_id) : null;
+  return host?.kind === 'runner' ? `Runs on host ${host.name}` : null;
 }
 
 /**

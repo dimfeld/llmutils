@@ -331,8 +331,8 @@ describe('project_prs remote functions', () => {
       new Map(authored.map((pr) => [pr.status.pr_number, pr.draftPreparation])).entries().toArray()
     ).toEqual(
       expect.arrayContaining([
-        [1, { state: 'prepared', error: null, openDecisionCount: 1 }],
-        [2, { state: 'failed', error: 'No review', openDecisionCount: 0 }],
+        [1, { state: 'prepared', error: null, note: null, openDecisionCount: 1 }],
+        [2, { state: 'failed', error: 'No review', note: null, openDecisionCount: 0 }],
         [3, null],
         [4, null],
         [5, null],

@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
-import { createRunnerHost, ensureServerHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 
@@ -82,7 +81,6 @@ describe('projects/[projectId]/settings/+page.server', () => {
         },
       },
       hostPolicy: { mode: 'any' },
-      autoRunServerOnlyHostName: null,
     });
   });
 
@@ -90,26 +88,5 @@ describe('projects/[projectId]/settings/+page.server', () => {
     setProjectSetting(currentDb, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
     const result = await load({ params: { projectId: String(projectId) } } as never);
     expect(result).toMatchObject({ hostPolicy: { mode: 'required', hostId: 'laptop' } });
-  });
-
-  test('gives the policy host that stops automatic execution on the server', async () => {
-    ensureServerHost(currentDb, {
-      hostId: 'server-node',
-      name: 'main',
-      platform: 'linux',
-      version: 'test',
-    });
-    createRunnerHost(currentDb, { hostId: 'laptop', name: 'My laptop' });
-    for (const [policy, name] of [
-      [{ mode: 'any' }, null],
-      [{ mode: 'required', hostId: 'server-node' }, null],
-      [{ mode: 'default', hostId: 'laptop' }, 'My laptop'],
-      [{ mode: 'required', hostId: 'laptop' }, 'My laptop'],
-      [{ mode: 'required', hostId: 'removed-host' }, 'removed-host'],
-    ] as const) {
-      setProjectSetting(currentDb, projectId, 'hostPolicy', policy);
-      const result = await load({ params: { projectId: String(projectId) } } as never);
-      expect(result).toMatchObject({ autoRunServerOnlyHostName: name });
-    }
   });
 });

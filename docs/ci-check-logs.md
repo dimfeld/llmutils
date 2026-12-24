@@ -279,11 +279,10 @@ _effective_ one from `withRequiredCheckRollupState()`, so a failing optional che
 the button. The server re-checks the same rule with `isCiFixEligibleForUsername()`
 (`src/lib/server/ci_fix_eligibility.ts`) and returns HTTP 400 when it does not hold.
 
-Duplicate launches are blocked at three layers: the client hides or disables the button while a
-session is active, the remote command checks `SessionManager.hasActiveSessionForPr` /
-`hasActiveSessionForPlan`, and the launch lock (`src/lib/server/launch_lock.ts`) covers the gap
-before the spawned session registers. See `docs/web-interface.md` for the component and remote
-function details.
+The fix can start on the server or on a runner host. The client hides or disables the button while a
+session is active, and the shared launch path blocks a second launch for the PR and its linked plans
+on all hosts. See [Launch ID and reservations](runner.md#launch-id-and-reservations), and
+`docs/web-interface.md` for the component and remote function details.
 
 ## Tests
 

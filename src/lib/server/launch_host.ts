@@ -193,23 +193,44 @@ export interface ServerLaunchSkipLogger {
   check(projectId: number): string | null;
 }
 
-/**
- * For background runners, which check the same projects on each tick: log a skipped project only
- * once for each reason. When the project can launch again, a later skip is logged again.
- */
-export function createServerLaunchSkipLogger(db: Database, prefix: string): ServerLaunchSkipLogger {
+export interface SkipLogger {
+  /** Log a skipped project, only once for each reason. */
+  skip(projectId: number, reason: string): void;
+  /** The project can launch again, so a later skip is logged again. */
+  clear(projectId: number): void;
+}
+
+/** For background runners, which check the same projects on each tick. */
+export function createSkipLogger(prefix: string): SkipLogger {
   const loggedReasons = new Map<number, string>();
+  return {
+    skip(projectId: number, reason: string): void {
+      if (loggedReasons.get(projectId) === reason) return;
+      loggedReasons.set(projectId, reason);
+      console.info(`${prefix} Skipping project ${projectId}: ${reason}`);
+    },
+    clear(projectId: number): void {
+      loggedReasons.delete(projectId);
+    },
+  };
+}
+
+export interface ServerLaunchSkipLogger {
+  /** Return the server workspace path, or null when the project must be skipped. */
+  check(projectId: number): string | null;
+}
+
+/** {@link createSkipLogger} for the runners that only run on the server. */
+export function createServerLaunchSkipLogger(db: Database, prefix: string): ServerLaunchSkipLogger {
+  const logger = createSkipLogger(prefix);
   return {
     check(projectId: number): string | null {
       const result = resolveServerLaunchCwd(db, projectId);
       if (result.ok) {
-        loggedReasons.delete(projectId);
+        logger.clear(projectId);
         return result.cwd;
       }
-      if (loggedReasons.get(projectId) !== result.reason) {
-        loggedReasons.set(projectId, result.reason);
-        console.info(`${prefix} Skipping project ${projectId}: ${result.reason}`);
-      }
+      logger.skip(projectId, result.reason);
       return null;
     },
   };

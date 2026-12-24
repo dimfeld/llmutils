@@ -1,9 +1,24 @@
 import type { Database } from 'bun:sqlite';
 
+import { getPlanByPlanId } from '../db/plan.js';
 import { listProjects } from '../db/project.js';
-import { listAllWorkspaces } from '../db/workspace.js';
-import { cleanStaleLocks } from '../db/workspace_lock.js';
-import type { RunnerReport } from './protocol.js';
+import { listAllWorkspaces, type WorkspaceRow } from '../db/workspace.js';
+import { cleanStaleLocks, getWorkspaceLock, type WorkspaceLockRow } from '../db/workspace_lock.js';
+import type { RunnerReport, RunnerReportWorkspace } from './protocol.js';
+
+/** The plan of a locked workspace, resolved in the project of the workspace. */
+function findActivePlan(
+  db: Database,
+  workspace: WorkspaceRow,
+  lock: WorkspaceLockRow
+): RunnerReportWorkspace['activePlan'] | null {
+  const planId = Number(workspace.plan_id);
+  if (!workspace.plan_id || !Number.isInteger(planId)) return null;
+  const plan = getPlanByPlanId(db, workspace.project_id, planId);
+  return plan
+    ? { planUuid: plan.uuid, planId, command: lock.command, since: lock.started_at }
+    : null;
+}
 
 /**
  * Builds the report of this host from its local DB: the known projects and their workspaces,
@@ -14,13 +29,6 @@ export function buildRunnerReport(db: Database): RunnerReport {
 
   const projects = listProjects(db);
   const repositoryIds = new Map(projects.map((project) => [project.id, project.repository_id]));
-  const lockedWorkspaceIds = new Set(
-    db
-      .prepare<{ workspace_id: number }, []>('SELECT workspace_id FROM workspace_lock')
-      .all()
-      .map((row) => row.workspace_id)
-  );
-
   return {
     projects: projects.map((project) => ({
       repositoryId: project.repository_id,
@@ -32,6 +40,8 @@ export function buildRunnerReport(db: Database): RunnerReport {
       if (!repositoryId) {
         return [];
       }
+      const lock = getWorkspaceLock(db, workspace.id);
+      const activePlan = lock ? findActivePlan(db, workspace, lock) : null;
       return [
         {
           repositoryId,
@@ -39,8 +49,9 @@ export function buildRunnerReport(db: Database): RunnerReport {
           name: workspace.name,
           branch: workspace.branch,
           workspaceType: workspace.workspace_type,
-          locked: lockedWorkspaceIds.has(workspace.id),
+          locked: lock !== null,
           disabled: workspace.disabled_at !== null,
+          ...(activePlan ? { activePlan } : {}),
         },
       ];
     }),

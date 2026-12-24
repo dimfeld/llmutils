@@ -2708,6 +2708,77 @@ const migrations: Migration[] = [
     // A proof run UUID names the same run on a remote host and on the server.
     up: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_proof_run_run_id_unique ON proof_run(run_id);',
   },
+  {
+    version: 106,
+    // The launch that started a job. It connects a launch to its job across machines.
+    up: `SELECT 1;`,
+    afterUp: (db: Database) => {
+      if (!tableExists(db, 'job') || tableColumns(db, 'job').has('launch_request_id')) return;
+      db.exec('ALTER TABLE job ADD COLUMN launch_request_id TEXT;');
+    },
+  },
+  {
+    version: 107,
+    // Launches on runner hosts that are not finished. They stay reserved after a server restart.
+    up: `
+      CREATE TABLE IF NOT EXISTS launch_reservation (
+        request_id TEXT PRIMARY KEY,
+        host_id TEXT NOT NULL,
+        host_name TEXT,
+        command TEXT NOT NULL,
+        plan_uuids TEXT NOT NULL,
+        pr_urls TEXT NOT NULL,
+        hold_until_session_ends INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `,
+    afterUp: (db: Database) => {
+      if (!tableExists(db, 'job')) return;
+      db.exec('CREATE INDEX IF NOT EXISTS idx_job_launch_request_id ON job(launch_request_id);');
+    },
+  },
+  {
+    version: 108,
+    // Agent runs of the auto-run scheduler that did not end yet.
+    up: `
+      CREATE TABLE IF NOT EXISTS auto_run_launch (
+        request_id TEXT PRIMARY KEY,
+        plan_uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL,
+        host_id TEXT,
+        started_at TEXT NOT NULL,
+        last_evidence_at TEXT NOT NULL,
+        job_uuid TEXT
+      );
+    `,
+  },
+  {
+    version: 109,
+    // Draft preparation on runner hosts: the origin host of a preparation, the launch of its
+    // current step, the host of a review run, and the review result that a runner sends.
+    up: `
+      CREATE TABLE IF NOT EXISTS draft_review_result (
+        launch_request_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL
+      );
+    `,
+    afterUp: (db: Database) => {
+      const columns: Array<[table: string, column: string]> = [
+        ['pr_draft_preparation', 'host_id'],
+        ['pr_draft_preparation', 'step_host_id'],
+        ['pr_draft_preparation', 'launch_request_id'],
+        ['pr_draft_preparation', 'step_confirmed_at'],
+        ['pr_draft_preparation', 'wait_reason'],
+        ['pr_review_guide_run', 'host_id'],
+        ['pr_review_guide_run', 'launch_request_id'],
+      ];
+      for (const [table, column] of columns) {
+        if (tableExists(db, table) && !tableColumns(db, table).has(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT;`);
+        }
+      }
+    },
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

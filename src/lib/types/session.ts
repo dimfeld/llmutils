@@ -173,6 +173,8 @@ export interface HeadlessSessionInfo {
   buildTime?: string;
   binaryPath?: string;
   customTitle?: string;
+  /** The ID of the launch that started the process. */
+  launchRequestId?: string;
 }
 
 export interface SessionPlanTask {

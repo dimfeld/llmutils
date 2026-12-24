@@ -21,7 +21,12 @@ import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { getServerContext } from './init.js';
 import { createPlansFromIssue, fetchIssueForImport } from './issue_import.js';
 import { serverLaunchCwdOrThrow } from './launch_host.js';
-import { clearLaunchLock, isPlanLaunching, setLaunchLock } from './launch_lock.js';
+import {
+  isPlanLaunching,
+  refreshLaunchLocks,
+  reserveLaunch,
+  runReservedLaunch,
+} from './launch_lock.js';
 import {
   spawnAgentProcess,
   spawnGenerateProcess,
@@ -259,16 +264,20 @@ export async function runBoardflowDelegationAction(
 
     const cwd = serverLaunchCwdOrThrow(db, projectId);
 
-    setLaunchLock(planUuid);
-    let spawned: SpawnProcessResult;
-    try {
-      spawned = await deps.spawn(step, plan.plan_id, cwd);
-    } catch (error) {
-      clearLaunchLock(planUuid);
-      throw error;
+    await refreshLaunchLocks(db, { planUuids: [planUuid] });
+    const reservation = reserveLaunch(db, {
+      command: step,
+      planUuids: [planUuid],
+      sessionManager: deps.sessionManager ?? null,
+    });
+    if (!reservation.ok) {
+      return { result: 'already_running', planUuid };
     }
+    const spawned: SpawnProcessResult = await runReservedLaunch(
+      reservation.reservation.requestId,
+      () => deps.spawn(step, plan.plan_id, cwd)
+    );
     if (!spawned.success) {
-      clearLaunchLock(planUuid);
       throw new Error(`could not start tim ${step}: ${spawned.error}`);
     }
     return { result: step === 'agent' ? 'agent_started' : 'generate_started', planUuid };
