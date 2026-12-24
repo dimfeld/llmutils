@@ -5,16 +5,9 @@ import * as z from 'zod';
 
 import { getServerContext } from '#lib/server/init.js';
 import { LaunchHostError } from '#lib/server/launch_host.js';
+import { applyProposal } from '#lib/server/scheduled_task_proposals.js';
 import {
-  applyProposal,
-  dismissProposal,
-  editProposal,
-  getCurrentPayload,
-  markRunRead,
-  ProposalInputError,
-  ProposalNotPendingError,
-} from '#lib/server/scheduled_task_proposals.js';
-import {
+  getStartRefusal,
   startResultCommandManually,
   startScheduledTaskManually,
 } from '#lib/server/scheduled_tasks.js';
@@ -51,6 +44,14 @@ import {
   loadBoardflowLists,
   type BoardflowLists,
 } from '$tim/scheduled_tasks/boardflow.js';
+import {
+  dismissProposal,
+  editProposal,
+  getCurrentPayload,
+  markRunRead,
+  ProposalInputError,
+  ProposalNotPendingError,
+} from '$tim/scheduled_tasks/proposal_decisions.js';
 import type { ProposalPayload, ProposalType } from '$tim/scheduled_tasks/proposals.js';
 import { getNextRunTimes, ScheduleError } from '$tim/scheduled_tasks/schedule.js';
 import {
@@ -419,14 +420,8 @@ export const runScheduledTask = command(
     } catch (err) {
       error(500, err instanceof Error ? err.message : String(err));
     }
-    if (result.status === 'run_active') {
-      error(409, 'A scheduled task is running in this project. Try again after the run ends.');
-    }
-    if (result.status === 'no_primary_workspace') {
-      error(409, 'This project has no primary workspace, so it cannot run scheduled tasks.');
-    }
-    if (result.status === 'host_unavailable') {
-      error(409, result.message);
+    if (result.status !== 'started') {
+      error(409, getStartRefusal(result));
     }
     return { runId: result.runId };
   }

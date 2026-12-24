@@ -158,7 +158,6 @@ describe('the command lists', () => {
       'host add',
       'triage-bot prompt',
       'correct list',
-      'scheduled-task run',
       'slack digest update',
     ]) {
       expect(runsOnlyOnServer(name), name).toBe(true);

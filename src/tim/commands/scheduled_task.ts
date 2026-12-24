@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 
 import { promptConfirm } from '../../common/input.js';
@@ -6,26 +5,15 @@ import { writeStdout } from '../../logging.js';
 import { getDatabase } from '../db/database.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { generateScheduledTaskTitle } from '../title_generation.js';
-import {
-  countUndecidedScheduledTaskProposals,
-  getScheduledTask,
-  listScheduledTaskRuns,
-  listScheduledTasks,
-  type ScheduledTaskRow,
-} from '../db/scheduled_task.js';
+import type { ScheduledTaskRow } from '../db/scheduled_task.js';
+import { refuseOnRemoteHost } from '../plan_server/mode.js';
+import type { ApplyProposalChoices } from '../plan_server/scheduled_task_schema.js';
 import type { ScheduledTaskAgentDependencies } from '../scheduled_tasks/agent_run.js';
-import { hasBoardflowCredentials } from '../scheduled_tasks/boardflow.js';
-import {
-  addScheduledTask,
-  changeScheduledTask,
-  removeScheduledTask,
-  setScheduledTaskEnabled,
-  type ScheduledTaskSettings,
-} from '../scheduled_tasks/service.js';
-import { resolveProjectIdOption } from '../utils/project_option.js';
+import { openScheduledTaskBackend } from '../scheduled_tasks/backend.js';
+import type { ScheduledTaskProposalDetail } from '../scheduled_tasks/proposal_decisions.js';
+import { getProposalTitle } from '../scheduled_tasks/proposals.js';
+import type { ScheduledTaskSettings } from '../scheduled_tasks/service.js';
 import { executeScheduledTaskRun, getPreparedRun, startManualRun } from './scheduled_task_run.js';
-
-const SHOWN_RUNS = 10;
 
 export interface ScheduledTaskCommandOptions {
   project?: string;
@@ -62,27 +50,19 @@ export interface ScheduledTaskRunOptions extends ScheduledTaskCommandOptions {
   runId?: string;
 }
 
+export interface ScheduledTaskProposalEditOptions extends ScheduledTaskCommandOptions {
+  payload?: string;
+  payloadFile?: string;
+}
+
+export type ScheduledTaskProposalApplyOptions = ScheduledTaskCommandOptions & ApplyProposalChoices;
+
 function parseId(value: string, name: string): number {
   const id = Number(value);
   if (!Number.isInteger(id) || id <= 0) {
     throw new Error(`Invalid ${name} ID: ${value}`);
   }
   return id;
-}
-
-/** A scheduled task of a different project is not found. `--project` selects that project. */
-async function loadScheduledTask(
-  idArg: string,
-  options: ScheduledTaskCommandOptions
-): Promise<{ db: Database; scheduledTask: ScheduledTaskRow }> {
-  const id = parseId(idArg, 'scheduled task');
-  const db = getDatabase();
-  const projectId = await resolveProjectIdOption(db, options.project);
-  const scheduledTask = getScheduledTask(db, id);
-  if (scheduledTask?.project_id !== projectId) {
-    throw new Error(`Scheduled task ${id} not found in project ${projectId}`);
-  }
-  return { db, scheduledTask: scheduledTask };
 }
 
 /** Read the text of an option that also has a file form. */
@@ -105,10 +85,14 @@ async function readSchema(options: ScheduledTaskSettingsOptions): Promise<unknow
   if (text === undefined) {
     return undefined;
   }
+  return parseJson('The output schema', text);
+}
+
+function parseJson(name: string, text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (err) {
-    throw new Error(`The output schema is not valid JSON: ${(err as Error).message}`);
+    throw new Error(`${name} is not valid JSON: ${(err as Error).message}`);
   }
 }
 
@@ -147,27 +131,21 @@ export async function handleScheduledTaskAddCommand(
   if (prompt === undefined) {
     throw new Error('Use --prompt or --prompt-file to give the prompt');
   }
-  const db = getDatabase();
-  const projectId = await resolveProjectIdOption(db, options.project);
+  const backend = await openScheduledTaskBackend(options.project);
   const name =
     options.name?.trim() ||
     (prompt.trim()
       ? await generateScheduledTaskTitle(prompt, await loadEffectiveConfig())
       : undefined) ||
     'Scheduled task';
-  const scheduledTask = addScheduledTask(
-    db,
-    projectId,
-    {
-      ...settings,
-      prompt,
-      name,
-      cron: options.cron,
-      timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-      enabled: !options.disabled,
-    },
-    { hasBoardflow: await hasBoardflowCredentials(projectId) }
-  );
+  const scheduledTask = await backend.add({
+    ...settings,
+    prompt,
+    name,
+    cron: options.cron,
+    timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    enabled: !options.disabled,
+  });
   writeStdout(
     `Created scheduled task ${scheduledTask.id} (${scheduledTask.timezone}, ${formatNextRun(scheduledTask)}).\n`
   );
@@ -181,10 +159,9 @@ export async function handleScheduledTaskSetCommand(
   if (Object.values(settings).every((value) => value === undefined)) {
     throw new Error('Give at least one setting to change');
   }
-  const { db, scheduledTask } = await loadScheduledTask(idArg, options);
-  const changed = changeScheduledTask(db, scheduledTask.id, settings, {
-    hasBoardflow: await hasBoardflowCredentials(scheduledTask.project_id),
-  });
+  const id = parseId(idArg, 'scheduled task');
+  const backend = await openScheduledTaskBackend(options.project);
+  const changed = await backend.change(id, settings);
   writeStdout(`Changed scheduled task ${changed.id} (${formatNextRun(changed)}).\n`);
 }
 
@@ -193,8 +170,9 @@ export async function handleScheduledTaskEnabledCommand(
   enabled: boolean,
   options: ScheduledTaskCommandOptions
 ): Promise<void> {
-  const { db, scheduledTask } = await loadScheduledTask(idArg, options);
-  const changed = setScheduledTaskEnabled(db, scheduledTask.id, enabled);
+  const id = parseId(idArg, 'scheduled task');
+  const backend = await openScheduledTaskBackend(options.project);
+  const changed = await backend.change(id, { enabled });
   writeStdout(
     enabled
       ? `Enabled scheduled task ${changed.id} (${formatNextRun(changed)}).\n`
@@ -205,8 +183,8 @@ export async function handleScheduledTaskEnabledCommand(
 export async function handleScheduledTaskListCommand(
   options: ScheduledTaskReadOptions
 ): Promise<void> {
-  const db = getDatabase();
-  const scheduledTasks = listScheduledTasks(db, await resolveProjectIdOption(db, options.project));
+  const backend = await openScheduledTaskBackend(options.project);
+  const scheduledTasks = await backend.list();
   if (options.json) {
     writeStdout(`${JSON.stringify(scheduledTasks, null, 2)}\n`);
     return;
@@ -226,8 +204,9 @@ export async function handleScheduledTaskShowCommand(
   idArg: string,
   options: ScheduledTaskReadOptions
 ): Promise<void> {
-  const { db, scheduledTask } = await loadScheduledTask(idArg, options);
-  const runs = listScheduledTaskRuns(db, scheduledTask.id, SHOWN_RUNS);
+  const id = parseId(idArg, 'scheduled task');
+  const backend = await openScheduledTaskBackend(options.project);
+  const { scheduledTask, runs } = await backend.show(id);
   if (options.json) {
     writeStdout(`${JSON.stringify({ ...scheduledTask, runs }, null, 2)}\n`);
     return;
@@ -264,9 +243,10 @@ export async function handleScheduledTaskRemoveCommand(
   idArg: string,
   options: ScheduledTaskCommandOptions & { yes?: boolean }
 ): Promise<void> {
-  const { db, scheduledTask } = await loadScheduledTask(idArg, options);
+  const id = parseId(idArg, 'scheduled task');
+  const backend = await openScheduledTaskBackend(options.project);
+  const { scheduledTask, undecidedProposalCount: count } = await backend.show(id);
   if (!options.yes) {
-    const count = countUndecidedScheduledTaskProposals(db, scheduledTask.id);
     const confirmed = await promptConfirm({
       message: `Delete the scheduled task "${scheduledTask.name}" and all its runs?${
         count > 0 ? ` You did not decide on ${count} of its proposals.` : ''
@@ -278,8 +258,8 @@ export async function handleScheduledTaskRemoveCommand(
       return;
     }
   }
-  removeScheduledTask(db, scheduledTask.id);
-  writeStdout(`Deleted scheduled task ${scheduledTask.id}.\n`);
+  await backend.remove(id);
+  writeStdout(`Deleted scheduled task ${id}.\n`);
 }
 
 /** `dependencies` is replaced in tests. */
@@ -289,16 +269,116 @@ export async function handleScheduledTaskRunCommand(
   globalOpts: { config?: string } = {},
   dependencies?: ScheduledTaskAgentDependencies
 ): Promise<void> {
-  let run;
+  const id = parseId(idArg, 'scheduled task');
   if (options.runId !== undefined) {
-    run = getPreparedRun(
-      getDatabase(),
-      parseId(idArg, 'scheduled task'),
-      parseId(options.runId, 'run')
+    const db = getDatabase();
+    refuseOnRemoteHost(
+      db,
+      '--run-id is only for the web server. A remote host cannot do a prepared run of the server.'
     );
-  } else {
-    const { db, scheduledTask } = await loadScheduledTask(idArg, options);
-    run = startManualRun(db, scheduledTask);
+    const run = getPreparedRun(db, id, parseId(options.runId, 'run'));
+    await executeScheduledTaskRun(run, globalOpts.config, dependencies);
+    return;
   }
-  await executeScheduledTaskRun(run, globalOpts.config, dependencies);
+  const backend = await openScheduledTaskBackend(options.project);
+  const started = await backend.run(id, (db, scheduledTask) =>
+    executeScheduledTaskRun(startManualRun(db, scheduledTask), globalOpts.config, dependencies)
+  );
+  if (started) {
+    const place = started.hostName === null ? 'the server' : started.hostName;
+    writeStdout(
+      `Started run ${started.runId} on ${place}. See the result with \`tim scheduled-task show ${id}\`.\n`
+    );
+  }
+}
+
+function formatProposalTask(proposal: ScheduledTaskProposalDetail): string {
+  return `${proposal.scheduled_task_name} (scheduled task ${proposal.scheduled_task_id}), run ${proposal.run_id}`;
+}
+
+export async function handleScheduledTaskProposalListCommand(
+  options: ScheduledTaskReadOptions
+): Promise<void> {
+  const backend = await openScheduledTaskBackend(options.project);
+  const proposals = await backend.listProposals();
+  if (options.json) {
+    writeStdout(`${JSON.stringify(proposals, null, 2)}\n`);
+    return;
+  }
+  if (proposals.length === 0) {
+    writeStdout('This project has no undecided proposals.\n');
+    return;
+  }
+  for (const proposal of proposals) {
+    const lines = [
+      `${String(proposal.id).padStart(5)}  ${proposal.type}  ${proposal.state}  ${getProposalTitle(proposal.type, proposal.payload)}`,
+      `       ${formatProposalTask(proposal)}`,
+    ];
+    if (proposal.error) lines.push(`       Error: ${proposal.error.split('\n')[0]}`);
+    writeStdout(`${lines.join('\n')}\n`);
+  }
+}
+
+export async function handleScheduledTaskProposalShowCommand(
+  idArg: string,
+  options: ScheduledTaskReadOptions
+): Promise<void> {
+  const id = parseId(idArg, 'proposal');
+  const backend = await openScheduledTaskBackend(options.project);
+  const proposal = await backend.showProposal(id);
+  if (options.json) {
+    writeStdout(`${JSON.stringify(proposal, null, 2)}\n`);
+    return;
+  }
+  const lines = [
+    `${proposal.id}: ${getProposalTitle(proposal.type, proposal.payload)}`,
+    `Type: ${proposal.type}`,
+    `State: ${proposal.state}`,
+    `Scheduled task: ${formatProposalTask(proposal)}`,
+  ];
+  if (proposal.result) lines.push(`Result: ${formatResult(proposal.result)}`);
+  if (proposal.error) lines.push(`Error: ${proposal.error}`);
+  lines.push('Payload:', JSON.stringify(proposal.payload, null, 2));
+  writeStdout(`${lines.join('\n')}\n`);
+}
+
+function formatResult({ label, href }: { label: string; href: string | null }): string {
+  return href ? `${label} (${href})` : label;
+}
+
+export async function handleScheduledTaskProposalEditCommand(
+  idArg: string,
+  options: ScheduledTaskProposalEditOptions
+): Promise<void> {
+  const id = parseId(idArg, 'proposal');
+  const text = await readTextOption('payload', options.payload, options.payloadFile);
+  if (text === undefined) {
+    throw new Error('Use --payload or --payload-file to give the payload');
+  }
+  const payload = parseJson('The payload', text);
+  const backend = await openScheduledTaskBackend(options.project);
+  await backend.editProposal(id, payload);
+  writeStdout(`Changed proposal ${id}.\n`);
+}
+
+export async function handleScheduledTaskProposalApplyCommand(
+  idArg: string,
+  options: ScheduledTaskProposalApplyOptions
+): Promise<void> {
+  const id = parseId(idArg, 'proposal');
+  const { project, executor, model, start } = options;
+  const backend = await openScheduledTaskBackend(project);
+  const proposal = await backend.applyProposal(id, { executor, model, start });
+  writeStdout(`Applied proposal ${id}: ${formatResult(proposal.result!)}.\n`);
+  if (proposal.error) writeStdout(`Problem: ${proposal.error}\n`);
+}
+
+export async function handleScheduledTaskProposalDismissCommand(
+  idArg: string,
+  options: ScheduledTaskCommandOptions
+): Promise<void> {
+  const id = parseId(idArg, 'proposal');
+  const backend = await openScheduledTaskBackend(options.project);
+  await backend.dismissProposal(id);
+  writeStdout(`Dismissed proposal ${id}.\n`);
 }

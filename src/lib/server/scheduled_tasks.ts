@@ -196,6 +196,20 @@ export async function startScheduledTaskManually(
   return startRun(db, scheduledTask, { reason: 'manual' }, { spawn, remote });
 }
 
+/** Why `startScheduledTaskManually()` started no run, as a text for the user. */
+export function getStartRefusal(
+  result: Exclude<StartScheduledTaskResult, { status: 'started' }>
+): string {
+  switch (result.status) {
+    case 'run_active':
+      return 'A scheduled task is running in this project. Try again after the run ends.';
+    case 'no_primary_workspace':
+      return 'This project has no primary workspace, so it cannot run scheduled tasks.';
+    case 'host_unavailable':
+      return result.message;
+  }
+}
+
 /**
  * Start the result command of a completed run for the user, also when it ran before. The command of
  * a run on a runner host runs on that host, and all others run in this process. Returns null when it

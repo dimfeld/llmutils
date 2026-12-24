@@ -60,8 +60,20 @@ import {
   type ReviewIssueResolveRequest,
   type ReviewListRequest,
 } from './api_schema.js';
+import {
+  SCHEDULED_TASK_ACTIONS,
+  type ScheduledTaskAction,
+  type ScheduledTaskRequest,
+  type ScheduledTaskResponse,
+} from './scheduled_task_schema.js';
 
 const UNAVAILABLE_STATUSES = [502, 503, 504];
+
+/**
+ * The time limit of an action that starts a process, also on a runner host. The server permits 120
+ * seconds without traffic for a request of this API.
+ */
+const START_TIMEOUT_MS = 110_000;
 
 /** The error codes of `fetch` when it could not connect, so it did not send the request. */
 const NOT_SENT_ERROR_CODES = ['ECONNREFUSED', 'ConnectionRefused', 'ENOTFOUND'];
@@ -263,6 +275,14 @@ export interface PlanServerClient {
    * not have the file. Throws `ArtifactVerificationError` when the content is not correct.
    */
   downloadArtifact: (artifact: ArtifactFileDownload) => Promise<boolean>;
+  /**
+   * Sends one scheduled task action. An action that changes data gets only one attempt, because a
+   * second attempt can make a second scheduled task, run, chat, or issue.
+   */
+  requestScheduledTask: <A extends ScheduledTaskAction>(
+    action: A,
+    request: ScheduledTaskRequest<A>
+  ) => Promise<ScheduledTaskResponse<A>>;
 }
 
 /** `fetch` errors are the cause of the error that `postRunnerApi()` throws. */
@@ -312,6 +332,14 @@ function describePrWriteFailure(err: unknown, mayHaveBeenSaved: boolean): unknow
   return addWriteResult(err, mayHaveBeenSaved, {
     saved: 'The server may have saved the PR data. Check it before you try again.',
     notSaved: 'The PR data was not saved.',
+  });
+}
+
+function describeScheduledTaskFailure(err: unknown, mayHaveBeenSaved: boolean): unknown {
+  return addWriteResult(err, mayHaveBeenSaved, {
+    saved:
+      'The server possibly did the change. Check with `tim scheduled-task list`, `tim scheduled-task show`, or `tim scheduled-task proposals` before you try again.',
+    notSaved: 'Nothing changed.',
   });
 }
 
@@ -573,6 +601,21 @@ export function createPlanServerClient(
 
   return {
     serverUrl,
+    requestScheduledTask: async <A extends ScheduledTaskAction>(
+      action: A,
+      request: ScheduledTaskRequest<A>
+    ) => {
+      const { kind, response } = SCHEDULED_TASK_ACTIONS[action];
+      const schema = response as unknown as z.ZodType<ScheduledTaskResponse<A>>;
+      const { data } = await post(
+        action,
+        () => request,
+        schema,
+        { timeoutMs: kind === 'start' ? START_TIMEOUT_MS : REQUEST_TIMEOUT_MS },
+        kind === 'read' ? undefined : describeScheduledTaskFailure
+      );
+      return data;
+    },
     getManifest: async (request, requestOptions) =>
       (await post('plan-manifest', () => request, planManifestResponseSchema, requestOptions)).data,
     getSnapshots: async (request, requestOptions) =>

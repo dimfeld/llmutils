@@ -3,13 +3,16 @@ import type { Database } from 'bun:sqlite';
 import {
   createScheduledTask,
   deleteScheduledTask,
+  countUndecidedScheduledTaskProposals,
   getActiveScheduledTaskRun,
   getScheduledTask,
+  listScheduledTaskRuns,
   RESULT_COMMAND_MODES,
   updateScheduledTask,
   type ResultCommandMode,
   type ScheduledTaskInput,
   type ScheduledTaskRow,
+  type ScheduledTaskRunRow,
 } from '../db/scheduled_task.js';
 import { getDeadRunReason } from '../run_liveness.js';
 import {
@@ -58,6 +61,51 @@ export class ScheduledTaskSettingsError extends Error {
     super(message);
     this.name = 'ScheduledTaskSettingsError';
   }
+}
+
+/** The project does not have the scheduled task or the proposal. */
+export class ScheduledTaskNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ScheduledTaskNotFoundError';
+  }
+}
+
+/** A scheduled task of a different project is not found. */
+export function requireProjectScheduledTask(
+  db: Database,
+  projectId: number,
+  scheduledTaskId: number
+): ScheduledTaskRow {
+  const scheduledTask = getScheduledTask(db, scheduledTaskId);
+  if (scheduledTask?.project_id !== projectId) {
+    throw new ScheduledTaskNotFoundError(
+      `Scheduled task ${scheduledTaskId} not found in project ${projectId}`
+    );
+  }
+  return scheduledTask;
+}
+
+const SHOWN_RUNS = 10;
+
+/** A scheduled task with the information that `tim scheduled-task` shows. */
+export interface ScheduledTaskDetail {
+  scheduledTask: ScheduledTaskRow;
+  /** The latest runs. */
+  runs: ScheduledTaskRunRow[];
+  /** A delete would remove these proposals. */
+  undecidedProposalCount: number;
+}
+
+export function getScheduledTaskDetail(
+  db: Database,
+  scheduledTask: ScheduledTaskRow
+): ScheduledTaskDetail {
+  return {
+    scheduledTask,
+    runs: listScheduledTaskRuns(db, scheduledTask.id, SHOWN_RUNS),
+    undecidedProposalCount: countUndecidedScheduledTaskProposals(db, scheduledTask.id),
+  };
 }
 
 /** The user must wait until the run ends. */

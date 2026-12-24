@@ -366,7 +366,6 @@ describe('tim commands on a remote host', () => {
       ['correct list'],
       ['boardflow-inbox prepare', '1'],
       ['boardflow-kb run-pending'],
-      ['scheduled-task add', '--name', 'Tests', '--cron', '@daily', '--prompt', 'Run the tests'],
       ['slack map', 'octocat', 'U1', '--workspace', 'work'],
       ['slack unmap', 'octocat', '--workspace', 'work'],
       ['slack list'],

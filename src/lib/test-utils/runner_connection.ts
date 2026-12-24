@@ -51,6 +51,8 @@ export class RunnerTestServer {
   readonly resultCommandClient: RemoteResultCommandClient;
   /** The host of each change that the runner HTTP API made. */
   readonly apiHostUpdates: string[] = [];
+  /** The project of each inbox change that the runner HTTP API made. */
+  readonly apiInboxUpdates: number[] = [];
   readonly manager: SessionManager;
   private readonly server: ReturnType<typeof startWebSocketServer>;
   private readonly hosts = new Map<string, { token: string; name: string }>();
@@ -94,6 +96,7 @@ export class RunnerTestServer {
               config: { nodeId: 'server-node' } as TimConfig,
               hub: this.hub,
               onHostUpdated: (hostId) => this.apiHostUpdates.push(hostId),
+              onInboxUpdated: (projectId) => this.apiInboxUpdates.push(projectId),
             }),
         }
       );

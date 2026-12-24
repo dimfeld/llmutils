@@ -4,59 +4,32 @@ import * as z from 'zod';
 
 import { BoardflowApiError, type BoardflowApi } from '$common/boardflow/api.js';
 import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
-import { markInboxItemReadByKey, scheduledTaskResultDedupeKey } from '$tim/db/inbox_item.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import {
   applyScheduledTaskProposal,
   claimScheduledTaskProposal,
-  dismissScheduledTaskProposal,
-  editScheduledTaskProposal,
-  getResultCommandState,
   getScheduledTaskProposal,
-  getScheduledTaskRun,
-  listScheduledTaskRunProposals,
   returnScheduledTaskProposal,
   setScheduledTaskProposalRequest,
   type ScheduledTaskProposalResult,
   type ScheduledTaskProposalRow,
-  type ScheduledTaskProposalState,
 } from '$tim/db/scheduled_task.js';
 import { requireBoardflowApi } from '$tim/scheduled_tasks/boardflow.js';
 import {
-  parseProposalPayload,
-  type ProposalPayload,
-  type ProposalType,
-} from '$tim/scheduled_tasks/proposals.js';
+  getCurrentPayload,
+  markRunRead,
+  parseEdit,
+  ProposalInputError,
+  ProposalNotPendingError,
+  requirePending,
+} from '$tim/scheduled_tasks/proposal_decisions.js';
+import { type ProposalPayload, type ProposalType } from '$tim/scheduled_tasks/proposals.js';
 
 import { launchChat } from './chat_launch.js';
 import { serverLaunchCwdOrThrow } from './launch_host.js';
 import { launchAgent, launchGenerate } from './plan_launch.js';
 import { createPlanFromWeb } from './plan_metadata.js';
 import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
-
-/** The payload or the options from the user are not valid. Nothing was changed. */
-export class ProposalInputError extends Error {
-  constructor(
-    message: string,
-    /** The field of the payload that has the problem. */
-    readonly field?: string
-  ) {
-    super(message);
-    this.name = 'ProposalInputError';
-  }
-}
-
-/** Another action has the proposal, or the user decided before. Nothing was changed. */
-export class ProposalNotPendingError extends Error {
-  constructor(state: ScheduledTaskProposalState) {
-    super(
-      state === 'applying'
-        ? 'This proposal is being applied now.'
-        : `This proposal was already ${state}.`
-    );
-    this.name = 'ProposalNotPendingError';
-  }
-}
 
 interface ActionContext<T extends ProposalType, Options> {
   db: Database;
@@ -240,39 +213,6 @@ const PROPOSAL_ACTIONS: { [T in ProposalType]: ProposalAction<T, any> } = {
   }),
 };
 
-/** The payload that the user sees and that an action uses. */
-export function getCurrentPayload(proposal: ScheduledTaskProposalRow): ProposalPayload {
-  return proposal.edited_payload ?? proposal.original_payload;
-}
-
-function requirePending(proposal: ScheduledTaskProposalRow): void {
-  if (proposal.state !== 'pending') {
-    throw new ProposalNotPendingError(proposal.state);
-  }
-}
-
-/** Check the text of the editor. Returns null when it is the same as the text of the agent. */
-function parseEdit(proposal: ScheduledTaskProposalRow, payload: unknown): ProposalPayload | null {
-  const parsed = parseProposalPayload(proposal.type, payload);
-  if (!parsed.ok) {
-    throw new ProposalInputError(parsed.firstError.message, parsed.firstError.field);
-  }
-  const edited = parsed.proposal.payload;
-  return Bun.deepEquals(edited, proposal.original_payload) ? null : edited;
-}
-
-/** Throws when the proposal is not pending, or when the payload is not valid. */
-export function editProposal(
-  db: Database,
-  proposal: ScheduledTaskProposalRow,
-  payload: unknown
-): void {
-  requirePending(proposal);
-  if (!editScheduledTaskProposal(db, proposal.id, parseEdit(proposal, payload))) {
-    requirePending(getScheduledTaskProposal(db, proposal.id) ?? proposal);
-  }
-}
-
 /**
  * Do the action of a proposal with the text of the editor. The claim stores the text in the same
  * step, so that only one action occurs, and it uses this text. When the action fails, the proposal
@@ -320,29 +260,4 @@ export async function applyProposal(
   applyScheduledTaskProposal(db, proposal.id, outcome.result, outcome.error ?? null);
   markRunRead(db, proposal.run_id);
   return getScheduledTaskProposal(db, proposal.id)!;
-}
-
-/** Throws when the proposal is not pending. */
-export function dismissProposal(db: Database, proposal: ScheduledTaskProposalRow): void {
-  if (!dismissScheduledTaskProposal(db, proposal.id)) {
-    requirePending(getScheduledTaskProposal(db, proposal.id) ?? proposal);
-  }
-  markRunRead(db, proposal.run_id);
-}
-
-/**
- * The user handled the notification of a run after the decision on its last proposal. A failure of
- * the result command is different news, so it stays unread.
- */
-export function markRunRead(db: Database, runId: number): void {
-  const run = getScheduledTaskRun(db, runId);
-  if (!run || getResultCommandState(run) === 'failed') {
-    return;
-  }
-  const isDecided = listScheduledTaskRunProposals(db, runId).every(
-    ({ state }) => state === 'applied' || state === 'dismissed'
-  );
-  if (isDecided) {
-    markInboxItemReadByKey(db, scheduledTaskResultDedupeKey(runId));
-  }
 }

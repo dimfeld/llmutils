@@ -15,6 +15,7 @@ import { setProjectSetting } from '../db/project_settings.js';
 import {
   applyScheduledTaskProposal,
   claimScheduledTaskProposal,
+  completeScheduledTaskRun,
   dismissScheduledTaskProposal,
   getActiveScheduledTaskRun,
   getResultCommandState,
@@ -36,6 +37,11 @@ import {
   handleScheduledTaskAddCommand,
   handleScheduledTaskEnabledCommand,
   handleScheduledTaskListCommand,
+  handleScheduledTaskProposalApplyCommand,
+  handleScheduledTaskProposalDismissCommand,
+  handleScheduledTaskProposalEditCommand,
+  handleScheduledTaskProposalListCommand,
+  handleScheduledTaskProposalShowCommand,
   handleScheduledTaskRemoveCommand,
   handleScheduledTaskRunCommand,
   handleScheduledTaskSetCommand,
@@ -238,6 +244,64 @@ describe('tim scheduled-task', () => {
       expect(await remove()).toContain('Deleted');
       expect(listScheduledTasks(getDatabase(), projectId)).toEqual([]);
     });
+  });
+
+  test('shows, edits, and dismisses proposals of the local database', async () => {
+    const db = getDatabase();
+    const { id } = addScheduledTask(db, projectId, {
+      name: 'Daily',
+      prompt: 'Check',
+      cron: '0 9 * * *',
+      timezone: 'UTC',
+    });
+    const empty = await capture(() => handleScheduledTaskProposalListCommand({ project }));
+    expect(empty).toContain('no undecided proposals');
+    startScheduledTaskRun(db, { scheduledTaskId: id, reason: 'manual' });
+    completeScheduledTaskRun(db, 1, {
+      summary: 'x',
+      nothingToReport: false,
+      data: null,
+      proposals: [{ type: 'chat', payload: { title: 'Fix it', prompt: 'Fix the test' } }],
+    });
+    const show = (): Promise<string> =>
+      capture(() => handleScheduledTaskProposalShowCommand('1', { project, json: true }));
+
+    expect(await capture(() => handleScheduledTaskProposalListCommand({ project }))).toBe(
+      '    1  chat  pending  Fix it\n       Daily (scheduled task 1), run 1\n'
+    );
+    await expect(
+      handleScheduledTaskProposalEditCommand('1', { project, payload: '{"title":"x"}' })
+    ).rejects.toThrow('prompt:');
+    await expect(handleScheduledTaskProposalEditCommand('1', { project })).rejects.toThrow(
+      '--payload-file'
+    );
+    const payloadFile = path.join(tempDir, 'payload.json');
+    await fs.writeFile(payloadFile, '{"title":"New","prompt":"Fix all"}');
+    await capture(() => handleScheduledTaskProposalEditCommand('1', { project, payloadFile }));
+    const edited = await show();
+    expect(JSON.parse(edited)).toMatchObject({
+      state: 'pending',
+      payload: { title: 'New', prompt: 'Fix all' },
+      original_payload: { title: 'Fix it' },
+    });
+
+    await expect(handleScheduledTaskProposalApplyCommand('1', { project })).rejects.toThrow(
+      'Only the web server can apply a proposal'
+    );
+    expect(await show()).toBe(edited);
+
+    const other = String(
+      getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' }).id
+    );
+    await expect(
+      handleScheduledTaskProposalDismissCommand('1', { project: other })
+    ).rejects.toThrow(`Proposal 1 not found in project ${other}`);
+    await capture(() => handleScheduledTaskProposalDismissCommand('1', { project }));
+    expect(JSON.parse(await show())).toMatchObject({ state: 'dismissed' });
+    expect(listRecentInboxItems(db, {}).filter((item) => item.read_at === null)).toEqual([]);
+    await expect(handleScheduledTaskProposalDismissCommand('1', { project })).rejects.toThrow(
+      'already dismissed'
+    );
   });
 
   describe('run', () => {

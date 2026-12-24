@@ -63,7 +63,6 @@ export const COMMANDS_ONLY_ON_SERVER = [
   'correct',
   'boardflow-inbox',
   'boardflow-kb',
-  'scheduled-task',
   'slack map',
   'slack unmap',
   'slack list',
@@ -74,8 +73,6 @@ export const COMMANDS_ONLY_ON_SERVER = [
 
 /** Subcommands of `COMMANDS_ONLY_ON_SERVER` that work on a remote host. */
 export const COMMANDS_ALLOWED_ON_REMOTE_HOST = [
-  // `tim runner` starts this. The server stores its result.
-  'scheduled-task agent-run',
   // These use only project settings, which are part of the plan data.
   'slack digest enable',
   'slack digest disable',

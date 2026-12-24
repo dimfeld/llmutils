@@ -2311,6 +2311,58 @@ scheduledTaskCommand
     ).catch(handleCommandError);
   });
 
+const scheduledTaskProposalsCommand = scheduledTaskCommand
+  .command('proposals')
+  .description('Show and decide on the proposals of scheduled tasks');
+
+/** Add a subcommand of `proposals`, with the option that all of them have. */
+function addProposalCommand(name: string, description: string, isDefault = false): Command {
+  return scheduledTaskProposalsCommand
+    .command(name, { isDefault })
+    .description(description)
+    .option('--project <id>', 'Project ID (default: the project of the current repository)');
+}
+
+addProposalCommand('list', 'List the undecided proposals of a project', true)
+  .option('--json', 'Output as structured JSON')
+  .action(async (options) => {
+    const { handleScheduledTaskProposalListCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskProposalListCommand(options).catch(handleCommandError);
+  });
+
+addProposalCommand('show <proposalId>', 'Show one proposal with its current payload')
+  .option('--json', 'Output as structured JSON')
+  .action(async (proposalId, options) => {
+    const { handleScheduledTaskProposalShowCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskProposalShowCommand(proposalId, options).catch(handleCommandError);
+  });
+
+addProposalCommand('edit <proposalId>', 'Replace the payload of a pending proposal')
+  .option('--payload <json>', 'The new payload')
+  .option('--payload-file <path>', 'Read the new payload from a file')
+  .action(async (proposalId, options) => {
+    const { handleScheduledTaskProposalEditCommand } = await import('./commands/scheduled_task.js');
+    await handleScheduledTaskProposalEditCommand(proposalId, options).catch(handleCommandError);
+  });
+
+addProposalCommand('apply <proposalId>', 'Do the action of a proposal (only on a remote host)')
+  .option('--executor <name>', 'For a chat: claude-code (default) or codex-cli')
+  .option('--model <model>', 'For a chat: the model')
+  .option('--start <action>', 'For a plan: none (default), generate, or agent')
+  .action(async (proposalId, options) => {
+    const { handleScheduledTaskProposalApplyCommand } =
+      await import('./commands/scheduled_task.js');
+    await handleScheduledTaskProposalApplyCommand(proposalId, options).catch(handleCommandError);
+  });
+
+addProposalCommand('dismiss <proposalId>', 'Dismiss a pending proposal').action(
+  async (proposalId, options) => {
+    const { handleScheduledTaskProposalDismissCommand } =
+      await import('./commands/scheduled_task.js');
+    await handleScheduledTaskProposalDismissCommand(proposalId, options).catch(handleCommandError);
+  }
+);
+
 // `tim runner` starts this for a run on its host.
 scheduledTaskCommand
   .command('agent-run', { hidden: true })

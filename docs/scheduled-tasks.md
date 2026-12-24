@@ -26,11 +26,11 @@ tim scheduled-task set 3 --cron "0 7 * * 1" --timezone Europe/Berlin
 tim scheduled-task set 3 --no-proposals --result-command "./scripts/report.sh"
 tim scheduled-task disable 3
 tim scheduled-task enable 3
-tim scheduled-task run 3                        # Run it now in this terminal, on the server
+tim scheduled-task run 3                        # Run it now
 tim scheduled-task remove 3                     # Asks first. --yes does not ask
 ```
 
-Run these commands on the server: on a [remote host](runner.md#plan-data-on-a-remote-host), they stop with an error.
+The commands work on the server and on a [remote host](#use-from-a-remote-host).
 
 - The project is the one of the current repository. Use `--project <id>` to select a different one.
 - `list` and `show` have `--json`.
@@ -55,6 +55,30 @@ The CLI and the web interface use the same checks (`src/tim/scheduled_tasks/serv
 When you create a scheduled task, you can leave its name blank. Luna generates a name from the prompt. If generation fails, tim uses the first line of the prompt.
 
 A run has a copy of the settings that it uses. An edit has an effect on the next run, and not on an active run. You cannot delete a scheduled task while one of its runs is active. Deletion also removes its runs, proposals, and inbox items.
+
+### Proposals in the CLI
+
+```bash
+tim scheduled-task proposals                    # The undecided proposals of the project
+tim scheduled-task proposals show 12            # The current payload, with your edits, and the state
+tim scheduled-task proposals edit 12 --payload-file payload.json   # Or --payload <json>
+tim scheduled-task proposals apply 12           # Only on a remote host
+tim scheduled-task proposals dismiss 12
+```
+
+- All these commands have `--project <id>`. `list` and `show` have `--json`.
+- `edit` replaces the complete payload. It has the fields of the [proposal type](#proposals).
+- `apply` uses the stored payload. For a `chat`, `--executor` (default `claude-code`) and `--model` select the agent. For a `plan`, `--start` is `none` (default), `generate`, or `agent`. An option that does not fit the type is an error.
+- On the server, `apply` stops with an error and changes nothing, because only the web server can start the action. Use the **Inbox** page there.
+
+### Use from a remote host
+
+On a [remote host](runner.md#plan-data-on-a-remote-host), the server owns the scheduled tasks. `tim scheduled-task` sends each read and change to the server through the [runner API](runner.md#scheduled-tasks-of-a-remote-host). It does not use the local scheduled task tables.
+
+- The IDs, also `project_id` in `--json` output and the links of applied proposals, are those of the server. `--project <id>` is the project ID on this machine, as for other commands.
+- `--prompt-file`, `--schema-file`, and `--payload-file` are read on the host. The default time zone is that of the host.
+- `run` asks the server to start the run, shows the run ID and the machine of the run, and returns. It does not wait for the end of the run. Use `tim scheduled-task show <id>` to see the result. The run is on the server or on a runner host, as for **Run now**.
+- A change gets one attempt. When the answer is lost, the error says that the server possibly did the change. Check with `list`, `show`, or `proposals` before you try again.
 
 ## Schedule
 
@@ -103,7 +127,7 @@ When the host policy names a [runner host](runner.md), the agent runs on that ho
 - **The transcript** shows in the **Sessions** tab of the project on the server. The run page shows the name of the host.
 - **A lost connection** does not stop the agent. The host keeps the result until the server confirms it. But when the server gets no heartbeat for 3 minutes, the run becomes `interrupted`, and the server ignores a later result.
 - **Run now** shows an error when the host cannot start the run, for example "Host Laptop is offline." Then no run is created.
-- **The CLI.** `tim scheduled-task run` refuses such a project, because only the web server has the connection to the host. Use **Run now** in the web interface.
+- **The CLI.** On the server, `tim scheduled-task run` refuses such a project, because only the web server has the connection to the host. Use **Run now** in the web interface, or run the command on a [remote host](#use-from-a-remote-host), which asks the web server.
 - **The result command** runs on the host too. See [Result commands on a runner host](#result-commands-on-a-runner-host).
 
 See [runner.md](runner.md#scheduled-task-runs) for the messages and the files on the host.
@@ -252,7 +276,7 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 
 ## Limits
 
-- **One server.** A scheduled task is only on the server where you created it. Its agent and its result command run on that server or on the runner host of the [host policy](runner.md#project-locations-and-host-policy).
+- **One server.** A scheduled task is only on the server where you created it, or where a remote host of this server created it. Its agent and its result command run on that server or on the runner host of the [host policy](runner.md#project-locations-and-host-policy).
 - **Active web server.** Scheduled runs start only while the web server is active.
 - **Instructions, not technical blocks.** See [Run](#run).
 - **Background children.** A result command that leaves a child process that keeps its output open counts as `running` until this child ends or the time limit passes. tim does not stop a process that left the process group, for example with `setsid`.
@@ -265,10 +289,13 @@ The tables `scheduled_task`, `scheduled_task_run`, and `scheduled_task_proposal`
 - `src/tim/scheduled_tasks/`: schedule, checks, prompt, result contract, proposal types, result command, notices
 - `src/tim/scheduled_tasks/agent_input.ts`, `agent_run.ts`: the agent part of a run, for the server and for a runner host
 - `src/tim/commands/scheduled_task.ts`, `scheduled_task_run.ts`: the CLI and the run
+- `src/tim/scheduled_tasks/backend.ts`: the local database or the server, for the CLI
+- `src/tim/scheduled_tasks/proposal_decisions.ts`: read, edit, and dismiss a proposal
+- `src/tim/plan_server/scheduled_task_schema.ts`, `src/lib/server/runner_scheduled_task_api.ts`: the runner API actions for a remote host
 - `src/lib/server/scheduled_tasks.ts`: the runner in the web server
 - `src/lib/server/scheduled_task_remote_runs.ts`: the heartbeats and the results from runner hosts
 - `src/lib/server/scheduled_task_remote_command.ts`, `remote_result_command.ts`: the result commands of runs on runner hosts
 - `src/tim/runner/scheduled_task_runs.ts`, `result_command_handler.ts`: the runs and the result commands on a runner host
-- `src/lib/server/scheduled_task_proposals.ts`: edit, apply, and dismiss
+- `src/lib/server/scheduled_task_proposals.ts`: apply
 - `src/lib/remote/scheduled_tasks.remote.ts`: the functions for the browser
 - `src/lib/components/ScheduledTask*.svelte`, `src/routes/projects/[projectId]/scheduled/`: the tab, the run page, and the inbox section

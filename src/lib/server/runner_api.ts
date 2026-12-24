@@ -35,6 +35,7 @@ import {
   RUNNER_ARTIFACT_PATH_PREFIX,
   type PlanWriteError,
 } from '$tim/plan_server/api_schema.js';
+import { SCHEDULED_TASK_ACTIONS } from '$tim/plan_server/scheduled_task_schema.js';
 import { ProjectCreateRefusedError, validateProjectName } from '$tim/projects/create_project.js';
 import type { HostPolicy } from '$tim/projects/host_policy.js';
 import { resolveProjectReference } from '$tim/projects/project_management.js';
@@ -80,6 +81,19 @@ import {
   writeResult,
 } from './runner_result_api.js';
 import { getPrState, writePlanPrLinks, writePrFixItems } from './runner_pr_api.js';
+import {
+  addServerScheduledTask,
+  applyServerProposal,
+  dismissServerProposal,
+  editServerProposal,
+  listServerProposals,
+  listServerScheduledTasks,
+  removeServerScheduledTask,
+  runServerScheduledTask,
+  setServerScheduledTask,
+  showServerProposal,
+  showServerScheduledTask,
+} from './runner_scheduled_task_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -89,6 +103,8 @@ export interface RunnerApiDeps {
   onHostUpdated?: (hostId: string) => void;
   /** Called after server-owned PR links or fix items change. */
   onPrsUpdated?: (prUrls: string[]) => void;
+  /** Called after a change of scheduled tasks or proposals that open inbox pages show. */
+  onInboxUpdated?: (projectId: number) => void;
 }
 
 export interface RunnerApiContext extends RunnerApiDeps {
@@ -154,6 +170,74 @@ const actions = new Map<string, RunnerApiAction>([
   [
     'draft-preparation',
     definePlanAction(draftPreparationRequestSchema, requestRemoteDraftPreparation),
+  ],
+  [
+    'scheduled-task-list',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-list'].request,
+      listServerScheduledTasks
+    ),
+  ],
+  [
+    'scheduled-task-show',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-show'].request,
+      showServerScheduledTask
+    ),
+  ],
+  [
+    'scheduled-task-add',
+    definePlanAction(SCHEDULED_TASK_ACTIONS['scheduled-task-add'].request, addServerScheduledTask),
+  ],
+  [
+    'scheduled-task-set',
+    definePlanAction(SCHEDULED_TASK_ACTIONS['scheduled-task-set'].request, setServerScheduledTask),
+  ],
+  [
+    'scheduled-task-remove',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-remove'].request,
+      removeServerScheduledTask
+    ),
+  ],
+  [
+    'scheduled-task-run',
+    definePlanAction(SCHEDULED_TASK_ACTIONS['scheduled-task-run'].request, runServerScheduledTask),
+  ],
+  [
+    'scheduled-task-proposal-list',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-proposal-list'].request,
+      listServerProposals
+    ),
+  ],
+  [
+    'scheduled-task-proposal-show',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-proposal-show'].request,
+      showServerProposal
+    ),
+  ],
+  [
+    'scheduled-task-proposal-edit',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-proposal-edit'].request,
+      editServerProposal
+    ),
+  ],
+  [
+    'scheduled-task-proposal-apply',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-proposal-apply'].request,
+      applyServerProposal
+    ),
+  ],
+  [
+    'scheduled-task-proposal-dismiss',
+    definePlanAction(
+      SCHEDULED_TASK_ACTIONS['scheduled-task-proposal-dismiss'].request,
+      dismissServerProposal
+    ),
   ],
 ]);
 

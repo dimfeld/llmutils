@@ -194,7 +194,13 @@ tim scheduled-task run 3       # Run it now
 tim scheduled-task disable 3
 ```
 
-Run these commands on the server: on a [remote host](docs/runner.md#plan-data-on-a-remote-host), they stop with an error.
+These commands work on the server and on a [remote host](docs/scheduled-tasks.md#use-from-a-remote-host), where the server keeps all the data. There, `run` asks the server to start the run and returns at once. You can also decide on proposals in the CLI:
+
+```bash
+tim scheduled-task proposals           # The undecided proposals
+tim scheduled-task proposals show 12
+tim scheduled-task proposals apply 12  # Only on a remote host; on the server, use the inbox
+```
 
 - **Scheduled tab.** The **Scheduled** tab of a project has the same settings as the CLI, the run history, and a **Run now** button.
 - **Inbox.** A run makes an inbox item and runs the `notifications` command when there is something to report, or when the run fails.
@@ -704,7 +710,7 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 - The jobs of commands on the laptop also show on the **Activity** tab of the server, with the name of the host. When the laptop is offline, a running job stays "Running" with a note. When the server is not available at the end of a command, tim shows a warning, saves the result on the laptop, and sends it later. When a command is killed, `tim runner` reports its job as failed.
 - Proof commands on the laptop get the newest proof run and manual checks from the server before they use them. This includes failures accepted in the web interface. If the server is not available, tim warns and uses the local proof data.
 - `tim runner refresh --full` gets all plans again. Normally, this is not necessary.
-- Commands that use data of the server only, such as `tim host`, `tim correct`, and `tim scheduled-task`, stop with an error on the laptop. Run them on the server.
+- Commands that use data of the server only, such as `tim host` and `tim correct`, stop with an error on the laptop. Run them on the server.
 
 See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
 

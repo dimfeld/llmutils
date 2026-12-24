@@ -546,6 +546,7 @@ export const init: ServerInit = async () => {
               onHostUpdated: (hostId) => getSessionManager().emitHostUpdated(hostId),
               onPrsUpdated: (prUrls) =>
                 getSessionManager().emitPrUpdate(prUrls, getProjectIdsForPrUrls(db, prUrls)),
+              onInboxUpdated: (projectId) => getSessionManager().emitInboxUpdate([projectId]),
             });
         },
       });
