@@ -525,13 +525,16 @@ describe('managed machine registry in a database file', () => {
     recordHostConnected(db, 'laptop', { platform: 'linux', version: 'v1', protocolVersion: 1 });
     const before = getHost(db, 'laptop');
     // Migration 110 only adds tables, so this is the version 109 shape.
+    db.run('DROP TABLE agent_message');
+    db.run('DROP TABLE agent_conversation');
+    db.run('DROP TABLE agent_identity');
     db.run('DROP TABLE managed_launch');
     db.run('DROP TABLE managed_machine');
     db.run('UPDATE schema_version SET version = 109');
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 112 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 113 });
     expect(getHost(db, 'laptop')).toEqual(before);
     expect(addMachine().phase).toBe('creating');
   });

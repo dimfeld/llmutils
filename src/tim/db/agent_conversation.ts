@@ -1,0 +1,262 @@
+import type { Database } from 'bun:sqlite';
+
+import type { TimExecutorType } from '../../common/process.js';
+import { SQL_NOW_ISO_UTC } from './sql_utils.js';
+
+/**
+ * Long-lived agent conversations of the server. These rows are the permanent record of what the user
+ * saw. A provider thread or a tim session can be lost or replaced, and the history stays.
+ */
+
+export const AGENT_CONVERSATION_PROVIDERS = [
+  'codex',
+  'claude',
+] as const satisfies readonly TimExecutorType[];
+export type AgentConversationProvider = (typeof AGENT_CONVERSATION_PROVIDERS)[number];
+
+export const AGENT_MESSAGE_SOURCES = ['user', 'agent', 'delegated', 'event', 'approval'] as const;
+export type AgentMessageSource = (typeof AGENT_MESSAGE_SOURCES)[number];
+
+export interface AgentIdentityRow {
+  id: string;
+  scope: 'global' | 'project';
+  /** Null only for the global agent. */
+  project_uuid: string | null;
+  created_at: string;
+}
+
+export interface AgentConversationRow {
+  id: string;
+  agent_id: string;
+  /** `task` is reserved. No function creates it. */
+  kind: 'main' | 'task';
+  title: string;
+  provider: AgentConversationProvider;
+  model: string | null;
+  working_directory: string;
+  /** The thread or session ID of the provider. Null until the provider starts. */
+  native_id: string | null;
+  /** The `projectChatId` of the current tim session. */
+  chat_id: string | null;
+  bound_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentMessageRow {
+  conversation_id: string;
+  /** The order of the messages in the conversation, from 1. */
+  seq: number;
+  source: AgentMessageSource;
+  /** The ID of the session, agent, or event that sent the message. */
+  source_ref: string | null;
+  content: string;
+  created_at: string;
+}
+
+export interface MainConversationDefaults {
+  title: string;
+  provider: AgentConversationProvider;
+  model: string | null;
+  workingDirectory: string;
+}
+
+export interface AppendAgentMessageInput {
+  source: AgentMessageSource;
+  sourceRef?: string;
+  content: string;
+}
+
+export function getOrCreateGlobalAgent(db: Database): AgentIdentityRow {
+  return db
+    .transaction((): AgentIdentityRow => {
+      const select = db.prepare<AgentIdentityRow, []>(
+        "SELECT * FROM agent_identity WHERE scope = 'global'"
+      );
+      const existing = select.get();
+      if (existing) return existing;
+      db.prepare("INSERT INTO agent_identity (id, scope) VALUES (?, 'global')").run(
+        crypto.randomUUID()
+      );
+      return select.get()!;
+    })
+    .immediate();
+}
+
+export function getOrCreateProjectAgent(db: Database, projectUuid: string): AgentIdentityRow {
+  return db
+    .transaction((): AgentIdentityRow => {
+      const select = db.prepare<AgentIdentityRow, [string]>(
+        'SELECT * FROM agent_identity WHERE project_uuid = ?'
+      );
+      const existing = select.get(projectUuid);
+      if (existing) return existing;
+      if (!db.prepare('SELECT 1 FROM project WHERE uuid = ?').get(projectUuid)) {
+        throw new Error(`Unknown project: ${projectUuid}`);
+      }
+      db.prepare(
+        "INSERT INTO agent_identity (id, scope, project_uuid) VALUES (?, 'project', ?)"
+      ).run(crypto.randomUUID(), projectUuid);
+      return select.get(projectUuid)!;
+    })
+    .immediate();
+}
+
+/**
+ * The main conversation of an agent. The defaults apply only when the conversation is created, so an
+ * existing conversation keeps its provider, model, directory, and title.
+ */
+export function getOrCreateMainConversation(
+  db: Database,
+  agentId: string,
+  defaults: MainConversationDefaults
+): AgentConversationRow {
+  return db
+    .transaction((): AgentConversationRow => {
+      const select = db.prepare<AgentConversationRow, [string]>(
+        "SELECT * FROM agent_conversation WHERE agent_id = ? AND kind = 'main'"
+      );
+      const existing = select.get(agentId);
+      if (existing) return existing;
+      if (!AGENT_CONVERSATION_PROVIDERS.includes(defaults.provider)) {
+        throw new Error(`Invalid agent conversation provider: ${String(defaults.provider)}`);
+      }
+      db.prepare(
+        `INSERT INTO agent_conversation
+           (id, agent_id, kind, title, provider, model, working_directory)
+         VALUES (?, ?, 'main', ?, ?, ?, ?)`
+      ).run(
+        crypto.randomUUID(),
+        agentId,
+        defaults.title,
+        defaults.provider,
+        defaults.model,
+        defaults.workingDirectory
+      );
+      return select.get(agentId)!;
+    })
+    .immediate();
+}
+
+export function getAgentConversation(
+  db: Database,
+  conversationId: string
+): AgentConversationRow | null {
+  return db
+    .prepare<AgentConversationRow, [string]>('SELECT * FROM agent_conversation WHERE id = ?')
+    .get(conversationId);
+}
+
+export function getAgentConversationByChatId(
+  db: Database,
+  chatId: string
+): AgentConversationRow | null {
+  return db
+    .prepare<AgentConversationRow, [string]>('SELECT * FROM agent_conversation WHERE chat_id = ?')
+    .get(chatId);
+}
+
+/** The conversation, only when it belongs to the agent. */
+function requireOwnConversation(
+  db: Database,
+  agentId: string,
+  conversationId: string
+): AgentConversationRow {
+  const conversation = getAgentConversation(db, conversationId);
+  if (!conversation || conversation.agent_id !== agentId) {
+    throw new Error(`Agent ${agentId} has no conversation ${conversationId}`);
+  }
+  return conversation;
+}
+
+/**
+ * Store the thread or session ID of the provider. The ID cannot change, so that a lost provider
+ * thread does not replace the record of the conversation.
+ */
+export function recordAgentConversationNativeId(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  nativeId: string
+): void {
+  db.transaction(() => {
+    const conversation = requireOwnConversation(db, agentId, conversationId);
+    if (conversation.native_id === nativeId) return;
+    if (conversation.native_id !== null) {
+      throw new Error(
+        `Conversation ${conversationId} already has the native ID ${conversation.native_id}, ` +
+          `so it cannot use ${nativeId}`
+      );
+    }
+    db.prepare(
+      `UPDATE agent_conversation SET native_id = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
+    ).run(nativeId, conversationId);
+  }).immediate();
+}
+
+/** Bind the conversation to a tim session, or clear the binding with null. */
+export function setAgentConversationChat(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  chatId: string | null
+): void {
+  db.transaction(() => {
+    requireOwnConversation(db, agentId, conversationId);
+    const bound = chatId === null ? null : getAgentConversationByChatId(db, chatId);
+    if (bound && bound.id !== conversationId) {
+      throw new Error(`Chat ${chatId} is already bound to conversation ${bound.id}`);
+    }
+    db.prepare(
+      `UPDATE agent_conversation
+       SET chat_id = ?1,
+           bound_at = CASE WHEN ?1 IS NULL THEN NULL ELSE ${SQL_NOW_ISO_UTC} END,
+           updated_at = ${SQL_NOW_ISO_UTC}
+       WHERE id = ?2`
+    ).run(chatId, conversationId);
+  }).immediate();
+}
+
+export function appendAgentMessage(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  message: AppendAgentMessageInput
+): AgentMessageRow {
+  if (!AGENT_MESSAGE_SOURCES.includes(message.source)) {
+    throw new Error(`Invalid agent message source: ${String(message.source)}`);
+  }
+
+  return db
+    .transaction((): AgentMessageRow => {
+      requireOwnConversation(db, agentId, conversationId);
+      const row = db
+        .prepare<AgentMessageRow, [string, string, string | null, string]>(
+          `INSERT INTO agent_message (conversation_id, seq, source, source_ref, content)
+           SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4
+           FROM agent_message
+           WHERE conversation_id = ?1
+           RETURNING *`
+        )
+        .get(conversationId, message.source, message.sourceRef ?? null, message.content)!;
+      db.prepare(`UPDATE agent_conversation SET updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`).run(
+        conversationId
+      );
+      return row;
+    })
+    .immediate();
+}
+
+/** All messages of a conversation of the agent, in order. */
+export function listAgentMessages(
+  db: Database,
+  agentId: string,
+  conversationId: string
+): AgentMessageRow[] {
+  requireOwnConversation(db, agentId, conversationId);
+  return db
+    .prepare<AgentMessageRow, [string]>(
+      'SELECT * FROM agent_message WHERE conversation_id = ? ORDER BY seq'
+    )
+    .all(conversationId);
+}
