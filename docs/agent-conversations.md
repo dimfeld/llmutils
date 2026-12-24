@@ -14,13 +14,15 @@ The user cannot rename, close, or delete a conversation. A conversation is archi
 
 ## Providers and models
 
-A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
+A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider: the one of the Codex configuration, or `opus` for Claude, which the executor always passes. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
 
 **Defaults.** Each agent identity has a default provider and model for new conversations. Without a setting, it is Codex with its default model. A change of the defaults does not change a conversation that started. There is one exception: a main conversation that is not archived and has no message, process, or provider thread takes the new defaults in the same transaction.
 
 **Choices.** The user can select the agent and model of one new conversation, without a change of the defaults. A [replacement](#start-a-new-conversation) keeps the provider and model of the conversation that it replaces, unless the user selects different ones. `validateAgentModelChoice()` (`src/tim/agent_model_choice.ts`) checks each choice before a write. An empty model is null. A Claude model must be a recognized Claude model, and a Codex model must not be one. Codex aliases such as `spark` are resolved as in `tim chat`. A reasoning effort suffix (`opus:high`) is part of the model.
 
 **Effective model.** When `native_id` is stored for the first time, the model that the provider reported in `agent_session_start` replaces the selected model, in the same transaction. The effort suffix stays: `opus:high` with the report `claude-opus-5-6` becomes `claude-opus-5-6:high`. Thus a later change of a default or an alias does not change the conversation. When the provider reports no model, the stored value stays.
+
+An effort that is not in the suffix is not stored. Each process then reads it from the executor settings, so a change of these settings also changes a conversation that started.
 
 ## Permissions
 

@@ -1920,5 +1920,5 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/proof-generation.md`](docs/proof-generation.md) - proof scenarios and results, the fix loop, currency, manual checks, and PR artifact uploads
 - [`docs/agent-messaging.md`](docs/agent-messaging.md) - central reference for collaborative orchestration: flag, tool sets, agent types, naming, capacity, delivery, lifecycle, workspace coordination, TDD ordering, advisory vs formal review, and the mailbox transport
 - [`docs/agent-manager.md`](docs/agent-manager.md) - the orchestrator-owned agent manager: naming, capacity, start, list, send, and the finish/stop/terminal lifecycle
-- [`docs/agent-conversations.md`](docs/agent-conversations.md) - conversations that the server owns: start on demand, thread resume, idle stop, and the message record
+- [`docs/agent-conversations.md`](docs/agent-conversations.md) - Codex and Claude conversations that the server owns: provider and model, permissions, start on demand, thread resume, idle stop, and the message record
 - [`docs/claude-mcp-bridge.md`](docs/claude-mcp-bridge.md) - the internal `tim` MCP server for Claude: permission approval, role-scoped agent tools, and prompt serialization
