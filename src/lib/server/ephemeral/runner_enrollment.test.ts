@@ -337,7 +337,19 @@ describe.skipIf(process.platform !== 'linux')('runner enrollment', { timeout: 90
 
     const written = await guestConfig();
     expect(written.terminalApp).toBe('kept');
-    expect(written.runner).toMatchObject({ hostId: machine.resourceName, serverUrl: server.url });
+    expect(written.runner).toMatchObject({
+      hostId: machine.resourceName,
+      serverUrl: server.url,
+      managed: true,
+    });
+    // Enrollment also sets up git, gh and the login shell.
+    expect(await fs.readFile(path.join(home, '.gitconfig'), 'utf8')).toContain(
+      'runner git-credential'
+    );
+    expect(await fs.readFile(path.join(home, '.profile'), 'utf8')).toContain('tim-runner/bin');
+    expect((await fs.stat(path.join(home, '.local/share/tim-runner/bin/gh'))).mode & 0o777).toBe(
+      0o755
+    );
     expect((await fs.stat(guestConfigPath())).mode & 0o777).toBe(0o600);
     const token = written.runner.token as string;
     expect(hostOfMachine().token_hash).toBe(createHash('sha256').update(token).digest('hex'));
@@ -357,6 +369,9 @@ describe.skipIf(process.platform !== 'linux')('runner enrollment', { timeout: 90
 
     const pids = await runnerPids();
     expect(pids).toHaveLength(1);
+    const runnerEnv = await fs.readFile(`/proc/${pids[0]}/environ`, 'utf8');
+    expect(runnerEnv).toContain(`PATH=${home}/.local/share/tim-runner/bin:${home}/.local/bin:`);
+    expect(runnerEnv).toContain('GIT_TERMINAL_PROMPT=0');
     // The runner uses only the config and database of the test.
     const open = await Promise.all(
       (await fs.readdir(`/proc/${pids[0]}/fd`)).map((fd) =>

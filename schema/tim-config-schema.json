@@ -54,6 +54,10 @@
           "description": "Host token from `tim host add`",
           "type": "string",
           "minLength": 1
+        },
+        "managed": {
+          "description": "True on a machine that the server created. It gets GitHub tokens from the server, and never uses a personal token.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false

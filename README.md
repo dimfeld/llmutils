@@ -425,7 +425,7 @@ GitHub access in tim has two independent parts, and **receiving webhooks does no
 
 1. **Webhooks (inbound).** A GitHub App (or repo webhook) delivers PR/review/check events to the webhook receiver. This only pushes events to tim; it carries no API credentials.
 2. **API token (outbound).** Most calls tim makes back to GitHub — refreshing PR status, importing issues, and replying to or resolving review threads — use the personal token from `resolveGitHubToken()`: `GITHUB_TOKEN` if set, otherwise `gh auth token`.
-3. **GitHub App token (outbound app identity).** Commands that intentionally act as the App, currently `tim pr review-guide-comment` and `tim github-app ...`, use a GitHub App installation token. They do **not** use `GITHUB_TOKEN` or `gh auth token`.
+3. **GitHub App token (outbound app identity).** Commands that intentionally act as the App, currently `tim pr review-guide-comment` and `tim github-app ...`, and all GitHub access of [managed machines](docs/runner.md#github-access), use a GitHub App installation token. They do **not** use `GITHUB_TOKEN` or `gh auth token`.
 
 So if you currently "only have it sending webhooks," you still need outbound auth before tim can call GitHub. For general user-authenticated features, any of the following work, as long as the token has access to the repo:
 
@@ -469,7 +469,7 @@ tim github-app token --installation-id 12345678
 tim github-app refresh --owner my-org
 ```
 
-App tokens are never exported into `GITHUB_TOKEN` by tim and are not used by user-token flows such as issue import or PR status refreshes. Conversely, app-authenticated flows do not fall back to `GITHUB_TOKEN` or `gh auth token`.
+App tokens are never exported into `GITHUB_TOKEN` by tim and are not used by user-token flows such as issue import or PR status refreshes, except on [managed machines](docs/runner.md#github-access). Conversely, app-authenticated flows do not fall back to `GITHUB_TOKEN` or `gh auth token`.
 
 Useful commands:
 
@@ -715,6 +715,8 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 - Commands that use data of the server only, such as `tim host` and `tim correct`, stop with an error on the laptop. Run them on the server.
 
 See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
+
+**GitHub access of managed machines.** Git, `gh`, and tim on a managed machine get short-lived GitHub App tokens for the repository of the project from the server. The App private key stays on the server, and no personal token is used. See [GitHub access](docs/runner.md#github-access).
 
 **Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. The server does not call these functions yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
 

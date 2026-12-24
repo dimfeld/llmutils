@@ -1449,6 +1449,10 @@ runnerCommand
   .requiredOption('--host-id <id>', 'Host ID from `tim host add`')
   .option('--token <token>', 'Host token from `tim host add` (default: TIM_RUNNER_TOKEN)')
   .option('--name <name>', 'Display name of this host (default: the hostname)')
+  .option(
+    '--managed',
+    'This machine was created by the server: get GitHub tokens from the server, and never use a personal token'
+  )
   .action(async (options) => {
     const { handleRunnerConfigureCommand } = await import('./commands/runner.js');
     await handleRunnerConfigureCommand(options).catch(handleCommandError);
@@ -1475,6 +1479,34 @@ runnerCommand
   .action(async (options, command) => {
     const { handleRunnerRefreshCommand } = await import('./commands/runner.js');
     await handleRunnerRefreshCommand(options, command).catch(handleCommandError);
+  });
+
+runnerCommand
+  .command('setup-github')
+  .description('Configure git and gh of a managed machine to use GitHub tokens of the server')
+  .action(async () => {
+    const { handleRunnerSetupGithubCommand } = await import('./commands/runner_github.js');
+    await handleRunnerSetupGithubCommand().catch(handleCommandError);
+  });
+
+runnerCommand
+  .command('git-credential <operation>', { hidden: true })
+  .description('Git credential helper of a managed machine')
+  .action(async (operation) => {
+    const { handleRunnerGitCredentialCommand } = await import('./commands/runner_github.js');
+    await handleRunnerGitCredentialCommand(operation);
+  });
+
+runnerCommand
+  .command('gh', { hidden: true })
+  .description('Run gh with a GitHub token of the server (managed machines)')
+  // All arguments, also --help and --version, are for gh.
+  .helpOption(false)
+  .allowUnknownOption()
+  .argument('[args...]')
+  .action(async (args) => {
+    const { handleRunnerGhCommand } = await import('./commands/runner_github.js');
+    await handleRunnerGhCommand(args).catch(handleCommandError);
   });
 
 const hostCommand = program

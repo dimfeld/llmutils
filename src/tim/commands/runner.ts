@@ -63,6 +63,7 @@ export interface RunnerConfigureOptions {
   hostId: string;
   token: string;
   name?: string;
+  managed?: boolean;
 }
 
 /**
@@ -78,6 +79,7 @@ export async function writeRunnerConfig(options: RunnerConfigureOptions): Promis
     hostId: options.hostId.trim(),
     token: options.token.trim(),
     name: options.name?.trim() || os.hostname(),
+    ...(options.managed ? { managed: true } : {}),
   });
   if (!result.success) {
     const problems = result.error.issues
@@ -112,6 +114,7 @@ export interface RunnerCheckResult {
   serverUrl: string | null;
   /** The hash that the server stores for the token. */
   tokenHash: string | null;
+  managed: boolean;
   message: string;
 }
 
@@ -132,6 +135,7 @@ export async function checkRunner(
     hostId: runner.hostId ?? null,
     serverUrl: runner.serverUrl ?? null,
     tokenHash: runner.token ? hashToken(runner.token) : null,
+    managed: runner.managed ?? false,
     message,
   });
 

@@ -39,7 +39,7 @@ export function resolveRunnerConfig(
 }
 
 export type CompleteRunnerConfig = Required<Pick<RunnerConfig, 'serverUrl' | 'hostId' | 'token'>> &
-  Pick<RunnerConfig, 'name'>;
+  Pick<RunnerConfig, 'name' | 'managed'>;
 
 /** Names of the required runner settings that are missing. */
 export function missingRunnerConfigKeys(runner: RunnerConfig): string[] {

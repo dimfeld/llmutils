@@ -328,12 +328,14 @@ async function findOrDiscoverInstallationForOwner(
 }
 
 export async function mintInstallationToken(
-  credentials: GitHubAppCredentials
+  credentials: GitHubAppCredentials,
+  repositoryName?: string
 ): Promise<InstallationToken> {
   const app = new App({ appId: credentials.appId, privateKey: credentials.privateKey });
   const auth = (await app.octokit.auth({
     type: 'installation',
     installationId: credentials.installationId,
+    ...(repositoryName ? { repositoryNames: [repositoryName] } : {}),
   })) as { token?: unknown; expiresAt?: unknown };
 
   if (typeof auth.token !== 'string' || typeof auth.expiresAt !== 'string') {
@@ -484,6 +486,75 @@ export async function getInstallationToken(
     `Minted GitHub App installation token for installation ${credentials.installationId}; expires at ${minted.expiresAt}`
   );
   return minted;
+}
+
+/**
+ * Why the server cannot give a repository token. The message is safe to show: it has no secret.
+ * Other errors come from the mint, and can contain the request with the App JWT.
+ */
+export class ProjectRepositoryTokenRefusedError extends Error {
+  override name = 'ProjectRepositoryTokenRefusedError';
+}
+
+export interface ProjectRepositoryToken extends InstallationToken {
+  /** `owner/repo`. The token has access to only this repository. */
+  repository: string;
+}
+
+export interface GetProjectRepositoryTokenDeps {
+  mint: (credentials: GitHubAppCredentials, repositoryName: string) => Promise<InstallationToken>;
+}
+
+/**
+ * Tokens for one repository. They are not in `github_app_installation`, because that cache holds
+ * tokens with access to all repositories of the installation.
+ */
+const repositoryTokens = new Map<string, InstallationToken>();
+
+/** Returns a token that has access to only the GitHub repository of the project. */
+export async function getProjectRepositoryToken(
+  { projectId, db = appDb() }: { projectId: number; db?: Database },
+  deps: GetProjectRepositoryTokenDeps = { mint: mintInstallationToken }
+): Promise<ProjectRepositoryToken> {
+  const appOnly = resolveAppOnlyCredentials(db);
+  if (!appOnly) {
+    throw new ProjectRepositoryTokenRefusedError(
+      'The tim server has no GitHub App. Run `tim github-app set` on the server.'
+    );
+  }
+  const project = getProjectById(db, projectId);
+  const parsed = project ? parseOwnerRepoFromRepositoryId(project.repository_id) : null;
+  if (!parsed) {
+    throw new ProjectRepositoryTokenRefusedError('The project is not a GitHub repository.');
+  }
+  const { owner, repo } = parsed;
+  const installationId = findInstallationForProject(projectId, db);
+  if (!installationId) {
+    throw new ProjectRepositoryTokenRefusedError(
+      `The GitHub App has no installation for ${owner}. Install the App on ${owner}, then run \`tim github-app installations\` on the server.`
+    );
+  }
+  // The mint names the repository without its owner, so another account could match.
+  const account = db
+    .prepare(
+      'SELECT account_login FROM github_app_installation WHERE app_id = ? AND installation_id = ?'
+    )
+    .get(appOnly.appId, installationId) as { account_login: string | null } | null;
+  if (account?.account_login && account.account_login.toLowerCase() !== owner.toLowerCase()) {
+    throw new ProjectRepositoryTokenRefusedError(
+      `The GitHub App installation of this project belongs to ${account.account_login}, not to ${owner}. Run \`tim github-app set\` on the server with the installation of ${owner}.`
+    );
+  }
+
+  const repository = `${owner}/${repo}`;
+  const key = `${appOnly.appId}:${installationId}:${repository.toLowerCase()}`;
+  let token = repositoryTokens.get(key);
+  if (!token || remainingMs(token.expiresAt) <= TOKEN_RENEW_BUFFER_MS) {
+    token = await deps.mint({ ...appOnly, installationId }, repo);
+    repositoryTokens.set(key, token);
+    debugLog(`Minted a GitHub App token for ${repository}; expires at ${token.expiresAt}`);
+  }
+  return { token: token.token, expiresAt: token.expiresAt, repository };
 }
 
 export async function getGitHubAppInstallationTokenForOwner(

@@ -13,6 +13,7 @@ import { boardflowCredentialsFromEnv, getBoardflowCredentials } from '../boardfl
 import { readDotEnvFromDirectory } from '../env.js';
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { debugLog } from '../../logging.js';
+import { hasGitHubCredentials } from '../github/credentials.js';
 import { resolveGitHubToken } from '../github/token.js';
 import { getDatabase } from '../../tim/db/database.js';
 import { getPrimaryWorkspacePath } from '../../tim/db/workspace.js';
@@ -91,7 +92,7 @@ export async function getAvailableTrackersForProject(
   projectId?: number
 ): Promise<TrackerAvailability> {
   return getTrackerAvailabilityFromKeys({
-    github: !!resolveGitHubToken(),
+    github: hasGitHubCredentials(),
     linear: !!(await getLinearApiKey(projectId)),
     boardflow: !!(await getBoardflowCredentials(projectId)),
   });
@@ -105,7 +106,7 @@ export async function getAvailableTrackersForProject(
  */
 export function getAvailableTrackers(): TrackerAvailability {
   return getTrackerAvailabilityFromKeys({
-    github: !!resolveGitHubToken(),
+    github: hasGitHubCredentials(),
     linear: !!getLinearApiKeyFromProcessEnv(),
     boardflow: !!boardflowCredentialsFromEnv(process.env),
   });

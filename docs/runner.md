@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -311,9 +311,10 @@ Tailscale removes an ephemeral device that is offline for some time, for example
 
 A managed machine has one host for its complete life. The host ID and the host name are the resource name of the machine.
 
-- **Settings on the machine.** tim compares the result of `tim runner check --json` with the host, the `runnerUrl`, and the token hash. If they differ, tim runs `tim runner configure` with the token in `TIM_RUNNER_TOKEN`, so the token is not a command argument.
+- **Settings on the machine.** tim compares the result of `tim runner check --json` with the host, the `runnerUrl`, the token hash, and `managed: true`. If they differ, tim runs `tim runner configure --managed` with the token in `TIM_RUNNER_TOKEN`, so the token is not a command argument.
+- **GitHub setup.** Then tim runs `tim runner setup-github` on the machine, on each enrollment and before the runner starts. See [GitHub access](#github-access).
 - **Token rotation.** The server stores only the hash of a token. If the machine must be configured again and the server does not have the token, for example after a lost config file, tim replaces the token of the same host. The old token stops to work for new connections.
-- **One runner.** tim starts `tim runner` as a detached process only when no matching runner is active. The files `runner.pid` and `runner.log` are in `~/.local/state/tim-runner/` (or `$XDG_STATE_HOME/tim-runner/`). A runner of a different build, URL, or token gets `SIGTERM`, and then tim starts the new one. Agents that the runner launched continue.
+- **One runner.** tim starts `tim runner` as a detached process only when no matching runner is active. The files `runner.pid` and `runner.log` are in `~/.local/state/tim-runner/` (or `$XDG_STATE_HOME/tim-runner/`). A runner of a different build, URL, or token gets `SIGTERM`, and then tim starts the new one. Agents that the runner launched continue. The runner starts with `~/.local/share/tim-runner/bin` and `~/.local/bin` first on `PATH`, and with `GIT_TERMINAL_PROMPT=0`.
 
 **Run it again after each wake.** A wake can stop all processes. A repeated enrollment starts only what is missing: `tailscaled`, the tailnet membership, or the runner. Calls for the same machine at the same time share one run.
 
@@ -343,6 +344,57 @@ The tests use local substitutes for Sprites and Tailscale. These points are not 
 - A Sprites 2 machine has a usable TUN device.
 - A detached process (`tailscaled` or the runner) continues after the command that started it ends.
 
+### GitHub access
+
+Git, `gh`, and tim on a managed machine use short-lived installation tokens of a GitHub App. The server creates them. The private key of the App stays on the server. A token has access to **only the repository of the project** of the machine. A managed machine never uses a personal token, and the server never sends one.
+
+tim does not write a token to a remote URL, a git config, a command argument, a log, or a file on the machine.
+
+#### How it works
+
+1. A program on the machine needs a token. It sends `github-token` to the [runner HTTP API](#api) with its host token.
+2. The server finds the managed machine of the host, its project, the repository, and the App installation. It creates a token for only that repository. It keeps the token in memory and creates a new one when less than 10 minutes remain.
+3. The server refuses a host that is not a managed machine, a machine without a project, a machine in the phase `destroying` or `destroyed`, a revoked host, a repository that is not on GitHub, and an installation that belongs to a different account.
+
+`tim runner setup-github` configures the machine. You can run it again. It works only when the runner settings have `managed: true` (`tim runner configure --managed`).
+
+- **git.** The global git config gets a credential helper for `https://github.com` (`tim runner git-credential`) through the link `~/.local/bin/tim`. It replaces other helpers for this URL. It also rewrites `git@github.com:` and `ssh://git@github.com/` to HTTPS, because the machine has no SSH key. Other settings stay.
+- **gh.** A launcher in `~/.local/share/tim-runner/bin/gh` gets a token for each call. It sets `GH_TOKEN`, removes `GITHUB_TOKEN` and the enterprise token variables, and runs the real `gh` of `PATH` with the same arguments. Without a token, `gh` does not run. The machine must have `gh` installed.
+- **Login shells.** A marked block at the end of `~/.bash_profile`, `~/.bash_login`, or `~/.profile` puts the launcher first on `PATH`. This is necessary for agents that run commands with `bash -lc`.
+- **tim.** When the global config has `managed: true`, API calls of tim get a token from the server. A process keeps a token until 5 minutes before it expires. tim does not read `GITHUB_TOKEN` and does not call `gh auth token`.
+
+#### Setup on the server
+
+1. Create a GitHub App with these repository permissions:
+
+| Permission      | Access         | tim uses it for                                                               |
+| --------------- | -------------- | ----------------------------------------------------------------------------- |
+| Contents        | Read and write | Fetch, push, merge of pull requests, update of a branch                       |
+| Pull requests   | Read and write | Pull requests, reviews, review threads, comments, labels, reviewers           |
+| Issues          | Read and write | Issue reads and comments, pull request comments and reactions                 |
+| Checks          | Read           | Check results of pull requests                                                |
+| Commit statuses | Read           | Status results of pull requests                                               |
+| Actions         | Read           | Logs of failed jobs (`tim pr fix-ci`)                                         |
+| Administration  | Read           | Required checks of a protected branch. Without it, `tim pr status` can fail.  |
+| Metadata        | Read           | GitHub adds it to all Apps. Repository rulesets.                              |
+| Workflows       | Read and write | Only when agents push changes to files in `.github/workflows/` (not verified) |
+
+2. Install the App on the account that owns the repository, and give it access to the repository.
+3. On the server, run `tim github-app set --app-id <id> --private-key <file>`. tim stores the installations and their accounts. After a new installation, run `tim github-app installations`.
+4. tim maps a project to the installation of the repository owner. For a different mapping, see `tim github-app status`.
+
+The `TIM_GITHUB_APP_ID` and `TIM_GITHUB_APP_PRIVATE_KEY` (or `_PATH`) variables also work. `TIM_GITHUB_APP_INSTALLATION_ID` has no effect on tokens for managed machines.
+
+#### Not supported
+
+- **Other repositories.** A token has access to one repository. Private submodules, private package sources, and `gh` or git commands for a different repository fail.
+- **A user identity.** An installation is not a GitHub user. tim does not find a user name: `tim pr refresh` needs `githubUsername` in the config of the machine. `gh` commands that need the current user (for example `@me` filters and `gh api user`) are expected to fail. The GitHub documentation does not state this for `GET /user` (not verified).
+- **Authorship.** Pull requests, comments, and reviews that the API creates show the App as the author. The author of a commit is still the git setting of the machine.
+- **Other credential helpers.** Do not add a general `credential.helper` (for example `store`) to the global git config of the machine after the setup. Git would also call that helper, and it could write the token to a file.
+- **Long `gh` commands.** A `gh` process that runs longer than its token, for example `gh run watch`, does not get a new token. A token from the server has at least 10 minutes left.
+- **Server-only commands.** `tim pr review-guide-comment` and the other [server-only commands](#plan-data-on-a-remote-host) do not run on the machine.
+- **Not tested.** `jj git` commands and Git LFS with the helper, and all behavior against the real GitHub. The tests use a local substitute.
+
 ## Configure the runner
 
 On the runner machine, run the command that `tim host add` printed:
@@ -357,6 +409,7 @@ tim runner configure --server ws://server:8123 --host-id laptop --token timh_...
 | `--host-id <id>`  | yes      | The host ID from `tim host add`.                                         |
 | `--token <token>` | no       | The host token from `tim host add`. The default is `TIM_RUNNER_TOKEN`.   |
 | `--name <name>`   | no       | The display name of this host. The default is the host name.             |
+| `--managed`       | no       | Only for [managed machines](#github-access). The server sets it.         |
 
 The command writes the `runner` section of the global config file (`~/.config/tim/config.yml`, or `$XDG_CONFIG_HOME/tim/config.yml`). It keeps the other keys. It sets the file mode to `0600`, because the file contains the token.
 
@@ -372,6 +425,8 @@ runner:
 - `TIM_RUNNER_SERVER_URL` overrides `runner.serverUrl`.
 - `TIM_RUNNER_TOKEN` overrides `runner.token`.
 - The runner adds `/tim-runner` to the server URL. If the URL already ends with `/tim-runner`, the runner uses it as it is.
+
+The command replaces the complete `runner` section. Thus, give `--managed` each time.
 
 Without `--token`, the command reads the token from `TIM_RUNNER_TOKEN`. Then the token is not visible in the list of processes. One of the two is necessary.
 
@@ -390,7 +445,7 @@ This command sends one authenticated request to the plan API of the server, whic
 | `unreachable`    | There is no answer, or the server is not available.         |
 | `refused`        | The server answered and refused, for example a wrong token. |
 
-With `--json`, the output has `status`, `message`, `hostId`, `serverUrl`, and `tokenHash` (the SHA-256 of the token, as the server stores it). It never has the token.
+With `--json`, the output has `status`, `message`, `hostId`, `serverUrl`, `managed`, and `tokenHash` (the SHA-256 of the token, as the server stores it). It never has the token.
 
 ## Run the runner
 
@@ -840,6 +895,7 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `scheduled-task-proposal-edit`    | `apiVersion`, `projectUuid`, `proposalId`, `payload`                                                                            | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
 | `scheduled-task-proposal-apply`   | `apiVersion`, `projectUuid`, `proposalId`, `executor?`, `model?`, `start?`                                                      | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
 | `scheduled-task-proposal-dismiss` | `apiVersion`, `projectUuid`, `proposalId`                                                                                       | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
+| `github-token`         | `{}`                                                                                                                            | `token`, `expiresAt`, `repository`: a token for the repository of this managed machine. See [GitHub access](#github-access).                    |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
@@ -849,13 +905,14 @@ A success has the status 200 and `{ "ok": true, ... }`. A `project-create` check
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400    | The JSON, the body, or a header is not valid, or the server refuses a value, for example a different repository. Also a branch with more than one match, and the resolve of a note. Also a plan API version that is different from the version of the server.                                                                                                          |
 | 401    | The token is missing or unknown.                                                                                                                                                                                                                                                                                                                                       |
-| 403    | The token was revoked. The server records this as the last error of the host.                                                                                                                                                                                                                                                                                          |
+| 403    | The token was revoked. The server records this as the last error of the host. Also a refused `github-token`.                                                                                                                                                                                                                                                           |
 | 404    | The action, the project, the plan, the branch, the review issue, or the artifact file does not exist. Also a resolve with a target that has no review guide.                                                                                                                                                                                                           |
 | 405    | The method is not `POST`, or not `GET` or `PUT` for an artifact file.                                                                                                                                                                                                                                                                                                  |
 | 409    | A conflict: the project exists, the name or the path is in use, or a setup of the location is in progress. Also a plan write that conflicts with a newer change; the body then has `writeError`. Also a result record that belongs to a different machine, or that has the UUID of a manual review. Also a review issue that is not in the latest guide of the target. |
 | 413    | The file of an artifact is too large.                                                                                                                                                                                                                                                                                                                                  |
 | 422    | The operation engine rejected a write, for example because its target does not exist. The body has `writeError`. Also a scheduled task run or a proposal action that failed; `error` is the reason.                                                                                                                                                                    |
 | 500    | An internal error. The details are only in the server log.                                                                                                                                                                                                                                                                                                             |
+| 502    | `github-token`: the server could not create a token at GitHub. The answer has only the status of GitHub.                                                                                                                                                                                                                                                               |
 | 503    | The runner API is not available, for example while the server starts, or the database is busy. The server did nothing, so the request can be sent again.                                                                                                                                                                                                               |
 
 The CLI shows the `error` text without changes.
@@ -1294,6 +1351,7 @@ sudo loginctl enable-linger "$USER"
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
+- GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`

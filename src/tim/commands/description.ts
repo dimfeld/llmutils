@@ -5,6 +5,7 @@ import chalk from 'chalk';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { log } from '../../logging.js';
+import { ghExecutable } from '../runner/managed_github.js';
 import { write } from '../../common/clipboard.js';
 import { spawnAndLogOutput } from '../../common/process.js';
 import { select, input } from '@inquirer/prompts';
@@ -254,7 +255,7 @@ async function createPullRequest(
   }
 
   // Build command arguments conditionally
-  const ghArgs = ['gh', 'pr', 'create'];
+  const ghArgs = [ghExecutable(), 'pr', 'create'];
 
   // Only add --draft flag if draft is explicitly true
   if (options.draft === true) {

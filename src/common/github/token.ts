@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { debugLog } from '../../logging.js';
+import { getGitHubTokenProvider } from './token_provider.js';
 
 let cached: string | null | undefined;
 let ghFallbackDisabled = false;
@@ -9,9 +10,14 @@ let ghFallbackDisabled = false;
  * falls back to `gh auth token`. GitHub App installation tokens are intentionally
  * excluded; app-authenticated contexts must use common/github/app_auth.ts.
  *
- * Returns the token string, or `null` when no token could be obtained.
+ * Returns the token string, or `null` when no token could be obtained. It is also `null` when a
+ * token provider is registered; use `hasGitHubCredentials()` of `credentials.ts` to check for access.
  */
 export function resolveGitHubToken(): string | null {
+  if (getGitHubTokenProvider()) {
+    return null;
+  }
+
   if (process.env.GITHUB_TOKEN) {
     return process.env.GITHUB_TOKEN;
   }

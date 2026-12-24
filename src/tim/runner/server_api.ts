@@ -6,11 +6,13 @@ import type * as z from 'zod/v4';
 import type { CompleteRunnerConfig } from './config.js';
 import { RUNNER_API_PATH_PREFIX, RUNNER_PATH } from './protocol.js';
 import {
+  githubTokenResponseSchema,
   projectCreateCheckResponseSchema,
   projectCreateResponseSchema,
   projectLocationResponseSchema,
   projectsResponseSchema,
   runnerApiErrorSchema,
+  type GithubTokenResponse,
   type ListedServerProject,
   type ProjectCreateCheckResponse,
   type ProjectCreateRequest,
@@ -104,6 +106,8 @@ export interface RunnerServerApi {
     body: Omit<ProjectCreateRequest, 'check'>
   ) => Promise<ProjectCreateCheckResponse>;
   createProject: (body: Omit<ProjectCreateRequest, 'check'>) => Promise<ProjectCreateResponse>;
+  /** A short-lived token for the repository of this managed machine. */
+  getGithubToken: () => Promise<GithubTokenResponse>;
 }
 
 /** Each function throws an error with the message of the server when the server refuses. */
@@ -128,5 +132,6 @@ export function createRunnerServerApi(
     checkProjectCreate: (body) =>
       post('project-create', { ...body, check: true }, projectCreateCheckResponseSchema),
     createProject: (body) => post('project-create', body, projectCreateResponseSchema),
+    getGithubToken: () => post('github-token', {}, githubTokenResponseSchema),
   };
 }

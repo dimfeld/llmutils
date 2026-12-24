@@ -59,6 +59,8 @@ if [ -n "$current" ]; then
     sleep 0.2
   done
 fi
+# Launched agents get the gh launcher, and git must never wait for a password.
+export PATH="$HOME/.local/share/tim-runner/bin:$HOME/.local/bin:$PATH" GIT_TERMINAL_PROMPT=0
 TIM_MANAGED_RUNNER_KEY="$key" setsid "$exe" runner </dev/null >>"$state/runner.log" 2>&1 &
 echo $! >"$state/runner.pid"`;
 
@@ -67,6 +69,7 @@ const checkSchema = z.object({
   hostId: z.string().nullable(),
   serverUrl: z.string().nullable(),
   tokenHash: z.string().nullable(),
+  managed: z.boolean(),
   message: z.string(),
 });
 type GuestCheck = z.infer<typeof checkSchema>;
@@ -232,6 +235,7 @@ async function enroll(
   const isAssigned = (result: GuestCheck): boolean =>
     result.hostId === hostId &&
     result.serverUrl === runnerUrl &&
+    result.managed &&
     result.tokenHash === getHost(db, hostId)?.token_hash;
 
   if (!isAssigned(await check())) {
@@ -255,6 +259,7 @@ async function enroll(
           hostId,
           '--name',
           machine.resource_name,
+          '--managed',
         ],
         env: { TIM_RUNNER_TOKEN: token },
         timeoutMs: TIM_TIMEOUT_MS,
@@ -267,6 +272,14 @@ async function enroll(
       );
     }
   }
+
+  await runGuestStep(
+    adapter,
+    machineId,
+    'tim could not set up GitHub access',
+    { argv: [executablePath, 'runner', 'setup-github'], timeoutMs: TIM_TIMEOUT_MS },
+    secrets
+  );
 
   const host = getHost(db, hostId)!;
   const key = createHash('sha256')

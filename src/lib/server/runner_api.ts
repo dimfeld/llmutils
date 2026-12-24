@@ -45,6 +45,7 @@ import {
   projectCreateRequestSchema,
   projectLocationRequestSchema,
   projectsRequestSchema,
+  githubTokenRequestSchema,
   type ProjectCreateCheckResponse,
   type ProjectCreateRequest,
   type ProjectCreateResponse,
@@ -94,6 +95,7 @@ import {
   showServerProposal,
   showServerScheduledTask,
 } from './runner_scheduled_task_api.js';
+import { getGithubToken, type MintRepositoryToken } from './runner_github_api.js';
 
 export interface RunnerApiDeps {
   db: Database;
@@ -105,6 +107,8 @@ export interface RunnerApiDeps {
   onPrsUpdated?: (prUrls: string[]) => void;
   /** Called after a change of scheduled tasks or proposals that open inbox pages show. */
   onInboxUpdated?: (projectId: number) => void;
+  /** Only for tests: creates the GitHub App tokens of managed machines. */
+  mintRepositoryToken?: MintRepositoryToken;
 }
 
 export interface RunnerApiContext extends RunnerApiDeps {
@@ -149,6 +153,7 @@ function definePlanAction<T>(
 }
 
 const actions = new Map<string, RunnerApiAction>([
+  ['github-token', defineAction(githubTokenRequestSchema, getGithubToken)],
   ['projects', defineAction(projectsRequestSchema, listServerProjects)],
   ['project-location', defineAction(projectLocationRequestSchema, setLocation)],
   ['project-create', defineAction(projectCreateRequestSchema, checkOrCreateProject)],
@@ -292,16 +297,14 @@ export async function handleRunnerApiRequest(
 
 function successResponse(request: Request, body: object): Response {
   const text = JSON.stringify(body);
+  // An answer can contain a token.
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   const acceptsGzip = request.headers.get('Accept-Encoding')?.includes('gzip') ?? false;
   if (text.length <= GZIP_MIN_LENGTH || !acceptsGzip) {
-    return new Response(text, { headers: { 'Content-Type': 'application/json' } });
+    return new Response(text, { headers });
   }
   return new Response(Bun.gzipSync(text), {
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Encoding': 'gzip',
-      Vary: 'Accept-Encoding',
-    },
+    headers: { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' },
   });
 }
 

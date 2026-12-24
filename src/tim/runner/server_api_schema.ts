@@ -112,3 +112,15 @@ export type ListedServerProject = ProjectsResponse['projects'][number];
 export type ProjectLocationResponse = z.infer<typeof projectLocationResponseSchema>;
 export type ProjectCreateCheckResponse = z.infer<typeof projectCreateCheckResponseSchema>;
 export type ProjectCreateResponse = z.infer<typeof projectCreateResponseSchema>;
+
+/** The server takes the project from the host of the token. A request cannot name one. */
+export const githubTokenRequestSchema = z.strictObject({});
+
+export const githubTokenResponseSchema = z.object({
+  ok: z.literal(true),
+  token: z.string().min(1),
+  expiresAt: z.string(),
+  /** `owner/repo`. The token has access to only this repository. */
+  repository: z.string(),
+});
+export type GithubTokenResponse = z.infer<typeof githubTokenResponseSchema>;

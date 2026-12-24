@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import { RemoteLaunchClient, type RemoteLaunchClientOptions } from '#lib/server/remote_launch.js';
 import { RemoteResultCommandClient } from '#lib/server/remote_result_command.js';
-import { handleRunnerApiRequest } from '#lib/server/runner_api.js';
+import { handleRunnerApiRequest, type RunnerApiDeps } from '#lib/server/runner_api.js';
 import { RemoteSessionRelay, type RemoteSessionRelayOptions } from '#lib/server/remote_sessions.js';
 import { RunnerHub } from '#lib/server/runner_hub.js';
 import { SessionManager } from '#lib/server/session_manager.js';
@@ -65,6 +65,7 @@ export class RunnerTestServer {
         resultCommandTimeoutMs?: number;
         /** While true, the runner HTTP API answers 503 and the WebSocket still works. */
         isApiDown?: () => boolean;
+        mintRepositoryToken?: RunnerApiDeps['mintRepositoryToken'];
       } = {}
   ) {
     this.manager = new SessionManager(db, {
@@ -103,6 +104,7 @@ export class RunnerTestServer {
                   hub: this.hub,
                   onHostUpdated: (hostId) => this.apiHostUpdates.push(hostId),
                   onInboxUpdated: (projectId) => this.apiInboxUpdates.push(projectId),
+                  mintRepositoryToken: options.mintRepositoryToken,
                 }),
         }
       );

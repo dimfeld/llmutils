@@ -13,7 +13,7 @@ import {
   type FailingCheckLogInput,
   type FailingCheckLogManifestEntry,
 } from '../../common/github/workflow_logs.js';
-import { resolveGitHubToken } from '../../common/github/token.js';
+import { hasGitHubCredentials } from '../../common/github/credentials.js';
 import { CleanupRegistry } from '../../common/cleanup_registry.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -412,7 +412,7 @@ export async function handleCiFixCommand(
 ): Promise<void> {
   const intent = resolvePrFixTargetIntent(positionalArg, options);
 
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required for CI fix commands');
   }
 

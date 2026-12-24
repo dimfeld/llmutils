@@ -1,3 +1,4 @@
+import { ghExecutable } from '../runner/managed_github.js';
 import { BoardflowApi } from '../../common/boardflow/api.js';
 import { getBoardflowCredentials } from '../../common/boardflow/credentials.js';
 import { projectUsesIssueTracker } from '../../common/issue_tracker/routing.js';
@@ -337,7 +338,10 @@ async function runCommand(args: string[], cwd: string): Promise<CommandResult> {
 }
 
 export async function detectExistingPrUrl(branch: string, baseDir: string): Promise<string | null> {
-  const result = await runCommand(['gh', 'pr', 'list', '--head', branch, '--json', 'url'], baseDir);
+  const result = await runCommand(
+    [ghExecutable(), 'pr', 'list', '--head', branch, '--json', 'url'],
+    baseDir
+  );
   if (result.exitCode !== 0) {
     throw new Error(result.stderr || 'Failed to query PR list with gh');
   }

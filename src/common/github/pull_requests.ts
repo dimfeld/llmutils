@@ -7,7 +7,7 @@ import { getCurrentBranchName } from '../git.ts';
 import { getGitRepository } from '../git.js';
 import { getOctokit } from './octokit.js';
 import { normalizeGitHubUsername } from './username.js';
-import { resolveGitHubToken } from './token.js';
+import { hasGitHubCredentials } from './credentials.js';
 
 export interface CommentAuthor {
   login: string;
@@ -110,7 +110,7 @@ export async function fetchOpenPullRequests(
   owner: string,
   repo: string
 ): Promise<OpenPullRequest[]> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is not set');
   }
 
@@ -199,7 +199,7 @@ export async function fetchOpenPullRequestsWithReviewers(
   owner: string,
   repo: string
 ): Promise<OpenPullRequestWithRequestedReviewers[]> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is not set');
   }
 
@@ -609,8 +609,7 @@ export function parseDiff(diff: string) {
  * @returns Promise that resolves to true if the thread was resolved successfully, false otherwise
  */
 export async function resolveReviewThread(threadId: string): Promise<boolean> {
-  const token = resolveGitHubToken();
-  if (!token) {
+  if (!hasGitHubCredentials()) {
     error('GITHUB_TOKEN is not set. Cannot resolve review thread.');
     return false;
   }
@@ -655,8 +654,7 @@ export async function setPullRequestDraftState(
   prNumber: number,
   draft: boolean
 ): Promise<boolean> {
-  const token = resolveGitHubToken();
-  if (!token) {
+  if (!hasGitHubCredentials()) {
     error('GITHUB_TOKEN is not set. Cannot change pull request draft state.');
     return false;
   }
@@ -736,7 +734,7 @@ export async function updatePullRequestBranch(
   prNumber: number,
   options: { method: PullRequestBranchUpdateMethod; expectedHeadSha?: string | null }
 ): Promise<void> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN is not set. Cannot update the pull request branch.');
   }
 

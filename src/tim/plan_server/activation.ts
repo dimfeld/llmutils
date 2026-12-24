@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Command } from 'commander';
 import * as yaml from 'js-yaml';
 
+import { setGitHubTokenProvider } from '../../common/github/token_provider.js';
 import { warn } from '../../logging.js';
 import { findGlobalConfigPath } from '../configLoader.js';
 import { runnerConfigSchema } from '../configSchema.js';
@@ -21,6 +22,7 @@ import {
   resolveRunnerConfig,
   type CompleteRunnerConfig,
 } from '../runner/config.js';
+import { createManagedGitHubTokenProvider } from '../runner/managed_github.js';
 import { runnerServerHttpUrl } from '../runner/server_api.js';
 import { createPlanServerClient, PlanServerUnavailableError } from './client.js';
 import { attachPlanServer, getPlanServer } from './mode.js';
@@ -28,6 +30,16 @@ import { getLastRefreshTime, PlanRefreshInterruptedError, refreshPlanData } from
 
 /** Internal commands that start before anything else. They must not open the database. */
 export const COMMANDS_WITHOUT_PLAN_SERVER = ['__daemon-launch', '__daemon-monitor'];
+
+/**
+ * Git and gh of a managed machine run these. They must be fast, and they use only the GitHub token
+ * request, so they do not open the database.
+ */
+export const COMMANDS_FOR_GITHUB_ACCESS = [
+  'runner setup-github',
+  'runner git-credential',
+  'runner gh',
+];
 
 /**
  * Commands that do not use plan data, or that must be fast. Their writes still go to the server. An
@@ -189,6 +201,8 @@ export async function activatePlanServer(
 ): Promise<void> {
   stopBackgroundRefresh();
   if (isInCommandList(commandName, COMMANDS_WITHOUT_PLAN_SERVER)) return;
+  if (isInCommandList(commandName, COMMANDS_FOR_GITHUB_ACCESS)) return;
+  setGitHubTokenProvider(null);
   const withoutRefresh = skipsRefresh(commandName);
   const onlyOnServer = runsOnlyOnServer(commandName);
 
@@ -202,6 +216,8 @@ export async function activatePlanServer(
     throw err;
   }
   if (!runner) return;
+  // This makes no request until a command needs a token.
+  if (runner.managed) setGitHubTokenProvider(createManagedGitHubTokenProvider(runner));
   if (onlyOnServer) {
     throw new Error(
       `\`tim ${commandName}\` works only on the server, because the server has the data. Run it on the server at ${runnerServerHttpUrl(runner.serverUrl)}.`

@@ -5,7 +5,7 @@ import type { Database } from 'bun:sqlite';
 import { getCurrentBranchName, getUsingJj } from '../../common/git.js';
 import { parsePrOrIssueNumber } from '../../common/github/identifiers.js';
 import { fetchPrIssueComments } from '../../common/github/pr_status.js';
-import { resolveGitHubToken } from '../../common/github/token.js';
+import { hasGitHubCredentials } from '../../common/github/credentials.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
@@ -128,7 +128,7 @@ export async function handlePrDecideCommand(
   options: PrDecideCommandOptions,
   command: RootCommandLike
 ): Promise<void> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error(`GITHUB_TOKEN environment variable is required for ${COMMAND_NAME}`);
   }
 

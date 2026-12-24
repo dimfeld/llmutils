@@ -26,6 +26,7 @@ export async function getGitHubUsername(
     return options.githubUsername;
   }
 
+  // This is also null on a managed machine: an App installation has no user.
   if (!resolveGitHubToken()) {
     return null;
   }

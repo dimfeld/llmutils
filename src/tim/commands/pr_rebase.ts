@@ -8,7 +8,7 @@ import {
   getUsingJj,
   isBranchBehindRemoteBase,
 } from '../../common/git.js';
-import { resolveGitHubToken } from '../../common/github/token.js';
+import { hasGitHubCredentials } from '../../common/github/credentials.js';
 import { log, warn } from '../../logging.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { loadEffectiveConfig } from '../configLoader.js';
@@ -342,7 +342,7 @@ export async function handlePrRebaseCommand(
 ): Promise<void> {
   const intent = resolvePrFixTargetIntent(positionalArg, options);
 
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required for PR rebase commands');
   }
 

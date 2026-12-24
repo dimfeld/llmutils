@@ -279,7 +279,7 @@ For _soft_ references (changes to the referenced plan should take effect immedia
 
 ### GitHub App Authentication
 
-GitHub App authentication state is stored in SQLite (migration v42). The private key contents are not stored; only the configured key path is persisted. Installation access tokens are short-lived and cached per installation with their expiry.
+GitHub App authentication state is stored in SQLite (migration v42). The private key contents are not stored; only the configured key path is persisted. Installation access tokens are short-lived and cached per installation with their expiry. Tokens for [managed machines](runner.md#github-access) have access to one repository. They are only in memory, not in this cache, because a cached token has access to all repositories of the installation.
 
 **Tables**:
 
@@ -290,6 +290,7 @@ GitHub App authentication state is stored in SQLite (migration v42). The private
 **Auth boundary**:
 
 - Personal-token GitHub flows use `resolveGitHubToken()` only (`GITHUB_TOKEN`, then `gh auth token`). They never read app installation tokens.
+- On a managed machine, `src/common/github/token_provider.ts` supplies app tokens to `getOctokit()`, and `resolveGitHubToken()` always returns `null`. Thus, to check if tim has GitHub access, use `hasGitHubCredentials()`. To start the `gh` program, use `ghExecutable()`.
 - App-authenticated flows use `src/common/github/app_auth.ts` and pass installation tokens directly to Octokit. They never fall back to `GITHUB_TOKEN` or `gh auth token`.
 - `tim github-app status`, `token`, `refresh`, and `tim pr review-guide-comment` auto-detect the current repository owner, discover installations if needed, and use the matching installation token.
 

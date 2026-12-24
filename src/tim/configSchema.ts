@@ -299,6 +299,12 @@ export const runnerConfigSchema = z
       .describe('ID of this host, as registered on the server with `tim host add`'),
     name: z.string().min(1).optional().describe('Display name of this host'),
     token: z.string().min(1).optional().describe('Host token from `tim host add`'),
+    managed: z
+      .boolean()
+      .optional()
+      .describe(
+        'True on a machine that the server created. It gets GitHub tokens from the server, and never uses a personal token.'
+      ),
   })
   .strict();
 

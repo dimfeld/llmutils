@@ -17,7 +17,7 @@ import {
 } from '../../common/git.js';
 import { getWebhookServerUrl } from '../../common/github/webhook_client.js';
 import { formatWebhookIngestErrors } from '../../common/github/webhook_ingest.js';
-import { resolveGitHubToken } from '../../common/github/token.js';
+import { hasGitHubCredentials } from '../../common/github/credentials.js';
 import { getGitHubUsername } from '../../common/github/user.js';
 import { refreshProjectPrs } from '../../common/github/project_pr_service.js';
 import {
@@ -264,7 +264,7 @@ export async function handlePrRefreshCommand(
   target: string | undefined,
   command: RootCommandLike
 ): Promise<void> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required for PR refresh commands');
   }
 
@@ -824,7 +824,7 @@ export async function handlePrStatusCommand(
   // state comes from GitHub.
   const useWebhookFirst =
     Boolean(getWebhookServerUrl()) && !forceRefresh && getPlanServer(db) === null;
-  const hasGitHubToken = Boolean(resolveGitHubToken());
+  const hasGitHubToken = hasGitHubCredentials();
 
   // Ingest webhook events early so auto-linked PRs are available for junction checks
   if (useWebhookFirst) {
@@ -1005,7 +1005,7 @@ async function saveMissingExplicitPlanPrLinks(
 }
 
 export async function handlePrCommentCommand(prIdentifier: string, body: string): Promise<void> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required to comment on pull requests');
   }
 
@@ -1896,7 +1896,7 @@ export async function handlePrFixCommand(
 ): Promise<void> {
   const intent = resolvePrFixTargetIntent(positionalArg, options);
 
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required for PR status commands');
   }
 
@@ -2477,7 +2477,7 @@ export async function handlePrLinkCommand(
   _options: Record<string, unknown>,
   command: RootCommandLike
 ): Promise<void> {
-  if (!resolveGitHubToken()) {
+  if (!hasGitHubCredentials()) {
     throw new Error('GITHUB_TOKEN environment variable is required for PR status commands');
   }
 
