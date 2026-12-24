@@ -10,6 +10,7 @@
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
+  import StackMergeDialog from './StackMergeDialog.svelte';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import type {
     ShepherdOpenPr,
@@ -52,6 +53,7 @@
     projectName = null,
     prFixExecutorOptions = DEFAULT_CHAT_EXECUTOR_OPTIONS,
     inStack = false,
+    tokenConfigured = false,
   }: {
     pr: ShepherdOpenPr;
     depth?: number;
@@ -59,6 +61,7 @@
     prFixExecutorOptions?: ChatExecutorOption[];
     /** True when the row is part of a stack. The stack header then has the bot removal button. */
     inStack?: boolean;
+    tokenConfigured?: boolean;
   } = $props();
 
   const sessionManager = useSessionManager();
@@ -466,6 +469,9 @@
     </a>
     {#if projectName}
       <span class="shrink-0 text-xs text-muted-foreground">{projectName}</span>
+    {/if}
+    {#if tokenConfigured && !inStack && pr.status.state === 'open'}
+      <StackMergeDialog projectId={pr.projectId} prNumbers={[pr.status.pr_number]} />
     {/if}
     {#if pr.status.state === 'open' && (!botEnabled || !inStack)}
       <button

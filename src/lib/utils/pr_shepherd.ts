@@ -373,7 +373,7 @@ export function groupPrsIntoStacks<T extends StackablePr>(prs: readonly T[]): Pr
 }
 
 export type ShepherdListPr = StackablePr & {
-  status: Pick<PrStatusDetail['status'], 'state'>;
+  status: Pick<PrStatusDetail['status'], 'state' | 'pr_updated_at'>;
   shepherd: unknown;
 };
 
@@ -408,7 +408,12 @@ export function buildShepherdList<T extends ShepherdListPr>(prs: readonly T[]): 
 
   return {
     groups: groups.toSorted(byRootPr),
-    unwatched: unwatched.toSorted((a, b) => b.status.pr_number - a.status.pr_number),
+    unwatched: unwatched.toSorted(
+      (a, b) =>
+        (b.status.pr_updated_at ?? '').localeCompare(a.status.pr_updated_at ?? '') ||
+        b.status.pr_number - a.status.pr_number ||
+        repoKey(a).localeCompare(repoKey(b))
+    ),
   };
 }
 

@@ -234,6 +234,24 @@ describe('StackMergeDialog', () => {
     );
   });
 
+  test('enables auto-merge for a single PR', async () => {
+    mockInfo({
+      allowedMergeMethods: ['SQUASH'],
+      defaultMergeMethod: 'SQUASH',
+      prs: [pr(10)],
+      nativeStack: null,
+    });
+    render(StackMergeDialog, { props: { projectId: 3, prNumbers: [10] } });
+
+    await page.getByRole('button', { name: /Merge…/ }).click();
+    await expect.element(page.getByRole('heading', { name: 'Merge PR' })).toBeVisible();
+    await page.getByRole('button', { name: 'Turn on auto-merge for 1 PR' }).click();
+
+    expect(runStackAutoMergeInBackground).toHaveBeenCalledWith(
+      expect.objectContaining({ prNumber: 10, includedPrNumbers: [10], enabled: true })
+    );
+  });
+
   test('shows a load error with retry', async () => {
     const refresh = vi.fn(async () => undefined);
     (getStackMergeInfo as unknown as Mock).mockReturnValue({

@@ -200,6 +200,7 @@
                       : null}
                     prFixExecutorOptions={data.prFixExecutorOptions}
                     inStack={group.length > 1}
+                    tokenConfigured={data.tokenConfigured}
                   />
                 {/each}
               </ul>
@@ -209,7 +210,7 @@
       {/if}
 
       {#if shepherdList.unwatched.length > 0}
-        <details class="rounded-md border border-border">
+        <details open class="rounded-md border border-border">
           <summary
             class="cursor-pointer px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
           >
@@ -221,6 +222,7 @@
                 {pr}
                 projectName={isAllProjects ? (projectNamesById[pr.projectId] ?? null) : null}
                 prFixExecutorOptions={data.prFixExecutorOptions}
+                tokenConfigured={data.tokenConfigured}
               />
             {/each}
           </ul>

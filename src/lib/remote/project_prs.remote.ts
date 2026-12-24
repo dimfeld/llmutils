@@ -661,6 +661,7 @@ export interface ShepherdOpenPr extends Pick<
     | 'base_branch'
     | 'head_branch'
     | 'merge_queue_enqueued_at'
+    | 'pr_updated_at'
     | 'auto_merge_enabled_at'
     | 'auto_merge_method'
   >;
@@ -688,6 +689,7 @@ function toShepherdOpenPr(pr: EnrichedProjectPr): ShepherdOpenPr {
       base_branch: status.base_branch,
       head_branch: status.head_branch,
       merge_queue_enqueued_at: status.merge_queue_enqueued_at,
+      pr_updated_at: status.pr_updated_at,
       auto_merge_enabled_at: status.auto_merge_enabled_at,
       auto_merge_method: status.auto_merge_method,
     },

@@ -400,6 +400,25 @@ describe('groupPrsIntoStacks', () => {
 });
 
 describe('buildShepherdList', () => {
+  test('sorts other open PRs by GitHub update time, with missing dates last', () => {
+    const list = buildShepherdList([
+      stackPr(9, 'main', 'nine', { shepherded: false }),
+      stackPr(2, 'main', 'two', {
+        shepherded: false,
+        status: { pr_updated_at: '2026-02-01T00:00:00Z' },
+      }),
+      stackPr(3, 'main', 'three', {
+        shepherded: false,
+        status: { pr_updated_at: '2026-01-01T00:00:00Z' },
+      }),
+      stackPr(4, 'main', 'four', {
+        shepherded: false,
+        status: { pr_updated_at: '2026-02-01T00:00:00Z' },
+      }),
+    ]);
+    expect(list.unwatched.map((pr) => pr.status.pr_number)).toEqual([4, 2, 3, 9]);
+  });
+
   test('keeps unwatched stack members with their stack and sorts groups by root PR number', () => {
     const readyPr = stackPr(1, 'main', 'ready');
     const stackBase = stackPr(5, 'main', 'base', { shepherded: false });

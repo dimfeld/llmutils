@@ -43,6 +43,7 @@
     infoResource?.error ? extractRemoteErrorMessage(infoResource.error) : null
   );
   let model = $derived(info ? buildStackMergeModel(info) : null);
+  let singlePr = $derived(model ? model.rows.length === 1 : prNumbers.length === 1);
   let membershipOptions = $derived(info ? getStackMembershipOptions(info) : []);
   let membershipSelection = $derived(
     membershipOptions.find((option) => option.join() === membershipPath) ?? membershipOptions[0]
@@ -182,18 +183,22 @@
 <Dialog.Root bind:open onOpenChange={handleOpenChange}>
   <Dialog.Trigger
     class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800 {buttonClass}"
-    title="Merge some or all of this stack, or turn on auto-merge"
+    title={singlePr
+      ? 'Merge this PR or turn on auto-merge'
+      : 'Merge some or all of this stack, or turn on auto-merge'}
   >
     <GitMerge class="size-3" />
     Merge…
   </Dialog.Trigger>
   <Dialog.Content class="max-h-[90vh] gap-3 overflow-y-auto sm:max-w-3xl">
     <Dialog.Header>
-      <Dialog.Title>Merge stack</Dialog.Title>
+      <Dialog.Title>{singlePr ? 'Merge PR' : 'Merge stack'}</Dialog.Title>
       <Dialog.Description>
         {#if model?.mode === 'native'}
           GitHub stack #{model.stackNumber} into <code>{model.baseRefName}</code>. A merge or
           auto-merge on a PR also covers every open PR below it, as one unit.
+        {:else if model && singlePr}
+          Merge this PR into <code>{model.baseRefName}</code>, or turn on auto-merge.
         {:else if model}
           tim found this stack from the PR branches. Only the bottom PR can merge into
           <code>{model.baseRefName}</code> until you create a GitHub stack.
@@ -271,7 +276,11 @@
 
       <fieldset class="space-y-1">
         <legend class="mb-1 flex w-full items-center justify-between text-xs text-muted-foreground">
-          <span>Select the top PR to merge. The PRs below it are included.</span>
+          <span
+            >{singlePr
+              ? 'Select the PR to merge.'
+              : 'Select the top PR to merge. The PRs below it are included.'}</span
+          >
           <button
             type="button"
             class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
