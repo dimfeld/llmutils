@@ -1,20 +1,17 @@
 #!/usr/bin/env bun
 import type { BuildConfig } from 'bun';
+import { bunBuildSettings, cliBuildConfigs, getSourceRevision } from './src/common/cli_build.ts';
 
-const gitSha = (await Bun.$`git rev-parse --short HEAD`.text()).trim();
-const buildTime = new Date().toISOString();
+const sourceRoot = import.meta.dirname;
+const revision = await getSourceRevision(sourceRoot);
+if (!revision) {
+  throw new Error(`${sourceRoot} is not a git checkout, so the build has no source revision`);
+}
+const buildInfo = { revision, buildTime: new Date().toISOString() };
 
 async function buildOne(options: BuildConfig) {
   try {
-    return await Bun.build({
-      ...options,
-      sourcemap: 'linked',
-      external: ['effect', '@valibot/to-json-schema', 'sury'],
-      define: {
-        __TIM_BUILD_SHA__: JSON.stringify(gitSha),
-        __TIM_BUILD_TIME__: JSON.stringify(buildTime),
-      },
-    });
+    return await Bun.build(options);
   } catch (e) {
     console.error(`Building ${options.entrypoints.join(', ')} failed`);
     console.error(e);
@@ -22,42 +19,22 @@ async function buildOne(options: BuildConfig) {
   }
 }
 
+function buildServer(name: string) {
+  return buildOne({
+    ...bunBuildSettings(buildInfo),
+    outdir: `dist/${name}`,
+    entrypoints: [`./src/${name}/server.ts`],
+    compile: true,
+    // bytecode: true,
+  });
+}
+
 process.env.BUN_NO_CODESIGN_MACHO_BINARY = '1';
 
 const output = await Promise.all([
-  buildOne({
-    outdir: 'dist',
-    entrypoints: ['./src/tim/tim.ts'],
-    target: 'bun',
-    minify: true,
-    format: 'esm',
-    compile: true,
-    // bytecode: true,
-  }),
-  buildOne({
-    outdir: 'dist/webhooks',
-    entrypoints: ['./src/webhooks/server.ts'],
-    target: 'bun',
-    minify: true,
-    format: 'esm',
-    compile: true,
-    // bytecode: true,
-  }),
-  buildOne({
-    outdir: 'dist/media-host',
-    entrypoints: ['./src/media-host/server.ts'],
-    target: 'bun',
-    minify: true,
-    format: 'esm',
-    compile: true,
-    // bytecode: true,
-  }),
-  buildOne({
-    outdir: 'dist/claude_code',
-    entrypoints: ['./src/tim/executors/claude_code/tim_mcp.ts'],
-    target: 'bun',
-    minify: true,
-  }),
+  ...cliBuildConfigs({ ...buildInfo, sourceRoot, outDir: 'dist' }).map(buildOne),
+  buildServer('webhooks'),
+  buildServer('media-host'),
 ]);
 
 console.log(output.map((o) => o?.outputs.flatMap((o) => o.path)).join('\n'));

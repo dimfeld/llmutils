@@ -142,7 +142,7 @@ Set these values in the `managedMachines` section of the global config (`~/.conf
 managedMachines:
   provider: sprites # Sprites 2. Omit it to disable managed machines.
   runnerUrl: wss://server.example.ts.net:8123 # The URL that machines use to reach the server
-  timSourcePath: /home/me/src/llmutils # The tim source checkout used to build the runner
+  timSourcePath: /home/me/src/llmutils # Not used yet. See "Runner build and installation"
   tailscale:
     clientId: my-oauth-client-id
     clientSecret:
@@ -233,6 +233,44 @@ If the answer to a creation is lost, the adapter looks for the resource by its n
 **Errors and secrets**
 
 The message of a `SpritesApiError` has only our own text, the HTTP status, and the provider code, so you can store it in `last_error`. Its `kind` is `authentication`, `uncertain` (the provider possibly did the operation), or `other`. Give secrets to a command in `env`, and never in `argv`. The client never repeats a request.
+
+### Runner build and installation
+
+The server makes the tim CLI for a managed machine from its own sources, so that the machine and the server have the same code. `installRunner()` in `src/lib/server/ephemeral/runner_install.ts` does this. It does not enroll a runner, and it does not change the phase of the machine. The server does not call it yet. The machine must be awake.
+
+**Server prerequisites**
+
+- Bun.
+- The git checkout that the web app was built from, at the same path, with no uncommitted changes.
+- Installed dependencies (`bun install`).
+- Network access to compile for a CPU that is different from the CPU of the server. Bun then downloads the runtime of the target.
+
+The setting `managedMachines.timSourcePath` has no effect yet: tim always uses the checkout that the web app was built from.
+
+A copy of the `build/` directory alone is not sufficient. A cached build is an exception: it does not need the sources.
+
+**Source revision**
+
+The revision is the full commit SHA of `HEAD`, with `-dirty` when a file that affects the build has a change that is not committed. These files are `src`, `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig*.json`, `build.ts`, `vite.config.ts`, and `patches`. Ignored files do not count.
+
+`bun run build` and `bun run build-web` embed the revision, and `bun run build-web` also embeds the source directory. `tim --version` prints the full revision. The versions in the runner protocol and on the web pages have only the first 9 characters, so do not use them to compare builds. When the server runs from source (`bun run dev`), it uses the revision of its checkout.
+
+tim refuses to make a runner build for a dirty or unknown revision. Commit the changes, run `bun run build-web`, and restart the web app.
+
+**Cache**
+
+A build is in `runner-builds/<revision>/linux-<cpu>/` in the tim data directory (`~/.local/share/tim` by default). The CPU is `x64` or `arm64`. The directory has `tim`, `claude_code/tim_mcp.js`, and `manifest.json` with the size and SHA-256 of each file. tim uses a build only when the manifest and the files match. If not, it compiles again. tim does not remove old revision directories. You can delete them.
+
+**Installation on the machine**
+
+1. tim reads the system, the CPU, and `HOME` of the machine. It supports Linux on `x86_64` and `aarch64`.
+2. tim gets the build from the cache, or compiles it.
+3. tim uploads the files to a temporary directory, and runs the new `tim --version`. The full revision must be equal to the revision of the server.
+4. tim moves the files to `~/.local/share/tim-runner/<revision>/`, and points the link `~/.local/bin/tim` at the executable.
+
+If a step fails, tim removes the temporary directory if it can. A previous installation and its link do not change.
+
+The machine needs `/bin/bash`. The Claude executor also needs Bun on `PATH`, because it starts `claude_code/tim_mcp.js` with `bun`.
 
 ## Configure the runner
 
@@ -1164,6 +1202,7 @@ sudo loginctl enable-linger "$USER"
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
+- Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`

@@ -699,6 +699,8 @@ Another machine, such as a laptop, can connect to the web server as a host. The 
 2. On the laptop, run the printed `tim runner configure --server ... --host-id ... --token ...` command.
 3. On the laptop, run `tim runner`. It reconnects automatically after sleep or a network loss.
 
+**Managed machines** (not active yet). The server builds the tim CLI for them from its own sources. Build the web app from a clean git checkout, and keep that checkout on the server. See [Runner build and installation](docs/runner.md#runner-build-and-installation).
+
 **Run work on a host.** The plan and PR pages of the web interface have a **Host** field. Generate, Run Agent, review, proof, and the other actions start on the selected host, and the host policy sets the default. Code moves between hosts only through `origin`. When a host does not answer a launch, the page shows it as unknown and blocks a second run. Check the host, then use **Clear launch**. See [`docs/runner.md`](docs/runner.md#plan-and-pr-actions).
 
 A limit: an agent shell tool with a timeout shorter than five minutes can stop a `tim` command on a host while it still tries a plan write. The change is then not confirmed. Check the plan before a new try.

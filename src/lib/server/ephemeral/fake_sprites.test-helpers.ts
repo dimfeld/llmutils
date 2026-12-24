@@ -7,6 +7,8 @@ export interface FakeSprite {
   labels: string[];
   status: string;
   backend: string;
+  /** More environment variables of its commands, such as `HOME`. */
+  env?: Record<string, string>;
 }
 
 export interface FakeRequest {
@@ -183,7 +185,11 @@ export class FakeSprites {
       }
       case 'POST /exec': {
         const process = Bun.spawn(body.argv as string[], {
-          env: { PATH: Bun.env.PATH, ...(body.env as Record<string, string> | undefined) },
+          env: {
+            PATH: Bun.env.PATH,
+            ...sprite.env,
+            ...(body.env as Record<string, string> | undefined),
+          },
           stderr: 'pipe',
         });
         const [stdout, stderr] = await Promise.all([
@@ -245,16 +251,21 @@ export class FakeSprites {
     const stdin = data.process!.stdin;
     if (typeof message === 'string') return;
     if (message[0] === 0x04) {
-      void stdin.end();
+      ignoreClosedInput(() => stdin.end());
       return;
     }
     data.received += message.length - 1;
-    void stdin.write(message.subarray(1));
+    ignoreClosedInput(() => stdin.write(message.subarray(1)));
     if (this.dropUploadAfter !== null && data.received >= this.dropUploadAfter) {
       socket.close(1011);
-      void stdin.end();
+      ignoreClosedInput(() => stdin.end());
     }
   }
+}
+
+/** The command can end before it reads all of its input. */
+function ignoreClosedInput(action: () => unknown): void {
+  void (async () => action())().catch(() => {});
 }
 
 function fail(status: number, code: string): Response {

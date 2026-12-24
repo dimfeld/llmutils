@@ -69,7 +69,7 @@ import {
   listReadyPlansParameters,
 } from './tools/schemas.js';
 import { parseOptionalPlanIdFromCliArg, parsePlanIdFromCliArg } from './plans.js';
-import { getVersionString } from './build_info.js';
+import { getFullVersionString } from './build_info.js';
 
 function parsePlanIdOption(value: string | undefined): number | undefined;
 function parsePlanIdOption(value: string[] | undefined): number[] | undefined;
@@ -210,7 +210,7 @@ export function registerShutdownSignalHandlers(
 program
   .name('tim')
   .description('Generate and execute task plans using LLMs')
-  .version(getVersionString(), '-V, --version', 'Output the build version and exit');
+  .version(getFullVersionString(), '-V, --version', 'Output the build version and exit');
 
 const statusSchemaHelpText = `(${statusSchema.options.join(', ')})`;
 program.option(

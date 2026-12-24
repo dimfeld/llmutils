@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import devtoolsJson from 'vite-plugin-devtools-json';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import { sveltekit } from '@sveltejs/kit/vite';
@@ -7,6 +8,7 @@ import adapter from '@sveltejs/adapter-node';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'path';
+import { webBuildDefines } from './src/common/cli_build.ts';
 
 function createPlaywrightTestEnv() {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tim-playwright-test-'));
@@ -32,8 +34,18 @@ function createPlaywrightTestEnv() {
 
 const playwrightTestEnv = createPlaywrightTestEnv();
 
+/** Puts the source revision and location into the web build, for the runner builds. */
+function timBuildInfo(): Plugin {
+  return {
+    name: 'tim-build-info',
+    apply: 'build',
+    config: async () => ({ define: await webBuildDefines(import.meta.dirname) }),
+  };
+}
+
 export default defineConfig({
   plugins: [
+    timBuildInfo(),
     tailwindcss(),
     sveltekit({
       adapter: adapter(),
