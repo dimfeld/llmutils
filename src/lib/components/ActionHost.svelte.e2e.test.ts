@@ -171,7 +171,8 @@ function twoHosts(mode: 'any' | 'default' | 'required' = 'default'): void {
       }),
     ],
     policy: mode === 'any' ? { mode } : { mode, hostId: 'alpha' },
-    preselectedHostId: mode === 'any' ? 'server' : 'alpha',
+    providers: [],
+    preselected: { kind: 'host', hostId: mode === 'any' ? 'server' : 'alpha' },
     project: null,
   };
 }
@@ -238,7 +239,10 @@ describe('the host selector of a page', () => {
 
   test('shows an unavailable preselected host with its reason, without a fallback', async () => {
     twoHosts();
-    launchStateMock.options = { ...launchStateMock.options, preselectedHostId: 'gone' };
+    launchStateMock.options = {
+      ...launchStateMock.options,
+      preselected: { kind: 'host', hostId: 'gone' },
+    };
     renderPlan();
     await expect.element(hostSelect).toHaveValue('gone');
     await expect.element(page.getByText('Host gone cannot be used: Offline')).toBeVisible();
@@ -512,7 +516,10 @@ describe('a list row', () => {
   });
 
   test('shows why the policy host cannot be used', async () => {
-    launchStateMock.options = { ...launchStateMock.options, preselectedHostId: 'gone' };
+    launchStateMock.options = {
+      ...launchStateMock.options,
+      preselected: { kind: 'host', hostId: 'gone' },
+    };
     render(ShepherdPrRow, { pr: shepherdPr(7, 1) });
     await expect.element(page.getByText('Host gone cannot be used: Offline')).toBeVisible();
     await expect.element(fixCi).toBeDisabled();

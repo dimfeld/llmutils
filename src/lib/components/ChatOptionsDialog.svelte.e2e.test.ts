@@ -60,7 +60,11 @@ function launch(
   return {
     hosts: launchHosts,
     policy,
-    preselectedHostId: policy && policy.mode !== 'any' ? policy.hostId : 'server-node',
+    providers: [],
+    preselected: {
+      kind: 'host',
+      hostId: policy && 'hostId' in policy ? policy.hostId : 'server-node',
+    },
     project: { projectId: 7, projectKind: 'repository', hasRemote: true },
     hasProject: true,
   };
@@ -265,9 +269,37 @@ describe('ChatOptionsDialog host selector', () => {
     });
   });
 
+  test('a default provider preselects the provider, and permits the server', async () => {
+    const data: ChatLaunchChoices = {
+      ...launch({ mode: 'default', provider: 'sprites' }),
+      preselected: { kind: 'provider', provider: 'sprites' },
+      providers: [
+        {
+          provider: 'sprites',
+          label: 'Sprites 2',
+          projectAvailable: true,
+          limits: { idleMinutes: 5, sleepRetentionHours: 24, maxActiveMachines: 3 },
+        },
+      ],
+    };
+    const onselect = renderDialog({ launch: data });
+    await expect.element(hostSelect).toHaveValue('provider:sprites');
+    await modelButton.click();
+    expect(onselect).toHaveBeenLastCalledWith(options[0], undefined, undefined, { hostId: null });
+
+    await hostSelect.selectOptions('server-node');
+    await modelButton.click();
+    expect(onselect).toHaveBeenLastCalledWith(options[0], undefined, undefined, {
+      hostId: 'server-node',
+    });
+  });
+
   test('uses a server that is not in the host table', async () => {
     const onselect = renderDialog({
-      launch: { ...launch(undefined, [{ ...hosts[0], hostId: null }]), preselectedHostId: null },
+      launch: {
+        ...launch(undefined, [{ ...hosts[0], hostId: null }]),
+        preselected: { kind: 'host', hostId: null },
+      },
     });
     await modelButton.click();
     expect(onselect).toHaveBeenCalledWith(options[0], undefined, undefined, { hostId: null });
@@ -395,5 +427,35 @@ describe('ChatOptionsDialog project setup', () => {
     expect(onselect).toHaveBeenCalledWith(options[0], 'Fix the bug', undefined, {
       hostId: 'desktop',
     });
+  });
+});
+
+describe('ChatOptionsDialog managed machine providers', () => {
+  const provider = {
+    provider: 'sprites' as const,
+    label: 'Sprites 2',
+    projectAvailable: true,
+    limits: { idleMinutes: 10, sleepRetentionHours: 24, maxActiveMachines: 2 },
+  };
+
+  test('shows the cost and gives the provider that the user chose', async () => {
+    const onselect = renderDialog({ launch: { ...launch(), providers: [provider] } });
+    await expect.element(hostSelect).toHaveValue('server-node');
+    expect(page.getByText(/a machine that Sprites 2 bills/).elements()).toHaveLength(0);
+
+    await hostSelect.selectOptions('Sprites 2');
+    await expect.element(page.getByText(/a machine that Sprites 2 bills/)).toBeVisible();
+    await modelButton.click();
+    expect(onselect.mock.calls[0][3]).toEqual({ hostId: null, provider: 'sprites' });
+  });
+
+  test('does not let an unavailable provider be chosen', async () => {
+    renderDialog({
+      launch: {
+        ...launch(),
+        providers: [{ ...provider, projectAvailable: false, unavailableReason: 'Not enabled' }],
+      },
+    });
+    await expect.element(option(/^Sprites 2 — Not enabled/)).toBeDisabled();
   });
 });

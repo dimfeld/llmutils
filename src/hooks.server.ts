@@ -376,10 +376,15 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
 }
 
 /** Needs the session manager and the runner hub. */
-function ensureSessionToolService(db: Database): boolean {
+function ensureSessionToolService(db: Database, config: TimConfig): boolean {
   if (getSessionToolService()) return false;
   const service = new SessionToolService({
     db,
+    config,
+    // The managed launch service can start after this service.
+    get managedLaunches() {
+      return getManagedLaunchService();
+    },
     hub: getRunnerHub(),
     remoteLaunchClient: getRemoteLaunchClient(),
     manager: getSessionManager(),
@@ -422,7 +427,9 @@ async function ensureManagedLaunchService(db: Database, config: TimConfig): Prom
       client,
       manager: getSessionManager(),
       onLocationsChanged: (hostId) => getSessionManager().emitHostUpdated(hostId),
+      onChanged: () => getSessionManager().emitManagedUpdated(),
       onDispatched: (hostId) => getChildSessionNotices()?.sessionStarted(hostId),
+      onChildNotStarted: (parentChatId) => getChildSessionNotices()?.childEnded(parentChatId),
     });
     service.start();
     setManagedLaunchService(service);
@@ -455,7 +462,7 @@ export const init: ServerInit = async () => {
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
     await ensureRunnerHub(db, config);
-    ensureSessionToolService(db);
+    ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
     await ensureManagedLaunchService(db, config);
     registerCurrentShutdownHandlers();
@@ -512,7 +519,7 @@ export const init: ServerInit = async () => {
     ensureScheduledTaskRunner(db);
     ensureOperationLogPruner(db);
     await ensureRunnerHub(db, config);
-    ensureSessionToolService(db);
+    ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
     await ensureManagedLaunchService(db, config);
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
@@ -649,7 +656,7 @@ export const init: ServerInit = async () => {
 
     // Before discovery, so that they see each session that connects.
     createdResources.childSessionNotices = ensureChildSessionNotices(db);
-    createdResources.sessionToolService = ensureSessionToolService(db);
+    createdResources.sessionToolService = ensureSessionToolService(db, config);
     createdResources.managedLaunchService = await ensureManagedLaunchService(db, config);
 
     await discoveryClient.start();

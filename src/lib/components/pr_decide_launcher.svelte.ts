@@ -56,11 +56,14 @@ export class PrDecideLauncher {
 
   constructor(getStack: () => StackDecisionsSummary | null) {
     this.#getStack = getStack;
-    this.page = useActionPage(() => {
-      const stack = getStack();
-      const pr = stack ? (this.target ?? getStackDecideTarget(stack)) : null;
-      return stack && pr ? { projectId: stack.projectId, prNumber: pr.prNumber } : null;
-    });
+    this.page = useActionPage(
+      () => {
+        const stack = getStack();
+        const pr = stack ? (this.target ?? getStackDecideTarget(stack)) : null;
+        return stack && pr ? { projectId: stack.projectId, prNumber: pr.prNumber } : null;
+      },
+      { providerActions: null }
+    );
 
     // Open the session that the dialog started. Only `start` sets `launch`, and the server
     // refuses a start while a different session runs in the stack.
@@ -117,7 +120,7 @@ export class PrDecideLauncher {
     const pr = this.target;
     const { host, launch } = this.page;
     if (!stack || !pr || !this.dialogOpen || this.disabled) return;
-    if (host.problem !== null || launch.blocked) return;
+    if (host.problem !== null || host.unsupportedReason !== null || launch.blocked) return;
     const message = this.text.trim() || undefined;
     this.#clearMessage();
     this.launch = { prUrl: pr.prUrl, started: false };

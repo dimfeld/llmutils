@@ -437,6 +437,7 @@ export class SessionManager {
       'boardflow:prep-finished',
       'rate-limit:updated',
       'host:updated',
+      'managed:updated',
     ];
 
     for (const eventType of eventTypes) {

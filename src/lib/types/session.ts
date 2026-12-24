@@ -359,6 +359,7 @@ export interface SessionClientEventMap {
   'boardflow:prep-finished': BoardflowPreparationFinishedEvent;
   'rate-limit:updated': RateLimitUpdatedEvent;
   'host:updated': HostUpdatedEvent;
+  'managed:updated': Record<string, never>;
 }
 
 export type SessionClientEventName = keyof SessionClientEventMap;

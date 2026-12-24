@@ -185,9 +185,12 @@
     const hostBlocked = host.problem !== null;
     // These actions also need the settings of the host.
     const configBlocked = host.configBlocker !== null;
+    // Managed machines run only Generate, Run Agent, Review, and Generate Proof.
+    const hostOnlyBlocked = hostBlocked || host.unsupportedReason !== null;
+    const hostConfigOnlyBlocked = configBlocked || host.unsupportedReason !== null;
 
     const chatItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Chat',
       startingLabel: 'Starting…',
       onclick: () => (chatDialogOpen = true),
@@ -237,7 +240,7 @@
       starting: startingFinish,
     };
     const rebaseItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Rebase',
       startingLabel: 'Starting Rebase…',
       onclick: handleRebase,
@@ -245,7 +248,7 @@
       starting: startingRebase,
     };
     const mergeItem: ActionItem = {
-      disabled: configBlocked,
+      disabled: hostConfigOnlyBlocked,
       label: plan.epic ? 'Merge All to Main' : 'Merge to Main',
       startingLabel: 'Starting Merge…',
       onclick: handleMerge,
@@ -261,7 +264,7 @@
       starting: startingReview,
     };
     const autoreviewItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Autoreview',
       startingLabel: 'Starting Autoreview…',
       onclick: handleAutoreview,
@@ -269,7 +272,7 @@
       starting: startingAutoreview,
     };
     const shellItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Shell',
       startingLabel: 'Starting Shell…',
       onclick: handleShell,
@@ -277,7 +280,7 @@
       starting: startingShell,
     };
     const createPrItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Create PR',
       startingLabel: 'Starting PR Creation…',
       onclick: handleCreatePr,
@@ -285,7 +288,7 @@
       starting: startingCreatePr,
     };
     const prStackItem: ActionItem = {
-      disabled: hostBlocked,
+      disabled: hostOnlyBlocked,
       label: 'Split PR',
       startingLabel: 'Starting PR split…',
       onclick: handlePrStack,
@@ -293,7 +296,7 @@
       starting: startingPrStack,
     };
     const finishNoMarkDoneItem: ActionItem = {
-      disabled: configBlocked,
+      disabled: hostConfigOnlyBlocked,
       label: 'Update Docs',
       startingLabel: 'Starting Updating Docs…',
       onclick: handleUpdateDocs,
@@ -309,7 +312,7 @@
       starting: startingProof,
     };
     const uploadArtifactsItem: ActionItem = {
-      disabled: configBlocked,
+      disabled: hostConfigOnlyBlocked,
       label: 'Upload artifacts to PR',
       startingLabel: 'Starting upload…',
       onclick: handleUploadArtifacts,
@@ -781,17 +784,26 @@
   /** Sends one launch of this plan. The launch state of the page shows the result. */
   async function launchPlanAction<T extends { status: string }>(
     label: string,
-    request: (args: { planUuid: string; hostId?: string }) => Promise<T>
+    request: (args: { planUuid: string; hostId?: string }) => Promise<T>,
+    args: () => { hostId?: string } = () => host.request
   ): Promise<T | null> {
     errorMessage = null;
     successMessage = null;
-    return launch.run(label, () => request({ planUuid: plan.uuid, ...host.request }));
+    return launch.run(label, () => request({ planUuid: plan.uuid, ...args() }));
+  }
+
+  /** For an action that a managed machine can run too. */
+  function launchManagedAction<T extends { status: string }>(
+    label: string,
+    request: (args: { planUuid: string; hostId?: string }) => Promise<T>
+  ): Promise<T | null> {
+    return launchPlanAction(label, request, () => host.providerRequest);
   }
 
   async function handleGenerate() {
     startingGenerate = true;
     try {
-      await launchPlanAction('Generate', startGenerate);
+      await launchManagedAction('Generate', startGenerate);
     } finally {
       startingGenerate = false;
     }
@@ -856,7 +868,7 @@
     }
     startingAgent = true;
     try {
-      await launchPlanAction('Agent', startAgent);
+      await launchManagedAction('Agent', startAgent);
     } finally {
       startingAgent = false;
     }
@@ -883,7 +895,7 @@
   async function handleReview() {
     startingReview = true;
     try {
-      await launchPlanAction('Review', startReview);
+      await launchManagedAction('Review', startReview);
     } finally {
       startingReview = false;
     }
@@ -1008,7 +1020,7 @@
   async function handleProof() {
     startingProof = true;
     try {
-      await launchPlanAction('Proof generation', startProof);
+      await launchManagedAction('Proof generation', startProof);
     } finally {
       startingProof = false;
     }
@@ -1731,7 +1743,9 @@
           <button
             type="button"
             onclick={() => handleStartReviewGuide(false)}
-            disabled={Boolean(reviewGuideRunning) || hasInProgressReview}
+            disabled={Boolean(reviewGuideRunning) ||
+              hasInProgressReview ||
+              host.unsupportedReason !== null}
             class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
             title="Generate a full review guide with issue extraction"
           >
@@ -1740,7 +1754,9 @@
           <button
             type="button"
             onclick={() => handleStartReviewGuide(true)}
-            disabled={Boolean(reviewGuideRunning) || hasInProgressReview}
+            disabled={Boolean(reviewGuideRunning) ||
+              hasInProgressReview ||
+              host.unsupportedReason !== null}
             class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
             title="Generate only the review guide prompt output"
           >
@@ -2092,7 +2108,7 @@
   open={chatDialogOpen}
   options={chatExecutorOptions}
   prompts={chatPrompts}
-  note={host.quiet || !host.hostName ? undefined : `Runs on host ${host.hostName}.`}
+  note={host.runsOnNote}
   onOpenChange={(open) => (chatDialogOpen = open)}
   onselect={handleChat}
 />

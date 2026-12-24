@@ -33,10 +33,12 @@
     'pr-rebase': 'Conflict fix',
   };
 
-  const { host, launch } = createActionPage(() =>
-    action.projectId == null || action.prNumber == null
-      ? null
-      : { projectId: action.projectId, prNumber: action.prNumber, planUuid: action.planUuid }
+  const { host, launch } = createActionPage(
+    () =>
+      action.projectId == null || action.prNumber == null
+        ? null
+        : { projectId: action.projectId, prNumber: action.prNumber, planUuid: action.planUuid },
+    { providerActions: null }
   );
   let navigationError = $state<string | null>(null);
 

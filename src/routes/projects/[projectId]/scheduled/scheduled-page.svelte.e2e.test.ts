@@ -72,6 +72,7 @@ function overview(
   return {
     hasPrimaryWorkspace: true,
     runnerHost: null,
+    policyProblem: null,
     hasBoardflow: false,
     activeRun: null,
     scheduledTasks,

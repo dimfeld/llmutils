@@ -12,6 +12,7 @@ export interface ProjectCreateOptions {
   name?: string;
   description?: string;
   hostPolicy?: string;
+  provider?: string;
   host?: string;
   /** Create the project on the tim server of the runner config. */
   server?: boolean;

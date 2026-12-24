@@ -1328,6 +1328,10 @@ projectCommand
   .option('--host-policy <mode>', 'Where chats run: any, default, or required')
   .option('--host <host>', 'The host ID or name for the default or required policy')
   .option(
+    '--provider <provider>',
+    'The managed machine provider (sprites) for the default or required policy, instead of a host'
+  )
+  .option(
     '--server',
     'On a runner machine: create the project on the tim server, with its location on this host (default policy: required)'
   )
@@ -1349,13 +1353,18 @@ projectCommand
 projectCommand
   .command('host-policy <project> [mode] [host]')
   .description(
-    'Show or set the host policy of a project: any, default <host>, or required <host> (host ID or name)'
+    'Show or set the host policy of a project: any, default <host>, or required <host> (host ID or name). Use --provider instead of a host for managed machines'
   )
-  .action(async (projectRef, mode, hostRef, _options, command) => {
+  .option('--provider <provider>', 'The managed machine provider (sprites), instead of a host')
+  .action(async (projectRef, mode, hostRef, options, command) => {
     const { handleProjectHostPolicyCommand } = await import('./commands/project.js');
-    await handleProjectHostPolicyCommand(projectRef, mode, hostRef, command).catch(
-      handleCommandError
-    );
+    await handleProjectHostPolicyCommand(
+      projectRef,
+      mode,
+      hostRef,
+      command,
+      options.provider
+    ).catch(handleCommandError);
   });
 
 projectCommand

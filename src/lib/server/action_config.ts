@@ -1,6 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
+import type { ManagedMachineProvider } from '$tim/configSchema.js';
 import { getProjectById } from '$tim/db/project.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { toActionConfig, type ActionConfig } from '$tim/launch/action_config.js';
 
@@ -12,6 +15,8 @@ export interface GetActionConfigOptions {
   projectId: number;
   /** Omit for the host that the project policy selects. */
   hostId?: string | null;
+  /** A managed machine provider as the target, instead of a host. */
+  provider?: ManagedMachineProvider;
 }
 
 export interface HostActionConfig {
@@ -44,13 +49,29 @@ export async function loadHostActionConfig(
 /**
  * The action config of a project on the selected host. Throws `LaunchHostError` for a host that
  * cannot be used, and an `Error` when the host cannot give the config.
+ *
+ * With a provider as the target, the target has no config of its own. The server
+ * checkout then gives it, and the config is null without a checkout. The machine decides later.
  */
 export async function getActionConfig(
   db: Database,
   hub: RunnerHub | null,
   client: RemoteLaunchClient | null,
-  { projectId, hostId }: GetActionConfigOptions
-): Promise<HostActionConfig> {
-  const host = selectLaunchHost(db, hub, { projectId, requestedHostId: hostId });
+  { projectId, hostId, provider }: GetActionConfigOptions
+): Promise<HostActionConfig | { host: null; config: ActionConfig | null }> {
+  if (provider || (!hostId && 'provider' in getProjectHostPolicy(db, projectId))) {
+    const path = getPrimaryWorkspacePath(db, projectId);
+    return {
+      host: null,
+      config: path
+        ? toActionConfig(await loadEffectiveConfig(undefined, { cwd: path, quiet: true }))
+        : null,
+    };
+  }
+  const host = selectLaunchHost(db, hub, {
+    projectId,
+    requestedHostId: hostId,
+    acceptsHost: true,
+  });
   return { host, config: await loadHostActionConfig(db, client, projectId, host) };
 }

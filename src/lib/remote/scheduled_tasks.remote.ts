@@ -37,7 +37,7 @@ import {
   type ScheduledTaskRunStatus,
 } from '$tim/db/scheduled_task.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
-import { getRunnerPolicyHost } from '$tim/projects/host_policy.js';
+import { getServerRunBlock } from '$tim/projects/host_policy.js';
 import { generateScheduledTaskTitle } from '$tim/title_generation.js';
 import {
   hasBoardflowCredentials,
@@ -132,6 +132,8 @@ export interface ScheduledTaskOverview {
   hasPrimaryWorkspace: boolean;
   /** The name of the runner host where the project runs, or null for the server. */
   runnerHost: string | null;
+  /** Why the policy permits no scheduled task run at all, or null. */
+  policyProblem: string | null;
   /** Without credentials, the user cannot select the Boardflow proposal types. */
   hasBoardflow: boolean;
   /** The active run of the project. Only one scheduled task can run at a time. */
@@ -300,9 +302,16 @@ export const getScheduledTasks = query(
   async ({ projectId }): Promise<ScheduledTaskOverview> => {
     const db = await requireProject(projectId);
     const activeRun = getActiveScheduledTaskRun(db, projectId);
+    const block = getServerRunBlock(db, projectId);
     return {
       hasPrimaryWorkspace: getPrimaryWorkspacePath(db, projectId) !== null,
-      runnerHost: getRunnerPolicyHost(db, projectId)?.name ?? null,
+      runnerHost: block?.kind === 'host' ? block.name : null,
+      policyProblem:
+        block?.kind === 'provider'
+          ? `This project runs on managed machines of ${block.label}. A scheduled task cannot run there.`
+          : block?.kind === 'invalid'
+            ? 'The host policy of this project is not valid. Set the host policy again.'
+            : null,
       hasBoardflow: await hasBoardflowCredentials(projectId),
       activeRun: activeRun && { id: activeRun.id, scheduledTaskId: activeRun.scheduled_task_id },
       scheduledTasks: listScheduledTasks(db, projectId).map((row) => toSummary(db, row)),

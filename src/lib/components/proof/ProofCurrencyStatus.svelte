@@ -31,10 +31,10 @@
     canRunProof?: boolean;
   } = $props();
 
-  const { host, launch, owned } = useActionPage(() => ({
-    projectId: Number(projectId),
-    planUuid,
-  }));
+  const { host, launch, owned } = useActionPage(
+    () => ({ projectId: Number(projectId), planUuid }),
+    { providerActions: 'Generate Proof' }
+  );
 
   // The page summary has no manual checks and no currency. The query adds them.
   let statusQuery = $derived(getProofStatus({ planUuid, prUrl }));
@@ -49,7 +49,7 @@
   async function runAgain(): Promise<void> {
     starting = true;
     try {
-      await launch.run('Proof', () => startProof({ planUuid, ...host.request }));
+      await launch.run('Proof', () => startProof({ planUuid, ...host.providerRequest }));
     } finally {
       starting = false;
     }

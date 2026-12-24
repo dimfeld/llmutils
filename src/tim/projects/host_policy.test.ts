@@ -5,8 +5,12 @@ import { openDatabase } from '../db/database.js';
 import { createRunnerHost, ensureServerHost } from '../db/host.js';
 import { getOrCreateProject } from '../db/project.js';
 import {
+  formatHostPolicy,
   getProjectHostPolicy,
+  getServerRunBlock,
   parseHostPolicy,
+  resolveHostPolicyInput,
+  setProjectHostPolicy,
   validateHostPolicyForWrite,
 } from './host_policy.js';
 import { writeProjectSettingSet } from '../sync/write_router.js';
@@ -27,7 +31,7 @@ describe('project host policy', () => {
 
   afterEach(() => db.close(false));
 
-  test('parses valid modes and uses any for missing or malformed values', () => {
+  test('parses old settings unchanged, and any only for a missing setting', () => {
     expect(parseHostPolicy({ mode: 'any' })).toEqual({ mode: 'any' });
     expect(parseHostPolicy({ mode: 'default', hostId: 'laptop' })).toEqual({
       mode: 'default',
@@ -38,8 +42,46 @@ describe('project host policy', () => {
       hostId: 'laptop',
     });
     expect(parseHostPolicy(undefined)).toEqual({ mode: 'any' });
-    expect(parseHostPolicy({ mode: 'required', hostId: '' })).toEqual({ mode: 'any' });
-    expect(parseHostPolicy({ mode: 'unknown', hostId: 'laptop' })).toEqual({ mode: 'any' });
+    expect(parseHostPolicy(null)).toEqual({ mode: 'any' });
+    expect(parseHostPolicy({ mode: 'default', provider: 'sprites' })).toEqual({
+      mode: 'default',
+      provider: 'sprites',
+    });
+  });
+
+  test.each([
+    { mode: 'required', hostId: '' },
+    { mode: 'unknown', hostId: 'laptop' },
+    { mode: 'required' },
+    { mode: 'required', hostId: 'laptop', provider: 'sprites' },
+    { mode: 'required', provider: 'other' },
+    'required',
+  ])('reads %o as invalid, not as any', (value) => {
+    expect(parseHostPolicy(value)).toEqual({ mode: 'invalid' });
+  });
+
+  test('builds, stores, and describes a provider policy', async () => {
+    const project = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' });
+    const policy = resolveHostPolicyInput(db, 'required', undefined, 'sprites');
+    expect(policy).toEqual({ mode: 'required', provider: 'sprites' });
+    // No provider is enabled in this config. The write is permitted.
+    await setProjectHostPolicy(db, {} as TimConfig, project.id, policy);
+    expect(getProjectHostPolicy(db, project.id)).toEqual(policy);
+    expect(formatHostPolicy(db, policy)).toBe('required: Sprites 2 (provider sprites)');
+    expect(formatHostPolicy(db, { mode: 'invalid' })).toContain('invalid');
+    expect(getServerRunBlock(db, project.id)).toEqual({ kind: 'provider', label: 'Sprites 2' });
+  });
+
+  test('refuses wrong provider input', () => {
+    expect(() => resolveHostPolicyInput(db, 'default', 'server-node', 'sprites')).toThrow(
+      'a host or a provider, not both'
+    );
+    expect(() => resolveHostPolicyInput(db, 'any', undefined, 'sprites')).toThrow(
+      'does not take a host or a provider'
+    );
+    expect(() => resolveHostPolicyInput(db, 'default', undefined, 'other')).toThrow(
+      'Unknown provider "other"'
+    );
   });
 
   test('reads a policy written through the sync write router', async () => {

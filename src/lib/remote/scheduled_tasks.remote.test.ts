@@ -128,6 +128,7 @@ describe('scheduled task remote functions', () => {
     expect(await invokeQuery(getScheduledTasks, { projectId })).toEqual({
       hasPrimaryWorkspace: true,
       runnerHost: null,
+      policyProblem: null,
       hasBoardflow: false,
       activeRun: null,
       scheduledTasks: [],

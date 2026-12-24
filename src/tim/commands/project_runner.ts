@@ -177,6 +177,11 @@ function hostPolicyModeFromOptions(options: ProjectCreateOptions): RunnerHostPol
   if (options.host !== undefined) {
     throw new Error('Do not use --host with --server. The host is always this runner host.');
   }
+  if (options.provider !== undefined) {
+    throw new Error(
+      'Do not use --provider with --server. Set the provider on the tim server with `tim project host-policy`.'
+    );
+  }
   const mode = runnerHostPolicyModeSchema.safeParse(options.hostPolicy ?? 'required');
   if (!mode.success) {
     throw new Error(`Unknown host policy "${options.hostPolicy}". Use any, default, or required.`);

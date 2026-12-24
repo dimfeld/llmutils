@@ -13,7 +13,12 @@ import {
   type LaunchTargets,
 } from '#lib/server/launch_lock.js';
 import { LaunchHostError } from '#lib/server/launch_host.js';
-import { getRemoteLaunchClient, getRunnerHub } from '#lib/server/session_context.js';
+import {
+  getManagedLaunchService,
+  getRemoteLaunchClient,
+  getRunnerHub,
+} from '#lib/server/session_context.js';
+import { MANAGED_MACHINE_PROVIDERS } from '$tim/configSchema.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 
@@ -21,6 +26,8 @@ const actionHostSchema = z.object({
   projectId: z.number().int().positive(),
   /** Omit for the host that the project policy selects. */
   hostId: z.string().min(1).nullable().optional(),
+  /** A managed machine provider as the target, instead of a host. */
+  provider: z.enum(MANAGED_MACHINE_PROVIDERS).optional(),
 });
 
 /**
@@ -28,23 +35,32 @@ const actionHostSchema = z.object({
  * host cannot be used, `config` is null and `error` gives the reason. There is no fallback to
  * another host.
  */
-export const getActionHostOptions = query(actionHostSchema, async ({ projectId, hostId }) => {
-  const { db } = await getServerContext();
-  const hub = getRunnerHub();
-  const options = listLaunchHosts(db, (id) => hub?.isOnline(id) ?? false, projectId);
-  const selectedHostId = hostId ?? options.preselectedHostId;
-  try {
-    const { config } = await getActionConfig(db, hub, getRemoteLaunchClient(), {
-      projectId,
-      hostId,
+export const getActionHostOptions = query(
+  actionHostSchema,
+  async ({ projectId, hostId, provider }) => {
+    const { db, config: serverConfig } = await getServerContext();
+    const hub = getRunnerHub();
+    const options = listLaunchHosts(db, (id) => hub?.isOnline(id) ?? false, projectId, {
+      config: serverConfig,
+      serviceAvailable: Boolean(getManagedLaunchService()),
     });
-    return { ...options, selectedHostId, config, error: null };
-  } catch (err) {
-    if (!(err instanceof LaunchHostError)) console.warn('[web-ui] No action settings', err);
-    const message = err instanceof Error ? err.message : String(err);
-    return { ...options, selectedHostId, config: null, error: message };
+    const preselectedHostId =
+      options.preselected?.kind === 'host' ? options.preselected.hostId : null;
+    const selectedHostId = hostId ?? preselectedHostId;
+    try {
+      const { config } = await getActionConfig(db, hub, getRemoteLaunchClient(), {
+        projectId,
+        hostId,
+        provider,
+      });
+      return { ...options, selectedHostId, config, error: null };
+    } catch (err) {
+      if (!(err instanceof LaunchHostError)) console.warn('[web-ui] No action settings', err);
+      const message = err instanceof Error ? err.message : String(err);
+      return { ...options, selectedHostId, config: null, error: message };
+    }
   }
-});
+);
 
 const launchTargetSchema = z.union([
   z.object({ planUuid: z.string().min(1) }),

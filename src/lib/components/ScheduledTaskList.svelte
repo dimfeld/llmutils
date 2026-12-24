@@ -27,8 +27,11 @@
   let overview = $derived(getScheduledTasks({ projectId }));
   let activeRun = $derived(overview.current?.activeRun ?? null);
   let runnerHost = $derived(overview.current?.runnerHost ?? null);
+  let policyProblem = $derived(overview.current?.policyProblem ?? null);
   /** When the runner host cannot start a run, the server gives the reason. */
-  let canRun = $derived(runnerHost !== null || (overview.current?.hasPrimaryWorkspace ?? false));
+  let canRun = $derived(
+    !policyProblem && (runnerHost !== null || (overview.current?.hasPrimaryWorkspace ?? false))
+  );
 
   /** The open form. Its scheduled task is null for a new one. */
   let form = $state.raw<{ scheduledTask: ScheduledTaskSummary | null } | null>(null);
@@ -108,7 +111,8 @@
 
   {#if overview.current && !canRun}
     <p class="rounded-md border border-border px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-      This project has no primary workspace, so it cannot run scheduled tasks here.
+      {policyProblem ??
+        'This project has no primary workspace, so it cannot run scheduled tasks here.'}
     </p>
   {/if}
   {#if overview.error}

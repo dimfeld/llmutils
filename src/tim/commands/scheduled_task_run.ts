@@ -29,7 +29,7 @@ import {
   scheduledTaskRunLaunchSpecSchema,
   type ScheduledTaskRunLaunchSpec,
 } from '../launch/launch_request.js';
-import { getRunnerPolicyHost } from '../projects/host_policy.js';
+import { getServerRunBlock, invalidHostPolicyMessage } from '../projects/host_policy.js';
 import { getDeadRunReason } from '../run_liveness.js';
 import {
   readFileIfExists,
@@ -74,13 +74,19 @@ export function getPreparedRun(
 /** Create a manual run. Throws when a different run is active in the project. */
 export function startManualRun(db: Database, scheduledTask: ScheduledTaskRow): ScheduledTaskRunRow {
   const projectId = scheduledTask.project_id;
-  const runnerHost = getRunnerPolicyHost(db, projectId);
-  if (runnerHost) {
-    // Only the web server has the connection to the runner hosts.
+  const block = getServerRunBlock(db, projectId);
+  if (block) {
     const project = getProjectById(db, projectId);
+    const name = project?.name || project?.repository_id || String(projectId);
+    if (block.kind === 'invalid') throw new Error(invalidHostPolicyMessage(name));
+    if (block.kind === 'provider') {
+      throw new Error(
+        `Project ${name} runs on managed machines of ${block.label}. A scheduled task cannot run there.`
+      );
+    }
+    // Only the web server has the connection to the runner hosts.
     throw new Error(
-      `Project ${project?.name || project?.repository_id} runs on host ${runnerHost.name}. ` +
-        'Use Run now in the web interface.'
+      `Project ${name} runs on host ${block.name}. Use Run now in the web interface.`
     );
   }
   if (!getPrimaryWorkspacePath(db, projectId)) {

@@ -109,8 +109,9 @@
         ] as const
       ).some((kind) => attentionKinds.has(kind))
   );
-  const actionPage = createActionPage(() =>
-    hasHostActions ? { projectId: pr.projectId, prNumber: pr.status.pr_number } : null
+  const actionPage = createActionPage(
+    () => (hasHostActions ? { projectId: pr.projectId, prNumber: pr.status.pr_number } : null),
+    { providerActions: null }
   );
   const { host } = actionPage;
   const launchState = actionPage.launch;

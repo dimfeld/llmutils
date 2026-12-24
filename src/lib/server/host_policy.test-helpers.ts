@@ -27,6 +27,20 @@ export function setRunnerHostPolicy(
   });
 }
 
+/** Make managed machines the policy target of the project. */
+export function setProviderHostPolicy(
+  db: Database,
+  projectId: number,
+  mode: 'default' | 'required' = 'required'
+): void {
+  setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, { mode, provider: 'sprites' });
+}
+
+/** Store a policy that tim cannot read. */
+export function setInvalidHostPolicy(db: Database, projectId: number): void {
+  setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, { mode: 'required' });
+}
+
 export function clearHostPolicy(db: Database, projectId: number): void {
   setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, { mode: 'any' });
 }

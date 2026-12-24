@@ -100,7 +100,7 @@
 
   const { host, launch } = createActionPage(
     () => ({ projectId: data.plan.projectId, planUuid: data.plan.uuid }),
-    { watch: true }
+    { watch: true, providerActions: null }
   );
 
   let canFix = $derived(

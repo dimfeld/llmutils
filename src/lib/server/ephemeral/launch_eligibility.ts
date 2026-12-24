@@ -3,7 +3,8 @@ import type { Database } from 'bun:sqlite';
 import type { TimConfig } from '$tim/configSchema.js';
 import type { ManagedLaunch } from '$tim/db/managed_machine.js';
 import { getProjectById } from '$tim/db/project.js';
-import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+import { getProjectHostPolicy, invalidHostPolicyMessage } from '$tim/projects/host_policy.js';
+import { MANAGED_PROVIDER_LABELS } from '$tim/projects/provider_labels.js';
 import { getPlanActionRefusal, loadPlanEligibilityData } from '../plan_eligibility.js';
 import { getCloneRefusal } from './clone_refusal.js';
 
@@ -25,9 +26,16 @@ export function getManagedLaunchRefusal(
   if (cloneRefusal) return cloneRefusal;
 
   const name = project.name || project.repository_id;
-  // A required policy names a fixed host.
-  if (getProjectHostPolicy(db, project.id).mode === 'required') {
-    return `Project ${name} requires a specific host, so it cannot run on a managed machine`;
+  const policy = getProjectHostPolicy(db, project.id);
+  if (policy.mode === 'invalid') return invalidHostPolicyMessage(name);
+  if (policy.mode === 'required') {
+    if (!('provider' in policy)) {
+      return `Project ${name} requires a specific host, so it cannot run on a managed machine`;
+    }
+    const required = MANAGED_PROVIDER_LABELS[policy.provider];
+    if (policy.provider !== launch.provider) {
+      return `Project ${name} requires the provider ${required}`;
+    }
   }
   if (launch.target.kind === 'plan') {
     const plan = loadPlanEligibilityData(db, launch.target.planUuid);

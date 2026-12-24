@@ -67,9 +67,12 @@
   const sessionManager = useSessionManager();
   const { host, launch, owned } = useActionPage(
     () => ({ projectId: Number(projectId), planUuid }),
-    { watch: true }
+    { watch: true, providerActions: null }
   );
-  let launchBlocked = $derived(host.problem !== null || launch.blocked);
+  // Managed machines run none of these actions.
+  let launchBlocked = $derived(
+    host.problem !== null || host.unsupportedReason !== null || launch.blocked
+  );
   let fixExecutorOptions = $derived(host.config?.prFixExecutors ?? prFixExecutorOptions);
 
   let prData = $derived(await getPrStatus({ planUuid }));

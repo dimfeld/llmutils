@@ -2,6 +2,7 @@
  * The managed launch service with the fake provider, a fake machine, and real preparation steps,
  * `tim runner`, `tim` commands, and session relay.
  */
+import { cpSync, mkdirSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { vi } from 'vitest';
@@ -34,6 +35,8 @@ export interface ManagedServiceFixture {
   tailscaleDir: string;
   /** Moves the clock of the deadlines ahead. */
   clock: { offset: number };
+  /** Stops the service, and starts a new one on the same database, as a server restart does. */
+  restart: () => ManagedLaunchService;
   stop: () => Promise<void>;
 }
 
@@ -42,10 +45,17 @@ export interface ManagedServiceFixtureOptions {
   claude: string;
   /** More variables of the sessions. */
   environment?: Record<string, string>;
+  /** Each machine gets its own files, so that several machines can run at the same time. */
+  separateMachines?: boolean;
+  /** Set no limit of the provider, so that the documented defaults apply. Default: one machine. */
+  defaultLimits?: boolean;
 }
 
 /** The processes of the fake machine: those with its home directory and all given entries. */
-export async function listGuestPids(guest: ManagedGuest, ...entries: string[]): Promise<number[]> {
+export async function listGuestPids(
+  guest: Pick<ManagedGuest, 'home'>,
+  ...entries: string[]
+): Promise<number[]> {
   const pids: number[] = [];
   const wanted = [`HOME=${guest.home}`, ...entries];
   for (const entry of await fs.readdir('/proc')) {
@@ -90,6 +100,28 @@ export async function createManagedServiceFixture(
     `#!/bin/sh\nif [ "$1 $2" = "auth status" ]; then exit 0; fi\nexec ${options.claude} "$@"\n`
   );
   const origin = await createFakeOrigin(guest);
+  const homes = [guest.home];
+  if (options.separateMachines) {
+    guest.sprites.newSpriteEnv = (name) => {
+      const root = path.join(guest.directory, 'machines', name);
+      const home = path.join(root, 'home');
+      const tmp = path.join(root, 'tmp');
+      const tailscale = path.join(root, 'tailscale');
+      for (const directory of [tmp, tailscale]) mkdirSync(directory, { recursive: true });
+      cpSync(guest.home, home, { recursive: true, verbatimSymlinks: true });
+      homes.push(home);
+      return {
+        ...guest.sprites.defaultEnv,
+        HOME: home,
+        XDG_CONFIG_HOME: path.join(home, '.config'),
+        XDG_DATA_HOME: path.join(home, '.local/share'),
+        XDG_CACHE_HOME: path.join(home, '.cache'),
+        XDG_STATE_HOME: path.join(home, '.local/state'),
+        TMPDIR: tmp,
+        FAKE_TS_DIR: tailscale,
+      };
+    };
+  }
 
   const tailscaleApi = Bun.serve({
     port: 0,
@@ -111,7 +143,7 @@ export async function createManagedServiceFixture(
   const config = {
     managedMachines: {
       provider: 'sprites',
-      providers: { sprites: { maxActiveMachines: 1 } },
+      providers: { sprites: options.defaultLimits ? {} : { maxActiveMachines: 1 } },
       runnerUrl: server.url,
       tailscale: {
         clientId: 'client-id',
@@ -123,44 +155,48 @@ export async function createManagedServiceFixture(
     },
   } as TimConfig;
   const clock = { offset: 0 };
-  const service: ManagedLaunchService = new ManagedLaunchService(
-    {
-      db: guest.db,
-      config,
-      hub: server.hub,
-      client: server.client,
-      manager: server.manager,
-      preparation: {
-        installRunner: async () => ({
-          revision: REVISION,
-          platform: { os: 'linux', cpu: 'x64' },
-          executablePath: guest.executable,
-          built: false,
-        }),
-        enrollment: {
-          tailscaleApi: { baseUrl: `http://localhost:${tailscaleApi.port}` },
-          tailnet: {
-            binDir: guest.binDir,
-            stateDir: path.join(guest.directory, 'ts-state'),
-            socketPath: path.join(guest.directory, 'tailscaled.sock'),
-            tunPath: '/dev/null',
-            onlineTimeoutMs: 200,
-            pollIntervalMs: 20,
+  const createService = (): ManagedLaunchService => {
+    const created = new ManagedLaunchService(
+      {
+        db: guest.db,
+        config,
+        hub: server.hub,
+        client: server.client,
+        manager: server.manager,
+        preparation: {
+          installRunner: async () => ({
+            revision: REVISION,
+            platform: { os: 'linux', cpu: 'x64' },
+            executablePath: guest.executable,
+            built: false,
+          }),
+          enrollment: {
+            tailscaleApi: { baseUrl: `http://localhost:${tailscaleApi.port}` },
+            tailnet: {
+              binDir: guest.binDir,
+              stateDir: path.join(guest.directory, 'ts-state'),
+              socketPath: path.join(guest.directory, 'tailscaled.sock'),
+              tunPath: '/dev/null',
+              onlineTimeoutMs: 200,
+              pollIntervalMs: 20,
+            },
+            connectTimeoutMs: 30_000,
+            probeTimeoutMs: 2_000,
           },
-          connectTimeoutMs: 30_000,
-          probeTimeoutMs: 2_000,
+          tools: { binDir: guest.binDir },
         },
-        tools: { binDir: guest.binDir },
+        // The tests call `tick()` themselves.
+        tickIntervalMs: 60 * 60_000,
+        now: () => Date.now() + clock.offset,
+        exitCheckDelayMs: 100,
       },
-      // The tests call `tick()` themselves.
-      tickIntervalMs: 60 * 60_000,
-      now: () => Date.now() + clock.offset,
-      exitCheckDelayMs: 100,
-    },
-    guest.adapter,
-    'server'
-  );
-  service.start();
+      guest.adapter,
+      'server'
+    );
+    created.start();
+    return created;
+  };
+  let service = createService();
 
   return {
     guest,
@@ -170,14 +206,21 @@ export async function createManagedServiceFixture(
     config,
     tailscaleDir,
     clock,
+    restart: () => {
+      service.stop();
+      service = createService();
+      return service;
+    },
     stop: async () => {
       vi.unstubAllEnvs();
       service.stop();
-      for (const pid of await listGuestPids(guest)) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {
-          // It already ended.
+      for (const home of homes) {
+        for (const pid of await listGuestPids({ home })) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // It already ended.
+          }
         }
       }
       server.stop();

@@ -4,6 +4,7 @@ import { render } from 'vitest-browser-svelte';
 
 import { removeProjectHostLocation, setUpProjectOnHost } from '#lib/remote/project_hosts.remote.js';
 import type { ProjectHostLocationView, ProjectHostView } from '#lib/types/project_hosts.js';
+import { providerOptionValue } from '#lib/utils/launch_target.js';
 import ProjectHostSettings from './ProjectHostSettings.svelte';
 
 vi.mock('#lib/remote/project_hosts.remote.js', () => ({
@@ -49,11 +50,12 @@ function renderSettings(
   render(ProjectHostSettings, {
     props: {
       mode: (options.mode ?? 'any') as 'any',
-      hostId: options.hostId ?? '',
+      target: options.hostId ?? '',
       projectHosts: {
         projectId: 7,
         projectKind: 'repository',
         hasRemote: true,
+        providers: [],
         primaryWorkspacePath:
           options.primaryWorkspacePath === undefined ? '/srv/app' : options.primaryWorkspacePath,
         hosts: options.hosts ?? hosts,
@@ -194,5 +196,49 @@ describe('ProjectHostSettings', () => {
     await remove.click();
     expect(removeProjectHostLocation).toHaveBeenCalledWith({ projectId: 7, hostId: 'laptop' });
     await expect.element(page.getByRole('alert')).toHaveTextContent('A setup is in progress');
+  });
+});
+
+describe('ProjectHostSettings managed machines', () => {
+  function renderPolicy(projectAvailable: boolean): void {
+    render(ProjectHostSettings, {
+      props: {
+        mode: 'default',
+        target: providerOptionValue('sprites'),
+        projectHosts: {
+          projectId: 7,
+          projectKind: 'repository',
+          hasRemote: true,
+          providers: [
+            {
+              provider: 'sprites',
+              label: 'Sprites 2',
+              projectAvailable,
+              unavailableReason: projectAvailable ? undefined : 'Not enabled',
+              limits: { idleMinutes: 10, sleepRetentionHours: 24, maxActiveMachines: 2 },
+            },
+          ],
+          primaryWorkspacePath: '/srv/app',
+          hosts,
+        },
+      },
+    });
+  }
+
+  test('shows the cost of a provider policy', async () => {
+    renderPolicy(true);
+    await expect.element(page.getByText(/a machine that Sprites 2 bills/)).toBeVisible();
+    expect(warning.elements()).toHaveLength(0);
+  });
+
+  test('warns when the provider cannot be used now', async () => {
+    renderPolicy(false);
+    await expect.element(warning).toHaveTextContent('Sprites 2 cannot be used now: Not enabled');
+  });
+
+  test('asks for a repair of an invalid stored policy and does not show it as any', async () => {
+    renderSettings({ mode: 'invalid' });
+    await expect.element(modeSelect).toHaveValue('invalid');
+    await expect.element(warning).toBeVisible();
   });
 });

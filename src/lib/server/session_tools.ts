@@ -8,6 +8,7 @@ import {
   listChildLaunchedChats,
   type LaunchedChatRow,
 } from '$tim/db/launched_chat.js';
+import { getManagedLaunch, listWaitingManagedLaunchesOfParent } from '$tim/db/managed_machine.js';
 import { getProjectById, type Project } from '$tim/db/project.js';
 import {
   isSessionManagementToolName,
@@ -158,7 +159,13 @@ export class SessionToolService {
   ): Promise<string> {
     switch (tool) {
       case 'ListTimSessionTargets':
-        return formatSessionTargets(this.deps.db, (hostId) => this.isHostOnline(hostId));
+        return formatSessionTargets(
+          this.deps.db,
+          (hostId) => this.isHostOnline(hostId),
+          this.deps.config
+            ? { config: this.deps.config, serviceAvailable: Boolean(this.deps.managedLaunches) }
+            : null
+        );
       case 'StartTimSession':
         return this.startSession(caller, args as z.infer<typeof startSessionArgumentsSchema>);
       case 'ListTimSessions':
@@ -198,6 +205,7 @@ export class SessionToolService {
     let chatId: string;
     let startHostId = hostId;
     let status = 'The session started.';
+    let isQueued = false;
     try {
       const result = await launchChat(
         {
@@ -213,18 +221,24 @@ export class SessionToolService {
       );
       chatId = result.chatId;
       startHostId = result.hostId;
+      if (result.status === 'queued') {
+        isQueued = true;
+        status = 'The session is queued. It starts when its managed machine is ready.';
+      }
     } catch (err) {
       if (!(err instanceof ChatLaunchError && err.unconfirmedChatId)) throw err;
       chatId = err.unconfirmedChatId;
       startHostId = getLaunchedChat(db, chatId)?.host_id ?? hostId;
       status = `The start is not confirmed: ${err.message} The session can still appear. Do not start it again before you check its state with ListTimSessions.`;
     }
-    this.deps.onSessionStarted?.(startHostId);
+    // A queued chat has no host yet. The dispatch of the launch reports its start.
+    if (!isQueued) this.deps.onSessionStarted?.(startHostId);
 
+    const hostName = startHostId ? (getHost(db, startHostId)?.name ?? startHostId) : 'the server';
     return [
       status,
       `Session ID: ${chatId}`,
-      `Host: ${startHostId ? (getHost(db, startHostId)?.name ?? startHostId) : 'the server'}`,
+      `Host: ${isQueued ? 'a managed machine' : hostName}`,
       project ? `Project: ${projectLabel(project)}` : `Directory: ${args.directory}`,
       'You automatically get a message when the session ends a turn, needs input, or ends.',
     ].join('\n');
@@ -258,10 +272,23 @@ export class SessionToolService {
       }
     }
 
+    // A chat that waits for a managed machine has no record and no session yet.
+    const waiting = listWaitingManagedLaunchesOfParent(this.deps.db, caller.row.chat_id).filter(
+      (launch) => !targets.has(launch.request_id)
+    );
+    const waitingLines = waiting.map((launch) =>
+      [
+        `- ${launch.request.title ?? `chat ${launch.request_id.slice(0, 8)}`}`,
+        `  Session ID: ${launch.request_id}`,
+        '  State: queued (it waits for a managed machine)',
+        '  Started by this session: yes',
+      ].join('\n')
+    );
+
     const sorted = [...targets.values()]
       .map((target) => ({ target, activityMs: this.lastActivityMs(target) }))
       .toSorted((a, b) => b.activityMs - a.activityMs);
-    if (sorted.length === 0) {
+    if (sorted.length === 0 && waitingLines.length === 0) {
       return args.scope === 'all'
         ? 'There are no other sessions.'
         : 'This session did not start any sessions.';
@@ -288,7 +315,8 @@ export class SessionToolService {
         `  Started by this session: ${isChild ? 'yes' : 'no'}`,
       ].join('\n');
     });
-    return [header, ...lines].join('\n');
+    if (lines.length === 0) return waitingLines.join('\n');
+    return [header, ...lines, ...waitingLines].join('\n');
   }
 
   private readSession(args: z.infer<typeof readSessionArgumentsSchema>): string {
@@ -429,6 +457,12 @@ export class SessionToolService {
   private requireTarget(sessionId: string): SessionToolTarget {
     const target = this.lookup.find(sessionId);
     if (!target) {
+      const state = getManagedLaunch(this.deps.db, sessionId)?.state;
+      if (state === 'queued' || state === 'assigned') {
+        throw new Error(
+          `Session ${sessionId} is queued: it has not started yet. It waits for a managed machine. Try again later.`
+        );
+      }
       throw new Error(`Session ${sessionId} not found. Use ListTimSessions to see the sessions.`);
     }
     return target;

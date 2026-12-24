@@ -110,6 +110,8 @@ export interface LaunchConflict {
   command: string | null;
   /** Set for a reservation. An `unknown` reservation can be cleared with it. */
   requestId?: string;
+  /** A launch on a managed machine. `requestId` identifies it. */
+  managed?: true;
   connectionId?: string;
   workspacePath?: string;
   since?: string;
@@ -419,6 +421,7 @@ function findManagedConflict(
       hostName: hostId ? (getHost(db, hostId)?.name ?? null) : null,
       command: action,
       requestId: launch.request_id,
+      managed: true,
       ...(launch.session_id ? { connectionId: launch.session_id } : {}),
       since: launch.created_at,
     };

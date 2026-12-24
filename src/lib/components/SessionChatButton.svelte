@@ -11,12 +11,14 @@
   import { useSessionWindows } from '#lib/stores/session_windows.svelte.js';
   import { getActionPage } from '#lib/stores/action_page.svelte.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { describeProviderCost } from '#lib/utils/managed_display.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
   import { Button, type ButtonVariant } from '#lib/components/ui/button/index.js';
   import ChatOptionsDialog, {
     type ChatLaunchChoices,
     type ChatPlacement,
   } from './ChatOptionsDialog.svelte';
+  import ManagedLaunchStatus from './ManagedLaunchStatus.svelte';
 
   export type ChatTarget =
     | { planUuid: string }
@@ -93,14 +95,22 @@
   // page, and for the other chats, this is undefined and the server selects the host.
   const page = getActionPage();
   let hostPage = $derived('planUuid' in target || 'prNumber' in target ? page : undefined);
+  // Only a chat of a pull request can run on a managed machine, not a chat of a plan.
+  let provider = $derived(hostPage?.host.selectedProvider ?? null);
+  let unsupportedReason = $derived(
+    'planUuid' in target ? (hostPage?.host.unsupportedReason ?? null) : null
+  );
   let hostBlocked = $derived(
-    hostPage !== undefined && (hostPage.host.problem !== null || hostPage.launch.blocked)
+    hostPage !== undefined &&
+      (hostPage.host.problem !== null || hostPage.launch.blocked || unsupportedReason !== null)
   );
   let hostNote = $derived(
-    hostPage && !hostPage.host.quiet && hostPage.host.hostName
-      ? `Runs on host ${hostPage.host.hostName}.`
-      : undefined
+    provider
+      ? `${hostPage!.host.runsOnNote} ${describeProviderCost(provider)}`
+      : hostPage?.host.runsOnNote
   );
+  /** A chat that waits for a managed machine. Its session opens when it starts. */
+  let managedChat = $state<{ chatId: string; projectRoute?: string } | null>(null);
   let chatDialogOpen = $state(false);
   let startingChat = $state(false);
   let pending = $state<
@@ -169,6 +179,7 @@
     chatDialogOpen = false;
     startingChat = true;
     error = null;
+    managedChat = null;
     if (buildInitialPrompt) {
       initialPrompt = buildInitialPrompt(initialPrompt);
     }
@@ -179,6 +190,7 @@
         'newChat' in launchTarget
           ? await startChatOnHost({
               hostId: placement?.hostId ?? null,
+              ...(placement?.provider ? { provider: placement.provider } : {}),
               ...(directory ? { directory } : { projectId: Number(launchTarget.projectId) }),
               executor: option.executor,
               model: option.model,
@@ -208,30 +220,41 @@
                     executor: option.executor,
                     model: option.model,
                   })
-                : 'planUuid' in launchTarget
-                  ? await send((host) =>
-                      startChat({
-                        planUuid: launchTarget.planUuid,
-                        executor: option.executor,
-                        model: option.model,
-                        initialPrompt,
-                        returnTo,
-                        title,
-                        ...host,
-                      })
-                    )
-                  : await send((host) =>
-                      startPrChat({
-                        projectId: Number(launchTarget.projectId),
-                        prNumber: launchTarget.prNumber,
-                        executor: option.executor,
-                        model: option.model,
-                        initialPrompt,
-                        returnTo,
-                        title,
-                        ...host,
-                      })
-                    );
+                : 'prNumber' in launchTarget && provider
+                  ? await startChatOnHost({
+                      hostId: null,
+                      provider: provider.provider,
+                      projectId: Number(launchTarget.projectId),
+                      prNumber: launchTarget.prNumber,
+                      executor: option.executor,
+                      model: option.model,
+                      initialPrompt,
+                      title,
+                    })
+                  : 'planUuid' in launchTarget
+                    ? await send((host) =>
+                        startChat({
+                          planUuid: launchTarget.planUuid,
+                          executor: option.executor,
+                          model: option.model,
+                          initialPrompt,
+                          returnTo,
+                          title,
+                          ...host,
+                        })
+                      )
+                    : await send((host) =>
+                        startPrChat({
+                          projectId: Number(launchTarget.projectId),
+                          prNumber: launchTarget.prNumber,
+                          executor: option.executor,
+                          model: option.model,
+                          initialPrompt,
+                          returnTo,
+                          title,
+                          ...host,
+                        })
+                      );
       // The launch status of the page shows an error or an unknown result.
       if (!result || (result.status === 'unknown' && hostPage)) return;
       if (result.status === 'unknown') {
@@ -241,6 +264,11 @@
       } else if (result.status === 'already_running') {
         if (result.connectionId) showSession(result.connectionId);
         else error = 'A session is starting. Try again when it is ready.';
+      } else if (result.status === 'queued' && 'chatId' in result) {
+        managedChat = {
+          chatId: result.chatId,
+          ...(directory ? { projectRoute: 'all' } : {}),
+        };
       } else {
         pending =
           'chatId' in result
@@ -282,6 +310,16 @@
       <span role="status" class="text-sm text-muted-foreground">Waiting for session…</span>
     {/if}
     {#if error}<span role="alert" class="text-sm text-red-600 dark:text-red-400">{error}</span>{/if}
+    {#if unsupportedReason}
+      <span class="text-sm text-muted-foreground">{unsupportedReason}</span>
+    {/if}
+    {#if managedChat}
+      <ManagedLaunchStatus
+        requestId={managedChat.chatId}
+        class="text-left text-sm"
+        onsession={(connectionId) => showSession(connectionId, managedChat?.projectRoute)}
+      />
+    {/if}
   </div>
 
   <ChatOptionsDialog

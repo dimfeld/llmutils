@@ -224,7 +224,7 @@ export async function createProjectOnHost(
   const { hostId, source, name, description, hostPolicy } = input;
   const host = requireRunnerHost(db, deps, hostId);
   const sourceHost = remoteSourceHost(deps, host);
-  if (hostPolicy.mode !== 'any' && hostPolicy.hostId !== hostId) {
+  if (hostPolicy.mode !== 'any' && (!('hostId' in hostPolicy) || hostPolicy.hostId !== hostId)) {
     throw new ProjectCreateRefusedError(`The host policy must name host ${host.name}.`);
   }
 

@@ -27,6 +27,8 @@ import { resetLaunchLockState } from '../launch_lock.js';
 import { launchStandardAction } from '../plan_launch.js';
 import { setManagedLaunchService, setRunnerHub, setSessionManager } from '../session_context.js';
 import { getManagedPlanLaunchStatus } from './managed_launch_service.js';
+import { writeExecutable } from './managed_guest.test-helpers.js';
+import { getManagedOverview } from '../managed_status.js';
 import {
   createManagedServiceFixture,
   listGuestPids,
@@ -266,6 +268,63 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
     });
     // One new machine did all the work.
     expect(listManagedMachines(db)).toHaveLength(2);
+  });
+
+  test('AS-9: a rejected push is not normal sleep, and a retry delivers without a new run', async () => {
+    const { db, directory } = fixture.guest;
+    const origin = path.join(directory, 'remotes/owner/repo.git');
+    const hook = path.join(origin, 'hooks/pre-receive');
+    await waitForRelease(await run('generate'));
+    await writeExecutable(hook, '#!/bin/sh\necho "push is not permitted" >&2\nexit 1\n');
+    const overview = () =>
+      getManagedOverview({
+        db,
+        config: fixture.config,
+        service: fixture.service,
+        isOnline: (hostId) => fixture.server.hub.isOnline(hostId),
+      }).machines.at(-1)!;
+
+    const hold = path.join(fixture.guest.fakeDir, 'hold');
+    await fs.writeFile(hold, '');
+    const requestId = await start('agent');
+    await waitForState(requestId, 'running');
+    await waitUntil(() => status(requestId).sessionId !== null, 30_000);
+    await fs.rm(hold);
+    await waitForState(requestId, 'completed');
+    for (let i = 0; i < 600 && status(requestId).deliveryStatus === 'pending'; i++) {
+      await fixture.service.tick();
+      await Bun.sleep(200);
+    }
+    expect(status(requestId), await guestLogs()).toMatchObject({
+      deliveryStatus: 'failed',
+      publication: { status: 'failed' },
+    });
+    expect(overview()).toMatchObject({
+      situation: 'delivery_failed',
+      severity: 'error',
+      latestLaunch: { canRetryDelivery: true },
+    });
+    const jobs = listJobsForLaunch(db, requestId).map((job) => job.uuid);
+    expect(jobs).toHaveLength(1);
+
+    await fs.rm(hook);
+    fixture.service.retryDelivery(requestId);
+    await waitForRelease(requestId);
+    expect(status(requestId)).toMatchObject({
+      publication: { status: 'delivered' },
+      results: { status: 'delivered' },
+    });
+    expect(await originBranches()).toContain(plan().branch!);
+    expect(listJobsForLaunch(db, requestId).map((job) => job.uuid)).toEqual(jobs);
+    expect(listManagedMachines(db)).toHaveLength(2);
+
+    // After the confirmed delivery, sleep is normal.
+    fixture.clock.offset += 6 * 60_000;
+    for (let i = 0; i < 300 && overview().phase !== 'hibernated'; i++) {
+      await fixture.service.tick();
+      await Bun.sleep(100);
+    }
+    expect(overview()).toMatchObject({ situation: 'asleep', severity: 'normal', advice: null });
   });
 
   test('a base branch that is not on origin starts nothing and removes the machine', async () => {

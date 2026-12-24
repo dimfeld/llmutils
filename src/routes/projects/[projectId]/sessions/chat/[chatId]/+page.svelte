@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import ManagedLaunchStatus from '#lib/components/ManagedLaunchStatus.svelte';
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import type { PageProps } from './$types';
 
@@ -26,9 +27,10 @@
   });
 </script>
 
-<div class="flex h-full flex-1 items-center justify-center p-4">
+<div class="flex h-full flex-1 flex-col items-center justify-center gap-3 p-4">
   <p role="status" class="text-sm text-muted-foreground">
     This chat is not in the session list. A new chat opens here when it is ready. An old chat
     possibly ended, and is then no longer available.
   </p>
+  <ManagedLaunchStatus requestId={params.chatId} optional class="text-sm" />
 </div>

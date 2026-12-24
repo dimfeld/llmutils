@@ -14,19 +14,26 @@ export interface ActionPage {
 
 const ACTION_PAGE = Symbol('tim.actionPage');
 
+export interface ActionPageOptions {
+  watch?: boolean;
+  /** See `ActionHost.providerActions`. */
+  providerActions?: string | null;
+}
+
 /**
  * Make the action state of a page or list row. Call it while a component initializes. With `watch`,
  * an unknown launch of the target shows when the page loads; list rows leave it off.
  */
 export function createActionPage(
   target: () => ActionTarget | null,
-  options: { watch?: boolean } = {}
+  options: ActionPageOptions = {}
 ): ActionPage {
   const sessionManager = useSessionManager();
-  const host = new ActionHost(target);
+  const host = new ActionHost(target, options.providerActions);
   const launch = new ActionLaunch({
     target,
-    hostName: () => (host.quiet ? null : host.hostName),
+    // The launch messages name a host, so a provider gives no name.
+    hostName: () => (host.quiet || host.selectedProvider ? null : host.hostName),
     onFailure: () => void host.refresh(),
     watch: options.watch,
   });
@@ -56,7 +63,7 @@ export function getActionPage(): ActionPage | undefined {
  */
 export function useActionPage(
   target: () => ActionTarget | null,
-  options: { watch?: boolean } = {}
+  options: ActionPageOptions = {}
 ): ActionPage & { owned: boolean } {
   const page = getActionPage();
   if (page) return { ...page, owned: false };

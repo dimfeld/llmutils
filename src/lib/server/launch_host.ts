@@ -6,12 +6,16 @@ import { getManagedMachineByHostId } from '$tim/db/managed_machine.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById, type Project, type ProjectKind } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
-import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+import { getProjectHostPolicy, invalidHostPolicyMessage } from '$tim/projects/host_policy.js';
+import { MANAGED_PROVIDER_LABELS } from '$tim/projects/provider_labels.js';
 
 import type { RunnerHub } from './runner_hub.js';
 
 export type LaunchHostErrorCode =
   | 'required_host_mismatch'
+  | 'required_provider_mismatch'
+  | 'provider_unsupported'
+  | 'invalid_policy'
   | 'host_not_found'
   | 'host_revoked'
   | 'host_offline'
@@ -110,6 +114,8 @@ export interface SelectLaunchHostOptions {
   projectId: number;
   requestedHostId?: string | null;
   serverOnly?: boolean;
+  /** True when the user can choose a host for this operation. It only changes a message. */
+  acceptsHost?: boolean;
 }
 
 export interface SelectedLaunchHost {
@@ -131,19 +137,45 @@ export function selectLaunchHost(
   }
 
   const policy = getProjectHostPolicy(db, project.id);
-  const policyHostId = policy.mode === 'any' ? undefined : policy.hostId;
-  const requestedHostId = options.requestedHostId || undefined;
-  const policyHost = policyHostId ? getHost(db, policyHostId) : null;
-
-  if (policy.mode === 'required' && requestedHostId && requestedHostId !== policy.hostId) {
+  if (policy.mode === 'invalid') {
     throw new LaunchHostError(
-      `Project ${projectDisplayName(project)} must run on host ${hostDisplayName(policyHost, policy.hostId)}.`,
-      'required_host_mismatch'
+      invalidHostPolicyMessage(projectDisplayName(project)),
+      'invalid_policy'
     );
   }
+  const requestedHostId = options.requestedHostId || undefined;
+  let policyHostId: string | undefined;
+  if (policy.mode !== 'any' && 'provider' in policy) {
+    const label = MANAGED_PROVIDER_LABELS[policy.provider];
+    if (policy.mode === 'required' && requestedHostId) {
+      throw new LaunchHostError(
+        `Project ${projectDisplayName(project)} must run on a managed machine of ${label}.`,
+        'required_provider_mismatch'
+      );
+    }
+    // A managed launch does not come here. All other operations need a host.
+    if (!requestedHostId) {
+      const choose = policy.mode === 'default' && options.acceptsHost ? ' Choose a host.' : '';
+      throw new LaunchHostError(
+        `Project ${projectDisplayName(project)} runs on managed machines of ${label}. This operation cannot run on a managed machine.${choose}`,
+        'provider_unsupported'
+      );
+    }
+  } else if (policy.mode !== 'any') {
+    policyHostId = policy.hostId;
+  }
+  const policyHost = policyHostId ? getHost(db, policyHostId) : null;
 
-  if (policy.mode === 'required' && !policyHost) {
-    throw new LaunchHostError(`Required host ${policy.hostId} does not exist.`, 'host_not_found');
+  if (policy.mode === 'required' && policyHostId) {
+    if (requestedHostId && requestedHostId !== policyHostId) {
+      throw new LaunchHostError(
+        `Project ${projectDisplayName(project)} must run on host ${hostDisplayName(policyHost, policyHostId)}.`,
+        'required_host_mismatch'
+      );
+    }
+    if (!policyHost) {
+      throw new LaunchHostError(`Required host ${policyHostId} does not exist.`, 'host_not_found');
+    }
   }
 
   const effectiveHostId = requestedHostId ?? policyHostId;

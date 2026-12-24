@@ -30,6 +30,8 @@ import { setRemoteLaunchClient, setRunnerHub } from './session_context.js';
 import { AutoRunScheduler, selectPlansForAvailableSlots, selectQueuedPlans } from './auto_run.js';
 import {
   getSkipMessages,
+  setInvalidHostPolicy,
+  setProviderHostPolicy,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
 } from './host_policy.test-helpers.js';
@@ -208,6 +210,8 @@ describe('AutoRunScheduler', () => {
     ['does not run a plan of a project with a default runner host', 'default', false, null],
     ['does not run a plan of a project with a required runner host', 'required', false, null],
     ['does not run a plan when the policy host was removed', 'removed', false, null],
+    ['does not run a plan of a project with a default provider', 'provider', false, null],
+    ['does not run a plan of a project with an invalid policy', 'invalid', false, null],
     ['does not run a plan of a project that is not on the server', 'no-workspace', false, null],
     ['does not run a plan that runs on a remote host', 'any', false, 'active'],
     ['does not run a plan whose remote host is offline', 'any', false, 'host_offline'],
@@ -253,6 +257,8 @@ describe('AutoRunScheduler', () => {
       setRunnerHostPolicy(db, project.id, setup === 'default' ? 'default' : 'required');
       if (setup === 'removed') deleteHost(db, TEST_RUNNER_HOST_ID);
     }
+    if (setup === 'provider') setProviderHostPolicy(db, project.id, 'default');
+    if (setup === 'invalid') setInvalidHostPolicy(db, project.id);
 
     const manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
     if (remoteSessionState) {

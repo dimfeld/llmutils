@@ -44,7 +44,8 @@
       launch={{
         hosts: options.hosts,
         policy: options.policy,
-        preselectedHostId: options.preselectedHostId,
+        providers: options.providers,
+        preselected: options.preselected,
         project: options.project,
         hasProject: numericProjectId !== undefined,
       }}

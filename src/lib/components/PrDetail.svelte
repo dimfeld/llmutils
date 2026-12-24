@@ -110,11 +110,14 @@
 
   const actionPage = createActionPage(
     () => ({ projectId: pr.projectId, prNumber: pr.status.pr_number }),
-    { watch: true }
+    { watch: true, providerActions: 'Chat' }
   );
   setActionPage(actionPage);
   const { host, launch } = actionPage;
-  let launchBlocked = $derived(host.problem !== null || launch.blocked);
+  // Managed machines run only the chat of a pull request.
+  let launchBlocked = $derived(
+    host.problem !== null || host.unsupportedReason !== null || launch.blocked
+  );
   let chatExecutorOptions = $derived(host.config?.chatExecutors ?? serverChatExecutorOptions);
   let chatPrompts = $derived(host.config?.chatPrompts ?? serverChatPrompts);
   let prFixExecutorOptions = $derived(host.config?.prFixExecutors ?? serverPrFixExecutorOptions);

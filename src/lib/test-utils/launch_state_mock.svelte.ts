@@ -31,7 +31,8 @@ interface HostAnswer {
 const serverOnly: ChatLaunchHostOptions = {
   hosts: [mockHost('server', { name: 'Server', kind: 'server' })],
   policy: { mode: 'any' },
-  preselectedHostId: 'server',
+  providers: [],
+  preselected: { kind: 'host', hostId: 'server' },
   project: null,
 };
 
@@ -55,7 +56,9 @@ export const getActionHostOptions = vi.fn(
   (args: { projectId: number; hostId?: string | null }) => ({
     get current() {
       const options = launchStateMock.options;
-      const selectedHostId = args.hostId ?? options.preselectedHostId;
+      const { preselected } = options;
+      const selectedHostId =
+        args.hostId ?? (preselected?.kind === 'host' ? preselected.hostId : null);
       const answer = launchStateMock.answers.get(selectedHostId ?? '') ?? {};
       if (answer.loading) return undefined;
       return {

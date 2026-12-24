@@ -103,8 +103,8 @@ describe('listLaunchHosts', () => {
       path: '/Users/me/app',
       state: 'ready',
     });
-    const { hosts, preselectedHostId } = listLaunchHosts(db, () => true, projectId);
-    expect(preselectedHostId).toBe('server-node');
+    const { hosts, preselected } = listLaunchHosts(db, () => true, projectId);
+    expect(preselected).toEqual({ kind: 'host', hostId: 'server-node' });
     const byId = new Map(hosts.map((host) => [host.hostId, host]));
     expect(byId.get('server-node')).toMatchObject({ available: true, projectAvailable: true });
     expect(byId.get('laptop')).toMatchObject({ available: true, projectAvailable: true });
@@ -160,7 +160,7 @@ describe('listLaunchHosts', () => {
     expect(listLaunchHosts(emptyDb, () => false)).toMatchObject({
       hosts: [expect.objectContaining({ hostId: null, kind: 'server', available: true })],
       policy: null,
-      preselectedHostId: null,
+      preselected: null,
     });
   });
 
@@ -172,13 +172,13 @@ describe('listLaunchHosts', () => {
 
     setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'laptop' });
     expect(listLaunchHosts(db, () => true, projectId)).toMatchObject({
-      preselectedHostId: 'laptop',
+      preselected: { kind: 'host', hostId: 'laptop' },
       policy: { mode: 'default', hostId: 'laptop' },
     });
 
     setProjectSetting(db, projectId, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
     const options = listLaunchHosts(db, () => true, projectId);
-    expect(options.preselectedHostId).toBe('laptop');
+    expect(options.preselected).toEqual({ kind: 'host', hostId: 'laptop' });
     expect(options.hosts.find((host) => host.hostId === 'desktop')).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: 'Project requires host laptop',
@@ -241,7 +241,7 @@ describe('listLaunchHosts', () => {
       error: 'repository mismatch',
     });
     const options = listLaunchHosts(db, () => true, projectId);
-    expect(options.preselectedHostId).toBe('removed-host');
+    expect(options.preselected).toEqual({ kind: 'host', hostId: 'removed-host' });
     expect(options.hosts.find((host) => host.hostId === 'laptop')).toMatchObject({
       projectAvailable: false,
       projectUnavailableReason: PROJECT_SETUP_FAILED,

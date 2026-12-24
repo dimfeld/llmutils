@@ -37,10 +37,13 @@
     onLaunched?: (result: { connectionId?: string; status?: string }) => void;
   } = $props();
 
-  const { host, launch, owned } = useActionPage(() => ({
-    projectId: Number(projectId),
-    planUuid: epicPlanUuid,
-  }));
+  const { host, launch, owned } = useActionPage(
+    () => ({
+      projectId: Number(projectId),
+      planUuid: epicPlanUuid,
+    }),
+    { providerActions: null }
+  );
 
   let externalStatusOnlyByUuid = $derived.by(() => {
     const map: Record<string, string> = {};
@@ -182,7 +185,8 @@
       disabled={validSelectedUuids.length === 0 ||
         starting ||
         launch.blocked ||
-        host.problem !== null}
+        host.problem !== null ||
+        host.unsupportedReason !== null}
       size="xs"
     >
       {#if starting}

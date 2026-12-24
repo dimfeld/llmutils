@@ -17,6 +17,7 @@ import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
 import type { ActionLaunchSpec, PlanAction } from '$tim/launch/action_spec.js';
 import { assertProjectSupportsGit } from '$tim/projects/git_support.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 
 import { loadHostActionConfig } from './action_config.js';
 import { getManagedLaunchRefusal } from './ephemeral/launch_eligibility.js';
@@ -75,7 +76,8 @@ export interface ManagedLaunchChoice {
   requestId?: string;
 }
 
-export interface ManagedLaunchInput extends ManagedLaunchChoice {
+/** The plan action of a launch, for a launch that can go to a managed machine. */
+export interface ManagedPlanInput {
   serverConfig: TimConfig;
   planUuid: string;
   /** Actions that managed machines do not support are refused. */
@@ -90,7 +92,12 @@ export interface ActionLaunchInput {
   /** Omit for the host that the project policy selects. */
   hostId?: string | null;
   /** Put the launch in the queue of the managed machines, and select no host. */
-  managed?: ManagedLaunchInput;
+  managed?: ManagedLaunchChoice;
+  /**
+   * Set for plan actions. Without it, the launch cannot go to a managed machine. With it, and
+   * without a host, a provider policy puts a supported action in the queue.
+   */
+  plan?: ManagedPlanInput;
   /** Read again before the reservation, because a PR stack can change. */
   targets: () => LaunchTargets;
   holdUntilSessionEnds?: boolean;
@@ -117,10 +124,11 @@ function selectHost(input: ActionLaunchInput): SelectedLaunchHost | LaunchAlread
     return selectLaunchHost(input.db, getRunnerHub(), {
       projectId: input.projectId,
       requestedHostId: input.hostId,
+      acceptsHost: true,
     });
   } catch (err) {
     if (!(err instanceof LaunchHostError)) throw err;
-    if (err.code !== 'required_host_mismatch') {
+    if (err.code !== 'required_host_mismatch' && err.code !== 'required_provider_mismatch') {
       const blocked = findBlock(input);
       if (blocked) return blocked;
     }
@@ -180,21 +188,34 @@ async function start(
  */
 async function queueManagedLaunch(
   input: ActionLaunchInput,
-  managed: ManagedLaunchInput
+  { provider, requestId = randomUUID() }: ManagedLaunchChoice
 ): Promise<LaunchQueued | LaunchAlreadyRunning> {
   const { db, projectId, checkEligibility } = input;
-  const { provider, planUuid, serverConfig, requestId = randomUUID() } = managed;
   if (input.hostId) error(400, 'Choose either a host or a managed machine provider.');
-  const action = managedPlanActionSchema.safeParse(managed.action);
-  if (!action.success) {
+  const action = managedPlanActionSchema.safeParse(input.plan?.action);
+  if (!input.plan || !action.success) {
     error(400, `\`tim ${input.commandName}\` cannot run on a managed machine.`);
   }
+  const { planUuid, serverConfig } = input.plan;
+  const target: ManagedLaunchTarget = { kind: 'plan', planUuid, action: action.data };
+  const refuse = (): void => {
+    const refusal = getManagedLaunchRefusal(db, serverConfig, {
+      provider,
+      project_id: projectId,
+      target,
+    });
+    if (refusal !== null) error(400, refusal);
+  };
+  // A repeated request gets the stored launch, also when the plan changed after the first request.
+  const repeated = getManagedLaunch(db, requestId) !== null;
+  // Before the service check, so that the message names the missing prerequisite. Without an
+  // enabled provider there is no service.
+  if (!repeated) refuse();
   const service = getManagedLaunchService();
   if (!service) {
     error(400, 'Managed launches are not available on this server. See the server log.');
   }
 
-  const target: ManagedLaunchTarget = { kind: 'plan', planUuid, action: action.data };
   const enqueue = (): LaunchQueued => {
     try {
       service.enqueueLaunch({ requestId, projectId, target, request: {} });
@@ -204,18 +225,7 @@ async function queueManagedLaunch(
     }
     return { status: 'queued', requestId, hostId: null };
   };
-  // A repeated request gets the stored launch, also when the plan changed after the first request.
-  if (getManagedLaunch(db, requestId)) return enqueue();
-
-  const refuse = (): void => {
-    const refusal = getManagedLaunchRefusal(db, serverConfig, {
-      provider,
-      project_id: projectId,
-      target,
-    });
-    if (refusal !== null) error(400, refusal);
-  };
-  refuse();
+  if (repeated) return enqueue();
   // The machine has the config that decides. A checkout on the server only gives an early answer.
   const path = input.needsConfig ? getPrimaryWorkspacePath(db, projectId) : null;
   let config: ActionConfig | undefined;
@@ -240,17 +250,28 @@ async function queueManagedLaunch(
 }
 
 /**
+ * The managed launch that the project policy gives to a supported plan action without a host
+ * choice. All other launches need a host, so `selectLaunchHost` refuses a provider policy for them.
+ */
+function getPolicyManagedChoice(input: ActionLaunchInput): ManagedLaunchChoice | undefined {
+  if (input.hostId || !managedPlanActionSchema.safeParse(input.plan?.action).success) return;
+  const policy = getProjectHostPolicy(input.db, input.projectId);
+  return 'provider' in policy ? { provider: policy.provider } : undefined;
+}
+
+/**
  * Select the host, check, reserve the targets, and start the action. Throws a SvelteKit `HttpError`
  * with the reason when it cannot start.
  */
 export function launchAction(
-  input: ActionLaunchInput & { managed?: undefined }
+  input: ActionLaunchInput & { managed?: undefined; plan?: undefined }
 ): Promise<ActionLaunchResult>;
 export function launchAction(input: ActionLaunchInput): Promise<ActionLaunchResult | LaunchQueued>;
 export async function launchAction(
   input: ActionLaunchInput
 ): Promise<ActionLaunchResult | LaunchQueued> {
-  if (input.managed) return queueManagedLaunch(input, input.managed);
+  const managed = input.managed ?? getPolicyManagedChoice(input);
+  if (managed) return queueManagedLaunch(input, managed);
   const { db, needsConfig, checkEligibility } = input;
   if (!needsConfig) await checkEligibility?.(undefined);
 

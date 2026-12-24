@@ -100,7 +100,16 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. tim [reuses, stops, recovers, and deletes](#reuse-sleep-and-recovery) the machines. The server uses these parts for [managed project chats](#managed-project-chats) and [managed plan actions](#managed-plan-actions). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. The user or the project policy [chooses a provider](#choose-a-managed-machine), and the server chooses the machine. Only [project chats](#managed-project-chats) and four [plan actions](#managed-plan-actions) can use one.
+
+The life of a launch:
+
+1. The [launch queue](#launch-queue) reserves an idle machine of the project, or a new one at the provider ([Sprites 2](#sprites-2-provider)).
+2. The server [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, gives the machine [GitHub access](#github-access), and [prepares](#project-preparation) the [tools](#tools), the [credentials](#agent-credentials), and the project checkout.
+3. The work runs. Then tim confirms the [delivery](#delivery) of its code and results.
+4. tim [reuses the machine, puts it to sleep, and later deletes it](#reuse-sleep-and-recovery).
+
+To follow or correct a launch, see [Status, cancel, and retry](#status-cancel-and-retry). The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -109,7 +118,7 @@ An [ephemeral host](#ephemeral-hosts) is a host that you register manually. The 
 A managed machine can be asleep and disconnected for a long time. Thus, while the machine is not destroyed, its host has these rules:
 
 - The automatic removal of ephemeral hosts does not remove it.
-- `tim host remove` fails. The Hosts page marks the host as **Managed** and has no **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
+- `tim host remove` fails. The Hosts page shows the host only in its [**Managed machines** area](#status-cancel-and-retry), without a **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
 - You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed. tim does not check for [undelivered work](#delivery) before this revocation. After it, the runner cannot connect, so the delivery cannot complete. Make sure that the delivery is confirmed first. A revocation also does not remove the machine from [reuse](#release-and-reuse): the next launch that gets it fails.
 
 After the machine is destroyed, you can remove the host. The history of the machine stays.
@@ -512,7 +521,7 @@ managedMachines:
 
 A machine with an active launch or [undelivered work](#delivery) is not reused, and also not a machine that a different tim server created. If the oldest request must wait, all later requests wait, also a request that could use an idle machine.
 
-**Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is `required`, or the plan of the request is not in the project, is cancelled, or is not eligible for the action. It runs a third time after the preparation, immediately before the dispatch. At that time, the queue also refuses a plan that other work (a reservation, a session, or a locked workspace) holds. A refused request becomes `failed` with the reason. A refusal changes no plan.
+**Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is invalid, requires a host, or requires a different provider, or the plan of the request is not in the project, is cancelled, or is not eligible for the action. It runs a third time after the preparation, immediately before the dispatch. At that time, the queue also refuses a plan that other work (a reservation, a session, or a locked workspace) holds. A refused request becomes `failed` with the reason. A refusal changes no plan.
 
 **Cancellation.** `cancel()` accepts only a `queued` request. A cancelled request never starts.
 
@@ -546,17 +555,94 @@ A result that arrives later (after the launch timeout, or after a server restart
 
 The queue runs at `start()`, after each new, cancelled, or failed request, and after `setMachinePhase()`. Change the phase of a machine for a release, a sleep, or a deletion with this method, so that a waiting request can start. After `stop()`, the dispatcher claims nothing and sends nothing new.
 
+### Choose a managed machine
+
+The global config enables a provider (`managedMachines.provider`). The only provider is `sprites`, with the name **Sprites 2** in the web interface.
+
+**Provider policy of a project.** The [host policy](#project-locations-and-host-policy) can name a provider in place of a host:
+
+| Policy              | A launch without a choice | Another target                             |
+| ------------------- | ------------------------- | ------------------------------------------ |
+| `any`               | The server                | Each host, or the provider for this launch |
+| `default` provider  | A managed machine         | Each host that the user chooses            |
+| `required` provider | A managed machine         | Refused, also the server and each host     |
+| `default` host      | The host                  | Each host, or the provider for this launch |
+| `required` host     | The host                  | Refused, also each provider                |
+
+Set it on the project settings page, or on the server machine:
+
+```bash
+tim project host-policy <project> default --provider sprites
+tim project host-policy <project> required --provider sprites
+```
+
+The CLI and the settings page accept a provider that is not enabled now. Launches then fail until you enable it.
+
+**Invalid policy.** A stored value that tim cannot read is not the same as `any`. Each launch of the project is refused with a request to set the host policy again. The settings page shows it as not valid, and a save of other settings does not change it.
+
+**Choice for one launch.** The **Host** field of the plan page, the PR page, the session page, the list rows, the triage start dialog, and the New Chat dialog (project mode) has a **Managed machines** group. A provider that cannot be used shows its reason and starts nothing. tim never changes to a different target. When a provider is selected, the page shows what a launch can cost: the provider bills the machine, it stays awake for `idleMinutes` after its work, then sleeps for up to `sleepRetentionHours` before deletion, and at most `maxActiveMachines` are active.
+
+**Supported work:**
+
+- project chats: a trunk chat, and a chat on the branch of a pull request;
+- the plan actions Generate, Run Agent, Review, and Generate Proof.
+
+**Not supported** (the control is disabled with a reason, or the server refuses the request): plan chats, rebase, merge, autoreview, shell, update docs, create PR, PR stack, multi-child agent runs, proof fixes, the PR actions (fix reviews, fix CI, fix conflicts, review guide, autoreview, shell, and Decide), directory chats, automatic plan execution, draft preparation, [scheduled tasks](scheduled-tasks.md), project setup, and each other [server-only launch](#server-only-launches). Under a `default` provider policy, choose a host for these. Under a `required` provider policy, they do not run.
+
+A launch needs the enabled provider, the managed launch service, and a repository project with a remote that a new machine can clone. A refusal names the missing item, and creates no queue row and no provider resource.
+
+### Status, cancel, and retry
+
+**Steps.** tim records the last step of a launch that was successful. The steps, in order, are: machine ready, runner installed, runner connected, project prepared, launch sent, and session started. The step stays after a failure, after the machine is deleted, and after a server restart. A preparation that runs again starts its steps again. The list is in `src/tim/launch/managed_steps.ts`.
+
+**Status.** The action status of a page, the New Chat button, a chat proposal of a scheduled task, and the Hosts page show the same data of a launch: project, plan and action or chat, state, place in the queue, last step, error, job result, delivery of publication and results, phase of the machine, session link, and one sentence of advice after a failure or lost work. A plan page, a PR page, and a session page show a waiting launch again after a reload. List rows do not. The Hosts page shows all of them.
+
+**Cancel.** **Cancel launch** shows only while the launch is `queued`. It also works when the service does not run. A cancel that comes after tim gave the launch a machine fails with a message and changes nothing. The parent of a queued [child session](session-tools.md) gets a notice.
+
+**Hosts page.** The **Managed machines** area of **Settings → Hosts** shows:
+
+- the number of active machines and the limit;
+- the queue, in order, with **Cancel launch**;
+- each machine that is not `destroyed`;
+- recent failed launches that no machine shows: at most the newest 20 of the last 7 days.
+
+The host of a managed machine shows only in this area. **Revoke** stays, and its confirmation warns when work is not delivered. Each machine shows its state, the connection of its runner, and its latest launch separately:
+
+| State                                  | Level   | Meaning                                                               |
+| -------------------------------------- | ------- | --------------------------------------------------------------------- |
+| Setup in progress                      | Normal  | Creation, preparation, or wake for a new launch                       |
+| Working                                | Normal  | A launch runs                                                         |
+| Idle, ready for more work              | Normal  | Delivered. The idle period runs                                       |
+| Asleep. All work is delivered.         | Normal  | A disconnected runner is normal here                                  |
+| Asleep with work that is not delivered | Warning | See [Undelivered work](#undelivered-work)                             |
+| Connection lost                        | Warning | The runner is offline, but the machine should be connected            |
+| Setup failed                           | Error   | The preparation failed before the dispatch                            |
+| Delivery pending                       | Normal  | The delivery check did not finish                                     |
+| Delivery failed                        | Error   | The publication or results have an error                              |
+| Cleanup pending                        | Warning | The deletion is not confirmed                                         |
+| Needs attention                        | Error   | See [A machine that needs attention](#a-machine-that-needs-attention) |
+
+A failed job with a confirmed delivery is not a machine problem.
+
+**Retry delivery** shows for a `completed` launch whose delivery is not confirmed, when the service runs, the machine exists and is not being deleted, and its host is not revoked. It only checks the delivery again, and never starts the job or the agent again. While a check that you asked for runs, the page says so.
+
+**Retry cleanup** shows for a `destroying` machine without a launch that blocks it, when the service runs. It tries the same deletion again. It cannot delete a machine with work that is not delivered.
+
+The server computes these actions and checks them again when you use a button.
+
+**When the service does not run** (no enabled provider, or a configuration error at the start), the page shows the stored data and says that tim does not check or clean up the machines now. You can cancel queued launches. Retry delivery and Retry cleanup are not available.
+
 ### Managed project chats
 
-A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** For plan actions, see [Managed plan actions](#managed-plan-actions).
+A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. A chat of a pull request from the web interface uses this path when the provider is the target. It gets the same prompt, head branch, PR number, and title as a normal PR chat, but no link back to the page, and it runs in the checkout of the managed machine. For plan actions, see [Managed plan actions](#managed-plan-actions).
 
 After a chat or a plan action ends, tim checks its [delivery](#delivery). After a confirmed delivery, tim [releases the machine](#release-and-reuse).
 
 **Settings.** `managedMachines` needs `provider`, `providers.sprites`, `runnerUrl`, `tailscale`, and the credentials of the executor. When the service cannot start (for example, a token is missing), the server starts, writes the error to its log, and refuses managed chats with the status 400. The service reads the config only when the web server starts, so restart the server after you correct the settings.
 
-**Request.** `launchChat()` (`src/lib/server/chat_launch.ts`) checks the request before it queues it. A refusal has the status 400, creates no queue row, and calls no provider. It refuses a directory chat, a `hostId` together with a provider, an unknown project, a project that a machine cannot clone, a provider that is not enabled or available, a `required` host policy, a prompt that is too long, and an unknown pull request. `prNumber` and `chatId` are valid only with a provider. A normal chat of a pull request uses the PR action.
+**Request.** `launchChat()` (`src/lib/server/chat_launch.ts`) checks the request before it queues it. A refusal has the status 400, creates no queue row, and calls no provider. It refuses a directory chat, a `hostId` together with a provider, an unknown project, a project that a machine cannot clone, a provider that is not enabled or available, a host policy that does not permit the provider, a prompt that is too long, and an unknown pull request. `prNumber` and `chatId` are valid only with a provider. Without a provider, a chat of a pull request uses the PR action.
 
-The result is `{ status: 'queued', chatId, hostId: null }` at once. The chat ID is the ID of the queue request and of the launch. A repeated request with the same chat ID and content starts nothing again. The query `getManagedChat` gives the state, the place in the queue, the last error, the delivery status, the machine phase, and the session connection ID.
+The result is `{ status: 'queued', chatId, hostId: null }` at once. The chat ID is the ID of the queue request and of the launch. A repeated request with the same chat ID and content starts nothing again. The query `getManagedLaunchStatus({ requestId })` gives the [status](#status-cancel-and-retry).
 
 **Worker** (`ephemeral/managed_launch_worker.ts`). The preparation creates or wakes the machine, takes the keep-awake lease, [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, and [prepares the project](#project-preparation) with the executor of the request. All of this is outside the launch timeout. The base branch is the trunk also for a pull request chat: `tim chat` checks out the branch itself, and a fork has no branch on origin.
 
@@ -578,7 +664,7 @@ A disconnect, an offline host, a `session_sync` without the session, or a launch
 
 ### Managed plan actions
 
-A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, and the [delivery check](#delivery) also apply to plan actions.
+A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`, and `queueOrStartAgent` accepts `provider`. With automatic plan execution on, `queueOrStartAgent` puts the plan in that queue, and a choice for one launch has no effect. Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, and the [delivery check](#delivery) also apply to plan actions.
 
 **Request.** `launchAction()` (`src/lib/server/action_launch.ts`) does all checks before it queues the request. A refusal has the status 400 and creates no queue row and no reservation. It refuses:
 
@@ -589,7 +675,7 @@ A server request can run `generate`, `agent`, `review`, or `proof` on a managed 
 
 Work that is busy gives `already_running`. The project does not have to be on the server, and tim saves no workspace or location for the server.
 
-The result is `{ status: 'queued', requestId, planId, hostId: null }` at once. The request ID is the ID of the queue request and of the launch. A repeated request with the same ID, plan, and action returns the stored launch, also when the plan is not eligible now. The query `getManagedPlanLaunch` gives the state, the place in the queue, the last error, the delivery status, the machine phase, the session connection ID, and the job UUID.
+The result is `{ status: 'queued', requestId, planId, hostId: null }` at once. The request ID is the ID of the queue request and of the launch. A repeated request with the same ID, plan, and action returns the stored launch, also when the plan is not eligible now. The query `getManagedLaunchStatus({ requestId })` gives the [status](#status-cancel-and-retry).
 
 **Busy plans.** A request keeps its plan and the linked PRs from the queue until the exit, by the [usual rules](#launch-id-and-reservations). The conflict check reads the rows of `managed_launch`, so this continues after a restart. A user cannot clear such a launch. The server continues to check an uncertain launch.
 
@@ -618,7 +704,7 @@ The end of a process, the publication of the repository work, and the delivery o
 
 Until both are confirmed, the machine is not reused and not destroyed. The registry, `deleteMachine()` of the provider adapter, and the [retirement](#retirement) of the runner refuse these changes. When the provider reports that a resource is absent, tim records `destroyed` and records the work as [lost](#comparison-with-the-provider). A `failed` delivery moves the machine to `needs_attention`. The server keeps the machine awake only for a [recovery period](#undelivered-work), and then puts it to sleep.
 
-**Request and report.** The server sends `launch_delivery_request` to the host of the machine when the launch completes, when the host connects, and at each periodic check (each minute) while the delivery is not confirmed and the machine does not sleep. The runner does one check at a time and answers with `launch_delivery_report`. The report has a status (`pending`, `delivered`, `failed`, or `not_required`) and an error text for the publication and for the results. The runner removes known secrets from the text. A confirmed status (`delivered` or `not_required`) stays confirmed. The server accepts a report only from the host of the machine, and only for a `completed` launch. For `generate`, `agent`, and `proof`, the results stay `pending` until the server has the final job. A disconnect changes nothing. A runner without the `launch-delivery` capability gets no request, so the delivery stays `pending` without an error. Only `retryManagedDelivery` tells you to update tim on the machine.
+**Request and report.** The server sends `launch_delivery_request` to the host of the machine when the launch completes, when the host connects, and at each periodic check (each minute) while the delivery is not confirmed and the machine does not sleep. The runner does one check at a time and answers with `launch_delivery_report`. The report has a status (`pending`, `delivered`, `failed`, or `not_required`) and an error text for the publication and for the results. The runner removes known secrets from the text. A confirmed status (`delivered` or `not_required`) stays confirmed. The server accepts a report only from the host of the machine, and only for a `completed` launch. For `generate`, `agent`, and `proof`, the results stay `pending` until the server has the final job. A disconnect changes nothing. A runner without the `launch-delivery` capability gets no request, so the delivery stays `pending` without an error. Only **Retry delivery** tells you to update tim on the machine.
 
 The delivery status of the launch comes from the two parts: `failed` when one part failed, else `pending` when one part is pending, else `not_required` when both are `not_required`, else `delivered`.
 
@@ -644,7 +730,7 @@ When the check finds work and the launch published a branch ([round trip](multi-
 
 A failed command can have a confirmed delivery.
 
-**When a delivery fails.** `getManagedChat` and `getManagedPlanLaunch` show both statuses and errors. During the recovery period, the server checks again each minute. The remote function `retryManagedDelivery({ requestId })` starts a check immediately, and [wakes a sleeping machine](#undelivered-work). No component of the web interface calls it yet. To remove the cause, open a shell on the machine:
+**When a delivery fails.** The [status](#status-cancel-and-retry) of the launch and the Hosts page show both statuses and errors. During the recovery period, the server checks again each minute. **Retry delivery** (the remote function `retryManagedDelivery`) starts a check immediately, and [wakes a sleeping machine](#undelivered-work). To remove the cause, open a shell on the machine:
 
 | Cause                                                 | Action                                                                                          |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -653,7 +739,7 @@ A failed command can have a confirmed delivery.
 | A plan conflict in `unsaved-plans/`                   | Make the necessary edits to the plan on the server, then delete the directory of the copy.      |
 | An artifact or review that the server always refuses  | Get the content from `runner/outbox/<id>/` if you need it, then delete that directory.          |
 
-The server shows a confirmed delivery after the next check. A machine that sleeps runs no check: call `retryManagedDelivery` after you remove the cause.
+The server shows a confirmed delivery after the next check. A machine that sleeps runs no check: use **Retry delivery** after you remove the cause.
 
 ### Reuse, sleep, and recovery
 
@@ -693,7 +779,7 @@ tim never deletes a machine with work that is not delivered.
 
 The period starts when the machine gets its present phase, or when the server started, whichever is later. Thus a delivery that a server stop interrupted gets a complete period. A sleeping machine with undelivered work uses no slot, is not reused, and is not deleted. tim does not wake it by itself. When a late report confirms the delivery, the machine gets a deletion deadline.
 
-`retryManagedDelivery({ requestId })` wakes the machine, starts its runner again, and checks the delivery. It never starts the job or the agent again. A sleeping machine needs a free slot. A `needs_attention` machine gets a new recovery period. The request fails when the machine is being deleted or was deleted, or when its host is revoked. A failed recovery records a safe error, and the machine becomes `needs_attention`.
+**Retry delivery** wakes the machine, starts its runner again, and checks the delivery. It never starts the job or the agent again. A sleeping machine needs a free slot. A `needs_attention` machine gets a new recovery period. The request fails when the machine is being deleted or was deleted, or when its host is revoked. A failed recovery records a safe error, and the machine becomes `needs_attention`.
 
 #### Recovery of the runner
 
@@ -733,9 +819,10 @@ For a lost resource, the running jobs of the host become `failed`, a `running` o
 
 #### A machine that needs attention
 
-A `needs_attention` machine, and a `hibernated` machine with an error or without a deletion deadline, can need you. `getManagedChat` and `getManagedPlanLaunch` show the delivery errors, and the `managed_machine` table has `last_error`.
+A `needs_attention` machine, and a `hibernated` machine with an error or without a deletion deadline, can need you. The Hosts page shows the delivery errors and the error of the machine.
 
-- **Undelivered work:** open a shell on the machine (wake it at the provider if necessary), [remove the cause](#delivery), and call `retryManagedDelivery({ requestId })`.
+- **Undelivered work:** open a shell on the machine (wake it at the provider if necessary), [remove the cause](#delivery), and use **Retry delivery**.
+- **Cleanup pending:** use **Retry cleanup**, or wait for the periodic check.
 - **A failed setup or preparation:** correct the cause (for example, the setup script or a credential), and start the work again. It uses a different machine. tim deletes the broken one at its deadline.
 - **The work is not needed:** tim has no command that deletes a machine with undelivered work. Delete the resource at the provider. The next comparison records the machine as `destroyed` and its work as lost.
 
@@ -963,6 +1050,8 @@ The `hostPolicy` project setting controls where the launches of a project run (s
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
 - `required`: launches always use the policy host. The server refuses a request for another host.
 
+A `default` or `required` policy can name a [managed machine provider](#choose-a-managed-machine) in place of a host.
+
 Set the policy in the **Hosts** section of the project settings page, or with `tim project host-policy` on the server machine. The New Chat dialog preselects the policy host (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Both the settings page and `tim project show` list the locations. The settings page can also set up and remove locations on runner hosts (see [Project setup](#project-setup)).
 
 A write of the policy checks only that the host is registered. It accepts a host that is offline, revoked, or without a location. The launch then fails until you correct the problem. The CLI finds a host by its ID first, then by its exact name. When two hosts have the same name, use the host ID.
@@ -1032,11 +1121,13 @@ These launches can run only on the server:
 
 These launches use the primary workspace on the server. They do not start in these conditions, for a `default` policy and for a `required` policy:
 
-| Condition                                                                              | Message                                                             |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| The policy names a runner host, and the project has a primary workspace on the server. | "Project X runs on host Y. This action can only run on the server." |
-| The policy names a host that was removed.                                              | "Required host Y does not exist." or "Host Y does not exist."       |
-| The project has no primary workspace on the server.                                    | "Project X is not on the server."                                   |
+| Condition                                                                              | Message                                                                                    |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The policy names a runner host, and the project has a primary workspace on the server. | "Project X runs on host Y. This action can only run on the server."                        |
+| The policy names a managed machine provider.                                           | "Project X runs on managed machines of Y. This operation cannot run on a managed machine." |
+| The policy is [not valid](#choose-a-managed-machine).                                  | "The host policy of project X is not valid. Set the host policy again."                    |
+| The policy names a host that was removed.                                              | "Required host Y does not exist." or "Host Y does not exist."                              |
+| The project has no primary workspace on the server.                                    | "Project X is not on the server."                                                          |
 
 A `default` runner host also stops these launches, because the content or the applications of such a project are frequently only on that host. A policy that names the server host has the same effect as `any`. A project that was created on a runner host has no primary workspace on the server, so it gets the last message for each policy that names a registered host.
 
@@ -1221,7 +1312,7 @@ With `--server`, `tim project create` makes the project on the server. The proje
 
 If step 5 or step 6 fails after the clone, the clone stays on the disk, and the command shows its path. The same applies to a new directory.
 
-The host policy is `required` with this host, unless you give `--host-policy default` or `--host-policy any`. You cannot use `--host` with `--server`, because the host is always this host.
+The host policy is `required` with this host, unless you give `--host-policy default` or `--host-policy any`. You cannot use `--host` with `--server`, because the host is always this host. You also cannot use `--provider`: set a [provider policy](#choose-a-managed-machine) on the server after the create.
 
 ### API
 
@@ -1255,7 +1346,7 @@ The commands send `POST /tim-runner/api/<action>` with `Authorization: Bearer <h
 | `scheduled-task-proposal-edit`    | `apiVersion`, `projectUuid`, `proposalId`, `payload`                                                                            | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
 | `scheduled-task-proposal-apply`   | `apiVersion`, `projectUuid`, `proposalId`, `executor?`, `model?`, `start?`                                                      | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
 | `scheduled-task-proposal-dismiss` | `apiVersion`, `projectUuid`, `proposalId`                                                                                       | `proposal`. See [Scheduled tasks of a remote host](#scheduled-tasks-of-a-remote-host).                                                          |
-| `github-token`         | `{}`                                                                                                                            | `token`, `expiresAt`, `repository`: a token for the repository of this managed machine. See [GitHub access](#github-access).                    |
+| `github-token`                    | `{}`                                                                                                                            | `token`, `expiresAt`, `repository`: a token for the repository of this managed machine. See [GitHub access](#github-access).                    |
 
 The host is always the host of the token. A body cannot name a host. `repositoryId` is only for an ID from an origin remote, because a `local__` ID is valid only on one machine.
 
@@ -1712,6 +1803,7 @@ sudo loginctl enable-linger "$USER"
 - Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
 - Delivery of managed launches: `src/tim/runner/launch_delivery.ts` (check and retry on the machine), `launch_records.ts` and `managed_machine_mode.ts` in the same directory, `src/tim/workspace/publication_check.ts`, `src/tim/results/outbox.ts`, and `recordManagedDelivery()` in `src/tim/db/managed_machine.ts`
 - Reuse, sleep, recovery, and deletion of managed machines: `src/lib/server/ephemeral/machine_lifecycle.ts` (`MachineLifecycle`)
+- Status and commands of managed launches in the web interface: `src/lib/server/managed_status.ts`, `src/lib/remote/managed_launches.remote.ts`, `src/lib/types/managed.ts`
 - Managed project chats and plan actions, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: sessions, exits, delivery requests, and the periodic check), `managed_launch_worker.ts` (preparation and dispatch), and `plan_base_branch.ts`; the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts` and `launchAction()` in `src/lib/server/action_launch.ts`; eligibility of plans: `src/lib/server/plan_eligibility.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`

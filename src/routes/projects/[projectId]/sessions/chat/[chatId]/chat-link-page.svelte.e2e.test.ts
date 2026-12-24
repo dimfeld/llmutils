@@ -9,6 +9,12 @@ import ChatLinkPage from './+page.svelte';
 
 const sessions = new SvelteMap<string, Partial<SessionData>>();
 
+vi.mock('#lib/remote/managed_launches.remote.js', () => ({
+  getManagedLaunchStatus: vi.fn(() => ({ current: null, refresh: vi.fn() })),
+  cancelManagedLaunch: vi.fn(),
+  retryManagedDelivery: vi.fn(),
+}));
+
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sessions }),

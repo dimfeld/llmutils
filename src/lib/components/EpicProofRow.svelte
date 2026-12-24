@@ -24,16 +24,18 @@
     activeSessionId?: string | null;
   } = $props();
 
-  const { host, launch } = createActionPage(() => ({
-    projectId: epic.projectId,
-    planUuid: epic.planUuid,
-  }));
+  const { host, launch } = createActionPage(
+    () => ({ projectId: epic.projectId, planUuid: epic.planUuid }),
+    { providerActions: 'Generate Proof' }
+  );
 
   let planHref = $derived(`/projects/${projectId}/active/plan/${epic.planUuid}`);
   let hints = $derived(getEpicProofHints(epic));
 
   async function generateProof(): Promise<void> {
-    await launch.run('Proof', () => startProof({ planUuid: epic.planUuid, ...host.request }));
+    await launch.run('Proof', () =>
+      startProof({ planUuid: epic.planUuid, ...host.providerRequest })
+    );
   }
 </script>
 
@@ -55,6 +57,8 @@
         class="shrink-0 text-xs text-blue-600 hover:underline dark:text-blue-400"
         href="/projects/{projectId}/sessions/{activeSessionId}">View session</a
       >
+    {:else if launch.phase.kind === 'managed' && !launch.managedFinished}
+      <span class="shrink-0 text-xs text-muted-foreground">Managed machine</span>
     {:else if launch.phase.kind === 'started' || launch.phase.kind === 'finished'}
       <span class="shrink-0 text-xs text-green-600 dark:text-green-400" role="status">Started</span>
     {:else}

@@ -1,10 +1,11 @@
 // The state of the launches of one page: the open request, the wait for the session, and a launch
 // with an unknown result, which blocks the actions until the user clears it.
 
-import { onMount } from 'svelte';
+import { onMount, untrack } from 'svelte';
 import { refreshAll } from '$app/navigation';
 
 import { getLaunchState } from '#lib/remote/launch_state.remote.js';
+import { getManagedLaunchStatus } from '#lib/remote/managed_launches.remote.js';
 import { useSessionManager } from '#lib/stores/session_state.svelte.js';
 import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
@@ -20,6 +21,8 @@ export type LaunchPhase =
   | { kind: 'started'; label: string; hostName: string | null; connectionId: string }
   /** The process ended successfully during startup, so there is no session. */
   | { kind: 'finished'; label: string; hostName: string | null }
+  /** A launch on a managed machine. Its status is read with `requestId`. */
+  | { kind: 'managed'; label: string; requestId: string }
   | { kind: 'already_running'; message?: string; connectionId?: string }
   /** Only used when the server cannot give the launch state. */
   | { kind: 'unknown'; hostName: string; requestId: string; message: string }
@@ -67,6 +70,11 @@ export class ActionLaunch {
     return getLaunchState({ projectId: target.projectId, prNumber: target.prNumber });
   });
   readonly #watchFromStart: boolean;
+  #managedQuery = $derived(
+    this.#phase.kind === 'managed'
+      ? getManagedLaunchStatus({ requestId: this.#phase.requestId })
+      : null
+  );
 
   constructor(options: {
     target: () => ActionTarget | null;
@@ -80,12 +88,25 @@ export class ActionLaunch {
     this.#onFailure = options.onFailure ?? (() => {});
     this.#watchFromStart = options.watch ?? false;
 
+    // Shows a managed launch that waits again, for example after a page load.
+    $effect(() => {
+      const conflict = this.conflict;
+      if (!conflict?.managed || !conflict.requestId) return;
+      if (untrack(() => this.#phase.kind) !== 'idle') return;
+      this.#phase = {
+        kind: 'managed',
+        label: conflict.command ?? 'launch',
+        requestId: conflict.requestId,
+      };
+    });
+
     onMount(() => {
       const unsubscribe = this.#sessionManager.onEvent?.((eventName) => {
         if (
           eventName === 'session:new' ||
           eventName === 'session:disconnect' ||
-          eventName === 'host:updated'
+          eventName === 'host:updated' ||
+          eventName === 'managed:updated'
         ) {
           void this.reload();
         }
@@ -121,6 +142,12 @@ export class ActionLaunch {
     return phase.kind === 'error' || phase.kind === 'unknown' ? phase.message : null;
   }
 
+  /** True when the managed launch of the page has ended, so that the work can start again. */
+  get managedFinished(): boolean {
+    const state = this.#managedQuery?.current?.state;
+    return state === 'failed' || state === 'cancelled' || state === 'completed';
+  }
+
   get busy(): boolean {
     return this.#phase.kind === 'pending';
   }
@@ -131,7 +158,7 @@ export class ActionLaunch {
   }
 
   async reload(): Promise<void> {
-    await this.#stateQuery?.refresh().catch(() => {});
+    await Promise.allSettled([this.#stateQuery?.refresh(), this.#managedQuery?.refresh()]);
   }
 
   /** The user cleared an unknown launch. This never starts a run. */
@@ -200,8 +227,12 @@ export class ActionLaunch {
               requestId: fields.requestId!,
               message: fields.message ?? 'The outcome of the launch is unknown.',
             };
+    } else if (fields.status === 'queued' && fields.requestId) {
+      // No session timeout: the launch can wait for a long time.
+      this.#phase = { kind: 'managed', label, requestId: fields.requestId };
+      await this.#watchState();
     } else {
-      // For example a queued plan, which is not a launch.
+      // For example a plan in the queue of automatic execution, which is not a launch.
       this.#phase = { kind: 'idle' };
     }
     return result;

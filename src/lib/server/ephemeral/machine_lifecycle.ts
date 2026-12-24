@@ -72,6 +72,8 @@ export interface MachineLifecycleOptions {
   /** Asks the host for a delivery check. Returns why the request was not sent, or null. */
   requestDelivery: (launch: ManagedLaunch) => string | null;
   onLocationsChanged?: (hostId: string) => void;
+  /** A sleep, recovery, or deletion ended. It can change nothing in the database. */
+  onTransitionEnd?: () => void;
 }
 
 export class MachineLifecycle {
@@ -99,6 +101,11 @@ export class MachineLifecycle {
   /** Resolves when the machine has no sleep, recovery, or deletion in progress. */
   async waitForTransition(machineId: string): Promise<void> {
     await this.transitions.get(machineId);
+  }
+
+  /** Whether a recovery runs for the machine, for the delivery check of a user. */
+  isRestoring(machineId: string): boolean {
+    return this.restoring.has(machineId);
   }
 
   /** The periodic check of all machines of this server. A failure of one does not stop the others. */
@@ -302,7 +309,10 @@ export class MachineLifecycle {
       .catch((error: unknown) =>
         console.warn(`[managed_launch] Work on machine ${machineId} failed`, error)
       )
-      .finally(() => this.transitions.delete(machineId));
+      .finally(() => {
+        this.transitions.delete(machineId);
+        this.options.onTransitionEnd?.();
+      });
     this.transitions.set(machineId, started);
     return started;
   }
@@ -427,7 +437,10 @@ export class MachineLifecycle {
           queue.setMachinePhase(machineId, 'needs_attention');
         }
       }
-    }).finally(() => this.restoring.delete(machineId));
+    }).finally(() => {
+      this.restoring.delete(machineId);
+      this.options.onTransitionEnd?.();
+    });
   }
 
   /** Whether the provider confirms that the resource does not exist. A failed check is `false`. */

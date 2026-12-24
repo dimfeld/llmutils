@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import CopyButton from '#lib/components/CopyButton.svelte';
   import HostCard from '#lib/components/HostCard.svelte';
+  import ManagedMachines from '#lib/components/ManagedMachines.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -13,8 +14,10 @@
     revokeHost,
     type AddHostResult,
   } from '#lib/remote/hosts.remote.js';
+  import { getManagedMachines } from '#lib/remote/managed_launches.remote.js';
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import type { HostView } from '#lib/types/host.js';
+  import type { ManagedMachineView } from '#lib/types/managed.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
   /** A fallback for missed events, and it keeps the relative times current. */
@@ -23,6 +26,9 @@
   const sessionManager = useSessionManager();
 
   let hosts = $derived(await listHostsWithStatus());
+  // A managed machine shows its host in its own area.
+  let ordinaryHosts = $derived(hosts.filter((host) => !host.managed));
+  let managed = $derived(await getManagedMachines());
 
   let newName = $state('');
   let newHostId = $state('');
@@ -33,13 +39,17 @@
   let busyHostId = $state<string | null>(null);
   let actionError = $state<string | null>(null);
 
+  function refresh(): void {
+    void listHostsWithStatus().refresh();
+    void getManagedMachines().refresh();
+  }
+
   onMount(() => {
     const unsubscribe = sessionManager.onEvent((eventName) => {
-      if (eventName === 'host:updated') {
-        void listHostsWithStatus().refresh();
-      }
+      if (eventName === 'host:updated') refresh();
+      else if (eventName === 'managed:updated') void getManagedMachines().refresh();
     });
-    const timer = setInterval(() => void listHostsWithStatus().refresh(), POLL_MS);
+    const timer = setInterval(refresh, POLL_MS);
     return () => {
       unsubscribe();
       clearInterval(timer);
@@ -68,7 +78,7 @@
   }
 
   async function runHostAction(
-    host: HostView,
+    host: { hostId: string },
     question: string,
     action: (arg: { hostId: string }) => Promise<void>
   ): Promise<void> {
@@ -84,14 +94,33 @@
     }
   }
 
-  function handleRevoke(host: HostView): void {
-    const nextStep = host.managed
-      ? 'The host belongs to a managed machine, so you cannot remove it until the machine is destroyed.'
-      : 'To use the machine again, remove the host and register it again.';
+  function confirmRevoke(hostId: string, name: string, nextStep: string): void {
     void runHostAction(
-      host,
-      `Revoke the token of "${host.name}"? Its runner is disconnected and cannot connect again. ${nextStep}`,
-      revokeHost
+      { hostId },
+      `Revoke the token of "${name}"? Its runner is disconnected and cannot connect again. ${nextStep}`,
+      async (arg) => {
+        await revokeHost(arg);
+        await getManagedMachines().refresh();
+      }
+    );
+  }
+
+  function handleRevoke(host: HostView): void {
+    confirmRevoke(
+      host.hostId,
+      host.name,
+      'To use the machine again, remove the host and register it again.'
+    );
+  }
+
+  function handleRevokeMachine(machine: ManagedMachineView): void {
+    const warning = machine.hasUndeliveredWork
+      ? 'This machine has work that is not delivered. After this, tim cannot get that work. '
+      : '';
+    confirmRevoke(
+      machine.hostId!,
+      machine.hostName!,
+      `${warning}The host belongs to a managed machine, so you cannot remove it until the machine is destroyed.`
     );
   }
 
@@ -171,8 +200,10 @@
     <p class="mb-4 text-sm text-red-600 dark:text-red-400">{actionError}</p>
   {/if}
 
+  <ManagedMachines overview={managed} {busyHostId} onrevoke={handleRevokeMachine} />
+
   <div class="space-y-4">
-    {#each hosts as host (host.hostId)}
+    {#each ordinaryHosts as host (host.hostId)}
       <HostCard
         {host}
         busy={busyHostId === host.hostId}

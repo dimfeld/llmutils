@@ -2,6 +2,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { clearUncertainLaunch } from '#lib/remote/launch_state.remote.js';
+  import ManagedLaunchStatus from '#lib/components/ManagedLaunchStatus.svelte';
   import type { ActionLaunch } from '#lib/stores/action_launch.svelte.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
 
@@ -83,6 +84,8 @@
   <p role="status" class={['text-sm text-green-700 dark:text-green-300', className]}>
     {phase.label} finished{on(phase.hostName)}.
   </p>
+{:else if phase.kind === 'managed'}
+  <ManagedLaunchStatus requestId={phase.requestId} class={['text-sm', className].join(' ')} />
 {:else if phase.kind === 'already_running'}
   {@const connectionId = conflict?.connectionId ?? phase.connectionId}
   <div role="status" class={['space-y-0.5 text-sm text-amber-700 dark:text-amber-300', className]}>

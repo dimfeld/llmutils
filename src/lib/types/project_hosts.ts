@@ -2,6 +2,7 @@
 
 import type { ProjectHostLocationState } from '$tim/db/project_host_location.js';
 import type { ProjectKind } from '$tim/db/project.js';
+import type { ChatLaunchProvider } from './chat_launch.js';
 import type { HostState } from './host.js';
 
 /** The location of a project on a runner host. */
@@ -35,6 +36,8 @@ export interface ProjectHosts extends ProjectSetupInfo {
   /** The server location, or null when the project is not on the server. */
   primaryWorkspacePath: string | null;
   hosts: ProjectHostView[];
+  /** The managed machine providers that are enabled or that the policy names. */
+  providers: ChatLaunchProvider[];
 }
 
 export interface ProjectHostSetupResult {

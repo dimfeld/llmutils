@@ -31,9 +31,10 @@ export function selectDraftStepHost(
   originHostId: string | null
 ): DraftStepHost {
   const policy = getProjectHostPolicy(db, projectId);
-  const policyHostId = policy.mode === 'any' ? null : policy.hostId;
+  const policyHostId = 'hostId' in policy ? policy.hostId : null;
+  // Under a required policy, only the policy host is permitted. `selectLaunchHost` refuses the rest.
   const useOrigin =
-    originHostId !== null && (policy.mode !== 'required' || policy.hostId === originHostId);
+    originHostId !== null && (policy.mode !== 'required' || policyHostId === originHostId);
 
   const select = (hostId: string | null): DraftStepHost => {
     const hostName = describeStepHost(db, hostId);

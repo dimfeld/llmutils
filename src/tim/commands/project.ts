@@ -241,9 +241,9 @@ export async function handleProjectShowCommand(
     remoteUrl: project.remote_url,
     primaryWorkspacePath: getPrimaryWorkspacePath(db, project.id),
     hostPolicy:
-      hostPolicy.mode === 'any'
-        ? hostPolicy
-        : { ...hostPolicy, hostName: getHost(db, hostPolicy.hostId)?.name ?? null },
+      'hostId' in hostPolicy
+        ? { ...hostPolicy, hostName: getHost(db, hostPolicy.hostId)?.name ?? null }
+        : hostPolicy,
     locations: getProjectLocations(db, project.id),
     planCount: (
       db.prepare('SELECT COUNT(*) AS count FROM plan WHERE project_id = ?').get(project.id) as {
@@ -286,15 +286,17 @@ export async function handleProjectHostPolicyCommand(
   projectRef: string,
   mode: string | undefined,
   hostRef: string | undefined,
-  command: any
+  command: any,
+  provider?: string
 ): Promise<void> {
   const project = requireProject(projectRef);
   const db = getDatabase();
   if (mode === undefined) {
+    if (provider !== undefined) throw new Error('--provider needs a mode: default or required.');
     log(formatHostPolicy(db, getProjectHostPolicy(db, project.id)));
     return;
   }
-  const policy = resolveHostPolicyInput(db, mode, hostRef);
+  const policy = resolveHostPolicyInput(db, mode, hostRef, provider);
   const config = await loadConfigForCommand(command);
   await setProjectHostPolicy(db, config, project.id, policy);
   log(
@@ -448,15 +450,18 @@ export async function handleProjectRelocateCommand(
   }
 }
 
-/** The policy of `--host-policy` and `--host`, or null when neither is given. */
+/** The policy of `--host-policy`, `--host`, and `--provider`, or null when none is given. */
 function hostPolicyFromOptions(db: Database, options: ProjectCreateOptions): HostPolicy | null {
   if (options.hostPolicy === undefined) {
     if (options.host !== undefined) {
       throw new Error('--host needs --host-policy.');
     }
+    if (options.provider !== undefined) {
+      throw new Error('--provider needs --host-policy.');
+    }
     return null;
   }
-  return resolveHostPolicyInput(db, options.hostPolicy, options.host);
+  return resolveHostPolicyInput(db, options.hostPolicy, options.host, options.provider);
 }
 
 /**

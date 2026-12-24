@@ -6,6 +6,12 @@ import { render } from 'vitest-browser-svelte';
 import { startMerge } from '#lib/remote/plan_actions.remote.js';
 import PlanAttentionActions from './PlanAttentionActions.svelte';
 
+vi.mock('#lib/remote/managed_launches.remote.js', () => ({
+  getManagedLaunchStatus: vi.fn(() => ({ current: null, refresh: vi.fn() })),
+  cancelManagedLaunch: vi.fn(),
+  retryManagedDelivery: vi.fn(),
+}));
+
 vi.mock(
   '#lib/remote/launch_state.remote.js',
   () => import('#lib/test-utils/launch_state_mock.svelte.js')

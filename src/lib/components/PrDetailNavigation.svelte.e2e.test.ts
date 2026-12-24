@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { launchStateMock, mockHost } from '#lib/test-utils/launch_state_mock.svelte.js';
+import {
+  cancelManagedLaunch,
+  managedLaunchMock,
+  mockLaunchView,
+} from '#lib/test-utils/managed_launch_mock.svelte.js';
 import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
 import type { PrReviewThreadDetail } from '$tim/db/pr_status.js';
 import type { PrDiff } from '#lib/remote/pr_diff.remote.js';
@@ -11,6 +18,10 @@ const mocks = vi.hoisted(() => ({
   getProjectPrs: vi.fn(),
   getPrReviewThreads: vi.fn(),
   prepareDraftPr: vi.fn(),
+  startPrDecide: vi.fn(),
+  startChatOnHost: vi.fn(),
+  openWindow: vi.fn(),
+  stacks: { current: [] as unknown[] },
 }));
 vi.mock(
   '#lib/remote/launch_state.remote.js',
@@ -18,8 +29,21 @@ vi.mock(
 );
 vi.mock('#lib/remote/pr_decisions.remote.js', () => ({
   getPrFixItems: vi.fn(async () => null),
-  getStackDecisions: vi.fn(() => ({ current: [], refresh: vi.fn() })),
-  startPrDecide: vi.fn(),
+  getStackDecisions: vi.fn(() => ({ current: mocks.stacks.current, refresh: vi.fn() })),
+  startPrDecide: mocks.startPrDecide,
+}));
+vi.mock(
+  '#lib/remote/managed_launches.remote.js',
+  () => import('#lib/test-utils/managed_launch_mock.svelte.js')
+);
+vi.mock('#lib/remote/chat_launch.remote.js', () => ({
+  getChatLaunchOptions: vi.fn(),
+  startChatOnHost: mocks.startChatOnHost,
+  listHostDirectories: vi.fn(),
+  getRecentDirectories: vi.fn(),
+}));
+vi.mock('#lib/stores/session_windows.svelte.js', () => ({
+  useSessionWindows: () => ({ open: mocks.openWindow }),
 }));
 
 // SvelteKit's client runtime also imports `afterNavigate`.
@@ -32,9 +56,10 @@ vi.mock('$app/state', async () => {
   const { SvelteURL } = await import('svelte/reactivity');
   return { page: { url: new SvelteURL('http://localhost/projects/1/prs/1?tab=diff'), params: {} } };
 });
+const testSessions = new SvelteMap<string, unknown>();
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
-    sessions: new Map(),
+    sessions: testSessions,
     onEvent: () => () => {},
     hasActiveSessionForPr: () => ({ active: false }),
   }),
@@ -277,5 +302,106 @@ describe('PR Diff tab navigation', () => {
     await header.click();
     await expect.element(header).toHaveAttribute('aria-expanded', 'true');
     await expect.element(page.getByRole('link', { name: 'View PR #1 in GitHub' })).toBeVisible();
+  });
+});
+
+describe('PR page with a managed machine', () => {
+  const hostSelect = page.getByRole('combobox', { name: 'Host' }).first();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    testSessions.clear();
+    managedLaunchMock.reset();
+    appPage.url.search = '';
+    mocks.getProjectPrs.mockImplementation(async () => ({
+      authored: [makePr(1)],
+      reviewing: [],
+      recentlyMerged: { authored: [], reviewing: [] },
+      username: 'bob',
+      tokenConfigured: true,
+    }));
+    mocks.getPrReviewThreads.mockImplementation(async () => []);
+    mocks.getPrDiff.mockImplementation(() => ({ current: undefined }));
+    launchStateMock.options = {
+      hosts: [mockHost('server', { name: 'Server', kind: 'server' })],
+      policy: { mode: 'any' },
+      providers: [
+        {
+          provider: 'sprites',
+          label: 'Sprites 2',
+          projectAvailable: true,
+          limits: { idleMinutes: 5, sleepRetentionHours: 24, maxActiveMachines: 3 },
+        },
+      ],
+      preselected: { kind: 'host', hostId: 'server' },
+      project: null,
+    };
+    mocks.stacks.current = [];
+  });
+  afterEach(() => {
+    launchStateMock.reset();
+    mocks.stacks.current = [];
+  });
+
+  test('Decide sends nothing with a provider and shows the reason', async () => {
+    const prUrl = makePr(1).status.pr_url;
+    mocks.stacks.current = [
+      {
+        projectId: 1,
+        stackPrUrls: [prUrl],
+        prs: [
+          {
+            prUrl,
+            prNumber: 1,
+            title: 'PR 1',
+            branch: 'branch-1',
+            decisions: [],
+            scopeCount: 1,
+            scopePrNumbers: [1],
+            stacked: false,
+          },
+        ],
+      },
+    ];
+    render(TooltipProviderHarness, pageProps('1'));
+    await hostSelect.selectOptions('provider:sprites');
+    await page.getByRole('button', { name: /^Decide/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Decide review items' });
+    await expect
+      .element(dialog.getByText('Managed machines cannot run this action. Choose a host for it.'))
+      .toBeVisible();
+    await expect.element(dialog.getByRole('button', { name: 'Start session' })).toBeDisabled();
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
+    expect(mocks.startPrDecide).not.toHaveBeenCalled();
+  });
+
+  test('starts a queued PR chat, cancels it, and opens the window of a started one', async () => {
+    mocks.startChatOnHost.mockResolvedValue({ status: 'queued', chatId: 'chat-1', hostId: null });
+    managedLaunchMock.views.set(
+      'chat-1',
+      mockLaunchView({ requestId: 'chat-1', kind: 'chat', action: null, prNumber: 1 })
+    );
+    render(TooltipProviderHarness, pageProps('1'));
+    await hostSelect.selectOptions('provider:sprites');
+    await page.getByRole('button', { name: /^Chat/ }).click();
+    await page
+      .getByRole('button', { name: /Claude Code/ })
+      .first()
+      .click();
+    expect(mocks.startChatOnHost).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: null, provider: 'sprites', projectId: 1, prNumber: 1 })
+    );
+
+    await expect.element(page.getByText(/Position 1 in the queue/)).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel launch' }).click();
+    expect(cancelManagedLaunch).toHaveBeenCalledWith({ requestId: 'chat-1' });
+    expect(mocks.openWindow).not.toHaveBeenCalled();
+
+    testSessions.set('c1', {
+      connectionId: 'c1',
+      status: 'active',
+      sessionInfo: { command: 'chat', projectChatId: 'chat-1' },
+    });
+    await expect.poll(() => mocks.openWindow.mock.calls).toEqual([['c1']]);
   });
 });

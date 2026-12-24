@@ -5,6 +5,7 @@ import * as z from 'zod/v4';
 
 import { MANAGED_MACHINE_PROVIDERS, type ManagedMachineProvider } from '../configSchema.js';
 import { chatOptions, chatPullRequestSchema, planIdentitySchema } from '../launch/action_spec.js';
+import { MANAGED_LAUNCH_STEPS, type ManagedLaunchStep } from '../launch/managed_steps.js';
 import { getHost } from './host.js';
 import { SESSION_ACCESS_LEVELS } from './launched_chat.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
@@ -134,6 +135,8 @@ export interface ManagedLaunch {
   job_uuid: string | null;
   session_id: string | null;
   workspace_ref: string | null;
+  /** The last step that succeeded. It stays after a failure and after the machine is gone. */
+  last_step: ManagedLaunchStep | null;
   /** Derived from the two outcomes. */
   delivery_status: ManagedDeliveryStatus;
   /** Whether the repository work is on origin. */
@@ -169,6 +172,22 @@ function toManagedLaunch(raw: RawManagedLaunch): ManagedLaunch {
     target: managedLaunchTargetSchema.parse(JSON.parse(target_json)),
     request: managedLaunchRequestSchema.parse(JSON.parse(request_json)),
   };
+}
+
+const changeListeners = new WeakMap<Database, Set<() => void>>();
+
+/**
+ * Calls `listener` after each write to the records of managed machines and launches. It can run
+ * inside a transaction, so the listener must not read at once. Returns the function that removes it.
+ */
+export function onManagedRecordsChanged(db: Database, listener: () => void): () => void {
+  const listeners = changeListeners.get(db) ?? new Set();
+  changeListeners.set(db, listeners.add(listener));
+  return () => listeners.delete(listener);
+}
+
+function notifyChanged(db: Database): void {
+  for (const listener of changeListeners.get(db) ?? []) listener();
 }
 
 export function getManagedMachine(db: Database, id: string): ManagedMachine | null {
@@ -246,6 +265,7 @@ export function createManagedMachine(
      VALUES (?, ?, ?, ?, ?, 'creating',
         ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC}, ${SQL_NOW_ISO_UTC})`
   ).run(id, input.provider, input.resourceName, input.ownerId, input.projectId);
+  notifyChanged(db);
   return requireMachine(db, id);
 }
 
@@ -258,6 +278,7 @@ function updateMachine(
   db.prepare(
     `UPDATE managed_machine SET ${assignments}, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
   ).run(...params, id);
+  notifyChanged(db);
   return requireMachine(db, id);
 }
 
@@ -471,9 +492,25 @@ export function enqueueManagedLaunch(
         target.kind === 'plan' ? target.planUuid : null,
         target.kind === 'plan' ? target.action : null
       );
+      notifyChanged(db);
       return { launch: requireLaunch(db, input.requestId), existed: false };
     })
     .immediate();
+}
+
+/** The launches that a session asked for and that wait for their machine, oldest first. */
+export function listWaitingManagedLaunchesOfParent(
+  db: Database,
+  parentChatId: string
+): ManagedLaunch[] {
+  return db
+    .prepare<RawManagedLaunch, [string]>(
+      `SELECT * FROM managed_launch
+       WHERE json_extract(request_json, '$.parentChatId') = ? AND state IN ('queued', 'assigned')
+       ORDER BY id`
+    )
+    .all(parentChatId)
+    .map(toManagedLaunch);
 }
 
 /** The queue of a provider, first in first. */
@@ -585,6 +622,7 @@ export function refuseManagedLaunch(
            finished_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
          WHERE request_id = ?`
       ).run(reason, requestId);
+      notifyChanged(db);
       return requireLaunch(db, requestId);
     })
     .immediate();
@@ -734,6 +772,8 @@ export interface ManagedLaunchUpdate {
   jobUuid?: string | null;
   sessionId?: string | null;
   workspaceRef?: string | null;
+  /** Null clears it, for a preparation that starts again. */
+  lastStep?: ManagedLaunchStep | null;
   /** The message must be safe to show. */
   lastError?: string | null;
 }
@@ -749,7 +789,9 @@ export function updateManagedLaunch(
     assertOneOf(MANAGED_DELIVERY_STATUSES, deliveryStatus, 'delivery status');
   }
 
-  return db
+  if (update.lastStep) assertOneOf(MANAGED_LAUNCH_STEPS, update.lastStep, 'launch step');
+
+  const updated = db
     .transaction((): ManagedLaunch => {
       const launch = requireLaunch(db, requestId);
       if (state !== undefined && state !== launch.state) {
@@ -776,6 +818,7 @@ export function updateManagedLaunch(
         ['job_uuid', update.jobUuid],
         ['session_id', update.sessionId],
         ['workspace_ref', update.workspaceRef],
+        ['last_step', update.lastStep],
         ['last_error', lastError],
       ];
       for (const [column, value] of columns) {
@@ -797,6 +840,30 @@ export function updateManagedLaunch(
       return requireLaunch(db, requestId);
     })
     .immediate();
+  notifyChanged(db);
+  return updated;
+}
+
+/**
+ * The launches that ended without success since a time, newest first: failed launches, and
+ * launches whose work was lost with their machine.
+ */
+export function listFailedManagedLaunches(
+  db: Database,
+  since: string,
+  limit: number
+): ManagedLaunch[] {
+  return db
+    .prepare<RawManagedLaunch, [string, number]>(
+      `SELECT * FROM managed_launch
+       WHERE updated_at >= ? AND (state = 'failed' OR (delivery_status = 'failed' AND EXISTS (
+           SELECT 1 FROM managed_machine
+           WHERE managed_machine.id = managed_launch.machine_id AND phase = 'destroyed'
+         )))
+       ORDER BY updated_at DESC, id DESC LIMIT ?`
+    )
+    .all(since, limit)
+    .map(toManagedLaunch);
 }
 
 /**
@@ -845,6 +912,7 @@ export function recordLostManagedLaunches(db: Database, machineId: string, messa
          AND delivery_status IN ('pending', 'failed')`
     ).run(message, machineId);
   }).immediate();
+  notifyChanged(db);
 }
 
 export interface ManagedDeliveryOutcome {
@@ -917,6 +985,7 @@ export function recordManagedDelivery(
         deliveryStatusOf(publication, results),
         requestId
       );
+      notifyChanged(db);
       return requireLaunch(db, requestId);
     })
     .immediate();

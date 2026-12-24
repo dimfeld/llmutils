@@ -24,6 +24,7 @@ import {
   type ChatLaunchSpec,
 } from '$tim/launch/launch_request.js';
 import { listDirectories } from '$tim/launch/list_directories.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
 
 import {
@@ -54,7 +55,10 @@ export interface ChatLaunchOrigin {
 }
 
 export interface LaunchChatRequest {
-  /** The host to start the chat on. Null or omitted means the policy host. */
+  /**
+   * The host to start the chat on. Null or omitted means the policy target, which can be a host or
+   * a managed machine provider.
+   */
   hostId?: string | null;
   /**
    * Start a chat of this server project: a trunk chat, or a chat in the project directory for a
@@ -168,8 +172,9 @@ export async function launchChat(
     throw new ChatLaunchError('Choose either a project or a directory for the chat.', 400);
   }
 
-  if (request.provider) {
-    return queueManagedChat(request, request.provider, deps);
+  const provider = request.provider ?? getPolicyProvider(request, deps.db);
+  if (provider) {
+    return queueManagedChat(request, provider, deps);
   }
   if (request.pullRequest || request.chatId !== undefined) {
     throw new ChatLaunchError(
@@ -199,6 +204,7 @@ export async function launchChat(
       selected = selectLaunchHost(deps.db, deps.hub, {
         projectId: project.id,
         requestedHostId: request.hostId,
+        acceptsHost: true,
       });
     } catch (err) {
       if (err instanceof LaunchHostError) throw new ChatLaunchError(err.message, 400);
@@ -287,6 +293,16 @@ export async function launchChat(
   return { status: 'started', chatId, hostId };
 }
 
+/** The provider of the project policy for a project chat without a host choice. */
+function getPolicyProvider(
+  request: LaunchChatRequest,
+  db: Database
+): ManagedMachineProvider | null {
+  if (request.projectId === undefined || request.hostId) return null;
+  const policy = getProjectHostPolicy(db, request.projectId);
+  return 'provider' in policy ? policy.provider : null;
+}
+
 /**
  * Check a chat for a managed machine and put it in the queue. All checks run before the queue gets
  * the request, so a refusal creates nothing.
@@ -305,25 +321,29 @@ function queueManagedChat(
   }
   const project = getProjectById(deps.db, request.projectId);
   if (!project) throw refuse(`Project ${request.projectId} does not exist.`);
-  const { managedLaunches, config } = deps;
-  if (!managedLaunches || !config) {
-    throw refuse('Managed launches are not available on this server. See the server log.');
-  }
-
   const chatId = request.chatId ?? randomUUID();
   const { pullRequest, origin } = request;
   // A repeated request keeps the stored data of the pull request, which can change meanwhile.
-  const stored = getManagedLaunch(deps.db, chatId)?.target;
+  const storedLaunch = getManagedLaunch(deps.db, chatId);
+  const stored = storedLaunch?.target;
   const target: ManagedLaunchTarget =
     stored?.kind === 'project_chat' && stored.pullRequest?.number === pullRequest?.number
       ? stored
       : { kind: 'project_chat', ...(pullRequest ? { pullRequest } : {}) };
-  const refusal = getManagedLaunchRefusal(deps.db, config, {
-    provider,
-    project_id: project.id,
-    target,
-  });
-  if (refusal !== null) throw refuse(refusal);
+  const { managedLaunches, config } = deps;
+  // Before the service check, so that the message names the missing prerequisite. A repeated
+  // request gets the stored launch.
+  if (config && !storedLaunch) {
+    const refusal = getManagedLaunchRefusal(deps.db, config, {
+      provider,
+      project_id: project.id,
+      target,
+    });
+    if (refusal !== null) throw refuse(refusal);
+  }
+  if (!managedLaunches || !config) {
+    throw refuse('Managed launches are not available on this server. See the server log.');
+  }
   assertPromptLength(
     buildRepositoryChatPrompt(request.initialPrompt, pullRequest, {
       startedBySession: origin?.parentChatId !== undefined,

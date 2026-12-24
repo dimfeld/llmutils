@@ -54,7 +54,10 @@ export interface PlanLaunchInput {
  * Throws a SvelteKit `HttpError` with the reason when it cannot start.
  */
 export function launchPlanAction(
-  input: PlanLaunchInput & { managed?: undefined }
+  input: PlanLaunchInput & {
+    managed?: undefined;
+    action: Exclude<PlanAction, { type: ManagedPlanAction }>;
+  }
 ): Promise<LaunchResult>;
 export function launchPlanAction(input: PlanLaunchInput): Promise<ManagedCapableLaunchResult>;
 export async function launchPlanAction(
@@ -73,12 +76,8 @@ export async function launchPlanAction(
     projectId: row.project_id,
     hostId: input.hostId,
     targets: () => ({ planUuids: [planUuid] }),
-    managed: input.managed && {
-      ...input.managed,
-      serverConfig,
-      planUuid,
-      action: input.action.type,
-    },
+    managed: input.managed,
+    plan: { serverConfig, planUuid, action: input.action.type },
     needsConfig: input.needsConfig,
     checkEligibility: async (config) => {
       const latest = await getPlanDetail(db, planUuid, config?.finish);
@@ -126,18 +125,16 @@ export function launchStandardAction(
   });
 }
 
-function launchOnHost(
-  type: ManagedPlanAction,
+export function launchGenerate(
   planUuid: string,
   hostId?: string
-): Promise<LaunchResult> {
-  return launchStandardAction(type, planUuid, { hostId }) as Promise<LaunchResult>;
+): Promise<ManagedCapableLaunchResult> {
+  return launchStandardAction('generate', planUuid, { hostId });
 }
 
-export function launchGenerate(planUuid: string, hostId?: string): Promise<LaunchResult> {
-  return launchOnHost('generate', planUuid, hostId);
-}
-
-export function launchAgent(planUuid: string, hostId?: string): Promise<LaunchResult> {
-  return launchOnHost('agent', planUuid, hostId);
+export function launchAgent(
+  planUuid: string,
+  hostId?: string
+): Promise<ManagedCapableLaunchResult> {
+  return launchStandardAction('agent', planUuid, { hostId });
 }

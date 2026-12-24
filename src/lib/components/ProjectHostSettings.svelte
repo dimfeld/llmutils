@@ -6,18 +6,24 @@
   import type { ProjectHosts, ProjectHostView } from '#lib/types/project_hosts.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import type { ProjectHostLocationState } from '$tim/db/project_host_location.js';
-  import type { HostPolicy } from '$tim/projects/host_policy.js';
+  import type { HostPolicyState } from '$tim/projects/host_policy.js';
+  import { MANAGED_PROVIDER_LABELS } from '$tim/projects/provider_labels.js';
+  import { describeProviderCost } from '#lib/utils/managed_display.js';
+  import { parseProviderOptionValue, providerOptionValue } from '#lib/utils/launch_target.js';
+  import type { ManagedMachineProvider } from '$tim/configSchema.js';
   import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';
 
   let {
     mode = $bindable(),
-    hostId = $bindable(),
+    target = $bindable(),
     projectHosts,
   }: {
-    /** The draft policy. The parent saves it. */
-    mode: HostPolicy['mode'];
-    /** The host of the draft policy. Empty when no host is chosen. */
-    hostId: string;
+    /** The draft policy. The parent saves it. `invalid` is a stored policy that cannot be read. */
+    mode: HostPolicyState['mode'];
+    /**
+     * The host ID or the provider option value of the draft policy. Empty when nothing is chosen.
+     */
+    target: string;
     projectHosts: ProjectHosts;
   } = $props();
 
@@ -41,11 +47,32 @@
   const selectClass =
     'h-9 w-full max-w-md rounded-md border border-input bg-background px-2 text-sm text-foreground';
 
-  let policyHost = $derived(hosts.find((host) => host.hostId === hostId));
+  const providers = Object.entries(MANAGED_PROVIDER_LABELS) as [ManagedMachineProvider, string][];
+
+  let policyHost = $derived(hosts.find((host) => host.hostId === target));
+  let policyProvider = $derived(parseProviderOptionValue(target));
+  /** The data of the draft provider. It is missing for a provider that is not enabled. */
+  let providerInfo = $derived(
+    mode === 'any' || mode === 'invalid'
+      ? undefined
+      : projectHosts.providers.find((choice) => choice.provider === policyProvider)
+  );
 
   let warning = $derived.by((): string | null => {
-    if (mode === 'any' || !hostId) return null;
-    if (!policyHost) return `The policy names host ${hostId}, which does not exist.`;
+    if (mode === 'invalid') {
+      return 'The stored host policy is not valid. Launches fail until you choose a policy again.';
+    }
+    if (mode === 'any' || !target) return null;
+    if (policyProvider) {
+      const label = MANAGED_PROVIDER_LABELS[policyProvider];
+      if (!providerInfo) {
+        return `${label} is not enabled on this server. Launches will fail until it is set up.`;
+      }
+      return providerInfo.projectAvailable
+        ? null
+        : `${label} cannot be used now: ${providerInfo.unavailableReason ?? 'Not available'}`;
+    }
+    if (!policyHost) return `The policy names host ${target}, which does not exist.`;
     const hasLocation =
       policyHost.kind === 'server'
         ? primaryWorkspacePath !== null
@@ -92,19 +119,22 @@
   <div class="space-y-2">
     <Label for="host-policy-mode" class="text-sm font-medium text-foreground">Host Policy</Label>
     <select id="host-policy-mode" class={selectClass} bind:value={mode}>
+      {#if mode === 'invalid'}
+        <option value="invalid" disabled>Not valid. Choose a policy.</option>
+      {/if}
       <option value="any">Any host (the server is preselected)</option>
       <option value="default">Default host (you can choose a different host)</option>
       <option value="required">Required host (chats always use this host)</option>
     </select>
   </div>
 
-  {#if mode !== 'any'}
+  {#if mode === 'default' || mode === 'required'}
     <div class="space-y-2">
       <Label for="host-policy-host" class="text-sm font-medium text-foreground">Policy Host</Label>
-      <select id="host-policy-host" class={selectClass} bind:value={hostId}>
-        {#if !policyHost}
-          <option value={hostId} disabled>
-            {hostId ? `${hostId} — Does not exist` : 'Choose a host'}
+      <select id="host-policy-host" class={selectClass} bind:value={target}>
+        {#if !policyHost && !policyProvider}
+          <option value={target} disabled>
+            {target ? `${target} — Does not exist` : 'Choose a host'}
           </option>
         {/if}
         {#each hosts as host (host.hostId)}
@@ -114,8 +144,17 @@
               : ''}
           </option>
         {/each}
+        <optgroup label="Managed machines">
+          {#each providers as [provider, label] (provider)}
+            <option value={providerOptionValue(provider)}>{label}</option>
+          {/each}
+        </optgroup>
       </select>
     </div>
+  {/if}
+
+  {#if providerInfo}
+    <p class="text-sm text-muted-foreground">{describeProviderCost(providerInfo)}</p>
   {/if}
 
   {#if warning}

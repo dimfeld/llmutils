@@ -14,8 +14,13 @@ import type { ProofEpicScope } from '$tim/proof/results_schema.js';
 import { insertProofRun } from '$tim/db/proof_run.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
+import { AUTO_RUN_SETTING_KEY } from '$tim/auto_run/settings.js';
+import { enqueueManagedLaunch } from '$tim/db/managed_machine.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
+import type { ManagedLaunchService } from '#lib/server/ephemeral/managed_launch_service.js';
 import {
   RUNNER_OFFLINE_MESSAGE,
+  setProviderHostPolicy,
   setRunnerHostPolicy,
   TEST_RUNNER_HOST_ID,
 } from '#lib/server/host_policy.test-helpers.js';
@@ -44,6 +49,7 @@ vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({
     config: {
       updateDocs: { mode: 'after-completion', applyLessons: true },
+      managedMachines: { provider: 'sprites' },
     } as never,
     db: currentDb,
   }),
@@ -53,6 +59,11 @@ vi.mock('#lib/server/session_context.js', () => ({
   getRunnerHub: () => null,
   getRemoteLaunchClient: () => null,
   getSessionManager: () => currentManager,
+  getManagedLaunchService: () => ({
+    enqueueLaunch: (input: Parameters<ManagedLaunchService['enqueueLaunch']>[0]) => {
+      enqueueManagedLaunch(currentDb, { ...input, provider: 'sprites' });
+    },
+  }),
 }));
 
 vi.mock('$tim/launch/launch_request.js', async (importOriginal) => ({
@@ -104,6 +115,7 @@ import {
   startProofFix,
   startAutoreview,
   startShell,
+  queueOrStartAgent,
 } from './plan_actions.remote.js';
 
 describe('plan remote actions', () => {
@@ -488,6 +500,42 @@ describe('plan remote actions', () => {
       planId: 194,
     });
     expect(spawnGenerateProcessMock).toHaveBeenCalledWith(194, '/tmp/primary-workspace-b');
+  });
+
+  describe('queueOrStartAgent with a provider policy', () => {
+    const PROVIDER_PLAN_UUID = '5d0b2b0e-6a55-4d36-9d0a-0f1c4f0e7a01';
+
+    beforeEach(() => {
+      currentDb
+        .prepare('UPDATE project SET remote_url = ? WHERE id = ?')
+        .run('git@example.test:o/a.git', projectId);
+      setProviderHostPolicy(currentDb, projectId);
+      seedPlan({ uuid: PROVIDER_PLAN_UUID, planId: 700 });
+    });
+
+    test('gives a queued managed launch with its request ID', async () => {
+      currentDb.prepare('UPDATE plan SET simple = 1 WHERE uuid = ?').run(PROVIDER_PLAN_UUID);
+      await expect(
+        invokeCommand(queueOrStartAgent, { planUuid: PROVIDER_PLAN_UUID })
+      ).resolves.toEqual({
+        status: 'queued',
+        requestId: expect.any(String),
+        hostId: null,
+        planId: 700,
+      });
+      expect(spawnAgentProcessMock).not.toHaveBeenCalled();
+    });
+
+    test('keeps the auto-run queue when auto-run is on', async () => {
+      setProjectSetting(currentDb, projectId, AUTO_RUN_SETTING_KEY, {
+        enabled: true,
+        maxConcurrent: 1,
+      });
+      await expect(
+        invokeCommand(queueOrStartAgent, { planUuid: PROVIDER_PLAN_UUID })
+      ).resolves.toEqual({ status: 'queued', planId: 700 });
+      expect(currentDb.prepare('SELECT * FROM managed_launch').all()).toEqual([]);
+    });
   });
 
   describe('startAgent', () => {

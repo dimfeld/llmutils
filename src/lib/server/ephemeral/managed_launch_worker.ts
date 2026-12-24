@@ -12,6 +12,7 @@ import { deleteLaunchedChat, insertLaunchedChat } from '$tim/db/launched_chat.js
 import {
   getManagedMachine,
   setManagedMachinePhase,
+  updateManagedLaunch,
   type ManagedLaunch,
   type ManagedMachine,
 } from '$tim/db/managed_machine.js';
@@ -19,6 +20,7 @@ import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import type { PlanActionLaunchSpec } from '$tim/launch/action_spec.js';
+import type { ManagedLaunchStep } from '$tim/launch/managed_steps.js';
 import { buildRepositoryChatPrompt } from '$tim/launch/chat_prompts.js';
 import type { ChatLaunchSpec } from '$tim/launch/launch_request.js';
 
@@ -134,6 +136,8 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
 
   async prepare({ launch, machine }: ManagedLaunchContext): Promise<void> {
     await this.options.waitForMachine(machine.id);
+    // A repeated preparation starts its steps again.
+    updateManagedLaunch(this.options.db, launch.request_id, { lastStep: null });
     // That work can have changed the machine.
     const context = { launch, machine: getManagedMachine(this.options.db, machine.id)! };
     const { prepare } = this.options.preparation ?? {};
@@ -161,7 +165,11 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
     const info = await adapter.createMachine(machine.id);
     if (info.state !== 'running') await adapter.wakeMachine(machine.id);
     await adapter.holdAwake(machine.id);
-    const installation = await this.installAndEnroll(machine.id);
+    const step = (lastStep: ManagedLaunchStep): void => {
+      updateManagedLaunch(db, launch.request_id, { lastStep });
+    };
+    step('machine_ready');
+    const installation = await this.installAndEnroll(machine.id, step);
     await prepareManagedMachine({
       db,
       config,
@@ -177,13 +185,18 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
           : undefined,
       tools: preparation.tools,
     });
+    step('project_prepared');
   }
 
-  private async installAndEnroll(machineId: string): Promise<RunnerInstallation> {
+  private async installAndEnroll(
+    machineId: string,
+    onStep: (step: ManagedLaunchStep) => void = () => {}
+  ): Promise<RunnerInstallation> {
     const { db, config, adapter, hub, preparation = {} } = this.options;
     const installation = await (preparation.installRunner
       ? preparation.installRunner(adapter, machineId)
       : installRunner(adapter, machineId));
+    onStep('runner_installed');
     await enrollRunner({
       db,
       config,
@@ -193,6 +206,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
       installation,
       ...preparation.enrollment,
     });
+    onStep('runner_connected');
     return installation;
   }
 
@@ -264,6 +278,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
     spec: ChatLaunchSpec | PlanActionLaunchSpec
   ): Promise<ManagedDispatchResult> {
     const { db, client, onLateResult, onDispatched } = this.options;
+    updateManagedLaunch(db, requestId, { lastStep: 'launch_sent' });
     const result = await client.requestLaunch(hostId, spec, { onLateResult });
     // Only a chat has this record.
     if (!result.ok && !result.timedOut && !result.hostRemoved) deleteLaunchedChat(db, requestId);

@@ -23,7 +23,9 @@
   } = $props();
 
   // The plan does not exist until the start, so the host state is that of the project.
-  const { host, launch } = createActionPage(() => (item ? { projectId } : null));
+  const { host, launch } = createActionPage(() => (item ? { projectId } : null), {
+    providerActions: 'Generate and Run Agent',
+  });
 
   let detail = $state.raw<TriageItemDetail | null>(null);
   let loading = $state(false);
@@ -89,7 +91,7 @@
         additionalContext: additionalContext.trim() || undefined,
         simple: mode === 'simple',
       });
-      const args = { planUuid: prepared.planUuid, ...host.request };
+      const args = { planUuid: prepared.planUuid, ...host.providerRequest };
       const result =
         prepared.nextStep === 'generate'
           ? await launch.run('Generate', () => startGenerate(args))

@@ -105,6 +105,10 @@
       {/if}
     {/if}
 
+    {#if launcher.page.host.unsupportedReason && !launcher.page.host.problem}
+      <p class="text-xs text-muted-foreground">{launcher.page.host.unsupportedReason}</p>
+    {/if}
+
     {#if launcher.message}
       <p class="text-xs text-red-600 dark:text-red-400" role="alert">{launcher.message}</p>
     {/if}
@@ -129,7 +133,8 @@
         class="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
         disabled={launcher.disabled ||
           launcher.page.launch.blocked ||
-          launcher.page.host.problem !== null}
+          launcher.page.host.problem !== null ||
+          launcher.page.host.unsupportedReason !== null}
         title="Ctrl+Enter or Cmd+Enter"
         onclick={() => launcher.start()}
       >

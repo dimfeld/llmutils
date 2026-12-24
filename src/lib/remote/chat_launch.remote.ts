@@ -12,7 +12,6 @@ import {
   type LaunchChatRequest,
 } from '#lib/server/chat_launch.js';
 import { listLaunchHosts } from '#lib/server/chat_launch_hosts.js';
-import { getManagedChatStatus } from '#lib/server/ephemeral/managed_launch_service.js';
 import { getLinkedPlanIssueUrls } from '#lib/server/pr_tim_launch.js';
 import { getServerContext } from '#lib/server/init.js';
 import {
@@ -25,14 +24,14 @@ import {
   getRunnerHub,
 } from '#lib/server/session_context.js';
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
-import { MANAGED_MACHINE_PROVIDERS } from '$tim/configSchema.js';
+import { MANAGED_MACHINE_PROVIDERS, type TimConfig } from '$tim/configSchema.js';
 import { listHosts } from '$tim/db/host.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { SESSION_ACCESS_LEVELS } from '$tim/db/launched_chat.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';
 import { CHAT_LAUNCH_EXECUTORS } from '$tim/launch/launch_request.js';
 
-async function launchDeps(): Promise<ChatLaunchDeps> {
+async function launchDeps(): Promise<ChatLaunchDeps & { config: TimConfig }> {
   const { db, config } = await getServerContext();
   return {
     db,
@@ -50,8 +49,11 @@ async function launchDeps(): Promise<ChatLaunchDeps> {
 export const getChatLaunchOptions = query(
   z.object({ projectId: z.number().int().positive().optional() }),
   async ({ projectId }) => {
-    const { db, hub } = await launchDeps();
-    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId);
+    const { db, hub, config, managedLaunches } = await launchDeps();
+    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId, {
+      config,
+      serviceAvailable: Boolean(managedLaunches),
+    });
     const [chatExecutorOptions, chatPrompts] = await Promise.all([
       loadChatExecutorOptionsForProject(db, projectId ?? 'all'),
       loadChatPromptsForProject(db, projectId ?? 'all'),
@@ -84,19 +86,12 @@ function requireChatPullRequest(
   };
 }
 
-/** The status of a chat on a managed machine. Null for an unknown chat ID. */
-export const getManagedChat = query(z.object({ chatId: z.uuid() }), async ({ chatId }) => {
-  const { db } = await getServerContext();
-  return getManagedChatStatus(db, chatId);
-});
-
 /**
  * Start a project chat or a directory chat on the server or on a connected runner host.
  * `sessionAccess` permits the chat to use the session tools. No component of the web interface
  * sends it. A caller cannot select a parent session: only the session tools set it.
  *
- * With `provider`, the chat runs on a managed machine and the result is `queued`. No component of
- * the web interface sends it yet.
+ * With `provider`, the chat runs on a managed machine and the result is `queued`.
  */
 export const startChatOnHost = command(
   z.object({
@@ -151,23 +146,5 @@ export const getRecentDirectories = command(
     const { db } = await getServerContext();
     const id = hostId ?? listHosts(db).find((host) => host.kind === 'server')?.host_id ?? null;
     return id ? listRecentDirectories(db, id).map((row) => row.path) : [];
-  }
-);
-
-/**
- * Asks the host of a completed managed launch (a chat or a plan action) to check its delivery now.
- * It wakes a sleeping machine for this. It starts no job or agent. No component of the web interface
- * calls it yet.
- */
-export const retryManagedDelivery = command(
-  z.object({ requestId: z.uuid() }),
-  async ({ requestId }) => {
-    const service = getManagedLaunchService();
-    if (!service) error(400, 'Managed machines are not available on this server.');
-    try {
-      service.retryDelivery(requestId);
-    } catch (err) {
-      error(400, err instanceof Error ? err.message : String(err));
-    }
   }
 );

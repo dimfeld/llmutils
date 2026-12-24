@@ -127,6 +127,7 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     await waitForState(chatId, 'running');
     await waitUntil(() => transcript(chatId).includes('fixture-'), 60_000);
     const machine = machineOf(chatId);
+    expect(getManagedLaunch(guest.db, chatId)!.last_step).toBe('session_started');
     expect(machine.phase).toBe('online');
     expect(getLaunchedChat(guest.db, chatId)).toMatchObject({
       host_id: machine.host_id,
@@ -318,6 +319,8 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     await waitUntil(() => status(chatId).machinePhase === 'destroyed', 30_000);
     const { lastError } = status(chatId);
     expect(lastError).toContain('The setup script failed with exit code 7');
+    // The step stays after the failure, also when the machine is destroyed.
+    expect(getManagedLaunch(guest.db, chatId)!.last_step).toBe('runner_connected');
     expect(lastError).not.toContain('npm-secret-value');
     const machine = machineOf(chatId);
     expect(guest.sprites.sprites.has(machine.resource_name)).toBe(false);
@@ -341,6 +344,7 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     await waitForState(chatId, 'failed');
     await waitUntil(() => machineOf(chatId).last_error?.includes('tries again') === true, 30_000);
     expect(status(chatId).lastError).toContain('could not join the tailnet');
+    expect(getManagedLaunch(guest.db, chatId)!.last_step).toBe('runner_installed');
     expect(status(chatId).lastError).not.toContain('tskey-auth-test-secret');
     expect(machineOf(chatId).phase).toBe('destroying');
     expect(machineOf(chatId).last_error).not.toContain('provider secret text');

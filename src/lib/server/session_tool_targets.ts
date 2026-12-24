@@ -7,9 +7,10 @@ import {
   listProjects,
   type Project,
 } from '$tim/db/project.js';
-import type { HostPolicy } from '$tim/projects/host_policy.js';
+import type { HostPolicyState } from '$tim/projects/host_policy.js';
+import { MANAGED_PROVIDER_LABELS } from '$tim/projects/provider_labels.js';
 
-import { listLaunchHosts } from './chat_launch_hosts.js';
+import { listLaunchHosts, type ManagedLaunchAvailability } from './chat_launch_hosts.js';
 
 /** The hosts and projects on which `StartTimSession` can start a session. */
 
@@ -43,13 +44,21 @@ export function resolveProjectReference(db: Database, reference: string): Projec
   );
 }
 
-export function formatSessionTargets(db: Database, isOnline: (hostId: string) => boolean): string {
+export function formatSessionTargets(
+  db: Database,
+  isOnline: (hostId: string) => boolean,
+  managed: ManagedLaunchAvailability | null = null
+): string {
   const hosts = listLaunchHosts(db, isOnline).hosts;
   const hostNames = new Map(hosts.map((host) => [host.hostId, host.name]));
-  const describePolicy = (policy: HostPolicy | null): string =>
-    !policy || policy.mode === 'any'
-      ? 'any host'
-      : `${policy.mode} ${hostNames.get(policy.hostId) ?? policy.hostId}`;
+  const describePolicy = (policy: HostPolicyState | null): string => {
+    if (!policy || policy.mode === 'any') return 'any host';
+    if (policy.mode === 'invalid') return 'not valid; the user must set it again';
+    if ('provider' in policy) {
+      return `${policy.mode} ${MANAGED_PROVIDER_LABELS[policy.provider]} (a session without a host is queued for a managed machine)`;
+    }
+    return `${policy.mode} ${hostNames.get(policy.hostId) ?? policy.hostId}`;
+  };
 
   const hostLines = hosts.map((host) => {
     const id = host.hostId ? `ID: ${host.hostId}, ` : '';
@@ -58,9 +67,22 @@ export function formatSessionTargets(db: Database, isOnline: (hostId: string) =>
   });
 
   const projectLines = listAvailableProjects(db).map((project) => {
-    const options = listLaunchHosts(db, isOnline, project.id);
-    const available = options.hosts.filter((host) => host.projectAvailable);
-    const unavailable = options.hosts.filter((host) => !host.projectAvailable);
+    const options = listLaunchHosts(db, isOnline, project.id, managed);
+    // Without a host, a session goes to the provider of the policy.
+    const policyProviders = options.providers
+      .filter(
+        (choice) =>
+          options.preselected?.kind === 'provider' &&
+          choice.provider === options.preselected.provider
+      )
+      .map((choice) => ({
+        name: choice.label,
+        projectAvailable: choice.projectAvailable,
+        projectUnavailableReason: choice.unavailableReason,
+      }));
+    const targets = [...options.hosts, ...policyProviders];
+    const available = targets.filter((target) => target.projectAvailable);
+    const unavailable = targets.filter((target) => !target.projectAvailable);
     return [
       `- ${projectLabel(project)} (ID: ${project.id}, repository ID: ${project.repository_id})`,
       `  Host policy: ${describePolicy(options.policy)}`,

@@ -8,7 +8,10 @@
   import { Input } from '#lib/components/ui/input/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import { getOptionShortcutNumber } from '#lib/utils/keyboard_shortcuts.js';
+  import { parseProviderOptionValue, providerOptionValue } from '#lib/utils/launch_target.js';
+  import { describeProviderCost } from '#lib/utils/managed_display.js';
   import type { ChatLaunchHost, ChatLaunchHostOptions } from '#lib/types/chat_launch.js';
+  import type { ManagedMachineProvider } from '$tim/configSchema.js';
   import DirectoryInput from './DirectoryInput.svelte';
   import OptionRowButton from './OptionRowButton.svelte';
   import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';
@@ -16,6 +19,8 @@
   /** Where a new chat runs. Only the new-chat dialog (with `launch`) gives a placement. */
   export interface ChatPlacement {
     hostId: string | null;
+    /** A managed machine provider that the user chose. The policy provider needs none. */
+    provider?: ManagedMachineProvider;
     /** Set in directory mode: a chat without a project in this directory. */
     directory?: string;
   }
@@ -72,10 +77,15 @@
   let directory = $state('');
   let launchError = $state<string | null>(null);
 
-  // Writable: the user chooses a different host. The separate derived value makes sure that new
-  // launch data with the same preselected host does not reset the choice.
-  let preselectedHostId = $derived(launch?.preselectedHostId ?? null);
-  let projectHostId = $derived(preselectedHostId);
+  // Writable: the user chooses a different target: a host ID, or a provider option value. The
+  // separate derived value makes sure that new launch data with the same preselected host does not
+  // reset the choice. Undefined means the managed machine provider of the policy.
+  let preselectedHostId = $derived.by((): string | null | undefined => {
+    const preselected = launch?.preselected;
+    if (!preselected) return null;
+    return preselected.kind === 'host' ? preselected.hostId : undefined;
+  });
+  let projectTarget = $derived(preselectedHostId);
   // Directory chats do not follow the project policy. They use the last host chosen for them.
   let directoryHostId = $state<string | null | undefined>(readLastHost());
 
@@ -112,16 +122,37 @@
   // The host policy applies only to project chats.
   let policy = $derived(mode === 'project' ? launch?.policy : null);
 
+  // Managed machines are only for project chats.
+  let providers = $derived(mode === 'project' ? (launch?.providers ?? []) : []);
+  let policyProvider = $derived.by(() => {
+    const preselected = mode === 'project' ? launch?.preselected : null;
+    return preselected?.kind === 'provider'
+      ? providers.find((choice) => choice.provider === preselected.provider)
+      : undefined;
+  });
+  /** The provider that the user chose, or null. */
+  let chosenProvider = $derived(
+    mode === 'project' && policy?.mode !== 'required' && typeof projectTarget === 'string'
+      ? parseProviderOptionValue(projectTarget)
+      : null
+  );
+  let selectedProvider = $derived.by(() => {
+    if (chosenProvider) return providers.find((choice) => choice.provider === chosenProvider);
+    return policy?.mode === 'required' || projectTarget === undefined ? policyProvider : undefined;
+  });
+
   let selectedHostId = $derived.by((): string | null => {
-    if (policy?.mode === 'required') return policy.hostId;
-    if (mode === 'project') return projectHostId;
+    if (policy?.mode === 'required' && 'hostId' in policy) return policy.hostId;
+    if (mode === 'project') return selectedProvider ? null : (projectTarget ?? null);
     // A remembered host that is not registered any more means the server.
     const hosts = launch?.hosts ?? [];
     const remembered = hosts.find((host) => host.hostId === directoryHostId);
     return (remembered ?? hosts.find((host) => host.kind === 'server'))?.hostId ?? null;
   });
 
-  let selectedHost = $derived(launch?.hosts.find((host) => host.hostId === selectedHostId) ?? null);
+  let selectedHost = $derived(
+    selectedProvider ? null : (launch?.hosts.find((host) => host.hostId === selectedHostId) ?? null)
+  );
 
   let selectedHostSettingUp = $derived(selectedHost !== null && hostSettingUp(selectedHost));
   let canSetUpSelectedHost = $derived(
@@ -145,6 +176,11 @@
   // Why no chat can start on the selected host. The dialog never changes to a different host.
   let selectedHostProblem = $derived.by((): string | null => {
     if (!launch) return null;
+    if (selectedProvider) {
+      return selectedProvider.projectAvailable
+        ? null
+        : `${selectedProvider.label} cannot be used: ${selectedProvider.unavailableReason ?? 'Not available'}`;
+    }
     if (!selectedHost) {
       return selectedHostId ? `Host ${selectedHostId} does not exist.` : 'No host is available.';
     }
@@ -162,7 +198,9 @@
     const hostId = value === '' ? null : value;
     launchError = null;
     if (mode === 'project') {
-      projectHostId = hostId;
+      const isPolicyProvider =
+        policyProvider && value === providerOptionValue(policyProvider.provider);
+      projectTarget = isPolicyProvider ? undefined : hostId;
     } else {
       directoryHostId = hostId;
       localStorage.setItem(LAST_HOST_STORAGE_KEY, value);
@@ -183,7 +221,7 @@
         initialPrompt = '';
         sessionTitle = '';
         launchError = null;
-        projectHostId = preselectedHostId;
+        projectTarget = preselectedHostId;
       });
     }
   });
@@ -198,14 +236,16 @@
     let placement: ChatPlacement | undefined;
     if (launch) {
       // The dialog shows the problem already.
-      if (!selectedHost || selectedHostProblem) return;
+      if ((!selectedHost && !selectedProvider) || selectedHostProblem) return;
       const dir = directory.trim();
       if (mode === 'directory' && !dir) {
         launchError = 'Enter a directory.';
         return;
       }
       placement = {
-        hostId: selectedHost.hostId,
+        // No host and no provider means the target of the policy.
+        hostId: selectedHost?.hostId ?? null,
+        ...(chosenProvider ? { provider: chosenProvider } : {}),
         ...(mode === 'directory' ? { directory: dir } : {}),
       };
     }
@@ -282,17 +322,19 @@
         {/each}
       </div>
     {/if}
-    {#if choices.hosts.length > 1 || (policy && policy.mode !== 'any')}
+    {#if choices.hosts.length > 1 || providers.length > 0 || (policy && policy.mode !== 'any')}
       <label class="flex items-center gap-2 text-sm text-muted-foreground">
         Host
         <select
           aria-label="Host"
           class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-70"
           disabled={policy?.mode === 'required'}
-          value={hostValue(selectedHostId)}
+          value={selectedProvider
+            ? providerOptionValue(selectedProvider.provider)
+            : hostValue(selectedHostId)}
           onchange={(event) => chooseHost(event.currentTarget.value)}
         >
-          {#if !selectedHost}
+          {#if !selectedHost && !selectedProvider}
             <!-- Without this option, the select shows a host that is not selected. -->
             <option value={hostValue(selectedHostId)} disabled>
               {selectedHostId ? `${selectedHostId} — Does not exist` : 'Choose a host'}
@@ -304,13 +346,32 @@
               {host.name}{host.kind === 'server' ? ' (server)' : ''}{reason ? ` — ${reason}` : ''}
             </option>
           {/each}
+          {#if providers.length > 0}
+            <optgroup label="Managed machines">
+              {#each providers as choice (choice.provider)}
+                <option
+                  value={providerOptionValue(choice.provider)}
+                  disabled={!choice.projectAvailable}
+                >
+                  {choice.label}{choice.unavailableReason ? ` — ${choice.unavailableReason}` : ''}
+                </option>
+              {/each}
+            </optgroup>
+          {/if}
         </select>
       </label>
     {/if}
     {#if policy?.mode === 'required'}
       <p class="text-sm text-muted-foreground">
-        This project requires host {selectedHost?.name ?? policy.hostId}.
+        {#if 'hostId' in policy}
+          This project requires host {selectedHost?.name ?? policy.hostId}.
+        {:else}
+          This project requires {selectedProvider?.label ?? 'a managed machine'}.
+        {/if}
       </p>
+    {/if}
+    {#if selectedProvider}
+      <p class="text-sm text-muted-foreground">{describeProviderCost(selectedProvider)}</p>
     {/if}
     {#if mode === 'directory'}
       <DirectoryInput hostId={selectedHostId} bind:value={directory} />

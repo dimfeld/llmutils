@@ -2849,6 +2849,13 @@ const migrations: Migration[] = [
       UPDATE managed_launch SET publication_status = delivery_status, results_status = delivery_status;
     `,
   },
+  {
+    version: 112,
+    // The last successful step of a managed launch (`src/tim/launch/managed_steps.ts`).
+    up: `
+      ALTER TABLE managed_launch ADD COLUMN last_step TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

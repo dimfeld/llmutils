@@ -55,6 +55,7 @@ function projectHosts(laptopPath: string | null): ProjectHosts {
     projectId: 7,
     projectKind: 'repository',
     hasRemote: true,
+    providers: [],
     primaryWorkspacePath: '/srv/app',
     hosts: [
       { hostId: 'server-node', name: 'main', kind: 'server', state: 'online', location: null },

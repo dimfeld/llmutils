@@ -15,6 +15,7 @@ import {
   restoreTurnNotice,
   type LaunchedChatRow,
 } from '$tim/db/launched_chat.js';
+import { getManagedLaunch } from '$tim/db/managed_machine.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 
@@ -127,6 +128,11 @@ export class ChildSessionNotices {
       new Set(sessionIds.map((sessionId) => remoteConnectionId(hostId, sessionId)))
     );
     this.checkMissingSessions(hostId);
+  }
+
+  /** A child chat was recorded as ended without a session. */
+  childEnded(parentChatId: string): void {
+    this.deliverNotices(parentChatId);
   }
 
   /** A chat was launched on the host. It counts as ended if no session appears. */
@@ -268,12 +274,17 @@ export class ChildSessionNotices {
 
     if (row.ended_at && claimEndNotice(db, chatId)) {
       const hasOpenTurn = child.session && readTurnHistory(child.session.messages).current;
+      const launch = getManagedLaunch(db, chatId);
       const details =
-        resultSeq === null
-          ? ['It did not complete a turn.']
-          : hasOpenTurn
-            ? ['It ended before the last turn was complete.']
-            : [];
+        launch?.state === 'cancelled'
+          ? ['The launch was cancelled before the session started.']
+          : launch?.state === 'failed'
+            ? [`The session did not start: ${launch.last_error}`]
+            : resultSeq === null
+              ? ['It did not complete a turn.']
+              : hasOpenTurn
+                ? ['It ended before the last turn was complete.']
+                : [];
       if (!send('The session ended.', details)) restoreEndNotice(db, chatId);
     }
   }

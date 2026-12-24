@@ -1,11 +1,10 @@
-import { command, query } from '$app/server';
+import { command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
 import { getChildPlansForEpic, getPlanDetail } from '#lib/server/db_queries.js';
 import { isLocalReturnPath } from '#lib/utils/local_return_path.js';
-import { getManagedPlanLaunchStatus } from '#lib/server/ephemeral/managed_launch_service.js';
 import { getServerContext } from '#lib/server/init.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
 import { queuePlanForAutoRun } from '#lib/server/plan_metadata.js';
@@ -13,7 +12,6 @@ import { getProjectSetting } from '$tim/db/project_settings.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import { launchAction } from '#lib/server/action_launch.js';
 import {
-  launchAgent,
   launchPlanAction,
   launchStandardAction,
   type ManagedCapableLaunchResult,
@@ -43,7 +41,8 @@ import {
 import { getProjectUuidForId, writePlanSetStatus } from '$tim/sync/write_router.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
-const planLaunchSchema = z.object({
+// Strict, so that an action cannot drop a provider and start on a host.
+const planLaunchSchema = z.strictObject({
   planUuid: z.string().min(1),
   /** Omit for the host that the project policy selects. */
   hostId: z.string().min(1).optional(),
@@ -57,7 +56,7 @@ const managedLaunchSchema = planLaunchSchema
   .extend({
     /**
      * Run the action on a managed machine of this provider. The result is then `queued`, and
-     * `getManagedPlanLaunch` gives the status. No component of the web interface sends it yet.
+     * `getManagedLaunchStatus` gives the status.
      */
     provider: z.enum(MANAGED_MACHINE_PROVIDERS).optional(),
     /** Makes a repeated request idempotent. Only with `provider`. */
@@ -85,17 +84,13 @@ export const startAgent = command(managedLaunchSchema, async (request) =>
   launchStandard('agent', request)
 );
 
-/** The status of a plan launch on a managed machine. Null for an unknown request ID. */
-export const getManagedPlanLaunch = query(
-  z.object({ requestId: z.uuid() }),
-  async ({ requestId }) => {
-    const { db } = await getServerContext();
-    return getManagedPlanLaunchStatus(db, requestId);
-  }
-);
-
-/** With auto-run on, the plan goes into the queue, and the host choice of the page has no effect. */
-export const queueOrStartAgent = command(planLaunchSchema, async ({ planUuid, hostId }) => {
+/**
+ * With auto-run on, the plan goes into the auto-run queue, and the host choice of the page has no
+ * effect. That `queued` result has no `requestId`. A `queued` result with a `requestId` is a launch
+ * that waits for a managed machine.
+ */
+export const queueOrStartAgent = command(managedLaunchSchema, async (request) => {
+  const { planUuid } = request;
   const { db } = await getServerContext();
   const plan = getPlanByUuid(db, planUuid);
   if (
@@ -105,7 +100,7 @@ export const queueOrStartAgent = command(planLaunchSchema, async ({ planUuid, ho
     await queuePlanForAutoRun(db, { projectId: plan.project_id, planUuid });
     return { status: 'queued' as const, planId: plan.plan_id };
   }
-  return launchAgent(planUuid, hostId);
+  return launchStandard('agent', request);
 });
 
 const startAgentMultiSchema = z.object({

@@ -20,14 +20,14 @@
     selected?: boolean;
   } = $props();
 
-  const { host, launch } = createActionPage(() => ({
-    projectId: plan.projectId,
-    planUuid: plan.uuid,
-  }));
+  const { host, launch } = createActionPage(
+    () => ({ projectId: plan.projectId, planUuid: plan.uuid }),
+    { providerActions: 'Run Agent' }
+  );
 
   async function handleRunAgent(event: MouseEvent) {
     event.stopPropagation();
-    await launch.run('Agent', () => startAgent({ planUuid: plan.uuid, ...host.request }));
+    await launch.run('Agent', () => startAgent({ planUuid: plan.uuid, ...host.providerRequest }));
   }
 
   let planHref = $derived(`/projects/${projectId}/active/plan/${plan.uuid}`);
@@ -47,6 +47,8 @@
     </a>
     {#if launch.phase.kind === 'already_running'}
       <span class="shrink-0 text-xs text-muted-foreground">Already running</span>
+    {:else if launch.phase.kind === 'managed' && !launch.managedFinished}
+      <span class="shrink-0 text-xs text-muted-foreground">Managed machine</span>
     {:else if launch.phase.kind === 'started' || launch.phase.kind === 'finished'}
       <span class="shrink-0 text-xs text-green-600 dark:text-green-400">Started</span>
     {:else}

@@ -10,7 +10,7 @@ import { setProjectSetting } from '$tim/db/project_settings.js';
 import { HOST_POLICY_SETTING_KEY } from '$tim/projects/host_policy.js';
 
 import { ChatLaunchError, launchChat, type LaunchChatRequest } from './chat_launch.js';
-import { listLaunchHosts, MANAGED_HOST_UNAVAILABLE } from './chat_launch_hosts.js';
+import { listLaunchHosts } from './chat_launch_hosts.js';
 import { LaunchHostError, selectLaunchHost } from './launch_host.js';
 import { cloneOnHost, useExistingDirectory } from './project_host_setup.js';
 
@@ -158,13 +158,8 @@ describe('the host of a managed machine is reserved', () => {
     await expect(cloneOnHost(db, deps, { projectId, hostId: 'managed' })).rejects.toThrow(reserved);
   });
 
-  test('is shown as unavailable with the reason', () => {
+  test('is not a host choice', () => {
     const { hosts } = listLaunchHosts(db, () => true, projectId);
-    expect(hosts.find((host) => host.hostId === 'managed')).toMatchObject({
-      available: false,
-      unavailableReason: MANAGED_HOST_UNAVAILABLE,
-      projectAvailable: false,
-      setupAvailable: false,
-    });
+    expect(hosts.find((host) => host.hostId === 'managed')).toBeUndefined();
   });
 });

@@ -15,6 +15,8 @@ import {
   recordLaunchedChatResult,
   type SessionAccess,
 } from '$tim/db/launched_chat.js';
+import type { TimConfig } from '$tim/configSchema.js';
+import { enqueueManagedLaunch, listQueuedManagedLaunches } from '$tim/db/managed_machine.js';
 import { getOrCreateProject, type Project } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -28,7 +30,7 @@ import { SessionRelay } from '$tim/runner/session_relay.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { createRecordingAdapter } from '../../logging/test_helpers.js';
 
-import { SessionToolService } from './session_tools.js';
+import { SessionToolService, type SessionToolServiceDeps } from './session_tools.js';
 
 const quietLogger = { log() {}, warn() {}, error() {} };
 
@@ -41,8 +43,9 @@ describe('SessionToolService', () => {
   let spawn: ReturnType<typeof vi.fn<SpawnDetachedTimProcess>>;
   let nowMs: number | undefined;
 
-  function startService(): void {
+  function startService(changes: Partial<SessionToolServiceDeps> = {}): void {
     service = new SessionToolService({
+      ...changes,
       db,
       hub: server.hub,
       remoteLaunchClient: server.client,
@@ -445,6 +448,47 @@ describe('SessionToolService', () => {
       expect(result.ok).toBe(false);
       expect(result.text).toContain('the limit is 100000');
       expect(listChildLaunchedChats(db, 'parent')).toEqual([]);
+    });
+
+    test('a provider policy queues the child, and the parent can see it', async () => {
+      setProjectSetting(db, project.id, HOST_POLICY_SETTING_KEY, {
+        mode: 'default',
+        provider: 'sprites',
+      });
+      db.prepare('UPDATE project SET remote_url = ? WHERE id = ?').run(
+        'git@github.com:acme/app.git',
+        project.id
+      );
+      service.stop();
+      startService({
+        config: { managedMachines: { provider: 'sprites' } } as TimConfig,
+        managedLaunches: {
+          enqueueLaunch: (input) => {
+            enqueueManagedLaunch(db, { ...input, provider: 'sprites' });
+            return null as never;
+          },
+        },
+      });
+      const parentId = crypto.randomUUID();
+      const parent = manager(parentId);
+
+      const result = await parent.request('StartTimSession', { prompt: 'x', title: 'Queued' });
+      const [launch] = listQueuedManagedLaunches(db, 'sprites');
+      expect(result.ok).toBe(true);
+      expect(result.text).toContain('The session is queued');
+      expect(result.text).toContain(`Session ID: ${launch.request_id}`);
+      expect(result.text).toContain('Host: a managed machine');
+      expect(launch.request.parentChatId).toBe(parentId);
+      expect(spawn).not.toHaveBeenCalled();
+
+      expect((await parent.request('ListTimSessions')).text).toContain(
+        `Session ID: ${launch.request_id}`
+      );
+      const read = await parent.request('ReadTimSession', { sessionId: launch.request_id });
+      expect(read).toEqual({ ok: false, text: expect.stringContaining('is queued') });
+      expect((await parent.request('ListTimSessionTargets')).text).toContain(
+        'Host policy: default Sprites 2'
+      );
     });
 
     test('AS-8: the host policy applies, and no other host is used', async () => {

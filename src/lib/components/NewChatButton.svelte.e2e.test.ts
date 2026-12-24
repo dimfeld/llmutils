@@ -83,12 +83,14 @@ beforeEach(() => {
               ? null
               : { projectId, projectKind: 'repository', hasRemote: true },
           policy: projectId === undefined ? null : policy,
-          preselectedHostId:
+          providers: [],
+          preselected:
             projectId === undefined
               ? null
-              : policy && policy.mode !== 'any'
-                ? policy.hostId
-                : 'server-node',
+              : {
+                  kind: 'host',
+                  hostId: policy && 'hostId' in policy ? policy.hostId : 'server-node',
+                },
           chatExecutorOptions: [{ executor: 'claude-code', model: `model-${projectId ?? 'all'}` }],
           chatPrompts: [],
         },

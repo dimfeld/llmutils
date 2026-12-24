@@ -29,6 +29,8 @@ The session ID in the tools is the chat ID, or the connection ID when the sessio
 
 `StartTimSession` finds a project by ID, then by name, then by repository ID, and a host by ID or name. Without an executor, it uses the first chat executor option of the project. It starts the chat with `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host.
 
+**Queued sessions.** When the policy of the project selects a [managed machine provider](runner.md#choose-a-managed-machine) and no host is given, the chat waits in the queue. `StartTimSession` returns the session ID and says that the session is queued. `ListTimSessions` shows it as `queued`. Until it starts, the other tools refuse the session ID with a message that it has not started yet. The parent gets a notice when a queued child does not start, for example after a cancel.
+
 A host can fail to confirm a start in time. The tool then returns the session ID and says that the start is not confirmed, because the session can still appear.
 
 The tools get their arguments from `src/tim/executors/shared/session_management_tools.ts`. The Claude and Codex adapters and the server use the same schemas.

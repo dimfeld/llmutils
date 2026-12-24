@@ -26,10 +26,11 @@ import {
 import { type ProposalPayload, type ProposalType } from '$tim/scheduled_tasks/proposals.js';
 
 import { launchChat } from './chat_launch.js';
+import { getServerContext } from './init.js';
 import { serverLaunchCwdOrThrow } from './launch_host.js';
 import { launchAgent, launchGenerate } from './plan_launch.js';
 import { createPlanFromWeb } from './plan_metadata.js';
-import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
+import { getManagedLaunchService, getRemoteLaunchClient, getRunnerHub } from './session_context.js';
 
 interface ActionContext<T extends ProposalType, Options> {
   db: Database;
@@ -128,7 +129,14 @@ const PROPOSAL_ACTIONS: { [T in ProposalType]: ProposalAction<T, any> } = {
           initialPrompt: payload.prompt,
           title: payload.title,
         },
-        { db, hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() }
+        {
+          db,
+          // The config of the server decides about a launch on a managed machine.
+          config: (await getServerContext()).config,
+          hub: getRunnerHub(),
+          remoteLaunchClient: getRemoteLaunchClient(),
+          managedLaunches: getManagedLaunchService(),
+        }
       );
       return { result: { label: 'Chat', href: `/projects/${projectId}/sessions/chat/${chatId}` } };
     },

@@ -371,6 +371,7 @@ tim project edit notes --description ""     # clear the description
 tim project edit notes --path ~/new/notes   # the same as `tim project relocate notes --path ...`
 tim project host-policy notes                   # print the host policy
 tim project host-policy notes default laptop    # set it, with a host ID or a host name
+tim project host-policy app default --provider sprites   # use managed machines
 tim project host-policy notes any               # clear it
 tim project archive notes              # hide the project in lists and launch choices
 tim project unarchive notes
@@ -380,11 +381,12 @@ tim project delete notes               # shows what it removes, then asks
 
 - `tim project list` shows the ID, name, kind, origin, archive time, repository ID, path, and highest plan ID, sorted by name. `--format tsv|json` and `--no-header` also work.
 - Project names are unique (case-insensitive). `edit` and `adopt` refuse a name that another project uses, and change nothing.
-- The host policy controls which host runs the chats of the project, the plan and PR actions of the web interface, automatic plan execution, draft preparation, and scheduled tasks. Some launches (for example the bots and Boardflow actions) can run only on the server. tim refuses or skips them when the policy names a runner host (see [docs/runner.md](docs/runner.md#server-only-launches)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. That section also sets up the project on a runner host and removes its location there. There are three modes:
+- The host policy controls which host runs the chats of the project, the plan and PR actions of the web interface, automatic plan execution, draft preparation, and scheduled tasks. Some launches (for example the bots and Boardflow actions) can run only on the server. tim refuses or skips them when the policy names a runner host or a provider (see [docs/runner.md](docs/runner.md#server-only-launches)). Run the command on the server machine. You can also set the policy in the **Hosts** section of the project settings page. That section also sets up the project on a runner host and removes its location there. There are three modes:
   - `any` (the default): you choose the host. The server is preselected.
   - `default <host>`: this host is preselected. You can choose a different host.
   - `required <host>`: these launches always use this host. The server refuses other hosts.
-- `tim project create --host-policy <mode> --host <host>` sets the policy of the new project. tim checks the host before it creates or clones anything.
+- `default` and `required` can name a provider of [managed machines](#managed-machines) with `--provider <provider>`, instead of a host.
+- `tim project create --host-policy <mode>` with `--host <host>` or `--provider <provider>` sets the policy of the new project. tim checks the host before it creates or clones anything.
 - When the policy host is offline, was removed, or does not have the project, the launch does not start. tim never uses a different host.
 - `tim project show` lists the server location (the primary workspace) and each runner location with its path, state, and error. The CLI on the server cannot change runner locations.
 - `tim project location add [project] [path]` runs on a runner machine. It records a directory of that machine (default: the current directory) as the location of a project on the tim server. Without a project, choose from the server projects.
@@ -718,35 +720,57 @@ See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the detail
 
 **GitHub access of managed machines.** Git, `gh`, and tim on a managed machine get short-lived GitHub App tokens for the repository of the project from the server. The App private key stays on the server, and no personal token is used. See [GitHub access](docs/runner.md#github-access).
 
-**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, can [prepare](docs/runner.md#project-preparation) the agents and the project checkout of a machine, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. A server request can start a repository [project chat](docs/runner.md#managed-project-chats) or a [plan action](docs/runner.md#managed-plan-actions) (generate, agent, review, or proof) on a managed machine. After a chat or a plan action, tim [confirms the delivery](docs/runner.md#delivery) of the repository work and the results. After a confirmed delivery, tim [keeps the machine for the next launch](docs/runner.md#reuse-sleep-and-recovery) of the project, puts it to sleep, and later deletes it. It never deletes a machine with work that is not delivered. The web interface has no provider choice yet. Other launches do not use managed machines yet. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+**Managed machines.** tim can create a machine at a provider (Sprites 2) for one piece of work, and keep it for the next. See [Managed machines](#managed-machines) below and [`docs/runner.md`](docs/runner.md#managed-machines).
 
-The server supplies only the credentials and files that the global config names:
+Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
+
+The runner path always needs the host token. A host token gives no access to the other paths. A revoked token or an incompatible version stops the runner with a clear error and exit code 78. See [`docs/runner.md`](docs/runner.md) for the Tailscale setup, the host commands, and launchd and systemd service examples.
+
+### Managed machines
+
+A managed machine is a machine that the tim server creates at a provider, uses as a [runner host](#remote-runners-and-hosts), puts to sleep, and deletes. The only provider is Sprites 2. **The provider bills these machines.**
+
+**Setup.** Put this in the global config of the server (`~/.config/tim/config.yml`), and restart the web server. tim ignores `managedMachines` in a repository config and in `tim.local.yml`.
 
 ```yaml
 managedMachines:
+  provider: sprites
+  runnerUrl: ws://server.example.ts.net:8123 # The URL that machines use to reach the server
+  tailscale:
+    clientId: my-oauth-client-id
+    clientSecret: { file: /home/me/.config/tim/tailscale-secret }
+    tag: tag:tim-runner
+  providers:
+    sprites:
+      organization: my-org
+      token: { env: SPRITES_TOKEN }
+      # The defaults:
+      # idleMinutes: 5
+      # sleepRetentionHours: 24
+      # maxActiveMachines: 3
   agents:
     claudeCode:
       oauthToken: { file: /home/me/.config/tim/claude-token } # or apiKey
     codex:
       apiKey: { env: OPENAI_API_KEY } # or authFile: /absolute/path/auth.json
-  environment:
+  environment: # More variables for sessions and the setup script
     NPM_TOKEN: { env: NPM_TOKEN }
-  files:
+  files: # More files to copy to each machine
     - source: /home/me/.config/tim/managed-npmrc
       target: ~/.npmrc
 ```
 
-A project config sets the setup script, relative to the repository root:
+The server also needs a [GitHub App](docs/runner.md#github-access) for the repositories, and [Tailscale](docs/runner.md#tailnet-and-runner-enrollment). A project config can set a setup script for new machines: `managedMachineSetupScript: scripts/machine-setup.sh`.
 
-```yaml
-managedMachineSetupScript: scripts/machine-setup.sh
-```
+**Choose Sprites 2.** Select it in the host policy on the project settings page, or run `tim project host-policy <project> default --provider sprites` (`required` permits no other target). You can also choose it for one launch in the **Host** field.
 
-The script runs on the first preparation of a machine, and again after its path or content changes. Sessions on a managed machine get all tool permissions. See [agent credentials](docs/runner.md#agent-credentials) and [project preparation](docs/runner.md#project-preparation).
+**Supported work:** project chats and pull request chats, Generate, Run Agent, Review, and Generate Proof. Other work, including plan chats, directory chats, scheduled tasks, and automatic plan execution, runs only on the server or a runner host.
 
-Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
+**Limits and cost.** A launch can create a machine. After its work is delivered, the machine stays awake for `idleMinutes`, then sleeps for up to `sleepRetentionHours`, then tim deletes it. At most `maxActiveMachines` are active, and more launches wait in a queue that you can cancel. tim never deletes a machine with work that is not delivered, so such a machine can stay until you act.
 
-The runner path always needs the host token. A host token gives no access to the other paths. A revoked token or an incompatible version stops the runner with a clear error and exit code 78. See [`docs/runner.md`](docs/runner.md) for the Tailscale setup, the host commands, and launchd and systemd service examples.
+**Trust.** Sessions on a managed machine get all tool permissions. The machine gets the agent credentials, the `environment` variables, and the `files` that the global config names, and short-lived GitHub App tokens for the repository of the project. It gets no personal GitHub token and no provider token.
+
+**Recovery.** **Settings → Hosts** shows the machines, the queue, and recent failures. It has **Retry delivery** and **Retry cleanup** where they are safe. See [delivery](docs/runner.md#delivery), [status, cancel, and retry](docs/runner.md#status-cancel-and-retry), and [a machine that needs attention](docs/runner.md#a-machine-that-needs-attention).
 
 ## Session windows
 

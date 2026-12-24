@@ -211,10 +211,43 @@ describe('tim project commands in a directory with no project', () => {
       expect(text).toMatch(/Host policy: +required: laptop \(laptop-1\)[\s\S]*Created project/);
     });
 
+    test('--provider stores a provider policy', async () => {
+      const repo = await makeRepo('app');
+
+      await handleProjectCreateCommand(
+        repo,
+        { yes: true, hostPolicy: 'default', provider: 'sprites' },
+        command
+      );
+
+      const [project] = listProjects(getDatabase());
+      expect(getProjectSetting(getDatabase(), project.id, 'hostPolicy')).toEqual({
+        mode: 'default',
+        provider: 'sprites',
+      });
+      expect(loggedText()).toContain('default: Sprites 2 (provider sprites)');
+
+      await handleProjectHostPolicyCommand(
+        String(project.id),
+        'required',
+        undefined,
+        command,
+        'sprites'
+      );
+      expect(getProjectSetting(getDatabase(), project.id, 'hostPolicy')).toEqual({
+        mode: 'required',
+        provider: 'sprites',
+      });
+    });
+
     test('refuses bad host policy options before it creates anything', async () => {
       createRunnerHost(getDatabase(), { hostId: 'laptop-1', name: 'laptop' });
       const target = path.join(tempRoot, 'new-dir');
-      const cases: Array<[{ hostPolicy?: string; host?: string }, string]> = [
+      const cases: Array<[{ hostPolicy?: string; host?: string; provider?: string }, string]> = [
+        [{ hostPolicy: 'default', host: 'laptop', provider: 'sprites' }, 'not both'],
+        [{ hostPolicy: 'any', provider: 'sprites' }, 'does not take a host or a provider'],
+        [{ hostPolicy: 'default', provider: 'other' }, 'Unknown provider'],
+        [{ provider: 'sprites' }, '--provider needs --host-policy.'],
         [{ hostPolicy: 'default', host: 'missing' }, 'Host not found: missing'],
         [{ hostPolicy: 'default' }, 'needs a host'],
         [{ hostPolicy: 'any', host: 'laptop' }, 'does not take a host'],

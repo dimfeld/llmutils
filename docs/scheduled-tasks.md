@@ -97,7 +97,8 @@ The schedule is a cron expression with 5 fields (minute, hour, day, month, weekd
 - When times were missed, there is one late run, not one for each missed time. The next time is then calculated from now.
 - A project that runs on the server needs a primary workspace. Without one, it starts no runs, and its scheduled tasks stay due.
 - The [host policy](runner.md#project-locations-and-host-policy) of the project selects the host. When this host is offline, or cannot run the project for a different reason, no run is created and the scheduled task stays due. The server logs each reason one time. The run starts at the first check after the host connects. It never starts on a different host.
-- The `plan` proposal can start only on the server: when the policy names a runner host, tim refuses to apply the proposal and creates no plan, also with no start selected. The proposal stays pending.
+- Scheduled tasks do not run on [managed machines](runner.md#choose-a-managed-machine). When the host policy names a provider (`default` or `required`), scheduled tasks stay due, **Run now** and `tim scheduled-task run` are refused, and the **Scheduled** tab shows the reason. To run them, set a policy that names a host, or `any`.
+- The `plan` proposal can start only on the server: when the policy names a runner host or a provider, tim refuses to apply the proposal and creates no plan, also with no start selected. The proposal stays pending.
 - When tim cannot calculate the next time (for example, the time zone does not exist any more), it stores one failed run and makes an inbox item. The scheduled task then has no next time until you correct its schedule or its time zone.
 - **Run now** and `tim scheduled-task run` also work for a scheduled task that is off. They do not change the next time.
 - A failed run does not start again by itself. The next run is at the next time of the schedule.
@@ -175,7 +176,7 @@ tim deletes the file before and after the run.
 
 | Type                       | Fields                                                                      | Action                                                                                                      |
 | -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `chat`                     | `title`, `prompt`                                                           | Start a chat on the trunk branch, on the host of the host policy. You select the executor and the model.    |
+| `chat`                     | `title`, `prompt`                                                           | Start a chat on the trunk branch, on the target of the host policy. You select the executor and the model.  |
 | `plan`                     | `title`, optional `goal`, `details`, `priority`                             | Create a plan, and optionally start `tim generate` or `tim agent`. With `agent`, the plan is a simple plan. |
 | `boardflow_issue`          | `title`, `body`, optional `priority`, `category`, `projectId`, `assigneeId` | Create an issue with the status `triage`.                                                                   |
 | `boardflow_project_update` | `body`, optional `projectId` and `progress` (an integer from 0 to 100)      | Post a status update of a project. Select the project before you apply it, if the agent did not.            |

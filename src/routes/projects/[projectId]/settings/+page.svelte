@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { parseProviderOptionValue, providerOptionValue } from '#lib/utils/launch_target.js';
   import { onMount } from 'svelte';
   import { refreshAll, afterNavigate } from '$app/navigation';
   import { getProjectHosts } from '#lib/remote/project_hosts.remote.js';
@@ -61,9 +62,12 @@
   );
   let serverDraftPreparation = $derived(isDraftPreparationEnabled(data.settings.draftPreparation));
   let serverHostPolicyMode = $derived(data.hostPolicy.mode);
-  let serverHostPolicyHostId = $derived(
-    data.hostPolicy.mode === 'any' ? '' : data.hostPolicy.hostId
-  );
+  // A host ID, or the option value of a provider.
+  let serverHostPolicyTarget = $derived.by((): string => {
+    const policy = data.hostPolicy;
+    if ('hostId' in policy) return policy.hostId;
+    return 'provider' in policy ? providerOptionValue(policy.provider) : '';
+  });
   let baseRevisions = $derived({
     featured: data.settingMetadata.featured?.revision ?? 0,
     sidebarVisibility: data.settingMetadata.sidebarVisibility?.revision ?? 0,
@@ -86,10 +90,10 @@
     serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent)
   );
   let hostPolicyMode = $derived(serverHostPolicyMode);
-  let hostPolicyHostId = $derived(serverHostPolicyHostId);
+  let hostPolicyTarget = $derived(serverHostPolicyTarget);
   let hostPolicyChanged = $derived(
     hostPolicyMode !== serverHostPolicyMode ||
-      (hostPolicyMode !== 'any' && hostPolicyHostId !== serverHostPolicyHostId)
+      (hostPolicyMode !== 'any' && hostPolicyTarget !== serverHostPolicyTarget)
   );
   let hasChanges = $derived(
     featured !== serverFeatured ||
@@ -184,14 +188,22 @@
 
       // Send the policy only when it changed: the server refuses a policy for a removed host, and
       // that must not block the other settings.
-      if (hostPolicyChanged) {
-        if (hostPolicyMode !== 'any' && !hostPolicyHostId) {
+      // An invalid policy is not writable, so it is sent only after the user chose a mode.
+      if (hostPolicyChanged && hostPolicyMode !== 'invalid') {
+        if (hostPolicyMode !== 'any' && !hostPolicyTarget) {
           throw new Error('Choose a host for the host policy.');
         }
+        const provider = parseProviderOptionValue(hostPolicyTarget);
         updates.push({
           setting: 'hostPolicy',
           // An empty string clears the setting, which means any host.
-          value: hostPolicyMode === 'any' ? '' : { mode: hostPolicyMode, hostId: hostPolicyHostId },
+          value:
+            hostPolicyMode === 'any'
+              ? ''
+              : {
+                  mode: hostPolicyMode,
+                  ...(provider ? { provider } : { hostId: hostPolicyTarget }),
+                },
           baseRevision: baseRevisions.hostPolicy,
         });
       }
@@ -229,7 +241,7 @@
       />
     {/if}
 
-    <ProjectHostSettings bind:mode={hostPolicyMode} bind:hostId={hostPolicyHostId} {projectHosts} />
+    <ProjectHostSettings bind:mode={hostPolicyMode} bind:target={hostPolicyTarget} {projectHosts} />
 
     <div class="rounded-lg border border-border p-4">
       <div class="flex items-center justify-between">

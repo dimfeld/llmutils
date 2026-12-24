@@ -11,7 +11,7 @@ import {
   useExistingDirectory,
 } from '#lib/server/project_host_setup.js';
 import { listProjectHosts } from '#lib/server/project_hosts.js';
-import { getRunnerHub } from '#lib/server/session_context.js';
+import { getManagedLaunchService, getRunnerHub } from '#lib/server/session_context.js';
 import type { ProjectHosts, ProjectHostSetupResult } from '#lib/types/project_hosts.js';
 import { getProjectById } from '$tim/db/project.js';
 
@@ -28,11 +28,14 @@ const hostPathSchema = z.string().trim().max(4096);
 export const getProjectHosts = query(
   z.object({ projectId: projectIdSchema }),
   async ({ projectId }): Promise<ProjectHosts> => {
-    const { db } = await getServerContext();
+    const { db, config } = await getServerContext();
     const project = getProjectById(db, projectId);
     if (!project) error(404, `Project ${projectId} does not exist.`);
     const hub = getRunnerHub();
-    return listProjectHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, project);
+    return listProjectHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, project, {
+      config,
+      serviceAvailable: Boolean(getManagedLaunchService()),
+    });
   }
 );
 

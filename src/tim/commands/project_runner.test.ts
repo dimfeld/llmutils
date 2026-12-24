@@ -361,6 +361,9 @@ describe('tim project commands on a runner machine', () => {
       await expect(create('full', { hostPolicy: 'required', host: 'laptop' })).rejects.toThrow(
         'Do not use --host with --server'
       );
+      await expect(create('full', { provider: 'sprites' })).rejects.toThrow(
+        'Do not use --provider with --server'
+      );
       await expect(create('full', { hostPolicy: 'always' })).rejects.toThrow(
         'Unknown host policy "always"'
       );

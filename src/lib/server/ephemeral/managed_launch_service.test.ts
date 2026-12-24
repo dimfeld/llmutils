@@ -1,3 +1,6 @@
+import { HOST_POLICY_SETTING_KEY } from '$tim/projects/host_policy.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
+import { createRunnerHost } from '$tim/db/host.js';
 /**
  * The dispatch, sessions, and exit of managed launches. The preparation is a stub. The launch goes
  * to the real `RunnerLaunchHandler`, which starts a waiting process in place of `tim`.
@@ -21,6 +24,7 @@ import {
   listManagedMachines,
   setManagedMachinePhase,
   type ManagedPlanAction,
+  updateManagedLaunch,
 } from '$tim/db/managed_machine.js';
 import { getPlanByUuid, nonSyncedUpsertPlan, type PlanRow } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
@@ -72,8 +76,12 @@ let maxActiveMachines: number;
 let runnerStatus: LaunchStatus | null;
 /** The machines whose runner a recovery started again. */
 let restored: string[];
+/** The parent chats that got a child that did not start. */
+let childEnded: string[];
 /** Runs while a machine is in preparation. */
 let duringPreparation: () => void | Promise<void>;
+/** The notices to the web clients. */
+let changes: number;
 
 vi.mock('../init.js', () => ({ getServerContext: async () => ({ db, config: config() }) }));
 
@@ -151,6 +159,9 @@ function createService(): void {
       manager: server.manager,
       tickIntervalMs: 60 * 60_000,
       exitCheckDelayMs: 50,
+      onChildNotStarted: (parentChatId) => childEnded.push(parentChatId),
+      onChanged: () => changes++,
+      changeDelayMs: 20,
       preparation: {
         restoreRunner: async (machineId) => {
           restored.push(machineId);
@@ -250,6 +261,8 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     runnerStatus = null;
     restored = [];
     duringPreparation = () => {};
+    childEnded = [];
+    changes = 0;
     resetLaunchLockState();
   });
 
@@ -304,6 +317,34 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
       session_access: 'children',
       title: 'Title',
     });
+  });
+
+  test('a policy change refuses a waiting child chat, and records its end', async () => {
+    maxActiveMachines = 0;
+    startService();
+    const parentChatId = crypto.randomUUID();
+    const { chatId } = await start({ origin: { parentChatId } });
+    expect(status(chatId).state).toBe('queued');
+
+    createRunnerHost(db, { hostId: 'fixed', name: 'Fixed' });
+    setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, {
+      mode: 'required',
+      hostId: 'fixed',
+    });
+    // The first call can give the tick of the start, which ran before the change.
+    await service.tick();
+    await service.tick();
+
+    await waitForState(chatId, 'failed');
+    expect(status(chatId).lastError).toContain('requires a specific host');
+    expect(listManagedMachines(db)).toEqual([]);
+    expect(launches).toEqual([]);
+    expect(getLaunchedChat(db, chatId)).toMatchObject({
+      parent_chat_id: parentChatId,
+      host_id: null,
+      ended_at: expect.any(String),
+    });
+    expect(childEnded).toEqual([parentChatId]);
   });
 
   test('a lost connection before the answer starts the chat once', async () => {
@@ -477,6 +518,40 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     await expect(start({ chatId, initialPrompt: 'Two' })).rejects.toBeInstanceOf(ChatLaunchError);
   });
 
+  test('close changes give one notice, also for a cancel and a new position', async () => {
+    maxActiveMachines = 0;
+    startService();
+    await Bun.sleep(60);
+    changes = 0;
+    const first = await start();
+    await start();
+    await start();
+    expect(changes).toBe(0);
+    await waitUntil(() => changes === 1);
+
+    service.cancelLaunch(first.chatId);
+    await waitUntil(() => changes === 2);
+    await Bun.sleep(60);
+    expect(changes).toBe(2);
+  });
+
+  test('a repeated preparation starts its steps again', async () => {
+    const releases: Array<() => void> = [];
+    duringPreparation = () => new Promise<void>((resolve) => releases.push(resolve));
+    startService();
+    const { chatId } = await start();
+    await waitUntil(() => releases.length === 1);
+    updateManagedLaunch(db, chatId, { lastStep: 'runner_connected' });
+    service.stop();
+
+    createService();
+    await waitUntil(() => releases.length === 2);
+    expect(getManagedLaunch(db, chatId)!.last_step).toBeNull();
+    releases[1]();
+    await waitForState(chatId, 'running');
+    expect(getManagedLaunch(db, chatId)!.last_step).toBe('session_started');
+  });
+
   describe('delivery', () => {
     /** The delivery requests that the runners got. */
     const requests = (chatId: string): number =>
@@ -544,6 +619,35 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
       // The confirmed delivery releases the machine, and the next launch gets it.
       await waitForState(next.chatId, 'running');
       expect(getManagedLaunch(db, next.chatId)!.machine_id).toBe(machine.id);
+    });
+
+    test('a cancelled launch in the middle of the queue never gets a machine', async () => {
+      maxActiveMachines = 1;
+      startService();
+      const running = await start();
+      await waitForState(running.chatId, 'running');
+      const queued = [await start(), await start(), await start()].map(({ chatId }) => chatId);
+      expect(queued.map((chatId) => status(chatId).position)).toEqual([1, 2, 3]);
+
+      service.cancelLaunch(queued[1]);
+      expect(queued.map((chatId) => status(chatId).position)).toEqual([1, null, 2]);
+      expect(() => service.cancelLaunch(running.chatId)).toThrow('Only a queued launch');
+
+      const finish = async (chatId: string): Promise<void> => {
+        await killProcesses();
+        await service.tick();
+        await waitForState(chatId, 'completed');
+        await waitUntil(() => requests(chatId) > 0);
+        report(chatId, 'delivered');
+      };
+      await finish(running.chatId);
+      await waitForState(queued[0], 'running');
+      expect(status(queued[2])).toMatchObject({ state: 'queued', position: 1 });
+      await finish(queued[0]);
+      await waitForState(queued[2], 'running');
+
+      expect(status(queued[1]).state).toBe('cancelled');
+      expect(getManagedLaunch(db, queued[1])!.machine_id).toBeNull();
     });
 
     test('ignores a report of a different host', async () => {

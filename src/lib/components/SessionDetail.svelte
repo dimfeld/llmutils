@@ -97,7 +97,7 @@
       showRunAgent && session.projectId != null && session.sessionInfo.planUuid
         ? { projectId: session.projectId, planUuid: session.sessionInfo.planUuid }
         : null,
-    { watch: true }
+    { watch: true, providerActions: 'Run Agent' }
   );
 
   let scrollContainer: HTMLDivElement | undefined = $state();
@@ -488,7 +488,7 @@
     try {
       const planUuid = session.sessionInfo.planUuid!;
       const result = await launch.run('Agent', () =>
-        queueOrStartAgent({ planUuid, ...host.request })
+        queueOrStartAgent({ planUuid, ...host.providerRequest })
       );
       if (!result || result.status === 'unknown') {
         if (launch.errorMessage) toast.error(`Failed to start agent: ${launch.errorMessage}`);
@@ -503,7 +503,11 @@
       if (result.status === 'started') {
         toast.success('Agent started');
       } else if (result.status === 'queued') {
-        toast.success("Agent queued. It runs on the project's policy host.");
+        toast.success(
+          'requestId' in result && result.requestId
+            ? 'Agent queued. It waits for a managed machine.'
+            : "Agent queued. It runs on the project's policy host."
+        );
       } else {
         toast.warning('A session is already running for this plan');
       }

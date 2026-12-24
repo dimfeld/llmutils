@@ -8,7 +8,13 @@ import { RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.j
 import { TestSession, type TestSessionOptions } from '#lib/test-utils/test_session.js';
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost } from '$tim/db/host.js';
-import { getLaunchedChat, insertLaunchedChat } from '$tim/db/launched_chat.js';
+import {
+  getLaunchedChat,
+  insertLaunchedChat,
+  markLaunchedChatEnded,
+} from '$tim/db/launched_chat.js';
+import { enqueueManagedLaunch, refuseManagedLaunch } from '$tim/db/managed_machine.js';
+import { getOrCreateProject } from '$tim/db/project.js';
 import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 import type { HeadlessSessionInfo } from '../../logging/headless_protocol.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
@@ -151,6 +157,32 @@ describe('ChildSessionNotices', () => {
     expect(events(parent)).toEqual([TURN, PROMPT, TURN, END]);
     expect(parent.inputs[2].content).toContain('Final');
     expect(getLaunchedChat(db, 'child')?.ended_at).not.toBeNull();
+  });
+
+  test('a child whose managed launch failed gives a notice with the reason', () => {
+    const chatId = crypto.randomUUID();
+    const parentChatId = crypto.randomUUID();
+    insertLaunchedChat(db, { chatId: parentChatId, hostId: null, sessionAccess: 'children' });
+    const parent = new TestSession(manager, 'parent-session', { chatId: parentChatId });
+    parent.startAgent();
+    parent.endTurn('ready');
+
+    const projectId = getOrCreateProject(db, 'example.test__o__a', { origin: 'created' }).id;
+    enqueueManagedLaunch(db, {
+      requestId: chatId,
+      provider: 'sprites',
+      projectId,
+      target: { kind: 'project_chat' },
+      request: { parentChatId },
+    });
+    refuseManagedLaunch(db, chatId, 'No capacity');
+    insertLaunchedChat(db, { chatId, hostId: null, parentChatId, title: 'Worker' });
+    markLaunchedChatEnded(db, chatId);
+    notices.childEnded(parentChatId);
+
+    expect(events(parent)).toEqual([END]);
+    expect(parent.inputs[0].content).toContain('Host: a managed machine');
+    expect(parent.inputs[0].content).toContain('The session did not start: No capacity');
   });
 
   test('two turn ends that are close together give one notice with the last result', async () => {

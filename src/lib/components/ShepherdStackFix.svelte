@@ -19,10 +19,13 @@
     busy: boolean;
   } = $props();
 
-  const { host, launch } = createActionPage(() => ({
-    projectId: rootPr.projectId,
-    prNumber: rootPr.status.pr_number,
-  }));
+  const { host, launch } = createActionPage(
+    () => ({
+      projectId: rootPr.projectId,
+      prNumber: rootPr.status.pr_number,
+    }),
+    { providerActions: null }
+  );
   let starting = $derived(launch.busy);
 
   async function fixStack(mode: PrFixMode): Promise<void> {

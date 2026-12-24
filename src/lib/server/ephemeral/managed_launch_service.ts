@@ -7,7 +7,12 @@ import type { Database } from 'bun:sqlite';
 
 import type { TimConfig } from '$tim/configSchema.js';
 import { listJobsForLaunch } from '$tim/db/job.js';
-import { deleteLaunchedChat } from '$tim/db/launched_chat.js';
+import {
+  deleteLaunchedChat,
+  getLaunchedChat,
+  insertLaunchedChat,
+  markLaunchedChatEnded,
+} from '$tim/db/launched_chat.js';
 import {
   getManagedLaunch,
   getManagedLaunchQueuePosition,
@@ -23,6 +28,8 @@ import {
   type ManagedLaunchState,
   type ManagedMachinePhase,
   type ManagedPlanAction,
+  hasBlockingLaunch,
+  onManagedRecordsChanged,
 } from '$tim/db/managed_machine.js';
 import {
   LAUNCH_DELIVERY_CAPABILITY,
@@ -48,6 +55,10 @@ import { requireTailscaleSettings } from './tailscale.js';
 
 /** Much less than the keep-awake lease of 15 minutes. */
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
+/** Changes in this period give one notice to the web clients. */
+const DEFAULT_CHANGE_DELAY_MS = 250;
+/** After this time without a report, a delivery check of a user is not in progress any more. */
+const DELIVERY_CHECK_MS = 2 * 60_000;
 /** A session can connect again, and its process needs time to end. */
 const DEFAULT_EXIT_CHECK_DELAY_MS = 10_000;
 
@@ -61,6 +72,12 @@ export interface ManagedLaunchServiceOptions {
   onLocationsChanged?: ProjectHostSetupDeps['onLocationsChanged'];
   /** A launch was sent to the host. */
   onDispatched?: (hostId: string) => void;
+  /** A chat that a session started ended before it ran. Its parent needs a notice. */
+  onChildNotStarted?: (parentChatId: string) => void;
+  /** Managed launches or machines changed. Changes that are close together give one call. */
+  onChanged?: () => void;
+  /** Only for tests. */
+  changeDelayMs?: number;
   /** Only for tests. */
   preparation?: ManagedPreparationOptions;
   /** Only for tests. */
@@ -144,6 +161,29 @@ export function getManagedPlanLaunchStatus(
   };
 }
 
+/**
+ * A chat that a session started gets its record only at the dispatch. Stores an ended record for
+ * one that never ran, so that the parent session gets a notice. Returns the chat ID of the parent,
+ * or null when no session started the launch.
+ */
+export function recordChildNotStarted(db: Database, requestId: string): string | null {
+  const launch = getManagedLaunch(db, requestId);
+  const parentChatId = launch?.request.parentChatId;
+  if (!launch || !parentChatId) return null;
+  if (!getLaunchedChat(db, requestId)) {
+    insertLaunchedChat(db, {
+      chatId: requestId,
+      hostId: null,
+      parentChatId,
+      sessionAccess: launch.request.sessionAccess,
+      projectId: launch.project_id ?? undefined,
+      title: launch.request.title,
+    });
+  }
+  markLaunchedChatEnded(db, requestId);
+  return parentChatId;
+}
+
 export class ManagedLaunchService {
   private readonly queue: ManagedLaunchQueue;
   private readonly worker: ManagedMachineWorker;
@@ -152,6 +192,9 @@ export class ManagedLaunchService {
   private unsubscribers: Array<() => void> = [];
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private activeTick: Promise<void> | null = null;
+  private changeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The launches with a delivery check of a user, with the time of the request. */
+  private readonly deliveryChecks = new Map<string, number>();
   private stopped = false;
 
   constructor(
@@ -191,6 +234,10 @@ export class ManagedLaunchService {
           : null,
       removeMachine: (machineId) => void this.lifecycle.remove(machineId),
       onCompleted: (requestId) => this.requestDelivery(requestId),
+      onNotStarted: (requestId) => {
+        const parentChatId = recordChildNotStarted(db, requestId);
+        if (parentChatId) options.onChildNotStarted?.(parentChatId);
+      },
       now,
     });
     this.lifecycle = new MachineLifecycle({
@@ -204,12 +251,23 @@ export class ManagedLaunchService {
       restoreRunner: (machineId) => this.worker.restoreRunner(machineId),
       requestDelivery: (launch) => this.sendDeliveryRequest(launch),
       onLocationsChanged: options.onLocationsChanged,
+      onTransitionEnd: () => this.scheduleChanged(),
     });
+  }
+
+  private scheduleChanged(): void {
+    if (this.stopped || this.changeTimer || !this.options.onChanged) return;
+    this.changeTimer = setTimeout(() => {
+      this.changeTimer = null;
+      this.options.onChanged?.();
+    }, this.options.changeDelayMs ?? DEFAULT_CHANGE_DELAY_MS);
+    this.changeTimer.unref?.();
   }
 
   start(): void {
     const { manager } = this.options;
     this.unsubscribers = [
+      onManagedRecordsChanged(this.options.db, () => this.scheduleChanged()),
       manager.subscribe('session:new', ({ session }) => this.handleSession(session)),
       manager.subscribe('session:update', ({ session }) => this.handleSession(session)),
       manager.subscribe('session:disconnect', ({ session }) => this.handleSession(session)),
@@ -230,6 +288,7 @@ export class ManagedLaunchService {
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.unsubscribers = [];
     if (this.tickTimer) clearInterval(this.tickTimer);
+    if (this.changeTimer) clearTimeout(this.changeTimer);
     for (const timer of this.exitTimers.values()) clearTimeout(timer);
     this.exitTimers.clear();
   }
@@ -237,6 +296,28 @@ export class ManagedLaunchService {
   /** The caller checks the request before. */
   enqueueLaunch(input: Omit<EnqueueManagedLaunchInput, 'provider'>): ManagedLaunchStatus {
     return this.queue.enqueue(input);
+  }
+
+  /** Cancels a queued launch. Other launches throw. */
+  cancelLaunch(requestId: string): void {
+    this.queue.cancel(requestId);
+  }
+
+  /** Tries the deletion of a machine that is `destroying` again. */
+  async retryCleanup(machineId: string): Promise<void> {
+    const machine = getManagedMachine(this.options.db, machineId);
+    if (machine?.phase !== 'destroying' || hasBlockingLaunch(this.options.db, machineId)) {
+      throw new Error('tim cannot delete this machine now');
+    }
+    await this.lifecycle.remove(machineId);
+  }
+
+  /** Whether a delivery check that a user asked for is in progress. */
+  isCheckingDelivery(requestId: string): boolean {
+    const launch = getManagedLaunch(this.options.db, requestId);
+    if (launch?.machine_id && this.lifecycle.isRestoring(launch.machine_id)) return true;
+    const askedAt = this.deliveryChecks.get(requestId);
+    return askedAt !== undefined && (this.options.now ?? Date.now)() - askedAt < DELIVERY_CHECK_MS;
   }
 
   /** A launch result that no request waits for. Only the host of the machine can give it. */
@@ -274,6 +355,8 @@ export class ManagedLaunchService {
       );
     }
     this.lifecycle.retryDelivery(launch);
+    this.deliveryChecks.set(requestId, (this.options.now ?? Date.now)());
+    this.scheduleChanged();
   }
 
   /**
@@ -296,6 +379,7 @@ export class ManagedLaunchService {
         results = { status: 'pending', error: 'The server does not have the final job record yet' };
       }
     }
+    this.deliveryChecks.delete(report.requestId);
     recordManagedDelivery(db, report.requestId, { publication: report.publication, results });
     this.lifecycle.settle(machine.id);
   }

@@ -9,21 +9,34 @@ import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
 } from '#lib/server/plans_browser.js';
-import { getRemoteLaunchClient, getRunnerHub } from '#lib/server/session_context.js';
+import {
+  getManagedLaunchService,
+  getRemoteLaunchClient,
+  getRunnerHub,
+} from '#lib/server/session_context.js';
 
 /** The trunk chat button follows the host selected by the project's policy. */
 export const getTrunkChatOptions = query(
   z.object({ projectId: z.number().int().positive() }),
   async ({ projectId }) => {
-    const { db } = await getServerContext();
+    const { db, config } = await getServerContext();
     const hub = getRunnerHub();
-    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId);
-    const selectedHost =
-      hostOptions.hosts.find((host) => host.hostId === hostOptions.preselectedHostId) ??
-      (hostOptions.preselectedHostId === null
-        ? hostOptions.hosts.find((host) => host.kind === 'server')
-        : undefined);
-    if (!selectedHost?.available || !selectedHost.projectAvailable) {
+    const hostOptions = listLaunchHosts(db, (hostId) => hub?.isOnline(hostId) ?? false, projectId, {
+      config,
+      serviceAvailable: Boolean(getManagedLaunchService()),
+    });
+    const { preselected } = hostOptions;
+    const isAvailable =
+      preselected?.kind === 'provider'
+        ? hostOptions.providers.some(
+            (choice) => choice.provider === preselected.provider && choice.projectAvailable
+          )
+        : hostOptions.hosts.some(
+            (host) =>
+              (preselected?.hostId ? host.hostId === preselected.hostId : host.kind === 'server') &&
+              host.projectAvailable
+          );
+    if (!isAvailable) {
       return { available: false, chatExecutorOptions: [], chatPrompts: [] };
     }
     const [chatExecutorOptions, chatPrompts] = await Promise.all([
@@ -46,12 +59,18 @@ export const startTrunkChat = command(
   startTrunkChatSchema,
   async ({ projectId, executor, model, initialPrompt, title }) => {
     try {
-      const { db } = await getServerContext();
+      const { db, config } = await getServerContext();
       const result = await launchChat(
         { projectId, executor, model, initialPrompt, title },
-        { db, hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() }
+        {
+          db,
+          config,
+          hub: getRunnerHub(),
+          remoteLaunchClient: getRemoteLaunchClient(),
+          managedLaunches: getManagedLaunchService(),
+        }
       );
-      return { status: 'started' as const, chatId: result.chatId };
+      return { status: result.status, chatId: result.chatId };
     } catch (err) {
       if (err instanceof ChatLaunchError) error(err.status, err.message);
       throw err;

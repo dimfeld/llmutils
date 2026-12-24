@@ -209,6 +209,8 @@ export interface SessionManagerEvents {
   'rate-limit:updated': { state: RateLimitState };
   /** The state of a host changed (connection, report, error, revoke, or removal). */
   'host:updated': { hostId: string };
+  /** Managed machines or managed launches changed. */
+  'managed:updated': Record<string, never>;
   /** Only for the server. It is not in `SESSION_EVENT_NAMES`, so web clients do not get it. */
   'session:tool-request': SessionToolRequestEvent;
 }
@@ -255,6 +257,7 @@ const SESSION_EVENT_NAMES: SessionEventName[] = [
   'boardflow:prep-finished',
   'rate-limit:updated',
   'host:updated',
+  'managed:updated',
 ];
 
 const NOTIFICATION_SEQ = 0;
@@ -1458,6 +1461,11 @@ export class SessionManager {
   /** Tell the web clients that the state of a host changed. */
   emitHostUpdated(hostId: string): void {
     this.emit('host:updated', { hostId });
+  }
+
+  /** Tell the web clients that managed machines or managed launches changed. */
+  emitManagedUpdated(): void {
+    this.emit('managed:updated', {});
   }
 
   /** Tell the web clients that the agent finished a Boardflow inbox preparation. */

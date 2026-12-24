@@ -99,6 +99,8 @@ export interface ManagedLaunchQueueOptions {
   removeMachine?: (machineId: string) => void;
   /** A launch completed, so its delivery can be checked. */
   onCompleted?: (requestId: string) => void;
+  /** A launch was refused, failed, or cancelled, so it starts nothing. */
+  onNotStarted?: (requestId: string) => void;
   /** Only for tests. */
   now?: () => number;
 }
@@ -181,6 +183,7 @@ export class ManagedLaunchQueue {
   /** Cancels a queued launch. Other launches throw. */
   cancel(requestId: string): ManagedLaunchStatus {
     cancelManagedLaunch(this.options.db, requestId);
+    this.options.onNotStarted?.(requestId);
     // The new head of the queue can possibly use an idle machine.
     this.runQueue();
     return this.getStatus(requestId)!;
@@ -226,6 +229,7 @@ export class ManagedLaunchQueue {
       updateManagedLaunch(db, requestId, {
         jobUuid: result.jobUuid,
         sessionId: result.sessionId,
+        lastStep: 'session_started',
         ...(uncertain ? { state: 'running' as const, lastError: null } : {}),
       });
       if (result.ended) this.complete(requestId);
@@ -281,6 +285,7 @@ export class ManagedLaunchQueue {
         registerMachine,
       });
       if (claim.kind === 'empty' || claim.kind === 'waiting') return;
+      if (claim.kind === 'refused') this.options.onNotStarted?.(claim.launch.request_id);
       if (claim.kind === 'assigned') {
         const requestId = claim.launch.request_id;
         this.startWork(requestId, () => this.runAssigned(requestId));
@@ -405,6 +410,7 @@ export class ManagedLaunchQueue {
         });
       }
     }).immediate();
+    this.options.onNotStarted?.(launch.request_id);
     this.runQueue();
   }
 }

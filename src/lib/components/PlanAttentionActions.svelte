@@ -45,10 +45,15 @@
     planProjectId: number;
   } = $props();
 
-  const { host, launch } = createActionPage(() => ({ projectId: planProjectId, planUuid }));
+  const { host, launch } = createActionPage(() => ({ projectId: planProjectId, planUuid }), {
+    providerActions: 'Review',
+  });
   let developmentWorkflow = $derived(host.config?.developmentWorkflow ?? serverDevelopmentWorkflow);
   let hostBlocked = $derived(host.problem !== null);
   let configBlocked = $derived(host.configBlocker !== null);
+  // Managed machines run only the review of these actions.
+  let hostOnlyBlocked = $derived(hostBlocked || host.unsupportedReason !== null);
+  let configOnlyBlocked = $derived(configBlocked || host.unsupportedReason !== null);
 
   const reasonStyles = $derived({
     needs_attention: {
@@ -101,9 +106,10 @@
   async function launchPlanAction<T extends { status: string }>(
     label: string,
     request: (args: { planUuid: string; hostId?: string }) => Promise<T>,
-    failure: string
+    failure: string,
+    args: () => { hostId?: string } = () => host.request
   ): Promise<void> {
-    const result = await launch.run(label, () => request({ planUuid, ...host.request }));
+    const result = await launch.run(label, () => request({ planUuid, ...args() }));
     if (result) await refreshAll();
     else if (launch.errorMessage) toast.error(`${failure}: ${launch.errorMessage}`);
   }
@@ -150,7 +156,12 @@
     if (startingReview) return;
     startingReview = true;
     try {
-      await launchPlanAction('Review', startReview, 'Failed to start review');
+      await launchPlanAction(
+        'Review',
+        startReview,
+        'Failed to start review',
+        () => host.providerRequest
+      );
     } finally {
       startingReview = false;
     }
@@ -226,7 +237,7 @@
           label: showMerge ? 'Merge to Main' : 'Create PR',
           startingLabel: 'Starting…',
           onclick: showMerge ? handleMerge : handleCreatePr,
-          disabled: showMerge ? configBlocked : hostBlocked,
+          disabled: showMerge ? configOnlyBlocked : hostOnlyBlocked,
           colorClass:
             'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600',
           starting: showMerge ? startingMerge : startingCreatePr,
@@ -244,7 +255,7 @@
             label: 'Finish',
             startingLabel: 'Starting…',
             onclick: handleFinish,
-            disabled: configBlocked,
+            disabled: canUpdateDocs ? configOnlyBlocked : configBlocked,
             colorClass: '',
             starting: startingFinish,
           },
@@ -258,7 +269,7 @@
           label: canUpdateDocs ? 'Update Docs' : 'Finish',
           startingLabel: 'Starting…',
           onclick: handleFinish,
-          disabled: configBlocked,
+          disabled: canUpdateDocs ? configOnlyBlocked : configBlocked,
           colorClass:
             'bg-green-600 text-white hover:bg-emerald-700 dark:bg-green-700 dark:hover:bg-emerald-600',
           starting: startingFinish,
@@ -278,7 +289,7 @@
                   label: 'Merge to Main',
                   startingLabel: 'Starting Merge…',
                   onclick: handleMerge,
-                  disabled: configBlocked,
+                  disabled: configOnlyBlocked,
                   colorClass: '',
                   starting: startingMerge,
                 },
@@ -290,7 +301,7 @@
                   label: 'Split PR',
                   startingLabel: 'Starting PR split…',
                   onclick: handlePrStack,
-                  disabled: hostBlocked,
+                  disabled: hostOnlyBlocked,
                   colorClass: '',
                   starting: startingPrStack,
                 },

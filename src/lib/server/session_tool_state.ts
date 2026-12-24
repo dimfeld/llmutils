@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import { getHost } from '$tim/db/host.js';
 import { getLaunchedChat, type LaunchedChatRow } from '$tim/db/launched_chat.js';
+import { getManagedLaunch } from '$tim/db/managed_machine.js';
 
 import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
 
@@ -236,7 +237,8 @@ export function sessionDisplayName(target: SessionToolTarget): string {
 
 export function sessionHostName(db: Database, target: SessionToolTarget): string {
   const hostId = target.session?.hostId ?? target.row?.host_id ?? null;
-  if (hostId === null) return 'the server';
+  // A chat that never got its machine has a record without a host.
+  if (hostId === null) return getManagedLaunch(db, target.id) ? 'a managed machine' : 'the server';
   return getHost(db, hostId)?.name ?? target.session?.hostName ?? hostId;
 }
 
