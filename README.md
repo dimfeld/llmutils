@@ -718,7 +718,31 @@ See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the detail
 
 **GitHub access of managed machines.** Git, `gh`, and tim on a managed machine get short-lived GitHub App tokens for the repository of the project from the server. The App private key stays on the server, and no personal token is used. See [GitHub access](docs/runner.md#github-access).
 
-**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. The server does not call these functions yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, can [prepare](docs/runner.md#project-preparation) the agents and the project checkout of a machine, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. The server does not call these functions yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+
+The server supplies only the credentials and files that the global config names:
+
+```yaml
+managedMachines:
+  agents:
+    claudeCode:
+      oauthToken: { file: /home/me/.config/tim/claude-token } # or apiKey
+    codex:
+      apiKey: { env: OPENAI_API_KEY } # or authFile: /absolute/path/auth.json
+  environment:
+    NPM_TOKEN: { env: NPM_TOKEN }
+  files:
+    - source: /home/me/.config/tim/managed-npmrc
+      target: ~/.npmrc
+```
+
+A project config sets the setup script, relative to the repository root:
+
+```yaml
+managedMachineSetupScript: scripts/machine-setup.sh
+```
+
+The script runs on the first preparation of a machine, and again after its path or content changes. Sessions on a managed machine get all tool permissions. See [agent credentials](docs/runner.md#agent-credentials) and [project preparation](docs/runner.md#project-preparation).
 
 Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
 

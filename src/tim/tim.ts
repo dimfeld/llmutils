@@ -1490,6 +1490,20 @@ runnerCommand
   });
 
 runnerCommand
+  .command('prepare-project', { hidden: true })
+  .description('Prepare a project checkout on a managed machine')
+  .requiredOption('--path <path>', 'The main checkout of the project')
+  .option('--base <branch>', 'Base branch on origin (default: the trunk of origin)')
+  .option('--jj', 'Use jj in the checkout')
+  .option('--previous-script <path>', 'Setup script of the last successful setup')
+  .option('--previous-hash <hash>', 'Content hash of that script')
+  .option('--json', 'Print the result as JSON (this is the only format)')
+  .action(async (options, command) => {
+    const { handleRunnerPrepareProjectCommand } = await import('./commands/runner_prepare.js');
+    await handleRunnerPrepareProjectCommand(options, command).catch(handleCommandError);
+  });
+
+runnerCommand
   .command('git-credential <operation>', { hidden: true })
   .description('Git credential helper of a managed machine')
   .action(async (operation) => {

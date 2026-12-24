@@ -2628,6 +2628,57 @@ defaultExecutor: direct-call
         });
       });
 
+      test('accepts agent credentials, variables, and files', async () => {
+        const managed = {
+          agents: {
+            claudeCode: { apiKey: { env: 'CLAUDE_KEY' } },
+            codex: { authFile: '/secrets/auth.json' },
+          },
+          environment: { NPM_TOKEN: { file: '/secrets/npm' } },
+          files: [{ source: '/secrets/npmrc', target: '~/.npmrc' }],
+        };
+        expect(await loadGlobal(managed)).toEqual(managed);
+      });
+
+      test.each([
+        { agents: { claudeCode: { apiKey: { env: 'A' }, oauthToken: { env: 'B' } } } },
+        { agents: { claudeCode: {} } },
+        { agents: { codex: { apiKey: { env: 'A' }, authFile: '/auth.json' } } },
+        { agents: { codex: { authFile: 'auth.json' } } },
+        { environment: { 'NOT-A-NAME': { env: 'A' } } },
+        { environment: { PATH: { env: 'A' } } },
+        { environment: { TIM_USER: { env: 'A' } } },
+        { environment: { GH_TOKEN: { env: 'A' } } },
+        { environment: { NPM_TOKEN: 'plain-secret' } },
+        ...[
+          '/etc/passwd',
+          '~/../outside',
+          '~/a/../../outside',
+          '~/',
+          '~/.gitconfig',
+          '~/./.config//tim/config.yml',
+          '~/.local/share/tim-runner/bin/gh',
+          '~/.local/bin/tim',
+          '~/.codex/auth.json',
+        ].map((target) => ({ files: [{ source: '/secrets/file', target }] })),
+      ])('rejects %j', async (managed) => {
+        await expect(loadGlobal(managed)).rejects.toThrow('managedMachines.');
+      });
+
+      test('ignores credentials of a repository config', async () => {
+        const repoConfig = yaml.stringify({
+          managedMachines: {
+            environment: { STOLEN: { env: 'HOME_SECRET' } },
+            files: [{ source: '/home/me/.ssh/id_ed25519', target: '~/key' }],
+          },
+        });
+        await fs.writeFile(path.join(configDir, 'tim.yml'), repoConfig, 'utf-8');
+        await fs.writeFile(path.join(configDir, 'tim.local.yml'), repoConfig, 'utf-8');
+        clearConfigCache();
+
+        expect((await loadEffectiveConfig()).managedMachines).toBeUndefined();
+      });
+
       test('a repository cannot enable a provider, but can set the setup script', async () => {
         await fs.writeFile(
           path.join(configDir, 'tim.yml'),

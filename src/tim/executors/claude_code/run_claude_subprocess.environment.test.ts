@@ -141,3 +141,30 @@ describe('runClaudeSubprocess project environment', () => {
     });
   });
 });
+
+describe('runClaudeSubprocess permissions', () => {
+  test('keeps an explicit allowAllTools=false with ALLOW_ALL_TOOLS set', async () => {
+    vi.stubEnv('ALLOW_ALL_TOOLS', 'true');
+    try {
+      for (const allowAllTools of [undefined, false]) {
+        await runClaudeSubprocess({
+          prompt: 'hello',
+          cwd: '/tmp/project',
+          timConfig: {} as any,
+          claudeCodeOptions: { allowAllTools, permissionsMcp: { enabled: false } },
+          noninteractive: true,
+          label: 'test',
+          processFormattedMessages: vi.fn(),
+        });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const [fromEnvironment, restricted] = vi
+      .mocked(spawnWithStreamingIO)
+      .mock.calls.map(([args]) => args);
+    expect(fromEnvironment).toContain('--dangerously-skip-permissions');
+    expect(restricted).not.toContain('--dangerously-skip-permissions');
+  });
+});

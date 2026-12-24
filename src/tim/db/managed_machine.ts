@@ -278,6 +278,11 @@ export function recordManagedMachineSetup(
   );
 }
 
+/** Removes the record, so that the next preparation runs the setup script. */
+export function clearManagedMachineSetup(db: Database, id: string): ManagedMachine {
+  return updateMachine(db, id, 'setup_script_path = NULL, setup_script_hash = NULL');
+}
+
 /** Records the last error, or clears it with null. The message must be safe to show. */
 export function setManagedMachineError(
   db: Database,

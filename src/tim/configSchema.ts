@@ -362,6 +362,81 @@ const spritesProviderSchema = z
   })
   .strict();
 
+/** Variables that tim controls on a managed machine, or that would give it a personal token. */
+const RESERVED_MANAGED_VARIABLES = new Set([
+  'PATH',
+  'HOME',
+  'ALLOW_ALL_TOOLS',
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+]);
+
+/** Home-relative paths that tim writes on a managed machine. */
+const RESERVED_MANAGED_TARGETS = [
+  '.gitconfig',
+  '.config/tim',
+  '.local/share/tim-runner',
+  '.local/bin/tim',
+  '.codex/auth.json',
+];
+
+const managedVariableNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Must be an environment variable name')
+  .refine(
+    (name) => !RESERVED_MANAGED_VARIABLES.has(name) && !name.startsWith('TIM_'),
+    'This variable is reserved'
+  );
+
+/** Returns why a file target is not permitted, or null. */
+function managedFileTargetProblem(target: string): string | null {
+  if (!target.startsWith('~/')) return 'The target must start with "~/"';
+  const relative = target.slice(2);
+  if (relative.split('/').includes('..')) return 'The target must not contain ".."';
+  const normalized = path.posix.normalize(relative);
+  if (normalized === '.' || normalized.startsWith('/') || normalized.endsWith('/')) {
+    return 'The target must name a file';
+  }
+  const reserved = RESERVED_MANAGED_TARGETS.some(
+    (entry) => normalized === entry || normalized.startsWith(`${entry}/`)
+  );
+  return reserved ? 'tim controls this file, so it cannot be a target' : null;
+}
+
+const managedFileSchema = z
+  .object({
+    source: absolutePathSchema.describe('Absolute path of the file on the server'),
+    target: z
+      .string()
+      .superRefine((target, context) => {
+        const problem = managedFileTargetProblem(target);
+        if (problem) context.addIssue({ code: 'custom', message: problem });
+      })
+      .describe('Path on the machine. It starts with "~/".'),
+  })
+  .strict();
+
+const managedAgentsSchema = z
+  .object({
+    claudeCode: z
+      .union([
+        z.object({ oauthToken: credentialReferenceSchema }).strict(),
+        z.object({ apiKey: credentialReferenceSchema }).strict(),
+      ])
+      .optional()
+      .describe('Claude Code credential: exactly one of `oauthToken` or `apiKey`'),
+    codex: z
+      .union([
+        z.object({ authFile: absolutePathSchema }).strict(),
+        z.object({ apiKey: credentialReferenceSchema }).strict(),
+      ])
+      .optional()
+      .describe('Codex credential: exactly one of `authFile` (auth.json) or `apiKey`'),
+  })
+  .strict();
+
 export const managedMachinesConfigSchema = z
   .object({
     provider: z
@@ -388,6 +463,12 @@ export const managedMachinesConfigSchema = z
       .strict()
       .optional(),
     providers: z.object({ sprites: spritesProviderSchema.optional() }).strict().optional(),
+    agents: managedAgentsSchema.optional(),
+    environment: z
+      .record(managedVariableNameSchema, credentialReferenceSchema)
+      .optional()
+      .describe('More environment variables of sessions and of the project setup script'),
+    files: z.array(managedFileSchema).optional().describe('More files to copy to each machine'),
   })
   .strict();
 

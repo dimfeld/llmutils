@@ -835,6 +835,7 @@ Migration v110 added the registry of [managed machines](runner.md#managed-machin
 
 **Rules**:
 
+- `setup_script_path` and `setup_script_hash` are the script of the last successful setup of a machine. `recordManagedMachineSetup()` sets them, and `clearManagedMachineSetup()` removes them, so that the next [preparation](runner.md#project-preparation) runs the script again.
 - `enqueueManagedLaunch()` is idempotent by `request_id`. The same content returns the first row (also a cancelled one, which does not enter the queue again). Other content throws.
 - Only a `queued` launch can be cancelled with `cancelManagedLaunch()`. A finished launch (`completed`, `failed`, `cancelled`) keeps its state, but its delivery status and links can change.
 - `assignManagedLaunch()` needs a `queued` launch and a machine with the same provider and project, without an active launch or undelivered work, and not `destroying`, `destroyed`, or `needs_attention`. It clears both deadlines of the machine. The phase does not change.

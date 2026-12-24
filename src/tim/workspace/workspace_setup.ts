@@ -735,6 +735,40 @@ export async function setupWorkspace(
 }
 
 /**
+ * Lock an auto workspace that has an existing branch checked out, and run its setup commands. It
+ * never uses the primary workspace.
+ */
+export async function setupBranchWorkspace(
+  cwd: string,
+  config: TimConfig,
+  commandLabel: string,
+  branch: string,
+  options: { nonInteractive?: boolean } = {}
+): Promise<WorkspaceSetupResult> {
+  // This asks for an isolated workspace. Use the standard workspace defaults when the config has no
+  // workspaceCreation section, while keeping generic workspace creation off.
+  const branchConfig: TimConfig = config.workspaceCreation
+    ? config
+    : { ...config, workspaceCreation: {} };
+  const result = await setupWorkspace(
+    {
+      autoWorkspace: true,
+      nonInteractive: options.nonInteractive,
+      requireWorkspace: true,
+      checkoutBranch: branch,
+      createBranch: false,
+      allowPrimaryWorkspaceWhenLocked: false,
+    },
+    cwd,
+    undefined,
+    branchConfig,
+    commandLabel
+  );
+  await prepareWorkspaceWithoutRoundTrip(result.baseDir);
+  return result;
+}
+
+/**
  * Lock an auto workspace that has the trunk branch checked out, for an agent that can move
  * between branches. It never uses the primary workspace, and nothing commits or pushes for it
  * at the end. The lock is released when the process exits. Returns the workspace path.
@@ -756,25 +790,6 @@ export async function setupTrunkWorkspace(
     // A local repository project can have no origin. Use its local trunk branch in that case.
     trunk = await getTrunkBranch(cwd);
   }
-  // `--trunk` asks for an isolated trunk workspace. Use the standard workspace defaults when
-  // the config has no workspaceCreation section, while keeping generic workspace creation off.
-  const trunkConfig: TimConfig = config.workspaceCreation
-    ? config
-    : { ...config, workspaceCreation: {} };
-  const result = await setupWorkspace(
-    {
-      autoWorkspace: true,
-      nonInteractive: options.nonInteractive,
-      requireWorkspace: true,
-      checkoutBranch: trunk,
-      createBranch: false,
-      allowPrimaryWorkspaceWhenLocked: false,
-    },
-    cwd,
-    undefined,
-    trunkConfig,
-    commandLabel
-  );
-  await prepareWorkspaceWithoutRoundTrip(result.baseDir);
+  const result = await setupBranchWorkspace(cwd, config, commandLabel, trunk, options);
   return result.baseDir;
 }

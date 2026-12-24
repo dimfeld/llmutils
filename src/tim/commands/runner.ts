@@ -29,6 +29,8 @@ import {
   type RunnerClientResult,
   type RunnerClientState,
 } from '../runner/client.js';
+import { withManagedSessionEnv } from '../runner/managed_session_env.js';
+import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
 import type { RunnerCheckStatus } from '../runner/check_status.js';
 import type { RunnerToServerMessage } from '../runner/protocol.js';
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
@@ -259,15 +261,20 @@ export async function handleRunnerCommand(
     send: sendAndReport,
     ...commandOptions.relayOptions,
   });
+  // Only a managed machine gives credentials and all permissions to its sessions.
+  const managedSpawn = (spawn?: SpawnDetachedTimProcess): SpawnDetachedTimProcess | undefined =>
+    runner.managed ? withManagedSessionEnv(spawn) : spawn;
   const scheduledTaskRuns = new RunnerScheduledTaskRuns({
     send: (message) => client?.sendRelayMessage(message) ?? false,
     ...commandOptions.scheduledTaskOptions,
+    spawn: managedSpawn(commandOptions.scheduledTaskOptions?.spawn),
   });
   const launchHandler = new RunnerLaunchHandler({
     db,
     send: sendAndReport,
     startScheduledTaskRun: (spec) => scheduledTaskRuns.start(spec),
     ...commandOptions.launchOptions,
+    spawn: managedSpawn(commandOptions.launchOptions?.spawn),
   });
   const setupHandler = new RunnerSetupHandler({
     db,

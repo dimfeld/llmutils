@@ -53,7 +53,7 @@ export interface ProjectHostTarget {
   hostId: string;
 }
 
-interface SetupContext {
+export interface SetupContext {
   project: Project;
   host: HostRow;
   client: RemoteLaunchClient;
@@ -80,8 +80,22 @@ function requireNoSetupInProgress(target: ProjectHostTarget, host: HostRow): voi
   }
 }
 
+/** Runs one setup of a project on a host at a time. */
+export async function withSetupLock<T>(
+  target: ProjectHostTarget,
+  action: () => Promise<T>
+): Promise<T> {
+  const key = setupKey(target);
+  setupsInProgress.add(key);
+  try {
+    return await action();
+  } finally {
+    setupsInProgress.delete(key);
+  }
+}
+
 /** The checks of each setup. They run before any write and before any message to the host. */
-function validateSetup(
+export function validateSetup(
   db: Database,
   deps: ProjectHostSetupDeps,
   target: ProjectHostTarget
@@ -116,7 +130,7 @@ function validateHostPath(input: string): string {
 }
 
 /** Store a location after a wait for the host. The project or the host can be gone by then. */
-function saveLocation(
+export function saveLocation(
   db: Database,
   deps: ProjectHostSetupDeps,
   context: SetupContext,

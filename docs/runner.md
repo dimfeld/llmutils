@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -157,15 +157,32 @@ managedMachines:
       idleMinutes: 5
       sleepRetentionHours: 24
       maxActiveMachines: 3
+  agents:
+    claudeCode:
+      oauthToken: # Or `apiKey`. Exactly one of them.
+        file: /home/me/.config/tim/claude-token
+    codex:
+      authFile: /home/me/.config/tim/codex-managed/auth.json # Or `apiKey`
+  environment: # More variables for sessions and the setup script
+    NPM_TOKEN:
+      env: NPM_TOKEN
+  files: # More files to copy to each machine
+    - source: /home/me/.config/tim/managed-npmrc
+      target: ~/.npmrc
 ```
 
-A credential reference (`token` and `clientSecret`) gives the location of a secret, and never the secret. Use exactly one of `env` (the name of an environment variable) or `file` (an absolute path).
+A credential reference (for example `token`, `clientSecret`, `oauthToken`, `apiKey`, and each value of `environment`) gives the location of a secret, and never the secret. Use exactly one of `env` (the name of an environment variable) or `file` (an absolute path).
 
 | Setting               | Default | Meaning                                   |
 | --------------------- | ------- | ----------------------------------------- |
 | `idleMinutes`         | 5       | The idle period of a machine, in minutes. |
 | `sleepRetentionHours` | 24      | The time to keep a sleeping machine.      |
 | `maxActiveMachines`   | 3       | The limit of active machines.             |
+
+The settings `agents`, `environment`, and `files` have these rules:
+
+- A name in `environment` must be a valid variable name. These names are not permitted: `PATH`, `HOME`, `ALLOW_ALL_TOOLS`, each name that starts with `TIM_`, and `GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` (a managed machine never uses a personal token).
+- A `source` in `files` is an absolute path on the server. A `target` starts with `~/` and does not contain `..`. A target cannot be `~/.gitconfig`, `~/.local/bin/tim`, `~/.codex/auth.json`, or a file in `~/.config/tim` or `~/.local/share/tim-runner`, because tim controls these files.
 
 ### Setup script of a project
 
@@ -174,6 +191,8 @@ A repository config or `tim.local.yml` can give the setup script of the project.
 ```yaml
 managedMachineSetupScript: scripts/machine-setup.sh
 ```
+
+[Project preparation](#project-preparation) runs this script.
 
 ### Sprites 2 provider
 
@@ -394,6 +413,88 @@ The `TIM_GITHUB_APP_ID` and `TIM_GITHUB_APP_PRIVATE_KEY` (or `_PATH`) variables 
 - **Long `gh` commands.** A `gh` process that runs longer than its token, for example `gh run watch`, does not get a new token. A token from the server has at least 10 minutes left.
 - **Server-only commands.** `tim pr review-guide-comment` and the other [server-only commands](#plan-data-on-a-remote-host) do not run on the machine.
 - **Not tested.** `jj git` commands and Git LFS with the helper, and all behavior against the real GitHub. The tests use a local substitute.
+
+### Tools
+
+`provisionTools()` in `src/lib/server/ephemeral/tool_install.ts` installs the programs of a machine. It installs only the programs that are missing, so it can be repeated. It does not update an installed program, also when the pinned version changes.
+
+| Program  | How tim installs it                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------ |
+| `git`    | `apt-get`, as root                                                                               |
+| `unzip`  | `apt-get`, as root. The Bun release is a zip file.                                               |
+| `gh`     | A pinned release with a SHA-256 value, in `/usr/local/bin`                                       |
+| `bun`    | A pinned release with a SHA-256 value, in `/usr/local/bin`. The Claude executor needs it.        |
+| `claude` | The official installer (`https://claude.ai/install.sh`, channel `stable`), in `~/.local/bin`     |
+| `codex`  | The official installer (`https://chatgpt.com/codex/install.sh`), in `~/.local/bin`               |
+| `jj`     | A pinned release with a SHA-256 value, in `/usr/local/bin`. Only when the server project uses jj |
+
+An installer is downloaded completely before it runs, so a failed download is an error. After the installation, each program except `unzip` must start with `--version` and the `PATH` of the runner. The error names the program that fails. tim then runs `tim runner setup-github` again, so that the [gh launcher](#github-access) stays first in a login shell after an installer changed the profile. The real `gh` is not in `~/.local/bin`.
+
+Claude Code and Codex are not pinned: a machine gets the version of the day of its installation, and Claude Code can update itself.
+
+### Agent credentials
+
+`readAgentSupply()` and `supplyAgentCredentials()` in `src/lib/server/ephemeral/agent_credentials.ts` supply the credentials. The caller gives the list of executors to prepare (`claude-code` and `codex-cli`). Both programs are always installed, but a machine gets only the credentials of the listed executors. A listed executor without a configured and readable credential fails before tim sends anything. The error names the setting and contains no secret. Secrets go only in environment variables of a command or in an upload, never in arguments.
+
+| Setting          | What the machine gets                                                             |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `claudeCode`     | `CLAUDE_CODE_OAUTH_TOKEN` (`oauthToken`), or `ANTHROPIC_API_KEY` and `CLAUDE_API` |
+| `codex.authFile` | A copy of the file at `~/.codex/auth.json`, with mode 0600                        |
+| `codex.apiKey`   | `codex login --with-api-key`, with the key on stdin                               |
+| `environment`    | Variables for the sessions, the workspace setup commands, and the setup script    |
+| `files`          | A copy of each configured file, with mode 0600. No profile directory is copied.   |
+
+Create an `oauthToken` with `claude setup-token`.
+
+Codex changes the refresh token in its copy of `auth.json`. Thus a later preparation uploads the file again only when the file of the server changed since the last upload, or when the machine has no file. A ChatGPT login that more than one machine uses can become invalid when one of them renews the token. An API key, or a separate login only for managed machines, is safer.
+
+The variables are in `~/.config/tim/managed_session_env.json` of the machine, with mode 0600. Each preparation writes the complete file, so removed settings disappear. It also replaces each file from `files`, so changes to these copies on the machine are lost. The runner reads the file at each launch, so new credentials need no restart of the runner. A file that tim copied, and an `auth.json` of an executor that is not listed, stay on the machine until the machine is destroyed.
+
+After the upload, `claude auth status` or `codex login status` must succeed for each listed executor. These commands do not prove that the provider accepts the credential.
+
+### Permissions of sessions
+
+The runner of a managed machine (`runner.managed`) starts each launch with the variables of the session file and `ALLOW_ALL_TOOLS=true`. The variables of the launch have priority. An ordinary runner gets neither, also if such a file exists. The executor settings keep their priority: an explicit `allowAllTools: false` of Claude Code and a read-only Codex role stay restricted.
+
+**Limit for root:** Claude Code does not start with `--dangerously-skip-permissions` when the user is root (see the Claude Code documentation of permission modes), and it has no documented setting that permits this. tim does not work around this rule. Thus, when the default user of a machine is root, Claude Code sessions fail to start. The default user of a Sprites 2 machine is not verified.
+
+### Project preparation
+
+`prepareManagedMachine()` in `src/lib/server/ephemeral/project_prepare.ts` prepares a machine after [enrollment](#tailnet-and-runner-enrollment). The inputs include the executors and an optional base branch. It does these steps:
+
+1. It refuses a machine without a project or host, a machine that is being destroyed, a directory project, and a project without a remote or with a remote that is a path on the server (a plain path or `file://`). These cannot give a new clone.
+2. It sets the location of the project on the host to `setting_up`. A launch needs a `ready` location, so no launch can start.
+3. It installs the [tools](#tools) and supplies the [credentials](#agent-credentials).
+4. It examines the location of the host. A directory with a different repository is an error, and tim does not change it. Without a path or a directory, the runner clones the repository.
+5. It runs the hidden command `tim runner prepare-project` on the machine:
+   1. It updates the main checkout to the trunk of origin. Launches read the project config there.
+   2. It selects the base: the given branch, or the trunk of origin. The branch must be on origin. There is no fallback to trunk.
+   3. It selects and updates an auto workspace, the same as `--trunk` does, and runs the workspace setup commands there. The next session selects the same unlocked workspace. The command then releases the lock.
+   4. It reads `managedMachineSetupScript` from the config of that workspace, and runs the script if necessary.
+6. It sets the location to `ready` and records the script path and content hash. After a failure, the location is `failed` with the error, and it keeps its path, so that a retry uses the same checkout.
+
+Calls for the same machine share one run, also when their inputs differ: a call during a run gets the result of that run, and its own executors and base branch have no effect. The error of the last failure is also on the machine record. A success clears it. The function does not set the phase `online`.
+
+**The setup script.** The path is relative to the repository root. After all symbolic links are resolved, it must be a regular file inside the workspace. A configured script that does not exist is an error. The script runs when its path or content differs from the last successful run, or when that run was in a different workspace (the file `~/.local/state/tim-runner/prepared-workspace` on the machine has its path). An executable file runs directly, and another file runs with `bash`. It runs in the root of the workspace, without stdin, with the variables of `environment` and `GIT_TERMINAL_PROMPT=0`, and without the agent credentials. Its output goes to `~/.local/state/tim-runner/setup-script.log` on the machine. An error contains only the end of this log, without the known secret values. Values with fewer than 6 characters are not removed. The log file itself is not changed. Do not print secrets in the script.
+
+The record of the last run is removed when tim cloned a new checkout, when the script failed, when no script is configured, and when the command gave no result (for example after a timeout). Thus a script that did not complete runs again. A failure before the script starts keeps the record.
+
+**Limits:**
+
+- The provider stops a command after 10 minutes. This limit is for the whole command of step 5, including the workspace setup commands and the script. Keep them shorter.
+- A project that uses jj on the server (its primary workspace there has `.jj`) gets a colocated jj repository in the main checkout and in the prepared workspace. When a session needs one more workspace, it follows `workspaceCreation.cloneMethod` of the project; a plain `git` clone does not use jj.
+- If the machine loses the answer of a clone that succeeded, the location has no path, and the next clone uses a new directory.
+
+**Git identity.** A new machine has no name and email address for commits. Supply them with `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` (and `JJ_USER` and `JJ_EMAIL` for jj) in `environment`, or copy a Git config file with `files`:
+
+```yaml
+managedMachines:
+  files:
+    - source: /home/me/.config/tim/managed-gitconfig
+      target: ~/.config/git/config
+```
+
+**Not verified.** The tests use real Git, jj, and `tim runner` processes, but fake installers, releases, `claude`, `codex`, and a fake provider. Thus these are not verified: the official installers and releases on a Sprites 2 machine, `apt-get` and root commands there, the default user of the machine, and the logins with real Claude and OpenAI credentials.
 
 ## Configure the runner
 
@@ -1352,6 +1453,7 @@ sudo loginctl enable-linger "$USER"
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`
+- Preparation of managed machines: `project_prepare.ts` (`prepareManagedMachine()`, the entry point), `tool_install.ts`, and `agent_credentials.ts` in `src/lib/server/ephemeral/` (server); `src/tim/runner/project_prepare.ts` (checkout, workspace, and setup script) and `src/tim/runner/managed_session_env.ts` (variables and permissions of sessions) (machine)
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`

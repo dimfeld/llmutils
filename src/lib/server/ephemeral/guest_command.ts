@@ -1,22 +1,12 @@
+import { redactSecrets } from '../../../common/redact_secrets.js';
 import type { SpritesAdapter } from './sprites_adapter.js';
 import type { SpriteCommand, SpriteCommandResult } from './sprites_client.js';
 
 const STDERR_EXCERPT_LENGTH = 500;
-const SECRET_PATTERNS = [/tskey-[A-Za-z0-9_-]+/g, /timh_[A-Za-z0-9_-]+/g];
+
+export { redactSecrets };
 
 export type GuestMachine = Pick<SpritesAdapter, 'runCommand'>;
-
-/** Removes the known secrets, and anything that looks like an auth key or a host token. */
-export function redactSecrets(text: string, secrets: readonly string[] = []): string {
-  let result = text;
-  for (const secret of secrets) {
-    if (secret) result = result.replaceAll(secret, '[redacted]');
-  }
-  for (const pattern of SECRET_PATTERNS) {
-    result = result.replace(pattern, '[redacted]');
-  }
-  return result;
-}
 
 /** The end of the error output of a command, without secrets. */
 export function stderrExcerpt(

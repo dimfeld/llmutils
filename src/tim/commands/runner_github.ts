@@ -18,7 +18,7 @@ import { ghLauncherPath } from '../runner/managed_github.js';
 import { createRunnerServerApi } from '../runner/server_api.js';
 import type { GithubTokenResponse } from '../runner/server_api_schema.js';
 
-async function requireManagedRunner(): Promise<CompleteRunnerConfig> {
+export async function requireManagedRunner(): Promise<CompleteRunnerConfig> {
   const runner = await loadMachineRunnerConfig();
   if (!runner?.managed) {
     throw new Error(
