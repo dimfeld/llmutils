@@ -202,7 +202,6 @@ describe('shepherd page', () => {
     }).unmount;
 
     await expect.element(page.getByText('Your other open PRs (41)')).toBeVisible();
-    await page.getByText('Your other open PRs (41)').click();
     await page.getByRole('button', { name: 'Add PR #2 to the shepherd list' }).click();
 
     await expect.poll(() => mocks.setPrShepherded.mock.calls.length).toBe(1);
@@ -224,7 +223,6 @@ describe('shepherd page', () => {
       } as never,
     }).unmount;
 
-    await page.getByText('Your other open PRs (1)').click();
     for (const prNumber of [1, 2]) {
       await expect
         .element(page.getByRole('link', { name: `View PR #${prNumber} in GitHub` }))
@@ -282,7 +280,6 @@ describe('shepherd page', () => {
       } as never,
     }).unmount;
 
-    await page.getByText('Your other open PRs (3)').click();
     await page.getByRole('button', { name: 'Add PR #2 to the shepherd list' }).click();
 
     await expect.poll(() => mocks.setPrShepherded.mock.calls.length).toBe(1);
@@ -323,7 +320,6 @@ describe('shepherd page', () => {
     expect(watchButton(3).element().className).not.toContain('border-amber-200');
 
     // A PR that is not in a watched stack keeps the normal style.
-    await page.getByText('Your other open PRs (1)').click();
     expect(watchButton(4).element().className).not.toContain('border-amber-200');
   });
 
@@ -346,7 +342,6 @@ describe('shepherd page', () => {
     expect(readyButton(2).elements()).toHaveLength(0);
 
     // Draft PRs that are not watched have the button too.
-    await page.getByText('Your other open PRs (1)').click();
     await expect.element(readyButton(3)).toBeVisible();
   });
 

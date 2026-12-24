@@ -1,6 +1,6 @@
 # Agent Conversations
 
-The tim web server owns long-lived agent conversations. The first one is the **overseer**, which works outside any project and uses the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The web interface has no controls for it yet.
+The tim web server owns long-lived agent conversations. The first one is the **overseer**, which works outside any project and uses the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The user talks to the overseer on the `/overseer` page of the [web interface](#web-page).
 
 ## Three IDs
 
@@ -15,7 +15,9 @@ The tables are in [database.md](database.md#agent-conversations).
 ## Use the service
 
 - `getOrCreateOverseer()` creates the overseer conversation and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
-- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is not the overseer.
+- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is archived or is not the overseer.
+- `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
+- `startNewConversation(conversationId)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
 
@@ -53,6 +55,37 @@ The service adds one `event` message for each of these:
 - The process ended during a turn. tim does not repeat the work. The next message resumes the thread with only the new text.
 - The process did not start, for example because the resume failed. `native_id` does not change, and no new thread starts.
 
+A failure event also sets `last_error` of the conversation. The next message that is not a failure clears it: a message of the user, a response of the agent, or an event from another session. A message that was not delivered, and a failed turn, are failures. The marker is in the database, so it stays after a server restart. Do not read a failure from the text of an event.
+
+## States
+
+`getStatus()` applies these rules in order.
+
+| Condition                                                           | State                                                                                                                                                  |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A session is connected, and its process is not stuck                | `starting` during the replay or before the agent starts, `waiting` with an open prompt, `working` during a turn, `failed` with `last_error`, or `idle` |
+| A send is in progress, or the first local discovery is not complete | `starting`                                                                                                                                             |
+| A process exists without a usable session                           | `failed` if it is stuck (it did not end when the server stopped it) or `last_error` is set, or else `starting`                                         |
+| No process                                                          | `failed` with `last_error`, or else `asleep`                                                                                                           |
+
+The service emits the SessionManager event `agent-conversation:updated` with `{ conversationId }` when it stores a message, and when the state or the `connectionId` changes. It does not emit for each session message. The event goes to the web clients.
+
+## Start a new conversation
+
+A failed resume does not change `native_id`, so each new message tries the same thread again. The user can instead call `startNewConversation()`, which works only in the `failed` state.
+
+1. The service ends the live process, if there is one. If the process does not end, it gets no more input.
+2. It archives the conversation (`archived_at`). The messages stay, and the conversation is read-only.
+3. It creates a new main conversation with no messages and no provider thread.
+
+The child sessions of the old process move to the first process of the new conversation. If that start fails, they move back. A call for a conversation that is archived already returns the current conversation.
+
+## Web page
+
+`/overseer` shows the current conversation, its state, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error and **Start new conversation**. A list opens archived conversations (`/overseer?conversation=<id>`).
+
+The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` is the view of one conversation. It is not specific to the overseer: it gets its data and operations as properties. The unsent text is kept in the UI state of the browser tab.
+
 ## Limits
 
 - A session keeps a limited history. In a very long turn, old output can be lost before a restarted server reads it.
@@ -60,4 +93,4 @@ The service adds one `event` message for each of these:
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. `agent_conversations.integration.test.ts` uses the real `codex` and its login. Run it with `SLOW_TESTS=true`.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. The remote functions and the page have tests next to their files. `agent_conversations.integration.test.ts` uses the real `codex` and its login. Run it with `SLOW_TESTS=true`.

@@ -5,7 +5,11 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { getAgentConversation, listAgentMessages } from '$tim/db/agent_conversation.js';
+import {
+  getAgentConversation,
+  listAgentMessages,
+  recordAgentConversationNativeId,
+} from '$tim/db/agent_conversation.js';
 import { runMigrations } from '$tim/db/migrations.js';
 
 import { waitUntil } from '../test-utils/runner_connection.js';
@@ -127,6 +131,45 @@ describe.skipIf(!process.env.SLOW_TESTS || !Bun.which('codex', { PATH: REAL_PATH
           ).toEqual(['user', 'agent', 'user', 'agent']);
         } finally {
           await second?.stop();
+        }
+      },
+      TURN_TIMEOUT_MS * 3
+    );
+
+    test(
+      'reports a lost thread and continues in a new conversation',
+      async () => {
+        const server = await startServer(60_000);
+        try {
+          // The conversation of the test before, if it ran, has a different thread.
+          db.run('DELETE FROM agent_conversation');
+          const lost = server.service.getOrCreateOverseer();
+          recordAgentConversationNativeId(db, lost.agent_id, lost.id, crypto.randomUUID());
+          const messagesOf = (conversationId: string) =>
+            listAgentMessages(db, lost.agent_id, conversationId);
+
+          // The start can fail before or after the process connects.
+          await server.service.sendMessage(lost.id, 'Reply with only "ok".').catch(() => {});
+          await waitUntil(
+            () => server.service.getStatus(lost.id).state === 'failed',
+            TURN_TIMEOUT_MS
+          );
+          const history = messagesOf(lost.id);
+          expect(history.map((message) => message.source)).toEqual(['user', 'event']);
+          expect(history[1].content).toContain('The agent did not start');
+
+          const next = await server.service.startNewConversation(lost.id);
+          await server.service.sendMessage(
+            next.id,
+            'Do not use a tool. Reply with only the word "ok".'
+          );
+          await waitUntil(
+            () => messagesOf(next.id).some((message) => message.source === 'agent'),
+            TURN_TIMEOUT_MS
+          );
+          expect(messagesOf(lost.id)).toEqual(history);
+        } finally {
+          await server.stop();
         }
       },
       TURN_TIMEOUT_MS * 3

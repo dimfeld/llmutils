@@ -10,12 +10,15 @@ import {
 } from '../sync/project_delete.js';
 import {
   appendAgentMessage,
+  archiveAgentConversation,
   getAgentConversation,
   getAgentConversationByChatId,
   getOrCreateGlobalAgent,
   getOrCreateMainConversation,
   getOrCreateProjectAgent,
+  listAgentConversations,
   listAgentMessages,
+  listNewestAgentMessages,
   recordAgentConversationNativeId,
   setAgentConversationChat,
   type AgentConversationProvider,
@@ -267,6 +270,64 @@ describe('agent_conversation', () => {
     expect(history(global)).toHaveLength(1);
   });
 
+  test('an archive keeps the history and permits one new main conversation', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const first = conversationFor(agent);
+    append(first, 'kept');
+
+    archiveAgentConversation(db, agent.id, first.id);
+    const second = conversationFor(agent);
+
+    expect(second.id).not.toBe(first.id);
+    expect(conversationFor(agent).id).toBe(second.id);
+    expect(listAgentConversations(db, agent.id).map((row) => row.id)).toEqual([
+      second.id,
+      first.id,
+    ]);
+    expect(getAgentConversation(db, first.id)?.archived_at).not.toBeNull();
+    expect(history(first)).toHaveLength(1);
+    // A second main conversation that is not archived is refused.
+    expect(() =>
+      db.run('UPDATE agent_conversation SET archived_at = NULL WHERE id = ?', [first.id])
+    ).toThrow('UNIQUE');
+  });
+
+  test('a failure message sets the failure marker, and the next message clears it', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const conversation = conversationFor(agent);
+    const lastError = () => getAgentConversation(db, conversation.id)!.last_error;
+
+    appendAgentMessage(db, agent.id, conversation.id, {
+      source: 'event',
+      content: 'It broke',
+      failure: true,
+    });
+    expect(lastError()).toBe('It broke');
+    reopen();
+    expect(lastError()).toBe('It broke');
+
+    append(conversation, 'again');
+    expect(lastError()).toBeNull();
+  });
+
+  test('lists the newest messages in order, and whether older ones exist', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const conversation = conversationFor(agent);
+    for (const content of ['one', 'two', 'three']) append(conversation, content);
+    const newest = (limit: number) => {
+      const { messages, hasEarlier } = listNewestAgentMessages(
+        db,
+        agent.id,
+        conversation.id,
+        limit
+      );
+      return { contents: messages.map((message) => message.content), hasEarlier };
+    };
+
+    expect(newest(2)).toEqual({ contents: ['two', 'three'], hasEarlier: true });
+    expect(newest(3)).toEqual({ contents: ['one', 'two', 'three'], hasEarlier: false });
+  });
+
   test('migrates a version 112 database and keeps its projects', () => {
     // Migration 113 only adds tables, so this is the version 112 shape.
     db.run('DROP TABLE agent_message');
@@ -277,7 +338,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 114 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 115 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

@@ -8,12 +8,14 @@ import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
 import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
 import {
   appendAgentMessage,
+  archiveAgentConversation,
   getAgentConversation,
   getAgentConversationByChatId,
   getLastRecordedSessionSeq,
   getOrCreateGlobalAgent,
   getOrCreateMainConversation,
   hasRecordedAgentOutput,
+  listAgentConversations,
   listAgentMessagesBySourceRef,
   listBoundAgentConversations,
   recordAgentConversationNativeId,
@@ -43,6 +45,8 @@ import {
 import { isProcessAlive } from '$tim/session_server/discovery.js';
 import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 
+import type { AgentConversationState } from '../types/agent_conversation.js';
+
 import type { RunnerHub } from './runner_hub.js';
 import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
 import {
@@ -60,7 +64,8 @@ import {
  *
  * A conversation has a provider thread (`native_id`), and one `tim chat` process at a time
  * (`chat_id`), which connects to the server with a `connectionId`. The process starts when a message
- * arrives, stops after an idle time, and a later process resumes the thread.
+ * arrives, stops after an idle time, and a later process resumes the thread. After a failure, the
+ * user can archive the conversation and start a new one.
  */
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -105,6 +110,12 @@ type ProcessState =
   | { state: 'none' | 'alive' | 'dead' }
   | { state: 'session'; session: Readonly<SessionData> };
 
+export interface AgentConversationStatus {
+  state: AgentConversationState;
+  /** The connection of the live session, or null. */
+  connectionId: string | null;
+}
+
 export class AgentConversationService {
   private readonly lookup: LaunchedChatLookup;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -112,6 +123,11 @@ export class AgentConversationService {
   private readonly deadChats = new Set<string>();
   /** Chats whose process did not end when the server stopped it. They get no more input. */
   private readonly stuckChats = new Set<string>();
+  /** The number of `sendMessage` calls of a conversation that did not settle. */
+  private readonly pendingSends = new Map<string, number>();
+  /** The last status that the clients were told about, to report only changes. */
+  private readonly reportedStatus = new Map<string, string>();
+  private discovered = false;
   private readonly discovery = Promise.withResolvers<void>();
   private unsubscribers: Array<() => void> = [];
   private stopped = false;
@@ -153,6 +169,7 @@ export class AgentConversationService {
 
   /** The first local discovery is complete, so the state of each local process is known. */
   localDiscoveryComplete(): void {
+    this.discovered = true;
     this.discovery.resolve();
     for (const conversation of listBoundAgentConversations(this.deps.db)) {
       this.settleLater(conversation.id);
@@ -178,33 +195,134 @@ export class AgentConversationService {
    * adds an `event` message and throws. Nothing is sent again automatically.
    */
   async sendMessage(conversationId: string, content: string): Promise<void> {
-    const conversation = this.requireConversation(conversationId);
+    const conversation = this.requireOverseerConversation(conversationId);
     if (conversation.provider !== 'codex') {
       throw new Error(`Agent conversations do not support the provider ${conversation.provider}`);
     }
-    if (conversation.agent_id !== getOrCreateGlobalAgent(this.deps.db).id) {
-      throw new Error('Only the overseer conversation can receive messages');
-    }
+    assertNotArchived(conversation);
     const limit = SESSION_TOOL_LIMITS.messageCharacters;
     if (content.trim().length === 0 || content.length > limit) {
       throw new Error(`A message needs text, and at most ${limit} characters`);
     }
-    await this.enqueue(conversationId, () => this.deliver(conversationId, content));
+
+    this.addPendingSends(conversationId, 1);
+    try {
+      await this.enqueue(conversationId, () => this.deliver(conversationId, content));
+    } finally {
+      this.addPendingSends(conversationId, -1);
+    }
+  }
+
+  /**
+   * The state of a conversation and the connection of its live session. It changes nothing, so it can
+   * be called often.
+   */
+  getStatus(conversationId: string): AgentConversationStatus {
+    const conversation = this.requireConversation(conversationId);
+    const chatId = conversation.chat_id;
+    const session = chatId ? this.findSession(chatId) : null;
+    const live = session?.status === 'active' ? session : null;
+    const connectionId = live?.connectionId ?? null;
+    const status = (state: AgentConversationState): AgentConversationStatus => ({
+      state,
+      connectionId,
+    });
+    const failed = conversation.last_error !== null;
+    const stuck = chatId !== null && this.stuckChats.has(chatId);
+
+    if (live && !stuck) {
+      const history = readTurnHistory(live.messages);
+      if (live.isReplaying || !history.agentStarted) return status('starting');
+      if (live.activePrompts.length > 0) return status('waiting');
+      if (history.current || conversation.turn_in_progress) return status('working');
+      return status(failed ? 'failed' : 'idle');
+    }
+
+    // Before the first discovery, the session of a process that runs is not known yet.
+    if (this.pendingSends.has(conversationId) || (chatId && !this.discovered)) {
+      return status('starting');
+    }
+    if (live) return status('failed');
+    if (chatId && this.readProcessState(conversation).state === 'alive') {
+      return status(stuck || failed ? 'failed' : 'starting');
+    }
+    return status(failed ? 'failed' : 'asleep');
+  }
+
+  /**
+   * Archive a failed conversation and create a new one without messages or a provider thread. Returns
+   * the current conversation when this one is archived already.
+   */
+  async startNewConversation(conversationId: string): Promise<AgentConversationRow> {
+    this.requireOverseerConversation(conversationId);
+    return this.enqueue(conversationId, async () => {
+      let conversation = this.requireConversation(conversationId);
+      if (conversation.archived_at) return this.getOrCreateOverseer();
+      if (this.getStatus(conversationId).state !== 'failed') {
+        throw new Error('A new conversation can start only after a failure');
+      }
+
+      const chatId = conversation.chat_id;
+      if (chatId) {
+        const process = this.processState(conversation);
+        if (process.state === 'session') {
+          this.record(conversation, process.session);
+          this.setTurnInProgress(conversation, false);
+          await this.endProcess(chatId, process.session.connectionId);
+        } else if (process.state === 'alive') {
+          // Without a connection, it cannot be asked to end. It gets no more input.
+          this.stuckChats.add(chatId);
+        }
+      }
+
+      conversation = this.requireConversation(conversationId);
+      const next = this.deps.db
+        .transaction((): AgentConversationRow => {
+          this.setTurnInProgress(conversation, false);
+          archiveAgentConversation(this.deps.db, conversation.agent_id, conversation.id);
+          return this.getOrCreateOverseer();
+        })
+        .immediate();
+      this.clearTimer(conversationId);
+      this.notifyStatusChange(next.id);
+      return next;
+    });
   }
 
   /** Run the operations of one conversation one at a time, after the local discovery. */
-  private enqueue(conversationId: string, operation: () => Promise<void>): Promise<void> {
+  private enqueue<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(conversationId) ?? Promise.resolve();
     const result = previous.then(async () => {
       await this.discovery.promise;
       this.assertRunning();
-      await operation();
+      try {
+        return await operation();
+      } finally {
+        this.notifyStatusChange(conversationId);
+      }
     });
     this.queues.set(
       conversationId,
       result.catch(() => {})
     );
     return result;
+  }
+
+  private addPendingSends(conversationId: string, change: 1 | -1): void {
+    const count = (this.pendingSends.get(conversationId) ?? 0) + change;
+    if (count > 0) this.pendingSends.set(conversationId, count);
+    else this.pendingSends.delete(conversationId);
+    this.notifyStatusChange(conversationId);
+  }
+
+  /** Tell the web clients when the state or the connection of a conversation changed. */
+  private notifyStatusChange(conversationId: string): void {
+    if (this.stopped) return;
+    const { state, connectionId } = this.getStatus(conversationId);
+    const status = `${state} ${connectionId}`;
+    if (this.reportedStatus.get(conversationId) === status) return;
+    this.reportedStatus.set(conversationId, status);
+    this.deps.manager.emitAgentConversationUpdated(conversationId);
   }
 
   private assertRunning(): void {
@@ -222,11 +340,20 @@ export class AgentConversationService {
     return conversation;
   }
 
+  private requireOverseerConversation(conversationId: string): AgentConversationRow {
+    const conversation = this.requireConversation(conversationId);
+    if (conversation.agent_id !== getOrCreateGlobalAgent(this.deps.db).id) {
+      throw new Error('Only the overseer conversation can receive messages');
+    }
+    return conversation;
+  }
+
   private async deliver(conversationId: string, content: string): Promise<void> {
     const readyTimeoutMs = this.deps.readyTimeoutMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
     const deadline = Date.now() + readyTimeoutMs;
     for (;;) {
       let conversation = this.requireConversation(conversationId);
+      assertNotArchived(conversation);
       const process = this.processState(conversation);
       if (process.state === 'none' || process.state === 'dead') {
         // Record the end of the earlier process before the new message.
@@ -248,7 +375,7 @@ export class AgentConversationService {
       if (Date.now() >= deadline) {
         const reason = 'The agent process did not become ready for input.';
         this.append(conversation, 'user', content);
-        this.append(conversation, 'event', `The message was not delivered. ${reason}`);
+        this.appendFailure(conversation, `The message was not delivered. ${reason}`);
         throw new Error(reason);
       }
       await this.wait();
@@ -269,7 +396,7 @@ export class AgentConversationService {
     const reason = 'The connection to the agent process failed.';
     setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
     this.setTurnInProgress(conversation, readTurnHistory(session.messages).current !== null);
-    this.append(conversation, 'event', `The message was not delivered. ${reason}`);
+    this.appendFailure(conversation, `The message was not delivered. ${reason}`);
     throw new Error(reason);
   }
 
@@ -278,6 +405,13 @@ export class AgentConversationService {
     const { db, hub } = this.deps;
     const chatId = randomUUID();
     const previousChatId = conversation.chat_id;
+    // The process that started the sessions that still run. A new conversation has none of its own,
+    // so they are with the latest archived conversation that has a process.
+    const childSourceChatId =
+      previousChatId ??
+      listAgentConversations(db, conversation.agent_id).find(
+        (other) => other.archived_at !== null && other.chat_id !== null
+      )?.chat_id;
     makeAgentDirectory(conversation.working_directory);
 
     const message = db
@@ -291,7 +425,7 @@ export class AgentConversationService {
           sessionAccess: 'children',
         });
         // The new process controls the sessions that the agent started before.
-        if (previousChatId) this.moveChildren(previousChatId, chatId);
+        if (childSourceChatId) this.moveChildren(childSourceChatId, chatId);
         this.setTurnInProgress(conversation, true);
         return stored;
       })
@@ -337,10 +471,10 @@ export class AgentConversationService {
     db.transaction(() => {
       setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
       setAgentConversationChat(db, conversation.agent_id, conversation.id, previousChatId);
-      if (previousChatId) this.moveChildren(chatId, previousChatId);
+      if (childSourceChatId) this.moveChildren(chatId, childSourceChatId);
       deleteLaunchedChat(db, chatId);
       this.setTurnInProgress(conversation, false);
-      this.append(conversation, 'event', reason, `${chatId}:exit`);
+      this.appendFailure(conversation, reason, `${chatId}:exit`);
     }).immediate();
     throw new Error(reason);
   }
@@ -355,13 +489,26 @@ export class AgentConversationService {
     conversation: AgentConversationRow,
     source: AgentMessageSource,
     content: string,
-    sourceRef?: string
+    sourceRef?: string,
+    failure = false
   ): AgentMessageRow {
-    return appendAgentMessage(this.deps.db, conversation.agent_id, conversation.id, {
+    const message = appendAgentMessage(this.deps.db, conversation.agent_id, conversation.id, {
       source,
       content,
       sourceRef,
+      failure,
     });
+    this.deps.manager.emitAgentConversationUpdated(conversation.id);
+    return message;
+  }
+
+  /** An event that reports a failure. It sets the failure marker of the conversation. */
+  private appendFailure(
+    conversation: AgentConversationRow,
+    content: string,
+    sourceRef?: string
+  ): void {
+    this.append(conversation, 'event', content, sourceRef, true);
   }
 
   private setTurnInProgress(conversation: AgentConversationRow, inProgress: boolean): void {
@@ -390,7 +537,14 @@ export class AgentConversationService {
     );
   }
 
+  /** As `readProcessState`, and it remembers a dead process. */
   private processState(conversation: AgentConversationRow): ProcessState {
+    const process = this.readProcessState(conversation);
+    if (process.state === 'dead') this.deadChats.add(conversation.chat_id!);
+    return process;
+  }
+
+  private readProcessState(conversation: AgentConversationRow): ProcessState {
     const chatId = conversation.chat_id;
     if (!chatId) return { state: 'none' };
     const session = this.findSession(chatId);
@@ -406,17 +560,20 @@ export class AgentConversationService {
     if (!connectedOnce && Date.now() - Date.parse(conversation.bound_at!) < startLimitMs) {
       return { state: 'alive' };
     }
-    this.deadChats.add(chatId);
     return { state: 'dead' };
   }
 
   private handleSessionEvent(connectionId: string): void {
     const session = this.deps.manager.getStoredSession(connectionId);
     const chatId = session?.sessionInfo.projectChatId;
-    if (!session || !chatId || session.isReplaying) return;
+    if (!session || !chatId) return;
 
     const conversation =
       session.hostId === null ? getAgentConversationByChatId(this.deps.db, chatId) : null;
+    if (session.isReplaying) {
+      if (conversation) this.notifyStatusChange(conversation.id);
+      return;
+    }
     if (!conversation) {
       // A child session changed, so its parent can have a different reason to stay or stop.
       const parentChatId = getLaunchedChat(this.deps.db, chatId)?.parent_chat_id;
@@ -429,6 +586,7 @@ export class AgentConversationService {
     if (session.status !== 'active') this.settleLater(conversation.id);
     // The timer checks the last activity when it fires, so new activity needs no new timer.
     else if (!this.timers.has(conversation.id)) this.schedule(conversation.id);
+    this.notifyStatusChange(conversation.id);
   }
 
   /**
@@ -466,12 +624,7 @@ export class AgentConversationService {
         }
       } else if (structured.type === 'agent_session_end') {
         if (message.triggersNotification && !structured.success) {
-          this.append(
-            conversation,
-            'event',
-            describeFailedTurn(session.messages, message.seq),
-            ref
-          );
+          this.appendFailure(conversation, describeFailedTurn(session.messages, message.seq), ref);
         }
       }
     }
@@ -544,12 +697,11 @@ export class AgentConversationService {
       const ref = `${chatId}:exit`;
       if (listAgentMessagesBySourceRef(this.deps.db, conversation.id, ref).length === 0) {
         const error = findLastError(session.messages) ?? 'The process ended during its start.';
-        this.append(conversation, 'event', `The agent did not start: ${error}`, ref);
+        this.appendFailure(conversation, `The agent did not start: ${error}`, ref);
       }
     } else if (conversation.turn_in_progress) {
-      this.append(
+      this.appendFailure(
         conversation,
-        'event',
         'The last turn was interrupted. tim did not repeat it.',
         `${chatId}:interrupted`
       );
@@ -639,18 +791,23 @@ export class AgentConversationService {
     const chatId = conversation.chat_id!;
     // An idle stop is not an interruption.
     this.setTurnInProgress(conversation, false);
+    if (await this.endProcess(chatId, session.connectionId)) this.clearTimer(conversationId);
+  }
+
+  /** End the process of a chat. Marks it as stuck and returns false when it does not end. */
+  private async endProcess(chatId: string, connectionId: string): Promise<boolean> {
     const { manager } = this.deps;
-    manager.endSession(session.connectionId);
+    manager.endSession(connectionId);
     if (!(await this.waitForExit(chatId))) {
-      manager.forceEndSession(session.connectionId);
+      manager.forceEndSession(connectionId);
       if (!(await this.waitForExit(chatId))) {
         this.stuckChats.add(chatId);
         console.warn(`[agent_conversation] The process of chat ${chatId} did not end`);
-        return;
+        return false;
       }
     }
     this.deadChats.add(chatId);
-    this.clearTimer(conversationId);
+    return true;
   }
 
   /** Wait until the session is offline and its process is gone. */
@@ -661,6 +818,12 @@ export class AgentConversationService {
       await this.wait();
     }
     return true;
+  }
+}
+
+function assertNotArchived(conversation: AgentConversationRow): void {
+  if (conversation.archived_at) {
+    throw new Error('This conversation is archived. Send the message to the current conversation.');
   }
 }
 

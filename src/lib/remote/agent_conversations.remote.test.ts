@@ -1,0 +1,168 @@
+import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { AgentConversationService } from '#lib/server/agent_conversations.js';
+import { setAgentConversationService } from '#lib/server/session_context.js';
+import { SessionManager } from '#lib/server/session_manager.js';
+import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
+import { TestSession } from '#lib/test-utils/test_session.js';
+import {
+  getOrCreateMainConversation,
+  getOrCreateProjectAgent,
+} from '$tim/db/agent_conversation.js';
+import { openDatabase } from '$tim/db/database.js';
+import { getOrCreateProject } from '$tim/db/project.js';
+
+let currentDb: Database;
+
+vi.mock('#lib/server/init.js', () => ({
+  getServerContext: async () => ({ config: {}, db: currentDb }),
+}));
+
+import {
+  getAgentConversationView,
+  sendAgentConversationMessage,
+  startNewAgentConversation,
+} from './agent_conversations.remote.js';
+
+describe('agent conversation remote functions', () => {
+  let tempDir: string;
+  let manager: SessionManager;
+  let service: AgentConversationService;
+  let agent: TestSession;
+  let startError: string | null;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversations-remote-'));
+    vi.stubEnv('XDG_CACHE_HOME', path.join(tempDir, 'cache'));
+    vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
+    currentDb = openDatabase(path.join(tempDir, 'tim.db'));
+    startError = null;
+    manager = new SessionManager(currentDb, { autoPruneIntervalMs: 0 });
+    service = new AgentConversationService({
+      db: currentDb,
+      manager,
+      hub: null,
+      spawn: async (options) => {
+        if (startError) return { success: false, error: startError };
+        const chatId = options.args[options.args.indexOf('--project-chat-id') + 1];
+        agent = new TestSession(manager, `connection-${chatId}`, { chatId });
+        agent.structured({ type: 'user_terminal_input', content: options.args.at(-1)! });
+        agent.structured({ type: 'agent_session_start', executor: 'codex', threadId: 'thread-1' });
+        return { success: true };
+      },
+    });
+    service.start();
+    service.localDiscoveryComplete();
+    setAgentConversationService(service);
+  });
+
+  afterEach(() => {
+    setAgentConversationService(null);
+    service.stop();
+    manager.stop();
+    currentDb.close(false);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  });
+
+  const view = (conversationId?: string, messageLimit = 100) =>
+    invokeQuery(getAgentConversationView, { conversationId, messageLimit });
+  const send = (conversationId: string, content: string) =>
+    invokeCommand(sendAgentConversationMessage, { conversationId, content });
+
+  test('sends a question and shows the reply, without a project', async () => {
+    const empty = await view();
+    expect(empty).toMatchObject({
+      title: 'Overseer',
+      archived: false,
+      state: 'asleep',
+      lastError: null,
+      connectionId: null,
+      messages: [],
+      hasEarlier: false,
+      earlierConversations: [],
+    });
+
+    await send(empty.id, 'What runs now?');
+    agent.endTurn('Nothing runs.');
+
+    const answered = await view();
+    expect(answered.state).toBe('idle');
+    expect(answered.connectionId).toBe(agent.connectionId);
+    expect(answered.messages.map(({ source, content }) => [source, content])).toEqual([
+      ['user', 'What runs now?'],
+      ['agent', 'Nothing runs.'],
+    ]);
+    expect(await view(empty.id, 1)).toMatchObject({
+      messages: [{ content: 'Nothing runs.' }],
+      hasEarlier: true,
+    });
+    expect(Object.keys(answered)).not.toContain('nativeId');
+    expect(currentDb.query('SELECT COUNT(*) AS count FROM project').get()).toEqual({ count: 0 });
+  });
+
+  test('reports a failed start, and keeps the history after a new conversation', async () => {
+    startError = 'no rollout';
+    const { id } = await view();
+
+    await expect(send(id, 'hello')).rejects.toMatchObject({
+      status: 409,
+      body: { message: 'The agent did not start: no rollout' },
+    });
+    expect(await view()).toMatchObject({
+      state: 'failed',
+      lastError: 'The agent did not start: no rollout',
+    });
+
+    const next = await invokeCommand(startNewAgentConversation, { conversationId: id });
+
+    expect(next.conversationId).not.toBe(id);
+    expect(await view()).toMatchObject({
+      id: next.conversationId,
+      messages: [],
+      earlierConversations: [{ id }],
+    });
+    const archived = await view(id);
+    expect(archived.archived).toBe(true);
+    expect(archived.messages).toHaveLength(2);
+    await expect(send(id, 'old')).rejects.toMatchObject({
+      status: 409,
+      body: { message: expect.stringContaining('archived') },
+    });
+  });
+
+  test('refuses a new conversation without a failure', async () => {
+    const { id } = await view();
+
+    await expect(
+      invokeCommand(startNewAgentConversation, { conversationId: id })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('gives no access to unknown or other conversations', async () => {
+    const project = getOrCreateProject(currentDb, 'github.com/acme/app', { origin: 'created' });
+    const other = getOrCreateMainConversation(
+      currentDb,
+      getOrCreateProjectAgent(currentDb, project.uuid).id,
+      { title: 'Project', provider: 'codex', model: null, workingDirectory: tempDir }
+    );
+
+    for (const id of ['unknown', other.id]) {
+      await expect(view(id)).rejects.toMatchObject({ status: 404 });
+      await expect(send(id, 'hello')).rejects.toMatchObject({ status: 404 });
+      await expect(
+        invokeCommand(startNewAgentConversation, { conversationId: id })
+      ).rejects.toMatchObject({ status: 404 });
+    }
+  });
+
+  test('says so when the service is not available', async () => {
+    setAgentConversationService(null);
+
+    await expect(view()).rejects.toMatchObject({ status: 503 });
+  });
+});

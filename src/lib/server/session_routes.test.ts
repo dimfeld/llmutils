@@ -534,9 +534,10 @@ describe('lib/server/session_routes', () => {
     manager.dismissSession('conn-1');
     manager.emitHostUpdated('laptop');
     manager.emitManagedUpdated();
+    manager.emitAgentConversationUpdated('conversation-1');
 
     const receivedEvents = [];
-    for (let index = 0; index < 16; index += 1) {
+    for (let index = 0; index < 17; index += 1) {
       const event = await readSseEvent(reader!, decoder, streamState);
       expect(event).not.toBeNull();
       receivedEvents.push(event!);
@@ -560,6 +561,7 @@ describe('lib/server/session_routes', () => {
       'session:dismissed', // 13: dismiss conn-1
       'host:updated', // 14: host state changed
       'managed:updated', // 15: managed machines or launches changed
+      'agent-conversation:updated', // 16: agent conversation changed
     ]);
 
     expect(receivedEvents[0]).toEqual({
@@ -634,10 +636,14 @@ describe('lib/server/session_routes', () => {
     });
     expect(receivedEvents[14]).toEqual({ event: 'host:updated', data: { hostId: 'laptop' } });
     expect(receivedEvents[15]).toEqual({ event: 'managed:updated', data: {} });
+    expect(receivedEvents[16]).toEqual({
+      event: 'agent-conversation:updated',
+      data: { conversationId: 'conversation-1' },
+    });
 
     abortController.abort();
     expect(await reader!.read()).toEqual({ done: true, value: undefined });
-    expect(unsubscribeSpy).toHaveBeenCalledTimes(15);
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(16);
   });
 
   test('createSessionEventsResponse snapshot hides replayed prompts until replay ends', async () => {

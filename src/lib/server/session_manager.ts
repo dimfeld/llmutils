@@ -213,6 +213,7 @@ export interface SessionManagerEvents {
   'host:updated': { hostId: string };
   /** Managed machines or managed launches changed. */
   'managed:updated': Record<string, never>;
+  'agent-conversation:updated': { conversationId: string };
   /** Only for the server. It is not in `SESSION_EVENT_NAMES`, so web clients do not get it. */
   'session:tool-request': SessionToolRequestEvent;
 }
@@ -260,6 +261,7 @@ const SESSION_EVENT_NAMES: SessionEventName[] = [
   'rate-limit:updated',
   'host:updated',
   'managed:updated',
+  'agent-conversation:updated',
 ];
 
 const NOTIFICATION_SEQ = 0;
@@ -1469,6 +1471,11 @@ export class SessionManager {
   /** Tell the web clients that managed machines or managed launches changed. */
   emitManagedUpdated(): void {
     this.emit('managed:updated', {});
+  }
+
+  /** Tell the web clients that the messages or the state of an agent conversation changed. */
+  emitAgentConversationUpdated(conversationId: string): void {
+    this.emit('agent-conversation:updated', { conversationId });
   }
 
   /** Tell the web clients that the agent finished a Boardflow inbox preparation. */
