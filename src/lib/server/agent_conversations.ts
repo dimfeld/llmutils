@@ -9,17 +9,19 @@ import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
 import {
   appendAgentMessage,
   archiveAgentConversation,
+  createTaskConversation,
   getAgentConversation,
   getAgentConversationByChatId,
   getLastRecordedSessionSeq,
   getOrCreateGlobalAgent,
   getOrCreateMainConversation,
+  getReplacementAgentConversation,
   hasRecordedAgentOutput,
-  listAgentConversations,
   listAgentMessagesBySourceRef,
   listBoundAgentConversations,
   recordAgentConversationNativeId,
   setAgentConversationChat,
+  setAgentConversationTitle,
   setAgentConversationTurnInProgress,
   setAgentMessageSourceRef,
   type AgentConversationRow,
@@ -66,6 +68,9 @@ import {
  * (`chat_id`), which connects to the server with a `connectionId`. The process starts when a message
  * arrives, stops after an idle time, and a later process resumes the thread. After a failure, the
  * user can archive the conversation and start a new one.
+ *
+ * An agent has a main conversation and task conversations. Each one has its own thread, process,
+ * queue, and idle time. They share the working directory of the agent.
  */
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -74,6 +79,9 @@ const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const DEFAULT_RECHECK_MS = 5_000;
 const DEFAULT_POLL_MS = 100;
 const ERROR_TEXT_LIMIT = 2_000;
+/** The title of a task conversation until its first message. */
+const NEW_TASK_TITLE = 'New task';
+const TASK_TITLE_LENGTH = 60;
 
 /** A child session in one of these states keeps the process of its parent. */
 const WORKING_CHILD_STATES: ReadonlySet<string> = new Set(['starting', 'working', 'needs_input']);
@@ -176,8 +184,12 @@ export class AgentConversationService {
     }
   }
 
-  /** The conversation of the overseer. It is created on the first call. No process starts. */
+  /** The main conversation of the overseer. It is created on the first call. No process starts. */
   getOrCreateOverseer(): AgentConversationRow {
+    return this.getOrCreateMain();
+  }
+
+  private getOrCreateMain(replacesId?: string): AgentConversationRow {
     const { db } = this.deps;
     const workingDirectory = path.join(getTimDataDir(), 'agents', 'overseer');
     makeAgentDirectory(workingDirectory);
@@ -186,7 +198,21 @@ export class AgentConversationService {
       provider: 'codex',
       model: null,
       workingDirectory,
+      replacesId,
     });
+  }
+
+  /** A new task conversation of the overseer. No process starts. */
+  createOverseerTask(): AgentConversationRow {
+    const main = this.getOrCreateOverseer();
+    const task = createTaskConversation(this.deps.db, main.agent_id, {
+      title: NEW_TASK_TITLE,
+      provider: main.provider,
+      model: main.model,
+      workingDirectory: main.working_directory,
+    });
+    this.deps.manager.emitAgentConversationUpdated(task.id);
+    return task;
   }
 
   /**
@@ -250,14 +276,15 @@ export class AgentConversationService {
   }
 
   /**
-   * Archive a failed conversation and create a new one without messages or a provider thread. Returns
-   * the current conversation when this one is archived already.
+   * Archive a failed conversation and create a new one of the same kind, without messages or a
+   * provider thread. For a conversation that is archived already, returns the current main
+   * conversation, or the task that replaced it.
    */
   async startNewConversation(conversationId: string): Promise<AgentConversationRow> {
     this.requireOverseerConversation(conversationId);
     return this.enqueue(conversationId, async () => {
       let conversation = this.requireConversation(conversationId);
-      if (conversation.archived_at) return this.getOrCreateOverseer();
+      if (conversation.archived_at) return this.currentConversation(conversation);
       if (this.getStatus(conversationId).state !== 'failed') {
         throw new Error('A new conversation can start only after a failure');
       }
@@ -280,13 +307,32 @@ export class AgentConversationService {
         .transaction((): AgentConversationRow => {
           this.setTurnInProgress(conversation, false);
           archiveAgentConversation(this.deps.db, conversation.agent_id, conversation.id);
-          return this.getOrCreateOverseer();
+          if (conversation.kind === 'main') return this.getOrCreateMain(conversation.id);
+          return createTaskConversation(this.deps.db, conversation.agent_id, {
+            title: conversation.title,
+            provider: conversation.provider,
+            model: conversation.model,
+            workingDirectory: conversation.working_directory,
+            replacesId: conversation.id,
+          });
         })
         .immediate();
       this.clearTimer(conversationId);
       this.notifyStatusChange(next.id);
       return next;
     });
+  }
+
+  /** The conversation that the user continues instead of an archived one. */
+  private currentConversation(archived: AgentConversationRow): AgentConversationRow {
+    if (archived.kind === 'main') return this.getOrCreateOverseer();
+    let conversation = archived;
+    while (conversation.archived_at) {
+      const next = getReplacementAgentConversation(this.deps.db, conversation.id);
+      if (!next) throw new Error(`No conversation replaced ${conversation.id}`);
+      conversation = next;
+    }
+    return conversation;
   }
 
   /** Run the operations of one conversation one at a time, after the local discovery. */
@@ -343,7 +389,7 @@ export class AgentConversationService {
   private requireOverseerConversation(conversationId: string): AgentConversationRow {
     const conversation = this.requireConversation(conversationId);
     if (conversation.agent_id !== getOrCreateGlobalAgent(this.deps.db).id) {
-      throw new Error('Only the overseer conversation can receive messages');
+      throw new Error('Only conversations of the overseer can receive messages');
     }
     return conversation;
   }
@@ -351,6 +397,7 @@ export class AgentConversationService {
   private async deliver(conversationId: string, content: string): Promise<void> {
     const readyTimeoutMs = this.deps.readyTimeoutMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
     const deadline = Date.now() + readyTimeoutMs;
+    this.nameTask(this.requireConversation(conversationId), content);
     for (;;) {
       let conversation = this.requireConversation(conversationId);
       assertNotArchived(conversation);
@@ -382,6 +429,18 @@ export class AgentConversationService {
     }
   }
 
+  /** Before the process starts, so that the session and its records have the title. */
+  private nameTask(conversation: AgentConversationRow, content: string): void {
+    if (conversation.kind !== 'task' || conversation.title !== NEW_TASK_TITLE) return;
+    if (conversation.archived_at) return;
+    setAgentConversationTitle(
+      this.deps.db,
+      conversation.agent_id,
+      conversation.id,
+      taskTitle(content)
+    );
+  }
+
   private sendToSession(
     conversation: AgentConversationRow,
     session: Readonly<SessionData>,
@@ -405,13 +464,13 @@ export class AgentConversationService {
     const { db, hub } = this.deps;
     const chatId = randomUUID();
     const previousChatId = conversation.chat_id;
-    // The process that started the sessions that still run. A new conversation has none of its own,
-    // so they are with the latest archived conversation that has a process.
-    const childSourceChatId =
-      previousChatId ??
-      listAgentConversations(db, conversation.agent_id).find(
-        (other) => other.archived_at !== null && other.chat_id !== null
-      )?.chat_id;
+    // The process that started the sessions that still run. A replacement has none of its own, so
+    // they are with the nearest conversation that it replaced and that has a process.
+    let childSource = conversation;
+    while (!childSource.chat_id && childSource.replaces_id) {
+      childSource = this.requireConversation(childSource.replaces_id);
+    }
+    const childSourceChatId = childSource.chat_id;
     makeAgentDirectory(conversation.working_directory);
 
     const message = db
@@ -823,8 +882,16 @@ export class AgentConversationService {
 
 function assertNotArchived(conversation: AgentConversationRow): void {
   if (conversation.archived_at) {
-    throw new Error('This conversation is archived. Send the message to the current conversation.');
+    throw new Error('This conversation is archived and is read-only.');
   }
+}
+
+/** The first line with text of the message, cut to a short title. */
+function taskTitle(content: string): string {
+  const line = content.trim().split('\n')[0].trim();
+  const characters = Array.from(line);
+  if (characters.length <= TASK_TITLE_LENGTH) return line;
+  return `${characters.slice(0, TASK_TITLE_LENGTH).join('').trimEnd()}…`;
 }
 
 /** Nested agents and child processes are not part of the conversation. */

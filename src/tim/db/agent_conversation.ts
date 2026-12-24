@@ -28,7 +28,7 @@ export interface AgentIdentityRow {
 export interface AgentConversationRow {
   id: string;
   agent_id: string;
-  /** `task` is reserved. No function creates it. */
+  /** An agent has one `main` conversation that is not archived, and any number of `task` ones. */
   kind: 'main' | 'task';
   title: string;
   provider: AgentConversationProvider;
@@ -45,6 +45,8 @@ export interface AgentConversationRow {
   last_error: string | null;
   /** An archived conversation is read-only history. */
   archived_at: string | null;
+  /** The archived conversation that this one replaced. */
+  replaces_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -60,11 +62,13 @@ export interface AgentMessageRow {
   created_at: string;
 }
 
-export interface MainConversationDefaults {
+export interface ConversationDefaults {
   title: string;
   provider: AgentConversationProvider;
   model: string | null;
   workingDirectory: string;
+  /** The archived conversation of the same agent that the new one replaces. */
+  replacesId?: string;
 }
 
 export interface AppendAgentMessageInput {
@@ -117,7 +121,7 @@ export function getOrCreateProjectAgent(db: Database, projectUuid: string): Agen
 export function getOrCreateMainConversation(
   db: Database,
   agentId: string,
-  defaults: MainConversationDefaults
+  defaults: ConversationDefaults
 ): AgentConversationRow {
   return db
     .transaction((): AgentConversationRow => {
@@ -127,24 +131,82 @@ export function getOrCreateMainConversation(
       );
       const existing = select.get(agentId);
       if (existing) return existing;
-      if (!AGENT_CONVERSATION_PROVIDERS.includes(defaults.provider)) {
-        throw new Error(`Invalid agent conversation provider: ${String(defaults.provider)}`);
-      }
-      db.prepare(
-        `INSERT INTO agent_conversation
-           (id, agent_id, kind, title, provider, model, working_directory)
-         VALUES (?, ?, 'main', ?, ?, ?, ?)`
-      ).run(
-        crypto.randomUUID(),
-        agentId,
-        defaults.title,
-        defaults.provider,
-        defaults.model,
-        defaults.workingDirectory
-      );
+      insertConversation(db, agentId, 'main', defaults);
       return select.get(agentId)!;
     })
     .immediate();
+}
+
+/** A new task conversation beside the main conversation of the agent. */
+export function createTaskConversation(
+  db: Database,
+  agentId: string,
+  defaults: ConversationDefaults
+): AgentConversationRow {
+  return db
+    .transaction((): AgentConversationRow => {
+      if (!db.prepare('SELECT 1 FROM agent_identity WHERE id = ?').get(agentId)) {
+        throw new Error(`Unknown agent: ${agentId}`);
+      }
+      const id = insertConversation(db, agentId, 'task', defaults);
+      return getAgentConversation(db, id)!;
+    })
+    .immediate();
+}
+
+/** Returns the ID of the new row. */
+function insertConversation(
+  db: Database,
+  agentId: string,
+  kind: AgentConversationRow['kind'],
+  defaults: ConversationDefaults
+): string {
+  if (!AGENT_CONVERSATION_PROVIDERS.includes(defaults.provider)) {
+    throw new Error(`Invalid agent conversation provider: ${String(defaults.provider)}`);
+  }
+  if (defaults.replacesId !== undefined) {
+    requireOwnConversation(db, agentId, defaults.replacesId);
+  }
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO agent_conversation
+       (id, agent_id, kind, title, provider, model, working_directory, replaces_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    agentId,
+    kind,
+    defaults.title,
+    defaults.provider,
+    defaults.model,
+    defaults.workingDirectory,
+    defaults.replacesId ?? null
+  );
+  return id;
+}
+
+/** The conversation that replaced this archived one, or null. */
+export function getReplacementAgentConversation(
+  db: Database,
+  conversationId: string
+): AgentConversationRow | null {
+  return db
+    .prepare<AgentConversationRow, [string]>(
+      'SELECT * FROM agent_conversation WHERE replaces_id = ?'
+    )
+    .get(conversationId);
+}
+
+export function setAgentConversationTitle(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  title: string
+): void {
+  requireOwnConversation(db, agentId, conversationId);
+  db.prepare(
+    `UPDATE agent_conversation SET title = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
+  ).run(title, conversationId);
 }
 
 export function getAgentConversation(
@@ -175,7 +237,7 @@ export function listAgentConversations(db: Database, agentId: string): AgentConv
     .all(agentId);
 }
 
-/** Keep the conversation as history. Its agent can then get a new main conversation. */
+/** Keep the conversation as history. An archived main conversation permits a new one. */
 export function archiveAgentConversation(
   db: Database,
   agentId: string,

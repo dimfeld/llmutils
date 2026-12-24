@@ -2,6 +2,14 @@
 
 The tim web server owns long-lived agent conversations. The first one is the **overseer**, which works outside any project and uses the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The user talks to the overseer on the `/overseer` page of the [web interface](#web-page).
 
+## Main and task conversations
+
+An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity and the same working directory. Each one has its own transcript, Codex thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
+
+The ID of the main conversation does not change when tasks are created, used, or archived. To continue a conversation, send a message to its ID. After a server restart, this message resumes the thread of that conversation.
+
+A new task has the title `New task`. The first message gives it a title: the first line with text, cut to 60 characters. The title is set before the process starts. The title of the main conversation does not change.
+
 ## Three IDs
 
 | ID             | What it names                            | Lifetime                                 |
@@ -14,8 +22,9 @@ The tables are in [database.md](database.md#agent-conversations).
 
 ## Use the service
 
-- `getOrCreateOverseer()` creates the overseer conversation and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
-- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is archived or is not the overseer.
+- `getOrCreateOverseer()` creates the main conversation of the overseer and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
+- `createOverseerTask()` creates a task conversation of the overseer, with the provider, model, and directory of the main conversation. It starts no process.
+- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is archived or does not belong to the overseer.
 - `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
 - `startNewConversation(conversationId)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
 
@@ -27,7 +36,7 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--session-tools manager`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads).
 
-Each process gets a `launched_chat` row with the access level `children`. The child sessions of the earlier process move to the new chat ID, so the agent keeps control of them. This includes chats that still wait for a managed machine. A failed start moves them back.
+Each process gets a `launched_chat` row with the access level `children`. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
 One queue for each conversation orders sends, starts, and idle stops. Each operation waits for the first local session discovery. The service does not start a process while the old one can be alive: its session is connected, its session file names a process that runs, or it was started less than two minutes ago and did not connect yet. A send waits for such a process for at most two minutes.
 
@@ -76,15 +85,19 @@ A failed resume does not change `native_id`, so each new message tries the same 
 
 1. The service ends the live process, if there is one. If the process does not end, it gets no more input.
 2. It archives the conversation (`archived_at`). The messages stay, and the conversation is read-only.
-3. It creates a new main conversation with no messages and no provider thread.
+3. It creates a new conversation of the same kind with no messages and no provider thread. A new task has the title, directory, provider, and model of the old one. `replaces_id` of the new conversation names the old one.
 
-The child sessions of the old process move to the first process of the new conversation. If that start fails, they move back. A call for a conversation that is archived already returns the current conversation.
+Other conversations do not change. The child sessions of the old process move to the first process of the new conversation. If that start fails, they move back. If the new conversation is replaced before it has a process, the service follows `replaces_id` to find the children.
+
+A call for a conversation that is archived already returns the current main conversation, or the task that replaced the old task.
 
 ## Web page
 
-`/overseer` shows the current conversation, its state, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error and **Start new conversation**. A list opens archived conversations (`/overseer?conversation=<id>`).
+`/overseer` shows the main conversation, its state, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error and **Start new conversation**.
 
-The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` is the view of one conversation. It is not specific to the overseer: it gets its data and operations as properties. The unsent text is kept in the UI state of the browser tab.
+A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`/overseer?conversation=<id>`), and puts the focus in the message box. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
+
+The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to the overseer: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
 ## Limits
 
@@ -93,4 +106,4 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. The remote functions and the page have tests next to their files. `agent_conversations.integration.test.ts` uses the real `codex` and its login. Run it with `SLOW_TESTS=true`.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. The remote functions, the component, and the page have tests next to their files. `agent_conversations.integration.test.ts` uses the real `codex` and its login. Run it with `SLOW_TESTS=true`.

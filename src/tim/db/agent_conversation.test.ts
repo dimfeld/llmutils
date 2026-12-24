@@ -11,6 +11,8 @@ import {
 import {
   appendAgentMessage,
   archiveAgentConversation,
+  createTaskConversation,
+  getReplacementAgentConversation,
   getAgentConversation,
   getAgentConversationByChatId,
   getOrCreateGlobalAgent,
@@ -25,12 +27,12 @@ import {
   type AgentConversationRow,
   type AgentIdentityRow,
   type AgentMessageSource,
-  type MainConversationDefaults,
+  type ConversationDefaults,
 } from './agent_conversation.js';
 import { openDatabase } from './database.js';
 import { getOrCreateProject, type Project } from './project.js';
 
-const DEFAULTS: MainConversationDefaults = {
+const DEFAULTS: ConversationDefaults = {
   title: 'Main',
   provider: 'codex',
   model: null,
@@ -328,6 +330,43 @@ describe('agent_conversation', () => {
     expect(newest(3)).toEqual({ contents: ['one', 'two', 'three'], hasEarlier: false });
   });
 
+  test('keeps one main ID beside several tasks', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const main = conversationFor(agent);
+    const first = createTaskConversation(db, agent.id, DEFAULTS);
+    const second = createTaskConversation(db, agent.id, DEFAULTS);
+    append(first, 'first task');
+
+    expect([first.kind, second.kind]).toEqual(['task', 'task']);
+    expect(second.id).not.toBe(first.id);
+    expect(conversationFor(agent).id).toBe(main.id);
+    archiveAgentConversation(db, agent.id, first.id);
+    expect(conversationFor(agent).id).toBe(main.id);
+    expect(history(main)).toEqual([]);
+  });
+
+  test('links a replacement to the archived conversation of the same agent', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const main = conversationFor(agent);
+    archiveAgentConversation(db, agent.id, main.id);
+    const next = getOrCreateMainConversation(db, agent.id, { ...DEFAULTS, replacesId: main.id });
+
+    expect(next.replaces_id).toBe(main.id);
+    expect(getReplacementAgentConversation(db, main.id)?.id).toBe(next.id);
+    expect(getReplacementAgentConversation(db, next.id)).toBeNull();
+  });
+
+  test('refuses a task of an unknown agent or with a conversation of another agent', () => {
+    const main = conversationFor(getOrCreateGlobalAgent(db));
+    const other = getOrCreateProjectAgent(db, project.uuid);
+
+    expect(() => createTaskConversation(db, 'unknown', DEFAULTS)).toThrow('Unknown agent: unknown');
+    expect(() =>
+      createTaskConversation(db, other.id, { ...DEFAULTS, replacesId: main.id })
+    ).toThrow('has no conversation');
+    expect(listAgentConversations(db, other.id)).toEqual([]);
+  });
+
   test('migrates a version 112 database and keeps its projects', () => {
     // Migration 113 only adds tables, so this is the version 112 shape.
     db.run('DROP TABLE agent_message');
@@ -338,7 +377,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 115 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 116 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

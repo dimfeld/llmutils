@@ -2919,6 +2919,13 @@ const migrations: Migration[] = [
         WHERE kind = 'main' AND archived_at IS NULL;
     `,
   },
+  {
+    version: 116,
+    // The archived agent conversation that a conversation replaced.
+    up: `
+      ALTER TABLE agent_conversation ADD COLUMN replaces_id TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

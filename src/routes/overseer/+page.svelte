@@ -6,6 +6,7 @@
   import AgentConversation from '#lib/components/AgentConversation.svelte';
   import PromptRenderer from '#lib/components/PromptRenderer.svelte';
   import {
+    createAgentTaskConversation,
     getAgentConversationView,
     sendAgentConversationMessage,
     startNewAgentConversation,
@@ -21,7 +22,7 @@
   const sessionManager = useSessionManager();
   const uiState = useUIState();
 
-  /** An archived conversation that the user opened. Without one, the current conversation shows. */
+  /** The conversation that the user opened. Without one, the main conversation shows. */
   let selectedId = $derived(page.url.searchParams.get('conversation') ?? undefined);
   let messageLimit = $derived.by(() => {
     void selectedId;
@@ -34,6 +35,15 @@
   let view = $derived.by(() => {
     lastView = viewQuery.current ?? lastView;
     return lastView;
+  });
+
+  // The last data can be of the conversation that the user left. It must get no input.
+  let unavailable = $derived.by((): 'loading' | 'failed' | null => {
+    const loaded = selectedId
+      ? view?.id === selectedId
+      : view?.kind === 'main' && view.archived === false;
+    if (loaded) return null;
+    return viewQuery.error ? 'failed' : 'loading';
   });
 
   let activePrompt = $derived.by(() => {
@@ -70,14 +80,28 @@
     }
   }
 
-  async function startNew(conversationId: string): Promise<void> {
-    await startNewAgentConversation({ conversationId });
+  async function startNew(conversationId: string): Promise<string> {
+    const from = page.url.href;
+    const isTask = view?.kind === 'task';
+    const next = await startNewAgentConversation({ conversationId });
+    // Do not move a user who opened another conversation in the meantime.
+    if (page.url.href === from && (isTask || selectedId)) {
+      await openConversation(isTask ? next.conversationId : null);
+    }
     await refresh();
+    return next.conversationId;
   }
 
-  function openConversation(conversationId: string | null): void {
+  async function createTask(): Promise<string> {
+    const from = page.url.href;
+    const { conversationId } = await createAgentTaskConversation();
+    if (page.url.href === from) await openConversation(conversationId);
+    return conversationId;
+  }
+
+  async function openConversation(conversationId: string | null): Promise<void> {
     const query = conversationId ? `?conversation=${encodeURIComponent(conversationId)}` : '';
-    void goto(`/overseer${query}`, { reset: false });
+    await goto(`/overseer${query}`, { reset: false });
   }
 </script>
 
@@ -95,16 +119,22 @@
   {#if viewQuery.error}
     <p role="alert" class="shrink-0 px-4 py-2 text-sm text-red-700 dark:text-red-400">
       The conversation did not load: {extractRemoteErrorMessage(viewQuery.error)}
+      {#if !view && selectedId}
+        <a href="/overseer" class="underline">Open the main conversation</a>
+      {/if}
     </p>
   {/if}
   {#if view}
     <AgentConversation
       conversation={view}
+      selectedId={selectedId ?? null}
+      {unavailable}
       draft={uiState.getSessionState(draftKey(view.id)).messageDraft}
       onDraftChange={(id, messageDraft) => uiState.setSessionState(draftKey(id), { messageDraft })}
       onSend={send}
       onStartNew={startNew}
-      onOpenConversation={openConversation}
+      onCreateTask={createTask}
+      onOpenConversation={(id) => void openConversation(id)}
       onShowEarlier={() => (messageLimit += MESSAGE_PAGE_SIZE)}
       sessionHref={view.connectionId
         ? projectUrl('all', `sessions/${encodeURIComponent(view.connectionId)}`)

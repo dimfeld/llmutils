@@ -774,7 +774,9 @@ The server also needs a [GitHub App](docs/runner.md#github-access) for the repos
 
 ### Overseer agent
 
-The web server can run a long-lived Codex conversation, the overseer, which works outside any project and manages sessions. Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same Codex thread later, also after a server restart. The history stays in the database. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
+The web server can run a long-lived Codex conversation, the overseer, which works outside any project and manages sessions. Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same Codex thread later, also after a server restart. The history stays in the database. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable.
+
+Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, Codex thread, and process, and you can switch between them while the agent works. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
 
 ## Session windows
 
