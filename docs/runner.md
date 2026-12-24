@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines only. It does not create machines yet. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines, and it has an adapter for the provider [Sprites 2](#sprites-2-provider). The server does not use the adapter yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -174,6 +174,65 @@ A repository config or `tim.local.yml` can give the setup script of the project.
 ```yaml
 managedMachineSetupScript: scripts/machine-setup.sh
 ```
+
+### Sprites 2 provider
+
+`src/lib/server/ephemeral/sprites_adapter.ts` operates the Sprites (Fly.io) resources of the machine registry. `createSpritesAdapter()` makes it from the config. The provider details stay in that directory.
+
+**Requirements**
+
+- tim supports only Sprites 2, with the API version `2026-12-01`. The organization must create Sprites 2 machines. If it creates a Sprites 1 machine, tim records its ID and fails with a clear error. You can then only inspect or delete that machine.
+- `providers.sprites.organization` is the slug of the organization. The token must belong to it.
+- The token must have full access, because the keep-awake lease needs it.
+
+**Names and ownership**
+
+The adapter stores the machine in the registry before it calls the provider. The name is `tim-<owner hash>-<random>`, and the resource has two labels: `tim-owner:<hash of the server node ID>` and `tim-machine:<registry ID>`. Its disk is persistent, and its URL needs a token.
+
+Before each operation, the adapter gets the resource again. It compares the name, the organization, the two labels, and the recorded provider ID. A difference causes a `SpritesOwnershipError`, and the adapter does not change the resource. The adapter also refuses a registry row of a different server.
+
+A 404 answer alone does not show that a machine is absent, because a token of a different organization gets the same answer. The adapter also lists the resources, and it accepts the absence only if the list is from the configured organization.
+
+**States**
+
+| Provider status         | State      | What stays                  |
+| ----------------------- | ---------- | --------------------------- |
+| `running`               | `running`  | All                         |
+| `suspended`             | `asleep`   | The files and the processes |
+| `warm`, `cold`          | `asleep`   | The files only              |
+| `deleting`              | `deleting` | Nothing                     |
+| `error`, or a new value | `error`    | Not known                   |
+| Confirmed not to exist  | `absent`   | Nothing                     |
+
+**Sleep and wake**
+
+- `sleepMachine` releases the lease, suspends the machine, and waits until the status shows the sleep. The provider cannot always save the memory. Then the files stay, but the processes stop.
+- `wakeMachine` starts the machine and tells what happened to the processes: `resumed`, `stopped`, `already_running`, or `unknown`. After `unknown`, inspect the runner before you start another one.
+- A command, an upload, or a lease request starts a sleeping machine implicitly at the provider. That hides whether the processes survived, so the adapter refuses these operations until you wake the machine.
+
+**Lease**
+
+The provider suspends an idle machine after a short time (30 seconds by default). Do not rely on the outbound connection of the runner to keep the machine awake. `holdAwake` keeps the machine awake for 15 minutes by default and 1 hour at most. Call it immediately after a wake, and call it again before the lease ends. `releaseLease` does not stop the machine. The machine sleeps after the idle time of the provider. The adapter does not use `idleMinutes`; the caller must apply it.
+
+**Commands and files**
+
+`runCommand` and `uploadFile` use the provider API, so the machine needs no public endpoint. Use them only to manage the machine. All tim work uses the runner protocol.
+
+- A non-zero exit code is a result, and not an error. Also examine `truncated`, because the provider removes output above its limit.
+- The provider stops a command after 30 seconds by default. Set `timeoutMs` for a longer command (10 minutes at most).
+- An upload needs an absolute path. It replaces the target only after all bytes arrive, so a lost connection does not leave a partial file at the target.
+
+**Uncertain creation**
+
+If the answer to a creation is lost, the adapter looks for the resource by its name and uses it if it is ours. If the call still fails, call `createMachine` again. It finds the first resource, or it creates one with the same name, so there is never a second machine. If a recorded resource no longer exists, `createMachine` fails and does not make an empty replacement.
+
+**Deletion**
+
+`deleteMachine` deletes the resource and its files, and then confirms the result: `absent` or `deleting`. A resource that is already absent is a success. An authentication failure or a wrong organization is an error, and never an absence. The function does not check for undelivered work and does not change the phase of the machine. The caller must do that.
+
+**Errors and secrets**
+
+The message of a `SpritesApiError` has only our own text, the HTTP status, and the provider code, so you can store it in `last_error`. Its `kind` is `authentication`, `uncertain` (the provider possibly did the operation), or `other`. Give secrets to a command in `env`, and never in `argv`. The client never repeats a request.
 
 ## Configure the runner
 
@@ -1104,6 +1163,7 @@ sudo loginctl enable-linger "$USER"
 - Commands: `src/tim/commands/runner.ts`, `src/tim/commands/host.ts`
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
+- Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`
