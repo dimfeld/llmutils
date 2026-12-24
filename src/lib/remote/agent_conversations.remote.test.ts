@@ -23,6 +23,7 @@ vi.mock('#lib/server/init.js', () => ({
 }));
 
 import {
+  createAgentTaskConversation,
   getAgentConversationView,
   sendAgentConversationMessage,
   startNewAgentConversation,
@@ -103,6 +104,32 @@ describe('agent conversation remote functions', () => {
     });
     expect(Object.keys(answered)).not.toContain('nativeId');
     expect(currentDb.query('SELECT COUNT(*) AS count FROM project').get()).toEqual({ count: 0 });
+  });
+
+  test('creates, lists, and reopens task conversations', async () => {
+    const main = await view();
+    const first = await invokeCommand(createAgentTaskConversation);
+    const second = await invokeCommand(createAgentTaskConversation);
+    await send(first.conversationId, 'Check the release');
+    agent.endTurn('It is ready.');
+
+    const task = await view(first.conversationId);
+    expect(task).toMatchObject({
+      kind: 'task',
+      title: 'Check the release',
+      agentName: 'Overseer',
+      messages: [{ content: 'Check the release' }, { content: 'It is ready.' }],
+    });
+    expect(task.tasks.map(({ id, title }) => [id, title])).toEqual([
+      [second.conversationId, 'New task'],
+      [first.conversationId, 'Check the release'],
+    ]);
+    expect(await view()).toMatchObject({
+      id: main.id,
+      kind: 'main',
+      messages: [],
+      earlierConversations: [],
+    });
   });
 
   test('reports a failed start, and keeps the history after a new conversation', async () => {

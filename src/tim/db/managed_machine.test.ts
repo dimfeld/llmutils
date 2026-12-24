@@ -534,7 +534,7 @@ describe('managed machine registry in a database file', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 115 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 116 });
     expect(getHost(db, 'laptop')).toEqual(before);
     expect(addMachine().phase).toBe('creating');
   });

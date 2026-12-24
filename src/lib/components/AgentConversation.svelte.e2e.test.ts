@@ -10,13 +10,16 @@ import '../../routes/layout.css';
 function conversation(overrides: Partial<AgentConversationView> = {}): AgentConversationView {
   return {
     id: 'conversation-1',
+    kind: 'main',
     title: 'Overseer',
+    agentName: 'Overseer',
     archived: false,
     state: 'idle',
     lastError: null,
     connectionId: null,
     messages: [],
     hasEarlier: false,
+    tasks: [],
     earlierConversations: [],
     ...overrides,
   };
@@ -33,7 +36,8 @@ function message(
 const callbacks = {
   onDraftChange: vi.fn(),
   onSend: vi.fn(async (): Promise<void> => {}),
-  onStartNew: vi.fn(async (): Promise<void> => {}),
+  onStartNew: vi.fn(async (): Promise<string> => 'conversation-2'),
+  onCreateTask: vi.fn(async (): Promise<string> => 'task-new'),
   onOpenConversation: vi.fn(),
   onShowEarlier: vi.fn(),
 };
@@ -41,6 +45,12 @@ const callbacks = {
 const textbox = page.getByRole('textbox', { name: 'Message to Overseer' });
 const sendButton = page.getByRole('button', { name: 'Send' });
 const newButton = page.getByRole('button', { name: 'Start new conversation' });
+const createButton = page.getByRole('button', { name: 'New conversation', exact: true });
+const selector = page.getByRole('combobox', { name: 'Conversation' });
+
+const tasks = [{ id: 'task-1', title: 'Check the release', createdAt: '2026-01-01T00:00:00.000Z' }];
+const task = (overrides: Partial<AgentConversationView> = {}): AgentConversationView =>
+  conversation({ id: 'task-1', kind: 'task', title: 'Check the release', tasks, ...overrides });
 
 function show(view: AgentConversationView, sessionHref: string | null = null) {
   return render(AgentConversation, {
@@ -160,6 +170,7 @@ describe('AgentConversation', () => {
     const screen = show(failed);
     callbacks.onStartNew.mockImplementationOnce(async () => {
       await screen.rerender({ conversation: conversation({ id: 'conversation-2' }) });
+      return 'conversation-2';
     });
 
     await expect.element(page.getByRole('alert')).toHaveTextContent('no rollout');
@@ -186,6 +197,8 @@ describe('AgentConversation', () => {
     const earlierConversations = [
       {
         id: 'old',
+        kind: 'main' as const,
+        title: 'Overseer',
         createdAt: '2026-01-01T00:00:00.000Z',
         archivedAt: '2026-01-02T00:00:00.000Z',
       },
@@ -198,10 +211,106 @@ describe('AgentConversation', () => {
       conversation: conversation({ id: 'old', archived: true, earlierConversations }),
     });
     await expect.element(textbox).not.toBeInTheDocument();
-    await page.getByRole('button', { name: 'Return to the current conversation' }).click();
+    await page.getByRole('button', { name: 'Return to the main conversation' }).click();
 
     expect(callbacks.onOpenConversation).toHaveBeenLastCalledWith(null);
   });
+
+  test('lists the main conversation and the tasks, and names the agent in a task', async () => {
+    show(task({ messages: [message(1, 'agent', 'a reply')] }));
+
+    await expect.element(selector).toHaveValue('task-1');
+    await expect.element(page.getByRole('listitem')).toHaveTextContent('Overseer');
+    await expect.element(textbox).toBeVisible();
+    await selector.selectOptions('Main conversation');
+
+    expect(callbacks.onOpenConversation).toHaveBeenLastCalledWith(null);
+  });
+
+  test('creates one task on a double click, and focuses its empty message box', async () => {
+    const created = Promise.withResolvers<string>();
+    callbacks.onCreateTask.mockReturnValueOnce(created.promise);
+    const screen = show(conversation());
+
+    await createButton.click();
+    await expect.element(createButton).toBeDisabled();
+    await createButton.click({ force: true });
+    expect(callbacks.onCreateTask).toHaveBeenCalledOnce();
+
+    // The page opens the task before its data is there.
+    await screen.rerender({ selectedId: 'task-new', unavailable: 'loading' });
+    created.resolve('task-new');
+    await expect.element(textbox).not.toBeInTheDocument();
+    await screen.rerender({
+      conversation: task({ id: 'task-new', title: 'New task' }),
+      unavailable: null,
+    });
+
+    await expect.element(page.getByText('No messages yet', { exact: false })).toBeVisible();
+    await expect.element(textbox).toHaveFocus();
+  });
+
+  test('shows the error when a task is not created', async () => {
+    callbacks.onCreateTask.mockRejectedValueOnce(new Error('Not now'));
+    show(conversation());
+
+    await createButton.click();
+
+    await expect
+      .element(page.getByText('A new conversation was not created: Not now'))
+      .toBeVisible();
+    await expect.element(createButton).toBeEnabled();
+  });
+
+  test.each(['success', 'failure'])(
+    'keeps a pending send with its own conversation until its %s',
+    async (outcome) => {
+      const sent = Promise.withResolvers<void>();
+      callbacks.onSend.mockReturnValueOnce(sent.promise);
+      const screen = show(conversation({ tasks }));
+      await textbox.fill('for main');
+      await sendButton.click();
+
+      await screen.rerender({ conversation: task(), selectedId: 'task-1', draft: '' });
+      await textbox.fill('for the task');
+      await expect.element(sendButton).toBeEnabled();
+      await screen.rerender({
+        conversation: conversation({ tasks }),
+        selectedId: null,
+        draft: 'for main',
+      });
+      // The text cannot go a second time.
+      await expect.element(sendButton).toBeDisabled();
+      await screen.rerender({
+        conversation: task(),
+        selectedId: 'task-1',
+        draft: 'for the task',
+      });
+
+      if (outcome === 'success') sent.resolve();
+      else sent.reject(new Error('The connection failed.'));
+
+      if (outcome === 'success') {
+        await vi.waitFor(() =>
+          expect(callbacks.onDraftChange).toHaveBeenLastCalledWith('conversation-1', '')
+        );
+      }
+      await expect.element(textbox).toHaveValue('for the task');
+      await expect.element(sendButton).toBeEnabled();
+      await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+
+      await screen.rerender({
+        conversation: conversation({ tasks }),
+        selectedId: null,
+        draft: outcome === 'success' ? '' : 'for main',
+      });
+      if (outcome === 'success') await expect.element(textbox).toHaveValue('');
+      else {
+        await expect.element(page.getByRole('alert')).toHaveTextContent('The connection failed.');
+        await expect.element(textbox).toHaveValue('for main');
+      }
+    }
+  );
 
   test('does not scroll sideways on a narrow screen', async () => {
     await page.viewport(375, 700);

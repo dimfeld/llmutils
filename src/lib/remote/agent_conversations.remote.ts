@@ -18,7 +18,10 @@ import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_to
 
 export interface AgentConversationView {
   id: string;
+  kind: AgentConversationRow['kind'];
   title: string;
+  /** The title of the main conversation, which names the agent. */
+  agentName: string;
   archived: boolean;
   state: AgentConversationState;
   lastError: string | null;
@@ -32,8 +35,16 @@ export interface AgentConversationView {
     createdAt: string;
   }>;
   hasEarlier: boolean;
+  /** The task conversations of the same agent that are not archived, newest first. */
+  tasks: Array<{ id: string; title: string; createdAt: string }>;
   /** The archived conversations of the same agent, newest first. */
-  earlierConversations: Array<{ id: string; createdAt: string; archivedAt: string }>;
+  earlierConversations: Array<{
+    id: string;
+    kind: AgentConversationRow['kind'];
+    title: string;
+    createdAt: string;
+    archivedAt: string;
+  }>;
 }
 
 const MAX_MESSAGE_LIMIT = 10_000;
@@ -65,15 +76,14 @@ async function reportServiceError<T>(operation: () => Promise<T>): Promise<T> {
 
 export const getAgentConversationView = query(
   z.object({
-    /** Without an ID, the current conversation of the overseer. */
+    /** Without an ID, the main conversation of the overseer. */
     conversationId: z.string().min(1).optional(),
     messageLimit: z.number().int().min(1).max(MAX_MESSAGE_LIMIT),
   }),
   async ({ conversationId, messageLimit }): Promise<AgentConversationView> => {
     const service = requireService();
-    const conversation = conversationId
-      ? await requireOverseerConversation(conversationId)
-      : service.getOrCreateOverseer();
+    const main = service.getOrCreateOverseer();
+    const conversation = conversationId ? await requireOverseerConversation(conversationId) : main;
     const { db } = await getServerContext();
     const { state, connectionId } = service.getStatus(conversation.id);
     const { messages, hasEarlier } = listNewestAgentMessages(
@@ -82,9 +92,12 @@ export const getAgentConversationView = query(
       conversation.id,
       messageLimit
     );
+    const all = listAgentConversations(db, conversation.agent_id);
     return {
       id: conversation.id,
+      kind: conversation.kind,
       title: conversation.title,
+      agentName: main.title,
       archived: conversation.archived_at !== null,
       state,
       lastError: conversation.last_error,
@@ -96,12 +109,31 @@ export const getAgentConversationView = query(
         createdAt: message.created_at,
       })),
       hasEarlier,
-      earlierConversations: listAgentConversations(db, conversation.agent_id).flatMap((other) =>
+      tasks: all
+        .filter((other) => other.kind === 'task' && !other.archived_at)
+        .map((task) => ({ id: task.id, title: task.title, createdAt: task.created_at })),
+      earlierConversations: all.flatMap((other) =>
         other.archived_at
-          ? [{ id: other.id, createdAt: other.created_at, archivedAt: other.archived_at }]
+          ? [
+              {
+                id: other.id,
+                kind: other.kind,
+                title: other.title,
+                createdAt: other.created_at,
+                archivedAt: other.archived_at,
+              },
+            ]
           : []
       ),
     };
+  }
+);
+
+export const createAgentTaskConversation = command(
+  async (): Promise<{ conversationId: string }> => {
+    const service = requireService();
+    const task = await reportServiceError(async () => service.createOverseerTask());
+    return { conversationId: task.id };
   }
 );
 

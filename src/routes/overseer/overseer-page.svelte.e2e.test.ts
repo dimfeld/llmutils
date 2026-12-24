@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
@@ -7,12 +8,16 @@ import type { AgentConversationView } from '#lib/remote/agent_conversations.remo
 const listeners = new Set<(eventName: string) => void>();
 const drafts = new Map<string, { messageDraft: string }>();
 
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/overseer') } }));
+vi.mock('$app/state', async () => {
+  const { SvelteURL } = await import('svelte/reactivity');
+  return { page: { url: new SvelteURL('http://localhost/overseer') } };
+});
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   getAgentConversationView: vi.fn(),
   sendAgentConversationMessage: vi.fn(),
   startNewAgentConversation: vi.fn(),
+  createAgentTaskConversation: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
@@ -30,31 +35,78 @@ vi.mock('#lib/stores/ui_state.svelte.js', () => ({
   }),
 }));
 
-import { getAgentConversationView } from '#lib/remote/agent_conversations.remote.js';
+import { goto } from '$app/navigation';
+import { page as appPage } from '$app/state';
+
+import {
+  createAgentTaskConversation,
+  getAgentConversationView,
+  sendAgentConversationMessage,
+  startNewAgentConversation,
+} from '#lib/remote/agent_conversations.remote.js';
 import Page from './+page.svelte';
+
+const tasks = ['task-1', 'task-2'].map((id) => ({
+  id,
+  title: id,
+  createdAt: '2026-01-01T10:00:00.000Z',
+}));
 
 const view: AgentConversationView = {
   id: 'conversation-1',
+  kind: 'main',
   title: 'Overseer',
+  agentName: 'Overseer',
   archived: false,
   state: 'idle',
   lastError: null,
   connectionId: null,
   messages: [{ seq: 1, source: 'user', content: 'history', createdAt: '2026-01-01T10:00:00.000Z' }],
   hasEarlier: false,
+  tasks,
   earlierConversations: [],
 };
+
+function taskView(id: string, content: string): AgentConversationView {
+  return {
+    ...view,
+    id,
+    kind: 'task',
+    title: id,
+    messages: [{ seq: 1, source: 'user', content, createdAt: '2026-01-01T10:00:00.000Z' }],
+  };
+}
+
+/** The data that the server returned, by selected conversation. Without an entry, it loads. */
+const loaded = new SvelteMap<string, AgentConversationView>();
+const textbox = page.getByRole('textbox', { name: 'Message to Overseer' });
+const selector = page.getByRole('combobox', { name: 'Conversation' });
+
+async function open(conversationId: string): Promise<void> {
+  await selector.selectOptions(conversationId);
+}
 
 const refresh = vi.fn(async () => {});
 
 beforeEach(() => {
   vi.clearAllMocks();
   drafts.clear();
-  vi.mocked(getAgentConversationView).mockReturnValue({
-    current: view,
-    error: undefined,
-    refresh,
-  } as never);
+  loaded.clear();
+  loaded.set('', view);
+  appPage.url.href = 'http://localhost/overseer';
+  vi.mocked(goto).mockImplementation(async (to) => {
+    appPage.url.href = new URL(String(to), appPage.url).href;
+  });
+  vi.mocked(getAgentConversationView).mockImplementation(
+    ({ conversationId }) =>
+      ({
+        get current() {
+          return loaded.get(conversationId ?? '');
+        },
+        error: undefined,
+        refresh,
+      }) as never
+  );
 });
 
 test('refreshes after an update and after a reconnect', async () => {
@@ -87,4 +139,90 @@ test('keeps the unsent text over a page change', async () => {
   await expect
     .element(page.getByRole('textbox', { name: 'Message to Overseer' }))
     .toHaveValue('not sent yet');
+});
+
+test('shows no input of the old conversation while the next one loads', async () => {
+  render(Page);
+  await expect.element(page.getByText('history')).toBeVisible();
+
+  await open('task-1');
+
+  await expect.element(page.getByText('Loading the conversation…')).toBeVisible();
+  await expect.element(textbox).not.toBeInTheDocument();
+  await expect.element(page.getByText('history')).not.toBeInTheDocument();
+  await expect.element(selector).toHaveValue('task-1');
+
+  loaded.set('task-1', taskView('task-1', 'task history'));
+  await expect.element(page.getByText('task history')).toBeVisible();
+  await expect.element(textbox).toBeVisible();
+});
+
+test('keeps a late reply in its task and the second task selected', async () => {
+  loaded.set('task-1', taskView('task-1', 'first task'));
+  loaded.set('task-2', taskView('task-2', 'second task'));
+  render(Page);
+  await open('task-1');
+  await open('task-2');
+  await expect.element(page.getByText('second task')).toBeVisible();
+
+  loaded.set('task-1', taskView('task-1', 'late reply'));
+  for (const listener of listeners) listener('agent-conversation:updated');
+
+  await expect.element(page.getByText('second task')).toBeVisible();
+  await expect.element(page.getByText('late reply')).not.toBeInTheDocument();
+  await expect.element(selector).toHaveValue('task-2');
+});
+
+test('keeps the draft of another task when a pending send ends', async () => {
+  const sent = Promise.withResolvers<void>();
+  vi.mocked(sendAgentConversationMessage).mockReturnValue(sent.promise as never);
+  loaded.set('task-1', taskView('task-1', 'first task'));
+  render(Page);
+  await textbox.fill('for main');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  await open('task-1');
+  await textbox.fill('for the task');
+  sent.resolve();
+
+  await vi.waitFor(() =>
+    expect(drafts.get('agent-conversation:conversation-1')).toEqual({ messageDraft: '' })
+  );
+  await expect.element(textbox).toHaveValue('for the task');
+  expect(sendAgentConversationMessage).toHaveBeenCalledExactlyOnceWith({
+    conversationId: 'conversation-1',
+    content: 'for main',
+  });
+});
+
+test.each([false, true])(
+  'opens a new task, unless the user moved in the meantime (%s)',
+  async (moved) => {
+    const created = Promise.withResolvers<{ conversationId: string }>();
+    vi.mocked(createAgentTaskConversation).mockReturnValue(created.promise as never);
+    loaded.set('task-1', taskView('task-1', 'first task'));
+    render(Page);
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    if (moved) await open('task-1');
+
+    created.resolve({ conversationId: 'task-new' });
+
+    await expect
+      .element(page.getByRole('button', { name: 'New conversation', exact: true }))
+      .toBeEnabled();
+    expect(appPage.url.searchParams.get('conversation')).toBe(moved ? 'task-1' : 'task-new');
+  }
+);
+
+test('opens the replacement of a failed task', async () => {
+  vi.mocked(startNewAgentConversation).mockResolvedValue({ conversationId: 'task-3' } as never);
+  loaded.set('task-1', { ...taskView('task-1', 'broken'), state: 'failed' });
+  loaded.set('task-3', taskView('task-3', 'replacement'));
+  render(Page);
+  await open('task-1');
+
+  await page.getByRole('button', { name: 'Start new conversation' }).click();
+
+  await expect.element(page.getByText('replacement')).toBeVisible();
+  expect(appPage.url.searchParams.get('conversation')).toBe('task-3');
 });

@@ -5,9 +5,12 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
+  createTaskConversation,
   getAgentConversation,
   getOrCreateMainConversation,
   getOrCreateGlobalAgent,
+  getOrCreateProjectAgent,
+  listAgentConversations,
   listAgentMessages,
   type AgentConversationRow,
 } from '$tim/db/agent_conversation.js';
@@ -979,5 +982,162 @@ describe('AgentConversationService', () => {
 
     expect(current(conversation).archived_at).toBeNull();
     expect(endRequests(launches[0].agent)).toBe(0);
+  });
+
+  describe('task conversations', () => {
+    const launchOf = (prompt: string): Launch => launches.find((each) => each.prompt === prompt)!;
+    const parentOf = (chatId: string) => getLaunchedChat(db, chatId)?.parent_chat_id;
+
+    /** A task whose first turn is complete. */
+    async function startedTask(question: string): Promise<AgentConversationRow> {
+      const task = service.createOverseerTask();
+      await service.sendMessage(task.id, question);
+      launchOf(question).agent.endTurn(`answer to ${question}`);
+      return task;
+    }
+
+    test('keeps each exchange in its own conversation, also when replies cross', async () => {
+      const main = await startedOverseer();
+      const first = service.createOverseerTask();
+      const second = service.createOverseerTask();
+      expect(launches).toHaveLength(1);
+      expect(first).toMatchObject({
+        kind: 'task',
+        title: 'New task',
+        working_directory: main.working_directory,
+      });
+
+      await Promise.all([
+        service.sendMessage(first.id, 'one'),
+        service.sendMessage(second.id, 'two'),
+      ]);
+      expect([state(first), state(second)]).toEqual(['working', 'working']);
+      launchOf('two').agent.endTurn('second reply');
+      expect([state(first), state(second)]).toEqual(['working', 'idle']);
+      launchOf('one').agent.endTurn('first reply');
+
+      expect(service.getOrCreateOverseer().id).toBe(main.id);
+      expect(messages(main)).toEqual([
+        ['user', 'first question'],
+        ['agent', 'first answer'],
+      ]);
+      expect(messages(first)).toEqual([
+        ['user', 'one'],
+        ['agent', 'first reply'],
+      ]);
+      expect(messages(second)).toEqual([
+        ['user', 'two'],
+        ['agent', 'second reply'],
+      ]);
+      expect(current(first).native_id).not.toBe(current(second).native_id);
+    });
+
+    test('resumes the own thread of a task after a restart', async () => {
+      await startedOverseer();
+      const first = await startedTask('one');
+      await startedTask('two');
+      const threadId = current(first).native_id;
+
+      restartServer();
+      await service.sendMessage(first.id, 'again');
+
+      expect(threadId).not.toBeNull();
+      expect(launchOf('again').resumeThread).toBe(threadId);
+      expect(messages(first).slice(-1)).toEqual([['user', 'again']]);
+    });
+
+    test('stops an idle task and leaves a working one', async () => {
+      changeDeps({ idleTimeoutMs: 40 });
+      const busy = service.createOverseerTask();
+      await service.sendMessage(busy.id, 'long work');
+      const idle = await startedTask('short work');
+
+      await waitUntil(() => state(idle) === 'asleep');
+
+      expect(endRequests(launchOf('short work').agent)).toBe(1);
+      expect(endRequests(launchOf('long work').agent)).toBe(0);
+      expect(state(busy)).toBe('working');
+    });
+
+    test('takes the title from the first message, before the process starts', async () => {
+      const main = await startedOverseer();
+      const task = service.createOverseerTask();
+      const long = `\n  Fix the ${'very '.repeat(20)}slow test  \nMore details`;
+
+      await service.sendMessage(task.id, long);
+
+      const { title } = current(task);
+      expect(title).toMatch(/^Fix the very .*…$/);
+      expect(title.length).toBeLessThanOrEqual(61);
+      expect(argument(launches[1].options.args, '--title')).toBe(title);
+      expect(getLaunchedChat(db, launches[1].chatId)?.title).toBe(title);
+      await service.sendMessage(task.id, 'Another subject');
+      expect(current(task).title).toBe(title);
+      await service.sendMessage(main.id, 'Not a title');
+      expect(current(main).title).toBe('Overseer');
+    });
+
+    test('gives a new task no children of the main or of archived conversations', async () => {
+      const main = await startedOverseer();
+      insertLaunchedChat(db, {
+        chatId: 'child-chat',
+        parentChatId: launches[0].chatId,
+        hostId: null,
+      });
+      launches[0].agent.disconnect();
+      db.run("UPDATE agent_conversation SET archived_at = '2026-01-01' WHERE id = ?", [main.id]);
+
+      await startedTask('one');
+
+      expect(parentOf('child-chat')).toBe(launches[0].chatId);
+    });
+
+    test('replaces a failed task, which keeps its children, and only that task', async () => {
+      const main = await startedOverseer();
+      const other = await startedTask('other');
+      const task = await startedTask('broken');
+      const { agent, chatId } = launchOf('broken');
+      insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: chatId, hostId: null });
+      await service.sendMessage(task.id, 'break');
+      agent.endTurn(undefined, false);
+      const before = [current(main), current(other)];
+      const history = messages(task);
+
+      const next = await service.startNewConversation(task.id);
+
+      expect(next).toMatchObject({
+        kind: 'task',
+        title: 'broken',
+        provider: 'codex',
+        model: null,
+        working_directory: task.working_directory,
+        replaces_id: task.id,
+        native_id: null,
+      });
+      expect(current(task).archived_at).not.toBeNull();
+      expect(messages(task)).toEqual(history);
+      expect([current(main), current(other)]).toEqual(before);
+      expect((await service.startNewConversation(task.id)).id).toBe(next.id);
+      expect(listAgentConversations(db, main.agent_id)).toHaveLength(4);
+
+      await service.sendMessage(next.id, 'fresh');
+
+      expect(launchOf('fresh').resumeThread).toBeUndefined();
+      expect(parentOf('child-chat')).toBe(launchOf('fresh').chatId);
+    });
+
+    test('refuses a task of a project agent', async () => {
+      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+      const task = createTaskConversation(db, getOrCreateProjectAgent(db, project.uuid).id, {
+        title: 'New task',
+        provider: 'codex',
+        model: null,
+        workingDirectory: tempDir,
+      });
+
+      await expect(service.sendMessage(task.id, 'hello')).rejects.toThrow('of the overseer');
+      await expect(service.startNewConversation(task.id)).rejects.toThrow('of the overseer');
+      expect(launches).toHaveLength(0);
+    });
   });
 });

@@ -137,6 +137,58 @@ describe.skipIf(!process.env.SLOW_TESTS || !Bun.which('codex', { PATH: REAL_PATH
     );
 
     test(
+      'keeps tasks apart from the main conversation over a server restart',
+      async () => {
+        db.run('DELETE FROM agent_conversation');
+        let server = await startServer(60_000);
+        try {
+          const main = server.service.getOrCreateOverseer();
+          const first = server.service.createOverseerTask();
+          const second = server.service.createOverseerTask();
+          const historyOf = (conversationId: string) =>
+            listAgentMessages(db, main.agent_id, conversationId);
+          const ask = async (conversationId: string, question: string): Promise<string> => {
+            const count = historyOf(conversationId).length;
+            await server.service.sendMessage(conversationId, question);
+            await waitUntil(
+              () =>
+                historyOf(conversationId).length > count + 1 &&
+                !getAgentConversation(db, conversationId)!.turn_in_progress,
+              TURN_TIMEOUT_MS
+            );
+            return historyOf(conversationId).at(-1)!.content.toLowerCase();
+          };
+          const remember = (word: string): string =>
+            `Remember the word "${word}". Do not use a tool. Reply with only "ok".`;
+
+          await ask(main.id, remember('walrus'));
+          await Promise.all([
+            ask(first.id, remember('pelican')),
+            ask(second.id, remember('giraffe')),
+          ]);
+          await server.stop();
+          server = await startServer(60_000);
+          const answer = await ask(
+            first.id,
+            'Which word did I ask you to remember? Do not use a tool. Reply with only the word.'
+          );
+
+          expect(answer).toContain('pelican');
+          expect(historyOf(main.id)).toHaveLength(2);
+          expect(historyOf(first.id)).toHaveLength(4);
+          expect(historyOf(second.id)).toHaveLength(2);
+          expect(
+            new Set([main, first, second].map(({ id }) => getAgentConversation(db, id)!.native_id))
+              .size
+          ).toBe(3);
+        } finally {
+          await server.stop();
+        }
+      },
+      TURN_TIMEOUT_MS * 4
+    );
+
+    test(
       'reports a lost thread and continues in a new conversation',
       async () => {
         const server = await startServer(60_000);
