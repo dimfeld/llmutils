@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server does not call these functions or start the queue yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -116,7 +116,7 @@ After the machine is destroyed, you can remove the host. The history of the mach
 
 ### Machine phases
 
-A launch that waits for capacity is `queued`. It has no machine. Each machine has one of these phases:
+A launch that waits in the [queue](#launch-queue) is `queued`. It has no machine. Each machine has one of these phases:
 
 | Phase             | Meaning                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------- |
@@ -173,11 +173,11 @@ managedMachines:
 
 A credential reference (for example `token`, `clientSecret`, `oauthToken`, `apiKey`, and each value of `environment`) gives the location of a secret, and never the secret. Use exactly one of `env` (the name of an environment variable) or `file` (an absolute path).
 
-| Setting               | Default | Meaning                                   |
-| --------------------- | ------- | ----------------------------------------- |
-| `idleMinutes`         | 5       | The idle period of a machine, in minutes. |
-| `sleepRetentionHours` | 24      | The time to keep a sleeping machine.      |
-| `maxActiveMachines`   | 3       | The limit of active machines.             |
+| Setting               | Default | Meaning                                                          |
+| --------------------- | ------- | ---------------------------------------------------------------- |
+| `idleMinutes`         | 5       | The idle period of a machine, in minutes.                        |
+| `sleepRetentionHours` | 24      | The time to keep a sleeping machine.                             |
+| `maxActiveMachines`   | 3       | The limit of active machines. See [Launch queue](#launch-queue). |
 
 The settings `agents`, `environment`, and `files` have these rules:
 
@@ -495,6 +495,50 @@ managedMachines:
 ```
 
 **Not verified.** The tests use real Git, jj, and `tim runner` processes, but fake installers, releases, `claude`, `codex`, and a fake provider. Thus these are not verified: the official installers and releases on a Sprites 2 machine, `apt-get` and root commands there, the default user of the machine, and the logins with real Claude and OpenAI credentials.
+
+### Launch queue
+
+`ManagedLaunchQueue` in `src/lib/server/ephemeral/launch_queue.ts` is the queue and dispatcher of the launches of one provider. All state is in the [registry](database.md#managed-machines). The class has no worker yet, so `src/hooks.server.ts` does not create or start it.
+
+`enqueue()` stores the request and returns at once with the request ID, state, place in the queue, machine ID, delivery status, and last error. It does not wait for the machine. A repeated request ID returns the present status. `getStatus()` gives the same data later. Before `start()`, requests are only stored.
+
+**Order and capacity.** Each provider processes its requests in arrival order, within its own `maxActiveMachines`. A machine is active when its phase is not `hibernated` or `destroyed`. A sleeping machine is active only while it has an active launch (it wakes). Thus `needs_attention` and `destroying` machines use a slot, because their resources can still run. A sleeping machine with undelivered work uses no slot.
+
+**Machine selection.** Only the oldest queued request is examined. It gets one of these machines of its project:
+
+1. An `idle` machine. It already uses a slot, so this also works at the limit.
+2. If a slot is free, a `hibernated` machine.
+3. If a slot is free, a new machine.
+
+A machine with an active launch or undelivered work is not reused, and also not a machine that a different tim server created. If the oldest request must wait, all later requests wait, also a request that could use an idle machine.
+
+**Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is `required`, or the plan of the request is not in the project or is cancelled. A refused request becomes `failed` with the reason.
+
+**Cancellation.** `cancel()` accepts only a `queued` request. A cancelled request never starts.
+
+**Dispatch.** A worker does the work on the machine:
+
+1. `prepare()` creates or wakes the machine and prepares it. It starts no agent, and it can be repeated.
+2. The dispatcher sets the machine to `online` and the launch to `unknown`.
+3. `dispatch()` sends the launch.
+
+The launch is `unknown` before the call. Thus after a crash, `assigned` shows that nothing was sent, and `unknown` shows that the launch was possibly sent.
+
+| State       | Meaning                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `queued`    | The request waits. It has no machine.                                                          |
+| `assigned`  | A machine is reserved and in preparation. Nothing was sent.                                    |
+| `running`   | The launch started. The job and session IDs are stored when they are known.                    |
+| `unknown`   | The outcome of the dispatch is not certain. The launch keeps its machine and slot.             |
+| `failed`    | Nothing started: the request was refused, the preparation failed, or the launch did not start. |
+| `completed` | The launch ended. A later part of tim sets this state.                                         |
+| `cancelled` | The request was cancelled in the queue.                                                        |
+
+When a launch that has a machine fails, its delivery status is `not_required`, and its machine becomes `needs_attention` with the error. The machine keeps its slot, because the resource can exist. No automatic cleanup exists yet.
+
+**Recovery.** `start()` and `reconcile()` continue the launches that have no work in progress. An `assigned` launch repeats the eligibility check and the preparation. An `unknown` launch goes only to `inspect()`, and the dispatcher never sends it again. A `running` launch does not change. Call `reconcile()` also after a connection returns.
+
+The queue runs at `start()`, after each new, cancelled, or failed request, and after `setMachinePhase()`. Change the phase of a machine for a release, a sleep, or a deletion with this method, so that a waiting request can start. After `stop()`, the dispatcher claims nothing and sends nothing new.
 
 ## Configure the runner
 
@@ -1450,6 +1494,7 @@ sudo loginctl enable-linger "$USER"
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
+- Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`

@@ -502,6 +502,157 @@ export function listManagedLaunchesForMachine(db: Database, machineId: string): 
     .map(toManagedLaunch);
 }
 
+/** The 1-based place of a launch in the queue of its provider. Null when it is not queued. */
+export function getManagedLaunchQueuePosition(db: Database, requestId: string): number | null {
+  const { position } = db
+    .prepare<{ position: number }, [string]>(
+      `SELECT COUNT(*) AS position
+       FROM managed_launch AS own
+       JOIN managed_launch AS ahead
+         ON ahead.provider = own.provider AND ahead.state = 'queued' AND ahead.id <= own.id
+       WHERE own.request_id = ? AND own.state = 'queued'`
+    )
+    .get(requestId)!;
+  return position || null;
+}
+
+/** The launches of a provider in one state, oldest first. */
+export function listManagedLaunchesByState(
+  db: Database,
+  provider: ManagedMachineProvider,
+  state: ManagedLaunchState
+): ManagedLaunch[] {
+  return db
+    .prepare<RawManagedLaunch, [string, string]>(
+      'SELECT * FROM managed_launch WHERE provider = ? AND state = ? ORDER BY id'
+    )
+    .all(provider, state)
+    .map(toManagedLaunch);
+}
+
+/**
+ * The number of machines that use a slot of the provider limit. These are all machines that are not
+ * `hibernated` or `destroyed`, and each sleeping machine that has an active launch (it wakes).
+ */
+export function countActiveManagedMachines(db: Database, provider: ManagedMachineProvider): number {
+  return db
+    .prepare<{ count: number }, [string]>(
+      `SELECT COUNT(*) AS count FROM managed_machine
+       WHERE provider = ?
+         AND (
+           phase NOT IN ('hibernated', 'destroyed')
+           OR (phase = 'hibernated' AND EXISTS (
+             SELECT 1 FROM managed_launch
+             WHERE managed_launch.machine_id = managed_machine.id AND ${SQL_ACTIVE_LAUNCH}
+           ))
+         )`
+    )
+    .get(provider)!.count;
+}
+
+/**
+ * Removes a queued launch that cannot start. It fails without a machine, which
+ * {@link updateManagedLaunch} does not permit. The reason must be safe to show.
+ */
+export function refuseManagedLaunch(
+  db: Database,
+  requestId: string,
+  reason: string
+): ManagedLaunch {
+  return db
+    .transaction((): ManagedLaunch => {
+      const launch = requireLaunch(db, requestId);
+      if (launch.state !== 'queued') {
+        throw new Error(`Only a queued launch can be refused. ${requestId} is ${launch.state}`);
+      }
+      db.prepare(
+        `UPDATE managed_launch SET state = 'failed', delivery_status = 'not_required',
+           last_error = ?, last_error_at = ${SQL_NOW_ISO_UTC},
+           finished_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
+         WHERE request_id = ?`
+      ).run(reason, requestId);
+      return requireLaunch(db, requestId);
+    })
+    .immediate();
+}
+
+/** The oldest machine of a project in a phase that a new launch can use. */
+function findFreeMachine(
+  db: Database,
+  phase: 'idle' | 'hibernated',
+  filter: { provider: ManagedMachineProvider; projectId: number; ownerId: string }
+): ManagedMachine | null {
+  return db
+    .prepare<ManagedMachine, [string, string, number, string]>(
+      `SELECT * FROM managed_machine
+       WHERE phase = ? AND provider = ? AND project_id = ? AND owner_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM managed_launch
+           WHERE managed_launch.machine_id = managed_machine.id AND ${SQL_BLOCKING_LAUNCH}
+         )
+       ORDER BY created_at, rowid LIMIT 1`
+    )
+    .get(phase, filter.provider, filter.projectId, filter.ownerId);
+}
+
+export interface ClaimManagedLaunchOptions {
+  provider: ManagedMachineProvider;
+  /** Only machines of this server are reused. */
+  ownerId: string;
+  maxActiveMachines: number;
+  /** A safe reason why the launch cannot start, or null. */
+  check: (launch: ManagedLaunch) => string | null;
+  /** Records a new machine of the project in the `creating` phase. */
+  registerMachine: (projectId: number) => ManagedMachine;
+}
+
+export type ClaimManagedLaunchResult =
+  | { kind: 'empty' }
+  /** The head of the queue needs a slot. */
+  | { kind: 'waiting'; launch: ManagedLaunch }
+  | { kind: 'refused'; launch: ManagedLaunch }
+  | { kind: 'assigned'; launch: ManagedLaunch; machine: ManagedMachine };
+
+/**
+ * Takes the oldest queued launch of a provider, and only that one, in one transaction. It refuses
+ * the launch, or assigns a machine of the project: an idle one, else (if the limit permits) a
+ * sleeping one or a new one. A later launch never passes a launch that waits.
+ */
+export function claimNextManagedLaunch(
+  db: Database,
+  options: ClaimManagedLaunchOptions
+): ClaimManagedLaunchResult {
+  const { provider, ownerId } = options;
+  return db
+    .transaction((): ClaimManagedLaunchResult => {
+      const raw = db
+        .prepare<RawManagedLaunch, [string]>(
+          "SELECT * FROM managed_launch WHERE provider = ? AND state = 'queued' ORDER BY id LIMIT 1"
+        )
+        .get(provider);
+      if (!raw) return { kind: 'empty' };
+      const launch = toManagedLaunch(raw);
+      const projectId = launch.project_id;
+      const reason = projectId === null ? 'The project was removed' : options.check(launch);
+      if (projectId === null || reason !== null) {
+        return { kind: 'refused', launch: refuseManagedLaunch(db, launch.request_id, reason!) };
+      }
+
+      const filter = { provider, projectId, ownerId };
+      // An idle machine already uses a slot.
+      let machine = findFreeMachine(db, 'idle', filter);
+      if (!machine) {
+        if (countActiveManagedMachines(db, provider) >= options.maxActiveMachines) {
+          return { kind: 'waiting', launch };
+        }
+        machine = findFreeMachine(db, 'hibernated', filter) ?? options.registerMachine(projectId);
+      }
+      const assigned = assignManagedLaunch(db, launch.request_id, machine.id);
+      return { kind: 'assigned', launch: assigned, machine: requireMachine(db, machine.id) };
+    })
+    .immediate();
+}
+
 /** Removes a queued launch from the queue permanently. */
 export function cancelManagedLaunch(db: Database, requestId: string): ManagedLaunch {
   return db

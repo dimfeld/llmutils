@@ -9,9 +9,12 @@ import { createRunnerHost, deleteHost, getHost, recordHostConnected } from './ho
 import {
   assignManagedLaunch,
   cancelManagedLaunch,
+  claimNextManagedLaunch,
+  countActiveManagedMachines,
   createManagedMachine,
   enqueueManagedLaunch,
   getManagedLaunch,
+  getManagedLaunchQueuePosition,
   getManagedMachine,
   getManagedMachineByHostId,
   linkManagedMachineHost,
@@ -21,10 +24,12 @@ import {
   listManagedMachines,
   listQueuedManagedLaunches,
   recordManagedMachineSetup,
+  refuseManagedLaunch,
   setManagedMachineError,
   setManagedMachinePhase,
   setManagedMachineProviderId,
   updateManagedLaunch,
+  type ClaimManagedLaunchResult,
   type EnqueueManagedLaunchInput,
   type ManagedMachine,
 } from './managed_machine.js';
@@ -164,6 +169,82 @@ describe('managed machine registry', () => {
     expect(() => updateManagedLaunch(db, 'a', { state: 'queued' })).toThrow('cannot change');
     expect(() => updateManagedLaunch(db, 'z', { state: 'running' })).toThrow('no machine');
     expect(() => cancelManagedLaunch(db, 'missing')).toThrow('not found');
+  });
+
+  test('counts each machine that uses a slot once', () => {
+    const count = (): number => countActiveManagedMachines(db, 'sprites');
+    const machine = addMachine();
+    expect(count()).toBe(1);
+    for (const phase of [
+      'setup',
+      'online',
+      'finishing',
+      'needs_attention',
+      'destroying',
+    ] as const) {
+      setManagedMachinePhase(db, machine.id, phase);
+      expect(count()).toBe(1);
+    }
+    setManagedMachinePhase(db, machine.id, 'idle', { idleDeadlineAt: FUTURE });
+    expect(count()).toBe(1);
+    setManagedMachinePhase(db, machine.id, 'hibernated');
+    expect(count()).toBe(0);
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    expect(count()).toBe(1);
+    // Undelivered work alone does not keep a sleeping machine active.
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    expect(count()).toBe(0);
+    setManagedMachinePhase(db, machine.id, 'destroyed');
+    expect(count()).toBe(0);
+  });
+
+  test('gives each provider its own queue order and limit', () => {
+    // Only `sprites` exists, so change the rows directly.
+    for (const id of ['s1', 'o1', 's2', 'o2']) {
+      enqueue(id);
+      if (id.startsWith('o')) {
+        db.prepare("UPDATE managed_launch SET provider = 'other' WHERE request_id = ?").run(id);
+      }
+    }
+    expect(['s1', 'o1', 's2', 'o2'].map((id) => getManagedLaunchQueuePosition(db, id))).toEqual([
+      1, 1, 2, 2,
+    ]);
+
+    const claim = (provider: string): ClaimManagedLaunchResult =>
+      claimNextManagedLaunch(db, {
+        provider: provider as 'sprites',
+        ownerId: 'server-node',
+        maxActiveMachines: 1,
+        check: () => null,
+        registerMachine: () => {
+          const machine = addMachine(`tim-${provider}`);
+          db.prepare('UPDATE managed_machine SET provider = ? WHERE id = ?').run(
+            provider,
+            machine.id
+          );
+          return getManagedMachine(db, machine.id)!;
+        },
+      });
+    expect(claim('sprites')).toMatchObject({ kind: 'assigned', launch: { request_id: 's1' } });
+    expect(claim('sprites')).toMatchObject({ kind: 'waiting', launch: { request_id: 's2' } });
+    expect(claim('other')).toMatchObject({ kind: 'assigned', launch: { request_id: 'o1' } });
+    expect(claim('other')).toMatchObject({ kind: 'waiting', launch: { request_id: 'o2' } });
+    expect(claim('none')).toEqual({ kind: 'empty' });
+    expect(getManagedLaunchQueuePosition(db, 's1')).toBeNull();
+    expect(getManagedLaunchQueuePosition(db, 's2')).toBe(1);
+  });
+
+  test('refuses only a queued launch, without a machine', () => {
+    enqueue('a');
+    expect(refuseManagedLaunch(db, 'a', 'Not possible')).toMatchObject({
+      state: 'failed',
+      delivery_status: 'not_required',
+      machine_id: null,
+      last_error: 'Not possible',
+      finished_at: expect.any(String),
+    });
+    expect(() => refuseManagedLaunch(db, 'a', 'Again')).toThrow('Only a queued');
   });
 
   test('assigns a queued launch only to a suitable free machine', () => {

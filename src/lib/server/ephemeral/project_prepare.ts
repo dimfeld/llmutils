@@ -6,7 +6,6 @@ import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { parseGitRemoteUrl } from '../../../common/git_url_parser.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import {
   clearManagedMachineSetup,
@@ -16,7 +15,6 @@ import {
   type ManagedMachine,
 } from '$tim/db/managed_machine.js';
 import { getProjectById } from '$tim/db/project.js';
-import { isLocalRepositoryId } from '$tim/db/project_location.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import {
@@ -38,6 +36,7 @@ import {
   type CredentialMachine,
   type ManagedExecutor,
 } from './agent_credentials.js';
+import { getCloneRefusal } from './clone_refusal.js';
 import { redactSecrets, stderrExcerpt } from './guest_command.js';
 import { provisionTools, type ToolOptions } from './tool_install.js';
 
@@ -92,12 +91,6 @@ export function prepareManagedMachine(input: PrepareManagedMachineInput): Promis
   return active;
 }
 
-/** A remote that is a path on the server cannot give a clone to a different machine. */
-function isServerPath(remoteUrl: string): boolean {
-  const parsed = parseGitRemoteUrl(remoteUrl);
-  return !parsed || parsed.protocol === 'file';
-}
-
 /** The checks that need no guest action. */
 function validate({ db, machineId }: PrepareManagedMachineInput): Target {
   const machine = getManagedMachine(db, machineId);
@@ -108,17 +101,8 @@ function validate({ db, machineId }: PrepareManagedMachineInput): Target {
   const project = machine.project_id === null ? null : getProjectById(db, machine.project_id);
   if (!project) throw new Error(`Managed machine ${machineId} has no project`);
   if (!machine.host_id) throw new Error(`Managed machine ${machineId} has no host. Enroll it.`);
-  const refuse = (reason: string): Error =>
-    new Error(`Project ${project.name || project.repository_id} ${reason}`);
-  if (project.kind === 'directory') {
-    throw refuse('is a directory project, so a managed machine cannot get it');
-  }
-  if (isLocalRepositoryId(project.repository_id) || !project.remote_url) {
-    throw refuse('has no remote, so a managed machine cannot clone it');
-  }
-  if (isServerPath(project.remote_url)) {
-    throw refuse('has a remote that is a path on the server, so a managed machine cannot clone it');
-  }
+  const refusal = getCloneRefusal(project);
+  if (refusal) throw new Error(refusal);
   return { machine, projectId: project.id, hostId: machine.host_id };
 }
 
