@@ -449,6 +449,11 @@ export interface EnqueueManagedLaunchResult {
   existed: boolean;
 }
 
+/** The parent chat of a launch can change, so its ID is not part of the content of a request. */
+function withoutParentId({ parentChatId, ...request }: ManagedLaunchRequest): object {
+  return { ...request, hasParent: parentChatId !== undefined };
+}
+
 /**
  * Adds a launch to the end of the queue. The same request ID with the same content returns the
  * first launch, also when it was cancelled. The same ID with other content throws.
@@ -470,7 +475,10 @@ export function enqueueManagedLaunch(
           existing.provider === input.provider &&
           existing.project_id === input.projectId &&
           isDeepStrictEqual(existing.target, target) &&
-          isDeepStrictEqual(existing.request, JSON.parse(requestJson));
+          isDeepStrictEqual(
+            withoutParentId(existing.request),
+            withoutParentId(JSON.parse(requestJson) as ManagedLaunchRequest)
+          );
         if (!same) {
           throw new Error(
             `Launch request ${input.requestId} was already used with different content`
@@ -511,6 +519,18 @@ export function listWaitingManagedLaunchesOfParent(
     )
     .all(parentChatId)
     .map(toManagedLaunch);
+}
+
+/**
+ * Gives the launches of a session that are not started yet to another chat. It includes a launch
+ * that is being sent (`unknown`), because a failed one gets its record from this parent.
+ */
+export function moveManagedLaunchParent(db: Database, fromChatId: string, toChatId: string): void {
+  db.prepare(
+    `UPDATE managed_launch SET request_json = json_set(request_json, '$.parentChatId', ?)
+     WHERE json_extract(request_json, '$.parentChatId') = ?
+       AND state IN ('queued', 'assigned', 'unknown')`
+  ).run(toChatId, fromChatId);
 }
 
 /** The queue of a provider, first in first. */

@@ -42,7 +42,8 @@ export interface TurnHistory {
   current: { startedByUser: boolean } | null;
 }
 
-const AGENT_WORK_TYPES: ReadonlySet<string> = new Set([
+/** The structured messages that show that the agent works on a turn. */
+export const AGENT_WORK_TYPES: ReadonlySet<string> = new Set([
   'llm_thinking',
   'llm_response',
   'llm_tool_use',

@@ -58,6 +58,20 @@ export interface CodexStepOptions {
    * access, and a request that it makes is declined.
    */
   readOnly?: boolean;
+  /** Keep a thread that a later process can resume. See `PersistentThreadOptions`. */
+  persistentThread?: PersistentThreadOptions;
+}
+
+/**
+ * A thread of a server-owned agent conversation. The sandbox is always `workspace-write` with
+ * approvals `on-request`, also when ALLOW_ALL_TOOLS is set, and the given directory is the working
+ * directory. A failed start or resume ends the run: there is no retry without tools, and a failed
+ * resume does not start a new thread.
+ */
+export interface PersistentThreadOptions {
+  /** The thread to resume. Without it, a new thread starts. */
+  resumeThreadId?: string;
+  developerInstructions?: string;
 }
 
 /**

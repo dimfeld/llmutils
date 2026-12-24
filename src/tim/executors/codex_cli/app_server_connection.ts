@@ -59,6 +59,14 @@ export interface ThreadStartParams {
   sandbox?: 'workspace-write' | 'danger-full-access' | 'read-only';
   personality?: string;
   dynamicTools?: readonly CodexDynamicToolDefinition[];
+  developerInstructions?: string;
+}
+
+/** Codex restores the dynamic tools of `thread/start`, so a resume has no `dynamicTools`. */
+export interface ThreadResumeParams extends Omit<ThreadStartParams, 'dynamicTools'> {
+  threadId: string;
+  /** Keep the earlier turns out of the response. */
+  excludeTurns?: boolean;
 }
 
 export interface ThreadResult {
@@ -703,14 +711,34 @@ export class CodexAppServerConnection {
   }
 
   async threadStart(params: ThreadStartParams): Promise<ThreadResult> {
+    return await this.openThread('thread/start', params);
+  }
+
+  /** Continue a stored thread. Codex must return the same thread. */
+  async threadResume(params: ThreadResumeParams): Promise<ThreadResult> {
+    return await this.openThread('thread/resume', params, params.threadId);
+  }
+
+  private async openThread(
+    method: 'thread/start' | 'thread/resume',
+    params: ThreadStartParams | ThreadResumeParams,
+    expectedThreadId?: string
+  ): Promise<ThreadResult> {
     this.pendingThreadStarts += 1;
+    // A resumed thread is known before the response, and can report events before it.
+    if (expectedThreadId !== undefined) {
+      this.ownedThreadIds.add(expectedThreadId);
+    }
     try {
-      const raw = await this.sendRequest('thread/start', params);
+      const raw = await this.sendRequest(method, params);
       const threadId = extractCodexThreadId(raw);
       if (!threadId) {
         throw new Error(
-          `thread/start response did not include a thread id: ${JSON.stringify(raw ?? null)}`
+          `${method} response did not include a thread id: ${JSON.stringify(raw ?? null)}`
         );
+      }
+      if (expectedThreadId !== undefined && threadId !== expectedThreadId) {
+        throw new Error(`${method} returned thread ${threadId} instead of ${expectedThreadId}`);
       }
 
       this.ownedThreadIds.add(threadId);

@@ -46,6 +46,7 @@ import { PROPOSAL_TYPES } from './scheduled_tasks/proposals.js';
 import { CleanupRegistry } from '../common/cleanup_registry.js';
 import { startMcpServer } from './mcp/server.js';
 import { handleCleanupCommand } from './commands/cleanup.js';
+import { AGENT_CONVERSATION_ROLES } from './agent_conversation_roles.js';
 import { runWithLogger, warn } from '../logging.js';
 import {
   type TunnelAdapter,
@@ -1003,6 +1004,16 @@ program
       '--session-tools <set>',
       'Install the tools to manage other sessions (manager), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
     ).choices(['manager', 'child'])
+  )
+  .addOption(
+    new Option(
+      '--agent-conversation <role>',
+      'Used by the tim server: run a conversation that the server owns, with the instructions of this role and a Codex thread that can be resumed. Only for Codex with --project-chat-id and no --trunk or --branch'
+    ).choices([...AGENT_CONVERSATION_ROLES])
+  )
+  .option(
+    '--resume-thread <id>',
+    'Used by the tim server with --agent-conversation: resume this Codex thread'
   )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')

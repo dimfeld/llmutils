@@ -23,7 +23,8 @@ import {
 } from '../../../common/subprocess_monitor';
 import { createApprovalHandler } from './app_server_approval';
 import { createAppServerFormatter } from './app_server_format';
-import type { CodexStepOptions } from './codex_runner';
+import type { CodexStepOptions, PersistentThreadOptions } from './codex_runner';
+import { buildSessionStart } from '../shared/structured_message_builders.js';
 import {
   CodexDynamicToolsCompatibilityError,
   validateCodexDynamicToolProvider,
@@ -98,6 +99,41 @@ export async function startInitialThread(
       throw new CodexDynamicToolsCompatibilityError(error);
     }
     throw error;
+  }
+}
+
+/**
+ * Start or resume the thread of an agent conversation. The error also goes to the session, so that
+ * the server can show why the conversation could not continue.
+ */
+async function openPersistentThread(
+  connection: CodexAppServerConnection,
+  persistentThread: PersistentThreadOptions,
+  startParams: ThreadStartParams
+): Promise<ThreadResult> {
+  const { resumeThreadId, developerInstructions } = persistentThread;
+  const params = {
+    ...startParams,
+    ...(developerInstructions ? { developerInstructions } : {}),
+  };
+  try {
+    if (resumeThreadId === undefined) {
+      return await connection.threadStart(params);
+    }
+    const { dynamicTools: _, ...resumeParams } = params;
+    return await connection.threadResume({
+      ...resumeParams,
+      threadId: resumeThreadId,
+      excludeTurns: true,
+    });
+  } catch (err) {
+    const action =
+      resumeThreadId === undefined
+        ? 'start a Codex thread'
+        : `resume Codex thread ${resumeThreadId}`;
+    const message = `Could not ${action}: ${err instanceof Error ? err.message : String(err)}`;
+    error(message);
+    throw new Error(message, { cause: err });
   }
 }
 
@@ -182,7 +218,9 @@ async function executeCodexStepViaAppServerInternal(
   const maxAttempts = 3;
   const initialInactivityTimeoutMs = 60 * 1000; // 1 minute before first output
   const inactivityTimeoutMs = getInactivityTimeoutMs(options);
-  const allowAllTools = ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
+  const persistentThread = options?.persistentThread;
+  const allowAllTools =
+    !persistentThread && ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
 
   const writableRoots = [cwd];
   if (
@@ -194,8 +232,17 @@ async function executeCodexStepViaAppServerInternal(
   }
 
   const readOnly = options?.readOnly === true;
-  const approvalPolicy = allowAllTools || readOnly ? 'never' : undefined;
-  const sandbox = readOnly ? 'read-only' : allowAllTools ? 'danger-full-access' : undefined;
+  let approvalPolicy = allowAllTools || readOnly ? 'never' : undefined;
+  let sandbox: ThreadStartParams['sandbox'] = readOnly
+    ? 'read-only'
+    : allowAllTools
+      ? 'danger-full-access'
+      : undefined;
+  // A resume without these keeps the sandbox of the earlier process.
+  if (persistentThread && !readOnly) {
+    approvalPolicy = 'on-request';
+    sandbox = 'workspace-write';
+  }
 
   const reasoningLevel = options?.reasoningLevel ?? 'medium';
   const model = options?.model;
@@ -285,6 +332,7 @@ async function executeCodexStepViaAppServerInternal(
     writableRoots: readOnly ? [] : writableRoots,
     ...(options?.noninteractive === true ? { noninteractive: true } : {}),
     ...(readOnly ? { declineAll: true } : {}),
+    ...(persistentThread ? { ignoreAllowAllTools: true } : {}),
   });
 
   let connection: CodexAppServerConnection | undefined;
@@ -491,7 +539,9 @@ async function executeCodexStepViaAppServerInternal(
       onNotification: (method, params) => {
         const notification = normalizeCodexAppServerNotification(method, params);
         const message = formatter.handleNotification(method, params);
-        if (message.structured) {
+        // The runner reports the start of a persistent thread itself: a resume has no
+        // `thread/started`.
+        if (message.structured && !(persistentThread && method === 'thread/started')) {
           if (Array.isArray(message.structured)) {
             for (const structured of message.structured) {
               sendStructured(structured);
@@ -553,11 +603,15 @@ async function executeCodexStepViaAppServerInternal(
     const createConnection = (): Promise<CodexAppServerConnection> =>
       CodexAppServerConnection.create({
         ...connectionOptions,
-        ...(dynamicToolProvider ? { experimentalApi: true } : {}),
+        // A resumed thread has the tools of its start, so the calls need the experimental API.
+        ...(dynamicToolProvider || persistentThread?.resumeThreadId
+          ? { experimentalApi: true }
+          : {}),
       });
 
     const dropEndSessionToolAfterCompatibilityError = (err: unknown): boolean => {
       if (
+        persistentThread ||
         !(err instanceof CodexDynamicToolsCompatibilityError) ||
         callerDynamicToolProvider ||
         runnerOwnedToolProviders.length === 0 ||
@@ -603,19 +657,32 @@ async function executeCodexStepViaAppServerInternal(
       ...(dynamicToolProvider ? { dynamicTools: dynamicToolProvider.definitions } : {}),
     });
     let threadResult: ThreadResult;
-    try {
-      threadResult = await startInitialThread(
+    if (persistentThread) {
+      threadResult = await openPersistentThread(
         connection,
-        buildInitialThreadParams(),
-        dynamicToolProvider
+        persistentThread,
+        buildInitialThreadParams()
       );
-    } catch (err) {
-      if (!dropEndSessionToolAfterCompatibilityError(err)) {
-        throw err;
+    } else {
+      try {
+        threadResult = await startInitialThread(
+          connection,
+          buildInitialThreadParams(),
+          dynamicToolProvider
+        );
+      } catch (err) {
+        if (!dropEndSessionToolAfterCompatibilityError(err)) {
+          throw err;
+        }
+        threadResult = await startInitialThread(connection, buildInitialThreadParams(), undefined);
       }
-      threadResult = await startInitialThread(connection, buildInitialThreadParams(), undefined);
     }
     threadId = threadResult.threadId;
+    if (persistentThread) {
+      sendStructured(
+        buildSessionStart(new Date().toISOString(), 'codex', { threadId, model: model })
+      );
+    }
     connection.updateMetadata({ threadId });
     const activeConnection = connection;
     let activeThreadId = threadId;

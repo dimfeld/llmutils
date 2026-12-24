@@ -15,6 +15,10 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import { startSessionTitleGeneration } from '../session_title.js';
 import * as z from 'zod';
+import {
+  AGENT_CONVERSATION_INSTRUCTIONS,
+  type AgentConversationRole,
+} from '../agent_conversation_roles.js';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
 import type { SessionToolSet } from '../executors/shared/session_management_tools.js';
@@ -79,6 +83,13 @@ export interface ChatCommandOptions {
   trunk?: boolean;
   /** Install the session tools of this set. The server decides if the session can use them. */
   sessionTools?: SessionToolSet;
+  /**
+   * The chat runs a conversation that the tim server owns, with a Codex thread that a later chat
+   * can resume. Only for a directory chat of the Codex executor.
+   */
+  agentConversation?: AgentConversationRole;
+  /** With `agentConversation`: the Codex thread to resume. */
+  resumeThread?: string;
 }
 
 export interface ChatGlobalOptions {
@@ -240,6 +251,15 @@ export async function handleChatCommand(
     );
   }
 
+  if (options.resumeThread !== undefined && !options.agentConversation) {
+    throw new Error('--resume-thread requires --agent-conversation');
+  }
+  if (options.agentConversation && !directoryChat) {
+    throw new Error(
+      '--agent-conversation requires a directory chat: --project-chat-id without --trunk or --branch'
+    );
+  }
+
   // Validate that workspace-modifier flags require workspace mode
   if (!workspaceMode) {
     if (options.commit) {
@@ -250,9 +270,11 @@ export async function handleChatCommand(
   const resolvedModel = resolveChatModel(options.model);
   const tunnelActive = isTunnelActive();
   const noninteractive = options.nonInteractive === true;
-  // Resolve repo root from config/plan arg once, for both plan resolution and workspace setup
-  const configRepoRoot =
-    options.plan || globalOpts.config
+  // Resolve repo root from config/plan arg once, for both plan resolution and workspace setup.
+  // The directory of an agent conversation can be inside an unrelated repository.
+  const configRepoRoot = options.agentConversation
+    ? process.cwd()
+    : options.plan || globalOpts.config
       ? await resolveRepoRoot(globalOpts.config)
       : (await getGitRoot()) || process.cwd();
   const workspaceConfig =
@@ -266,6 +288,9 @@ export async function handleChatCommand(
     resolvedModel,
     commandName: 'tim chat',
   });
+  if (options.agentConversation && executorName !== CodexCliExecutorName) {
+    throw new Error('--agent-conversation supports only the Codex executor');
+  }
   const { sharedExecutorOptions, terminalInputEnabled } = buildInteractiveExecutorOptions({
     baseDir: process.cwd(),
     model: resolvedModel,
@@ -447,6 +472,15 @@ export async function handleChatCommand(
             baseDir: currentBaseDir,
             showImageTool: true,
             sessionManagementTools: options.sessionTools,
+            ...(options.agentConversation
+              ? {
+                  persistentThread: {
+                    ...(options.resumeThread ? { resumeThreadId: options.resumeThread } : {}),
+                    developerInstructions:
+                      AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation],
+                  },
+                }
+              : {}),
             timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
               workspaceConfig,
               currentBaseDir,

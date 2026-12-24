@@ -66,7 +66,7 @@ const DEFAULT_RETRY_MAX_DELAY_MS = 5_000;
 const DEFAULT_RETRY_MAX_ATTEMPTS = 8;
 const MAX_PENDING_MESSAGES = 10_000;
 
-function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

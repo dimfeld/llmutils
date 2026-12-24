@@ -231,6 +231,55 @@ describe('handleChatCommand', () => {
     expect(options.map((option) => option.sessionManagementTools)).toEqual(['child', undefined]);
   });
 
+  describe('--agent-conversation', () => {
+    const projectChatId = '11111111-1111-4111-8111-111111111111';
+    const options = {
+      executor: 'codex',
+      projectChatId,
+      agentConversation: 'overseer' as const,
+    };
+
+    test.each([undefined, 'saved-thread'])(
+      'gives the executor a persistent thread in the current directory (resume: %s)',
+      async (resumeThread) => {
+        await handleChatCommand('hello', { ...options, resumeThread }, {});
+
+        expect(getGitRoot).not.toHaveBeenCalled();
+        expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[1]).toMatchObject({
+          baseDir: process.cwd(),
+          persistentThread: {
+            developerInstructions: expect.stringContaining('tim overseer'),
+            ...(resumeThread ? { resumeThreadId: resumeThread } : {}),
+          },
+        });
+      }
+    );
+
+    test('does not add a persistent thread to an ordinary chat', async () => {
+      await handleChatCommand('hello', { executor: 'codex', projectChatId }, {});
+
+      expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[1]).not.toHaveProperty(
+        'persistentThread'
+      );
+    });
+
+    test.each([
+      [{ ...options, executor: 'claude' }, 'supports only the Codex executor'],
+      [{ ...options, projectChatId: undefined }, 'requires a directory chat'],
+      [{ ...options, trunk: true }, 'requires a directory chat'],
+      [{ ...options, branch: 'feature' }, 'requires a directory chat'],
+      [
+        { executor: 'codex', projectChatId, resumeThread: 'saved-thread' },
+        '--resume-thread requires --agent-conversation',
+      ],
+    ])('rejects %o before the session starts', async (invalid, message) => {
+      await expect(handleChatCommand('hello', invalid, {})).rejects.toThrow(message);
+
+      expect(runWithHeadlessAdapterIfEnabled).not.toHaveBeenCalled();
+      expect(buildExecutorAndLog).not.toHaveBeenCalled();
+    });
+  });
+
   test('passes prompt through to executor in bare mode', async () => {
     await handleChatCommand('Initial prompt', {}, {});
 

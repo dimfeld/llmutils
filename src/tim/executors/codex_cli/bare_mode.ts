@@ -5,7 +5,11 @@ import type { TimWorkspaceCommandEnvironmentOptions } from '../../../common/env.
 import { CodexCliExecutorName, type CodexReasoningLevel } from '../schemas.js';
 import { getGitRoot } from '../../../common/git.js';
 import { parseFailedReport } from '../failure_detection.js';
-import { executeCodexStep, type CodexAppServerMode } from './codex_runner.js';
+import {
+  executeCodexStep,
+  type CodexAppServerMode,
+  type PersistentThreadOptions,
+} from './codex_runner.js';
 
 /**
  * Execute bare mode: single prompt with no orchestration or subagents.
@@ -33,9 +37,11 @@ export async function executeBareMode(
     sessionManagementTools?: SessionToolSet;
     /** Run in the read-only sandbox, and decline all approval requests. */
     readOnly?: boolean;
+    persistentThread?: PersistentThreadOptions;
   }
 ): Promise<void | ExecutorOutput> {
-  const gitRoot = await getGitRoot(baseDir);
+  // The directory of an agent conversation can be inside an unrelated repository.
+  const cwd = options?.persistentThread ? baseDir : await getGitRoot(baseDir);
 
   // Get default reasoning level from config
   const codexOptions = timConfig.executors?.[CodexCliExecutorName];
@@ -56,9 +62,10 @@ export async function executeBareMode(
       ? { sessionManagementTools: options.sessionManagementTools }
       : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
+    ...(options?.persistentThread ? { persistentThread: options.persistentThread } : {}),
   } as const;
 
-  const output = await executeCodexStep(contextContent, gitRoot, timConfig, codexStepOptions);
+  const output = await executeCodexStep(contextContent, cwd, timConfig, codexStepOptions);
 
   // Parse for failures (included for consistency with other modes)
   const parsed = parseFailedReport(output);

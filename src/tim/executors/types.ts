@@ -1,4 +1,5 @@
 import type { SessionToolSet } from './shared/session_management_tools.js';
+import type { PersistentThreadOptions } from './codex_cli/codex_runner.js';
 import type { z } from 'zod/v4';
 import type { TimWorkspaceCommandEnvironmentOptions } from '../../common/env.js';
 import type { TimConfig } from '../configSchema';
@@ -49,6 +50,11 @@ export interface ExecutorCommonOptions {
    * server still decides for each request if the session can use them.
    */
   sessionManagementTools?: SessionToolSet;
+  /**
+   * Keep a thread that a later process can resume, for a server-owned agent conversation. Only bare
+   * mode of the Codex executor supports it.
+   */
+  persistentThread?: PersistentThreadOptions;
   /**
    * When true, executors should run in the streamlined implement → review flow.
    */

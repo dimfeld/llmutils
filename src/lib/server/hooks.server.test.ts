@@ -64,6 +64,8 @@ describe('hooks.server init', () => {
     sessionContext.setAutoRunScheduler(null);
     sessionContext.getSessionToolService()?.stop();
     sessionContext.setSessionToolService(null);
+    sessionContext.getAgentConversationService()?.stop();
+    sessionContext.setAgentConversationService(null);
     sessionContext.getChildSessionNotices()?.stop();
     sessionContext.setChildSessionNotices(null);
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
@@ -88,6 +90,8 @@ describe('hooks.server init', () => {
     sessionContext.setAutoRunScheduler(null);
     sessionContext.getSessionToolService()?.stop();
     sessionContext.setSessionToolService(null);
+    sessionContext.getAgentConversationService()?.stop();
+    sessionContext.setAgentConversationService(null);
     sessionContext.getChildSessionNotices()?.stop();
     sessionContext.setChildSessionNotices(null);
     (sessionContext.setSessionManager as unknown as (manager: null) => void)(null);
@@ -691,10 +695,11 @@ describe('hooks.server init', () => {
     // Discovery disconnects sessions that still run, so these services must stop first.
     const stopNotices = vi.spyOn(sessionContext.getChildSessionNotices()!, 'stop');
     const stopTools = vi.spyOn(sessionContext.getSessionToolService()!, 'stop');
+    const stopConversations = vi.spyOn(sessionContext.getAgentConversationService()!, 'stop');
 
     const shutdown = onSpy.mock.calls.findLast(([signal]) => signal === 'SIGTERM')?.[1];
     (shutdown as () => void)();
-    for (const stop of [stopNotices, stopTools]) {
+    for (const stop of [stopNotices, stopTools, stopConversations]) {
       expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
         stopDiscovery.mock.invocationCallOrder[0]
       );

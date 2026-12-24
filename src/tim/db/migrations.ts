@@ -2900,6 +2900,13 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 114,
+    // A turn of an agent conversation that did not end. It shows interrupted work after a restart.
+    up: `
+      ALTER TABLE agent_conversation ADD COLUMN turn_in_progress INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

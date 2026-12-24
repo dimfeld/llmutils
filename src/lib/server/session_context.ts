@@ -16,6 +16,7 @@ import type { RemoteSessionRelay } from './remote_sessions.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RemoteResultCommandClient } from './remote_result_command.js';
 import type { ChildSessionNotices } from './child_session_notices.js';
+import type { AgentConversationService } from './agent_conversations.js';
 import type { SessionToolService } from './session_tools.js';
 import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 
@@ -56,6 +57,7 @@ interface SessionContextState {
   remoteResultCommandClient: RemoteResultCommandClient | null;
   sessionToolService: SessionToolService | null;
   childSessionNotices: ChildSessionNotices | null;
+  agentConversationService: AgentConversationService | null;
   managedLaunchService: ManagedLaunchService | null;
   initPromise: Promise<SessionManager> | null;
 }
@@ -90,6 +92,7 @@ function getState(): SessionContextState {
     remoteResultCommandClient: null,
     sessionToolService: null,
     childSessionNotices: null,
+    agentConversationService: null,
     managedLaunchService: null,
     initPromise: null,
   };
@@ -265,6 +268,15 @@ export function getChildSessionNotices(): ChildSessionNotices | null {
 
 export function setChildSessionNotices(notices: ChildSessionNotices | null): void {
   getState().childSessionNotices = notices;
+}
+
+/** Runs the agent conversations that the server owns. */
+export function getAgentConversationService(): AgentConversationService | null {
+  return getState().agentConversationService ?? null;
+}
+
+export function setAgentConversationService(service: AgentConversationService | null): void {
+  getState().agentConversationService = service;
 }
 
 /** Runs the launches on managed machines. Null when managed machines are not set up. */

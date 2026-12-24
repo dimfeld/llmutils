@@ -1,0 +1,135 @@
+import { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { getAgentConversation, listAgentMessages } from '$tim/db/agent_conversation.js';
+import { runMigrations } from '$tim/db/migrations.js';
+
+import { waitUntil } from '../test-utils/runner_connection.js';
+import { AgentConversationService } from './agent_conversations.js';
+import { SessionDiscoveryClient } from './session_discovery.js';
+import { SessionManager } from './session_manager.js';
+
+const TIM_SOURCE = fileURLToPath(new URL('../../tim/tim.ts', import.meta.url));
+const TURN_TIMEOUT_MS = 180_000;
+/** Vitest puts a mock `codex` first in the PATH. */
+const REAL_PATH = (process.env.PATH ?? '')
+  .split(path.delimiter)
+  .filter((entry) => !entry.endsWith(path.join('test', 'mocks')))
+  .join(path.delimiter);
+
+// Uses the real `codex` with its login, and real `tim chat` processes.
+describe.skipIf(!process.env.SLOW_TESTS || !Bun.which('codex', { PATH: REAL_PATH }))(
+  'AgentConversationService with Codex',
+  () => {
+    const originalEnv = { ...process.env };
+    let tempDir: string;
+    let db: Database;
+
+    beforeAll(async () => {
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-conversation-codex-'));
+      // A test run inside a tim session must not connect the agent to that session.
+      for (const name of Object.keys(process.env)) {
+        if (name.startsWith('TIM_')) delete process.env[name];
+      }
+      process.env.PATH = REAL_PATH;
+      process.env.XDG_CONFIG_HOME = path.join(tempDir, 'config');
+      process.env.XDG_DATA_HOME = path.join(tempDir, 'data');
+      process.env.XDG_CACHE_HOME = path.join(tempDir, 'cache');
+
+      // The server starts the `tim` of this repository.
+      const executable = path.join(tempDir, 'tim');
+      await fs.writeFile(
+        executable,
+        `#!/bin/sh\nexec '${Bun.which('bun')}' run '${TIM_SOURCE}' "$@"\n`,
+        { mode: 0o755 }
+      );
+      const configDir = path.join(tempDir, 'config', 'tim');
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(path.join(configDir, 'config.yml'), `timPath: ${executable}\n`);
+
+      db = new Database(':memory:');
+      runMigrations(db);
+    });
+
+    afterAll(async () => {
+      db.close();
+      for (const name of Object.keys(process.env)) delete process.env[name];
+      Object.assign(process.env, originalEnv);
+      await fs.rm(tempDir, { recursive: true, force: true });
+    });
+
+    async function startServer(idleTimeoutMs: number) {
+      const manager = new SessionManager(db);
+      const service = new AgentConversationService({ db, manager, hub: null, idleTimeoutMs });
+      service.start();
+      const discovery = new SessionDiscoveryClient(manager);
+      await discovery.start();
+      service.localDiscoveryComplete();
+      const isRunning = () =>
+        [...manager.getStoredSessions()].some((session) => session.status === 'active');
+      return {
+        service,
+        isRunning,
+        async stop(): Promise<void> {
+          for (const session of manager.getStoredSessions()) {
+            manager.forceEndSession(session.connectionId);
+          }
+          await waitUntil(() => !isRunning(), 30_000);
+          service.stop();
+          discovery.stop();
+          manager.stop();
+        },
+      };
+    }
+
+    test(
+      'continues the same thread after an idle stop and a server restart',
+      async () => {
+        const first = await startServer(5_000);
+        const conversation = first.service.getOrCreateOverseer();
+        const replies = () =>
+          listAgentMessages(db, conversation.agent_id, conversation.id).filter(
+            (message) => message.source === 'agent'
+          );
+        const state = () => getAgentConversation(db, conversation.id)!;
+        let second: Awaited<ReturnType<typeof startServer>> | undefined;
+        try {
+          await first.service.sendMessage(
+            conversation.id,
+            'Remember the word "pelican". Do not use a tool. Reply with only "ok".'
+          );
+          await waitUntil(() => replies().length > 0 && !state().turn_in_progress, TURN_TIMEOUT_MS);
+          const threadId = state().native_id;
+          const firstChatId = state().chat_id;
+          expect(threadId).not.toBeNull();
+          // The idle stop ends the process.
+          await waitUntil(() => !first.isRunning(), 60_000);
+          await first.stop();
+
+          second = await startServer(60_000);
+          await second.service.sendMessage(
+            conversation.id,
+            'Which word did I ask you to remember? Do not use a tool. Reply with only the word.'
+          );
+          await waitUntil(() => replies().length > 1 && !state().turn_in_progress, TURN_TIMEOUT_MS);
+
+          expect(replies().at(-1)!.content.toLowerCase()).toContain('pelican');
+          expect(state().native_id).toBe(threadId);
+          expect(state().chat_id).not.toBe(firstChatId);
+          expect(
+            listAgentMessages(db, conversation.agent_id, conversation.id).map(
+              (message) => message.source
+            )
+          ).toEqual(['user', 'agent', 'user', 'agent']);
+        } finally {
+          await second?.stop();
+        }
+      },
+      TURN_TIMEOUT_MS * 3
+    );
+  }
+);

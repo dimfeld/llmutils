@@ -13,6 +13,8 @@ const USER_CHOICE_DECLINE = 'decline';
 type AllowedToolsMap = Map<string, true | string[]>;
 
 export interface AppServerApprovalOptions {
+  /** Do not let the ALLOW_ALL_TOOLS environment variable accept requests. */
+  ignoreAllowAllTools?: boolean;
   allowedTools?: string[];
   timeoutMs?: number;
   sandboxAllowsFileWrites?: boolean;
@@ -423,7 +425,9 @@ async function promptForPermissionsApproval(
 }
 
 export function createApprovalHandler(options: AppServerApprovalOptions = {}) {
-  const allowAllTools = ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
+  const allowAllTools =
+    options.ignoreAllowAllTools !== true &&
+    ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
   const allowedToolsMap = parseAllowedToolsList(options.allowedTools ?? []);
   const sandboxPermissions = buildSandboxPermissionProfile(options);
   const sessionPermissions = new Map<string, PermissionProfile>();

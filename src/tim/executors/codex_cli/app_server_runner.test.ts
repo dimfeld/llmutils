@@ -71,6 +71,7 @@ interface Harness {
     setGracefulEndHandler: ReturnType<typeof vi.fn>;
     updateMetadata: ReturnType<typeof vi.fn>;
     threadStart: ReturnType<typeof vi.fn>;
+    threadResume: ReturnType<typeof vi.fn>;
     turnStart: ReturnType<typeof vi.fn>;
     turnSteer: ReturnType<typeof vi.fn>;
     turnInterrupt: ReturnType<typeof vi.fn>;
@@ -157,6 +158,7 @@ async function createHarness(options?: {
     setGracefulEndHandler: vi.fn(),
     updateMetadata: vi.fn(),
     threadStart: vi.fn(async () => ({ threadId: 'thread-1' })),
+    threadResume: vi.fn(async (params: { threadId: string }) => ({ threadId: params.threadId })),
     turnStart: vi.fn(async () => ({ turnId: 'turn-1' })),
     turnSteer: vi.fn(async () => ({ turnId: 'turn-1' })),
     turnInterrupt: vi.fn(async () => {}),
@@ -1997,6 +1999,164 @@ describe('executeCodexStepViaAppServer', () => {
       expect(harness.createTunnelServerMock).not.toHaveBeenCalled();
     });
   });
+  describe('persistent thread', () => {
+    function completeTurns(harness: Harness): void {
+      harness.connection.turnStart.mockImplementation(async () => {
+        harness.connectionHandlers.onNotification?.('turn/completed', {
+          turn: { status: 'completed' },
+        });
+        return { turnId: 'turn-1' };
+      });
+    }
+
+    function sessionStarts(harness: Harness): unknown[] {
+      return harness.sendStructuredMock.mock.calls
+        .map(([message]) => message)
+        .filter((message) => message.type === 'agent_session_start');
+    }
+
+    test.each([undefined, 'saved-thread'])(
+      'uses the explicit sandbox with ALLOW_ALL_TOOLS (resume: %s)',
+      async (resumeThreadId) => {
+        process.env.ALLOW_ALL_TOOLS = 'true';
+        const harness = await createHarness();
+        completeTurns(harness);
+        // The formatter reports a start only for `thread/started`, which a resume does not send.
+        harness.formatter.handleNotification.mockImplementation(((method: string) =>
+          method === 'thread/started'
+            ? { structured: { type: 'agent_session_start', executor: 'codex' } }
+            : {}) as never);
+
+        await harness.executeCodexStepViaAppServer(
+          'prompt',
+          '/agents/overseer',
+          {},
+          { persistentThread: { resumeThreadId, developerInstructions: 'instructions' } }
+        );
+        harness.connectionHandlers.onNotification?.('thread/started', {});
+
+        const open = resumeThreadId
+          ? harness.connection.threadResume
+          : harness.connection.threadStart;
+        const unused = resumeThreadId
+          ? harness.connection.threadStart
+          : harness.connection.threadResume;
+        expect(unused).not.toHaveBeenCalled();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open.mock.calls[0]?.[0]).toMatchObject({
+          cwd: '/agents/overseer',
+          sandbox: 'workspace-write',
+          approvalPolicy: 'on-request',
+          developerInstructions: 'instructions',
+          ...(resumeThreadId ? { threadId: resumeThreadId, excludeTurns: true } : {}),
+        });
+        expect(harness.createApprovalHandlerMock.mock.calls[0]?.[0]).toMatchObject({
+          ignoreAllowAllTools: true,
+        });
+        expect(sessionStarts(harness)).toEqual([
+          expect.objectContaining({ threadId: resumeThreadId ?? 'thread-1' }),
+        ]);
+      }
+    );
+
+    test('answers tool calls after a resume, which sends no tool definitions', async () => {
+      const harness = await createHarness();
+      completeTurns(harness);
+      const provider = createDynamicToolProvider();
+
+      await harness.executeCodexStepViaAppServer(
+        'prompt',
+        '/dir',
+        {},
+        { dynamicToolProvider: provider, persistentThread: { resumeThreadId: 'saved-thread' } }
+      );
+
+      expect(harness.connectionCreateOptions.current?.experimentalApi).toBe(true);
+      expect(harness.connection.threadResume.mock.calls[0]?.[0]).not.toHaveProperty('dynamicTools');
+      await expect(
+        harness.connectionHandlers.onServerRequest?.('item/tool/call', 1, {})
+      ).resolves.toMatchObject({ success: true });
+    });
+
+    test.each([
+      [undefined, 'threadStart', 'Could not start a Codex thread: no rollout found'],
+      [
+        'saved-thread',
+        'threadResume',
+        'Could not resume Codex thread saved-thread: no rollout found',
+      ],
+    ] as const)(
+      'fails without a fallback when the thread cannot open (%s)',
+      async (resumeThreadId, method, message) => {
+        const harness = await createHarness({ loggerAdapterKind: 'headless' });
+        harness.connection[method].mockRejectedValue(new Error('no rollout found'));
+
+        await expect(
+          harness.executeCodexStepViaAppServer(
+            'prompt',
+            '/dir',
+            {},
+            {
+              appServerMode: 'chat-session',
+              endSessionTool: true,
+              persistentThread: { resumeThreadId },
+            }
+          )
+        ).rejects.toThrow(message);
+
+        expect(harness.connection[method]).toHaveBeenCalledTimes(1);
+        expect(
+          harness.connection.threadStart.mock.calls.length +
+            harness.connection.threadResume.mock.calls.length
+        ).toBe(1);
+        expect(harness.connection.turnStart).not.toHaveBeenCalled();
+        expect(harness.connection.close).toHaveBeenCalledTimes(1);
+        expect(sessionStarts(harness)).toEqual([]);
+      }
+    );
+
+    test('fails when the app-server exits during a turn of a resumed thread', async () => {
+      const harness = await createHarness();
+      harness.connection.turnStart.mockImplementation(async () => {
+        harness.connectionCreateOptions.current.onExit({ exitCode: 9 });
+        return { turnId: 'turn-1' };
+      });
+
+      await expect(
+        harness.executeCodexStepViaAppServer(
+          'prompt',
+          '/dir',
+          {},
+          { persistentThread: { resumeThreadId: 'saved-thread' } }
+        )
+      ).rejects.toThrow('exited unexpectedly with code 9');
+      expect(harness.connection.threadStart).not.toHaveBeenCalled();
+    });
+
+    test('continues the turn after a compaction', async () => {
+      const harness = await createHarness();
+      harness.connection.turnStart.mockImplementation(async () => {
+        harness.connectionHandlers.onNotification?.('item/completed', {
+          item: { type: 'contextCompaction', id: 'compaction-1' },
+        });
+        harness.connectionHandlers.onNotification?.('turn/completed', {
+          turn: { status: 'completed' },
+        });
+        return { turnId: 'turn-1' };
+      });
+
+      await expect(
+        harness.executeCodexStepViaAppServer(
+          'prompt',
+          '/dir',
+          {},
+          { persistentThread: { resumeThreadId: 'saved-thread' } }
+        )
+      ).resolves.toBe('final agent message');
+      expect(harness.connection.turnStart).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('EndTimSession dynamic tool', () => {
     type UserInputHandler = (content: string) => void;
 

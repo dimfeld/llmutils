@@ -896,12 +896,13 @@ Migration v101 added the `launched_chat` table. It has one row for each chat tha
 
 Migration v113 added the tables for long-lived agent conversations. `src/tim/db/agent_conversation.ts` is the only module that writes to them. These rows are the permanent record of the messages that the user saw: live session output is only in memory and has a size limit, and `launched_chat` keeps only the last result. tim does not prune these rows.
 
-Only the store exists now. No session or chat code writes to these tables, so chats are not recorded in them.
+`AgentConversationService` writes these tables for the conversations that the server owns (see [agent-conversations.md](agent-conversations.md)). Other chats are not recorded in them.
 
 - `agent_identity`: One row for the global agent, and at most one row for each project. `project_uuid` is null only for the global agent. It follows a change of the project UUID. A delete of the project deletes the identity, its conversations, and their messages.
 - `agent_conversation`: Each agent has at most one `main` conversation. The `task` kind is reserved. `provider` (`codex` or `claude`), `model`, `working_directory`, and `title` come from the first get-or-create call. Later calls do not change them.
 - `native_id` is the thread or session ID of the provider. It is null until the provider starts. You can set it one time. A different value is an error. Thus a lost provider thread does not erase the history.
 - `chat_id` is the `projectChatId` of the current tim session, or null. You can replace or clear it without a change to the history. One chat ID can be bound to only one conversation.
+- `turn_in_progress` (migration v114) is 1 from the delivery of a message until the turn ends. It shows interrupted work when the process is gone.
 - `agent_message`: The messages of a conversation, with the complete text. `seq` gives the order. Do not order by time. `source` is `user`, `agent`, `delegated`, `event`, or `approval`. `source_ref` is the ID of the session, agent, or event that sent the message.
 
 Each write to a conversation, and each message list, takes the ID of the agent and the ID of the conversation. The store gives an error if the conversation does not belong to that agent. The store validates `provider` and `source`. The table has no `CHECK` constraint for these two columns.
