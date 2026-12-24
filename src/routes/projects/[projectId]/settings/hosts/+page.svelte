@@ -85,9 +85,12 @@
   }
 
   function handleRevoke(host: HostView): void {
+    const nextStep = host.managed
+      ? 'The host belongs to a managed machine, so you cannot remove it until the machine is destroyed.'
+      : 'To use the machine again, remove the host and register it again.';
     void runHostAction(
       host,
-      `Revoke the token of "${host.name}"? Its runner is disconnected and cannot connect again. To use the machine again, remove the host and register it again.`,
+      `Revoke the token of "${host.name}"? Its runner is disconnected and cannot connect again. ${nextStep}`,
       revokeHost
     );
   }

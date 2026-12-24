@@ -12,6 +12,7 @@ import {
   deleteHost,
   getHost,
   HostIdError,
+  ManagedHostError,
   revokeHost as revokeHostInDb,
 } from '$tim/db/host.js';
 import { buildRunnerConfigureCommand, guessRunnerServerUrl } from '$tim/runner/config.js';
@@ -92,7 +93,14 @@ export const revokeHost = command(hostTargetSchema, async ({ hostId }): Promise<
 export const removeHost = command(hostTargetSchema, async ({ hostId }): Promise<void> => {
   await requireRunnerHost(hostId);
   const { db } = await getServerContext();
-  deleteHost(db, hostId);
+  try {
+    deleteHost(db, hostId);
+  } catch (err) {
+    if (err instanceof ManagedHostError) {
+      error(409, err.message);
+    }
+    throw err;
+  }
   getRunnerHub()?.disconnectHost(hostId, 'removed');
   await listHostsWithStatus().refresh();
 });

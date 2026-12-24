@@ -96,7 +96,84 @@ You cannot revoke or remove the server host.
 
 ### Ephemeral hosts
 
-An ephemeral host is for a short-lived machine. The server removes an ephemeral host when it has had no contact for more than 24 hours. A host that never connected is removed 24 hours after its registration. A connected host is not removed. The server does this check when the web server starts, and then one time each hour. The server does not remove other hosts automatically.
+An ephemeral host is for a short-lived machine. The server removes an ephemeral host when it has had no contact for more than 24 hours. A host that never connected is removed 24 hours after its registration. A connected host is not removed. The server does this check when the web server starts, and then one time each hour. The server does not remove other hosts automatically. It also keeps the host of a [managed machine](#managed-machines) that is not destroyed.
+
+## Managed machines
+
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines only. It does not create machines yet. The tables and their rules are in [database.md](database.md#managed-machines).
+
+### Difference from ephemeral hosts
+
+An [ephemeral host](#ephemeral-hosts) is a host that you register manually. The server removes it after 24 hours without contact. This removal does not stop a provider resource.
+
+A managed machine can be asleep and disconnected for a long time. Thus, while the machine is not destroyed, its host has these rules:
+
+- The automatic removal of ephemeral hosts does not remove it.
+- `tim host remove` fails. The Hosts page marks the host as **Managed** and has no **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
+- You can revoke its token with `tim host revoke` or on the Hosts page.
+
+After the machine is destroyed, you can remove the host. The history of the machine stays.
+
+### Machine phases
+
+A launch that waits for capacity is `queued`. It has no machine. Each machine has one of these phases:
+
+| Phase             | Meaning                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `creating`        | The server recorded the machine. It does this before it calls the provider.                              |
+| `setup`           | Installation, authentication, connection, and project preparation.                                       |
+| `online`          | The runner is connected and ready for its assigned work.                                                 |
+| `finishing`       | The command ended, and tim checks the code and the results.                                              |
+| `idle`            | Delivery is complete. Another session can use the machine until the idle period ends.                    |
+| `hibernated`      | The provider confirmed that the machine is asleep and that its files are intact. It is disconnected.     |
+| `needs_attention` | Setup, delivery, or recovery failed, or the state of the work is not certain. The machine can have work. |
+| `destroying`      | Deletion is due or in progress. The record stays, so that a failed deletion can be tried again.          |
+| `destroyed`       | The provider confirmed that the machine is deleted or absent. This phase is permanent.                   |
+
+The phase is not the connection state. A missed heartbeat does not show that a machine is asleep or that its work is complete, so code must keep the phase during a temporary disconnect.
+
+The result of a session and the delivery of its work are also separate. A failed job can have all its results delivered, and a successful job can have a branch that is not published.
+
+### Settings
+
+Set these values in the `managedMachines` section of the global config (`~/.config/tim/config.yml`). tim ignores this section in a repository config and in `tim.local.yml`, so a checkout cannot change the account or the capacity limit.
+
+```yaml
+managedMachines:
+  provider: sprites # Sprites 2. Omit it to disable managed machines.
+  runnerUrl: wss://server.example.ts.net:8123 # The URL that machines use to reach the server
+  timSourcePath: /home/me/src/llmutils # The tim source checkout used to build the runner
+  tailscale:
+    clientId: my-oauth-client-id
+    clientSecret:
+      file: /home/me/.config/tim/tailscale-secret
+    tag: tag:tim-runner
+    tailnet: example.com # Optional
+  providers:
+    sprites:
+      organization: my-org
+      token:
+        env: SPRITES_TOKEN
+      idleMinutes: 5
+      sleepRetentionHours: 24
+      maxActiveMachines: 3
+```
+
+A credential reference (`token` and `clientSecret`) gives the location of a secret, and never the secret. Use exactly one of `env` (the name of an environment variable) or `file` (an absolute path).
+
+| Setting               | Default | Meaning                                   |
+| --------------------- | ------- | ----------------------------------------- |
+| `idleMinutes`         | 5       | The idle period of a machine, in minutes. |
+| `sleepRetentionHours` | 24      | The time to keep a sleeping machine.      |
+| `maxActiveMachines`   | 3       | The limit of active machines.             |
+
+### Setup script of a project
+
+A repository config or `tim.local.yml` can give the setup script of the project. The path is relative to the repository root, and it must stay inside the repository.
+
+```yaml
+managedMachineSetupScript: scripts/machine-setup.sh
+```
 
 ## Configure the runner
 

@@ -5,6 +5,13 @@ import { openDatabase } from '$tim/db/database.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { createRunnerHost, getHost, listHosts, revokeHost } from '$tim/db/host.js';
+import { getJobById, recordJobStart } from '$tim/db/job.js';
+import {
+  createManagedMachine,
+  getManagedMachine,
+  linkManagedMachineHost,
+  setManagedMachinePhase,
+} from '$tim/db/managed_machine.js';
 import {
   RUNNER_CLOSE_CODES,
   RUNNER_PATH,
@@ -452,5 +459,35 @@ describe('RunnerHub ephemeral host cleanup', () => {
     } finally {
       hub.stop();
     }
+  });
+
+  test('keeps the sleeping host of a managed machine and its running job', () => {
+    const now = Date.parse('2026-06-10T12:00:00.000Z');
+    const old = '2026-06-08T12:00:00.000Z';
+    createRunnerHost(db, { name: 'manual', hostId: 'manual-eph', ephemeral: true });
+    createRunnerHost(db, { name: 'managed', hostId: 'managed-eph', ephemeral: true });
+    db.run('UPDATE host SET created_at = ?, last_seen_at = ?', [old, old]);
+    const machine = createManagedMachine(db, {
+      provider: 'sprites',
+      resourceName: 'tim-1',
+      ownerId: 'server-node',
+      projectId: null,
+    });
+    linkManagedMachineHost(db, machine.id, 'managed-eph');
+    setManagedMachinePhase(db, machine.id, 'hibernated');
+    const jobId = recordJobStart(db, {
+      jobType: 'agent',
+    });
+    db.run('UPDATE job SET host_id = ? WHERE id = ?', ['managed-eph', jobId]);
+
+    const hub = new RunnerHub(db, { serverHost: SERVER_HOST, now: () => now });
+
+    expect(hub.cleanupEphemeralHosts()).toEqual(['manual-eph']);
+    expect(getHost(db, 'managed-eph')).not.toBeNull();
+    expect(getManagedMachine(db, machine.id)).toMatchObject({
+      phase: 'hibernated',
+      host_id: 'managed-eph',
+    });
+    expect(getJobById(db, jobId)?.status).toBe('running');
   });
 });

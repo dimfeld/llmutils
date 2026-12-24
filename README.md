@@ -714,6 +714,8 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 
 See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
 
+**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records only. It does not create machines yet. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+
 Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
 
 The runner path always needs the host token. A host token gives no access to the other paths. A revoked token or an incompatible version stops the runner with a clear error and exit code 78. See [`docs/runner.md`](docs/runner.md) for the Tailscale setup, the host commands, and launchd and systemd service examples.
@@ -1412,6 +1414,8 @@ Important config areas:
 - `boardflowDelegation` - global config: the tim project that handles Boardflow issues delegated to tim (default: `boardflowInbox.project`), `labelProjects` to send issues with a label to a different project, and `kbIntegration` (`executor`, `model`) for the agent that handles the knowledge base integration queue
 - `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
 - `runner` - global config: `serverUrl`, `hostId`, `name`, and `token` for `tim runner`. Set it with `tim runner configure`. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md))
+- `managedMachines` - global config: the provider, credentials, and limits for machines that the server creates. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md#managed-machines))
+- `managedMachineSetupScript` - project config: the setup script for managed machines, relative to the repository root
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
 - `githubUsername` - avoids an API call when classifying PRs

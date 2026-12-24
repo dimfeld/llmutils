@@ -1,0 +1,372 @@
+import type { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import { openDatabase } from './database.js';
+import { createRunnerHost, deleteHost, getHost, recordHostConnected } from './host.js';
+import {
+  assignManagedLaunch,
+  cancelManagedLaunch,
+  createManagedMachine,
+  enqueueManagedLaunch,
+  getManagedLaunch,
+  getManagedMachine,
+  getManagedMachineByHostId,
+  linkManagedMachineHost,
+  listDeletionExpiredMachines,
+  listIdleExpiredMachines,
+  listManagedLaunchesForMachine,
+  listManagedMachines,
+  listQueuedManagedLaunches,
+  recordManagedMachineSetup,
+  setManagedMachineError,
+  setManagedMachinePhase,
+  setManagedMachineProviderId,
+  updateManagedLaunch,
+  type EnqueueManagedLaunchInput,
+  type ManagedMachine,
+} from './managed_machine.js';
+import { getOrCreateProject } from './project.js';
+
+const PLAN_UUID = '11111111-1111-4111-8111-111111111111';
+
+let db: Database;
+let projectId: number;
+
+function setup(database: Database): void {
+  db = database;
+  projectId = getOrCreateProject(db, 'github.com__owner__repo', { origin: 'created' }).id;
+}
+
+function addMachine(name = 'tim-1', project: number = projectId): ManagedMachine {
+  return createManagedMachine(db, {
+    provider: 'sprites',
+    resourceName: name,
+    ownerId: 'server-node',
+    projectId: project,
+  });
+}
+
+function input(requestId: string): EnqueueManagedLaunchInput {
+  return {
+    requestId,
+    provider: 'sprites',
+    projectId,
+    target: { kind: 'project_chat' },
+    request: { executor: 'claude', initialPrompt: 'Hello' },
+  };
+}
+
+function enqueue(requestId: string): void {
+  enqueueManagedLaunch(db, input(requestId));
+}
+
+const PAST = '2026-01-01T00:00:00.000Z';
+const NOW = '2026-02-01T00:00:00.000Z';
+const FUTURE = '2026-03-01T00:00:00.000Z';
+
+describe('managed machine registry', () => {
+  beforeEach(() => {
+    setup(openDatabase(':memory:'));
+  });
+
+  afterEach(() => {
+    db.close(false);
+  });
+
+  test('creates a machine and records its ownership and setup', () => {
+    const machine = addMachine();
+    expect(machine).toMatchObject({ phase: 'creating', provider_id: null, host_id: null });
+
+    createRunnerHost(db, { name: 'Machine', hostId: 'machine' });
+    setManagedMachineProviderId(db, machine.id, 'provider-1');
+    linkManagedMachineHost(db, machine.id, 'machine');
+    recordManagedMachineSetup(db, machine.id, { path: 'scripts/setup.sh', hash: 'abc' });
+    setManagedMachineError(db, machine.id, 'Setup failed');
+
+    expect(getManagedMachineByHostId(db, 'machine')).toMatchObject({
+      id: machine.id,
+      provider_id: 'provider-1',
+      setup_script_path: 'scripts/setup.sh',
+      setup_script_hash: 'abc',
+      last_error: 'Setup failed',
+      last_error_at: expect.any(String),
+    });
+    expect(setManagedMachineError(db, machine.id, null).last_error_at).toBeNull();
+    expect(listManagedMachines(db, { projectId, phase: 'creating' })).toHaveLength(1);
+    expect(listManagedMachines(db, { phase: 'idle' })).toEqual([]);
+
+    expect(() => linkManagedMachineHost(db, machine.id, 'missing')).toThrow('not found');
+    expect(() => linkManagedMachineHost(db, addMachine('tim-2').id, 'machine')).toThrow(
+      'already belongs'
+    );
+    expect(() => addMachine('tim-1')).toThrow('UNIQUE');
+    expect(() => setManagedMachineProviderId(db, 'missing', 'x')).toThrow('not found');
+  });
+
+  test('a duplicate request returns the first launch, and other content throws', () => {
+    const first = enqueueManagedLaunch(db, input('request-1'));
+    expect(first).toMatchObject({ existed: false, launch: { state: 'queued', machine_id: null } });
+
+    const again = enqueueManagedLaunch(db, input('request-1'));
+    expect(again).toEqual({ launch: first.launch, existed: true });
+
+    expect(() =>
+      enqueueManagedLaunch(db, { ...input('request-1'), request: { executor: 'codex' } })
+    ).toThrow('different content');
+
+    cancelManagedLaunch(db, 'request-1');
+    expect(enqueueManagedLaunch(db, input('request-1'))).toMatchObject({
+      existed: true,
+      launch: { state: 'cancelled' },
+    });
+    expect(listQueuedManagedLaunches(db, 'sprites')).toEqual([]);
+  });
+
+  test('rejects unknown keys that could hold secrets', () => {
+    expect(() =>
+      enqueueManagedLaunch(db, {
+        ...input('a'),
+        request: { token: 'secret' } as object,
+      })
+    ).toThrow('token');
+    expect(() =>
+      enqueueManagedLaunch(db, {
+        ...input('b'),
+        target: { kind: 'project_chat', env: {} } as EnqueueManagedLaunchInput['target'],
+      })
+    ).toThrow('env');
+    expect(listQueuedManagedLaunches(db, 'sprites')).toEqual([]);
+  });
+
+  test('lists the queue in FIFO order, and cancellation is permanent', () => {
+    enqueue('z');
+    enqueueManagedLaunch(db, {
+      ...input('a'),
+      target: { kind: 'plan', planUuid: PLAN_UUID, action: 'agent' },
+    });
+    enqueue('m');
+    expect(listQueuedManagedLaunches(db, 'sprites').map((l) => l.request_id)).toEqual([
+      'z',
+      'a',
+      'm',
+    ]);
+    expect(getManagedLaunch(db, 'a')).toMatchObject({ plan_uuid: PLAN_UUID, action: 'agent' });
+
+    expect(cancelManagedLaunch(db, 'a')).toMatchObject({
+      state: 'cancelled',
+      finished_at: expect.any(String),
+    });
+    expect(listQueuedManagedLaunches(db, 'sprites').map((l) => l.request_id)).toEqual(['z', 'm']);
+    expect(() => cancelManagedLaunch(db, 'a')).toThrow('Only a queued');
+    expect(() => updateManagedLaunch(db, 'a', { state: 'queued' })).toThrow('cannot change');
+    expect(() => updateManagedLaunch(db, 'z', { state: 'running' })).toThrow('no machine');
+    expect(() => cancelManagedLaunch(db, 'missing')).toThrow('not found');
+  });
+
+  test('assigns a queued launch only to a suitable free machine', () => {
+    const machine = addMachine();
+    const otherProject = getOrCreateProject(db, 'github.com__owner__other', { origin: 'created' });
+    const other = addMachine('tim-2', otherProject.id);
+    enqueue('a');
+    enqueue('b');
+
+    expect(() => assignManagedLaunch(db, 'a', other.id)).toThrow('different projects');
+    for (const phase of ['needs_attention', 'destroying'] as const) {
+      setManagedMachinePhase(db, machine.id, phase);
+      expect(() => assignManagedLaunch(db, 'a', machine.id)).toThrow(phase);
+    }
+
+    setManagedMachinePhase(db, machine.id, 'hibernated', { deletionDeadlineAt: PAST });
+    expect(assignManagedLaunch(db, 'a', machine.id)).toMatchObject({
+      state: 'assigned',
+      machine_id: machine.id,
+      assigned_at: expect.any(String),
+    });
+    expect(getManagedMachine(db, machine.id)).toMatchObject({
+      phase: 'hibernated',
+      deletion_deadline_at: null,
+    });
+    expect(() => assignManagedLaunch(db, 'a', machine.id)).toThrow('Only a queued');
+    expect(() => assignManagedLaunch(db, 'b', machine.id)).toThrow('active launch');
+    expect(() => cancelManagedLaunch(db, 'a')).toThrow('Only a queued');
+    expect(() => updateManagedLaunch(db, 'a', { state: 'queued' })).toThrow('cannot be queued');
+
+    updateManagedLaunch(db, 'a', { state: 'unknown' });
+    expect(() => assignManagedLaunch(db, 'b', machine.id)).toThrow('active launch');
+
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    expect(() => assignManagedLaunch(db, 'b', machine.id)).toThrow('undelivered work');
+    updateManagedLaunch(db, 'a', { deliveryStatus: 'delivered' });
+    expect(assignManagedLaunch(db, 'b', machine.id).machine_id).toBe(machine.id);
+  });
+
+  test('keeps delivery separate from the outcome', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', {
+      state: 'failed',
+      jobUuid: 'job-1',
+      sessionId: 'session-1',
+      workspaceRef: 'branch-1',
+      lastError: 'The agent failed',
+    });
+
+    const delivered = updateManagedLaunch(db, 'a', { deliveryStatus: 'delivered' });
+    expect(delivered).toMatchObject({
+      state: 'failed',
+      delivery_status: 'delivered',
+      job_uuid: 'job-1',
+      session_id: 'session-1',
+      workspace_ref: 'branch-1',
+      last_error: 'The agent failed',
+      finished_at: expect.any(String),
+    });
+    expect(() => updateManagedLaunch(db, 'a', { state: 'completed' })).toThrow('cannot change');
+  });
+
+  test('applies the deadline rules', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+
+    function expectBlocked(): void {
+      expect(() =>
+        setManagedMachinePhase(db, machine.id, 'idle', { idleDeadlineAt: FUTURE })
+      ).toThrow('cannot be idle');
+      expect(() =>
+        setManagedMachinePhase(db, machine.id, 'hibernated', { deletionDeadlineAt: FUTURE })
+      ).toThrow('cannot have a deletion deadline');
+    }
+    expectBlocked();
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    expectBlocked();
+    updateManagedLaunch(db, 'a', { deliveryStatus: 'failed' });
+    expectBlocked();
+    expect(setManagedMachinePhase(db, machine.id, 'hibernated').deletion_deadline_at).toBeNull();
+
+    updateManagedLaunch(db, 'a', { deliveryStatus: 'not_required' });
+    expect(() => setManagedMachinePhase(db, machine.id, 'idle')).toThrow('needs an idle deadline');
+    expect(
+      setManagedMachinePhase(db, machine.id, 'idle', { idleDeadlineAt: FUTURE }).idle_deadline_at
+    ).toBe(FUTURE);
+    expect(
+      setManagedMachinePhase(db, machine.id, 'hibernated', { deletionDeadlineAt: FUTURE })
+    ).toMatchObject({ idle_deadline_at: null, deletion_deadline_at: FUTURE });
+    expect(setManagedMachinePhase(db, machine.id, 'destroying').deletion_deadline_at).toBe(FUTURE);
+
+    expect(setManagedMachinePhase(db, machine.id, 'destroyed')).toMatchObject({
+      destroyed_at: expect.any(String),
+      deletion_deadline_at: null,
+    });
+    expect(() => setManagedMachinePhase(db, machine.id, 'online')).toThrow('destroyed');
+  });
+
+  test('lists expired idle and deletion deadlines', () => {
+    const idle = addMachine('idle');
+    const later = addMachine('later');
+    const asleep = addMachine('asleep');
+    const woken = addMachine('woken');
+    setManagedMachinePhase(db, idle.id, 'idle', { idleDeadlineAt: NOW });
+    setManagedMachinePhase(db, later.id, 'idle', { idleDeadlineAt: FUTURE });
+    setManagedMachinePhase(db, asleep.id, 'hibernated', { deletionDeadlineAt: PAST });
+    setManagedMachinePhase(db, woken.id, 'hibernated', { deletionDeadlineAt: PAST });
+    enqueue('a');
+    assignManagedLaunch(db, 'a', woken.id);
+
+    // A time without milliseconds is compared as the same instant.
+    const now = '2026-02-01T00:00:00Z';
+    expect(listIdleExpiredMachines(db, now).map((m) => m.id)).toEqual([idle.id]);
+    expect(listDeletionExpiredMachines(db, now).map((m) => m.id)).toEqual([asleep.id]);
+  });
+
+  test('keeps history after the machine is destroyed and its host and project are removed', () => {
+    const machine = addMachine();
+    createRunnerHost(db, { name: 'Machine', hostId: 'machine' });
+    linkManagedMachineHost(db, machine.id, 'machine');
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', { state: 'completed', deliveryStatus: 'delivered' });
+    setManagedMachinePhase(db, machine.id, 'destroyed');
+
+    expect(getManagedMachineByHostId(db, 'machine')).toBeNull();
+    expect(deleteHost(db, 'machine')).toBe(true);
+    db.run('DELETE FROM project WHERE id = ?', [projectId]);
+
+    expect(getManagedMachine(db, machine.id)).toMatchObject({
+      host_id: 'machine',
+      project_id: null,
+      phase: 'destroyed',
+    });
+    expect(listManagedLaunchesForMachine(db, machine.id)).toMatchObject([
+      { request_id: 'a', project_id: null, state: 'completed' },
+    ]);
+  });
+});
+
+describe('managed machine registry in a database file', () => {
+  let tempDir: string;
+  let dbPath: string;
+
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-managed-'));
+    dbPath = path.join(tempDir, 'tim.db');
+    setup(openDatabase(dbPath));
+  });
+
+  afterEach(async () => {
+    db.close(false);
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  function reopen(): void {
+    db.close(false);
+    db = openDatabase(dbPath);
+  }
+
+  test('migrates a version 109 database and keeps its hosts', () => {
+    createRunnerHost(db, { name: 'Laptop', hostId: 'laptop', ephemeral: true });
+    recordHostConnected(db, 'laptop', { platform: 'linux', version: 'v1', protocolVersion: 1 });
+    const before = getHost(db, 'laptop');
+    // Migration 110 only adds tables, so this is the version 109 shape.
+    db.run('DROP TABLE managed_launch');
+    db.run('DROP TABLE managed_machine');
+    db.run('UPDATE schema_version SET version = 109');
+
+    reopen();
+
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 110 });
+    expect(getHost(db, 'laptop')).toEqual(before);
+    expect(addMachine().phase).toBe('creating');
+  });
+
+  test('history and the queue survive a restart', () => {
+    const machine = addMachine();
+    for (const [requestId, state] of [
+      ['first', 'completed'],
+      ['second', 'failed'],
+    ] as const) {
+      enqueue(requestId);
+      assignManagedLaunch(db, requestId, machine.id);
+      updateManagedLaunch(db, requestId, {
+        state,
+        deliveryStatus: 'delivered',
+        sessionId: `session-${requestId}`,
+      });
+    }
+    enqueue('waiting');
+
+    reopen();
+
+    expect(listManagedLaunchesForMachine(db, machine.id)).toMatchObject([
+      { request_id: 'first', state: 'completed', session_id: 'session-first' },
+      { request_id: 'second', state: 'failed', session_id: 'session-second' },
+    ]);
+    expect(listQueuedManagedLaunches(db, 'sprites')).toMatchObject([
+      { request_id: 'waiting', machine_id: null, assigned_at: null },
+    ]);
+  });
+});

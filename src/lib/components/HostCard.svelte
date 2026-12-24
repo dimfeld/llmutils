@@ -43,6 +43,11 @@
             >This server</span
           >
         {/if}
+        {#if host.managed}
+          <span class="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
+            >Managed</span
+          >
+        {/if}
         {#if host.ephemeral}
           <span class="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
             >Ephemeral</span
@@ -58,9 +63,11 @@
             >Revoke</Button
           >
         {/if}
-        <Button variant="destructive" size="sm" disabled={busy} onclick={() => onremove?.(host)}
-          >Remove</Button
-        >
+        {#if !host.managed}
+          <Button variant="destructive" size="sm" disabled={busy} onclick={() => onremove?.(host)}
+            >Remove</Button
+          >
+        {/if}
       </div>
     {/if}
   </div>

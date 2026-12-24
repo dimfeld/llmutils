@@ -2550,6 +2550,121 @@ defaultExecutor: direct-call
       }
     });
 
+    describe('managed machines', () => {
+      let originalEnv: string | undefined;
+      let globalConfigPath: string;
+
+      beforeEach(async () => {
+        originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
+        delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+        globalConfigPath = path.join(fakeHomeDir, '.config', 'tim', 'config.yml');
+        await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+      });
+
+      afterEach(() => {
+        if (originalEnv !== undefined) {
+          process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;
+        }
+      });
+
+      async function loadGlobal(managedMachines: unknown) {
+        await fs.writeFile(globalConfigPath, yaml.stringify({ managedMachines }), 'utf-8');
+        clearConfigCache();
+        return (await loadEffectiveConfig()).managedMachines;
+      }
+
+      test('applies defaults to an enabled provider, and keeps set values', async () => {
+        const defaults = { idleMinutes: 5, sleepRetentionHours: 24, maxActiveMachines: 3 };
+        expect((await loadGlobal({ provider: 'sprites' }))?.providers?.sprites).toEqual(defaults);
+        expect(
+          (await loadGlobal({ providers: { sprites: { idleMinutes: 0.5 } } }))?.providers?.sprites
+        ).toEqual({ ...defaults, idleMinutes: 0.5 });
+        expect(await loadGlobal({ runnerUrl: 'wss://server:8123' })).toEqual({
+          runnerUrl: 'wss://server:8123',
+        });
+        // --config can point at the global file.
+        clearConfigCache();
+        expect((await loadEffectiveConfig(globalConfigPath)).managedMachines).toEqual({
+          runnerUrl: 'wss://server:8123',
+        });
+      });
+
+      test.each([
+        ['idleMinutes', 0],
+        ['idleMinutes', 'soon'],
+        ['sleepRetentionHours', -1],
+        ['sleepRetentionHours', Number.POSITIVE_INFINITY],
+        ['maxActiveMachines', 0],
+        ['maxActiveMachines', -1],
+        ['maxActiveMachines', 1.5],
+        ['token', 'plain-secret'],
+        ['token', { env: 'SPRITES_TOKEN', file: '/secrets/sprites' }],
+        ['token', { file: 'relative/path' }],
+        ['token', {}],
+      ])('rejects providers.sprites.%s = %j', async (key, value) => {
+        await expect(loadGlobal({ providers: { sprites: { [key]: value } } })).rejects.toThrow(
+          `managedMachines.providers.sprites.${key}`
+        );
+      });
+
+      test.each([
+        { provider: 'sprites', providers: { sprites: { maxActiveMachines: 99 } } },
+        { provider: 'other', providers: { sprites: { token: 'plain-secret' } } },
+      ])('ignores repository and local values %j', async (repoValue) => {
+        const repoConfig = yaml.stringify({ managedMachines: repoValue });
+        await fs.writeFile(path.join(configDir, 'tim.yml'), repoConfig, 'utf-8');
+        await fs.writeFile(path.join(configDir, 'tim.local.yml'), repoConfig, 'utf-8');
+
+        const managed = await loadGlobal({
+          provider: 'sprites',
+          providers: {
+            sprites: { token: { env: 'SPRITES_TOKEN' }, maxActiveMachines: 2 },
+          },
+        });
+
+        expect(managed?.providers?.sprites).toMatchObject({
+          token: { env: 'SPRITES_TOKEN' },
+          maxActiveMachines: 2,
+        });
+      });
+
+      test('a repository cannot enable a provider, but can set the setup script', async () => {
+        await fs.writeFile(
+          path.join(configDir, 'tim.yml'),
+          yaml.stringify({
+            managedMachines: { provider: 'sprites' },
+            managedMachineSetupScript: '..foo/setup.sh',
+          }),
+          'utf-8'
+        );
+
+        const config = await loadEffectiveConfig();
+
+        expect(config.managedMachines).toBeUndefined();
+        expect(config.managedMachineSetupScript).toBe('..foo/setup.sh');
+      });
+
+      test.each([
+        '',
+        '.',
+        '/etc/setup.sh',
+        'C:\\setup.sh',
+        '\\\\server\\setup.sh',
+        '..',
+        '../setup.sh',
+        'scripts/../../setup.sh',
+        'scripts\\..\\..\\setup.sh',
+      ])('rejects the setup script path %j', async (managedMachineSetupScript) => {
+        await fs.writeFile(
+          path.join(configDir, 'tim.yml'),
+          yaml.stringify({ managedMachineSetupScript }),
+          'utf-8'
+        );
+
+        await expect(loadEffectiveConfig()).rejects.toThrow('managedMachineSetupScript');
+      });
+    });
+
     test('local prCreation partial override does not clobber main draft value', async () => {
       const mainConfigPath = path.join(configDir, 'tim.yml');
       const localConfigPath = path.join(configDir, 'tim.local.yml');

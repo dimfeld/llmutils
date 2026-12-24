@@ -58,6 +58,145 @@
       },
       "additionalProperties": false
     },
+    "managedMachines": {
+      "description": "Settings for machines that the server creates on a provider. It is used only in the global config.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "The enabled provider (`sprites` is Sprites 2). Unset disables managed machines.",
+          "type": "string",
+          "enum": [
+            "sprites"
+          ]
+        },
+        "runnerUrl": {
+          "description": "WebSocket URL that managed machines use to reach this server",
+          "type": "string",
+          "format": "uri"
+        },
+        "timSourcePath": {
+          "description": "Absolute path of the tim source checkout used to build the runner",
+          "type": "string"
+        },
+        "tailscale": {
+          "type": "object",
+          "properties": {
+            "clientId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientSecret": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "env": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    }
+                  },
+                  "required": [
+                    "env"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Where to read a secret: exactly one of `env` (variable name) or `file` (absolute path)"
+            },
+            "tag": {
+              "type": "string",
+              "pattern": "^tag:[A-Za-z][A-Za-z0-9-]*$"
+            },
+            "tailnet": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "providers": {
+          "type": "object",
+          "properties": {
+            "sprites": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "description": "Sprites organization",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "file"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "Where to read a secret: exactly one of `env` (variable name) or `file` (absolute path)"
+                },
+                "idleMinutes": {
+                  "description": "Idle period of a machine. Default 5",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "sleepRetentionHours": {
+                  "description": "Time to keep a sleeping machine. Default 24",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "maxActiveMachines": {
+                  "description": "Limit of active machines. Default 3",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "managedMachineSetupScript": {
+      "description": "Setup script of this project for managed machines, relative to the repository root. The project config sets it.",
+      "type": "string",
+      "minLength": 1
+    },
     "sync": {
       "description": "Deprecated. Node sync was removed. Move `sync.nodeId` to the top-level `nodeId`."
     },

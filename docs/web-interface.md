@@ -612,7 +612,7 @@ The management commands return `{ projectId, displayName, name, description, ori
   - `addHost` (command) returns the host ID, the token, the guessed server URL, and the `tim runner configure` command. The page shows them one time. A `HostIdError` becomes a 400 error with its message.
   - `revokeHost` and `removeHost` (commands) change the DB, then call `RunnerHub.disconnectHost()`, so that a connected runner is disconnected at once. The server host cannot be revoked or removed.
   - Each command refreshes `listHostsWithStatus`.
-- `HostCard.svelte` shows one host: state badge, markers for the server and ephemeral hosts, platform, version, last contact, last error, reported projects and workspaces, and the Revoke and Remove buttons (runner hosts only). `src/lib/utils/host_display.ts` has the labels.
+- `HostCard.svelte` shows one host: state badge, markers for the server, managed, and ephemeral hosts, platform, version, last contact, last error, reported projects and workspaces, and the Revoke and Remove buttons (runner hosts only; no Remove button for the host of a [managed machine](runner.md#managed-machines)). `src/lib/utils/host_display.ts` has the labels.
 - The page refreshes the query on the `host:updated` SSE event (`sessionManager.onEvent`), and every 30 seconds as a fallback.
 
 ### Sidebar Integration

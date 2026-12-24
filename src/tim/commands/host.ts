@@ -12,6 +12,7 @@ import {
   revokeHost,
   type HostRow,
 } from '../db/host.js';
+import { getManagedMachineByHostId } from '../db/managed_machine.js';
 import { buildRunnerConfigureCommand, guessRunnerServerUrl } from '../runner/config.js';
 
 /**
@@ -113,9 +114,10 @@ export async function handleHostRevokeCommand(hostId: string): Promise<void> {
   requireRunnerHost(hostId);
   const host = revokeHost(getDatabase(), hostId);
   log(`Revoked the token of host "${host.name}" (${host.host_id}).`);
-  log(
-    'A connected runner is disconnected at its next heartbeat. To use the machine again, remove the host and register it again.'
-  );
+  const nextStep = getManagedMachineByHostId(getDatabase(), hostId)
+    ? 'The host belongs to a managed machine, so you cannot remove it until the machine is destroyed.'
+    : 'To use the machine again, remove the host and register it again.';
+  log(`A connected runner is disconnected at its next heartbeat. ${nextStep}`);
 }
 
 export async function handleHostRemoveCommand(hostId: string): Promise<void> {

@@ -2779,6 +2779,65 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 110,
+    // The registry of managed machines and their launches (`src/tim/db/managed_machine.ts`).
+    // The rows are history and record who owns a provider resource, so nothing cascades to them.
+    // `host_id`, `plan_uuid`, `job_uuid`, and `session_id` have no foreign key: the row must keep
+    // the value after the host, plan, job, or session is removed.
+    up: `
+      CREATE TABLE IF NOT EXISTS managed_machine (
+        id TEXT PRIMARY KEY NOT NULL,
+        provider TEXT NOT NULL,
+        resource_name TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        provider_id TEXT,
+        host_id TEXT,
+        project_id INTEGER REFERENCES project(id) ON DELETE SET NULL,
+        phase TEXT NOT NULL,
+        idle_deadline_at TEXT,
+        deletion_deadline_at TEXT,
+        setup_script_path TEXT,
+        setup_script_hash TEXT,
+        last_error TEXT,
+        last_error_at TEXT,
+        phase_changed_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        destroyed_at TEXT,
+        UNIQUE (provider, resource_name)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_machine_host
+        ON managed_machine(host_id) WHERE host_id IS NOT NULL AND phase <> 'destroyed';
+
+      CREATE TABLE IF NOT EXISTS managed_launch (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id TEXT NOT NULL UNIQUE,
+        provider TEXT NOT NULL,
+        project_id INTEGER REFERENCES project(id) ON DELETE SET NULL,
+        target_json TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        machine_id TEXT REFERENCES managed_machine(id),
+        plan_uuid TEXT,
+        action TEXT,
+        job_uuid TEXT,
+        session_id TEXT,
+        workspace_ref TEXT,
+        delivery_status TEXT NOT NULL,
+        last_error TEXT,
+        last_error_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        assigned_at TEXT,
+        finished_at TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_launch_active_machine
+        ON managed_launch(machine_id) WHERE state IN ('assigned', 'running', 'unknown');
+      CREATE INDEX IF NOT EXISTS idx_managed_launch_machine ON managed_launch(machine_id, id);
+      CREATE INDEX IF NOT EXISTS idx_managed_launch_queue ON managed_launch(provider, state, id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

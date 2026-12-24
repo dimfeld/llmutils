@@ -79,6 +79,17 @@ export class HostIdError extends Error {
   }
 }
 
+/** A managed machine that is not destroyed uses the host, so the host cannot be removed. */
+export class ManagedHostError extends Error {
+  constructor(hostId: string) {
+    super(
+      `Host "${hostId}" belongs to a managed machine that is not destroyed, so it cannot be removed. ` +
+        'To stop its access, revoke its token.'
+    );
+    this.name = 'ManagedHostError';
+  }
+}
+
 export function validateHostId(hostId: string): void {
   if (!HOST_ID_PATTERN.test(hostId)) {
     throw new HostIdError(
@@ -199,7 +210,10 @@ export function revokeHost(db: Database, hostId: string): HostRow {
     .immediate();
 }
 
-/** Deletes a runner host, and marks its running jobs as failed. Returns false when the host does not exist. */
+/**
+ * Deletes a runner host, and marks its running jobs as failed. Returns false when the host does not
+ * exist. Throws `ManagedHostError` for the host of a managed machine that is not destroyed.
+ */
 export function deleteHost(db: Database, hostId: string): boolean {
   return db
     .transaction((): boolean => {
@@ -209,6 +223,14 @@ export function deleteHost(db: Database, hostId: string): boolean {
       }
       if (host.kind !== 'runner') {
         throw new Error('The server host cannot be removed');
+      }
+      const managed = db
+        .prepare<{ id: string }, [string]>(
+          "SELECT id FROM managed_machine WHERE host_id = ? AND phase <> 'destroyed'"
+        )
+        .get(hostId);
+      if (managed) {
+        throw new ManagedHostError(hostId);
       }
       db.prepare('DELETE FROM project_host_location WHERE host_id = ?').run(hostId);
       db.prepare('DELETE FROM host WHERE host_id = ?').run(hostId);
@@ -314,7 +336,8 @@ export function recordHostError(db: Database, hostId: string, message: string): 
 
 /**
  * Lists ephemeral runner hosts whose last contact (or creation, when they never connected) is
- * before `cutoffIso`. The caller must skip hosts that are online now.
+ * before `cutoffIso`. The caller must skip hosts that are online now. The host of a managed machine
+ * that is not destroyed is never listed: such a machine can be asleep for a long time.
  */
 export function listEphemeralHostsToRemove(db: Database, cutoffIso: string): HostRow[] {
   return db
@@ -322,6 +345,10 @@ export function listEphemeralHostsToRemove(db: Database, cutoffIso: string): Hos
       `SELECT * FROM host
        WHERE kind = 'runner' AND ephemeral = 1
          AND COALESCE(last_seen_at, created_at) < ?
+         AND NOT EXISTS (
+           SELECT 1 FROM managed_machine
+           WHERE managed_machine.host_id = host.host_id AND managed_machine.phase <> 'destroyed'
+         )
        ORDER BY host_id`
     )
     .all(cutoffIso)

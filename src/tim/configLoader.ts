@@ -12,7 +12,11 @@ import { quiet } from '../common/process.js';
 import { normalizeGitHubUsername } from '../common/github/username.js';
 import { debugLog, error, log, warn } from '../logging.js';
 import {
+  DEFAULT_MANAGED_MACHINE_IDLE_MINUTES,
+  DEFAULT_MANAGED_MACHINE_MAX_ACTIVE,
+  DEFAULT_MANAGED_MACHINE_SLEEP_RETENTION_HOURS,
   type InboxConfigInput,
+  type ManagedMachinesConfig,
   type TimConfig,
   timConfigSchema,
   getDefaultConfig,
@@ -542,6 +546,8 @@ export async function loadConfig(
       delete configRecord.sync;
       // The runner connection settings (with the host token) are machine-local too.
       delete configRecord.runner;
+      // A checkout cannot change the provider account or the capacity limit.
+      delete configRecord.managedMachines;
     }
     if (options.stripSlack) {
       delete configRecord.slack;
@@ -634,9 +640,34 @@ function assertNotificationCommandConfigured(config: TimConfig): void {
   }
 }
 
+function applyManagedMachineDefaults(
+  managedMachines: ManagedMachinesConfig
+): ManagedMachinesConfig {
+  const sprites = managedMachines.providers?.sprites;
+  if (managedMachines.provider !== 'sprites' && !sprites) {
+    return managedMachines;
+  }
+  return {
+    ...managedMachines,
+    providers: {
+      ...managedMachines.providers,
+      sprites: {
+        ...sprites,
+        idleMinutes: sprites?.idleMinutes ?? DEFAULT_MANAGED_MACHINE_IDLE_MINUTES,
+        sleepRetentionHours:
+          sprites?.sleepRetentionHours ?? DEFAULT_MANAGED_MACHINE_SLEEP_RETENTION_HOURS,
+        maxActiveMachines: sprites?.maxActiveMachines ?? DEFAULT_MANAGED_MACHINE_MAX_ACTIVE,
+      },
+    },
+  };
+}
+
 function applyReadTimeDefaults(config: TimConfig): TimConfig {
   const withTopLevelDefaults: TimConfig = {
     ...config,
+    ...(config.managedMachines
+      ? { managedMachines: applyManagedMachineDefaults(config.managedMachines) }
+      : {}),
     artifactRetentionDays: config.artifactRetentionDays ?? 30,
   };
 
@@ -734,6 +765,8 @@ export async function loadEffectiveConfig(
       globalConfig?.nodeId ?? (configIsGlobal ? config?.nodeId : undefined);
     const machineLocalRunner =
       globalConfig?.runner ?? (configIsGlobal ? config?.runner : undefined);
+    const machineLocalManagedMachines =
+      globalConfig?.managedMachines ?? (configIsGlobal ? config?.managedMachines : undefined);
     const machineLocalSlack = globalConfig?.slack ?? (configIsGlobal ? config?.slack : undefined);
     const machineLocalGitHubWebhooks =
       globalConfig?.githubWebhooks ?? (configIsGlobal ? config?.githubWebhooks : undefined);
@@ -799,6 +832,14 @@ export async function loadEffectiveConfig(
       effectiveConfig = { ...effectiveConfig, runner: machineLocalRunner };
     } else {
       const { runner: _stripped, ...rest } = effectiveConfig;
+      effectiveConfig = rest as TimConfig;
+    }
+
+    // Restore the managed machine settings from the global config; repo/local configs cannot set them.
+    if (machineLocalManagedMachines !== undefined) {
+      effectiveConfig = { ...effectiveConfig, managedMachines: machineLocalManagedMachines };
+    } else {
+      const { managedMachines: _stripped, ...rest } = effectiveConfig;
       effectiveConfig = rest as TimConfig;
     }
 

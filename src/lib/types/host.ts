@@ -27,6 +27,8 @@ export interface HostView {
   kind: 'server' | 'runner';
   state: HostState;
   ephemeral: boolean;
+  /** A managed machine uses the host, so the user cannot remove it. */
+  managed: boolean;
   platform: string | null;
   version: string | null;
   protocolVersion: number | null;

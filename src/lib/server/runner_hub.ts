@@ -8,6 +8,7 @@ import {
   findHostByTokenHash,
   getHost,
   listEphemeralHostsToRemove,
+  ManagedHostError,
   recordHostConnected,
   recordHostError,
   recordHostReport,
@@ -510,11 +511,16 @@ export class RunnerHub {
       if (this.isOnline(host.host_id)) {
         continue;
       }
-      if (deleteHost(this.db, host.host_id)) {
-        removed.push(host.host_id);
-        console.log(`[runner_hub] Removed ephemeral host ${host.host_id} (${host.name})`);
-        this.disconnectHost(host.host_id, 'removed');
+      try {
+        if (!deleteHost(this.db, host.host_id)) continue;
+      } catch (err) {
+        // Another process can link a machine to the host after the list was read.
+        if (err instanceof ManagedHostError) continue;
+        throw err;
       }
+      removed.push(host.host_id);
+      console.log(`[runner_hub] Removed ephemeral host ${host.host_id} (${host.name})`);
+      this.disconnectHost(host.host_id, 'removed');
     }
     return removed;
   }

@@ -24,7 +24,10 @@ export interface ProjectDeleteSummary {
   filesKept: true;
 }
 
-/** Per-project tables that `otherRecords` counts. Each has a `project_id` column. */
+/**
+ * Per-project tables that `otherRecords` counts. Each has a `project_id` column. `managed_machine`
+ * and `managed_launch` are not here: a delete keeps their rows and only clears `project_id`.
+ */
 const OTHER_RECORD_TABLES = [
   'scheduled_task_run',
   'scheduled_task_proposal',

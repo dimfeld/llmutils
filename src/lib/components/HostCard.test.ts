@@ -11,6 +11,7 @@ function makeHost(overrides: Partial<HostView> = {}): HostView {
     kind: 'runner',
     state: 'online',
     ephemeral: false,
+    managed: false,
     platform: 'darwin',
     version: 'abc123',
     protocolVersion: 1,
@@ -74,6 +75,13 @@ describe('HostCard', () => {
     expect(body).toContain('This server');
     expect(body).not.toContain('Revoke');
     expect(body).not.toContain('Remove');
+  });
+
+  test('a managed host has a Revoke action and no Remove action', () => {
+    const { body } = render(HostCard, { props: { host: makeHost({ managed: true }) } });
+    expect(body).toContain('Managed');
+    expect(body).toContain('>Revoke<');
+    expect(body).not.toContain('>Remove<');
   });
 
   test('lists reported projects with server links and workspaces', () => {

@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as z from 'zod/v4';
 import { DEFAULT_EXECUTOR } from './constants.js';
 import {
@@ -303,6 +304,98 @@ export const runnerConfigSchema = z
 
 export type RunnerConfig = z.infer<typeof runnerConfigSchema>;
 
+export const MANAGED_MACHINE_PROVIDERS = ['sprites'] as const;
+export type ManagedMachineProvider = (typeof MANAGED_MACHINE_PROVIDERS)[number];
+
+export const DEFAULT_MANAGED_MACHINE_IDLE_MINUTES = 5;
+export const DEFAULT_MANAGED_MACHINE_SLEEP_RETENTION_HOURS = 24;
+export const DEFAULT_MANAGED_MACHINE_MAX_ACTIVE = 3;
+
+const absolutePathSchema = z
+  .string()
+  .refine((value) => path.isAbsolute(value), 'The path must be absolute');
+
+/** Names a secret. It never contains the secret. */
+export const credentialReferenceSchema = z
+  .union([
+    z
+      .object({
+        env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Must be an environment variable name'),
+      })
+      .strict(),
+    z.object({ file: absolutePathSchema }).strict(),
+  ])
+  .describe(
+    'Where to read a secret: exactly one of `env` (variable name) or `file` (absolute path)'
+  );
+
+export type CredentialReference = z.infer<typeof credentialReferenceSchema>;
+
+const spritesProviderSchema = z
+  .object({
+    organization: z.string().min(1).optional().describe('Sprites organization'),
+    token: credentialReferenceSchema.optional(),
+    idleMinutes: z
+      .number()
+      .positive()
+      .optional()
+      .describe(`Idle period of a machine. Default ${DEFAULT_MANAGED_MACHINE_IDLE_MINUTES}`),
+    sleepRetentionHours: z
+      .number()
+      .positive()
+      .optional()
+      .describe(
+        `Time to keep a sleeping machine. Default ${DEFAULT_MANAGED_MACHINE_SLEEP_RETENTION_HOURS}`
+      ),
+    maxActiveMachines: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(`Limit of active machines. Default ${DEFAULT_MANAGED_MACHINE_MAX_ACTIVE}`),
+  })
+  .strict();
+
+export const managedMachinesConfigSchema = z
+  .object({
+    provider: z
+      .enum(MANAGED_MACHINE_PROVIDERS)
+      .optional()
+      .describe('The enabled provider (`sprites` is Sprites 2). Unset disables managed machines.'),
+    runnerUrl: z
+      .url({ protocol: /^wss?$/ })
+      .optional()
+      .describe('WebSocket URL that managed machines use to reach this server'),
+    timSourcePath: absolutePathSchema
+      .optional()
+      .describe('Absolute path of the tim source checkout used to build the runner'),
+    tailscale: z
+      .object({
+        clientId: z.string().min(1).optional(),
+        clientSecret: credentialReferenceSchema.optional(),
+        tag: z
+          .string()
+          .regex(/^tag:[A-Za-z][A-Za-z0-9-]*$/, 'Must be "tag:<name>"')
+          .optional(),
+        tailnet: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    providers: z.object({ sprites: spritesProviderSchema.optional() }).strict().optional(),
+  })
+  .strict();
+
+export type ManagedMachinesConfig = z.infer<typeof managedMachinesConfigSchema>;
+
+/** A path that stays inside the repository. This does not look at the filesystem. */
+function isRepositoryRelativePath(value: string): boolean {
+  if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value)) {
+    return false;
+  }
+  const normalized = path.posix.normalize(value.replaceAll('\\', '/'));
+  return normalized !== '.' && normalized !== '..' && !normalized.startsWith('../');
+}
+
 export type SlackWorkspaceConfig = z.infer<typeof slackWorkspaceConfigSchema>;
 export type SlackConfigInput = z.infer<typeof slackConfigSchema>;
 
@@ -580,6 +673,23 @@ export const timConfigSchema = z
       .optional()
       .describe(
         'Machine-local settings for `tim runner`, which connects this machine to a tim server. It is used only in the global config. Set it with `tim runner configure`.'
+      ),
+    /** Settings of server-created machines. Read from the global config only. */
+    managedMachines: managedMachinesConfigSchema
+      .optional()
+      .describe(
+        'Settings for machines that the server creates on a provider. It is used only in the global config.'
+      ),
+    managedMachineSetupScript: z
+      .string()
+      .min(1)
+      .refine(
+        isRepositoryRelativePath,
+        'Must be a path inside the repository, relative to its root'
+      )
+      .optional()
+      .describe(
+        'Setup script of this project for managed machines, relative to the repository root. The project config sets it.'
       ),
     /** Old node sync section. The loader moves `sync.nodeId` to `nodeId` and drops the rest. */
     sync: z

@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import type { HostState, HostView } from '#lib/types/host.js';
 import { listHosts, type HostRow } from '$tim/db/host.js';
+import { listManagedHostIds } from '$tim/db/managed_machine.js';
 import { listProjects } from '$tim/db/project.js';
 import { buildRunnerReport } from '$tim/runner/report.js';
 
@@ -35,6 +36,8 @@ export function listHostViews(db: Database, isOnline: (hostId: string) => boolea
     ])
   );
 
+  const managedHostIds = listManagedHostIds(db);
+
   return listHosts(db).map((host) => {
     const report = host.kind === 'server' ? buildRunnerReport(db) : host.report;
     return {
@@ -43,6 +46,7 @@ export function listHostViews(db: Database, isOnline: (hostId: string) => boolea
       kind: host.kind,
       state: hostState(host, isOnline(host.host_id)),
       ephemeral: host.ephemeral,
+      managed: managedHostIds.has(host.host_id),
       platform: host.platform,
       version: host.version,
       protocolVersion: host.protocol_version,

@@ -12,6 +12,11 @@ import {
   recordHostReport,
   revokeHost as revokeHostInDb,
 } from '$tim/db/host.js';
+import {
+  createManagedMachine,
+  linkManagedMachineHost,
+  setManagedMachinePhase,
+} from '$tim/db/managed_machine.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { RUNNER_CLOSE_CODES, RUNNER_PROTOCOL_VERSION } from '$tim/runner/protocol.js';
 import { hostState } from '#lib/server/hosts.js';
@@ -258,5 +263,35 @@ describe('hosts remote functions', () => {
       status: 404,
     });
     expect(getHost(currentDb, 'server-node')).not.toBeNull();
+  });
+
+  test('a managed host cannot be removed, but can be revoked', async () => {
+    createRunnerHost(currentDb, { name: 'Machine', hostId: 'machine' });
+    const machine = createManagedMachine(currentDb, {
+      provider: 'sprites',
+      resourceName: 'tim-1',
+      ownerId: 'server-node',
+      projectId: null,
+    });
+    linkManagedMachineHost(currentDb, machine.id, 'machine');
+    const socket = connectHost(hub, 'machine');
+
+    expect(await invokeQuery(listHostsWithStatus)).toContainEqual(
+      expect.objectContaining({ hostId: 'machine', managed: true })
+    );
+    await expect(invokeCommand(removeHost, { hostId: 'machine' })).rejects.toMatchObject({
+      status: 409,
+      body: { message: expect.stringContaining('managed machine') },
+    });
+    expect(socket.closedWith).toBeNull();
+    expect(hub.isOnline('machine')).toBe(true);
+
+    await invokeCommand(revokeHost, { hostId: 'machine' });
+    expect(getHost(currentDb, 'machine')?.revoked_at).not.toBeNull();
+    expect(socket.closedWith).toBe(RUNNER_CLOSE_CODES.unauthorized);
+
+    setManagedMachinePhase(currentDb, machine.id, 'destroyed');
+    await invokeCommand(removeHost, { hostId: 'machine' });
+    expect(getHost(currentDb, 'machine')).toBeNull();
   });
 });

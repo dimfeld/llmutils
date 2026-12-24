@@ -2,6 +2,12 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { openDatabase } from '../db/database.js';
+import {
+  createManagedMachine,
+  enqueueManagedLaunch,
+  getManagedLaunch,
+  getManagedMachine,
+} from '../db/managed_machine.js';
 import { addPermission } from '../db/permission.js';
 import { upsertPlanInTransaction } from '../db/plan.js';
 import { getOrCreateProject, type Project } from '../db/project.js';
@@ -132,6 +138,28 @@ describe('project delete summary', () => {
       otherRecords: 0,
       filesKept: true,
     });
+  });
+
+  test('managed machine records are not counted, and stay after the delete', () => {
+    const machine = createManagedMachine(db, {
+      provider: 'sprites',
+      resourceName: 'tim-1',
+      ownerId: 'server',
+      projectId: project.id,
+    });
+    enqueueManagedLaunch(db, {
+      requestId: 'request-1',
+      provider: 'sprites',
+      projectId: project.id,
+      target: { kind: 'project_chat' },
+      request: {},
+    });
+
+    const summary = deleteProjectStateInTransaction(db, project);
+
+    expect(summary.otherRecords).toBe(0);
+    expect(getManagedMachine(db, machine.id)?.project_id).toBeNull();
+    expect(getManagedLaunch(db, 'request-1')?.project_id).toBeNull();
   });
 
   test('the PR status count matches what the delete removes', () => {

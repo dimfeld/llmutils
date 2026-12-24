@@ -20,7 +20,7 @@ const modelSchema = z.string().min(1);
 const titleSchema = z.string().max(200);
 const initialPromptSchema = z.string().max(100_000);
 
-const chatOptions = {
+export const chatOptions = {
   executor: z.enum(CHAT_LAUNCH_EXECUTORS),
   model: modelSchema.optional(),
   initialPrompt: initialPromptSchema.optional(),

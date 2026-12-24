@@ -8,12 +8,20 @@ import { createRecordingAdapter } from '../../logging/test_helpers.js';
 import { hashToken } from '../../common/token_hash.js';
 import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
 import {
+  createRunnerHost,
   ensureServerHost,
   findHostByTokenHash,
   getHost,
+  ManagedHostError,
   recordHostConnected,
   recordHostError,
 } from '../db/host.js';
+import {
+  createManagedMachine,
+  getManagedMachine,
+  linkManagedMachineHost,
+  setManagedMachinePhase,
+} from '../db/managed_machine.js';
 import { guessRunnerServerUrl } from '../runner/config.js';
 import {
   handleHostAddCommand,
@@ -158,6 +166,31 @@ describe('tim host', () => {
     await expect(handleHostRemoveCommand('server-node')).rejects.toThrow('cannot be removed');
     await expect(handleHostRevokeCommand('missing')).rejects.toThrow('Host not found');
     await expect(handleHostRemoveCommand('missing')).rejects.toThrow('Host not found');
+  });
+
+  test('a managed host can be revoked, but removed only after the machine is destroyed', async () => {
+    const db = getDatabase();
+    createRunnerHost(db, { name: 'Machine', hostId: 'machine' });
+    const machine = createManagedMachine(db, {
+      provider: 'sprites',
+      resourceName: 'tim-1',
+      ownerId: 'server-node',
+      projectId: null,
+    });
+    linkManagedMachineHost(db, machine.id, 'machine');
+
+    await expect(handleHostRemoveCommand('machine')).rejects.toThrow(ManagedHostError);
+    expect(getHost(db, 'machine')).not.toBeNull();
+
+    const output = await capture(() => handleHostRevokeCommand('machine'));
+    expect(output).toContain('managed machine');
+    expect(output).not.toContain('register it again');
+    expect(getHost(db, 'machine')?.revoked_at).not.toBeNull();
+
+    setManagedMachinePhase(db, machine.id, 'destroyed');
+    await capture(() => handleHostRemoveCommand('machine'));
+    expect(getHost(db, 'machine')).toBeNull();
+    expect(getManagedMachine(db, machine.id)?.host_id).toBe('machine');
   });
 });
 
