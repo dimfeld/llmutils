@@ -14,6 +14,13 @@ function conversation(overrides: Partial<AgentConversationView> = {}): AgentConv
     title: 'Overseer',
     agentName: 'Overseer',
     archived: false,
+    choice: { provider: 'codex', model: null },
+    defaults: { provider: 'codex', model: null },
+    modelOptions: [
+      { provider: 'codex', model: null },
+      { provider: 'claude', model: null },
+      { provider: 'claude', model: 'opus' },
+    ],
     state: 'idle',
     lastError: null,
     connectionId: null,
@@ -38,6 +45,7 @@ const callbacks = {
   onSend: vi.fn(async (): Promise<void> => {}),
   onStartNew: vi.fn(async (): Promise<string> => 'conversation-2'),
   onCreateTask: vi.fn(async (): Promise<string> => 'task-new'),
+  onSetDefaults: vi.fn(async (): Promise<void> => {}),
   onOpenConversation: vi.fn(),
   onShowEarlier: vi.fn(),
 };
@@ -179,7 +187,8 @@ describe('AgentConversation', () => {
     await expect.element(sendButton).toBeEnabled();
     await newButton.click();
 
-    expect(callbacks.onStartNew).toHaveBeenCalledExactlyOnceWith('conversation-1');
+    // Without a choice, the replacement keeps the agent and model.
+    expect(callbacks.onStartNew).toHaveBeenCalledExactlyOnceWith('conversation-1', undefined);
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
     await expect.element(textbox).toHaveFocus();
   });
@@ -311,6 +320,72 @@ describe('AgentConversation', () => {
       }
     }
   );
+
+  const optionsButton = page.getByRole('button', {
+    name: 'Agent and model of new conversations',
+  });
+  const picker = page.getByRole('combobox', { name: 'Agent and model', exact: true });
+  const replacementPicker = page.getByRole('combobox', {
+    name: 'Agent and model of the new conversation',
+  });
+  const headerModel = page.getByTestId('conversation-model');
+
+  test('shows the agent and model of the conversation', async () => {
+    show(conversation({ choice: { provider: 'claude', model: 'claude-opus-5-6:high' } }));
+
+    await expect.element(headerModel).toHaveTextContent('Claude: claude-opus-5-6:high');
+  });
+
+  test('creates a conversation with a selected agent, and keeps it over a reload', async () => {
+    const screen = show(conversation({ defaults: { provider: 'claude', model: 'opus' } }));
+    await optionsButton.click();
+    await expect.element(page.getByText('Default: Claude: opus')).toBeVisible();
+    await expect.element(picker).toHaveValue('claude:opus');
+
+    await picker.selectOptions('claude:');
+    await screen.rerender({
+      conversation: conversation({ defaults: { provider: 'claude', model: 'opus' } }),
+    });
+    await expect.element(picker).toHaveValue('claude:');
+    await page.getByRole('button', { name: 'Create conversation' }).click();
+
+    expect(callbacks.onCreateTask).toHaveBeenCalledWith({ provider: 'claude', model: null });
+    await expect.element(picker).not.toBeInTheDocument();
+  });
+
+  test('saves a selected agent as the default, and shows a failure', async () => {
+    callbacks.onSetDefaults.mockRejectedValueOnce(new Error('no database'));
+    show(conversation());
+    const save = page.getByRole('button', { name: 'Save as default' });
+    await optionsButton.click();
+    await expect.element(save).toBeDisabled();
+
+    await picker.selectOptions('claude:opus');
+    await save.click();
+
+    expect(callbacks.onSetDefaults).toHaveBeenCalledWith({ provider: 'claude', model: 'opus' });
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The default was not saved: no database');
+  });
+
+  test('preselects the agent of a failed conversation for its replacement', async () => {
+    const failed = conversation({
+      state: 'failed',
+      lastError: 'The agent did not start',
+      choice: { provider: 'claude', model: 'claude-haiku-5-5' },
+    });
+    show(failed);
+    await expect.element(replacementPicker).toHaveValue('claude:claude-haiku-5-5');
+
+    await replacementPicker.selectOptions('codex:');
+    await newButton.click();
+
+    expect(callbacks.onStartNew).toHaveBeenCalledWith('conversation-1', {
+      provider: 'codex',
+      model: null,
+    });
+  });
 
   test('does not scroll sideways on a narrow screen', async () => {
     await page.viewport(375, 700);

@@ -680,7 +680,11 @@ async function executeCodexStepViaAppServerInternal(
     threadId = threadResult.threadId;
     if (persistentThread) {
       sendStructured(
-        buildSessionStart(new Date().toISOString(), 'codex', { threadId, model: model })
+        buildSessionStart(new Date().toISOString(), 'codex', {
+          threadId,
+          // The model that Codex runs, so that the server can keep it for a later resume.
+          model: typeof threadResult.model === 'string' ? threadResult.model : model,
+        })
       );
     }
     connection.updateMetadata({ threadId });

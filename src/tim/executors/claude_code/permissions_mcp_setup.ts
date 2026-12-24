@@ -72,6 +72,8 @@ export interface PermissionsMcpOptions {
   trackedFiles?: Set<string>;
   /** Base directory used to resolve relative paths in rm commands */
   workingDirectory?: string;
+  /** Where "Always Allow" saves a rule. Default: the Git root of the working directory. */
+  permissionSettingsDirectory?: string;
   /** Enable the approval_prompt child tool. Defaults to true for compatibility. */
   interactiveApprovalEnabled?: boolean;
   /** Trusted parent-bound context for role-scoped agent tools. */
@@ -321,11 +323,12 @@ function addBashPrefixSafely(
 export async function addPermissionToFile(
   toolName: string,
   argument?: { exact: boolean; command?: string },
-  workingDirectory?: string
+  workingDirectory?: string,
+  settingsDirectory?: string
 ): Promise<void> {
   try {
-    const gitRoot = await getGitRoot(workingDirectory);
-    const settingsPath = path.join(gitRoot, '.claude', 'settings.local.json');
+    const root = settingsDirectory ?? (await getGitRoot(workingDirectory));
+    const settingsPath = path.join(root, '.claude', 'settings.local.json');
 
     let settings: any = {};
     try {
@@ -381,7 +384,8 @@ async function handleBashPrefixApproval(
   persistentMessage: string,
   timeout?: number,
   workingDirectory?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  settingsDirectory?: string
 ): Promise<void> {
   const command = input.command as string;
   const selectedPrefix = await promptPrefixSelect({
@@ -402,7 +406,7 @@ async function handleBashPrefixApproval(
   }
 
   if (isPersistent) {
-    await addPermissionToFile(BASH_TOOL_NAME, selectedPrefix, workingDirectory);
+    await addPermissionToFile(BASH_TOOL_NAME, selectedPrefix, workingDirectory, settingsDirectory);
   }
 }
 
@@ -548,6 +552,7 @@ async function handlePermissionLine(
     | 'autoApproveCreatedFileDeletion'
     | 'trackedFiles'
     | 'workingDirectory'
+    | 'permissionSettingsDirectory'
     | 'permissionPromptCoordinator'
   >
 ): Promise<void> {
@@ -680,12 +685,18 @@ async function handlePermissionLine(
                   `${BASH_TOOL_NAME} prefix "{prefix}" added to always allowed list`,
                   options.timeout,
                   options.workingDirectory,
-                  signal
+                  signal,
+                  options.permissionSettingsDirectory
                 );
               } else {
                 allowedToolsMap.set(tool_name, true);
                 log(chalk.blue(`Tool ${tool_name} added to always allowed list`));
-                await addPermissionToFile(tool_name, undefined, options.workingDirectory);
+                await addPermissionToFile(
+                  tool_name,
+                  undefined,
+                  options.workingDirectory,
+                  options.permissionSettingsDirectory
+                );
               }
             }
 
@@ -699,7 +710,8 @@ async function handlePermissionLine(
                   '',
                   options.timeout,
                   options.workingDirectory,
-                  signal
+                  signal,
+                  options.permissionSettingsDirectory
                 );
               } else {
                 allowedToolsMap.set(tool_name, true);
@@ -781,6 +793,7 @@ export async function setupPermissionsMcp(
         autoApproveCreatedFileDeletion: options.autoApproveCreatedFileDeletion,
         trackedFiles: options.trackedFiles,
         workingDirectory: options.workingDirectory,
+        permissionSettingsDirectory: options.permissionSettingsDirectory,
         permissionPromptCoordinator: options.permissionPromptCoordinator,
       }),
   });

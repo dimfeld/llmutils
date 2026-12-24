@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   createTaskConversation,
   getAgentConversation,
+  getAgentDefaults,
   getOrCreateMainConversation,
   getOrCreateGlobalAgent,
   getOrCreateProjectAgent,
@@ -56,6 +57,8 @@ describe('AgentConversationService', () => {
   /** What a process does when the server asks it to end. */
   let onEndRequest: 'exit' | 'ignore';
   let connectionCount: number;
+  /** The model that each provider reports for its thread. */
+  let reportedModels: Record<string, string | undefined>;
   const managers: SessionManager[] = [];
   const services: AgentConversationService[] = [];
   const processes: Array<ReturnType<typeof Bun.spawn>> = [];
@@ -71,6 +74,7 @@ describe('AgentConversationService', () => {
     launches = [];
     onEndRequest = 'exit';
     connectionCount = 0;
+    reportedModels = { codex: undefined, claude: undefined };
     startServer();
   });
 
@@ -111,10 +115,13 @@ describe('AgentConversationService', () => {
     const prompt = options.args.at(-1)!;
     const agent = agentSession(chatId);
     agent.structured({ type: 'user_terminal_input', content: prompt });
+    const executor = argument(options.args, '--executor') === 'claude' ? 'claude' : 'codex';
+    const id = resumeThread ?? `thread-${launches.length + 1}`;
     agent.structured({
       type: 'agent_session_start',
-      executor: 'codex',
-      threadId: resumeThread ?? `thread-${launches.length + 1}`,
+      executor,
+      ...(executor === 'claude' ? { sessionId: id } : { threadId: id }),
+      model: reportedModels[executor],
     });
     launches.push({ options, chatId, prompt, resumeThread, agent });
     return { success: true as const };
@@ -241,23 +248,171 @@ describe('AgentConversationService', () => {
     ]);
   });
 
-  test('refuses the claude provider and an empty or long message', async () => {
-    const claude = getOrCreateMainConversation(db, getOrCreateGlobalAgent(db).id, {
-      title: 'Overseer',
-      provider: 'claude',
-      model: null,
-      workingDirectory: tempDir,
-    });
-    await expect(service.sendMessage(claude.id, 'hello')).rejects.toThrow(
-      'do not support the provider claude'
-    );
-    db.run("UPDATE agent_conversation SET provider = 'codex'");
-    await expect(service.sendMessage(claude.id, '  ')).rejects.toThrow('needs text');
+  test('refuses an empty or long message', async () => {
+    const conversation = service.getOrCreateOverseer();
+    await expect(service.sendMessage(conversation.id, '  ')).rejects.toThrow('needs text');
     await expect(
-      service.sendMessage(claude.id, 'x'.repeat(SESSION_TOOL_LIMITS.messageCharacters + 1))
+      service.sendMessage(conversation.id, 'x'.repeat(SESSION_TOOL_LIMITS.messageCharacters + 1))
     ).rejects.toThrow('at most');
     expect(launches).toHaveLength(0);
-    expect(messages(claude)).toEqual([]);
+    expect(messages(conversation)).toEqual([]);
+  });
+
+  describe('providers and models', () => {
+    const CODEX = { provider: 'codex', model: null } as const;
+
+    /** Send the first message of a conversation and complete its turn. */
+    async function firstTurn(conversation: AgentConversationRow): Promise<Launch> {
+      await service.sendMessage(conversation.id, 'question');
+      const launched = launches.at(-1)!;
+      launched.agent.endTurn('answer');
+      return launched;
+    }
+
+    const flag = (launched: Launch, name: string) => argument(launched.options.args, name);
+
+    test('uses Codex with its default model when no default is set', async () => {
+      const conversation = service.getOrCreateOverseer();
+      expect(conversation).toMatchObject(CODEX);
+      expect(service.createOverseerTask()).toMatchObject(CODEX);
+
+      const launched = await firstTurn(conversation);
+
+      expect(flag(launched, '--executor')).toBe('codex');
+      expect(launched.options.args).not.toContain('--model');
+      // Codex reported no model, so the selected one stays.
+      expect(current(conversation)).toMatchObject({ native_id: 'thread-1', model: null });
+    });
+
+    test('resumes with the stored provider, ID, and model after the defaults changed', async () => {
+      reportedModels.claude = 'claude-opus-5-6';
+      service.setOverseerDefaults({ provider: 'claude', model: 'opus:high' });
+      const conversation = service.getOrCreateOverseer();
+
+      const first = await firstTurn(conversation);
+      expect(flag(first, '--executor')).toBe('claude');
+      expect(flag(first, '--model')).toBe('opus:high');
+      expect(current(conversation)).toMatchObject({
+        native_id: 'thread-1',
+        model: 'claude-opus-5-6:high',
+      });
+
+      service.setOverseerDefaults({ provider: 'codex', model: 'gpt-6' });
+      expect(current(conversation).provider).toBe('claude');
+      first.agent.disconnect();
+      restartServer();
+      reportedModels.claude = 'claude-something-newer';
+      const second = await firstTurn(current(conversation));
+
+      expect(flag(second, '--executor')).toBe('claude');
+      expect(second.resumeThread).toBe('thread-1');
+      expect(flag(second, '--model')).toBe('claude-opus-5-6:high');
+      expect(current(conversation).model).toBe('claude-opus-5-6:high');
+    });
+
+    test('stores the model that Codex reports', async () => {
+      reportedModels.codex = 'gpt-6.2-sol';
+      const conversation = service.getOrCreateOverseer();
+
+      await firstTurn(conversation);
+
+      expect(current(conversation).model).toBe('gpt-6.2-sol');
+    });
+
+    test('runs conversations of both providers beside each other', async () => {
+      const codex = service.getOrCreateOverseer();
+      const claude = service.createOverseerTask({ provider: 'claude', model: ' haiku ' });
+      // A choice is for that conversation only.
+      const plain = service.createOverseerTask();
+      expect(claude).toMatchObject({ provider: 'claude', model: 'haiku' });
+      expect(plain).toMatchObject(CODEX);
+
+      const first = await firstTurn(codex);
+      const second = await firstTurn(claude);
+
+      expect([flag(first, '--executor'), flag(second, '--executor')]).toEqual(['codex', 'claude']);
+      expect(current(codex).native_id).toBe('thread-1');
+      expect(current(claude).native_id).toBe('thread-2');
+    });
+
+    test('gives the new defaults only to a main conversation that did not start', async () => {
+      const conversation = service.getOrCreateOverseer();
+      const task = service.createOverseerTask();
+
+      service.setOverseerDefaults({ provider: 'claude', model: '' });
+      expect(current(conversation)).toMatchObject({ provider: 'claude', model: null });
+      expect(current(task)).toMatchObject(CODEX);
+      expect(service.createOverseerTask()).toMatchObject({ provider: 'claude', model: null });
+
+      await firstTurn(current(conversation));
+      service.setOverseerDefaults({ provider: 'codex', model: 'spark' });
+
+      expect(current(conversation).provider).toBe('claude');
+      expect(service.createOverseerTask()).toMatchObject({
+        provider: 'codex',
+        model: 'gpt-5.3-codex-spark',
+      });
+    });
+
+    test.each(['main', 'task'])(
+      'keeps the history and the choice after a failed Claude resume of a %s conversation',
+      async (kind) => {
+        const choice = { provider: 'claude', model: 'sonnet' } as const;
+        const create = () => service.createOverseerTask(choice);
+        service.setOverseerDefaults(choice);
+        const conversation = kind === 'main' ? service.getOrCreateOverseer() : create();
+        service.setOverseerDefaults(CODEX);
+        if (kind === 'main') {
+          db.run("UPDATE agent_conversation SET provider = 'claude', model = 'sonnet'");
+        }
+        (await firstTurn(conversation)).agent.disconnect();
+        changeDeps({
+          spawn: async () => ({
+            success: false,
+            error: 'Could not resume Claude session thread-1: No conversation found',
+          }),
+        });
+
+        await expect(service.sendMessage(conversation.id, 'again')).rejects.toThrow(
+          'No conversation found'
+        );
+        expect(current(conversation)).toMatchObject({ ...choice, native_id: 'thread-1' });
+        const history = messages(conversation);
+        expect(history.at(-1)).toEqual([
+          'event',
+          'The agent did not start: Could not resume Claude session thread-1: No conversation found',
+        ]);
+
+        const same = await service.startNewConversation(conversation.id);
+        expect(same).toMatchObject({ ...choice, kind, native_id: null });
+        expect(messages(conversation)).toEqual(history);
+
+        // The replacement fails too, and the user selects the other provider.
+        await expect(service.sendMessage(same.id, 'again')).rejects.toThrow();
+        const other = await service.startNewConversation(same.id, CODEX);
+        expect(other).toMatchObject({ ...CODEX, kind });
+        expect(current(same)).toMatchObject(choice);
+      }
+    );
+
+    test.each([
+      [{ provider: 'claude', model: 'gpt-6' }, 'Not a Claude model'],
+      [{ provider: 'claude', model: 'opus:huge' }, 'Invalid Claude model reasoning effort'],
+      [{ provider: 'codex', model: 'opus' }, 'Not a Codex model'],
+      [{ provider: 'codex', model: 'gpt-6:huge' }, 'Invalid Codex model reasoning effort'],
+      [{ provider: 'gemini', model: null }, 'Invalid agent provider'],
+    ])('refuses the choice %o before a write', async (choice, message) => {
+      const conversation = service.getOrCreateOverseer();
+      const invalid = choice as Parameters<typeof service.setOverseerDefaults>[0];
+
+      expect(() => service.setOverseerDefaults(invalid)).toThrow(message);
+      expect(() => service.createOverseerTask(invalid)).toThrow(message);
+      await expect(service.startNewConversation(conversation.id, invalid)).rejects.toThrow(message);
+
+      expect(listAgentConversations(db, conversation.agent_id)).toHaveLength(1);
+      expect(current(conversation)).toMatchObject(CODEX);
+      expect(getAgentDefaults(db, conversation.agent_id)).toEqual(CODEX);
+    });
   });
 
   test('uses one process for two messages at the same time, and keeps their order', async () => {

@@ -18,6 +18,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   sendAgentConversationMessage: vi.fn(),
   startNewAgentConversation: vi.fn(),
   createAgentTaskConversation: vi.fn(),
+  setAgentConversationDefaults: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
@@ -42,6 +43,7 @@ import {
   createAgentTaskConversation,
   getAgentConversationView,
   sendAgentConversationMessage,
+  setAgentConversationDefaults,
   startNewAgentConversation,
 } from '#lib/remote/agent_conversations.remote.js';
 import Page from './+page.svelte';
@@ -58,6 +60,12 @@ const view: AgentConversationView = {
   title: 'Overseer',
   agentName: 'Overseer',
   archived: false,
+  choice: { provider: 'codex', model: null },
+  defaults: { provider: 'codex', model: null },
+  modelOptions: [
+    { provider: 'codex', model: null },
+    { provider: 'claude', model: null },
+  ],
   state: 'idle',
   lastError: null,
   connectionId: null,
@@ -225,4 +233,28 @@ test('opens the replacement of a failed task', async () => {
 
   await expect.element(page.getByText('replacement')).toBeVisible();
   expect(appPage.url.searchParams.get('conversation')).toBe('task-3');
+});
+
+test('creates a task with a selected agent and saves a default', async () => {
+  vi.mocked(createAgentTaskConversation).mockResolvedValue({ conversationId: 'task-1' });
+  render(Page);
+  const options = page.getByRole('button', { name: 'Agent and model of new conversations' });
+  const picker = page.getByRole('combobox', { name: 'Agent and model', exact: true });
+
+  await options.click();
+  await picker.selectOptions('claude:');
+  await page.getByRole('button', { name: 'Save as default' }).click();
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(setAgentConversationDefaults).toHaveBeenCalledWith({ provider: 'claude', model: null });
+
+  await options.click();
+  await picker.selectOptions('claude:');
+  await page.getByRole('button', { name: 'Create conversation' }).click();
+
+  await vi.waitFor(() =>
+    expect(createAgentTaskConversation).toHaveBeenCalledWith({
+      choice: { provider: 'claude', model: null },
+    })
+  );
+  await vi.waitFor(() => expect(appPage.url.search).toBe('?conversation=task-1'));
 });

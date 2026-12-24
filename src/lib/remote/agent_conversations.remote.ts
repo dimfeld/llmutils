@@ -3,16 +3,21 @@ import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { getServerContext } from '#lib/server/init.js';
+import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
 import type { AgentConversationService } from '#lib/server/agent_conversations.js';
 import { getAgentConversationService } from '#lib/server/session_context.js';
 import type { AgentConversationState } from '#lib/types/agent_conversation.js';
+import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
 import {
+  AGENT_CONVERSATION_PROVIDERS,
   getAgentConversation,
+  getAgentDefaults,
   getOrCreateGlobalAgent,
   listAgentConversations,
   listNewestAgentMessages,
   type AgentConversationRow,
   type AgentMessageSource,
+  type AgentModelChoice,
 } from '$tim/db/agent_conversation.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 
@@ -23,6 +28,12 @@ export interface AgentConversationView {
   /** The title of the main conversation, which names the agent. */
   agentName: string;
   archived: boolean;
+  /** The provider and model of this conversation. */
+  choice: AgentModelChoice;
+  /** The provider and model of new conversations of the agent. */
+  defaults: AgentModelChoice;
+  /** The configured choices of agent and model. */
+  modelOptions: AgentModelChoice[];
   state: AgentConversationState;
   lastError: string | null;
   /** The connection of the live session, for the prompts and the session page. */
@@ -48,6 +59,12 @@ export interface AgentConversationView {
 }
 
 const MAX_MESSAGE_LIMIT = 10_000;
+
+/** The service checks that the model belongs to the provider. */
+const modelChoiceSchema = z.object({
+  provider: z.enum(AGENT_CONVERSATION_PROVIDERS),
+  model: z.string().max(200).nullable(),
+});
 
 function requireService(): AgentConversationService {
   const service = getAgentConversationService();
@@ -99,6 +116,9 @@ export const getAgentConversationView = query(
       title: conversation.title,
       agentName: main.title,
       archived: conversation.archived_at !== null,
+      choice: { provider: conversation.provider, model: conversation.model },
+      defaults: getAgentDefaults(db, conversation.agent_id),
+      modelOptions: agentModelChoices(await loadChatExecutorOptionsForProject(db, 'all')),
       state,
       lastError: conversation.last_error,
       connectionId,
@@ -130,10 +150,19 @@ export const getAgentConversationView = query(
 );
 
 export const createAgentTaskConversation = command(
-  async (): Promise<{ conversationId: string }> => {
+  z.object({ choice: modelChoiceSchema.optional() }),
+  async ({ choice }): Promise<{ conversationId: string }> => {
     const service = requireService();
-    const task = await reportServiceError(async () => service.createOverseerTask());
+    const task = await reportServiceError(async () => service.createOverseerTask(choice));
     return { conversationId: task.id };
+  }
+);
+
+export const setAgentConversationDefaults = command(
+  modelChoiceSchema,
+  async (choice): Promise<void> => {
+    const service = requireService();
+    await reportServiceError(async () => service.setOverseerDefaults(choice));
   }
 );
 
@@ -150,11 +179,13 @@ export const sendAgentConversationMessage = command(
 );
 
 export const startNewAgentConversation = command(
-  z.object({ conversationId: z.string().min(1) }),
-  async ({ conversationId }): Promise<{ conversationId: string }> => {
+  z.object({ conversationId: z.string().min(1), choice: modelChoiceSchema.optional() }),
+  async ({ conversationId, choice }): Promise<{ conversationId: string }> => {
     const service = requireService();
     await requireOverseerConversation(conversationId);
-    const next = await reportServiceError(() => service.startNewConversation(conversationId));
+    const next = await reportServiceError(() =>
+      service.startNewConversation(conversationId, choice)
+    );
     return { conversationId: next.id };
   }
 );

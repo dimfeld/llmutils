@@ -1008,12 +1008,12 @@ program
   .addOption(
     new Option(
       '--agent-conversation <role>',
-      'Used by the tim server: run a conversation that the server owns, with the instructions of this role and a Codex thread that can be resumed. Only for Codex with --project-chat-id and no --trunk or --branch'
+      'Used by the tim server: run a conversation that the server owns, with the instructions of this role and a Codex thread or Claude session that can be resumed. Only with --project-chat-id and no --trunk or --branch'
     ).choices([...AGENT_CONVERSATION_ROLES])
   )
   .option(
     '--resume-thread <id>',
-    'Used by the tim server with --agent-conversation: resume this Codex thread'
+    'Used by the tim server with --agent-conversation: resume this Codex thread or Claude session'
   )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')

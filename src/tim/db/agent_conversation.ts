@@ -22,7 +22,18 @@ export interface AgentIdentityRow {
   scope: 'global' | 'project';
   /** Null only for the global agent. */
   project_uuid: string | null;
+  /** The provider of new conversations. Null means `codex`. Read it with `getAgentDefaults()`. */
+  default_provider: AgentConversationProvider | null;
+  /** The model of new conversations. Null means the default model of the provider. */
+  default_model: string | null;
   created_at: string;
+}
+
+/** The provider and model that a conversation runs with. */
+export interface AgentModelChoice {
+  provider: AgentConversationProvider;
+  /** Null means the default model of the provider. */
+  model: string | null;
 }
 
 export interface AgentConversationRow {
@@ -112,6 +123,37 @@ export function getOrCreateProjectAgent(db: Database, projectUuid: string): Agen
       return select.get(projectUuid)!;
     })
     .immediate();
+}
+
+export function getAgentDefaults(db: Database, agentId: string): AgentModelChoice {
+  const agent = db
+    .prepare<AgentIdentityRow, [string]>('SELECT * FROM agent_identity WHERE id = ?')
+    .get(agentId);
+  if (!agent) throw new Error(`Unknown agent: ${agentId}`);
+  return { provider: agent.default_provider ?? 'codex', model: agent.default_model };
+}
+
+/**
+ * Set the provider and model of new conversations. A conversation that started keeps its own. A main
+ * conversation that has no messages, process, or provider thread takes the new ones.
+ */
+export function setAgentDefaults(db: Database, agentId: string, choice: AgentModelChoice): void {
+  if (!AGENT_CONVERSATION_PROVIDERS.includes(choice.provider)) {
+    throw new Error(`Invalid agent conversation provider: ${String(choice.provider)}`);
+  }
+  db.transaction(() => {
+    const updated = db
+      .prepare('UPDATE agent_identity SET default_provider = ?, default_model = ? WHERE id = ?')
+      .run(choice.provider, choice.model, agentId);
+    if (updated.changes === 0) throw new Error(`Unknown agent: ${agentId}`);
+    db.prepare(
+      `UPDATE agent_conversation
+       SET provider = ?, model = ?, updated_at = ${SQL_NOW_ISO_UTC}
+       WHERE agent_id = ? AND kind = 'main' AND archived_at IS NULL
+         AND chat_id IS NULL AND native_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM agent_message WHERE conversation_id = agent_conversation.id)`
+    ).run(choice.provider, choice.model, agentId);
+  }).immediate();
 }
 
 /**
@@ -266,13 +308,15 @@ function requireOwnConversation(
 
 /**
  * Store the thread or session ID of the provider. The ID cannot change, so that a lost provider
- * thread does not replace the record of the conversation.
+ * thread does not replace the record of the conversation. With the ID, `model` replaces the selected
+ * model, so that a resume uses the same one. Null keeps the stored model.
  */
 export function recordAgentConversationNativeId(
   db: Database,
   agentId: string,
   conversationId: string,
-  nativeId: string
+  nativeId: string,
+  model: string | null = null
 ): void {
   db.transaction(() => {
     const conversation = requireOwnConversation(db, agentId, conversationId);
@@ -284,8 +328,10 @@ export function recordAgentConversationNativeId(
       );
     }
     db.prepare(
-      `UPDATE agent_conversation SET native_id = ?, updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`
-    ).run(nativeId, conversationId);
+      `UPDATE agent_conversation
+       SET native_id = ?, model = COALESCE(?, model), updated_at = ${SQL_NOW_ISO_UTC}
+       WHERE id = ?`
+    ).run(nativeId, model, conversationId);
   }).immediate();
 }
 

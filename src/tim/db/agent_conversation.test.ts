@@ -12,6 +12,8 @@ import {
   appendAgentMessage,
   archiveAgentConversation,
   createTaskConversation,
+  getAgentDefaults,
+  setAgentDefaults,
   getReplacementAgentConversation,
   getAgentConversation,
   getAgentConversationByChatId,
@@ -367,6 +369,72 @@ describe('agent_conversation', () => {
     expect(listAgentConversations(db, other.id)).toEqual([]);
   });
 
+  test('stores the defaults of each agent over a restart', () => {
+    const global = getOrCreateGlobalAgent(db);
+    const agent = getOrCreateProjectAgent(db, project.uuid);
+    expect(getAgentDefaults(db, global.id)).toEqual({ provider: 'codex', model: null });
+
+    setAgentDefaults(db, global.id, { provider: 'claude', model: 'opus' });
+    reopen();
+
+    expect(getAgentDefaults(db, global.id)).toEqual({ provider: 'claude', model: 'opus' });
+    expect(getAgentDefaults(db, agent.id)).toEqual({ provider: 'codex', model: null });
+    expect(() => setAgentDefaults(db, 'unknown', { provider: 'codex', model: null })).toThrow(
+      'Unknown agent'
+    );
+  });
+
+  test('gives new defaults only to a main conversation without messages, chat, or thread', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const main = conversationFor(agent);
+    const task = createTaskConversation(db, agent.id, DEFAULTS);
+    const claude = { provider: 'claude', model: 'haiku' } as const;
+    const current = () => getAgentConversation(db, main.id)!;
+
+    setAgentDefaults(db, agent.id, claude);
+    expect(current()).toMatchObject(claude);
+    expect(getAgentConversation(db, task.id)!.provider).toBe('codex');
+
+    append(main, 'hello');
+    setAgentDefaults(db, agent.id, { provider: 'codex', model: null });
+    expect(current()).toMatchObject(claude);
+
+    db.run('DELETE FROM agent_message');
+    setAgentConversationChat(db, agent.id, main.id, 'chat');
+    setAgentDefaults(db, agent.id, { provider: 'codex', model: null });
+    expect(current()).toMatchObject(claude);
+
+    setAgentConversationChat(db, agent.id, main.id, null);
+    recordAgentConversationNativeId(db, agent.id, main.id, 'thread');
+    setAgentDefaults(db, agent.id, { provider: 'codex', model: null });
+    expect(current()).toMatchObject(claude);
+  });
+
+  test('stores the reported model only together with the native ID', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const main = conversationFor(agent);
+    const current = () => getAgentConversation(db, main.id)!;
+
+    recordAgentConversationNativeId(db, agent.id, main.id, 'thread', 'gpt-6');
+    recordAgentConversationNativeId(db, agent.id, main.id, 'thread', 'gpt-7');
+
+    expect(current()).toMatchObject({ native_id: 'thread', model: 'gpt-6' });
+  });
+
+  test('migrates a version 116 database and keeps its conversations', () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const main = conversationFor(agent);
+    recordAgentConversationNativeId(db, agent.id, main.id, 'thread');
+    db.run('ALTER TABLE agent_identity DROP COLUMN default_provider');
+    db.run('ALTER TABLE agent_identity DROP COLUMN default_model');
+    db.run('UPDATE schema_version SET version = 116');
+
+    reopen();
+
+    expect(getAgentDefaults(db, agent.id)).toEqual({ provider: 'codex', model: null });
+    expect(getAgentConversation(db, main.id)).toMatchObject({ native_id: 'thread', model: null });
+  });
+
   test('migrates a version 112 database and keeps its projects', () => {
     // Migration 113 only adds tables, so this is the version 112 shape.
     db.run('DROP TABLE agent_message');
@@ -377,7 +445,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 116 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 117 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

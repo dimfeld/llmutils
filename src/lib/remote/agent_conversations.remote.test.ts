@@ -26,6 +26,7 @@ import {
   createAgentTaskConversation,
   getAgentConversationView,
   sendAgentConversationMessage,
+  setAgentConversationDefaults,
   startNewAgentConversation,
 } from './agent_conversations.remote.js';
 
@@ -108,8 +109,8 @@ describe('agent conversation remote functions', () => {
 
   test('creates, lists, and reopens task conversations', async () => {
     const main = await view();
-    const first = await invokeCommand(createAgentTaskConversation);
-    const second = await invokeCommand(createAgentTaskConversation);
+    const first = await invokeCommand(createAgentTaskConversation, {});
+    const second = await invokeCommand(createAgentTaskConversation, {});
     await send(first.conversationId, 'Check the release');
     agent.endTurn('It is ready.');
 
@@ -191,5 +192,41 @@ describe('agent conversation remote functions', () => {
     setAgentConversationService(null);
 
     await expect(view()).rejects.toMatchObject({ status: 503 });
+  });
+
+  test('selects the agent and model of new conversations, and tells the clients', async () => {
+    const codex = { provider: 'codex', model: null } as const;
+    const claude = { provider: 'claude', model: 'haiku' } as const;
+    const main = await view();
+    expect(main).toMatchObject({ choice: codex, defaults: codex });
+    expect(main.modelOptions).toEqual(
+      expect.arrayContaining([codex, { provider: 'claude', model: null }])
+    );
+
+    const updates: string[] = [];
+    manager.subscribe('agent-conversation:updated', ({ conversationId }) => {
+      updates.push(conversationId);
+    });
+    await invokeCommand(setAgentConversationDefaults, claude);
+    expect(updates).toEqual([main.id]);
+    // The main conversation did not start, so it takes the new default.
+    expect(await view()).toMatchObject({ choice: claude, defaults: claude });
+
+    const task = await invokeCommand(createAgentTaskConversation, {});
+    const other = await invokeCommand(createAgentTaskConversation, { choice: codex });
+    expect(await view(task.conversationId)).toMatchObject({ choice: claude });
+    expect(await view(other.conversationId)).toMatchObject({ choice: codex, defaults: claude });
+
+    const wrong = { provider: 'codex', model: 'opus' } as const;
+    for (const attempt of [
+      invokeCommand(setAgentConversationDefaults, wrong),
+      invokeCommand(createAgentTaskConversation, { choice: wrong }),
+      invokeCommand(startNewAgentConversation, { conversationId: main.id, choice: wrong }),
+    ]) {
+      await expect(attempt).rejects.toMatchObject({
+        status: 409,
+        body: { message: 'Not a Codex model: opus' },
+      });
+    }
   });
 });

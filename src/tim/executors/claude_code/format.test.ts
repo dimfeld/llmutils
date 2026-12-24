@@ -1836,3 +1836,65 @@ describe('formatJsonMessage', () => {
     });
   });
 });
+
+describe('error results and the model of a session', () => {
+  const base = { session_id: 's', is_error: true, total_cost_usd: 0, duration_ms: 5 };
+
+  test.each(['error_during_execution', 'error_max_budget_usd'])(
+    'ends the turn without success for %s',
+    (subtype) => {
+      const result = createClaudeMessageFormatter().formatJsonMessage(
+        JSON.stringify({ ...base, type: 'result', subtype, num_turns: 2, errors: ['a', 'b'] })
+      );
+
+      expect(result.resultInfo).toEqual({ durationMs: 5, turns: 2, success: false });
+      expect(result.errorText).toBe('a\nb');
+      expect(result.startupFailure).toBeUndefined();
+      expect(result.structured).toMatchObject({
+        type: 'agent_session_end',
+        success: false,
+        summary: 'a\nb',
+      });
+    }
+  );
+
+  test('reports no agent session for a process that did not start one', () => {
+    const result = createClaudeMessageFormatter().formatJsonMessage(
+      JSON.stringify({
+        ...base,
+        type: 'result',
+        subtype: 'error_during_execution',
+        num_turns: 0,
+        errors: ['No conversation found'],
+        startup_failure_reason: 'resume_target_not_found',
+      })
+    );
+
+    expect(result).toMatchObject({
+      type: 'result',
+      startupFailure: true,
+      errorText: 'No conversation found',
+      resultInfo: { success: false },
+    });
+    expect(result.structured).toBeUndefined();
+  });
+
+  test('takes the model of init when the caller gives none', () => {
+    const init = JSON.stringify({
+      type: 'system',
+      subtype: 'init',
+      session_id: 's',
+      model: 'claude-haiku-5-5',
+      tools: [],
+      mcp_servers: [],
+    });
+    const formatter = createClaudeMessageFormatter();
+
+    expect(formatter.formatJsonMessage(init).structured).toMatchObject({
+      model: 'claude-haiku-5-5',
+    });
+    expect(formatter.formatJsonMessage(init, 'haiku').structured).toMatchObject({
+      model: 'haiku',
+    });
+  });
+});

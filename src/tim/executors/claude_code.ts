@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import { debugLog, log, sendStructured, error, warn } from '../../logging.ts';
 import { debug, spawnWithStreamingIO } from '../../common/process.ts';
 import { getGitRoot, getUsingJj, getWorkingCopyStatus } from '../../common/git.ts';
@@ -387,6 +388,15 @@ export class ClaudeCodeExecutor implements Executor {
   }
 
   /**
+   * The directory where Claude runs. The directory of a persistent thread can be inside an
+   * unrelated repository, so it is used as it is.
+   */
+  private async getWorkingDirectory(): Promise<string> {
+    const { baseDir, persistentThread } = this.sharedOptions;
+    return persistentThread ? baseDir : getGitRoot(baseDir);
+  }
+
+  /**
    * Adds a new permission rule to the Claude settings file
    */
   private async addPermissionToFile(
@@ -394,8 +404,8 @@ export class ClaudeCodeExecutor implements Executor {
     argument?: { exact: boolean; command?: string }
   ): Promise<void> {
     try {
-      const gitRoot = await getGitRoot(this.sharedOptions.baseDir);
-      const settingsPath = path.join(gitRoot, '.claude', 'settings.local.json');
+      const root = await this.getWorkingDirectory();
+      const settingsPath = path.join(root, '.claude', 'settings.local.json');
 
       // Try to read existing settings
       let settings: any = {};
@@ -560,6 +570,11 @@ export class ClaudeCodeExecutor implements Executor {
     this.planInfo = planInfo;
 
     const parsedModel = parseClaudeModel(this.sharedOptions.model);
+    const { persistentThread } = this.sharedOptions;
+    // A conversation must not continue on a different model than the one it was given.
+    if (persistentThread && parsedModel.model && !isRecognizedClaudeModel(parsedModel.model)) {
+      throw new Error(`Not a Claude model: ${this.sharedOptions.model}`);
+    }
 
     // Handle review mode with dedicated JSON schema execution path
     if (planInfo.executionMode === 'review') {
@@ -629,16 +644,19 @@ export class ClaudeCodeExecutor implements Executor {
     const isOrchestrator =
       planContextAvailable && ['normal', 'simple', 'tdd'].includes(planInfo.executionMode);
 
-    // Get git root for agent instructions and other operations
-    const gitRoot = await getGitRoot(this.sharedOptions.baseDir);
+    const workingDirectory = await this.getWorkingDirectory();
 
-    const interactiveApprovalRequested = this.options.permissionsMcp?.enabled === true;
+    // The user of a persistent thread answers the prompts in the web interface.
+    const interactiveApprovalRequested =
+      persistentThread !== undefined || this.options.permissionsMcp?.enabled === true;
     let interactiveApprovalEnabled = interactiveApprovalRequested;
     if (process.env.CLAUDE_CODE_MCP) {
       interactiveApprovalEnabled = process.env.CLAUDE_CODE_MCP === 'true';
     }
 
-    if (allowAllTools == null) {
+    if (persistentThread) {
+      allowAllTools = false;
+    } else if (allowAllTools == null) {
       const allowAllToolsValue = process.env.ALLOW_ALL_TOOLS ?? 'false';
       const envAllowAllTools = ['true', '1'].includes(allowAllToolsValue.toLowerCase());
       allowAllTools = envAllowAllTools;
@@ -667,9 +685,10 @@ export class ClaudeCodeExecutor implements Executor {
     const showImageHandler: ShowImageToolHandler | undefined =
       this.sharedOptions.showImageTool === true ? (args) => showImage(args) : undefined;
     const mcpLaunch: ClaudeMcpLaunchResult = await prepareClaudeMcpLaunch({
-      cwd: gitRoot,
+      cwd: workingDirectory,
       allowedTools: baseAllowedTools,
       mcpConfigFile,
+      permissionSettingsDirectory: persistentThread ? workingDirectory : undefined,
       interactiveApprovalRequested: interactiveApprovalEnabled,
       allowAllTools,
       noninteractive: this.sharedOptions.noninteractive === true,
@@ -771,7 +790,7 @@ export class ClaudeCodeExecutor implements Executor {
       applyClaudeMcpLaunchArgs(args, mcpLaunch, mcpConfigFile);
 
       // Claude ignores project permissions in untrusted directories, but applies them from --settings.
-      const projectPermissionSettings = await loadClaudeProjectPermissionSettings(gitRoot);
+      const projectPermissionSettings = await loadClaudeProjectPermissionSettings(workingDirectory);
       if (projectPermissionSettings) {
         args.push('--settings', projectPermissionSettings);
       }
@@ -795,7 +814,25 @@ export class ClaudeCodeExecutor implements Executor {
         args.push('--debug');
       }
 
+      const threadId = persistentThread && (persistentThread.resumeThreadId ?? randomUUID());
+      const threadAction = persistentThread?.resumeThreadId
+        ? `resume Claude session ${persistentThread.resumeThreadId}`
+        : 'start a Claude session';
+      if (threadId) {
+        args.push(persistentThread.resumeThreadId ? '--resume' : '--session-id', threadId);
+        // A resume keeps the recorded text only until the next compaction, so give it each time.
+        if (persistentThread.developerInstructions) {
+          args.push('--append-system-prompt', persistentThread.developerInstructions);
+        }
+      }
+
       args.push('--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json');
+      let threadStarted = false;
+      let threadStartError: string | undefined;
+      let threadMismatchError: string | undefined;
+      /** The last turn reported its result, so a later exit loses no work. */
+      let turnReported = false;
+      let killProcess: (() => void) | undefined;
       let capturedOutputLines: string[] = [];
       let lastAssistantRaw: string | undefined;
       let failureSummary: string | undefined;
@@ -813,7 +850,7 @@ export class ClaudeCodeExecutor implements Executor {
           planInfo.executionMode === 'simple' ||
           planInfo.executionMode === 'tdd');
       const workingCopyStatusBeforeRun = fastNoopOrchestratorRetryEnabled
-        ? await getWorkingCopyStatus(gitRoot)
+        ? await getWorkingCopyStatus(workingDirectory)
         : undefined;
 
       log(`Interactive permissions MCP is`, interactiveApprovalEnabled ? 'enabled' : 'disabled');
@@ -850,7 +887,7 @@ export class ClaudeCodeExecutor implements Executor {
           ? (env: Record<string, string>): Record<string, string> =>
               withAgentEnvironmentIdentity(env, this.sharedOptions.agentEnvironmentIdentity!)
           : undefined,
-        cwd: gitRoot,
+        cwd: workingDirectory,
         inactivityTimeoutMs: disableInactivityTimeout ? undefined : executionTimeoutMs,
         initialInactivityTimeoutMs: disableInactivityTimeout ? undefined : 2 * 60 * 1000,
         onInactivityKill: () => {
@@ -866,6 +903,33 @@ export class ClaudeCodeExecutor implements Executor {
 
           // Extract file paths and add them to trackedFiles set
           for (const result of formattedResults) {
+            if (threadId) {
+              const { structured } = result;
+              if (
+                !Array.isArray(structured) &&
+                structured?.type === 'agent_session_start' &&
+                structured.sessionId !== threadId
+              ) {
+                threadMismatchError ??= `Claude reported the session ${structured.sessionId}, not the expected session ${threadId}`;
+                error(threadMismatchError);
+                killProcess?.();
+              }
+              // Nothing of a wrong session goes to the server, and above all not its ID.
+              if (threadMismatchError) return '';
+
+              if (result.startupFailure) {
+                threadStartError = result.errorText;
+                terminalInputResult?.endSession();
+              } else if (result.type === 'result') {
+                // Before the end of the turn, so that the server reports it as the cause.
+                if (result.errorText) error(`Claude turn failed: ${result.errorText}`);
+                turnReported = true;
+              } else if (result.type === 'assistant' || result.type === 'user') {
+                turnReported = false;
+              }
+              threadStarted ||=
+                !Array.isArray(structured) && structured?.type === 'agent_session_start';
+            }
             terminalInputResult?.observeFormattedMessage(result);
 
             if (result.type === 'result') {
@@ -886,7 +950,7 @@ export class ClaudeCodeExecutor implements Executor {
               ) {
                 resultHandlingPromise = (async () => {
                   try {
-                    const workingCopyStatusAfterRun = await getWorkingCopyStatus(gitRoot);
+                    const workingCopyStatusAfterRun = await getWorkingCopyStatus(workingDirectory);
                     const shouldRetry = shouldRetryFastNoopOrchestratorTurn(
                       result.resultInfo,
                       workingCopyStatusBeforeRun,
@@ -934,7 +998,7 @@ export class ClaudeCodeExecutor implements Executor {
                 // Resolve to absolute path
                 const absolutePath = path.isAbsolute(filePath)
                   ? filePath
-                  : path.resolve(gitRoot, filePath);
+                  : path.resolve(workingDirectory, filePath);
                 this.trackedFiles.add(absolutePath);
               }
             }
@@ -963,6 +1027,8 @@ export class ClaudeCodeExecutor implements Executor {
           return structuredMessages.length > 0 ? structuredMessages : '';
         },
       });
+
+      killProcess = () => streaming.kill('SIGTERM');
 
       if (subprocessMonitorRules?.length) {
         monitorHandle = startSubprocessMonitor({
@@ -1021,7 +1087,21 @@ export class ClaudeCodeExecutor implements Executor {
         );
       }
 
-      if (result.exitCode !== 0 && !acceptedFinalResult) {
+      if (threadMismatchError) {
+        throw new Error(threadMismatchError);
+      }
+      if (threadId && (threadStartError || (!threadStarted && result.exitCode !== 0))) {
+        const cause =
+          threadStartError ??
+          (stripAnsi(result.stderr).trim().slice(-2000) || `exit code ${result.exitCode}`);
+        const message = `Could not ${threadAction}: ${cause}`;
+        // Through the logger, so that the message goes to the session.
+        error(message);
+        throw new Error(message);
+      }
+
+      // Claude exits with an error when its last turn failed. That turn is reported already.
+      if (result.exitCode !== 0 && !acceptedFinalResult && !(threadId && turnReported)) {
         throw new Error(`Claude exited with non-zero exit code: ${result.exitCode}`);
       }
 

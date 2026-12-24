@@ -239,12 +239,18 @@ describe('handleChatCommand', () => {
       agentConversation: 'overseer' as const,
     };
 
-    test.each([undefined, 'saved-thread'])(
-      'gives the executor a persistent thread in the current directory (resume: %s)',
-      async (resumeThread) => {
-        await handleChatCommand('hello', { ...options, resumeThread }, {});
+    test.each([
+      ['codex', 'codex-cli', undefined],
+      ['codex', 'codex-cli', 'saved-thread'],
+      ['claude', 'claude-code', undefined],
+      ['claude', 'claude-code', 'saved-thread'],
+    ])(
+      'gives the %s executor a persistent thread in the current directory (resume: %s)',
+      async (executor, executorName, resumeThread) => {
+        await handleChatCommand('hello', { ...options, executor, resumeThread }, {});
 
         expect(getGitRoot).not.toHaveBeenCalled();
+        expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[0]).toBe(executorName);
         expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[1]).toMatchObject({
           baseDir: process.cwd(),
           persistentThread: {
@@ -264,7 +270,6 @@ describe('handleChatCommand', () => {
     });
 
     test.each([
-      [{ ...options, executor: 'claude' }, 'supports only the Codex executor'],
       [{ ...options, projectChatId: undefined }, 'requires a directory chat'],
       [{ ...options, trunk: true }, 'requires a directory chat'],
       [{ ...options, branch: 'feature' }, 'requires a directory chat'],
