@@ -817,6 +817,23 @@
     }
   }
 
+  async function handleRemoveFromQueue(): Promise<void> {
+    queueingPlan = true;
+    try {
+      await updatePlanMetadata({
+        projectId: plan.projectId,
+        planUuid: plan.uuid,
+        status: 'pending',
+      });
+      toast.success('Plan removed from the queue');
+      await refreshAll();
+    } catch (err) {
+      toast.error(`Failed to remove plan from the queue: ${(err as Error).message}`);
+    } finally {
+      queueingPlan = false;
+    }
+  }
+
   let starting = $derived(
     startingGenerate ||
       startingAgent ||
@@ -1218,6 +1235,15 @@
                 variant="outline"
               >
                 {queueingPlan ? 'Queueing…' : 'Queue Plan'}
+              </Button>
+            {:else if plan.status === 'queued'}
+              <Button
+                onclick={handleRemoveFromQueue}
+                disabled={controlsDisabled || queueingPlan}
+                size="xs"
+                variant="outline"
+              >
+                {queueingPlan ? 'Removing…' : 'Remove from Queue'}
               </Button>
             {/if}
             {#each fixedActions as action}

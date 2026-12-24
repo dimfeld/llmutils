@@ -741,6 +741,19 @@ describe('PlanDetail', () => {
     expect(getButtonLabels(allDone.body)).toContain('Queue Plan');
   });
 
+  test('offers removal for queued plans even when automatic execution is disabled', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({ status: 'queued', displayStatus: 'queued', prStatuses: [] }),
+        projectId: '123',
+        autoRunEnabled: false,
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Remove from Queue');
+    expect(getButtonLabels(body)).not.toContain('Queue Plan');
+  });
+
   test('does not show Update Docs when needs_review but finish work already done', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
