@@ -5,11 +5,14 @@ import { LaunchError } from '../launch/launch_directory.js';
 import { executeLaunch, type ExecuteLaunchOptions } from '../launch/launch_request.js';
 import { listDirectories } from '../launch/list_directories.js';
 import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
+import { isLaunchProcessRunning, readLaunchRecord } from './launch_records.js';
 import type {
   DirectoryListMessage,
   GetActionConfigMessage,
   LaunchRequestMessage,
   LaunchResultMessage,
+  LaunchStatus,
+  LaunchStatusRequestMessage,
   ListDirectoriesMessage,
   RunnerToServerMessage,
 } from './protocol.js';
@@ -36,7 +39,8 @@ interface LaunchEntry {
 }
 
 /**
- * Answers `launch_request` and `list_directories` messages on the runner host.
+ * Answers `launch_request`, `launch_status_request`, and `list_directories` messages on the runner
+ * host.
  *
  * The server sends a launch request again after a reconnect when it got no result. A request ID
  * that is in progress, or that finished in the last 10 minutes, does not start a second process;
@@ -65,6 +69,20 @@ export class RunnerLaunchHandler {
     }
     const result = await entry.promise;
     this.options.send(result);
+  }
+
+  /** Tells what this host knows about a launch, from the launch record and the recent requests. */
+  handleLaunchStatusRequest({ requestId }: LaunchStatusRequestMessage): void {
+    this.options.send({ type: 'launch_status', requestId, status: this.launchStatus(requestId) });
+  }
+
+  private launchStatus(requestId: string): LaunchStatus {
+    const record = readLaunchRecord(requestId);
+    if (record && isLaunchProcessRunning(record)) return 'running';
+    const entry = this.launches.get(requestId);
+    // The record can be missing or without a process while the start runs.
+    if (entry && !entry.result) return 'starting';
+    return record ? 'ended' : 'not_recorded';
   }
 
   /**

@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { DATABASE_FILENAME, openDatabase } from '../db/database.js';
 import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
 import { LAUNCH_DEDUP_WINDOW_MS, RunnerLaunchHandler } from './launch_handler.js';
+import { writeLaunchFacts } from './launch_records.js';
 import type { RunnerToServerMessage } from './protocol.js';
 
 const chatId = '22222222-2222-4222-8222-222222222222';
@@ -250,5 +251,75 @@ describe('RunnerLaunchHandler', () => {
     });
     expect(sent[1]).toMatchObject({ type: 'directory_list', requestId: 'dir-2', ok: false });
     expect((sent[1] as { error?: string }).error).toBeTruthy();
+  });
+
+  describe('launch status', () => {
+    const request = { type: 'launch_status_request' as const, requestId: chatId };
+    const status = (): unknown => {
+      sent = [];
+      handler.handleLaunchStatusRequest(request);
+      return sent[0];
+    };
+    const answer = (value: string): object => ({
+      type: 'launch_status',
+      requestId: chatId,
+      status: value,
+    });
+    const writeFacts = (): void =>
+      writeLaunchFacts({
+        requestId: chatId,
+        command: 'chat',
+        planId: null,
+        projectPath: tempDir,
+        createdAt: new Date().toISOString(),
+        checkouts: [],
+      });
+
+    beforeEach(() => {
+      vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    test('has no record of an unknown launch', () => {
+      expect(status()).toEqual(answer('not_recorded'));
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    test('is starting while the start has no result and no record', async () => {
+      const started = Promise.withResolvers<{ success: true }>();
+      spawn.mockReturnValueOnce(started.promise);
+      const launch = handler.handleLaunchRequest({
+        type: 'launch_request',
+        requestId: chatId,
+        launch: directorySpec(),
+      });
+      expect(status()).toEqual(answer('starting'));
+      started.resolve({ success: true });
+      await launch;
+    });
+
+    test('has ended when a record exists and no process runs', () => {
+      writeFacts();
+      expect(status()).toEqual(answer('ended'));
+    });
+
+    test('is running while the recorded process runs', async () => {
+      writeFacts();
+      const child = Bun.spawn(['sleep', '60'], { env: { TIM_LAUNCH_REQUEST_ID: chatId } });
+      try {
+        await fs.writeFile(
+          path.join(tempDir, 'data/tim/runner/launches', chatId, 'process.json'),
+          JSON.stringify({ pid: child.pid })
+        );
+        expect(status()).toEqual(answer('running'));
+      } finally {
+        child.kill('SIGKILL');
+        await child.exited;
+      }
+      expect(status()).toEqual(answer('ended'));
+    });
   });
 });

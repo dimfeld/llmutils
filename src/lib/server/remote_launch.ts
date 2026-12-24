@@ -9,11 +9,14 @@ import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 import {
   ACTION_CONFIG_CAPABILITY,
   LAUNCH_ACTIONS_CAPABILITY,
+  LAUNCH_STATUS_CAPABILITY,
   type ActionConfigMessage,
   type CloneResultMessage,
   type DirectoryInfoMessage,
   type DirectoryListMessage,
   type LaunchResultMessage,
+  type LaunchStatus,
+  type LaunchStatusMessage,
 } from '$tim/runner/protocol.js';
 
 import { HOST_REMOVED_ERROR, HostRequests } from './host_requests.js';
@@ -24,6 +27,7 @@ const DEFAULT_DIRECTORY_LIST_TIMEOUT_MS = 5_000;
 const DEFAULT_DIRECTORY_INFO_TIMEOUT_MS = 10_000;
 const DEFAULT_CLONE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_ACTION_CONFIG_TIMEOUT_MS = 10_000;
+const LAUNCH_STATUS_TIMEOUT_MS = 10_000;
 /** How long a config answer of a host is used again. */
 const ACTION_CONFIG_CACHE_MS = 30_000;
 
@@ -211,6 +215,25 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
     });
   }
 
+  /**
+   * Asks a runner host what it knows about a launch. Null when there is no answer, or when its
+   * version cannot answer.
+   */
+  async requestLaunchStatus(hostId: string, requestId: string): Promise<LaunchStatus | null> {
+    if (!this.hub.hasCapability(hostId, LAUNCH_STATUS_CAPABILITY)) return null;
+    const outcome = await this.requests.send<LaunchStatusMessage>(
+      hostId,
+      { type: 'launch_status_request', requestId },
+      {
+        answerType: 'launch_status',
+        timeoutMs: LAUNCH_STATUS_TIMEOUT_MS,
+        timeoutError: 'The host did not answer the launch status request.',
+        disconnectError: 'The host disconnected.',
+      }
+    );
+    return outcome.answered ? outcome.message.status : null;
+  }
+
   /** Asks a runner host for the subdirectories that match a partial path. */
   async requestDirectoryList(hostId: string, path: string): Promise<ListDirectoriesResult> {
     const outcome = await this.requests.send<DirectoryListMessage>(
@@ -302,6 +325,7 @@ export class RemoteLaunchClient implements RunnerLaunchResponseHandler {
       case 'launch_result':
         this.handleLaunchResult(hostId, message);
         return;
+      case 'launch_status':
       case 'directory_list':
       case 'directory_info':
       case 'clone_result':

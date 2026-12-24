@@ -13,6 +13,7 @@ import {
   type ImageRequestMessage,
   type InspectDirectoryMessage,
   type LaunchDeliveryRequestMessage,
+  type LaunchStatusRequestMessage,
   type LaunchRequestMessage,
   type ListDirectoriesMessage,
   type RunnerErrorCode,
@@ -78,6 +79,7 @@ export interface RunnerClientOptions {
   onImageRequest?: (message: ImageRequestMessage) => void;
   onLaunchRequest?: (message: LaunchRequestMessage) => void;
   onLaunchDeliveryRequest?: (message: LaunchDeliveryRequestMessage) => void;
+  onLaunchStatusRequest?: (message: LaunchStatusRequestMessage) => void;
   onListDirectories?: (message: ListDirectoriesMessage) => void;
   onGetActionConfig?: (message: GetActionConfigMessage) => void;
   onInspectDirectory?: (message: InspectDirectoryMessage) => void;
@@ -336,6 +338,9 @@ export class RunnerClient {
         return;
       case 'launch_delivery_request':
         this.callListener(() => this.options.onLaunchDeliveryRequest?.(message));
+        return;
+      case 'launch_status_request':
+        this.callListener(() => this.options.onLaunchStatusRequest?.(message));
         return;
       case 'launch_request':
         this.callListener(() => this.options.onLaunchRequest?.(message));

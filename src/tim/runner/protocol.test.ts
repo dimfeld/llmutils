@@ -325,6 +325,22 @@ describe('runner protocol', () => {
     }
   });
 
+  test('parses the launch status messages', () => {
+    const request = { type: 'launch_status_request' as const, requestId: 'r1' };
+    const status = { type: 'launch_status' as const, requestId: 'r1', status: 'ended' as const };
+    expect(parseServerToRunnerMessage(JSON.stringify(request))).toEqual({
+      kind: 'message',
+      message: request,
+    });
+    expect(parseRunnerToServerMessage(JSON.stringify(status))).toEqual({
+      kind: 'message',
+      message: status,
+    });
+    expect(parseRunnerToServerMessage(JSON.stringify({ ...status, status: 'gone' })).kind).toBe(
+      'invalid'
+    );
+  });
+
   test('parses the result command messages of scheduled tasks', () => {
     const command = {
       type: 'scheduled_task_result_command',

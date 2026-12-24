@@ -156,7 +156,8 @@ export const getRecentDirectories = command(
 
 /**
  * Asks the host of a completed managed launch (a chat or a plan action) to check its delivery now.
- * It starts no job or agent. No component of the web interface calls it yet.
+ * It wakes a sleeping machine for this. It starts no job or agent. No component of the web interface
+ * calls it yet.
  */
 export const retryManagedDelivery = command(
   z.object({ requestId: z.uuid() }),

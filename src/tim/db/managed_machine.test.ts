@@ -18,11 +18,11 @@ import {
   getManagedMachine,
   getManagedMachineByHostId,
   linkManagedMachineHost,
-  listDeletionExpiredMachines,
-  listIdleExpiredMachines,
   listManagedLaunchesForMachine,
   listManagedMachines,
   listQueuedManagedLaunches,
+  listUndeliveredManagedLaunches,
+  recordLostManagedLaunches,
   recordManagedDelivery,
   recordManagedMachineSetup,
   refuseManagedLaunch,
@@ -70,7 +70,6 @@ function enqueue(requestId: string): void {
 }
 
 const PAST = '2026-01-01T00:00:00.000Z';
-const NOW = '2026-02-01T00:00:00.000Z';
 const FUTURE = '2026-03-01T00:00:00.000Z';
 
 describe('managed machine registry', () => {
@@ -419,24 +418,6 @@ describe('managed machine registry', () => {
     expect(setManagedMachinePhase(db, machine.id, 'destroyed').phase).toBe('destroyed');
   });
 
-  test('lists expired idle and deletion deadlines', () => {
-    const idle = addMachine('idle');
-    const later = addMachine('later');
-    const asleep = addMachine('asleep');
-    const woken = addMachine('woken');
-    setManagedMachinePhase(db, idle.id, 'idle', { idleDeadlineAt: NOW });
-    setManagedMachinePhase(db, later.id, 'idle', { idleDeadlineAt: FUTURE });
-    setManagedMachinePhase(db, asleep.id, 'hibernated', { deletionDeadlineAt: PAST });
-    setManagedMachinePhase(db, woken.id, 'hibernated', { deletionDeadlineAt: PAST });
-    enqueue('a');
-    assignManagedLaunch(db, 'a', woken.id);
-
-    // A time without milliseconds is compared as the same instant.
-    const now = '2026-02-01T00:00:00Z';
-    expect(listIdleExpiredMachines(db, now).map((m) => m.id)).toEqual([idle.id]);
-    expect(listDeletionExpiredMachines(db, now).map((m) => m.id)).toEqual([asleep.id]);
-  });
-
   test('keeps history after the machine is destroyed and its host and project are removed', () => {
     const machine = addMachine();
     createRunnerHost(db, { name: 'Machine', hostId: 'machine' });
@@ -458,6 +439,64 @@ describe('managed machine registry', () => {
     expect(listManagedLaunchesForMachine(db, machine.id)).toMatchObject([
       { request_id: 'a', project_id: null, state: 'completed' },
     ]);
+  });
+});
+
+describe('lost and broken machines', () => {
+  beforeEach(() => setup(openDatabase(':memory:')));
+  afterEach(() => db.close(false));
+
+  test('does not give a launch a sleeping machine that has an error', () => {
+    const machine = addMachine();
+    setManagedMachinePhase(db, machine.id, 'hibernated');
+    setManagedMachineError(db, machine.id, 'No setup');
+    enqueue('a');
+    const claim = claimNextManagedLaunch(db, {
+      provider: 'sprites',
+      ownerId: 'server-node',
+      maxActiveMachines: 1,
+      check: () => null,
+      registerMachine: () => addMachine('tim-2'),
+    });
+    expect(claim).toMatchObject({ kind: 'assigned', machine: { resource_name: 'tim-2' } });
+  });
+
+  test('fails the unconfirmed work of a lost machine, and keeps confirmed parts', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    recordManagedDelivery(db, 'a', {
+      publication: { status: 'delivered' },
+      results: { status: 'pending' },
+    });
+    expect(listUndeliveredManagedLaunches(db, 'sprites')).toHaveLength(1);
+
+    recordLostManagedLaunches(db, machine.id, 'Lost');
+    setManagedMachinePhase(db, machine.id, 'destroyed');
+    expect(getManagedLaunch(db, 'a')).toMatchObject({
+      state: 'completed',
+      delivery_status: 'failed',
+      publication_status: 'delivered',
+      publication_error: null,
+      results_status: 'failed',
+      results_error: 'Lost',
+      last_error: 'Lost',
+    });
+    expect(listUndeliveredManagedLaunches(db, 'sprites')).toEqual([]);
+  });
+
+  test('fails a running launch of a lost machine', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', { state: 'running' });
+    recordLostManagedLaunches(db, machine.id, 'Lost');
+    expect(getManagedLaunch(db, 'a')).toMatchObject({
+      state: 'failed',
+      delivery_status: 'failed',
+      finished_at: expect.any(String),
+    });
   });
 });
 

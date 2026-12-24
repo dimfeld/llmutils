@@ -15,7 +15,6 @@ import {
   getManagedLaunch,
   getManagedMachine,
   listManagedMachines,
-  setManagedMachinePhase,
   updateManagedLaunch,
   type ManagedPlanAction,
 } from '$tim/db/managed_machine.js';
@@ -129,7 +128,8 @@ async function run(action: ManagedPlanAction): Promise<string> {
     planUuid,
     jobUuid: jobs[0]?.uuid ?? null,
     sessionId: expect.stringMatching(new RegExp(`^${hostId}:`)),
-    machinePhase: 'finishing',
+    // A check can confirm the delivery and release the machine before this.
+    machinePhase: expect.stringMatching(/^(finishing|idle)$/),
     lastError: null,
   });
   const session = fixture.server.manager.getStoredSession(status(requestId).sessionId!)!;
@@ -154,12 +154,8 @@ const originBranches = async (): Promise<string[]> =>
     .split('\n')
     .filter(Boolean);
 
-/**
- * Waits for the confirmed delivery of a completed launch, and then releases its machine, which a
- * later part of tim will do.
- */
-async function releaseMachine(requestId: string): Promise<void> {
-  const { db } = fixture.guest;
+/** Waits for the confirmed delivery of a completed launch, which releases its machine. */
+async function waitForRelease(requestId: string): Promise<void> {
   const confirmed = (): boolean =>
     ['delivered', 'not_required'].includes(status(requestId).deliveryStatus);
   for (let i = 0; i < 600 && !confirmed(); i++) {
@@ -169,10 +165,7 @@ async function releaseMachine(requestId: string): Promise<void> {
   if (!confirmed()) {
     throw new Error(`Not delivered: ${JSON.stringify(status(requestId))}\n${await guestLogs()}`);
   }
-  const machineId = getManagedLaunch(db, requestId)!.machine_id!;
-  setManagedMachinePhase(db, machineId, 'idle', {
-    idleDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
-  });
+  await waitUntil(() => status(requestId).machinePhase === 'idle', 10_000);
 }
 
 describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout: 300_000 }, () => {
@@ -225,7 +218,7 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
     const generate = await run('generate');
     expect(plan().details).toContain('## Implementation Guide');
     expect(plan().plan_generated_at).not.toBeNull();
-    await releaseMachine(generate);
+    await waitForRelease(generate);
 
     const agent = await run('agent');
     expect(plan().status).toBe('needs_review');
@@ -235,7 +228,7 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
         .cwd(path.join(fixture.guest.directory, 'remotes/owner/repo.git'))
         .text()
     ).toBe('The feature.\n');
-    await releaseMachine(agent);
+    await waitForRelease(agent);
     expect(status(agent)).toMatchObject({
       publication: { status: 'delivered' },
       results: { status: 'delivered' },
@@ -247,7 +240,7 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
       () => JSON.stringify(plan().review_issues).includes('The fake review found this.'),
       10_000
     );
-    await releaseMachine(review);
+    await waitForRelease(review);
     expect(status(review)).toMatchObject({
       publication: { status: 'not_required' },
       results: { status: 'delivered' },
@@ -266,7 +259,7 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
         ),
       10_000
     );
-    await releaseMachine(proof);
+    await waitForRelease(proof);
     expect(status(proof)).toMatchObject({
       publication: { status: 'not_required' },
       results: { status: 'delivered' },

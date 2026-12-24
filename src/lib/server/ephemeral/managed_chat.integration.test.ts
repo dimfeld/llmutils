@@ -27,6 +27,7 @@ import type { FakeOrigin, ManagedGuest } from './managed_guest.test-helpers.js';
 import { getManagedChatStatus, type ManagedLaunchService } from './managed_launch_service.js';
 import {
   createManagedServiceFixture,
+  listGuestPids,
   type ManagedServiceFixture,
 } from './managed_service_fixture.test-helpers.js';
 
@@ -87,6 +88,16 @@ function sessionOf(chatId: string): Readonly<SessionData> | undefined {
   );
 }
 
+/** The `tim runner` processes of the machine. */
+async function countRunners(): Promise<number> {
+  const commands = await Promise.all(
+    (await listGuestPids(guest)).map((pid) =>
+      fs.readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+    )
+  );
+  return commands.filter((command) => command.endsWith('tim.ts\0runner\0')).length;
+}
+
 /** The text of the session, which has the prompts and the answers of the fake agent. */
 const transcript = (chatId: string): string => JSON.stringify(sessionOf(chatId)?.messages ?? []);
 
@@ -101,7 +112,7 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     await fixture.stop();
   });
 
-  test('a trunk chat waits for input, keeps its machine, and ends with its process', async () => {
+  test('a trunk chat waits for input, and the next chat reuses its machine after its delivery', async () => {
     const parentChatId = crypto.randomUUID();
     const result = await start({
       initialPrompt: 'First question',
@@ -168,20 +179,82 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     );
     await waitUntil(() => /fixture-[^"]*:Second question/.test(transcript(chatId)), 30_000);
 
+    // Another contributor pushes to the trunk during the first session.
+    await origin.push({ 'upstream.txt': 'From another contributor.\n' });
     expect(server.manager.endSession(sessionOf(chatId)!.connectionId)).toBe(true);
     await waitForState(chatId, 'completed');
-    expect(status(chatId)).toMatchObject({ machinePhase: 'finishing', lastError: null });
-    // Without a release, the machine is not reused.
-    await service.tick();
-    expect(status(waiting.chatId).state).toBe('queued');
+    expect(status(chatId).lastError).toBeNull();
 
     // The chat changed nothing and has no job.
     await waitForDelivery(chatId);
     expect(status(chatId)).toMatchObject({
       publication: { status: 'not_required' },
       results: { status: 'delivered' },
-      machinePhase: 'finishing',
     });
+    const first = status(chatId);
+
+    // The complete preparation runs again on the same machine.
+    await waitForState(waiting.chatId, 'running');
+    await waitUntil(() => sessionOf(waiting.chatId) !== undefined, 60_000);
+    expect(machineOf(waiting.chatId)).toMatchObject({ id: machine.id, idle_deadline_at: null });
+    expect(listManagedMachines(guest.db)).toHaveLength(2);
+    const workspace = sessionOf(waiting.chatId)!.sessionInfo.workspacePath!;
+    await fs.access(path.join(workspace, 'upstream.txt'));
+    expect(status(waiting.chatId).deliveryStatus).toBe('pending');
+
+    server.manager.endSession(sessionOf(waiting.chatId)!.connectionId);
+    await waitForState(waiting.chatId, 'completed');
+    await waitForDelivery(waiting.chatId);
+    expect(status(waiting.chatId)).toMatchObject({
+      publication: { status: 'not_required' },
+      results: { status: 'delivered' },
+      machinePhase: 'idle',
+    });
+    expect(status(chatId)).toMatchObject({
+      publication: first.publication,
+      results: first.results,
+    });
+  });
+
+  test('a machine with undelivered work sleeps, and a user check recovers it', async () => {
+    const { chatId } = await start({ initialPrompt: 'Edit' });
+    await waitForState(chatId, 'running');
+    await waitUntil(() => transcript(chatId).includes('fixture-'), 60_000);
+    const workspace = sessionOf(chatId)!.sessionInfo.workspacePath!;
+    await fs.writeFile(path.join(workspace, 'left-over.txt'), 'edit\n');
+    // A trunk chat publishes nothing, so the change stays on the machine.
+    server.manager.endSession(sessionOf(chatId)!.connectionId);
+    await waitForState(chatId, 'completed');
+    await waitForDelivery(chatId);
+    expect(status(chatId)).toMatchObject({
+      deliveryStatus: 'failed',
+      machinePhase: 'needs_attention',
+    });
+
+    // The recovery period ends. The provider cannot keep the processes.
+    guest.sprites.suspendStatus = 'cold';
+    fixture.clock.offset = 6 * 60_000;
+    await service.tick();
+    const machine = machineOf(chatId);
+    expect(machine).toMatchObject({ phase: 'hibernated', deletion_deadline_at: null });
+    for (const pid of await listGuestPids(guest)) process.kill(pid, 'SIGKILL');
+    await waitUntil(() => !server.hub.isOnline(machine.host_id!), 60_000);
+    // Tailscale removed the ephemeral node of the machine.
+    await fs.rm(path.join(tailscaleDir, 'status.json'));
+    const joins = async (): Promise<number> =>
+      (await fs.readFile(path.join(tailscaleDir, 'up-args'), 'utf8')).trim().split('\n').length;
+    expect(await joins()).toBe(1);
+
+    await fs.rm(path.join(workspace, 'left-over.txt'));
+    service.retryDelivery(chatId);
+    await waitUntil(() => status(chatId).deliveryStatus === 'delivered', 90_000);
+    expect(machineOf(chatId)).toMatchObject({ id: machine.id, phase: 'idle' });
+    expect(server.hub.isOnline(machine.host_id!)).toBe(true);
+    expect(await joins()).toBe(2);
+    expect(await countRunners()).toBe(1);
+    // The same host, and no second launch.
+    expect(listManagedMachines(guest.db)).toHaveLength(2);
+    expect(status(chatId).state).toBe('completed');
   });
 
   test('a trunk chat that leaves changes keeps its machine until the work is safe', async () => {
@@ -199,7 +272,7 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
       deliveryStatus: 'failed',
       publication: { status: 'failed', error: expect.stringContaining(workspace) },
       results: { status: 'delivered' },
-      machinePhase: 'finishing',
+      machinePhase: 'needs_attention',
     });
     const machine = machineOf(chatId);
     await expect(guest.adapter.deleteMachine(machine.id)).rejects.toThrow('undelivered work');
@@ -209,7 +282,10 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     await fs.rm(path.join(workspace, 'left-over.txt'));
     service.retryDelivery(chatId);
     await waitUntil(() => status(chatId).deliveryStatus !== 'failed', 60_000);
-    expect(status(chatId).publication.status).toBe('not_required');
+    expect(status(chatId)).toMatchObject({
+      publication: { status: 'not_required' },
+      machinePhase: 'idle',
+    });
   });
 
   test('a pull request chat runs on the branch and is shown for the pull request', async () => {
@@ -296,7 +372,13 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
     const { chatId } = await start();
     await waitForState(chatId, 'failed');
     await service.tick();
-    expect(machineOf(chatId)).toMatchObject({ id: machine.id, phase: 'needs_attention' });
+    // The broken machine sleeps with its error, so no later launch gets it.
+    expect(machineOf(chatId)).toMatchObject({
+      id: machine.id,
+      phase: 'hibernated',
+      deletion_deadline_at: expect.any(String),
+      last_error: expect.stringContaining('tailnet'),
+    });
     expect(guest.sprites.sprites.has(machine.resource_name)).toBe(true);
   });
 });

@@ -27,6 +27,7 @@ import {
   type HelloMessage,
   type ImageResponseMessage,
   type LaunchResultMessage,
+  type LaunchStatusMessage,
   type RunnerErrorCode,
   type ScheduledTaskHeartbeatMessage,
   type ScheduledTaskResultCommandDoneMessage,
@@ -78,7 +79,8 @@ export type RunnerLaunchMessage =
   | ActionConfigMessage
   | DirectoryListMessage
   | DirectoryInfoMessage
-  | CloneResultMessage;
+  | CloneResultMessage
+  | LaunchStatusMessage;
 
 /** Receives the answers to these requests, and the host events that pending requests need. */
 export interface RunnerLaunchResponseHandler {
@@ -494,6 +496,7 @@ export class RunnerHub {
       case 'directory_info':
       case 'clone_result':
       case 'action_config':
+      case 'launch_status':
         if (this.connections.get(connection.hostId) !== connection) {
           return;
         }

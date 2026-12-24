@@ -399,37 +399,6 @@ export function setManagedMachinePhase(
     .immediate();
 }
 
-function listExpired(
-  db: Database,
-  phase: 'idle' | 'hibernated',
-  column: 'idle_deadline_at' | 'deletion_deadline_at',
-  now: string
-): ManagedMachine[] {
-  // An assigned machine keeps its phase until it wakes, and a delivery can fail after the deadline
-  // was set. Do not list such machines.
-  return db
-    .prepare<ManagedMachine, [string, string]>(
-      `SELECT * FROM managed_machine
-       WHERE phase = ? AND ${column} <= ?
-         AND NOT EXISTS (
-           SELECT 1 FROM managed_launch
-           WHERE managed_launch.machine_id = managed_machine.id AND ${SQL_BLOCKING_LAUNCH}
-         )
-       ORDER BY ${column}, id`
-    )
-    .all(phase, toIso(now));
-}
-
-/** Idle machines whose idle deadline is at or before `now`. */
-export function listIdleExpiredMachines(db: Database, now: string): ManagedMachine[] {
-  return listExpired(db, 'idle', 'idle_deadline_at', now);
-}
-
-/** Sleeping machines whose deletion deadline is at or before `now`. */
-export function listDeletionExpiredMachines(db: Database, now: string): ManagedMachine[] {
-  return listExpired(db, 'hibernated', 'deletion_deadline_at', now);
-}
-
 export function getManagedLaunch(db: Database, requestId: string): ManagedLaunch | null {
   const raw = db
     .prepare<RawManagedLaunch, [string]>('SELECT * FROM managed_launch WHERE request_id = ?')
@@ -621,7 +590,10 @@ export function refuseManagedLaunch(
     .immediate();
 }
 
-/** The oldest machine of a project in a phase that a new launch can use. */
+/**
+ * The oldest machine of a project in a phase that a new launch can use. A sleeping machine with an
+ * error is broken, so no launch gets it.
+ */
 function findFreeMachine(
   db: Database,
   phase: 'idle' | 'hibernated',
@@ -631,6 +603,7 @@ function findFreeMachine(
     .prepare<ManagedMachine, [string, string, number, string]>(
       `SELECT * FROM managed_machine
        WHERE phase = ? AND provider = ? AND project_id = ? AND owner_id = ?
+         AND (phase <> 'hibernated' OR last_error IS NULL)
          AND NOT EXISTS (
            SELECT 1 FROM managed_launch
            WHERE managed_launch.machine_id = managed_machine.id AND ${SQL_BLOCKING_LAUNCH}
@@ -826,7 +799,10 @@ export function updateManagedLaunch(
     .immediate();
 }
 
-/** The completed launches whose delivery is not confirmed, oldest first. */
+/**
+ * The completed launches whose delivery is not confirmed, oldest first. Without the launches of
+ * destroyed machines: their work cannot arrive.
+ */
 export function listUndeliveredManagedLaunches(
   db: Database,
   provider: ManagedMachineProvider
@@ -835,10 +811,40 @@ export function listUndeliveredManagedLaunches(
     .prepare<RawManagedLaunch, [string]>(
       `SELECT * FROM managed_launch
        WHERE provider = ? AND state = 'completed' AND delivery_status IN ('pending', 'failed')
+         AND NOT EXISTS (
+           SELECT 1 FROM managed_machine
+           WHERE managed_machine.id = managed_launch.machine_id AND phase = 'destroyed'
+         )
        ORDER BY id`
     )
     .all(provider)
     .map(toManagedLaunch);
+}
+
+/**
+ * Records that the work of a machine is lost, because its resource no longer exists. A running or
+ * uncertain launch fails. Each delivery that is not confirmed fails. An assigned launch does not
+ * change: its preparation fails. The message must be safe to show.
+ */
+export function recordLostManagedLaunches(db: Database, machineId: string, message: string): void {
+  db.transaction((): void => {
+    db.prepare(
+      `UPDATE managed_launch SET state = 'failed', finished_at = ${SQL_NOW_ISO_UTC}
+       WHERE machine_id = ? AND state IN ('running', 'unknown')`
+    ).run(machineId);
+    const lost = (part: 'publication' | 'results'): string =>
+      `${part}_error = CASE WHEN ${part}_status IN ('delivered', 'not_required')
+         THEN ${part}_error ELSE ?1 END,
+       ${part}_status = CASE WHEN ${part}_status IN ('delivered', 'not_required')
+         THEN ${part}_status ELSE 'failed' END`;
+    db.prepare(
+      `UPDATE managed_launch SET ${lost('publication')}, ${lost('results')},
+         delivery_status = 'failed', last_error = ?1, last_error_at = ${SQL_NOW_ISO_UTC},
+         updated_at = ${SQL_NOW_ISO_UTC}
+       WHERE machine_id = ?2 AND state IN ('completed', 'failed')
+         AND delivery_status IN ('pending', 'failed')`
+    ).run(message, machineId);
+  }).immediate();
 }
 
 export interface ManagedDeliveryOutcome {

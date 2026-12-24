@@ -12,6 +12,7 @@ import {
 import {
   cancelManagedLaunch,
   claimNextManagedLaunch,
+  countActiveManagedMachines,
   enqueueManagedLaunch,
   getManagedLaunch,
   getManagedLaunchQueuePosition,
@@ -31,6 +32,10 @@ import {
   type ManagedMachinePhase,
 } from '$tim/db/managed_machine.js';
 import { getManagedLaunchRefusal } from './launch_eligibility.js';
+import { getDeletionDeadline, getIdleDeadline } from './machine_deadlines.js';
+
+/** An eligibility check of the worker refuses the launch. It says nothing about the machine. */
+export class ManagedLaunchRefusal extends Error {}
 
 export interface ManagedLaunchContext {
   launch: ManagedLaunch;
@@ -94,6 +99,8 @@ export interface ManagedLaunchQueueOptions {
   removeMachine?: (machineId: string) => void;
   /** A launch completed, so its delivery can be checked. */
   onCompleted?: (requestId: string) => void;
+  /** Only for tests. */
+  now?: () => number;
 }
 
 function errorMessage(error: unknown): string {
@@ -191,6 +198,22 @@ export class ManagedLaunchQueue {
   }
 
   /**
+   * Gives a sleeping machine a slot again, for the recovery of its delivery. It becomes
+   * `finishing`. It throws when the limit does not permit this.
+   */
+  reactivateMachine(machineId: string): void {
+    const { db, provider } = this.options;
+    db.transaction((): void => {
+      if (countActiveManagedMachines(db, provider) >= this.maxActiveMachines()) {
+        throw new Error(
+          'All managed machines are in use. Try again when one is free, or increase maxActiveMachines.'
+        );
+      }
+      setManagedMachinePhase(db, machineId, 'finishing');
+    }).immediate();
+  }
+
+  /**
    * Applies a result of the launch that arrived outside of `dispatch()` and `inspect()`. A finished
    * launch keeps its state.
    */
@@ -237,12 +260,18 @@ export class ManagedLaunchQueue {
     return getManagedLaunchRefusal(this.options.db, this.options.config, launch);
   }
 
+  private maxActiveMachines(): number {
+    const { config, provider } = this.options;
+    return (
+      config.managedMachines?.providers?.[provider]?.maxActiveMachines ??
+      DEFAULT_MANAGED_MACHINE_MAX_ACTIVE
+    );
+  }
+
   private runQueue(): void {
     if (!this.started || this.stopped) return;
-    const { db, config, provider, ownerId, registerMachine } = this.options;
-    const maxActiveMachines =
-      config.managedMachines?.providers?.[provider]?.maxActiveMachines ??
-      DEFAULT_MANAGED_MACHINE_MAX_ACTIVE;
+    const { db, provider, ownerId, registerMachine } = this.options;
+    const maxActiveMachines = this.maxActiveMachines();
     for (;;) {
       const claim = claimNextManagedLaunch(db, {
         provider,
@@ -283,7 +312,7 @@ export class ManagedLaunchQueue {
     if (context.launch.state !== 'assigned') return;
     const refusal = this.check(context.launch);
     if (refusal !== null) {
-      this.failBeforeDispatch(context.launch, refusal);
+      this.failBeforeDispatch(context.launch, refusal, { refused: true });
       return;
     }
 
@@ -291,7 +320,11 @@ export class ManagedLaunchQueue {
       await worker.prepare(context);
     } catch (error) {
       // After a stop, the launch stays `assigned`, and the next start repeats the preparation.
-      if (!this.stopped) this.failBeforeDispatch(context.launch, errorMessage(error));
+      if (!this.stopped) {
+        this.failBeforeDispatch(context.launch, errorMessage(error), {
+          refused: error instanceof ManagedLaunchRefusal,
+        });
+      }
       return;
     }
     if (this.stopped) return;
@@ -300,7 +333,7 @@ export class ManagedLaunchQueue {
     const lateRefusal =
       this.check(context.launch) ?? this.options.findOtherWork?.(context.launch) ?? null;
     if (lateRefusal !== null) {
-      this.failBeforeDispatch(context.launch, lateRefusal);
+      this.failBeforeDispatch(context.launch, lateRefusal, { refused: true });
       return;
     }
 
@@ -320,25 +353,32 @@ export class ManagedLaunchQueue {
     );
   }
 
-  private failBeforeDispatch(launch: ManagedLaunch, error: string): void {
+  private failBeforeDispatch(
+    launch: ManagedLaunch,
+    error: string,
+    { refused }: { refused: boolean }
+  ): void {
     const { db, removeMachine } = this.options;
     const machineId = launch.machine_id!;
+    const earlier = listManagedLaunchesForMachine(db, machineId).length > 1;
     // A machine with an earlier launch can have work, so it stays.
-    const remove = removeMachine && listManagedLaunchesForMachine(db, machineId).length === 1;
-    this.fail(launch, error, remove ? 'destroying' : 'needs_attention');
-    if (remove) removeMachine(machineId);
+    const remove = removeMachine && !earlier;
+    const phase = remove ? 'destroying' : refused && earlier ? 'reusable' : 'needs_attention';
+    this.fail(launch, error, phase);
+    if (remove && getManagedMachine(db, machineId)!.phase === 'destroying')
+      removeMachine(machineId);
   }
 
   /**
-   * Ends a launch that certainly started nothing. The provider resource can exist, so the machine
-   * keeps its slot until it is removed or someone examines it.
+   * Ends a launch that certainly started nothing. With `reusable`, the failure says nothing about
+   * the machine, which becomes idle again, or keeps sleeping.
    */
   private fail(
     launch: ManagedLaunch,
     error: string,
-    phase: 'destroying' | 'needs_attention'
+    phase: 'destroying' | 'needs_attention' | 'reusable'
   ): void {
-    const { db } = this.options;
+    const { db, config, now = Date.now } = this.options;
     const machineId = launch.machine_id!;
     db.transaction((): void => {
       updateManagedLaunch(db, launch.request_id, {
@@ -346,8 +386,24 @@ export class ManagedLaunchQueue {
         deliveryStatus: 'not_required',
         lastError: error,
       });
-      setManagedMachineError(db, machineId, error);
-      setManagedMachinePhase(db, machineId, phase);
+      const machine = getManagedMachine(db, machineId)!;
+      // The provider resource can be gone already.
+      if (machine.phase === 'destroyed') return;
+      if (phase !== 'reusable') {
+        setManagedMachineError(db, machineId, error);
+        setManagedMachinePhase(db, machineId, phase);
+        return;
+      }
+      setManagedMachineError(db, machineId, null);
+      if (machine.phase === 'hibernated') {
+        setManagedMachinePhase(db, machineId, 'hibernated', {
+          deletionDeadlineAt: getDeletionDeadline(config, now()),
+        });
+      } else {
+        setManagedMachinePhase(db, machineId, 'idle', {
+          idleDeadlineAt: getIdleDeadline(config, now()),
+        });
+      }
     }).immediate();
     this.runQueue();
   }

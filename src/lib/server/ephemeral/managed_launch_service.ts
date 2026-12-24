@@ -1,7 +1,7 @@
 /**
  * Runs the managed launches of the web server: the queue and its worker, the sessions of the
- * launches, their exit, the keep-awake leases, and the removal of machines after a failed setup.
- * See `docs/runner.md`.
+ * launches, their exit and delivery, and the periodic check. `MachineLifecycle` does the release,
+ * sleep, recovery, and deletion of machines. See `docs/runner.md`.
  */
 import type { Database } from 'bun:sqlite';
 
@@ -13,10 +13,8 @@ import {
   getManagedLaunchQueuePosition,
   getManagedMachine,
   listManagedLaunchesByState,
-  listManagedMachines,
   listUndeliveredManagedLaunches,
   recordManagedDelivery,
-  setManagedMachineError,
   updateManagedLaunch,
   type EnqueueManagedLaunchInput,
   type ManagedDeliveryOutcome,
@@ -38,17 +36,16 @@ import type { RemoteLaunchClient, RemoteLaunchResult } from '../remote_launch.js
 import type { RunnerHub } from '../runner_hub.js';
 import type { SessionData, SessionManager } from '../session_manager.js';
 import { ManagedLaunchQueue, type ManagedLaunchStatus } from './launch_queue.js';
+import { MachineLifecycle } from './machine_lifecycle.js';
 import {
   getSessionLaunchId,
   ManagedMachineWorker,
   type ManagedPreparationOptions,
 } from './managed_launch_worker.js';
-import { retireRunner } from './runner_enrollment.js';
 import { createSpritesAdapter, type SpritesAdapter } from './sprites_adapter.js';
 import type { SpritesClientOptions } from './sprites_client.js';
 import { requireTailscaleSettings } from './tailscale.js';
 
-const DELETION_PENDING_ERROR = 'The server could not delete the machine yet. It tries again.';
 /** Much less than the keep-awake lease of 15 minutes. */
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
 /** A session can connect again, and its process needs time to end. */
@@ -72,6 +69,8 @@ export interface ManagedLaunchServiceOptions {
   tickIntervalMs?: number;
   /** Only for tests. */
   exitCheckDelayMs?: number;
+  /** Only for tests. The clock of the deadlines. */
+  now?: () => number;
 }
 
 interface ManagedDeliveryOutcomeStatus {
@@ -148,8 +147,8 @@ export function getManagedPlanLaunchStatus(
 export class ManagedLaunchService {
   private readonly queue: ManagedLaunchQueue;
   private readonly worker: ManagedMachineWorker;
+  private readonly lifecycle: MachineLifecycle;
   private readonly exitTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly removals = new Set<string>();
   private unsubscribers: Array<() => void> = [];
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private activeTick: Promise<void> | null = null;
@@ -157,10 +156,10 @@ export class ManagedLaunchService {
 
   constructor(
     private readonly options: ManagedLaunchServiceOptions,
-    private readonly adapter: SpritesAdapter,
-    private readonly ownerId: string
+    adapter: SpritesAdapter,
+    ownerId: string
   ) {
-    const { db, config, hub, client, manager } = options;
+    const { db, config, hub, client, manager, now = Date.now } = options;
     this.worker = new ManagedMachineWorker({
       db,
       config,
@@ -173,6 +172,7 @@ export class ManagedLaunchService {
       onLateResult: (hostId, requestId, result) =>
         this.applyRemoteResult(hostId, requestId, result),
       onDispatched: options.onDispatched,
+      waitForMachine: (machineId) => this.lifecycle.waitForTransition(machineId),
     });
     this.queue = new ManagedLaunchQueue({
       db,
@@ -189,8 +189,21 @@ export class ManagedLaunchService {
               { excludeRequestId: request_id, sessionManager: manager }
             )?.message ?? null)
           : null,
-      removeMachine: (machineId) => void this.removeMachine(machineId),
+      removeMachine: (machineId) => void this.lifecycle.remove(machineId),
       onCompleted: (requestId) => this.requestDelivery(requestId),
+      now,
+    });
+    this.lifecycle = new MachineLifecycle({
+      db,
+      config,
+      adapter,
+      hub,
+      queue: this.queue,
+      ownerId,
+      now,
+      restoreRunner: (machineId) => this.worker.restoreRunner(machineId),
+      requestDelivery: (launch) => this.sendDeliveryRequest(launch),
+      onLocationsChanged: options.onLocationsChanged,
     });
   }
 
@@ -213,6 +226,7 @@ export class ManagedLaunchService {
   stop(): void {
     this.stopped = true;
     this.queue.stop();
+    this.lifecycle.stop();
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.unsubscribers = [];
     if (this.tickTimer) clearInterval(this.tickTimer);
@@ -248,8 +262,8 @@ export class ManagedLaunchService {
   }
 
   /**
-   * Asks the host of a completed launch to check its delivery now, for a user. It queues and
-   * dispatches nothing. It throws when the request cannot be sent.
+   * Asks the host of a completed launch to check its delivery now, for a user. It wakes a sleeping
+   * machine for this. It queues and dispatches nothing. It throws when it cannot try.
    */
   retryDelivery(requestId: string): void {
     const launch = getManagedLaunch(this.options.db, requestId);
@@ -259,8 +273,7 @@ export class ManagedLaunchService {
         `Launch ${requestId} is ${launch.state}. Only a completed launch has a delivery.`
       );
     }
-    const problem = this.sendDeliveryRequest(launch);
-    if (problem) throw new Error(problem);
+    this.lifecycle.retryDelivery(launch);
   }
 
   /**
@@ -284,6 +297,7 @@ export class ManagedLaunchService {
       }
     }
     recordManagedDelivery(db, report.requestId, { publication: report.publication, results });
+    this.lifecycle.settle(machine.id);
   }
 
   private requestDeliveries(): void {
@@ -316,8 +330,8 @@ export class ManagedLaunchService {
   }
 
   /**
-   * Keeps the machines of active launches awake, finds exits, and tries pending removals again. A
-   * call during a tick waits for that tick.
+   * Checks all machines (leases, deadlines, delivery, deletion) and finds exits. A call during a
+   * tick waits for that tick.
    */
   tick(): Promise<void> {
     this.activeTick ??= this.runTick()
@@ -333,40 +347,8 @@ export class ManagedLaunchService {
   private async runTick(): Promise<void> {
     if (this.stopped) return;
     this.queue.reconcile();
-    const active = [
-      ...(['assigned', 'running', 'unknown'] as const).flatMap((state) => this.listLaunches(state)),
-      // The delivery needs the machine awake.
-      ...listUndeliveredManagedLaunches(this.options.db, 'sprites'),
-    ];
-    await Promise.all(active.map((launch) => this.keepAwake(launch)));
-    this.requestDeliveries();
+    await this.lifecycle.tick();
     for (const launch of this.listLaunches('running')) await this.checkExit(launch.request_id);
-    const removals = listManagedMachines(this.options.db, { phase: 'destroying' }).filter(
-      (machine) => machine.provider === 'sprites' && machine.owner_id === this.ownerId
-    );
-    await Promise.all(removals.map((machine) => this.removeMachine(machine.id)));
-  }
-
-  /** The provider suspends a machine without a lease after a short idle time. */
-  private async keepAwake(launch: ManagedLaunch): Promise<void> {
-    const machine = getManagedMachine(this.options.db, launch.machine_id!);
-    // The preparation creates the resource, and takes the first lease.
-    if (this.stopped || !machine?.provider_id) return;
-    try {
-      const info = await this.adapter.inspectMachine(machine.id);
-      if (info.state === 'asleep') await this.adapter.wakeMachine(machine.id);
-      // The launch can fail, or its delivery can be confirmed, while the provider answers.
-      const current = getManagedLaunch(this.options.db, launch.request_id);
-      const isDone =
-        current?.state === 'failed' ||
-        (current?.state === 'completed' &&
-          current.delivery_status !== 'pending' &&
-          current.delivery_status !== 'failed');
-      if (this.stopped || isDone) return;
-      await this.adapter.holdAwake(machine.id);
-    } catch (error) {
-      console.warn(`[managed_launch] Could not keep machine ${machine.id} awake`, error);
-    }
   }
 
   private handleSession(session: Readonly<SessionData>): void {
@@ -432,31 +414,6 @@ export class ManagedLaunchService {
       if (this.stopped || hasSession()) return;
     }
     this.queue.complete(requestId);
-  }
-
-  /**
-   * Removes a machine that never had a dispatched launch. A failure keeps it `destroying`, and the
-   * next tick tries again.
-   */
-  private async removeMachine(machineId: string): Promise<void> {
-    if (this.stopped || this.removals.has(machineId)) return;
-    this.removals.add(machineId);
-    const { db, hub } = this.options;
-    try {
-      retireRunner({ db, hub, machineId });
-      const state = await this.adapter.deleteMachine(machineId);
-      if (this.stopped) return;
-      if (state === 'absent') {
-        this.queue.setMachinePhase(machineId, 'destroyed');
-      } else {
-        setManagedMachineError(db, machineId, DELETION_PENDING_ERROR);
-      }
-    } catch (error) {
-      console.warn(`[managed_launch] Could not remove machine ${machineId}`, error);
-      if (!this.stopped) setManagedMachineError(db, machineId, DELETION_PENDING_ERROR);
-    } finally {
-      this.removals.delete(machineId);
-    }
   }
 }
 

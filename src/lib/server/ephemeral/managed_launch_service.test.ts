@@ -30,6 +30,11 @@ import type {
   SpawnDetachedTimProcessOptions,
 } from '$tim/launch/spawn_process.js';
 import { RunnerLaunchHandler } from '$tim/runner/launch_handler.js';
+import {
+  LAUNCH_STATUS_CAPABILITY,
+  RUNNER_CAPABILITIES,
+  type LaunchStatus,
+} from '$tim/runner/protocol.js';
 
 import { launchStandardAction } from '../plan_launch.js';
 import { reserveLaunch, resetLaunchLockState } from '../launch_lock.js';
@@ -63,6 +68,10 @@ let held: Array<() => void>;
 /** The project directory of the machines. */
 let checkout: string;
 let maxActiveMachines: number;
+/** What the runners answer about a launch. Null is a runner of an older version. */
+let runnerStatus: LaunchStatus | null;
+/** The machines whose runner a recovery started again. */
+let restored: string[];
 /** Runs while a machine is in preparation. */
 let duringPreparation: () => void | Promise<void>;
 
@@ -102,11 +111,21 @@ async function connectRunner(hostId: string): Promise<TestRunner> {
     });
     handlers.set(hostId, handler);
   }
-  const current = await server.connect(hostId, (message, runner) => {
-    runners.set(hostId, runner);
-    if (message.type === 'launch_request') void handler.handleLaunchRequest(message);
-    if (message.type === 'get_action_config') void handler.handleGetActionConfig(message);
-  });
+  const current = await server.connect(
+    hostId,
+    (message, runner) => {
+      runners.set(hostId, runner);
+      if (message.type === 'launch_request') void handler.handleLaunchRequest(message);
+      if (message.type === 'get_action_config') void handler.handleGetActionConfig(message);
+      if (message.type === 'launch_status_request') {
+        const { requestId } = message;
+        runner.send({ type: 'launch_status', requestId, status: runnerStatus! });
+      }
+    },
+    RUNNER_CAPABILITIES.filter(
+      (capability) => runnerStatus !== null || capability !== LAUNCH_STATUS_CAPABILITY
+    )
+  );
   runners.set(hostId, current);
   return current;
 }
@@ -133,10 +152,16 @@ function createService(): void {
       tickIntervalMs: 60 * 60_000,
       exitCheckDelayMs: 50,
       preparation: {
+        restoreRunner: async (machineId) => {
+          restored.push(machineId);
+          await connectRunner(getManagedMachine(db, machineId)!.host_id!);
+        },
         prepare: async ({ machine }) => {
           await adapter.createMachine(machine.id);
-          server.addHost(machine.resource_name);
-          linkManagedMachineHost(db, machine.id, machine.resource_name);
+          if (!machine.host_id) {
+            server.addHost(machine.resource_name);
+            linkManagedMachineHost(db, machine.id, machine.resource_name);
+          }
           setProjectHostLocation(db, {
             projectId: machine.project_id!,
             hostId: machine.resource_name,
@@ -222,6 +247,8 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     answering = true;
     checkout = process.cwd();
     maxActiveMachines = 5;
+    runnerStatus = null;
+    restored = [];
     duringPreparation = () => {};
     resetLaunchLockState();
   });
@@ -413,8 +440,7 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     const { chatId } = await start();
     await waitForState(chatId, 'running');
     await killProcesses();
-    sprites.answerNext = { kind: 'GET /exec', status: 500, body: '' };
-    sprites.sprites.clear();
+    sprites.answerNext = { kind: 'POST /exec', status: 500, body: '' };
     await service.tick();
     expect(status(chatId).state).toBe('running');
   });
@@ -492,7 +518,7 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
       expect(status(chatId)).toMatchObject({
         publication: { status: 'failed', error: 'push rejected' },
         results: { status: 'delivered', error: null },
-        machinePhase: 'finishing',
+        machinePhase: 'needs_attention',
       });
       // A failed delivery is checked again, keeps the machine awake, and blocks the next launch.
       const machine = getManagedMachine(db, getManagedLaunch(db, chatId)!.machine_id!)!;
@@ -515,9 +541,9 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
       report(chatId, 'delivered');
       await Bun.sleep(100);
       expect(status(chatId).publication).toEqual({ status: 'delivered', error: null });
-      // The release of the machine is a later step: it is only permitted now.
-      expect(status(chatId).machinePhase).toBe('finishing');
-      expect(await adapter.deleteMachine(machine.id)).toBe('absent');
+      // The confirmed delivery releases the machine, and the next launch gets it.
+      await waitForState(next.chatId, 'running');
+      expect(getManagedLaunch(db, next.chatId)!.machine_id).toBe(machine.id);
     });
 
     test('ignores a report of a different host', async () => {
@@ -538,7 +564,9 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
       await runners.get(hostId)!.close();
       await service.tick();
       expect(status(chatId)).toMatchObject({ state: 'completed', deliveryStatus: 'pending' });
-      expect(() => service.retryDelivery(chatId)).toThrow('not connected');
+      // A user check starts the stopped runner again.
+      service.retryDelivery(chatId);
+      await waitUntil(() => restored.length === 1 && server.hub.isOnline(hostId));
 
       let runner = await connectRunner(hostId);
       runner.send({ type: 'session_sync', sessionIds: [] });

@@ -31,10 +31,11 @@ import type { RemoteLaunchClient, RemoteLaunchResult } from '../remote_launch.js
 import type { RunnerHub } from '../runner_hub.js';
 import type { SessionData, SessionManager } from '../session_manager.js';
 import { readAgentSupply, type ManagedExecutor } from './agent_credentials.js';
-import type {
-  ManagedDispatchResult,
-  ManagedLaunchContext,
-  ManagedLaunchWorker,
+import {
+  ManagedLaunchRefusal,
+  type ManagedDispatchResult,
+  type ManagedLaunchContext,
+  type ManagedLaunchWorker,
 } from './launch_queue.js';
 import { getRequiredPlanBranch } from './plan_base_branch.js';
 import { prepareManagedMachine } from './project_prepare.js';
@@ -53,6 +54,8 @@ const PROCESS_CHECK_SCRIPT = `for file in /proc/[0-9]*/environ; do
 done
 echo none`;
 
+const NOT_RECORDED_ERROR = 'The machine has no record of the launch, so the launch did not start.';
+
 const UNREDACTED_HOST_ERROR =
   'The host could not start the launch. The server restarted after the launch, so the error text of the host is not shown.';
 
@@ -66,6 +69,8 @@ export interface ManagedPreparationOptions {
     'tailscaleApi' | 'tailnet' | 'connectTimeoutMs' | 'probeTimeoutMs'
   >;
   tools?: ToolOptions;
+  /** Replaces the installation and enrollment of a recovery. */
+  restoreRunner?: (machineId: string) => Promise<void>;
 }
 
 export interface ManagedMachineWorkerOptions {
@@ -81,6 +86,8 @@ export interface ManagedMachineWorkerOptions {
   onLateResult: (hostId: string, requestId: string, result: RemoteLaunchResult) => void;
   /** A launch was sent to the host. */
   onDispatched?: (hostId: string) => void;
+  /** Resolves when the machine has no sleep, recovery, or deletion in progress. */
+  waitForMachine: (machineId: string) => Promise<void>;
 }
 
 /** The launch that a session claims. The chat ID of a managed chat is the ID of its launch. */
@@ -125,7 +132,10 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
 
   constructor(private readonly options: ManagedMachineWorkerOptions) {}
 
-  async prepare(context: ManagedLaunchContext): Promise<void> {
+  async prepare({ launch, machine }: ManagedLaunchContext): Promise<void> {
+    await this.options.waitForMachine(machine.id);
+    // That work can have changed the machine.
+    const context = { launch, machine: getManagedMachine(this.options.db, machine.id)! };
     const { prepare } = this.options.preparation ?? {};
     if (prepare) {
       this.preparedLaunches.add(context.launch.request_id);
@@ -137,7 +147,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
   }
 
   private async prepareMachine({ launch, machine }: ManagedLaunchContext): Promise<void> {
-    const { db, config, adapter, hub, setupDeps, preparation = {} } = this.options;
+    const { db, config, adapter, setupDeps, preparation = {} } = this.options;
     const { target } = launch;
     const executors = managedExecutors(config, launch);
     for (const secret of (await readAgentSupply(config, executors)).secrets) {
@@ -151,18 +161,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
     const info = await adapter.createMachine(machine.id);
     if (info.state !== 'running') await adapter.wakeMachine(machine.id);
     await adapter.holdAwake(machine.id);
-    const installation = await (preparation.installRunner
-      ? preparation.installRunner(adapter, machine.id)
-      : installRunner(adapter, machine.id));
-    await enrollRunner({
-      db,
-      config,
-      adapter,
-      hub,
-      machineId: machine.id,
-      installation,
-      ...preparation.enrollment,
-    });
+    const installation = await this.installAndEnroll(machine.id);
     await prepareManagedMachine({
       db,
       config,
@@ -178,6 +177,29 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
           : undefined,
       tools: preparation.tools,
     });
+  }
+
+  private async installAndEnroll(machineId: string): Promise<RunnerInstallation> {
+    const { db, config, adapter, hub, preparation = {} } = this.options;
+    const installation = await (preparation.installRunner
+      ? preparation.installRunner(adapter, machineId)
+      : installRunner(adapter, machineId));
+    await enrollRunner({
+      db,
+      config,
+      adapter,
+      hub,
+      machineId,
+      installation,
+      ...preparation.enrollment,
+    });
+    return installation;
+  }
+
+  /** Starts a stopped runner of an awake machine again. It does not prepare the project. */
+  async restoreRunner(machineId: string): Promise<void> {
+    const { restoreRunner } = this.options.preparation ?? {};
+    await (restoreRunner ? restoreRunner(machineId) : this.installAndEnroll(machineId));
   }
 
   /**
@@ -200,7 +222,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
       });
       const plan = loadPlanEligibilityData(db, target.planUuid);
       const refusal = plan && getPlanActionRefusal(target.action, plan, config);
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new ManagedLaunchRefusal(refusal);
     }
     await refreshLaunchLocks(db, { planUuids: [target.planUuid] });
   }
@@ -317,7 +339,24 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
     }
     const session = this.findSession(launch.request_id, machine);
     if (session) return { status: 'started', sessionId: session.connectionId };
-    if ((await this.checkProcess(launch.request_id, machine)) === 'running') {
+    // The queue inspects only after the dispatch call ended, and the messages of a connection arrive
+    // in order. Thus a runner without a record or a pending start cannot start this launch later.
+    const runner = machine.host_id
+      ? await this.options.client.requestLaunchStatus(machine.host_id, launch.request_id)
+      : null;
+    if (runner === 'running') return { status: 'started' };
+    const process =
+      runner === 'ended' || runner === null
+        ? await this.checkProcess(launch.request_id, machine)
+        : null;
+    // A process that just started can be without the process ID in its record. Only the check of
+    // the machine shows that no process runs.
+    if (runner === 'ended' && process === 'none') return { status: 'started', ended: true };
+    if (runner === 'not_recorded') {
+      deleteLaunchedChat(this.options.db, launch.request_id);
+      return { status: 'not_started', error: NOT_RECORDED_ERROR };
+    }
+    if (process === 'running') {
       return { status: 'started' };
     }
     return {

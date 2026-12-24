@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server uses these parts for [managed project chats](#managed-project-chats) and [managed plan actions](#managed-plan-actions). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. tim [reuses, stops, recovers, and deletes](#reuse-sleep-and-recovery) the machines. The server uses these parts for [managed project chats](#managed-project-chats) and [managed plan actions](#managed-plan-actions). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -110,7 +110,7 @@ A managed machine can be asleep and disconnected for a long time. Thus, while th
 
 - The automatic removal of ephemeral hosts does not remove it.
 - `tim host remove` fails. The Hosts page marks the host as **Managed** and has no **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
-- You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed. tim does not check for [undelivered work](#delivery) before this revocation. After it, the runner cannot connect, so the delivery cannot complete. Make sure that the delivery is confirmed first.
+- You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed. tim does not check for [undelivered work](#delivery) before this revocation. After it, the runner cannot connect, so the delivery cannot complete. Make sure that the delivery is confirmed first. A revocation also does not remove the machine from [reuse](#release-and-reuse): the next launch that gets it fails.
 
 After the machine is destroyed, you can remove the host. The history of the machine stays.
 
@@ -173,11 +173,11 @@ managedMachines:
 
 A credential reference (for example `token`, `clientSecret`, `oauthToken`, `apiKey`, and each value of `environment`) gives the location of a secret, and never the secret. Use exactly one of `env` (the name of an environment variable) or `file` (an absolute path).
 
-| Setting               | Default | Meaning                                                          |
-| --------------------- | ------- | ---------------------------------------------------------------- |
-| `idleMinutes`         | 5       | The idle period of a machine, in minutes.                        |
-| `sleepRetentionHours` | 24      | The time to keep a sleeping machine.                             |
-| `maxActiveMachines`   | 3       | The limit of active machines. See [Launch queue](#launch-queue). |
+| Setting               | Default | Meaning                                                                       |
+| --------------------- | ------- | ----------------------------------------------------------------------------- |
+| `idleMinutes`         | 5       | The time that a released machine stays awake for the next launch, in minutes. |
+| `sleepRetentionHours` | 24      | The time to keep a sleeping machine before tim deletes it.                    |
+| `maxActiveMachines`   | 3       | The limit of active machines. See [Launch queue](#launch-queue).              |
 
 The settings `agents`, `environment`, and `files` have these rules:
 
@@ -534,12 +534,13 @@ The launch is `unknown` before the call. Thus after a crash, `assigned` shows th
 | `completed` | The process of the launch ended. The delivery of its results is separate.                      |
 | `cancelled` | The request was cancelled in the queue.                                                        |
 
-When a launch that has a machine fails, its delivery status is `not_required`, and the error is on its machine:
+When a launch that has a machine fails, its delivery status is `not_required`:
 
 - A machine that never had a dispatched launch becomes `destroying`, and the server [removes it](#cleanup-after-a-failed-setup). This applies when the preparation or the eligibility check fails and the machine has no other launch.
-- Other machines become `needs_attention`: a reused machine, and each machine after a failure of the dispatch. Such a machine can have work. It keeps its slot.
+- When an eligibility check or an other-work check refuses a launch on a machine with earlier launches, the failure says nothing about the machine. An awake machine becomes `idle` with a new deadline. A sleeping machine that was not woken stays `hibernated` with a new deletion deadline. No error is on the machine.
+- Other machines become `needs_attention` with the error: a reused machine after a failed preparation, and each machine after a failure of the dispatch. Such a machine can have work. The next [periodic check](#periodic-check) puts it to [sleep](#sleep) with its error.
 
-**Recovery.** `start()` and `reconcile()` continue the launches that have no work in progress. An `assigned` launch repeats the eligibility check and the preparation. An `unknown` launch goes only to `inspect()`, and the dispatcher never sends it again. A `running` launch does not change. Call `reconcile()` also after a connection returns.
+**Recovery.** `start()` and `reconcile()` continue the launches that have no work in progress. An `assigned` launch repeats the eligibility check and the preparation. An `unknown` launch goes only to [`inspect()`](#uncertain-launches), and the dispatcher never sends it again. A `running` launch does not change. Call `reconcile()` also after a connection returns.
 
 A result that arrives later (after the launch timeout, or after a server restart) is applied only when the launch is `unknown`, and only when it comes from the host of the machine. `complete()` records the exit of a `running` launch: the launch becomes `completed`, its delivery stays `pending`, and the machine becomes `finishing`. The [delivery check](#delivery) then starts.
 
@@ -549,7 +550,7 @@ The queue runs at `start()`, after each new, cancelled, or failed request, and a
 
 A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** For plan actions, see [Managed plan actions](#managed-plan-actions).
 
-After a chat or a plan action ends, tim checks its [delivery](#delivery). **Limit:** tim does not release the machine yet. After a confirmed delivery the machine stays `finishing` and uses a slot. A later version releases it.
+After a chat or a plan action ends, tim checks its [delivery](#delivery). After a confirmed delivery, tim [releases the machine](#release-and-reuse).
 
 **Settings.** `managedMachines` needs `provider`, `providers.sprites`, `runnerUrl`, `tailscale`, and the credentials of the executor. When the service cannot start (for example, a token is missing), the server starts, writes the error to its log, and refuses managed chats with the status 400. The service reads the config only when the web server starts, so restart the server after you correct the settings.
 
@@ -573,11 +574,11 @@ When the host refuses a launch, the error of the launch has the text of the host
 
 A disconnect, an offline host, a `session_sync` without the session, or a launch timeout is not an exit. It only causes a check. An `unknown` launch without evidence of a start is not completed, because the request can still be in transit. A background process that an agent leaves running keeps the variable, so the launch stays `running`.
 
-**Waiting for the user.** A pause of the user releases nothing. A periodic check (each minute) renews the keep-awake lease of each machine with an `assigned`, `running`, or `unknown` launch. It wakes a sleeping machine first. It also checks the exit of running launches and inspects uncertain launches.
+**Waiting for the user.** A pause of the user releases nothing. The [periodic check](#periodic-check) renews the keep-awake lease of each machine with an `assigned`, `running`, or `unknown` launch. It wakes a sleeping machine first. It also checks the exit of running launches and inspects uncertain launches.
 
 ### Managed plan actions
 
-A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, the [delivery check](#delivery), and the limit of [managed project chats](#managed-project-chats) also apply to plan actions.
+A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, and the [delivery check](#delivery) also apply to plan actions.
 
 **Request.** `launchAction()` (`src/lib/server/action_launch.ts`) does all checks before it queues the request. A refusal has the status 400 and creates no queue row and no reservation. It refuses:
 
@@ -615,9 +616,9 @@ In other cases, the preparation uses the trunk. The command itself then selects 
 
 The end of a process, the publication of the repository work, and the delivery of the results are three different facts. After a managed launch is `completed`, tim confirms the last two. It never starts the job or the agent again for this.
 
-Until both are confirmed, the machine is not reused and not destroyed. The registry, `deleteMachine()` of the provider adapter, and the [retirement](#retirement) of the runner refuse these changes. The server also keeps the machine awake, and wakes it if it sleeps. When the provider reports that a resource is absent, tim can still record `destroyed`.
+Until both are confirmed, the machine is not reused and not destroyed. The registry, `deleteMachine()` of the provider adapter, and the [retirement](#retirement) of the runner refuse these changes. When the provider reports that a resource is absent, tim records `destroyed` and records the work as [lost](#comparison-with-the-provider). A `failed` delivery moves the machine to `needs_attention`. The server keeps the machine awake only for a [recovery period](#undelivered-work), and then puts it to sleep.
 
-**Request and report.** The server sends `launch_delivery_request` to the host of the machine when the launch completes, when the host connects, and at each periodic check (each minute) while the delivery is not confirmed. The runner does one check at a time and answers with `launch_delivery_report`. The report has a status (`pending`, `delivered`, `failed`, or `not_required`) and an error text for the publication and for the results. The runner removes known secrets from the text. A confirmed status (`delivered` or `not_required`) stays confirmed. The server accepts a report only from the host of the machine, and only for a `completed` launch. For `generate`, `agent`, and `proof`, the results stay `pending` until the server has the final job. A disconnect changes nothing. A runner without the `launch-delivery` capability gets no request, so the delivery stays `pending` without an error. Only `retryManagedDelivery` tells you to update tim on the machine.
+**Request and report.** The server sends `launch_delivery_request` to the host of the machine when the launch completes, when the host connects, and at each periodic check (each minute) while the delivery is not confirmed and the machine does not sleep. The runner does one check at a time and answers with `launch_delivery_report`. The report has a status (`pending`, `delivered`, `failed`, or `not_required`) and an error text for the publication and for the results. The runner removes known secrets from the text. A confirmed status (`delivered` or `not_required`) stays confirmed. The server accepts a report only from the host of the machine, and only for a `completed` launch. For `generate`, `agent`, and `proof`, the results stay `pending` until the server has the final job. A disconnect changes nothing. A runner without the `launch-delivery` capability gets no request, so the delivery stays `pending` without an error. Only `retryManagedDelivery` tells you to update tim on the machine.
 
 The delivery status of the launch comes from the two parts: `failed` when one part failed, else `pending` when one part is pending, else `not_required` when both are `not_required`, else `delivered`.
 
@@ -643,7 +644,7 @@ When the check finds work and the launch published a branch ([round trip](multi-
 
 A failed command can have a confirmed delivery.
 
-**When a delivery fails.** `getManagedChat` and `getManagedPlanLaunch` show both statuses and errors. The server checks again each minute. The remote function `retryManagedDelivery({ requestId })` starts a check immediately. No component of the web interface calls it yet. To remove the cause, open a shell on the machine:
+**When a delivery fails.** `getManagedChat` and `getManagedPlanLaunch` show both statuses and errors. During the recovery period, the server checks again each minute. The remote function `retryManagedDelivery({ requestId })` starts a check immediately, and [wakes a sleeping machine](#undelivered-work). No component of the web interface calls it yet. To remove the cause, open a shell on the machine:
 
 | Cause                                                 | Action                                                                                          |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -652,7 +653,91 @@ A failed command can have a confirmed delivery.
 | A plan conflict in `unsaved-plans/`                   | Make the necessary edits to the plan on the server, then delete the directory of the copy.      |
 | An artifact or review that the server always refuses  | Get the content from `runner/outbox/<id>/` if you need it, then delete that directory.          |
 
-The server shows a confirmed delivery after the next check.
+The server shows a confirmed delivery after the next check. A machine that sleeps runs no check: call `retryManagedDelivery` after you remove the cause.
+
+### Reuse, sleep, and recovery
+
+`src/lib/server/ephemeral/machine_lifecycle.ts` applies this policy. All deadlines are in the database, so a server restart does not change them.
+
+#### Periodic check
+
+The launch service checks all machines of its server each minute. The precision of each period is thus about one minute. A failure for one machine does not stop the work for the others. One machine has at most one sleep, recovery, or deletion at a time.
+
+**The check needs the service.** If you remove `managedMachines.provider`, or if the service [cannot start](#managed-project-chats), tim does not check, recover, or delete the machines that exist. Their leases end and the provider suspends them, but their resources stay. Before you disable managed machines, wait until all machines are `destroyed`, or delete the resources at the provider.
+
+A change of `idleMinutes` or `sleepRetentionHours` applies after a restart of the web server, and only to deadlines that tim sets after that.
+
+#### Release and reuse
+
+When the delivery of the last launch of a machine is confirmed, the machine becomes `idle` for `idleMinutes`. tim keeps it awake during this time. A new launch of the same project can use it. A `finishing` machine without a blocking launch is released by the next check.
+
+A reused machine runs the complete [preparation](#project-preparation) again: the runner build, the connection, the credentials, the setup script rule, and the update of the checkout. Thus the next session has the commits that other people pushed to the base. Each launch has its own delivery.
+
+#### Sleep
+
+At the idle deadline, tim puts the machine to sleep. It records `hibernated` only after the provider confirms the sleep, with a deletion deadline of `sleepRetentionHours`. Until then, the machine keeps its phase and its slot, has a safe error, and tim tries again. A sleeping machine uses no slot.
+
+- A launch that gets the machine during the sleep waits, and then wakes it.
+- When the lease of an idle machine ended (for example, the server was stopped), tim records `hibernated` and does not wake it.
+- A `needs_attention` machine without an active launch or undelivered work also goes to sleep, and keeps its error. No launch gets a sleeping machine with an error. tim deletes it at its deadline.
+- A setup that never ended, with no completed launch, is deleted.
+
+#### Undelivered work
+
+tim never deletes a machine with work that is not delivered.
+
+| Delivery  | The machine stays awake for         | Then                                      |
+| --------- | ----------------------------------- | ----------------------------------------- |
+| `failed`  | `idleMinutes`, in `needs_attention` | `hibernated`, without a deletion deadline |
+| `pending` | 1 hour, in `finishing`              | `hibernated`, without a deletion deadline |
+
+The period starts when the machine gets its present phase, or when the server started, whichever is later. Thus a delivery that a server stop interrupted gets a complete period. A sleeping machine with undelivered work uses no slot, is not reused, and is not deleted. tim does not wake it by itself. When a late report confirms the delivery, the machine gets a deletion deadline.
+
+`retryManagedDelivery({ requestId })` wakes the machine, starts its runner again, and checks the delivery. It never starts the job or the agent again. A sleeping machine needs a free slot. A `needs_attention` machine gets a new recovery period. The request fails when the machine is being deleted or was deleted, or when its host is revoked. A failed recovery records a safe error, and the machine becomes `needs_attention`.
+
+#### Recovery of the runner
+
+A wake can stop all processes. When a launch or a delivery needs the machine, tim installs and enrolls the runner again (not the project preparation). It does this when the wake did not keep the processes, or when the host was offline for about 2 minutes while the machine ran. A short disconnect does nothing. A disconnect never changes the phase or the state of a launch. An enrollment keeps a runner that runs already, and joins the tailnet again when Tailscale removed the node.
+
+#### Uncertain launches
+
+For an `unknown` launch, tim first looks for its job and session. Then it asks the runner with `launch_status_request` (capability `launch-status`). The runner answers from the [launch record](#delivery) and its recent requests:
+
+| Answer         | Meaning                                              | Result of the launch |
+| -------------- | ---------------------------------------------------- | -------------------- |
+| `running`      | The process runs.                                    | `running`            |
+| `ended`        | A record exists, and the runner sees no process.     | see below            |
+| `starting`     | The start of the process is not finished.            | stays `unknown`      |
+| `not_recorded` | The runner has no record and no request in progress. | `failed`             |
+
+A process that just started can be without its process ID in the record. Thus for `ended`, tim also examines the processes of the machine. When there is no process, the launch is `completed`, and the delivery check starts. When a process runs, the launch is `running`. When the check fails, the launch stays `unknown`, and tim tries again at the next check.
+
+Without an answer, or with an older runner, tim also examines the processes of the machine. It never sends the launch again.
+
+#### Deletion
+
+At the deletion deadline, the machine becomes `destroying`. tim revokes the token of its host, closes the connection, removes the project locations of the host, and deletes the resource. The machine is `destroyed` only after the provider confirms that the resource is absent. A failure keeps `destroying` with a safe error, and each check tries again, also after a restart. The host record, jobs, launches, results, and sessions stay as history.
+
+#### Comparison with the provider
+
+When the service starts, and then about every 10 minutes, tim compares its records with the resources of the provider. A provider error or a lost answer changes nothing. Sprites of other owners are never touched.
+
+| Situation                                                               | Action                                                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A resource with our owner label has no record                           | A warning in the log. tim does not delete it.                       |
+| A `destroyed` machine still has a resource (a creation that ended late) | Delete the resource, when the machine has no blocking launch.       |
+| A `hibernated` machine runs                                             | Put it to sleep again.                                              |
+| The provider confirms that a recorded resource does not exist           | `destroyed`, the host is retired, and the work is recorded as lost. |
+
+For a lost resource, the running jobs of the host become `failed`, a `running` or `unknown` launch becomes `failed`, and each delivery that was not confirmed becomes `failed` with a text that the work is lost. Such launches no longer keep their plans busy.
+
+#### A machine that needs attention
+
+A `needs_attention` machine, and a `hibernated` machine with an error or without a deletion deadline, can need you. `getManagedChat` and `getManagedPlanLaunch` show the delivery errors, and the `managed_machine` table has `last_error`.
+
+- **Undelivered work:** open a shell on the machine (wake it at the provider if necessary), [remove the cause](#delivery), and call `retryManagedDelivery({ requestId })`.
+- **A failed setup or preparation:** correct the cause (for example, the setup script or a credential), and start the work again. It uses a different machine. tim deletes the broken one at its deadline.
+- **The work is not needed:** tim has no command that deletes a machine with undelivered work. Delete the resource at the provider. The next comparison records the machine as `destroyed` and its work as lost.
 
 ### Cleanup and reserved hosts
 
@@ -800,6 +885,8 @@ The relay and the launch operation add these messages. The messages for project 
 | `get_action_config`       | server to runner | `requestId`, `repositoryId`, `target` (`path` and `projectKind`).                                                                                |
 | `launch_delivery_request` | server to runner | `requestId` of a managed launch (see [Delivery](#delivery)).                                                                                     |
 | `launch_delivery_report`  | runner to server | `requestId`, `publication` and `results`, each with `status` and an optional `error`.                                                            |
+| `launch_status_request`   | server to runner | `requestId` of a managed launch (see [Uncertain launches](#uncertain-launches)). It starts nothing.                                              |
+| `launch_status`           | runner to server | `requestId`, `status`: `running`, `starting`, `ended`, or `not_recorded`.                                                                        |
 
 A runner sends its capabilities in `hello`. The protocol version stays 1. The server does not send a request that needs a capability that the runner does not have. It shows "Update tim on host X" instead.
 
@@ -809,6 +896,7 @@ A runner sends its capabilities in `hello`. The protocol version stays 1. The se
 | `action-config`   | The runner answers `get_action_config`.                                                                    |
 | `draft-review`    | The runner can run `tim pr draft-review` and can read the `execution` field of a draft preparation answer. |
 | `launch-delivery` | The runner answers `launch_delivery_request`.                                                              |
+| `launch-status`   | The runner answers `launch_status_request`.                                                                |
 
 The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, `notification_subscribers_changed`, `session_tools_granted`, and `session_tool_response`. The runner ignores other commands and logs a warning.
 
@@ -1623,7 +1711,8 @@ sudo loginctl enable-linger "$USER"
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
 - Delivery of managed launches: `src/tim/runner/launch_delivery.ts` (check and retry on the machine), `launch_records.ts` and `managed_machine_mode.ts` in the same directory, `src/tim/workspace/publication_check.ts`, `src/tim/results/outbox.ts`, and `recordManagedDelivery()` in `src/tim/db/managed_machine.ts`
-- Managed project chats and plan actions, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: exits, leases, and removal of machines) and `managed_launch_worker.ts` (preparation and dispatch), and `plan_base_branch.ts`; the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts` and `launchAction()` in `src/lib/server/action_launch.ts`; eligibility of plans: `src/lib/server/plan_eligibility.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
+- Reuse, sleep, recovery, and deletion of managed machines: `src/lib/server/ephemeral/machine_lifecycle.ts` (`MachineLifecycle`)
+- Managed project chats and plan actions, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: sessions, exits, delivery requests, and the periodic check), `managed_launch_worker.ts` (preparation and dispatch), and `plan_base_branch.ts`; the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts` and `launchAction()` in `src/lib/server/action_launch.ts`; eligibility of plans: `src/lib/server/plan_eligibility.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`

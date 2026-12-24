@@ -331,6 +331,13 @@ export async function handleRunnerCommand(
         writeStderr(`[runner] Failed to answer a delivery request: ${String(err)}\n`);
       });
     },
+    onLaunchStatusRequest: (message) => {
+      try {
+        launchHandler.handleLaunchStatusRequest(message);
+      } catch (err) {
+        writeStderr(`[runner] Failed to answer a launch status request: ${String(err)}\n`);
+      }
+    },
     onListDirectories: (message) => {
       launchHandler.handleListDirectories(message).catch((err: unknown) => {
         writeStderr(`[runner] Failed to answer a directory listing request: ${String(err)}\n`);

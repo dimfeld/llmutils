@@ -32,6 +32,8 @@ export interface ManagedServiceFixture {
   config: TimConfig;
   /** `refuse-up` in this directory makes the tailnet join fail. */
   tailscaleDir: string;
+  /** Moves the clock of the deadlines ahead. */
+  clock: { offset: number };
   stop: () => Promise<void>;
 }
 
@@ -120,6 +122,7 @@ export async function createManagedServiceFixture(
       environment,
     },
   } as TimConfig;
+  const clock = { offset: 0 };
   const service: ManagedLaunchService = new ManagedLaunchService(
     {
       db: guest.db,
@@ -151,6 +154,7 @@ export async function createManagedServiceFixture(
       },
       // The tests call `tick()` themselves.
       tickIntervalMs: 60 * 60_000,
+      now: () => Date.now() + clock.offset,
       exitCheckDelayMs: 100,
     },
     guest.adapter,
@@ -165,6 +169,7 @@ export async function createManagedServiceFixture(
     service,
     config,
     tailscaleDir,
+    clock,
     stop: async () => {
       vi.unstubAllEnvs();
       service.stop();
